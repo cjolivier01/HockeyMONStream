@@ -61,6 +61,8 @@ struct DsPlayTrackerCtx {
     gst_hm_playtracker::overlay::MotionHistory overlay_history;
     bool has_received_tracks{false};
     bool ignore_referees{false}, ignore_goalies{false};
+    // Historical replay uses the ordering named by its checkpoint.
+    bool largest_before_roles{true};
     std::unique_ptr<hm::playtracker_replay::RinkCameraGuide> rink_guide;
     std::string rink_generation;
     unsigned rink_width{0}, rink_height{0};
@@ -82,6 +84,8 @@ struct DsPlayTrackerReplayInput {
   hm::BBox arena;
   std::vector<size_t> tracking_ids;
   std::vector<hm::BBox> tracking_boxes;
+  std::vector<size_t> ranking_ids;
+  std::vector<hm::BBox> ranking_boxes;
   bool has_received_tracks{false};
   bool stepped{false};
   std::string checkpoint;
@@ -93,12 +97,19 @@ absl::StatusOr<DsPlayTrackerCtx::PlayTracker> DsPlayTrackerCreateCpuTracker(
     const YAML::Node& play_tracker_yaml,
     std::optional<gst_hm_playtracker::CameraGeometry> geometry = std::nullopt);
 absl::Status DsPlayTrackerApplyCpuRuntimeTuning(
-    DsPlayTrackerCtx::PlayTracker* tracker, const DsPlayTrackerRuntimeTuning& tuning);
+    DsPlayTrackerCtx::PlayTracker* tracker,
+    const DsPlayTrackerRuntimeTuning& tuning);
 hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
-    DsPlayTrackerCtx::PlayTracker* tracker, std::vector<size_t> ids, std::vector<hm::BBox> boxes);
+    DsPlayTrackerCtx::PlayTracker* tracker,
+    std::vector<size_t> ids,
+    std::vector<hm::BBox> boxes,
+    std::optional<int> largest_count = std::nullopt);
 DsPlayTrackerReplayInput DsPlayTrackerCaptureReplayInput(
-    const DsPlayTrackerCtx::PlayTracker& tracker, const hm::BBox& arena,
-    const std::vector<size_t>& ids, const std::vector<hm::BBox>& boxes, bool checkpoint);
+    const DsPlayTrackerCtx::PlayTracker& tracker,
+    const hm::BBox& arena,
+    const std::vector<size_t>& ids,
+    const std::vector<hm::BBox>& boxes,
+    bool checkpoint);
 
 // Initialize library context
 DsPlayTrackerCtx* DsPlayTrackerCtxInit(DsPlayTrackerInitParams* init_params);
@@ -138,7 +149,9 @@ absl::Status DsPlayTrackerDrawToDisplayMeta(DsPlayTrackerCtx* ctx, GstDsPlayTrac
 // Shared metadata-only drawing for historical replay and the live tracker. The
 // marks come from PlayTrackerOverlay; this writes them as display metadata.
 absl::Status DsPlayTrackerDrawCpuToDisplayMeta(
-    const DsPlayTrackerCtx::PlayTracker& tracker, const hm::BBox& arena, GstDsPlayTrackerFrame& frame);
+    const DsPlayTrackerCtx::PlayTracker& tracker,
+    const hm::BBox& arena,
+    GstDsPlayTrackerFrame& frame);
 
 // Deinitialize library context
 void DsPlayTrackerCtxDeinit(DsPlayTrackerCtx* ctx);

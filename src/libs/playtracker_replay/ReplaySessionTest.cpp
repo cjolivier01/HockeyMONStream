@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
+#include "hockeymon/csrc/play_tracker/PlayerSizeFilter.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/PlayTrackerTelemetryCsv.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/PlayTrackerTelemetryDb.h"
@@ -54,7 +55,9 @@ std::string fixture(
     std::size_t ticks = 300,
     bool continuous = false,
     bool zooming = false,
-    bool roles = false) {
+    bool roles = false,
+    int role_size_policy = 0,
+    bool near_tie = false) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
   // A zooming recording keeps the frame's dead bands and spreads its skaters
@@ -73,6 +76,10 @@ std::string fixture(
     document["play-tracker"]["person-roles"]["referee"] = 2;
     document["play-tracker"]["ignore-referees"] = true;
     document["play-tracker"]["ignore-goalies"] = true;
+    if (role_size_policy) {
+      document["play-tracker"]["ignore-largest-bbox"] = true;
+      document["play-tracker"]["ignore-largest-bbox-count"] = 1;
+    }
     config = YAML::Dump(document);
   }
   auto created = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(config)["play-tracker"]);
@@ -131,22 +138,53 @@ std::string fixture(
     sample.seek_epoch = !continuous && tick >= 250 ? 1 : 0;
     std::vector<size_t> ids;
     std::vector<hm::BBox> boxes;
+    std::vector<size_t> ranking_ids;
+    std::vector<hm::BBox> ranking_boxes;
+    std::vector<bool> role_keep;
     if (tick >= 3 && tick != 81 && tick != 82) {
-      for (size_t player = 0; player < 12; ++player) {
+      for (size_t player = 0; player < (near_tie ? 5 : 12); ++player) {
         const float x = zooming ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
                                 : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
-        const int class_id = roles ? int(player / 4) : 0;
+        const int class_id = near_tie ? (player == 4 ? 2 : 0) : roles ? int(player / 4) : 0;
+        const float box_width = role_size_policy ? (class_id == 2 ? 400 : 44 + player * 5) : 44;
+        hm::BBox box(x, y, x + box_width, y + 95);
+        hm::playtracker::TelemetryTrack observation{player + 1, x, y, box_width, 95, 1, class_id};
+        if (near_tie) {
+          const float raw_x = player == 4 ? 199.1F : float(player) * 300;
+          const float raw_width = player == 4 ? 111.2F : player == 0 ? 111.19998F : 40;
+          const float scale = 1.5F;
+          box = hm::BBox(raw_x * scale, 0, (raw_x + raw_width) * scale, 100 * scale);
+          observation = {player + 1, raw_x * scale, 0, raw_width * scale, 100 * scale, 1, class_id};
+          if (player == 4) {
+            const float reconstructed_area =
+                ((observation.left + observation.width) - observation.left) * observation.height;
+            check(
+                box.area() < boxes.front().area() && reconstructed_area > boxes.front().area(),
+                "Scaled TLWH reconstruction must reverse the near area tie");
+          }
+        }
+        ranking_ids.push_back(player + 1);
+        ranking_boxes.push_back(box);
+        role_keep.push_back(class_id == 0);
         if (class_id == 0) {
           ids.push_back(player + 1);
-          boxes.emplace_back(x, y, x + 44, y + 95);
+          boxes.push_back(box);
         }
-        sample.tracks.push_back({player + 1, x, y, 44, 95, 1, class_id});
+        sample.tracks.push_back(observation);
       }
     }
-    const auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
+    auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
+    if (role_size_policy == 1 && !captured.checkpoint.empty()) {
+      auto state = hm::play_tracker::deserialize_snapshot(captured.checkpoint);
+      state.implementation = hm::play_tracker::kPlayTrackerSnapshotBeforeRoleSize;
+      captured.checkpoint = hm::play_tracker::serialize_snapshot(state);
+    }
+    std::optional<int> largest_count;
+    if (role_size_policy == 2)
+      largest_count = hm::play_tracker::largest_count_after_role_filter(ranking_boxes, role_keep, 1);
     if (!(skipped_tick && tick == 85))
-      previous_results = DsPlayTrackerStepCpu(&tracker, ids, boxes);
+      previous_results = DsPlayTrackerStepCpu(&tracker, ids, boxes, largest_count);
     for (const auto& box : previous_results.tracking_boxes)
       sample.policy_boxes.push_back({box.left, box.top, box.width(), box.height()});
     if (guided && !sample.policy_boxes.empty()) {
@@ -163,6 +201,13 @@ std::string fixture(
       replay.base_checkpoint = captured.base_checkpoint;
       for (size_t i = 0; i < ids.size(); ++i)
         replay.tracks.push_back({ids[i], {boxes[i].left, boxes[i].top, boxes[i].right, boxes[i].bottom}});
+      if (role_size_policy != 1) {
+        replay.ranking_tracks.emplace();
+        for (size_t i = 0; i < ranking_ids.size(); ++i) {
+          const auto& box = ranking_boxes[i];
+          replay.ranking_tracks->push_back({ranking_ids[i], {box.left, box.top, box.right, box.bottom}});
+        }
+      }
       sample.replay = std::move(replay);
     }
     if constexpr (std::is_same_v<Exporter, hm::playtracker::PlayTrackerTelemetryDb>)
@@ -594,6 +639,243 @@ int main(int argc, char** argv) {
       check(
           (*roles)->RunTrial("historical filtering", DsPlayTrackerRuntimeTuning{}).ok(),
           "Unknown roles retain historical replay when overrides are unchecked");
+    }
+    // Both storage formats preserve old role-first verification. New recordings
+    // and new trials count the foreground referee toward the largest slot.
+    for (int policy : {1, 2}) {
+      const auto base = directory / ("role-size-" + std::to_string(policy));
+      for (const auto& recording :
+           {fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+                base / "db", false, false, 3840, 2160, 10, false, 100, true, false, true, policy),
+            fixture<>(base / "csv", false, false, 3840, 2160, 10, false, 100, true, false, true, policy)}) {
+        auto options = drawing_options;
+        options.manifest_path = recording;
+        options.start_seconds = 3.5;
+        options.duration_seconds = 3;
+        auto session = ReplaySession::Prepare(options);
+        check(session.ok(), session.status().ToString());
+        DsPlayTrackerRuntimeTuning unchanged;
+        auto trial = (*session)->RunTrial("current role and size selection", unchanged);
+        check(trial.ok(), trial.status().ToString());
+        DsPlayTrackerRuntimeTuning off;
+        off.ignore_largest_bbox_count = 0;
+        auto no_size = (*session)->RunTrial("ref already largest", off);
+        check(no_size.ok(), no_size.status().ToString());
+        check(
+            same_frames(trial->frames, no_size->frames),
+            "Foreground refs consume the largest slot, including without role overrides");
+        check(same_frames(trial->frames, (*session)->baseline()), "Baseline uses the current selection rule");
+        const auto export_path = (base / "current-trial.yaml").string();
+        check((*session)->SaveTrial(export_path, *trial, MediaBinding{}).ok(), "Save overlapping role trial");
+        const auto exported = YAML::LoadFile(export_path);
+        check(
+            exported["frames"][0]["largest_bbox_count"].as<int>() == 0,
+            "Saved eligible tracks carry the effective per-frame largest count");
+        check(
+            same_frames((*session)->original(), (*session)->baseline(), .02) == (policy == 2),
+            "Only old role-first recordings differ from the recomputed baseline");
+        DsPlayTrackerRuntimeTuning two;
+        two.ignore_largest_bbox_count = 2;
+        two.ignore_referees = true;
+        auto two_refs = (*session)->RunTrial("two foreground refs", two);
+        check(
+            two_refs.ok() && same_frames(two_refs->frames, no_size->frames),
+            "Multiple foreground refs consume multiple largest slots");
+      }
+    }
+    // Python archives model class indices under detector.role_labels. Some
+    // profiles have refs but no goalie class, represented by a null label.
+    for (const bool goalie : {true, false}) {
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / (goalie ? "python-roles" : "python-referee-only"),
+          false,
+          false,
+          3840,
+          2160,
+          10,
+          false,
+          60,
+          true,
+          false,
+          true,
+          2);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      hm::recording::Statement archive(
+          db.get(), "INSERT INTO config_events SELECT run_id,999,1,'run-configuration','','','',? FROM runs");
+      archive.Bind(
+          1,
+          goalie ? "detector: {role_labels: {referee: 2, goalie: 1}}"
+                 : "detector: {role_labels: {referee: 2, goalie: null}}");
+      archive.Execute();
+      if (!goalie) {
+        db.Exec("DELETE FROM tracks WHERE class_id=1");
+        db.Exec(
+            "UPDATE frames SET track_count=(SELECT count(*) FROM tracks "
+            "WHERE tracks.run_id=frames.run_id AND tracks.sample_id=frames.sample_id)");
+      }
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto trial = (*session)->RunTrial("Python role map", DsPlayTrackerRuntimeTuning{});
+      check(trial.ok(), trial.status().ToString());
+      DsPlayTrackerRuntimeTuning off;
+      off.ignore_largest_bbox_count = 0;
+      auto no_size = (*session)->RunTrial("Python ref consumes largest slot", off);
+      check(no_size.ok(), no_size.status().ToString());
+      check(same_frames(trial->frames, no_size->frames), "Python archived roles consume largest slots");
+      check(same_frames((*session)->original(), trial->frames, .02), "Python role-map historical parity");
+    }
+    {
+      // Camera-only Python capture stores ranking metadata independently from
+      // raw class observations, including the initially empty frames.
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "camera-only-ranking", false, false, 3840, 2160, 10, false, 60, true, false, true, 2);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      hm::recording::Statement frames(db.get(), "SELECT run_id,sample_id FROM frames ORDER BY sample_id");
+      while (frames.Next()) {
+        hm::recording::Statement tracks(
+            db.get(), "SELECT tracking_id,attributes_json FROM tracks WHERE sample_id=? ORDER BY ordinal");
+        tracks.Bind(1, uint64_t(frames.Int(1)));
+        YAML::Node ranking(YAML::NodeType::Sequence);
+        while (tracks.Next()) {
+          YAML::Node input(YAML::NodeType::Sequence);
+          input.push_back(std::stoull(tracks.Text(0)));
+          for (const auto value : YAML::Load(tracks.Text(1))["camera_box_tlbr"])
+            input.push_back(value.as<float>());
+          ranking.push_back(input);
+        }
+        YAML::Emitter value;
+        value << YAML::Flow << ranking;
+        hm::recording::Statement insert(
+            db.get(), "INSERT INTO config_events VALUES(?,?,?,'native-ranking','tlbr-v1',?,'','')");
+        insert.Bind(1, frames.Text(0));
+        insert.Bind(2, uint64_t(1000 + frames.Int(1)));
+        insert.Bind(3, uint64_t(frames.Int(1)));
+        insert.Bind(4, value.c_str());
+        insert.Execute();
+      }
+      db.Exec("DELETE FROM tracks");
+      db.Exec("UPDATE frames SET track_count=0");
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto unchanged = (*session)->RunTrial("camera-only ranking", DsPlayTrackerRuntimeTuning{});
+      check(unchanged.ok(), unchanged.status().ToString());
+      check(same_frames((*session)->original(), unchanged->frames, .02), "Camera-only historical ranking parity");
+      DsPlayTrackerRuntimeTuning changed;
+      changed.ignore_largest_bbox_count = 9; // Eight excluded roles consume the first eight slots.
+      auto trial = (*session)->RunTrial("camera-only changed largest count", changed);
+      check(trial.ok(), trial.status().ToString());
+      const auto path = (directory / "camera-only-trial.yaml").string();
+      check((*session)->SaveTrial(path, *trial, MediaBinding{}).ok(), "Save camera-only size trial");
+      check(
+          YAML::LoadFile(path)["frames"][0]["largest_bbox_count"].as<int>() == 1,
+          "Camera-only trials intersect their new largest N with eligible IDs");
+      changed.ignore_referees = false;
+      check(!(*session)->RunTrial("missing raw classes", changed).ok(), "Ranking does not invent role identity");
+      db.Exec("DELETE FROM config_events WHERE kind='native-ranking'");
+      const auto missing = ReplaySession::Prepare(options);
+      check(
+          !missing.ok() && missing.status().message().find("exact pre-role camera inputs") != std::string::npos,
+          "Camera-only current checkpoints reject absent ranking provenance");
+    }
+    for (const int count : {0, 1}) {
+      // Older camera-only captures have neither original role observations nor
+      // exact ranking events. Their historical rule can be verified, but a
+      // current largest-count trial cannot reconstruct the missing inputs.
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / ("old-camera-only-" + std::to_string(count)),
+          false,
+          false,
+          3840,
+          2160,
+          10,
+          false,
+          60,
+          true,
+          false,
+          true,
+          count);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      db.Exec("DELETE FROM tracks");
+      db.Exec("UPDATE frames SET track_count=0");
+      if (!count) {
+        hm::recording::Statement states(db.get(), "SELECT sample_id,state FROM checkpoints");
+        while (states.Next()) {
+          auto snapshot = hm::play_tracker::deserialize_snapshot(states.Text(1));
+          snapshot.implementation = hm::play_tracker::kPlayTrackerSnapshotBeforeRoleSize;
+          hm::recording::Statement update(db.get(), "UPDATE checkpoints SET state=? WHERE sample_id=?");
+          update.Bind(1, hm::play_tracker::serialize_snapshot(snapshot));
+          update.Bind(2, uint64_t(states.Int(0)));
+          update.Execute();
+        }
+      }
+      auto session = ReplaySession::Prepare(options);
+      if (count) {
+        check(
+            !session.ok() && session.status().message().find("original role observations") != std::string::npos,
+            "Current baseline cannot infer largest-N overlap from an old camera-only checkpoint");
+      } else {
+        check(session.ok(), session.status().ToString());
+        DsPlayTrackerRuntimeTuning largest;
+        largest.ignore_largest_bbox_count = 1;
+        auto trial = (*session)->RunTrial("enable largest without provenance", largest);
+        check(
+            !trial.ok() && trial.status().message().find("original role observations") != std::string::npos,
+            "Enabling largest in a trial requires original ranking inputs");
+      }
+      options.recompute = false;
+      check(ReplaySession::Prepare(options).ok(), "Missing ranking does not prevent recorded-only playback");
+    }
+    // Exact pre-role TLBR must survive both writers. Reconstructing the ref
+    // from independently scaled TLWH would change this frame's largest person.
+    for (const auto& recording :
+         {fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+              directory / "near-tie-db", false, false, 3840, 2160, 10, false, 60, true, false, true, 2, true),
+          fixture<>(directory / "near-tie-csv", false, false, 3840, 2160, 10, false, 60, true, false, true, 2, true)}) {
+      auto options = drawing_options;
+      options.manifest_path = recording;
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto trial = (*session)->RunTrial("scaled near tie", DsPlayTrackerRuntimeTuning{});
+      check(trial.ok(), trial.status().ToString());
+      check(same_frames((*session)->original(), trial->frames, .02), "Near-tie historical parity");
+      const auto exported_path = (directory / "near-tie-trial.yaml").string();
+      check((*session)->SaveTrial(exported_path, *trial, MediaBinding{}).ok(), "Save near-tie trial");
+      check(
+          YAML::LoadFile(exported_path)["frames"][0]["largest_bbox_count"].as<int>() == 1,
+          "Exact smaller ref must not consume the largest skater's slot");
+      if (fs::path(recording).extension() == ".db") {
+        hm::recording::Database db(recording, true);
+        db.Exec("UPDATE tracks SET attributes_json='{}' WHERE class_id=2");
+      } else {
+        const auto replay_path =
+            fs::path(recording).parent_path() / YAML::LoadFile(recording)["sidecars"]["replay"].as<std::string>();
+        std::ifstream input(replay_path);
+        std::string line, contents;
+        while (std::getline(input, line)) {
+          auto record = YAML::Load(line);
+          record.remove("ranking_tracks");
+          YAML::Emitter output;
+          output << YAML::Flow << record;
+          contents += std::string(output.c_str()) + '\n';
+        }
+        input.close();
+        std::ofstream(replay_path) << contents;
+      }
+      const auto missing = ReplaySession::Prepare(options);
+      check(
+          !missing.ok() && missing.status().message().find("exact pre-role camera boxes") != std::string::npos,
+          "New checkpoints must reject missing exact role geometry");
     }
     DsPlayTrackerRuntimeTuning filtered;
     filtered.ignore_largest_bbox_count = 2;

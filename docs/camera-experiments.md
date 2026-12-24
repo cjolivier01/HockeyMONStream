@@ -83,6 +83,15 @@ property and camera-policy events update those angles at their sample boundaries
 Direct NONA camera-space leveling, including an omitted or null mapping backend,
 suppresses fixed-edge correction across every frame and event. Missing rotation provenance fails preparation for those frames.
 
+The `role-size-v3` checkpoint implementation identifies largest-person selection
+before camera role exclusions. Preparation verifies earlier `rink-units-v2`
+recordings with their original role-first ordering, while the recomputed baseline
+and new trials use the current rule. Ranking recombines exact eligible inputs with
+archived role boxes in the original observation order; excluded roles remain out
+of camera subjects. Database and CSV recordings use the same path. Saved trials
+carry each frame's effective largest count beside its eligible tracks, so the
+original count in persistent tuning never needs to change.
+
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline. The
 trajectory default carries further than the two interfaces: a request that
