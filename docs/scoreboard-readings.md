@@ -81,11 +81,13 @@ stayed 0 for the whole game. Neither game reached a score of
 placed one pitch to the left of its ones, the second rows by the dark windows
 under the first, and none of them has been seen lit. The San Jose layout was
 measured on one sheet there. `sharks-12-1-r4` was filmed on another San Jose
-sheet, whose two boards look the same in the camera's picture. It has not been
-read with this layout, and the other sheets have not been filmed.
-No rink has a default layout until a library assigns one: use **Use as this
-rink's default** to give **Sharks Ice** to the `sharks-ice` rink and **Sharks
-Ice Fremont** to `fremont`. A personal layout that a library already holds
+sheet, whose two boards look the same in the camera's picture. Its clock,
+scores and period read with this layout and its penalty rows did not, in a
+check without Program that [Sharks Ice](#sharks-ice) describes. The other
+sheets have not been filmed.
+No rink has a default layout until a library assigns one: in the layout
+editor, **Use as default for** the rink gives **Sharks Ice** to the
+`sharks-ice` rink and **Sharks Ice Fremont** to `fremont`. A personal layout that a library already holds
 under the identifier `sharks-ice` stays in the list beside the bundled one and
 stays editable. [Sharks Ice](#sharks-ice) has what the layouts read over a game.
 
@@ -700,6 +702,49 @@ Neither camera held still. Over the game the clock's lamps put the San Jose
 board up to 12 pixels from the boxes, and more than 3 pixels on one reading in
 four; the Fremont board up to 6 pixels, and more than 3 on one reading in
 twenty.
+
+Program itself read the first 3,420 s of `blackhawks-p3` and the first 2,964 s
+of `sharks-14-p1` on an RTX 4090 with a reading every 100 ms. Each reading was
+compared with what the board showed from 0.3 s before it to 0.11 s after.
+`sharks-14-p1`'s saved state is in the older flat game layout, which Program
+no longer reads, so Program read a private copy calibrated from scratch, with
+the outline's corners carried over from the saved panorama through the
+camera's pixels.
+
+| Field | San Jose: right | Wrong | Lit and not read | Fremont: right | Wrong | Lit and not read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Game clock, minutes and seconds | 27,519 | 0 | 0 | 32,323 | 0 | 0 |
+| Game clock, tenths | 1,883 | 0 | 0 | 1,836 | 0 | 0 |
+| Home score | 29,637 | 0 | 0 | 34,202 | 0 | 0 |
+| Away score | 29,637 | 0 | 0 | 34,202 | 0 | 0 |
+| Period | 26,866 | 0 | 2 | 30,061 | 0 | 2 |
+| Home penalty clock 1 | 3,969 | 0 | 142 | 539 | 0 | 3 |
+| Away penalty clock 1 | 3,214 | 0 | 16 | 0 | 0 | 0 |
+
+No dark display was read as lit in those 29,637 and 34,202 readings. Program
+reads every frame of the last minute, and the clock in tenths was read on
+each of its readings. Fremont's away penalty row had not lit in that part of
+the game.
+
+`sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
+other cameras, 8K at 30 frames a second, in which the board is 510 pixels
+wide against 790 in `sharks-14-p1`. It has no calibration, so this check ran
+without Program: one frame every 10 s of one camera, 414 frames, cut around
+the board, rectified by four corners marked on the cabinet's outline in the
+camera's own picture, with no lens correction, and read once each by the
+kernel with the San Jose layout, without the filter. The clock's lamps were
+found on 413 frames, 6 to 12 pixels left of the boxes. The game clock read on
+411, the home score on 411 and the away score on 408, as 0, 1, 2 and 0, 1, 2,
+3, 4 in order, and the period on 402, dark between periods. Thirty-four of
+those boards were checked by eye: every value read was right, and one away
+score was not read. The penalty rows did not read, none of 414 on the home
+side and 3 on the away side, though lit on many frames. In that picture the
+scores and the period stand in their boxes, the clock 9 pixels left of its
+boxes and the home penalty row 9 right, which puts the home row 15 to 19
+pixels from where the clock's lamps place it and the away row 8, and a row
+looks for its colon within 8. The picture was not corrected for its lens,
+which may account for that. Whether Program's stitched picture of that sheet
+reads the rows has not been tried.
 
 ### Dublin Iceland and GSE footage
 
