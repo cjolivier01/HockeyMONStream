@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 22, 2026.
+Updated December 23, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and

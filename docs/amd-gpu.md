@@ -2476,7 +2476,10 @@ name and changes nothing:
   until its first picture has left the cropper, with or without a selection.
   `hmstitcher0 stitched-output-epoch: the stitched output is not turned while
   the scoreboard's corners are being chosen`. An epoch in one command with
-  the request is refused the same way. The page shows one output, and
+  the request is refused the same way. Such a command could apply nothing in
+  any case, since a request for the selector cannot be put back and a batch
+  of several assignments must be undoable; the refusal is the epoch's, by
+  name, ahead of the admission's check of the game. The page shows one output, and
   `ScoreboardSelector::Save` refuses corners for another (`Stitched output
   changed while the scoreboard selector was open`), which is an error of the
   cropper and ends the run; behind an open page the frames an epoch's answer
@@ -2538,8 +2541,9 @@ waited for either: the new epoch's authorization has superseded it, and the
 epoch is answered while the worker works. The wait is on the thread that reads
 commands, which reads no other command and no Stop meanwhile, and is for one
 frame's way from the cameras through the detector: for a run's first frame it
-was up to 0.13 s on the RX 9060 XT and up to 0.58 s on the Radeon 780M in the
-runs here. Its bound is
+was up to 0.13 s on the RX 9060 XT and up to 0.4 s on the Radeon 780M in the
+runs of the code as it is, this change's and its review's, and 0.58 s once on
+the 780M before the scoreboard selection was merged in. Its bound is
 `runtime.amd.operation_timeout_ms`, after which the epoch is refused and
 nothing was given to the stitcher; the desktop's three seconds come first, and
 it then stops the run. Where the graph fails or ends during the wait the epoch
@@ -2681,6 +2685,14 @@ GPUs:
 - A rotation asked for while the scoreboard selector's page stood open: the
   epoch was refused by name, the page still served the corners it had started
   from, and once it was cancelled the run played on with the game as it was.
+- A rotation asked for in one command with a request for the selector, and as
+  the command behind such a request, before its page was open: refused by name
+  both times, the first command applying nothing. One page opened, and once it
+  was cancelled the same rotation was admitted and the output turned.
+- A rotation asked for as a run started on a game without corners, with the
+  overlay on: refused at `ready`, before any page was open, and again behind
+  the first picture's page, which opened with no pair completed before it.
+  Once the page was cancelled the output was turned.
 - A scoreboard selection after a rotation, in a run with a Program archive. A
   request sent while the mask was being made was refused by name. Asked again
   ten frames into the turned output, the page showed the turned output's
@@ -2688,9 +2700,13 @@ GPUs:
   the archive shows the board from the very picture the cropper had held: from
   that frame on its board is within one 8-bit level of the board in an archive
   of the same pairs launched at the turned rotation with those corners, and
-  before it 68 levels and more away.
+  before it a hundred levels and more away.
 - A capture of the preview asked for while the mask was being made: answered
   within a fifth of a second, ahead of the mask.
+- A capture of the preview in a run paused as the mask's model started, asked
+  for a second and a half after the mask was finished: answered within a fifth
+  of a second with no frame taken in between, and the resume brought the
+  turned output's frames.
 - A rotation of a game whose mask is of the first frame, not of a selected
   time: the mask was made from the frame being stitched.
 - Stitched playback turned its picture and made no mask.
