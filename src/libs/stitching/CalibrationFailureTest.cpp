@@ -464,5 +464,28 @@ int main() {
             result.stage == (started ? "Find the ice surface" : "calibration"),
         "A rotation's failed mask must be reported as a failed calibration, at the stage its records name");
   }
+  // The same failure where the mask ends before the rink model runs: at the game's settings, its artifacts or
+  // the input a preparation pass kept. The stitcher has printed what it timed and no line of a mask, and then
+  // the calibration's failure, which is what makes the run a failed calibration with that cause. Without the
+  // record, which a rotation's mask did not print on those returns at first, the same run had no calibration.
+  for (const bool reported : {true, false}) {
+    failure::Session ended(binding);
+    auto playing = context();
+    playing.calibration_required = false;
+    playing.calibration_start_stage.clear();
+    scope(ended, 1, playing);
+    line(ended, "HSTREAM_TIMING scope=calibration step=mask-identity ms=301.9");
+    const std::string cause = "NOT_FOUND: The selected rink-mask frame has no retained original input";
+    if (reported)
+      line(ended, "HSTREAM_CALIBRATION stage=calibration status=failed message=" + cause);
+    result = ended.Analyze("INTERNAL: App run failed");
+    check(
+        reported ? result.applicability == "calibration" && result.solve_outcome == "failed" &&
+                result.stage == "calibration" && result.reported_cause == cause
+                 : result.applicability == "none" && result.solve_outcome == "not-observed" &&
+                result.reported_cause == "INTERNAL: App run failed",
+        reported ? "A rotation's mask that fails before the rink model must be reported as a failed calibration"
+                 : "The fixture would not show a failure with no record taken for no calibration");
+  }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

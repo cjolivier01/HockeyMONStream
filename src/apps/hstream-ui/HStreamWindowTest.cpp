@@ -26391,7 +26391,35 @@ bool test_live_rotation_rink_mask() {
   if (!stop_run(QMessageBox::NoRole, &asked))
     return false;
   activate(ok);
-  return expect(!progress_window(), "The report of a failure with no start record must close on OK");
+  if (!expect(!progress_window() && settle(), "The report of a failure with no start record must close on OK"))
+    return false;
+  // The same where the mask ends before the rink model runs: at the game's settings, its artifacts or the
+  // input a preparation pass kept. The stitcher has printed what it timed and no line of a mask, and then the
+  // calibration's failure. The window reports that failure with its cause, at the rink-mask stage.
+  const QString failed_before_the_model =
+      "HSTREAM_TIMING scope=calibration step=mask-identity ms=301.9|"
+      "HSTREAM_CALIBRATION stage=calibration status=failed message=NOT_FOUND: The selected rink-mask frame has no "
+      "retained original input";
+  auto* detail = require_child<QLabel>(&window, "stitchCalibrationDetail");
+  const auto claims_before_the_model = claims();
+  const auto claims_at_mask_before_the_model = log().count(claimed_at_mask);
+  if (!detail ||
+      !expect(
+          launch() && !pending() && runner_prints("after-epoch", failed_before_the_model) && turn_with_records(),
+          "A turn must be applied before its mask fails ahead of the rink model"))
+    return false;
+  if (!expect(
+          left_to_rotation() == rotation_masks && claims() == claims_before_the_model + 1 &&
+              log().count(claimed_at_mask) == claims_at_mask_before_the_model + 1 && progress_window() &&
+              headline->text() == "Stitching calibration failed" &&
+              rink_stage->property("calibrationState").toString() == "failed" &&
+              detail->text().contains("The selected rink-mask frame has no retained original input") && ok->isVisible(),
+          "A rotation mask that fails before the rink model must be claimed and reported at the rink-mask stage"))
+    return false;
+  if (!stop_run(QMessageBox::NoRole, &asked))
+    return false;
+  activate(ok);
+  return expect(!progress_window(), "The report of a failure before the rink model must close on OK");
 }
 
 bool test_rink_map_with_late_render() {

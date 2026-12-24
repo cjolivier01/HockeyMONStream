@@ -114,6 +114,11 @@ struct StitcherOutputFailureTestPeer {
     stitcher.configured_during_run_ = true;
   }
 
+  // Leaves the stitcher's calibration work cancelled, as a Stop does, without the shutdown a Stop sends with it.
+  static void CancelCalibration(StitcherPriv& stitcher) {
+    stitcher.calibration_cancelled_.store(true, std::memory_order_release);
+  }
+
 #ifndef __aarch64__
   class AllocationFailureBlender : public StitcherPriv::STITCHER_RGB10_FP16::TwoCamera {
    public:
@@ -843,8 +848,13 @@ std::string write_calibrated_game(const fs::path& game, const std::string& name)
 // Any other stitcher is playing: one that holds neither, and one whose own calibration is reported. The
 // mask it makes for a frame that carries an authorization is a live rotation's: it prints none of the three
 // records and posts no completion, for its first such mask and for a later one, and its own line still says
-// each mask it made. A failure is still printed. With no authorization on the frame a stitcher that holds
-// neither announces a mask it makes as it always did.
+// each mask it made. With no authorization on the frame a stitcher that holds neither announces a mask it
+// makes as it always did.
+//
+// A rotation's mask that fails prints the calibration's failure wherever the mask ends, with no start before
+// it: at the settings, at the artifacts, at the retained input and at the publication. A cancelled one and one
+// that a newer rotation superseded print no record. A stitcher that announced the start prints on those returns
+// what it always did.
 bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
 #if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
   // This CUDA-pointer fixture cannot exercise Jetson's EGL mapping path.
@@ -1132,6 +1142,149 @@ bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
             said.text.find("Rink-mask inference/publication: elapsed-ms=") != std::string::npos &&
             saved_rotation(unmasked) == 0.0,
         "a rotation's mask whose publication fails: " + said.counts());
+
+    // A rotation's mask that ends before the rink model runs. Each stitcher below plays a calibrated game
+    // and is turned, and what the game holds when the stitcher comes to the mask ends the mask: the failure
+    // is the calibration's `failed` record alone, with no start before it and no line of a mask.
+    const fs::path failures = parent_dir / "rink-mask-records-failures";
+    const std::string failures_hugin = write_calibrated_game(failures, "third");
+    const auto text_of = [](const fs::path& file) {
+      std::ifstream input(file);
+      return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    };
+    // One pair stitched while `file` of the game reads with `from` replaced by `to`. The file is put back.
+    const auto stitch_while = [&](Playing& playing, const fs::path& file, std::string from, std::string to) {
+      const std::string before = text_of(file);
+      const size_t at = before.find(from);
+      expect(at != std::string::npos, file.string() + " has no \"" + from + "\"");
+      std::string changed = before;
+      if (at != std::string::npos)
+        changed.replace(at, from.size(), to);
+      std::ofstream(file, std::ios::trunc) << changed;
+      Said result = stitch(playing);
+      std::ofstream(file, std::ios::trunc) << before;
+      return result;
+    };
+    const auto reported_failure = [](const Said& said) {
+      return !said.status.ok() && !absl::IsCancelled(said.status) && said.failed == 1 && said.started == 0 &&
+          said.mask_complete == 0 && said.calibration_complete == 0 && said.made == 0 && said.completions == 0 &&
+          said.phases == 2 && said.text.find("Rink-mask inference/publication:") == std::string::npos;
+    };
+    const fs::path failures_settings = failures / "_hockeymon/config.yaml";
+    const std::string automatic = "rink_mask_frame_time: auto";
+    // The same game with its mask of a selected time, which is the baseline's: the stitcher then makes a
+    // rotation's mask from the input a preparation pass kept, and this game has none.
+    const std::string selected = "rink_mask_frame_time: 00:00:01";
+    // The game's output has its mask, from a calibration. A rotation is authorized against that output.
+    Playing first_mask = launch(failures, failures_hugin, "run-3");
+    said = stitch(first_mask);
+    expect(calibration(said) && saved_rotation(failures) == 0.0, "the first mask of a second game: " + said.counts());
+    double degrees = 20.0;
+    const auto turned = [&](const std::string& name) {
+      Playing playing = launch(failures, failures_hugin, "");
+      degrees += 1.0;
+      const auto authorization =
+          hm::stitching::authorize_live_stitched_output_rotation(failures.string(), degrees, name);
+      expect(
+          authorization.ok() && !authorization->authorization_id.empty() &&
+              playing.stitcher->SetProperty(
+                  {"stitched-output-epoch",
+                   hm::stitching::serialize_live_output_epoch(
+                       LiveOutputEpoch{
+                           degrees, authorization->authorization_id, authorization->scoreboard_property_value})}),
+          "the turn " + name + " could not be given to a playing stitcher");
+      return playing;
+    };
+
+    // The mask's time cannot be read.
+    Playing unreadable_time = turned("turn-7");
+    said = stitch_while(unreadable_time, failures_settings, automatic, "rink_mask_frame_time: [1, 2]");
+    expect(
+        reported_failure(said) && absl::IsInvalidArgument(said.status),
+        "a rotation's mask whose frame time cannot be read: " + said.counts());
+    // The cameras are not the ones the stitcher was started for.
+    Playing other_cameras = turned("turn-8");
+    expect(
+        other_cameras.stitcher->SetProperty({"rink-mask-camera-fingerprint", "the cameras of another start"}),
+        "the expected cameras could not be given to a playing stitcher");
+    said = stitch(other_cameras);
+    expect(
+        reported_failure(said) && absl::IsAborted(said.status),
+        "a rotation's mask of a game whose cameras changed: " + said.counts());
+    // The limits of the retained input cannot be used.
+    Playing no_limits = turned("turn-9");
+    said = stitch_while(
+        no_limits,
+        failures_settings,
+        automatic,
+        selected + "\n  rink_mask_input: {max_raw_bytes: 0, max_file_bytes: 0}");
+    expect(
+        reported_failure(said) && absl::IsInvalidArgument(said.status),
+        "a rotation's mask whose input limits cannot be used: " + said.counts());
+    // The artifacts are not the ones the generation was published with.
+    Playing other_artifacts = turned("turn-10");
+    {
+      const fs::path project = failures / "_hockeymon/autooptimiser_out.pto";
+      const std::string published = text_of(project);
+      std::ofstream(project, std::ios::trunc) << published << "changed after publication\n";
+      said = stitch_while(other_artifacts, failures_settings, automatic, selected);
+      std::ofstream(project, std::ios::trunc) << published;
+    }
+    expect(
+        reported_failure(said) && absl::IsFailedPrecondition(said.status),
+        "a rotation's mask of artifacts that changed: " + said.counts());
+    // No preparation pass kept an input for the selected time.
+    Playing no_input = turned("turn-11");
+    said = stitch_while(no_input, failures_settings, automatic, selected);
+    expect(
+        reported_failure(said) && absl::IsNotFound(said.status),
+        "a rotation's mask whose retained input is missing: " + said.counts());
+
+    // The same mask cancelled where its input is read: a cancellation is not a failure, and nothing is
+    // reported.
+    Playing cancelled = turned("turn-12");
+    Peer::CancelCalibration(*cancelled.stitcher);
+    said = stitch_while(cancelled, failures_settings, automatic, selected);
+    expect(
+        absl::IsCancelled(said.status) && said.failed == 0 && said.started == 0 && said.mask_complete == 0 &&
+            said.calibration_complete == 0 && said.made == 0 && said.completions == 0,
+        "a rotation's mask that is cancelled: " + said.counts());
+
+    // A newer rotation owns the game when the stitcher comes to publish: the mask is not this stitcher's to
+    // publish, which is no failure. Its own line says so, no record does, and the pair waits.
+    Playing superseded = turned("turn-13");
+    expect(
+        hm::stitching::authorize_live_stitched_output_rotation(failures.string(), degrees + 30.0, "turn-14").ok(),
+        "a newer rotation could not be authorized");
+    said = stitch(superseded);
+    expect(
+        !said.status.ok() && said.failed == 0 && said.started == 0 && said.mask_complete == 0 &&
+            said.calibration_complete == 0 && said.made == 0 && said.completions == 0 &&
+            said.text.find("Field-mask publication superseded") != std::string::npos,
+        "a rotation's mask that a newer rotation superseded: " + said.counts());
+    said = stitch(superseded);
+    expect(
+        !said.status.ok() && said.failed == 0 && said.started == 0 && said.made == 0 && said.completions == 0 &&
+            said.text.find("Field-mask publication superseded") == std::string::npos,
+        "the next pair of a stitcher whose mask was superseded: " + said.counts());
+
+    // A stitcher that announced the start prints on such a return what it always did: the start, and no
+    // failure record after it. A classified calibration, and a playing stitcher with no authorization.
+    const fs::path announced = parent_dir / "rink-mask-records-announced";
+    const std::string announced_hugin = write_calibrated_game(announced, "fourth");
+    const fs::path announced_settings = announced / "_hockeymon/config.yaml";
+    const auto started_alone = [](const Said& said) {
+      return !said.status.ok() && said.started == 1 && said.failed == 0 && said.mask_complete == 0 &&
+          said.calibration_complete == 0 && said.made == 0 && said.completions == 0 && said.phases == 2;
+    };
+    Playing classified_failure = launch(announced, announced_hugin, "run-4");
+    said = stitch_while(classified_failure, announced_settings, automatic, "rink_mask_frame_time: [1, 2]");
+    expect(started_alone(said), "a classified stitcher's mask whose frame time cannot be read: " + said.counts());
+    Playing unturned_failure = launch(announced, announced_hugin, "");
+    said = stitch_while(unturned_failure, announced_settings, automatic, "rink_mask_frame_time: [1, 2]");
+    expect(
+        started_alone(said),
+        "a playing stitcher's mask with no authorization whose frame time cannot be read: " + said.counts());
   }
   gst_object_unref(bus);
   gst_object_unref(owner);
