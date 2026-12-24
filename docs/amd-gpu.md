@@ -2553,6 +2553,15 @@ that is not zero the launch's corners reach the stitcher behind the rotation
 they belong to, in both modes. The game was left with the turned output, its
 mask, the corners chosen on it and its own rotation unsaved.
 
+`amd_live_rotation_test` has the case, `read_through_turn`, on its own game
+with a one-cell layout and the overlay hidden: a reading at every pair before
+the turn, none from the turned output's pairs until corners are chosen on it,
+readings again from the picture the selection was made on, and the stitcher
+given the chosen corners once. It passes on the RX 9060 XT, and fails there
+with the hand-over at the run's turn removed and with the corners taken for
+the launch's output ("The stitcher was not given the corners chosen on the
+turned output, once"). It was not run on the Radeon 780M.
+
 A rotation and a selection do not overlap. Whichever comes second is refused by
 name and changes nothing:
 

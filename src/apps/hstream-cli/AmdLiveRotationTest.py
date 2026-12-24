@@ -1495,6 +1495,89 @@ def main():
             del result["around"]
             return result
 
+        def read_through_turn():
+            """A run that reads the scoreboard through a layout is turned, with the overlay hidden. The reader
+            reads the launch's corners at every pair until the turn. The turned output's epoch retires them: the
+            cropper drops them at that output's first frame, and no reading is published from the turned output
+            until corners are chosen on it. The selection saved there is read from the picture the cropper held,
+            and the stitcher, which leaves the corners a reader reads untoned, is given those corners once, for
+            the turned output. The layout is the lifecycle list's one digit cell: what it reads here is nobody's
+            board, and only whether a reading is published is held."""
+            write_corners()
+            to = 13 if game.rotation() != 13 else 15
+            layout = root / "read-through-turn.json"
+            layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
+                                          "size": [639, 320],
+                                          "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
+            # A thousand readings a second publish at every pair.
+            reading = "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+            chosen = [[120, 110], [320, 110], [320, 190], [120, 190]]
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            dropped = "Scoreboard overlay disabled by configured sentinel"
+            loaded = "Loaded scoreboard perspective polygon from config reload"
+            given = "hmstitcher: scoreboard corners to leave untoned: "
+            published = "HSTREAM_SCOREBOARD_READING "
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "q1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit q1")
+                return None
+
+            def opened(found):
+                assert game.corners() is None, ("The rotation kept the old output's corners", game.corners())
+                code, body = selector(found, "/save", points=chosen)
+                assert code == 200, (code, body[:200])
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (lambda line: loaded in line, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(reading, seconds=20), env, steps, limit=400), steps,
+                             "a rotation of a run that reads the scoreboard")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending() and game.corners() == chosen, game.saved()["rink"]
+
+            def first(text, begin=0):
+                return next((index for index in range(begin, len(log)) if log[index].startswith(text)), None)
+
+            admitted = first("HSTREAM_AMD_ROTATION status=admitted ")
+            dropped_at = first(dropped, admitted)
+            loaded_at = first(loaded, dropped_at or 0)
+            assert None not in (admitted, dropped_at, loaded_at), (admitted, dropped_at, loaded_at)
+
+            def between(text, begin, end):
+                return sum(line.startswith(text) for line in log[begin:end])
+
+            before = between(published, 0, admitted)
+            turned_pairs = between("HSTREAM_AMD_FRAME ", dropped_at, loaded_at)
+            quiet, after = between(published, dropped_at, loaded_at), between(published, loaded_at, len(log))
+            result = dict(frames=frames(log), read_before=before, turned_pairs=turned_pairs, read_turned=quiet,
+                          read_after=after)
+            print(json.dumps(dict(read_through_turn=result)), flush=True)
+            assert before >= 10, ("The launch's corners were not read at every pair before the turn", result)
+            assert turned_pairs >= 10 and quiet == 0, (
+                "A reading was published from the turned output before corners were chosen on it", result)
+            assert after >= 10, ("The corners chosen on the turned output were not read", result)
+            # The stitcher is given the launch's corners in its settings, without a line. The one line is the
+            # selection's, with the corners as the cropper wrote them, after the selection's record.
+            handed = [index for index, line in enumerate(log) if line.startswith(given)]
+            wanted = given + ",".join("%f" % value for point in chosen for value in point) + "\n"
+            assert len(handed) == 1 and log[handed[0]] == wanted and handed[0] > loaded_at, (
+                "The stitcher was not given the corners chosen on the turned output, once", [log[i] for i in handed])
+            return result
+
         def captured_in_mask():
             """A capture of the preview asked for while a rotation's mask is being made is answered with the
             picture the window shows, while the mask is still being made: the run is as quiet as it gets
@@ -1699,7 +1782,7 @@ def main():
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
                  archive_turned_twice, selector_open, selection_and_epoch, unselected_at_start, selected_after_turn,
-                 captured_in_mask, captured_when_paused, automatic_mask, default_runner)
+                 read_through_turn, captured_in_mask, captured_when_paused, automatic_mask, default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:
