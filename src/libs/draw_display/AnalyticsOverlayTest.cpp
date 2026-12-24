@@ -114,7 +114,7 @@ std::array<float, 4> SampleSprite(const a::CommandList& commands, const a::detai
       const int sx = ix + i, sy = iy + j;
       if (sx < 0 || sx >= width || sy < 0 || sy >= height)
         continue;
-      const auto* pixel = sprite.rgba + c.reserved + (sy * width + sx) * 4;
+      const auto* pixel = sprite.rgba + (sy * width + sx) * 4;
       const float alpha = pixel[3] / 255.0F, weight = alpha * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
       for (int channel = 0; channel < 3; ++channel)
         value[channel] += pixel[channel] / 255.0F * weight;
@@ -261,6 +261,8 @@ void PixelTests() {
     auto sprite = std::make_shared<std::vector<uint8_t>>(
         std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 255, 0});
     Check(commands.AddImage(24, 4, 34, 14, {sprite->data(), 2, 2, sprite}), "sprite rejected");
+    auto second_sprite = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{0, 0, 255, 255});
+    Check(commands.AddImage(34, 4, 44, 14, {second_sprite->data(), 1, 1, second_sprite}), "second sprite rejected");
     image.Reset(stream.value);
     auto first = compositor.Render(image.view, commands, stream.value);
     Check(first.status == a::RenderStatus::kOk && first.launched, "pixel render failed");
@@ -276,7 +278,7 @@ void PixelTests() {
     image.Reset(stream.value);
     const auto fourth = compositor.Render(image.view, commands, stream.value);
     Check(
-        fourth.upload_bytes + 16 == third.upload_bytes && image.Read(stream.value) == result,
+        fourth.upload_bytes + 20 == third.upload_bytes && image.Read(stream.value) == result,
         "unchanged sprite was uploaded again");
     const auto before = compositor.counters();
     a::CommandList offscreen;
@@ -310,6 +312,26 @@ void SpriteCacheIdentity() {
   const auto wide = draw(pixels->data() + 4, 2);
   Check(wide[256] == 0 && wide[257] == 255 && wide[258] == 0, "resized sprite changed its first pixel");
   Check(wide[260] == 0 && wide[261] == 0 && wide[262] == 255, "same-owner sprite dimensions were cached");
+}
+void MissingFontSpriteUpload() {
+  Stream stream;
+  Image image(16, 16, a::PixelFormat::kRgba8);
+  image.Reset(stream.value);
+  auto pixels =
+      std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255});
+  a::Compositor compositor({}, "/not-present/hstream-test-font.ttf");
+  a::CommandList commands;
+  for (int i = 0; i < 6; ++i) {
+    commands.Clear();
+    const uint32_t width = i % 2 + 1;
+    Check(commands.AddImage(0, 0, width, 1, {pixels->data(), width, 1, pixels}), "missing-font sprite rejected");
+    Check(commands.AddText(0, 4, 10, "1", {1, 1, 1, 1}), "missing-font text rejected");
+    Check(
+        compositor.Render(image.view, commands, stream.value).status == a::RenderStatus::kFontUnavailable,
+        "missing font did not suppress changing sprites");
+  }
+  Check(compositor.counters().h2d_calls == 0, "missing font uploaded sprite or command bytes");
+  Check(image.Read(stream.value) == image.original, "missing font changed output pixels");
 }
 void EncoderFormatTests() {
   Stream stream;
@@ -765,6 +787,7 @@ int main(int argc, char** argv) {
       return 0;
     PixelTests();
     SpriteCacheIdentity();
+    MissingFontSpriteUpload();
     TriangleAndMappedPixels();
     EncoderFormatTests();
     ExplicitYuvTests();
