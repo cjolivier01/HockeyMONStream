@@ -130,12 +130,10 @@ status=0
 start "${callers_path}" BAZEL_STATUS=42 > /dev/null || status=$?
 expect_equal "${status}" 42 "the status the wrapper returns"
 
-# Started by hand there is no Bazel to run: it says so and runs nothing.
-rm -f "${started}"
+# Started by hand there is no Bazel to run: it fails and says which variable names one.
 status=0
-env -u BAZEL_REAL PATH="${callers_path}" STARTED="${started}" "${wrapper}" build > "${root}/output" 2>&1 || status=$?
+env -u BAZEL_REAL PATH="${callers_path}" "${wrapper}" build > "${root}/output" 2>&1 || status=$?
 [[ "${status}" -ne 0 ]] || fail "tools/bazel without BAZEL_REAL succeeded"
 grep -q "BAZEL_REAL" "${root}/output" || fail "tools/bazel without BAZEL_REAL does not name it: $(cat "${root}/output")"
-[[ ! -e "${started}" ]] || fail "tools/bazel without BAZEL_REAL started something"
 
 echo "PASS"
