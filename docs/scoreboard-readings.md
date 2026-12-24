@@ -24,9 +24,12 @@ next Play publishes for the generated graphic and the reading records. It
 goes from 1 to the frame rate Program plays the selected recording at, rounded
 up: 59.94 frames a second give 60, and a pair filmed at two rates plays at the
 slower camera's. The desktop reads that rate from the header of each camera's
-first chapter. Until it has it, and for a live source, the control goes up to
-1000, the reader's own limit, and a run asked for more than its recording has
-publishes at every frame. A value saved above the frame rate stays as saved.
+first chapter. Until it has it, and for a live source or recordings that give
+none, the control goes up to 1000, the reader's own limit: a run publishes no
+more than one reading a frame, whatever it is asked for. A value saved above
+the frame rate stays as saved. One the reader would refuse, such as 0 or 1001,
+does not load: the desktop names the range and holds Save Preset and Play
+until `config.yaml` is corrected and the game loaded again.
 The number does not change how often the board itself is read: see
 [When it reads](#when-it-reads).
 
@@ -91,9 +94,11 @@ the scoreboard off, and plays.
 `rink.scoreboard.readings.per_second` is how many readings a second Program
 publishes: a whole number from 1 to 1000. The default is 1. Ten a second
 follow the tenths of the last minute, and a number at or above the
-recording's frame rate publishes at every frame. The number does not change
-how often the board is read, and the reads around a frame decide what is
-published at it: see [What the reader publishes](#what-the-reader-publishes).
+recording's frame rate publishes at every frame of a recording whose frame
+times are exact: [When it reads](#when-it-reads) has the rule. The number
+does not change how often the board is read, and the reads around a frame
+decide what is published at it: see
+[What the reader publishes](#what-the-reader-publishes).
 On each due frame, Program immediately emits a line beginning
 with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
 is the game presentation time of that frame, including the recording start/seek
@@ -382,12 +387,18 @@ clock above 1:01.
 published: at the first frame, and then at the first frame at or after each
 multiple of one second divided by it from there. That step is kept in whole
 nanoseconds, rounded down, so 60 a second are due 16,666,666 ns apart and
-publish at every frame of a recording at 60 or at 59.94 frames a second. A
-container that rounds its frame times, as Matroska does to the millisecond,
-can put two frames less than a step apart, and the second is then not due: a
-Matroska recording at 60 frames a second has frames 16 ms apart, and takes 63
-readings a second to publish at every frame. A start, a seek, a change of
-corners and a timestamp that goes back each begin again with a first frame.
+publish at every frame of a recording at 60 or at 59.94 frames a second whose
+frame times are exact. A frame is passed by only when no multiple of the step
+falls after the frame before it and at or before it. A rate whose step is not
+above the shortest gap between two frames therefore publishes at every frame,
+however long the recording. A container that rounds its frame times makes
+some gaps shorter than a frame. Matroska keeps them to the millisecond, and
+its recording at 60 frames a second has frames 16 and 17 ms apart: 63
+readings a second, due 15,873,015 ns apart, publish at every frame of it
+whatever its length. With frame times rounded to the nearest millisecond, 62
+pass no frame by for 12.9 hours and 61 for 93 minutes, and 60 pass every
+third frame by for the first 2.3 hours. A start, a seek, a change of corners
+and a timestamp that goes back each begin again with a first frame.
 
 A frame is not read for being due. Between two reads a reading is what the
 reads before it give at that frame, so two rates publish the same reading at
