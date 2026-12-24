@@ -17,6 +17,14 @@ The engine is HockeyMON's, pinned as `@hm`
 in `src/libs/tracking/ProgramCameraConfig.cpp` and
 `src/libs/tracking/ProgramCameraMapping.cpp`.
 
+Camera subject selection first ranks all tracked people by bounding-box area.
+The referee/goalie switches then remove their roles, and the largest-count filter
+uses only the still-eligible members of the original largest N. It does not
+replace an excluded ref with a smaller skater. Size filtering preserves three
+eligible subjects before the independent percentage filter. NVIDIA, AMD and
+Camera Experiments share this selection through `CameraRoleFilter.h` and
+HockeyMON's `PlayerSizeFilter.h`; see [player size filtering](player-size-filtering.md).
+
 ## The three stages
 
 Each frame produces three boxes in order, and each is the next one's
@@ -322,3 +330,19 @@ excluded people. It never reruns detection or recalibrates the panorama.
 Unchecked overrides retain the historical filtered policy inputs; unidentified
 roles cannot be guessed from current detector files. See
 [camera experiments](camera-experiments.md#preview-tabs-and-play-tracking-controls).
+
+New recordings retain exact pre-role TLBR boxes for largest-person ranking:
+`ranking_tracks` in the CSV replay sidecar and `camera_box_tlbr` in SQLite track
+attributes. Separately rounded TLWH can reverse near area ties after scaling,
+so current checkpoints require exact excluded-role boxes when verifying this
+filter. Older checkpoints retain their original role-first verification; new
+trials on those recordings use the archived TLWH for excluded roles and can
+differ at near ties. No database schema change is needed.
+
+Python camera-only capture stores ordered exact boxes in a per-frame
+`native-ranking` configuration event instead of raw track attributes. This keeps
+largest-count replay and trials exact without requiring the tracking save stage.
+Changing referee/goalie exclusions still requires archived class observations.
+Older camera-only recordings without ranking metadata cannot recompute a
+largest-count baseline or trial; they remain available for recorded-only
+playback and for trials that leave an already-disabled largest filter off.
