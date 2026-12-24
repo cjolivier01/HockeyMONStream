@@ -53,3 +53,8 @@ tuning and consumes the settings at launch. No video readback is added.
 
 A checkpoint's validation score does not establish accuracy on every rink.
 Review the role labels on the actual game before relying on role-based framing.
+
+Largest-person selection ranks everyone before these camera-only role exclusions.
+An excluded referee or goalie in the largest N consumes that slot; a smaller
+excluded person does not. See [player size filtering](player-size-filtering.md)
+for ties, sparse frames and the separate percentage filter.

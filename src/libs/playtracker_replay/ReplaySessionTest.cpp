@@ -54,7 +54,8 @@ std::string fixture(
     std::size_t ticks = 300,
     bool continuous = false,
     bool zooming = false,
-    bool roles = false) {
+    bool roles = false,
+    int role_size_policy = 0) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
   // A zooming recording keeps the frame's dead bands and spreads its skaters
@@ -73,6 +74,10 @@ std::string fixture(
     document["play-tracker"]["person-roles"]["referee"] = 2;
     document["play-tracker"]["ignore-referees"] = true;
     document["play-tracker"]["ignore-goalies"] = true;
+    if (role_size_policy) {
+      document["play-tracker"]["ignore-largest-bbox"] = true;
+      document["play-tracker"]["ignore-largest-bbox-count"] = 1;
+    }
     config = YAML::Dump(document);
   }
   auto created = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(config)["play-tracker"]);
@@ -137,16 +142,23 @@ std::string fixture(
                                 : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
         const int class_id = roles ? int(player / 4) : 0;
+        const float box_width = role_size_policy ? (class_id == 2 ? 400 : 44 + player * 5) : 44;
         if (class_id == 0) {
           ids.push_back(player + 1);
-          boxes.emplace_back(x, y, x + 44, y + 95);
+          boxes.emplace_back(x, y, x + box_width, y + 95);
         }
-        sample.tracks.push_back({player + 1, x, y, 44, 95, 1, class_id});
+        sample.tracks.push_back({player + 1, x, y, box_width, 95, 1, class_id});
       }
     }
-    const auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
+    auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
+    if (role_size_policy == 1 && !captured.checkpoint.empty()) {
+      auto state = hm::play_tracker::deserialize_snapshot(captured.checkpoint);
+      state.implementation = hm::play_tracker::kPlayTrackerSnapshotBeforeRoleSize;
+      captured.checkpoint = hm::play_tracker::serialize_snapshot(state);
+    }
     if (!(skipped_tick && tick == 85))
-      previous_results = DsPlayTrackerStepCpu(&tracker, ids, boxes);
+      previous_results =
+          DsPlayTrackerStepCpu(&tracker, ids, boxes, role_size_policy == 2 ? std::optional<int>(0) : std::nullopt);
     for (const auto& box : previous_results.tracking_boxes)
       sample.policy_boxes.push_back({box.left, box.top, box.width(), box.height()});
     if (guided && !sample.policy_boxes.empty()) {
@@ -594,6 +606,49 @@ int main(int argc, char** argv) {
       check(
           (*roles)->RunTrial("historical filtering", DsPlayTrackerRuntimeTuning{}).ok(),
           "Unknown roles retain historical replay when overrides are unchecked");
+    }
+    // Both storage formats preserve old role-first verification. New recordings
+    // and new trials count the foreground referee toward the largest slot.
+    for (int policy : {1, 2}) {
+      const auto base = directory / ("role-size-" + std::to_string(policy));
+      for (const auto& recording :
+           {fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+                base / "db", false, false, 3840, 2160, 10, false, 100, true, false, true, policy),
+            fixture<>(base / "csv", false, false, 3840, 2160, 10, false, 100, true, false, true, policy)}) {
+        auto options = drawing_options;
+        options.manifest_path = recording;
+        options.start_seconds = 3.5;
+        options.duration_seconds = 3;
+        auto session = ReplaySession::Prepare(options);
+        check(session.ok(), session.status().ToString());
+        DsPlayTrackerRuntimeTuning unchanged;
+        auto trial = (*session)->RunTrial("current role and size selection", unchanged);
+        check(trial.ok(), trial.status().ToString());
+        DsPlayTrackerRuntimeTuning off;
+        off.ignore_largest_bbox_count = 0;
+        auto no_size = (*session)->RunTrial("ref already largest", off);
+        check(no_size.ok(), no_size.status().ToString());
+        check(
+            same_frames(trial->frames, no_size->frames),
+            "Foreground refs consume the largest slot, including without role overrides");
+        check(same_frames(trial->frames, (*session)->baseline()), "Baseline uses the current selection rule");
+        const auto export_path = (base / "current-trial.yaml").string();
+        check((*session)->SaveTrial(export_path, *trial, MediaBinding{}).ok(), "Save overlapping role trial");
+        const auto exported = YAML::LoadFile(export_path);
+        check(
+            exported["frames"][0]["largest_bbox_count"].as<int>() == 0,
+            "Saved eligible tracks carry the effective per-frame largest count");
+        check(
+            same_frames((*session)->original(), (*session)->baseline(), .02) == (policy == 2),
+            "Only old role-first recordings differ from the recomputed baseline");
+        DsPlayTrackerRuntimeTuning two;
+        two.ignore_largest_bbox_count = 2;
+        two.ignore_referees = true;
+        auto two_refs = (*session)->RunTrial("two foreground refs", two);
+        check(
+            two_refs.ok() && same_frames(two_refs->frames, no_size->frames),
+            "Multiple foreground refs consume multiple largest slots");
+      }
     }
     DsPlayTrackerRuntimeTuning filtered;
     filtered.ignore_largest_bbox_count = 2;

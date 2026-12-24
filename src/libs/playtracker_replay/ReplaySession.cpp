@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
+#include "hockeymon/csrc/play_tracker/PlayerSizeFilter.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/recording/Database.h"
@@ -319,6 +320,32 @@ Sample role_filtered(const Sample& sample, const DsPlayTrackerRuntimeTuning& tun
   }
   return result;
 }
+// Exact inputs retain the eligible boxes; original telemetry retains excluded
+// roles and input order. Recombine only for ranking, never for camera subjects.
+int largest_count_for_sample(const Sample& sample, const hm::play_tracker::PlayTrackerConfig& config) {
+  const int count = config.ignore_largest_bbox ? config.ignore_largest_bbox_count : 0;
+  if (!count || sample.roles.empty())
+    return count;
+  require(sample.role_identity_complete, "Largest-person ranking requires original role observations");
+  std::map<size_t, hm::BBox> boxes;
+  for (size_t i = 0; i < sample.ids.size(); ++i)
+    require(boxes.emplace(sample.ids[i], sample.boxes[i]).second, "Duplicate replay person identity");
+  std::set<size_t> included(sample.ids.begin(), sample.ids.end());
+  for (const auto& role : sample.roles)
+    boxes.emplace(role.id, role.box);
+  std::vector<hm::BBox> ordered;
+  std::vector<bool> keep;
+  for (const auto id : sample.observed_ids) {
+    const auto found = boxes.find(id);
+    if (found != boxes.end()) {
+      ordered.push_back(found->second);
+      keep.push_back(included.count(id));
+      boxes.erase(found);
+    }
+  }
+  require(boxes.empty(), "Original observations do not cover camera subjects");
+  return hm::play_tracker::largest_count_after_role_filter(ordered, keep, count);
+}
 struct StartingState {
   Snapshot snapshot;
   hm::play_tracker::PlayTrackerConfig base;
@@ -340,6 +367,7 @@ Tracker restore(const StartingState& state) {
     tracker.play_tracker_config.play_detector.overshoot_scale_speed_ratio =
         *state.snapshot.detector.overshoot_scale_override;
   tracker.has_received_tracks = state.has_received_tracks;
+  tracker.largest_before_roles = state.snapshot.implementation == hm::play_tracker::kPlayTrackerSnapshotImplementation;
   return tracker;
 }
 // A recorded checkpoint holds the camera the replay already has; the parity
@@ -451,7 +479,10 @@ Frame step(
   result.rink_camera = previous.rink_camera;
   hm::play_tracker::PlayTrackerResults output;
   if (sample.stepped) {
-    output = DsPlayTrackerStepCpu(tracker, sample.ids, sample.boxes);
+    const auto count = recorded && !tracker->largest_before_roles
+        ? std::nullopt
+        : std::optional<int>(largest_count_for_sample(sample, tracker->play_tracker_config));
+    output = DsPlayTrackerStepCpu(tracker, sample.ids, sample.boxes, count);
     result.fast.reset();
     result.follower.reset();
     if (!output.tracking_boxes.empty()) {
@@ -1483,6 +1514,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
         auto created = DsPlayTrackerCreateCpuTracker(sample.arena, legacy_yaml);
         require(created.ok(), created.status().ToString());
         reference = std::move(*created);
+        reference->largest_before_roles = false;
         for (const auto& tuning : accumulated) {
           const auto status = DsPlayTrackerApplyCpuRuntimeTuning(&*reference, tuning);
           require(status.ok(), status.ToString());
@@ -1761,6 +1793,9 @@ absl::Status ReplaySession::SaveTrial(
         stitching["cameras"].push_back(camera);
       }
     }
+    auto trial_tracker = restore(impl_->start);
+    const auto tuning_status = DsPlayTrackerApplyCpuRuntimeTuning(&trial_tracker, trial.tuning);
+    require(tuning_status.ok(), tuning_status.ToString());
     bool observed = impl_->start.has_received_tracks;
     for (size_t i = 0; i < trial.frames.size(); ++i) {
       check_cancel(cancelled);
@@ -1777,6 +1812,7 @@ absl::Status ReplaySession::SaveTrial(
       row["sample_id"] = frame.sample_id;
       row["pts_ns"] = frame.pts_ns;
       row["stepped"] = sample.stepped;
+      row["largest_bbox_count"] = largest_count_for_sample(sample, trial_tracker.play_tracker_config);
       for (size_t j = 0; j < sample.ids.size(); ++j) {
         YAML::Node track;
         track.push_back(uint64_t(sample.ids[j]));

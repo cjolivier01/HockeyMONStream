@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "hstream/src/libs/detection/RinkDetectionMask.h"
+#include "hstream/src/libs/tracking/CameraRoleFilter.h"
 #include "hstream/src/libs/tracking/ProgramCameraConfig.h"
 
 namespace hm::tracking {
@@ -148,19 +149,22 @@ absl::StatusOr<std::optional<hm::BBox>> ProgramCamera::Process(const std::vector
     }
     std::vector<size_t> ids;
     std::vector<hm::BBox> boxes;
+    std::vector<bool> keep;
     for (const auto& track : tracks) {
       const auto& p = track.box;
-      // Only players steer the camera, matching DsPlayTrackerProcessFrame.
-      if (p.class_id != 0 && (p.class_id != impl.referee || impl.ignore_referees) &&
-          (p.class_id != impl.goalie || impl.ignore_goalies))
+      // Rank all people, including excluded roles, matching the NVIDIA path.
+      if (p.class_id != 0 && p.class_id != impl.referee && p.class_id != impl.goalie)
         continue;
+      keep.push_back(!(
+          (p.class_id == impl.referee && impl.ignore_referees) || (p.class_id == impl.goalie && impl.ignore_goalies)));
       ids.push_back(track.id);
       boxes.emplace_back(p.left, p.top, p.right, p.bottom);
     }
+    const int largest_count = FilterCameraRoles(ids, boxes, keep, impl.config);
     impl.observed |= !boxes.empty();
     std::optional<hm::BBox> crop;
     if (impl.observed) {
-      auto result = impl.camera->forward(ids, boxes);
+      auto result = impl.camera->forward(ids, boxes, false, largest_count);
       if (result.tracking_boxes.empty())
         return absl::InternalError("Program camera produced no follower box");
       crop = result.tracking_boxes.back();

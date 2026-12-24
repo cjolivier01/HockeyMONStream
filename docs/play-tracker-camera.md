@@ -17,6 +17,14 @@ The engine is HockeyMON's, pinned as `@hm`
 in `src/libs/tracking/ProgramCameraConfig.cpp` and
 `src/libs/tracking/ProgramCameraMapping.cpp`.
 
+Camera subject selection first ranks all tracked people by bounding-box area.
+The referee/goalie switches then remove their roles, and the largest-count filter
+uses only the still-eligible members of the original largest N. It does not
+replace an excluded ref with a smaller skater. Size filtering preserves three
+eligible subjects before the independent percentage filter. NVIDIA, AMD and
+Camera Experiments share this selection through `CameraRoleFilter.h` and
+HockeyMON's `PlayerSizeFilter.h`; see [player size filtering](player-size-filtering.md).
+
 ## The three stages
 
 Each frame produces three boxes in order, and each is the next one's
