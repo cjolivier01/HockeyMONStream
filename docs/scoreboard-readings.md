@@ -441,9 +441,10 @@ leading digit out still reads it as unlit: on the Dublin boards that begins
 at about 240 of 255.
 
 A digit can have segments that never light. A layout names them
-(`dead_segments`, step 7 below), and the reader leaves them out of everything
-it measures of that digit: which segment is the strongest, which are lit, and
-which numeral they make. The digit is read by the segments that work. Two
+(`dead_segments`, step 7 below), and the reader leaves them out of what it
+reads of that digit: which segment is the strongest, which are lit, which
+numeral they make and how bright the digit is. The digit is read by the
+segments that work. Two
 numerals whose working segments are the same look alike on it: without its
 top bar a 7 is a 1, without its middle bar an 8 is a 0, without its upper
 left stroke a 9 is a 3. Such a digit reads as all the numerals it shows that
@@ -454,6 +455,13 @@ plain read. Two to eight are the read's alternatives, and
 eight are no read. A neighbour's glow lights the two strokes of a 1, and a 1
 that such glow explains is taken for unlit: on a digit with dead segments
 that holds for every numeral that shows like a 1.
+
+Whether a cell is dark is still asked of all its pixels. Light on a segment
+that is named dead changes nothing on a lit digit. On an unlit digit it can
+make the cell unreadable where it would be blank, and with three or more
+segments named dead it can read as a numeral of next to no brightness, because
+their light reaches the place of a working segment: on drawn digits 21 of the
+91 sets a layout may name did, and no set of one or two segments.
 
 With a `clock_registration_radius`, the game clock's separator places the
 whole board (step 5 below). Corners picked a few pixels off still move the
@@ -578,10 +586,15 @@ from a read with alternatives: a number is unknown for as long as it shows a
 value that two numerals share. The same goes for a first digit that was unlit
 and lights as a numeral which shows like 0. On a tens digit without its
 middle bar, 85 after 5 reads as 5 or 85 and is unknown, and so is 85:23 after
-5:23 on a clock. And a clock that is
-set by hand to a value that shows like the second after the one it left is
-published as that second until it changes again: where 7 shows as 1, a clock
-set from 1:18 to 1:11 reads 1:17.
+5:23 on a clock.
+
+A clock that changes to a value which shows like the one it left, or like
+the second after that, is not seen to change. Its reads continue the old
+clock, and that is what is published until the value changes again. The clock
+can be set by hand, or its row can pass to another penalty. Where 7 shows as
+1, a clock set from 1:18 to 1:11 reads 1:17, one set from 1:17 to 1:11 stays
+1:17, and a row that passes from a penalty at 0:27 to one with 0:21 left
+shows 0:27 until 0:20.
 
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
@@ -637,10 +650,13 @@ recognizer.
    bottom bar, `e` lower left, `f` upper left and `g` the middle bar, each at
    most once, and an empty string for a digit that is whole. A set that holds
    every segment of some numeral is refused, because that numeral would look
-   like a dark digit: `b` and `c` together are the whole of a 1. Take the dead
-   segments from footage that shows several numerals in the position, and
-   check that the segment stays dark on every numeral that should light it.
-   [What one read gives](#what-one-read-gives) says how such a digit reads.
+   like a dark digit: `b` and `c` together are the whole of a 1. A field with
+   two formats needs the list in each format that has the digit: a format
+   without it reads the digit whole, and takes a 7 without its top bar for a
+   plain 1. Take the dead segments from footage that shows several numerals
+   in the position, and check that the segment stays dark on every numeral
+   that should light it. [What one read gives](#what-one-read-gives) says how
+   such a digit reads.
 
 For each read, the reader rectifies the board, measures the bright strokes and
 dark gaps, and accepts an exact seven-segment pattern with sufficient contrast.
@@ -910,8 +926,11 @@ agreed with it, and the one that did not, a penalty digit, is the reference's
 
 The home penalty clock lit four times, each time at 2:00, which these digits
 show like no other value. Its three unread readings are the first after it
-lit; the reference has no value for the fourth. It was never read while
-dark. 1,465 of its reads had alternatives, and each was published as the
+lit; the reference has no value for the fourth. Its last value stayed
+published for 0.2 s after each of the four times it went dark, 8 readings
+that the comparison counts as lit and that the layout shipped before did not
+read; beyond those it was never read while dark. 1,465 of its reads had
+alternatives, and each was published as the
 value the board showed. The clock was once set from 2:00 to 4:00 and counted
 down from there. From 3:59 until it left 3:00, where it stood for 29 s, every
 read of the row is 3 or 9 minutes: for 88 s, 879 reads had alternatives, 5
@@ -940,10 +959,10 @@ readings, and at 5 right on 2,680, with the home score on 1,692 and the
 period on 3,034. Two directions together are worse than each: 5 right and 3
 down gave 10 wrong values in tenths.
 
-The home penalty clock follows its own colon. It read the same 7,177
-readings with the layout moved up to 4 pixels in any one direction, 5 pixels
-right, and 2 pixels in two directions at once. 5 pixels left lost 668 of them
-and gave none wrong.
+The home penalty clock follows its own colon. It was right on 7,177
+readings, wrong on none and not read on 3 at every place named here, and at 4
+pixels left, 5 down and 2 pixels in two directions at once. 5 pixels left
+lost 668 of the 7,177 and gave none wrong.
 
 Program read the whole recording twice on an RTX 4090, with the layout
 shipped before and with this one, a reading every 100 ms: 49,130 readings
@@ -964,10 +983,12 @@ the four times it lit. The six of the home penalty clock are of that kind:
 the one or two around its first lit frame, three of the four times it lit,
 and one 0.2 s after it went dark, which the comparison still counts as lit.
 The reference has no value where it lit the other time, 1,842 s into the
-recording. It was published on 7,186 readings in four stretches and on none
-of the 41,936 at which it was dark. The five other fields were published as
-by the reader and the layout before this row was mapped, on every one of the
-49,130 readings.
+recording. It was published on 7,186 readings in four stretches. Nine of them
+are its last value after the row went dark, two or three each time, which
+the comparison counts as lit; beyond those it was published on none of the
+41,936 readings at which the row was dark. The five other fields were
+published as by the reader and the layout before this row was mapped, on
+every one of the 49,130 readings.
 
 The reference has no value for the game clock on 170 readings, 15 moments at
 which a clock in tenths stops or starts, so the table counts none of them as
