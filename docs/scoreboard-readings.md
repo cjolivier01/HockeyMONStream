@@ -209,14 +209,31 @@ The stitcher takes the corners at launch. The run also gives it the corners of
 every selection saved while it runs, a game's first one included. On NVIDIA it
 gives it the corners a `scoreboard-perspective-polygon` command gives the
 cropper as well; the AMD runners refuse that command. A stitcher that a seek
-rebuilds is given them again. A high-bit stitch still tones the board in these
-cases:
+rebuilds is given its output epoch and then its corners again.
 
-- The frames already stitched when a selection is saved keep their tone. In a
-  game's first run, where the selector opens on the first frame, the board
-  was still toned one frame after the first reading and untoned from three
-  frames after it. The first reading of such a run comes from a toned board,
-  and a toned board can read wrong: see the next case but one.
+The stitcher has the corners later than the cropper, and some corners it is
+never given. So each stitched frame says what was done to it: whether the
+stitcher toned it, and inside which corners it did not. The cropper gives its
+reader a frame that was not toned, which is every frame of an 8-bit stitch
+and of a high-bit one whose shadow lift and exposure are both zero, and a
+toned frame whose untoned corners are the reader's, to a hundredth of a
+pixel. Any other frame is toned where the reader would sample it. The cropper
+passes it over and the reader forgets what it had: no reading is published
+and the generated graphic goes, until the first frame the reader is given,
+which publishes what it read. Program prints `Scoreboard readings wait for a
+frame the stitcher left untoned at their corners` when that begins and
+`Scoreboard readings resume after N frames the stitcher toned at their
+corners` when the reader reads again. No reading comes from a board the
+stitcher toned.
+
+A high-bit stitch still tones the board in these cases, and the reader waits
+through each:
+
+- The frames already stitched when a selection is saved keep their tone: the
+  picture the selector held, and the frames stitched before the run handed
+  the corners to its stitcher. They are not read. In a game's first run on an
+  RX 9060 XT the reader passed over one frame, and the first reading came
+  from the frame behind the selector's picture.
 - A rotation during Play, the desktop's Rotation control on NVIDIA and on the
   AMD streaming runner, retires the corners with the output the run leaves.
   The turned output's frames carry scoreboard corners of their own, none, and
@@ -225,29 +242,28 @@ cases:
   the reader stops there. No reading is published and the generated graphic
   goes, until **Select scoreboard** chooses corners on the turned output. The
   frames of the output the run leaves are read to the last, untoned.
-- Corners chosen on a turned output are read from the picture the selector
-  held, which was stitched before they were chosen and is toned whole. That
-  one reading can be wrong: in a run on the RX 9060 XT it gave 4:23 where the
-  board showed 4:28, and the 32 readings after it were right. Nothing yet
-  keeps the reader from a frame whose board the stitcher toned. The run gives
-  the corners to its stitcher twice: as corners, and with the turned output's
-  epoch again, as
-  that epoch's own, because a frame's own corners come first. The epoch keeps
-  its rotation and its authorization, so no mask is made. The stitcher leaves
-  the corners untoned from its next frame, and the cropper takes them once
-  more at the first frame that names them, which resets the reader. On the RX
-  9060 XT that was the first, second or third pair behind the selector's
-  picture, and on an RTX 5090 the third frame. The NVIDIA application also
-  records that epoch for a stitcher that a seek rebuilds (the rebuild by the
-  code and `pipeline_scoreboard_corners_test`; no seek was run). A Play at
-  another rotation drops the turned output's mask and corners and asks again.
+- Corners chosen on a turned output: the picture the selector held was
+  stitched before they were chosen and is toned whole. It is not read. Before
+  the cropper kept such frames from its reader that one reading could be
+  wrong: on the RX 9060 XT it gave 4:23 where the board showed 4:28. The run
+  gives the corners to its stitcher twice: as corners, and with the turned
+  output's epoch again, as that epoch's own, because a frame's own corners
+  come first. The epoch keeps its rotation and its authorization, so no mask
+  is made. The stitcher leaves the corners untoned from its next frame, and
+  the cropper takes them once more at the first frame that names them, where
+  the reader reads again. On the RX 9060 XT it had passed over two or three
+  frames by then, and on an RTX 5090 three. A Play at another rotation drops
+  the turned output's mask and corners and asks again.
 - A turn back to the rotation the corners were saved for brings them with it
   only while the turned output's mask is not yet published: the frames that
   follow carry those corners, and the board is read and untoned as before (by
   the code; not run with a reader). After that publication the game has no
   corners to bring, and the turn back is a rotation like any other.
 - Corners the cropper takes from the saved configuration by itself, after a
-  first selection was cancelled, reach the stitcher at the next Play.
+  first selection was cancelled, reach the stitcher at the next Play. Until
+  then the stitcher tones the board, and a run whose tone is not neutral
+  publishes no reading from those corners. **Select scoreboard** gives the
+  stitcher the corners it saves, in the same run.
 - A run with no layout in use tones the board, the frame the layout editor
   takes from that run included. A first layout drawn on a playing game's
   frame is therefore drawn on a toned board and read afterwards from an
@@ -255,18 +271,32 @@ cases:
   differ. With playback stopped the editor's frame is the one kept for
   rink-mask calibration, or comes from the recordings, and neither is toned.
 
+On NVIDIA a seek rebuilds the pipeline where it has a private browser
+preview, legacy source windows or standalone audio; other seeks keep the
+stitcher. The application records what it gave the cropper and the stitcher
+and gives it to the rebuilt ones. The stitcher takes corners for the
+rotation it has when it is given them, and a rebuilt one starts at the
+launch's, so it is given its output epoch first and its corners after it. An
+epoch that carries scoreboard corners of its own puts them on record in place
+of the corners recorded before: none for an output the run has turned to, the
+completed output's for a turn back to it. A graph rebuilt on a turned output,
+after that output's own angle was sent again, is therefore given the corners
+chosen on that output and none of an output the run has left
+(`pipeline_scoreboard_corners_test`; no seek was run on a pipeline). Where
+the two elements still disagree, the reader waits and publishes nothing.
+
 On AMD, Stitched playback and the streaming runner's Program always stitch in
 high bit depth and follow the same rule. Stitched playback takes the corners
 at launch only, and a rotation during it tones the turned picture whole. The
 streaming runner's Program also gives its stitcher the corners the operator
 chooses during the run, at the first picture of a game without corners or
 when the desktop asks for a selection; the pairs stitched before the run's
-next turn keep their tone. It gives the stitcher what a selection saved
-before it gives it another output, so corners chosen just ahead of a rotation
-hold for the frames still stitched of the output they were chosen on. The
-default AMD runner's Program stitches an untoned panorama and tones only its
-outputs, so its reader never sees the tone, and it has no rotation during
-Play.
+next turn keep their tone and are not read. It gives the stitcher what a
+selection saved before it gives it another output, so corners chosen just
+ahead of a rotation hold for the frames still stitched of the output they
+were chosen on. The default AMD runner's Program stitches an untoned panorama
+and tones only its outputs, so its reader never sees the tone, and it has no
+rotation during Play.
 
 ## Manage layouts
 
@@ -475,7 +505,9 @@ readings a second, due 15,873,015 ns apart, publish at every frame of it
 whatever its length. With frame times rounded to the nearest millisecond, 62
 pass no frame by for 12.9 hours and 61 for 93 minutes, and 60 pass every
 third frame by for the first 2.3 hours. A start, a seek, a change of corners
-and a timestamp that goes back each begin again with a first frame.
+and a timestamp that goes back each begin again with a first frame. So does,
+in Program, a frame the cropper keeps from the reader because the stitcher
+toned it at the reader's corners: the frame read after it is a first frame.
 
 A frame is not read for being due. Between two reads a reading is what the
 reads before it give at that frame, so two rates publish the same reading at
@@ -795,30 +827,34 @@ its lamps were not found, and it sits away from its boxes. The other fields
 were not read on at most 9.
 
 On an RX 9060 XT the streaming runner read every field right on the 150
-readings of a 15 s Program run. On a copy of the game without corners the
-same run opened the selector, and with the corners chosen there every field
-was right except the clock on the first two readings, which come from pairs
-stitched before the selection.
+readings of a 15 s Program run. A copy of the game without corners, started
+at 53:36, opened the selector. The clock stands at 4:28 there, which a toned
+board reads as 4:23 for seconds at a time. With the corners chosen, the
+cropper passed over one frame, stitched before the stitcher had the corners,
+and every field was right on all 50 readings of the five seconds, the first
+included.
 
-The same run was turned by one degree while it played. The 40 readings
+A run at 59:00 was turned by one degree while it played. The 40 readings
 before the turn were right. The turned output had no corners: its first 20
 pairs were played without a reading. With the corners chosen again there,
-the selector's own picture gave a reading at once, and the cropper took the
-corners from the stitcher's epoch two pairs later. Every field was right on
-that reading and on the 40 that followed, from an untoned board (2.27% of its
+the cropper passed over the selector's own picture and the pair behind it,
+and took the corners from the stitcher's epoch at the next. Every field was
+right on the 41 readings that followed, from an untoned board (2.26% of its
 values at 250 or more; 2.36% before the turn, and 4.22% on a toned board), and
-on the 50 after the turned output's own angle was sent again (2.32%). A launch
+on the 50 after the turned output's own angle was sent again (2.33%). A launch
 at the turned rotation read its 60 readings right, from an untoned board.
 
-Around 53:32 of that game the clock stands at 4:28, which a toned board
-reads as 4:23 for seconds at a time. A run turned and selected there gave one
-reading from the selector's own picture, without the clock, and then 70
-readings over seven seconds that were right in every field, and 31 more after
-the same angle was sent again. On an RTX 5090 the NVIDIA application did the
-same there: one reading without the clock, 70 right in every field from a
-board with 1.57% of its values at 250 or more, and 32 after the same angle. A
-build of it that does not give the stitcher its epoch again read 4:23 on 40
-of the 71 readings after the selection, from a board with 2.93%.
+A run turned at 53:32, with corners chosen ten pairs into the turned output,
+passed over two frames and then gave 71 readings over seven seconds that were
+right in every field, and 31 more after the same angle was sent again. With
+the corners chosen 225 pairs into the turned output, at 53:36.5, the picture
+the selector held once read 4:23. It now gives no reading: the reader passed
+over two frames and read 4:28 on the 33 readings after them. On an RTX 5090
+the NVIDIA application turned and selected there published nothing for three
+frames, then 72 readings right in every field from a board with 1.56% of its
+values at 250 or more, and 32 after the same angle. An earlier build of it
+that did not give the stitcher its epoch again read 4:23 on 40 of the 71
+readings after the selection, from a board with 2.93%.
 
 ### Sharks Ice
 
