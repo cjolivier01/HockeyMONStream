@@ -775,17 +775,21 @@ made from the score's digits was right at 50, unread on two pastes in three at
 62 and not right at 67, where a third of the 8s read as 3. No box from 54 to
 62 read every numeral of every kind at all three places.
 
-Those three places are the home window's, and the two further ones are known
+Two of those three places are the home window's, and the further one is known
 only within a few pixels. Beside the ones, a tens digit stands about 50 to the
-left. One that keeps the distance from the window's left edge that the ones
-digit keeps from its right edge stands 58 to 65 to the left, by the window's
-edges and the lit digit's first and last column on the median board, and one
-whose lit columns begin at the left edge 64 to 70, by the edges taken for the
-window and for the lit digit. The box at 58 read a 0 to a 7 of the score's
-digits up to 67. At 68 one example in three of its 0, of its 1 and of the
-made 7 read as the ones digit alone, and at 69 seven pastes in ten were not
-right, so a tens digit that begins at the window's edge can stand beyond what
-the box reads. The away window's left edge is 60 to 64 from its ones digit.
+left. One whose lit columns begin at the window's left edge stands 64 to 70 to
+the left, by the edges taken for the window and for the lit digit. One that
+keeps the distance from the left edge that the ones digit keeps from the right
+edge stands in that range too, 64 to 68 by the edges taken, because the ones
+digit ends at the right edge: in the rows where its stroke beside that edge is
+dark, the lower rows of a 2 and the upper rows of a 5, the digit's last lit
+column on the median board is within a pixel of the window's edge by luminance
+and two to three pixels inside it by the brightest channel. The 62 lies
+between the two places. The box at 58 read a 0 to a 7 of the score's digits up
+to 67. At 68 one example in three of its 0, of its 1 and of the made 7 read as
+the ones digit alone, and at 69 seven pastes in ten were not right, so a tens
+digit that begins at the window's edge can stand beyond what the box reads.
+The away window's left edge is 60 to 64 from its ones digit.
 
 With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
 one of any kind from 49. Every sixth frame of the game, read again with the

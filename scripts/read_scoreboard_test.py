@@ -1116,8 +1116,8 @@ class ScoreboardTest(unittest.TestCase):
             self.assertEqual((read["home_score"], read["away_score"], read["period"]), (10, 10, None), name)
             if name != "sharks-ice":
                 continue
-            # San Jose's tens digit may stand beside the ones (50 away), mirrored in the window (62) or at the
-            # window's left edge (67). A digit drawn at any of the three reads in the one box.
+            # San Jose's tens digit may stand beside the ones (50 away) or at the window's left edge (67); 62 is
+            # between the two. A digit drawn at any of the three reads in the one box.
             for side, (tens, ones) in zip(("home", "away"), scores):
                 for pitch in (50, 62, 67):
                     for number in range(1, 8):
