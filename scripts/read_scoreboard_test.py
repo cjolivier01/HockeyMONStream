@@ -1031,6 +1031,23 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(spec["illumination"], "red")
         # The last minute shows no lamp, and a digit's stroke 10 pixels from the colon passes for one.
         self.assertEqual(spec["clock_registration_radius"], 3)
+        # One size and one pitch still hold for a display that is moved or resized as a whole. These are
+        # the places measured on the board of tv-14-1-p1: each display's first digit box, the steps to
+        # its next digits and its lamps, then the two places the tenths format needs dark.
+        self.assertEqual((spec["name"], spec["size"]), ("Dublin Iceland", [576, 134]))
+        measured = {
+            "away_score": ([111, 47, 36, 52], [41], []),
+            "home_score": ([387, 45, 36, 52], [41], []),
+            "period": ([328, 79, 27, 44], [], []),
+            "game_clock": ([209, 15, 30, 52], [35, 48, 35], [[280, 26, 7, 7], [279, 48, 7, 7]]),
+            "away_penalty_1_clock": ([13, 17, 23, 39], [35, 25], [[40, 27, 5, 5], [40, 42, 5, 5]]),
+        }
+        for name, formats in fields.items():
+            first = next(iter(formats.values()))
+            digits = first["digits"]
+            steps = [right[0] - left[0] for left, right in zip(digits, digits[1:])]
+            self.assertEqual((digits[0], steps, first.get("dots", [])), measured.get(name), name)
+        self.assertEqual(fields["game_clock"]["ss.t"]["dark_dots"], [[283, 27, 3, 5], [283, 49, 3, 5]])
         minutes, tenths = fields["game_clock"]["mm:ss"], fields["game_clock"]["ss.t"]
         clock = minutes["digits"]
         self.assertEqual({tuple(box[1:]) for box in clock}, {tuple(clock[0][1:])})

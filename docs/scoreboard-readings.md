@@ -741,9 +741,13 @@ left of the first. The recording showed every numeral in the clock's last
 three positions, 1 to 5 and blank in its first, the home score from 0 to 9 and
 periods 1 to 3. The away score stayed 0 and the away penalty clock never lit:
 its row is the home row's mirror image and has not been seen. Neither score
-reached 10. A score cell reads a digit from 6 pixels left to 8 right of its
-centre, so the tens cell, one pitch left of the ones, reads a digit that
-stands 35 to 48 pixels left of the ones.
+reached 10. Each score was read on every sixth frame of the recording with
+only its ones cell moved. The home score gave no wrong value and missed at
+most 7 frames with the cell from 7 pixels left to 6 right of its place, the
+away score at most 13 from 6 left to 8 right. A digit can thus stand 6 pixels
+left to 7 right of its cell at home and 8 left to 6 right away, so the tens
+cell, one pitch left of the ones, reads a digit that stands 35 to 47 pixels
+left of the ones on either side.
 
 Three choices in the layout come from this board.
 
@@ -776,12 +780,16 @@ and the top of the seconds' ones. 2:00 shows as 2:0U, 0:16 as a 0 without its
 upper left and a 6 without its top, and a 7 in the last position as a 1. The
 reader takes a numeral only from its exact strokes. With boxes on the digits
 it reads twelve values (minutes 1 to 3 with seconds 01, 04, 11 and 14), and it
-takes x:07 for x:01 and x:17 for x:11. Of the 7,175 readings with the row lit
-in the table below, boxes on the digits gave 173 right and 85 wrong, and the
-layout shipped before gave 38 right and 24 wrong. A reader would have to be
-told which segments are dead to read this row. On a repaired board the row is
-`[479,16,23,39]`, `[514,16,23,39]`, `[539,16,23,39]` with the lamps
-`[506,26,5,5]` and `[506,41,5,5]`.
+takes x:07 for x:01 and x:17 for x:11. Of the 7,180 readings the table below
+counts for this row, boxes on the digits gave 173 right and 85 wrong, and the
+layout shipped before gave 38 right and 24 wrong. The row was lit on 7,175
+readings. The table leaves out 3 of them, for which the reference has no
+value, and counts the 2 after each of the 4 times the row went dark as lit
+and not read: a reading is compared with the reference from 0.2 s before it
+to its own frame. A reader would have to be told which segments are dead to
+read this row. On a repaired board the row is `[479,16,23,39]`,
+`[514,16,23,39]`, `[539,16,23,39]` with the lamps `[506,26,5,5]` and
+`[506,41,5,5]`.
 
 Every sixth frame of the recording, 49,086 boards, was read by the same
 kernel and rules outside Program, one read each 100 ms. The reference is what
@@ -809,11 +817,18 @@ in six shows a clean digit; 15 are 1.4 s of a clock standing at 33.2 while the
 board sat 3 pixels from its boxes; 18 are 1.7 s of the 0.0 after the game.
 Program reads every frame there. Every frame of the last minutes of periods 1
 and 2 went through the same rules at Program's cadence: 2,420 readings, none
-wrong and the clock not read on none.
+wrong against the reference and the clock not read on none.
 
-Moved as a whole by up to 2 pixels left, 5 right or 3 up or down, the layout
-still gave no wrong value over the game. 3 pixels left gave one, 0:55 for
-10:55 in a bump.
+Moved as a whole in one direction at a time, the layout still gave no wrong
+value over the game up to 2 pixels left, 6 right, 4 up or 3 down. 3 pixels
+left gave one, 0:55 for 10:55 in a bump; 4 down gave 13 in tenths, 5 up gave
+10 and 7 right 53. Inside that range it already reads less, first in the last
+minute, which has no lamp to follow. The tenths, not read on 56 readings in
+place, were not read on 204 at 2 left, 412 at 3 right, 1,309 at 3 up and 143
+at 3 down. At 4 right the clock in minutes and seconds was not read on 378
+readings, and at 5 right on 2,680, with the home score on 1,692 and the
+period on 3,034. Two directions together are worse than each: 5 right and 3
+down gave 10 wrong values in tenths.
 
 Program read the whole recording twice on an RTX 4090, with the layout
 shipped before and with this one, a reading every 100 ms: 49,130 readings
@@ -831,17 +846,24 @@ each, each compared with the reference from 0.3 s before it to 0.11 s after.
 
 The eight period readings are the two around the first lit frame of each of
 the four times it lit. The reference has no value for the clock on 170
-readings, 15 moments at which a clock in tenths stops or starts; Program
-published a value on 169 of them. The clock showed tenths on 6,307 readings.
-From one reading to the next it stayed or fell by one or two tenths, except
-three times when it rose by one tenth, each right after the clock stopped
-(see [What stays unknown](#what-stays-unknown)).
+readings, 15 moments at which a clock in tenths stops or starts, so the
+table counts none of them as right or wrong. Program published a value on
+169. Every frame of the board at those moments was read by the same kernel:
+166 of the values were on the board between 0.3 s before the reading and
+0.11 s after it, and three were not. Those are 54.1, 25.4 and 33.1, each for
+one reading after the clock stopped at 54.2, 25.5 and 33.2: the tenth of a
+second for which the count runs on after a stop (see
+[What stays unknown](#what-stays-unknown)). They come from that rule and not
+from the layout, and both passes outside Program published the same three.
+The clock showed tenths on 6,307 readings. From one reading to the next it
+stayed or fell by one or two tenths, except after those three, where it rose
+by one tenth to the standing value.
 
 At the default of one reading a second Program publishes every tenth of
 these readings. Of those 4,913 none was wrong, the clock was right on all
 4,894 the reference has a value for, and the period was not read on one. A
-run at that interval over 260 s at the end of period 1 published 260
-readings, none wrong and the clock read on every one.
+run at that interval over 260 s, across the end of period 1 and the start of
+period 2, published 260 readings, none wrong and the clock read on every one.
 
 The left end of the board lies where this game's stitch mixes the two
 cameras, whose pictures of it stand 6 pixels apart. The away score is the
