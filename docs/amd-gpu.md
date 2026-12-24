@@ -2526,10 +2526,11 @@ selection is pending by then, so the save has been reported), and
 `ScoreboardSelectionWatch::TakeSelected` returns only corners saved for the
 output the stitcher was last given: corners of an output the run has been
 turned away from are dropped there, as the turn drops them from the game and
-at the cropper. `scoreboard_selection_watch_test` holds the watch's half. The
-runner's half is read, and seen in the runs below; its launch order was also
+at the cropper. `scoreboard_selection_watch_test` holds the watch's half. Of
+the runner's half, the launch order is seen in the runs below and was also
 replayed by hand on the element, with an algorithm that prints what it is
-handed.
+handed, and two cases of `amd_live_rotation_test` hold the two hand-overs
+(below).
 
 On the RX 9060 XT a Program run of `blackhawks-e1` that read the Vallco board
 ten times a second was turned by one degree, with `live_rotation_desk` as the
@@ -2553,14 +2554,22 @@ that is not zero the launch's corners reach the stitcher behind the rotation
 they belong to, in both modes. The game was left with the turned output, its
 mask, the corners chosen on it and its own rotation unsaved.
 
-`amd_live_rotation_test` has the case, `read_through_turn`, on its own game
-with a one-cell layout and the overlay hidden: a reading at every pair before
-the turn, none from the turned output's pairs until corners are chosen on it,
-readings again from the picture the selection was made on, and the stitcher
-given the chosen corners once. It passes on the RX 9060 XT, and fails there
-with the hand-over at the run's turn removed and with the corners taken for
+`amd_live_rotation_test` has two cases for this, on its own game with a
+one-cell layout, the overlay hidden and a reading due at every pair.
+`read_through_turn`: a reading at every pair before the turn, none from the
+turned output's pairs until corners are chosen on it, readings again from the
+picture the selection was made on, and the stitcher given the chosen corners
+once. `selected_then_turned`: with the selector's page open the desk
+authorizes a rotation, the page is answered, and the epoch is sent again for
+every refusal until the run takes it, which is at its first turn after the
+selection has ended; the stitcher's line for the saved corners stands ahead
+of the admission's record. Both pass on the RX 9060 XT. The first fails there
+with the hand-over at the run's turn removed, and with the corners taken for
 the launch's output ("The stitcher was not given the corners chosen on the
-turned output, once"). It was not run on the Radeon 780M.
+turned output, once"). The second fails with the hand-over ahead of the epoch
+removed, in three runs of three ("The stitcher was not given the saved
+corners ahead of the epoch"): the corners then reach the stitcher at no time.
+Neither was run on the Radeon 780M.
 
 A rotation and a selection do not overlap. Whichever comes second is refused by
 name and changes nothing:

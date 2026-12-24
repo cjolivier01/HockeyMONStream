@@ -30,7 +30,8 @@ import yaml
 
 from AmdOnePassCalibrationTest import check_restart, run, set_saved_scalar
 from AmdProgramLifecycleTest import (
-    SCOREBOARD_SELECTOR, board_pictures, clean_environment, dialogue, selector, verify_clip, video_stream)
+    SCOREBOARD_SELECTOR, board_pictures, clean_environment, dialogue, selector, verify_clip, video_stream,
+    write_scoreboard_corners)
 
 ROTATION = 2
 SHARED_GRAPH = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on"
@@ -1495,6 +1496,23 @@ def main():
             del result["around"]
             return result
 
+        def save_corners():
+            """The launch's corners in the game, whatever wrote the key before. The selector saves its corners
+            as a block of lines, which `write_corners` cannot replace."""
+            if re.search(r"^\s*perspective_polygon:", game.config.read_text(), re.M):
+                write_scoreboard_corners(game.config, yaml.safe_load(CORNERS))
+            else:
+                write_corners()
+
+        def reading_option():
+            """The launch option of a run that reads the scoreboard: the lifecycle list's layout of one digit
+            cell, and a thousand readings a second, which publish at every pair."""
+            layout = root / "reading-layout.json"
+            layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
+                                          "size": [639, 320],
+                                          "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
+            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+
         def read_through_turn():
             """A run that reads the scoreboard through a layout is turned, with the overlay hidden. The reader
             reads the launch's corners at every pair until the turn. The turned output's epoch retires them: the
@@ -1503,14 +1521,9 @@ def main():
             and the stitcher, which leaves the corners a reader reads untoned, is given those corners once, for
             the turned output. The layout is the lifecycle list's one digit cell: what it reads here is nobody's
             board, and only whether a reading is published is held."""
-            write_corners()
+            save_corners()
             to = 13 if game.rotation() != 13 else 15
-            layout = root / "read-through-turn.json"
-            layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
-                                          "size": [639, 320],
-                                          "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
-            # A thousand readings a second publish at every pair.
-            reading = "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+            reading = reading_option()
             chosen = [[120, 110], [320, 110], [320, 190], [120, 190]]
             desk, state = Desk(desk_tool, game.directory, env), {}
             dropped = "Scoreboard overlay disabled by configured sentinel"
@@ -1576,6 +1589,66 @@ def main():
             wanted = given + ",".join("%f" % value for point in chosen for value in point) + "\n"
             assert len(handed) == 1 and log[handed[0]] == wanted and handed[0] > loaded_at, (
                 "The stitcher was not given the corners chosen on the turned output, once", [log[i] for i in handed])
+            return result
+
+        def selected_then_turned():
+            """Corners saved just ahead of a rotation are the stitcher's before the epoch is. The stitcher takes
+            corners as belonging to the rotation it has when it is given them. A run that reads the scoreboard
+            is asked for a selection. With the page open the desk authorizes a rotation, the page is answered,
+            and the epoch is sent again for every refusal until the run takes it, which is at its first turn
+            after the selection has ended. The run hands the stitcher the saved corners ahead of that epoch:
+            the stitcher's line stands before the admission's record. Handed over at the run's turn after the
+            epoch, they would be taken for the turned output's, and the run drops them there."""
+            save_corners()
+            to = 17 if game.rotation() != 17 else 19
+            chosen = [[140, 120], [340, 120], [340, 200], [140, 200]]
+            desk, state, run = Desk(desk_tool, game.directory, env), {"refused": 0}, []
+            given = "hmstitcher: scoreboard corners to leave untoned: "
+            refused = ("runtime command failed: hmstitcher0 stitched-output-epoch: the stitched output is not turned "
+                       "while the scoreboard's corners are being chosen")
+
+            def opened(found):
+                state["epoch"], authorized = desk.authorize("%g" % to, "n1")
+                assert authorized, state
+                code, body = selector(found, "/save", points=chosen)
+                assert code == 200, (code, body[:200])
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def taken(line):
+                if line.startswith(refused):
+                    state["refused"] += 1
+                    run[0].stdin.write("@set-properties " + EPOCH + state["epoch"] + "\n")
+                    run[0].stdin.flush()
+                    return False
+                return line == "runtime property " + EPOCH + state["epoch"] + "\n"
+
+            def committed(_):
+                desk.ask("commit n1")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (taken, committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(5), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(reading_option(), seconds=20), env, steps, limit=400,
+                                      started=run.append), steps, "a selection saved just ahead of a rotation")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending() and game.corners() is None, game.saved()["rink"]
+            admitted = [index for index, line in enumerate(log)
+                        if line.startswith("HSTREAM_AMD_ROTATION status=admitted ")]
+            handed = [index for index, line in enumerate(log) if line.startswith(given)]
+            wanted = given + ",".join("%f" % value for point in chosen for value in point) + "\n"
+            result = dict(frames=frames(log), refused=state["refused"],
+                          lines_between=admitted[0] - handed[0] if admitted and handed else None)
+            print(json.dumps(dict(selected_then_turned=result)), flush=True)
+            assert len(admitted) == 1, said(log, "HSTREAM_AMD_ROTATION ")
+            assert len(handed) == 1 and log[handed[0]] == wanted and handed[0] < admitted[0], (
+                "The stitcher was not given the saved corners ahead of the epoch", [log[i] for i in handed], result)
             return result
 
         def captured_in_mask():
@@ -1782,7 +1855,8 @@ def main():
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
                  archive_turned_twice, selector_open, selection_and_epoch, unselected_at_start, selected_after_turn,
-                 read_through_turn, captured_in_mask, captured_when_paused, automatic_mask, default_runner)
+                 read_through_turn, selected_then_turned, captured_in_mask, captured_when_paused, automatic_mask,
+                 default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:
