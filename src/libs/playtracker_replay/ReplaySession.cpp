@@ -278,6 +278,8 @@ struct Sample {
   bool has_received_tracks{false};
   std::vector<size_t> ids;
   std::vector<hm::BBox> boxes;
+  // Camera-only Python recordings have exact ranking inputs but no raw classes.
+  std::optional<std::vector<std::pair<size_t, hm::BBox>>> ranking_tracks;
   std::string checkpoint, base_checkpoint;
   // Pre-policy observations retain people excluded from the historical input.
   // Only role tracks need a second box; ordinary skaters keep exact replay data.
@@ -352,7 +354,30 @@ int largest_count_for_sample(
     const hm::play_tracker::PlayTrackerConfig& config,
     bool require_exact_roles = false) {
   const int count = config.ignore_largest_bbox ? config.ignore_largest_bbox_count : 0;
-  if (!count || sample.roles.empty())
+  if (!count)
+    return count;
+  if (sample.ranking_tracks) {
+    std::map<size_t, hm::BBox> included;
+    for (size_t i = 0; i < sample.ids.size(); ++i)
+      require(included.emplace(sample.ids[i], sample.boxes[i]).second, "Duplicate replay person identity");
+    std::vector<hm::BBox> boxes;
+    std::vector<bool> keep;
+    for (const auto& [id, box] : *sample.ranking_tracks) {
+      boxes.push_back(box);
+      const auto found = included.find(id);
+      keep.push_back(found != included.end());
+      if (found != included.end()) {
+        require(same_box(box, found->second), "Ranking geometry differs from exact policy inputs");
+        included.erase(found);
+      }
+    }
+    require(included.empty(), "Ranking inputs do not cover camera subjects");
+    return hm::play_tracker::largest_count_after_role_filter(boxes, keep, count);
+  }
+  require(
+      !require_exact_roles || sample.role_identity_complete,
+      "Recording lacks exact pre-role camera inputs required by its checkpoint");
+  if (sample.roles.empty())
     return count;
   require(sample.role_identity_complete, "Largest-person ranking requires original role observations");
   std::map<size_t, hm::BBox> boxes;
@@ -1029,6 +1054,10 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         "SELECT f.sample_id,f.pts_ns,f.source_id,f.seek_epoch,f.reset_epoch,f.geometry_id,g.width,g.height,r.arena_left,r.arena_top,r.arena_right,r.arena_bottom,r.stepped,r.has_received_tracks,r.edge_rotation_left,r.edge_rotation_right,c.state,c.base_state,c.schema_version FROM frames f JOIN geometries g USING(run_id,geometry_id) LEFT JOIN replay_frames r USING(run_id,sample_id) LEFT JOIN checkpoints c USING(run_id,sample_id) WHERE f.run_id=? AND f.sample_id>=? ORDER BY f.sample_id");
     rows.Bind(1, run);
     rows.Bind(2, warmup);
+    Statement ranking_events(
+        db.get(),
+        "SELECT key,value,octet_length(value) FROM config_events "
+        "WHERE run_id=? AND sample_boundary=? AND kind='native-ranking'");
     Statement angle_events(
         db.get(),
         "SELECT sample_boundary,kind,key,value FROM config_events WHERE run_id=? AND "
@@ -1178,6 +1207,26 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       }
       if (!sample.ids.empty() && !observed)
         sample.role_identity_complete = false;
+      ranking_events.Reset();
+      ranking_events.Bind(1, run);
+      ranking_events.Bind(2, sample.original.sample_id);
+      if (ranking_events.Next()) {
+        require(
+            ranking_events.Text(0) == "tlbr-v1" && !ranking_events.IsNull(2) &&
+                ranking_events.Int(2) <= int64_t(kMaxArtifact),
+            "Invalid or excessive native ranking metadata");
+        const auto inputs = YAML::Load(ranking_events.Text(1));
+        require(inputs.IsSequence() && inputs.size() <= 4096, "Invalid native ranking inputs");
+        sample.ranking_tracks.emplace();
+        std::set<size_t> unique;
+        for (const auto input : inputs) {
+          require(input.IsSequence() && input.size() == 5, "Invalid native ranking input");
+          const auto id = input[0].as<uint64_t>();
+          require(unique.insert(id).second, "Duplicate native ranking identity");
+          sample.ranking_tracks->emplace_back(id, box_node(input, 1));
+        }
+        require(!ranking_events.Next(), "Duplicate native ranking event for a frame");
+      }
       if (options.recompute && !rows.IsNull(16)) {
         require(rows.Int(18) == 1, "Unsupported native checkpoint schema");
         StartingState state;
@@ -1224,7 +1273,8 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       if (!options.recompute || baseline) {
         impl->width = sample.width;
         impl->height = sample.height;
-        retained_tracks += std::max(sample.ids.size(), sample.observed_ids.size());
+        retained_tracks += std::max(sample.ids.size(), sample.observed_ids.size()) +
+            (sample.ranking_tracks ? sample.ranking_tracks->size() : 0);
         require(
             impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
             "Selected range exceeds replay storage limit");

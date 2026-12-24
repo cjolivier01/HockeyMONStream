@@ -727,6 +727,62 @@ int main(int argc, char** argv) {
       check(same_frames(trial->frames, no_size->frames), "Python archived roles consume largest slots");
       check(same_frames((*session)->original(), trial->frames, .02), "Python role-map historical parity");
     }
+    {
+      // Camera-only Python capture stores ranking metadata independently from
+      // raw class observations, including the initially empty frames.
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "camera-only-ranking", false, false, 3840, 2160, 10, false, 60, true, false, true, 2);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      hm::recording::Statement frames(db.get(), "SELECT run_id,sample_id FROM frames ORDER BY sample_id");
+      while (frames.Next()) {
+        hm::recording::Statement tracks(
+            db.get(), "SELECT tracking_id,attributes_json FROM tracks WHERE sample_id=? ORDER BY ordinal");
+        tracks.Bind(1, uint64_t(frames.Int(1)));
+        YAML::Node ranking(YAML::NodeType::Sequence);
+        while (tracks.Next()) {
+          YAML::Node input(YAML::NodeType::Sequence);
+          input.push_back(std::stoull(tracks.Text(0)));
+          for (const auto value : YAML::Load(tracks.Text(1))["camera_box_tlbr"])
+            input.push_back(value.as<float>());
+          ranking.push_back(input);
+        }
+        YAML::Emitter value;
+        value << YAML::Flow << ranking;
+        hm::recording::Statement insert(
+            db.get(), "INSERT INTO config_events VALUES(?,?,?,'native-ranking','tlbr-v1',?,'','')");
+        insert.Bind(1, frames.Text(0));
+        insert.Bind(2, uint64_t(1000 + frames.Int(1)));
+        insert.Bind(3, uint64_t(frames.Int(1)));
+        insert.Bind(4, value.c_str());
+        insert.Execute();
+      }
+      db.Exec("DELETE FROM tracks");
+      db.Exec("UPDATE frames SET track_count=0");
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto unchanged = (*session)->RunTrial("camera-only ranking", DsPlayTrackerRuntimeTuning{});
+      check(unchanged.ok(), unchanged.status().ToString());
+      check(same_frames((*session)->original(), unchanged->frames, .02), "Camera-only historical ranking parity");
+      DsPlayTrackerRuntimeTuning changed;
+      changed.ignore_largest_bbox_count = 9; // Eight excluded roles consume the first eight slots.
+      auto trial = (*session)->RunTrial("camera-only changed largest count", changed);
+      check(trial.ok(), trial.status().ToString());
+      const auto path = (directory / "camera-only-trial.yaml").string();
+      check((*session)->SaveTrial(path, *trial, MediaBinding{}).ok(), "Save camera-only size trial");
+      check(
+          YAML::LoadFile(path)["frames"][0]["largest_bbox_count"].as<int>() == 1,
+          "Camera-only trials intersect their new largest N with eligible IDs");
+      changed.ignore_referees = false;
+      check(!(*session)->RunTrial("missing raw classes", changed).ok(), "Ranking does not invent role identity");
+      db.Exec("DELETE FROM config_events WHERE kind='native-ranking'");
+      const auto missing = ReplaySession::Prepare(options);
+      check(
+          !missing.ok() && missing.status().message().find("exact pre-role camera inputs") != std::string::npos,
+          "Camera-only current checkpoints reject absent ranking provenance");
+    }
     // Exact pre-role TLBR must survive both writers. Reconstructing the ref
     // from independently scaled TLWH would change this frame's largest person.
     for (const auto& recording :

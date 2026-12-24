@@ -338,3 +338,8 @@ so current checkpoints require exact excluded-role boxes when verifying this
 filter. Older checkpoints retain their original role-first verification; new
 trials on those recordings use the archived TLWH for excluded roles and can
 differ at near ties. No database schema change is needed.
+
+Python camera-only capture stores ordered exact boxes in a per-frame
+`native-ranking` configuration event instead of raw track attributes. This keeps
+largest-count replay and trials exact without requiring the tracking save stage.
+Changing referee/goalie exclusions still requires archived class observations.
