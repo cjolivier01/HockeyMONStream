@@ -462,7 +462,10 @@ same rules. A still is read once and published as it reads.
 The reader reads a frame every 100 ms, counted from its first frame. While the
 game clock shows tenths, or 1:01 or less, it reads every frame. It goes on
 doing so for two seconds after the last such read, unless a read shows the
-clock above 1:01.
+clock above 1:01. The game clock alone switches this. Another clock that
+shows tenths, as a penalty clock can, is read every 100 ms while the game
+clock is above 1:01, and a reading published between two of its reads can be
+one tenth lower than the board. No bundled layout has such a clock.
 
 `per_second`, or `--per-second` offline, only sets when a reading is
 published: at the first frame, and then at the first frame at or after each
@@ -549,10 +552,15 @@ At a due frame each field gets the value its reads confirm.
   - A standing clock starts again, and a clock in minutes and seconds enters
     its last minute, from the last read of the value it held. One read of a
     lower value is enough.
-  - The model lasts half a second past the last read that fits it. After that
-    the clock is unknown until the reads give a new one. `0.0` is published
-    only while the board is read as showing it. The model's clock is
-    published as the filter spells it, so a leading zero the board lights
+  - The model lasts half a second past the last read that kept it. A read of
+    the value it shows keeps it. A model that runs is also kept by any read
+    in tenths, whatever it shows, while three other values read in the last
+    0.7 s still agree on where their tenths ran out. A clock that stops is
+    therefore counted on, for up to a second, where its reads do not show
+    the stop (see [What stays unknown](#what-stays-unknown)). After the
+    model the clock is unknown until the reads give a new one. `0.0` is
+    published only while the board is read as showing it. The model's clock
+    is published as the filter spells it, so a leading zero the board lights
     shows only in a first read: a board that reads `00.9` publishes `0.9`.
 - With a `clock_registration_radius`, a read is taken where the game clock's
   lamps put the board, or at the saved boxes when the lamps were not found.
@@ -599,15 +607,21 @@ one before the count leaves the value to the one that shows the stop. When
 one of them gives no value, the stop shows only 14 reads after it, and the
 reading gets three tenths low, or four when the unread read is the one that
 would have shown the stop or the one before it. The reading is then wrong
-until up to 0.43 s after the stop, and each further read without a value adds
-up to 0.22 s and two tenths. A value that ends in 8 takes a quarter of a
-second and three tenths while every read succeeds. After one read without a
-value there, the stop shows only when the reads have agreed in a row over
-440 ms, 28 reads later: the reading gets five to seven tenths low and is
-wrong until up to 0.8 s after the stop. A standing clock that one read shows
-one or two tenths low is taken to have started: the reading falls for 0.22 s,
-to four tenths below the board. And for the first half second after the clock
-starts again, the reading can follow a tenth of a second late.
+until up to 0.44 s after the stop, and each further read without a value adds
+up to 0.23 s and two or three tenths. A value that ends in 8 takes a quarter
+of a second and three tenths while every read succeeds. After one read
+without a value there, the stop shows only when the reads have agreed in a
+row over 440 ms, 28 reads later: the reading gets five to seven tenths low,
+or eight when the clock had run for several seconds before it stopped, and is
+wrong until up to 0.82 s after the stop. The count ends by itself where the
+reads go on not showing the stop: the clock is counted down until up to
+0.97 s after it stopped, to nine tenths below the board, and is unknown from
+then until they show it. That takes at least four reads without a value, or
+two on a value that ends in 8. A standing clock that one read shows one to
+three tenths low is taken to have started: the reading falls for 0.23 s, to
+as much as five tenths below the board, and from a standing value that ends
+in 8 for 0.47 s, to as much as seven. And for the first half second after the
+clock starts again, the reading can follow a tenth of a second late.
 
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
@@ -781,7 +795,8 @@ frames the reader does not read. For those the filter was given the stored
 reads of every sixth frame of both games and asked, outside the tenths, for
 its value at the five frames between each two reads: 1,147,806 values on
 `blackhawks-e1` and 1,094,130 on `blackhawks-p2`, none of them wrong, with 259
-and 1,995 not read. In the tenths every frame is read.
+and 1,995 not read. In the game clock's tenths every frame is read, and
+this layout's penalty clocks are in minutes and seconds.
 
 The clock showed tenths on 5,860 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
