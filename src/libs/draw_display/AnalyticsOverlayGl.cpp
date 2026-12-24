@@ -464,7 +464,9 @@ GlRenderResult GlCompositor::Render(float width, float height, const CommandList
           !std::equal(state.images.begin(),
                       state.images.end(),
                       commands.images().begin(),
-                      [](const Sprite& a, const Sprite& b) { return a.owner == b.owner; });
+                      [](const Sprite& a, const Sprite& b) {
+                        return a.owner == b.owner && a.rgba == b.rgba && a.width == b.width && a.height == b.height;
+                      });
       if (images_changed && !commands.images().empty()) {
         std::vector<uint8_t> pixels(kMaximumImageBytes, 0);
         for (size_t index = 0; index < commands.images().size(); ++index) {

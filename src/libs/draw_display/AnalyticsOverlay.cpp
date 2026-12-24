@@ -541,11 +541,12 @@ RenderResult Compositor::RenderMapped(
       ++counters_.event_creations;
     }
     size_t image_upload_bytes = 0;
-    const bool images_changed = slot->images.size() != commands.images().size() ||
-        !std::equal(slot->images.begin(),
-                    slot->images.end(),
-                    commands.images().begin(),
-                    [](const Sprite& a, const Sprite& b) { return a.owner == b.owner; });
+    const bool images_changed =
+        slot->images.size() != commands.images().size() ||
+        !std::equal(
+            slot->images.begin(), slot->images.end(), commands.images().begin(), [](const Sprite& a, const Sprite& b) {
+              return a.owner == b.owner && a.rgba == b.rgba && a.width == b.width && a.height == b.height;
+            });
     if (images_changed && !commands.images().empty()) {
       if (!slot->image_host) {
         error = cudaHostAlloc(reinterpret_cast<void**>(&slot->image_host), kMaximumImageBytes, cudaHostAllocDefault);

@@ -57,13 +57,14 @@ absl::StatusOr<std::shared_ptr<const TeamIcon>> DecodeTeamIcon(std::string_view 
     const cv::Mat encoded_image(1, static_cast<int>(bytes.size()), CV_8UC1, bytes.data());
     const cv::Mat decoded = cv::imdecode(encoded_image, cv::IMREAD_UNCHANGED);
     if (decoded.empty() || decoded.cols != static_cast<int>(width) || decoded.rows != static_cast<int>(height) ||
-        decoded.channels() != 4)
+        decoded.channels() != 4 || decoded.depth() != CV_8U)
       return InvalidIcon();
     cv::Mat rgba;
     cv::cvtColor(decoded, rgba, cv::COLOR_BGRA2RGBA);
     auto icon = std::make_shared<TeamIcon>();
     icon->width = width;
     icon->height = height;
+    icon->encoded = std::string(encoded);
     icon->rgba.resize(size_t(width) * height * 4);
     for (uint32_t y = 0; y < height; ++y)
       std::copy_n(rgba.ptr<uint8_t>(y), width * 4, icon->rgba.data() + size_t(y) * width * 4);

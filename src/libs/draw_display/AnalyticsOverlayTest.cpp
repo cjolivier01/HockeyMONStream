@@ -291,6 +291,26 @@ void PixelTests() {
   }
   std::cout << "pixel_tests rgba8/rgb10a2 pitch clipping guard overlap source_over deterministic passed\n";
 }
+void SpriteCacheIdentity() {
+  Stream stream;
+  Image image(8, 8, a::PixelFormat::kRgba8);
+  auto pixels =
+      std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255});
+  a::Compositor compositor;
+  const auto draw = [&](const uint8_t* rgba, uint32_t width) {
+    a::CommandList commands;
+    Check(commands.AddImage(0, 0, width, 1, {rgba, width, 1, pixels}), "cache sprite rejected");
+    Check(compositor.Render(image.view, commands, stream.value).launched, "cache sprite render failed");
+    return image.Read(stream.value);
+  };
+  const auto red = draw(pixels->data(), 1);
+  Check(red[256] == 255 && red[257] == 0 && red[258] == 0, "initial cache sprite changed");
+  const auto green = draw(pixels->data() + 4, 1);
+  Check(green[256] == 0 && green[257] == 255 && green[258] == 0, "same-owner sprite pointer was cached");
+  const auto wide = draw(pixels->data() + 4, 2);
+  Check(wide[256] == 0 && wide[257] == 255 && wide[258] == 0, "resized sprite changed its first pixel");
+  Check(wide[260] == 0 && wide[261] == 0 && wide[262] == 255, "same-owner sprite dimensions were cached");
+}
 void EncoderFormatTests() {
   Stream stream;
   for (auto format : {a::PixelFormat::kI420, a::PixelFormat::kP010, a::PixelFormat::kNv12}) {
@@ -338,9 +358,10 @@ void EncoderFormatTests() {
       image.chroma_v_pitch = uv_pitch;
     }
     a::CommandList commands;
-    Check(commands.AddFill(4, 4, 20, 12, {1, 0, 0, 1}), "encoder mark fixture failed");
-    auto red = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255});
-    Check(commands.AddImage(4, 4, 20, 12, {red->data(), 1, 1, red}), "encoder sprite fixture failed");
+    auto red = std::make_shared<std::vector<uint8_t>>(16 * 8 * 4, 255);
+    for (size_t i = 0; i < red->size(); i += 4)
+      (*red)[i + 1] = (*red)[i + 2] = 0;
+    Check(commands.AddImage(4, 4, 20, 12, {red->data(), 16, 8, red}), "encoder sprite fixture failed");
     a::Compositor compositor;
     if (format == a::PixelFormat::kNv12) {
       auto truncated = image;
@@ -357,9 +378,19 @@ void EncoderFormatTests() {
     Cuda(cudaStreamSynchronize(stream.value));
     hm::gpu::FreeDeviceReady(device);
     Check(actual[0] == original[0], "encoder watermark modified a pixel outside its rectangle");
+    const auto luma = [&](const std::vector<uint8_t>& data) {
+      const size_t at = 4 * y_pitch + 4 * (ten_bit ? 2U : 1U);
+      if (!ten_bit)
+        return unsigned(data[at]);
+      uint16_t value;
+      std::memcpy(&value, data.data() + at, 2);
+      return unsigned(value >> 6);
+    };
     Check(
-        actual[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)] != original[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)],
-        "encoder watermark did not modify luma");
+        luma(actual) != luma(original),
+        ("encoder watermark did not modify luma: actual=" + std::to_string(luma(actual)) +
+         " original=" + std::to_string(luma(original)))
+            .c_str());
     Check(
         actual
                 [y_bytes + 2 * uv_pitch +
@@ -733,6 +764,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--cpu-only")
       return 0;
     PixelTests();
+    SpriteCacheIdentity();
     TriangleAndMappedPixels();
     EncoderFormatTests();
     ExplicitYuvTests();
