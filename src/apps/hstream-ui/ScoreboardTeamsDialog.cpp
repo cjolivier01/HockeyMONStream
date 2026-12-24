@@ -215,8 +215,7 @@ void WriteScoreboardTeam(YAML::Node board, const char* side, const ScoreboardTea
   row["name"] = team.name.toStdString();
   row["color"] = team.color.toStdString();
   // Keep names such as 007, OFF and null strings for other YAML readers.
-  row["name"].SetTag("!");
-  row["color"].SetTag("!");
+  row["name"].SetTag("tag:yaml.org,2002:str");
 }
 
 std::optional<ScoreboardTeams> PickScoreboardTeams(

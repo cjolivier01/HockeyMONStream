@@ -346,7 +346,7 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
   const auto rows = stored["rink"]["scoreboard"]["teams"];
   Check(
       rows["home"]["name"].Scalar() == club.toStdString() && rows["home"]["color"].Scalar() == "#D048AB" &&
-          rows["away"]["name"].Scalar() == "007" && rows["away"]["name"].Tag() == "!" &&
+          rows["away"]["name"].Scalar() == "007" && rows["away"]["name"].Tag() == "tag:yaml.org,2002:str" &&
           rows["away"]["color"].Scalar() == "#123ABC",
       "Game YAML did not snapshot both names and colors as strings");
   const auto job = stored["hstream_ui"]["job"]["arguments"].as<std::vector<std::string>>();
