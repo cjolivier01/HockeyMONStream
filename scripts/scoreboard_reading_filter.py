@@ -280,8 +280,8 @@ class _Field:
         if n > 0:
             return n
         # The end of the line is zero, and zero says the period is over: only when that is what is
-        # being read.
-        return 0 if self.run is not None and self.run.text == tenths_text(0) else None
+        # being read, however the board spells it. A board that lights a leading zero shows 00.0.
+        return 0 if self.run is not None and clock_tenths(self.run.text) == (0, True) else None
 
     def repeats(self, t, text):
         """Whether text is the value this field's reads confirmed at most CLOCK_CONFIRM_MAX ago, or,

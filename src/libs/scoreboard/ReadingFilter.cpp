@@ -286,8 +286,10 @@ std::optional<int64_t> ReadingFilter::Field::ModelValue(Time time) const {
   const Time tenths = TenthsIn(model->end - time);
   if (tenths > 0)
     return static_cast<int64_t>(tenths);
-  // The end of the line is zero, and zero says the period is over: only when that is what is being read.
-  if (run && run->text == TenthsText(0))
+  // The end of the line is zero, and zero says the period is over: only when that is what is being read, however
+  // the board spells it. A board that lights a leading zero shows 00.0.
+  const auto read = run ? ParseClock(run->text) : std::nullopt;
+  if (read && read->shows_tenths && read->tenths == 0)
     return 0;
   return std::nullopt;
 }

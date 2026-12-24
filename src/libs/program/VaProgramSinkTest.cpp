@@ -38,6 +38,35 @@ T Take(absl::StatusOr<T> result) {
   Status(result.status());
   return std::move(*result);
 }
+// When each HEVC sample of an MP4 is shown, from the first, in the file's
+// order: demultiplexed and not decoded.
+std::vector<GstClockTime> SampleTimes(const std::filesystem::path& path) {
+  GError* error = nullptr;
+  auto* reader = gst_parse_launch(
+      ("filesrc location=\"" + path.string() + "\" ! qtdemux ! video/x-h265 ! appsink name=out sync=false").c_str(),
+      &error);
+  Check(reader && !error, "Cannot read an MP4's samples back");
+  auto* out = gst_bin_get_by_name(GST_BIN(reader), "out");
+  Check(
+      out && gst_element_set_state(reader, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE,
+      "Cannot play an MP4's samples back");
+  std::vector<GstClockTime> times;
+  for (;;) {
+    GstSample* sample = nullptr;
+    g_signal_emit_by_name(out, "try-pull-sample", GstClockTime(10 * GST_SECOND), &sample);
+    if (!sample)
+      break;
+    times.push_back(GST_BUFFER_PTS(gst_sample_get_buffer(sample)));
+    gst_sample_unref(sample);
+  }
+  gst_element_set_state(reader, GST_STATE_NULL);
+  gst_object_unref(out);
+  gst_object_unref(reader);
+  const auto first = times.empty() ? GstClockTime(0) : times.front();
+  for (auto& time : times)
+    time -= first;
+  return times;
+}
 struct Graphics {
   int fd{-1};
   gbm_device* gbm{};
@@ -651,6 +680,40 @@ static int Exercise() {
       const auto existing = hm::program::VaProgramSink::Create(encoded);
       close(encoded.output_fd);
       Check(!existing.ok(), "Output owner accepted a nonempty file");
+    }
+    {
+      // The pictures' own times reach the file: a gap between two of them stays one. A VA encoder of
+      // GStreamer 1.24 stamps its packets by their count and would close it.
+      const auto path = root.path / "gap.mp4";
+      auto encoded = config;
+      encoded.kind = hm::program::VaProgramSinkKind::kHevcMp4;
+      Check(gst_video_info_set_format(&encoded.video, GST_VIDEO_FORMAT_NV12, 384, 192), "Invalid test format");
+      encoded.video.fps_n = 25;
+      encoded.video.fps_d = 1;
+      encoded.video.colorimetry = info.colorimetry;
+      encoded.video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+      encoded.output_fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+      Check(encoded.output_fd >= 0, "Cannot create test MP4");
+      auto writer = hm::program::VaProgramSink::Create(encoded);
+      close(encoded.output_fd);
+      auto gapped = Take(std::move(writer));
+      for (const unsigned at : {0u, 1u, 2u, 4u, 5u}) {
+        Buffer buffer(Take(gapped->Acquire()), gst_buffer_unref);
+        tile.Render(buffer.get(), gapped->video_info());
+        Status(gapped->Push(buffer.release(), at * 40 * GST_MSECOND, 40 * GST_MSECOND));
+      }
+      Status(gapped->Finish());
+      gapped.reset();
+      const auto meta = Take(hm::media::ReadMp4VideoTrack(path, 10 * GST_SECOND, {}));
+      Check(
+          meta.frames == 5 && meta.duration_ns == 240 * GST_MSECOND,
+          "A gap between two pictures was closed in the MP4: " + std::to_string(meta.duration_ns));
+      // The track's length says the gap is somewhere. Each sample is shown at its own picture's time.
+      std::string shown;
+      for (const auto time : SampleTimes(path))
+        shown += std::to_string(time / GST_MSECOND) + " ";
+      Check(
+          shown == "0 40 80 160 200 ", "The MP4's pictures are not shown at the times they were pushed with: " + shown);
     }
     for (const auto& rates : {std::pair<int, int>{48000, 60}, {8000, 60}, {48000, 1}}) {
       const int rate = rates.first, fps = rates.second;

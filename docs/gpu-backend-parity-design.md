@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 22, 2026.
+Updated December 23, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -18,8 +18,8 @@ those two hosts.
 The shipped ROCm CLI and desktop select the shared graph when recording
 telemetry, including runs with every video archive disabled. Other saved-calibration runs use the existing AMD Program pipeline.
 A launch whose stitched output is rotated after stitching selects the shared
-graph too, and so does a Program launch that draws a scoreboard nobody has
-chosen corners for.
+graph too, and so does a Program launch that draws or reads a scoreboard
+nobody has chosen corners for.
 On the shared graph, two VA camera streams reach the same
 `hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
@@ -422,7 +422,7 @@ the RTX 4090 produced identical projects, maps, seam and panorama from that
 edit. The one-second run delivered 60 frames on each Radeon and 63 at the
 NVIDIA sink. Saving a fixed 150° horizontal field of view on that recording
 also produced identical projects, maps and a 2,047×1,114 panorama on all three
-GPUs. Live rotation remains open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+GPUs. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
 The desktop's other saved-view edits were then made through their controls on
 both Radeons and the RTX 4090: each of the 21 other projections, the
@@ -549,7 +549,8 @@ same detections but for one at the threshold, and AMD's camera leaves the
 widest window within two seconds. The
 desktop's Save Preset drops the mask when a saved rotation changes. With that
 edit made by hand in a hardware test, the next AMD Play makes the mask again
-with the alignment kept; the desktop itself was not run on a rotated game. A
+with the alignment kept; the desktop's own Save Preset was not run on a
+rotation. A
 launch option or an unsaved Rotation control that differs from the saved mask's
 rotation does the same at the launch, as the NVIDIA launcher does: the CLI
 drops the saved output's mask and scoreboard polygon under the game's claim and
@@ -559,10 +560,20 @@ it down any more. A saved view edit that is still pending is left to the
 calibration's passes, which carry it out and make the mask for the launch's
 rotation (by the code; not run, the desktop stages such an edit). No mask is
 made for an angle NVIDIA's six digits do not hold: such a launch is refused by
-name. The rotation controls during Play are the next delivery.
+name.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
+
+The desktop's Rotation control turns the stitched output of a running AMD Play
+on the shared graph, through the authorization, commit and rollback it uses on
+NVIDIA. The Program stitcher runs in one pass there and makes the changed
+output's rink mask before a frame of it leaves; the runner checks the epoch
+against the game's settings, follows the outputs its stitcher is given, and
+keeps answering while the mask is made. The default runner has no rotation during
+Play: it refuses the command and the desktop puts the control back.
+[Rotation during Play on AMD](amd-gpu.md#rotation-during-play)
 [https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
 [https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684)
+[https://github.com/cjolivier01/HockeyMONStream/pull/694](https://github.com/cjolivier01/HockeyMONStream/pull/694)
 
 The shared graph selects the scoreboard's corners with the shared cropper's own
 selector, delivery 9d. On the Radeon 780M and the RX 9060 XT the standard ROCm
@@ -590,13 +601,16 @@ resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
 at the first picture, in the middle of an archive and at the end of a run. A
 cropper setting repeated from the launch of a game without corners was refused
 every time before the page opened, a Save the selector refused ended the run
-with the cropper's refusal, and an aborted run with its own status. One
-sequence remains in which a cropper setting waits inside the cropper for a
-whole page: a selection asked for by a command before the first picture of a
-game without corners, and declined. The desktop cannot send it; the section
-linked below says what ends such a run and how the window can be closed. A
-game with saved corners that records nothing, on an unrotated output and
-without the variable's request, still plays on the default runner, which
+with the cropper's refusal, and an aborted run with its own status. A
+selection asked for by a command before the first picture of a game without
+corners, and declined, is followed by the first picture's own page; the
+cropper counts as held across both, so a setting sent between them is refused
+by name as at any open page. The desktop cannot send that sequence. A rotation
+during Play retires the corners of the output the run leaves, and the footer
+chooses them again on the turned output; an epoch behind a pending selection
+and a request for a selection while the output is being turned are refused by
+name. A game with saved corners that records nothing, on an unrotated output
+and without the variable's request, still plays on the default runner, which
 refuses the footer's two commands by name.
 [Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
 [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
@@ -730,7 +744,7 @@ What stands between the shared graph and the default:
   a dozen places. The opt-in binary refuses any `-c` and reads
   `configs/amd_streaming_archive.yaml`. Under the variable, and for a run
   that records telemetry, whose stitched output is rotated after stitching or
-  whose scoreboard has no saved corners, the standard CLI runs the shared
+  that draws or reads a scoreboard without saved corners, the standard CLI runs the shared
   graph from the desktop's file. That file gives sink 5 no scaling filter, so the stitched
   archive is refused there. It gives the stitcher two output buffers and the
   cropper three where the first-party file gives one each, and carries a
@@ -1536,6 +1550,14 @@ What stands between the shared graph and the default:
   run stalled. The stall was the ALSA null device
   ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
   so nothing waits on it.
+- **GStreamer 1.24's VA encoders close a gap between two pictures.** They
+  stamp each packet by its count, one frame length after the one before,
+  whatever time its picture came with; 1.28's keep the pictures' times. No
+  AMD archive had a gap between two pictures until a superseded rotation
+  during Play dropped pairs: on the RX 9060 XT's host, which runs 1.24, every
+  picture after the dropped pair was one frame early against the sound.
+  `VaProgramSink` gives each packet its picture's time on the encoder's own
+  scale. [Rotation during Play](amd-gpu.md#rotation-during-play)
 - **Four lifecycle cases failed at `master` on an unrotated game.** With
   `hstream-cli-streaming` on the Radeon 780M at `ae015b6d8`,
   `preview_protocol`, `preview_realtime` and `preview_rink_map` stopped where
@@ -2888,8 +2910,8 @@ variable. [What both found on the two GPUs](#the-desktops-cases-on-the-shared-gr
 CLI already does it, and cutover must keep it. Where a row distinguishes the
 default and streaming runners, a telemetry capture through the desktop or
 default CLI uses the streaming runner, and so do a default CLI run whose
-stitched output is rotated after stitching, one that draws a scoreboard
-nobody has chosen corners for, and one that
+stitched output is rotated after stitching, one that draws or reads a
+scoreboard nobody has chosen corners for, and one that
 `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it. Other default CLI runs use
 the legacy runner.
 "Refused" means startup rejects the feature by name.
@@ -2944,12 +2966,12 @@ survives, which differs between NativeTracker and NvDCF; see
 | Preview mini-map † | Missing in the default CLI. The opt-in streaming CLI draws it on its Program preview and on its Stitched preview | 8 |
 | Diagnostic drawing: the three switches of the shared cropper and play tracker † | Refused by the default CLI. The opt-in streaming CLI gives them to those elements, and its cropper draws the tracked players' boxes on the Program picture | 8 |
 | Five canonical drawing switches no native code reads: boundaries, all detections, trajectories, speed, ice mask | Refused when on | Not applicable until an element draws them |
-| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard's corners stay refused; `scoreboard-reselect` opens the selector | 8 |
+| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. The scoreboard's corners stay refused; `scoreboard-reselect` opens the selector, and `stitched-output-epoch` is the desktop's rotation control | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Every saved-view edit the desktop saves reframes on both AMD GPUs with the alignment kept ([table](amd-gpu.md#saved-view-edits-on-amd)). | 9a |
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
-| Live rotation | Missing | 9b: a changed output regenerates the mask |
+| Live rotation | Have, on the shared graph: the desktop's Rotation control turns a running Play through the NVIDIA transaction, and the stitcher makes the changed output's mask. Missing in the default CLI's own runner, which refuses the command | 9b |
 | Rink map editor's mask assistance | Have. The editor starts the AMD CLI's mask run for a missing or stale mask, shows its progress and takes the mask after the same check as on NVIDIA. A stopped run and a failed run give the game back. | 9b |
 | Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan runs in the AMD CLI, through the scan both applications share, and a Players candidate solves from the pairs it selected. The match editor's real-media check passes on both Radeons with the default screen capture; its `native-gl-front` capture is NVIDIA's. The distributed task still refuses every GPU stage on a ROCm profile | 9c |
 | Interactive scoreboard selection and proposals | The shared graph selects, with the shared cropper and selector: at the first picture of a game without saved corners, with the corners the CPU proposes, and when the desktop's footer asks. The standard CLI plays a game without saved corners on that graph. The default runner draws saved corners and refuses the footer's two commands by name | 9d |
@@ -2974,7 +2996,7 @@ separate options.
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
 | `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
-| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; with the overlay on and no scoreboard camera, the Program that follows asks for the polygon again |
+| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; where it draws or reads the board and has no scoreboard camera, the Program that follows asks for the polygon again |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |

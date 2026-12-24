@@ -929,6 +929,34 @@ for line in sys.stdin:
     window->releaseGameOperationIfStopped();
     return window->operation_token_.empty();
   }
+  // Starts the window's own scoreboard check and has it keep its snapshot of the game until the window asks it
+  // to stop, as a check that has a generation to hash keeps one on a real game. Left alone it keeps the
+  // snapshot for two minutes. True once a claim of the game finds its admission busy with that check.
+  static bool holdGameInScoreboardCheck(HStreamWindow* window, const std::filesystem::path& game) {
+    const auto busy = [&] {
+      return window->scoreboard_layout_probe_ &&
+          absl::IsUnavailable(hm::game_operation::Lock::Acquire(game, false).status());
+    };
+    // A check that began before the switch was set leaves first.
+    if (!QTest::qWaitFor([window] { return !window->scoreboard_layout_probe_; }, 30000))
+      return false;
+    qputenv("HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS", "120000");
+    const auto forget = qScopeGuard([] { qunsetenv("HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS"); });
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      if (!window->scoreboard_layout_probe_)
+        window->checkScoreboardLayoutAvailability(true);
+      const QThread* check = window->scoreboard_layout_probe_;
+      // The check takes its snapshot on its own thread. Another reader of the window holds the admission for
+      // a moment and is gone a quarter of a second later; this check is not.
+      QTest::qWait(50);
+      if (!check || !busy())
+        continue;
+      QTest::qWait(250);
+      if (window->scoreboard_layout_probe_ == check && busy())
+        return true;
+    }
+    return false;
+  }
   static void advancePipelineGeneration(HStreamWindow* window) {
     ++window->pipeline_run_generation_;
   }
@@ -6605,6 +6633,65 @@ bool test_deferred_play_validation(HStreamWindow* window) {
     activate(stop);
     if (!expect(wait([&] { return window->pipelineStateText() == "STOPPED" && start->isEnabled(); }),
                 "Retire the private runner before the next reader"))
+      return false;
+  }
+  {
+    // The window's own scoreboard check is such a reader, and it keeps its snapshot for as long as a generation
+    // takes to hash: here until it is asked to stop, or two minutes. Play asks. Its start then waits for a poll
+    // and not for those two minutes.
+    if (!expect(HStreamWindowTestAccess::holdGameInScoreboardCheck(window, directory),
+                "The window's scoreboard check must hold the game's admission before Play"))
+      return false;
+    const auto commands = window->completeLogText().count("pipeline command ");
+    start->click();
+    if (!expect(wait([&] { return window->pipelineStateText() == "PLAYING"; }) &&
+                    window->completeLogText().count("pipeline command ") == commands + 1,
+                "Play must ask the window's own scoreboard check to stop, and start once it has"))
+      return false;
+    activate(stop);
+    if (!expect(wait([&] { return window->pipelineStateText() == "STOPPED" && start->isEnabled(); }),
+                "Retire the private runner after the scoreboard check"))
+      return false;
+  }
+  {
+    // A Play click that cannot read the game's admission because its lock is taken, as a transaction takes it
+    // for a moment, queues its start. The ownership dialog is for a game that has an owner: none opens, and the
+    // run starts once the lock is free.
+    bool ownership_opened = false;
+    QTimer ownership;
+    QObject::connect(&ownership, &QTimer::timeout, window, [&] {
+      if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
+        ownership_opened = true;
+        dialog->reject();
+      }
+    });
+    ownership.start(20);
+    std::unique_ptr<hm::game_operation::Lock> writer;
+    const bool taken = wait([&] {
+      if (writer)
+        return true;
+      if (!start->isEnabled() || HStreamWindowTestAccess::reviewingOwnership(window))
+        return false;
+      if (auto lock = hm::game_operation::Lock::Acquire(directory, false); lock.ok())
+        writer = std::move(*lock);
+      return writer != nullptr;
+    });
+    if (!expect(taken, "Take the lock of the game's admission as a transaction does"))
+      return false;
+    const auto commands = window->completeLogText().count("pipeline command ");
+    start->click();
+    const bool queued = !ownership_opened && HStreamWindowTestAccess::pipelineStartPending(window) &&
+        window->completeLogText().count("pipeline command ") == commands;
+    writer.reset();
+    if (!expect(queued, "A Play click that finds the admission's lock taken must queue its start, not ask who owns it"))
+      return false;
+    if (!expect(wait([&] { return window->pipelineStateText() == "PLAYING"; }) && !ownership_opened &&
+                    window->completeLogText().count("pipeline command ") == commands + 1,
+                "The queued Play must start once the admission's lock is free"))
+      return false;
+    activate(stop);
+    if (!expect(wait([&] { return window->pipelineStateText() == "STOPPED" && start->isEnabled(); }),
+                "Retire the private runner after the busy admission"))
       return false;
   }
   {
@@ -13699,6 +13786,25 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
     }
   }
   {
+    // The reader is the window's own scoreboard check, and it keeps its snapshot of the game for as long as a
+    // generation takes to hash: here until it is asked to stop, or two minutes. Clean Stitching asks. The
+    // click then cleans inside the one poll it waits, and reports no busy admission.
+    const fs::path artifact = game_dir / "_hockeymon/hm_project.pto";
+    std::ofstream(artifact) << "manual clean fixture\n";
+    if (!expect(
+            HStreamWindowTestAccess::holdGameInScoreboardCheck(window, game_dir),
+            "The window's scoreboard check must hold the game's admission before Clean Stitching"))
+      return false;
+    const int cleans_completed = window->logText().count("stitching calibration clean complete");
+    const int refusals = window->logText().count("Game admission is busy");
+    activate(clean_stitching);
+    if (!expect(
+            window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+                !fs::exists(artifact) && window->logText().count("Game admission is busy") == refusals,
+            "Clean Stitching must ask the window's own scoreboard check to stop, and clean once it has"))
+      return false;
+  }
+  {
     // Clean Stitching under an admission the window already holds, here as a
     // camera tab holds one while it plays. Another desktop asks that owner to
     // stop, as its ownership dialog does, and Clean is clicked before this
@@ -19386,9 +19492,33 @@ bool test_window_close_stops_pipeline(HStreamWindow* window) {
           "Process completion after reconstruction timeout must clear recovery state for the next run")) {
     return false;
   }
+  // A Play that is queued behind a reader of the game goes with the window: the close cancels it, and nothing
+  // starts once the reader has left.
+  const std::string game = HStreamWindowTestAccess::playGame(window);
+  std::unique_ptr<const hm::game_operation::Lock> reader;
+  const bool held = QTest::qWaitFor(
+      [&] {
+        if (reader || !start->isEnabled() || HStreamWindowTestAccess::reviewingOwnership(window))
+          return reader != nullptr;
+        if (auto lock = hm::game_operation::Lock::TryAcquireRead(game); lock.ok())
+          reader = std::move(*lock);
+        return reader != nullptr;
+      },
+      30000);
+  const auto commands = window->logText().count("pipeline command ");
+  start->click();
+  const bool queued = held && HStreamWindowTestAccess::pipelineStartPending(window);
   const bool closed = window->close();
   QApplication::processEvents();
-  return expect(closed, "Window close should complete after graceful pipeline shutdown") &&
+  const bool cancelled = !HStreamWindowTestAccess::pipelineStartPending(window);
+  reader.reset();
+  // More than two admission polls: a start that was still queued would have been launched.
+  QTest::qWait(2500);
+  return expect(queued, "Play must queue behind a reader of the game before the window closes") &&
+      expect(closed, "Window close should complete after graceful pipeline shutdown") &&
+      expect(
+          cancelled && window->logText().count("pipeline command ") == commands,
+          "Closing the window must cancel a queued launch") &&
       expect(window->pipelineStateText() == "STOPPED", "Window close should stop the pipeline process group");
 }
 

@@ -24,6 +24,9 @@ inline constexpr const char* kScalePaths[] = {
     "pipeline.hmplaycropper.private-properties.scoreboard_scale",
     "pipeline.hmplaycropper.private-properties.scoreboard-scale"};
 
+// rink.scoreboard.readings.per_second is a whole number of readings a second, from 1 to this.
+inline constexpr int kMaximumReadingsPerSecond = 1000;
+
 struct Orientation {
   bool horizontal{};
   bool vertical{};

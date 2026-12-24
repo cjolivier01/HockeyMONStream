@@ -334,9 +334,10 @@ saves pictures of the dialog, the window and the screen in
 `HSTREAM_UI_E2E_ARTIFACT_DIR`, and requires that the restart is acknowledged
 and the calibration dialog closed before the scoreboard dialog opens, that no
 pair is completed while the operator looks at it, and that the answer is saved
-and the run then plays on. Clean Stitching does nothing while the window's own
-readers hold the game's admission, so the check clicks it again until the
-cleanup has run. Against a build that does not ask, the check fails and saves
+and the run then plays on. Clean Stitching waits one admission poll for a
+reader of the game's admission, the window's own among them, and does nothing
+behind one that stays longer, so the check clicks it again until the cleanup
+has run. Against a build that does not ask, the check fails and saves
 pictures of what the operator is left with.
 
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,
@@ -861,7 +862,11 @@ again for up to one `workflow.poll_interval_ms`, so a reader that holds the
 lock for a moment does not drop the click. A reader that stays longer is
 logged as `Game admission is busy`, and the click does nothing.
 `test_clean_stitching_calibration` holds a reader for a quarter of that
-interval and for all of it.
+interval and for all of it. It then makes the window's own scoreboard check
+the reader: with `HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS` set, the check's
+thread keeps a snapshot of the game before it checks, until it is asked to
+stop and for that many milliseconds at most, and the click has to clean
+without a busy admission.
 
 `rink_framing_controls_test` holds a real temporary artifact lock past cancellation
 and checks that readiness retains ownership while the GUI continues processing
@@ -869,7 +874,14 @@ timers. The full `hstream_ui_test` uses the same lock with a fake runner to chec
 one deferred launch, repeated Play, Stop, game changes and generation fencing.
 The focused case also holds a scoreboard snapshot and the stitching lock separately,
 toggles telemetry, and checks that releasing the reader starts Program with
-the completed calibration. Players settings remain editable while Play waits. If those edits fail validation
+the completed calibration. It has the window's own scoreboard check keep its
+snapshot through the same switch, where Play has to be playing within five
+seconds and not after the two minutes the check would keep it, and it takes
+the admission's lock as a transaction does for one Play click, which has to
+queue its start and open no ownership dialog.
+`test_window_close_stops_pipeline` closes the window on a Play queued behind
+a reader and checks that nothing starts once the reader has left.
+Players settings remain editable while Play waits. If those edits fail validation
 after readiness retires, the waiting message and control lock must retire too.
 Correcting the settings must permit one new Play without an intervening Stop.
 `HSTREAM_UI_TEST_DEFERRED_PLAY_VALIDATION_ONLY=1` runs that focused fake-runner

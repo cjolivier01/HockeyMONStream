@@ -19,6 +19,25 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
+**Readings per second**, beside the layout, is how many readings a second the
+next Play publishes for the generated graphic and the reading records. It
+goes from 1 to the frame rate Program plays the selected recording at, rounded
+up: 59.94 frames a second give 60, and a pair filmed at two rates plays at the
+slower camera's. The desktop reads that rate from the header of each camera's
+first chapter. Until it has it, and for a live source or recordings that give
+none, the control goes up to 1000, the reader's own limit: a run publishes no
+more than one reading a frame, whatever it is asked for. A value saved above
+the frame rate stays as saved. **Reset Controls** puts in the account's
+number, or the baseline's 1, as a change: it comes down to the control's
+range, Play uses the number shown and Save Preset keeps it. A saved number
+the reader would refuse, such as 0 or 1001, does not load: the desktop names
+the key and the range and holds Save Preset and Play until `config.yaml` is
+corrected and the game loaded again. The account's defaults
+(`~/.config/hstream-ui/defaults.yaml`) are read when the desktop starts: such
+a number there stops it with that message.
+The number does not change how often the board itself is read: see
+[When it reads](#when-it-reads).
+
 The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
 **City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
 **Eagles** (`eagles`), **Sharks Ice** (`sharks-ice`), **Sharks Ice Fremont**
@@ -31,7 +50,7 @@ rink:
     display: both
     readings:
       layout: city-national
-      sample_ms: 100
+      per_second: 10
 ```
 
 Vallco was calibrated on `blackhawks-e1` and checked on `blackhawks-p2`, a
@@ -46,6 +65,12 @@ the clock's seconds and tenths and in the penalty seconds, scores up to 5 and
 periods 1 to 3. Neither reached a score of 10: the tens position of each score
 is placed by its display's pitch and has not been seen lit.
 [Vallco](#vallco) has what the layout reads over a game.
+
+Dublin Iceland was calibrated on `tv-14-1-p1`. Its layout covers the scores,
+period, game clock and the away penalty clock of a board of red LEDs, read by
+their red light. The home penalty clock is left out: three of its segments
+are dead. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout,
+what it reads over a game and what that clock would need.
 
 Sharks Ice has two layouts, because its two arenas have boards of one family
 that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
@@ -115,14 +140,29 @@ By default, Program shows the real inset and uses the selected rink’s layout. 
 also be an absolute path to a custom JSON file on the processing host. The
 web workspace can select installed layouts. Use the saved scoreboard corners
 for the chosen source. The selector finds the board's outline, and the layout
-identifies the digit and separator positions within it. In interactive NVIDIA
-playback a missing selection opens the selector. A detached run or AMD Program
-launch needs saved corners before it can read the board.
+identifies the digit and separator positions within it. In interactive
+playback a missing selection opens the selector, on AMD as on NVIDIA: an AMD
+Program launch that draws or reads a board without saved corners plays on the
+streaming runner, whose cropper has the selector. A launch that draws no board
+and reads none opens no selector: with **Hide scoreboard** and no layout it
+plays without a scoreboard, and on AMD it stays on the runner it had. A
+detached run needs saved corners before it can read the board. So does a run
+with the scoreboard dialog switched off
+(`hstream_ui.show_scoreboard_dialog: false`, which the desktop passes to the
+run as `HM_NO_SCOREBOARD=1`): it opens no selector either. With a layout in
+use it stops at the first frame of a game without corners, with `Scoreboard
+readings require saved scoreboard corners. Select the board before running
+with prompts disabled.` Without a layout it saves the four zeros that switch
+the scoreboard off, and plays.
 
-The default interval is one second. A 100 ms interval can follow tenths in
-the last minute. The interval sets how often a reading is published. The
-board itself is read more often, and the reads around a frame decide what is
-published at it: see [What the reader publishes](#what-the-reader-publishes).
+`rink.scoreboard.readings.per_second` is how many readings a second Program
+publishes: a whole number from 1 to 1000. The default is 1. Ten a second
+follow the tenths of the last minute, and a number at or above the
+recording's frame rate publishes at every frame of a recording whose frame
+times are exact: [When it reads](#when-it-reads) has the rule. The number
+does not change how often the board is read, and the reads around a frame
+decide what is published at it: see
+[What the reader publishes](#what-the-reader-publishes).
 On each due frame, Program immediately emits a line beginning
 with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
 is the game presentation time of that frame, including the recording start/seek
@@ -133,6 +173,10 @@ seconds for a quarter of a second. A clock in tenths counts on, or stands, for
 half a second. The field is then cleared. A seek or selection change clears
 the previous observation.
 A displayed zero stays zero. An unavailable value appears as a dash.
+A Stop ends the reading. It ends an open selection through the cropper
+(`cancel-pending-work`), and the cropper reads no board after that: the frames
+the run still completes publish no reading. With a reading due at every pair,
+the last five pairs of a stopped run on an RX 9060 XT had none.
 
 The native reader keeps the rectified arena board and its seven-segment
 classifier on the GPU. Three bytes per calibrated digit or separator (what it
@@ -154,27 +198,54 @@ forces it on or off whatever the sources are.
 
 When a layout is in use, a high-bit stitch therefore leaves the pixels inside
 the scoreboard's corners, and two pixels around them, as the cameras gave
-them: the corners the run starts with, and on NVIDIA the corners selected or
-moved while it runs. The real inset, the layout editor's frame, the
-Stitched preview and the stitched archive show the board that way too, and so
-does Program wherever the board itself is in the picture. A Stitched-only run
-does the same, though it reads no board. A board read from the independent
-scoreboard camera is unaffected.
+them: the corners the run starts with and the corners selected while it runs,
+and on NVIDIA the corners a command moves. The real inset, the layout editor's
+frame, the Stitched preview and the stitched archive show the board that way
+too, and so does Program wherever the board itself is in the picture. A
+Stitched-only run does the same, though it reads no board. A board read from
+the independent scoreboard camera is unaffected.
 
-The stitcher takes the corners at launch. On NVIDIA the application also gives
-it the corners of every selection saved during the run, a game's first one
-included, and the corners a `scoreboard-perspective-polygon` command gives the
-cropper. A stitcher that a seek rebuilds is given them again. A high-bit
-stitch still tones the board in these cases:
+The stitcher takes the corners at launch. The run also gives it the corners of
+every selection saved while it runs, a game's first one included. On NVIDIA it
+gives it the corners a `scoreboard-perspective-polygon` command gives the
+cropper as well; the AMD runners refuse that command. A stitcher that a seek
+rebuilds is given them again. A high-bit stitch still tones the board in these
+cases:
 
 - The frames already stitched when a selection is saved keep their tone. In a
   game's first run, where the selector opens on the first frame, the board
   was still toned one frame after the first reading and untoned from three
-  frames after it. The first reading of such a run comes from a toned board.
-- A live rotation tones the board until the rotation returns to the one the
-  corners were saved for. The rotated output carries scoreboard corners of its
-  own, and they come first: corners selected after a live rotation reach the
-  stitcher when a seek rebuilds the pipeline or at the next Play.
+  frames after it. The first reading of such a run comes from a toned board,
+  and a toned board can read wrong: see the next case but one.
+- A rotation during Play, the desktop's Rotation control on NVIDIA and on the
+  AMD streaming runner, retires the corners with the output the run leaves.
+  The turned output's frames carry scoreboard corners of their own, none, and
+  a frame's own corners come first: the stitcher tones the turned output
+  whole. The cropper drops its corners at the turned output's first frame and
+  the reader stops there. No reading is published and the generated graphic
+  goes, until **Select scoreboard** chooses corners on the turned output. The
+  frames of the output the run leaves are read to the last, untoned.
+- Corners chosen on a turned output are read from the picture the selector
+  held, which was stitched before they were chosen and is toned whole. That
+  one reading can be wrong: in a run on the RX 9060 XT it gave 4:23 where the
+  board showed 4:28, and the 32 readings after it were right. Nothing yet
+  keeps the reader from a frame whose board the stitcher toned. The run gives
+  the corners to its stitcher twice: as corners, and with the turned output's
+  epoch again, as
+  that epoch's own, because a frame's own corners come first. The epoch keeps
+  its rotation and its authorization, so no mask is made. The stitcher leaves
+  the corners untoned from its next frame, and the cropper takes them once
+  more at the first frame that names them, which resets the reader. On the RX
+  9060 XT that was the first, second or third pair behind the selector's
+  picture, and on an RTX 5090 the third frame. The NVIDIA application also
+  records that epoch for a stitcher that a seek rebuilds (the rebuild by the
+  code and `pipeline_scoreboard_corners_test`; no seek was run). A Play at
+  another rotation drops the turned output's mask and corners and asks again.
+- A turn back to the rotation the corners were saved for brings them with it
+  only while the turned output's mask is not yet published: the frames that
+  follow carry those corners, and the board is read and untoned as before (by
+  the code; not run with a reader). After that publication the game has no
+  corners to bring, and the turn back is a rotation like any other.
 - Corners the cropper takes from the saved configuration by itself, after a
   first selection was cancelled, reach the stitcher at the next Play.
 - A run with no layout in use tones the board, the frame the layout editor
@@ -186,12 +257,16 @@ stitch still tones the board in these cases:
 
 On AMD, Stitched playback and the streaming runner's Program always stitch in
 high bit depth and follow the same rule. Stitched playback takes the corners
-at launch only. The streaming runner's Program also gives its stitcher the
-corners the operator chooses during the run, at the first picture of a game
-without corners or when the desktop asks for a selection; the pairs stitched
-before the run's next turn keep their tone. The default AMD runner's Program
-stitches an untoned panorama and tones only its outputs, so its reader never
-sees the tone.
+at launch only, and a rotation during it tones the turned picture whole. The
+streaming runner's Program also gives its stitcher the corners the operator
+chooses during the run, at the first picture of a game without corners or
+when the desktop asks for a selection; the pairs stitched before the run's
+next turn keep their tone. It gives the stitcher what a selection saved
+before it gives it another output, so corners chosen just ahead of a rotation
+hold for the frames still stitched of the output they were chosen on. The
+default AMD runner's Program stitches an untoned panorama and tones only its
+outputs, so its reader never sees the tone, and it has no rotation during
+Play.
 
 ## Manage layouts
 
@@ -261,8 +336,10 @@ from there, so its boxes can sit a few pixels beside digits that read
 correctly. With radius 0, with no game clock mapped, or when the lamps were
 not found, the board is drawn at its saved place.
 
-Save the layout to reuse it across games. **Use as this rink’s default** assigns
-it to the selected rink. **Clear rink default** removes that assignment and keeps
+Save the layout to reuse it across games. The checkbox **Use as default for**,
+which ends with the selected rink's ID, assigns it to that rink. With no rink
+selected it reads **Use as rink default** and is disabled.
+**Clear rink default** removes that assignment and keeps
 your saved layouts, current draft and other rinks’ assignments. Use the
 rink default in a game to follow that assignment, or select another layout in
 the game to override it. The rink ID is `stitching.rink_config`. The shipped
@@ -299,7 +376,7 @@ upgrade support still use their original overwrite behavior on downgrade.
 
 `hstream-read-scoreboard` is a separate CPU tool for calibrating a layout or
 reading a previously rendered recording. It takes a Program export, fixed arena
-camera, stitched video, or PNG/JPEG still and writes one JSON line per sample.
+camera, stitched video, or PNG/JPEG still and writes one JSON line per reading.
 
 Use the board already located by the [scoreboard selector](scoreboard-proposals.md)
 and rendered in the Program export. Mark the corners **in that export** once,
@@ -318,7 +395,7 @@ before reading the timeline. From a checkout:
 ```sh
 layout=configs/scoreboard-layouts/city-national.json
 scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --inspect check.png
-scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --sample-ms 1000 > readings.jsonl
+scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --per-second 1 > readings.jsonl
 ```
 
 The installed command is `hstream-read-scoreboard`. Packaged layouts live in
@@ -357,9 +434,10 @@ including the player and clock of each penalty. Unconfigured fields are
 absent. A null clock supplies no evidence that a penalty ended.
 
 In the offline tool, video time starts at the first displayed frame of the selected file's first
-video stream. Each sample uses the first frame at or after a multiple of
-`--sample-ms` and reports its actual elapsed presentation time, rounded down to
-nanoseconds. A gap skips expired sample times. Missing or decreasing timestamps
+video stream. `--per-second` takes a whole number from 1 to 1000. Each reading
+uses the first frame at or after a multiple of one second divided by it and
+reports that frame's actual elapsed presentation time, rounded down to
+nanoseconds. A gap skips the times it passed. Missing or decreasing timestamps
 fail the command. A still has `time_ns: null`. A separate camera chapter has
 its own time origin. Account for chapter durations and the configured
 [start offset](scoreboard-camera.md) when aligning that timeline to game video.
@@ -371,7 +449,7 @@ failure describe only that prefix.
 One frame is not enough to trust. A digit that changes shows its old strokes
 with its new ones for about five frames, so 7 to 6 looks like 8, and 5 to 4 and
 4 to 3 look like 9. A bumped camera smears the board. The reader therefore
-reads the board more often than it publishes, and publishes what its reads
+reads the board on a schedule of its own, and publishes what its reads
 agree on. Program's reader and `hstream-read-scoreboard` on a video follow the
 same rules. A still is read once and published as it reads.
 
@@ -380,13 +458,29 @@ same rules. A still is read once and published as it reads.
 The reader reads a frame every 100 ms, counted from its first frame. While the
 game clock shows tenths, or 1:01 or less, it reads every frame. It goes on
 doing so for two seconds after the last such read, unless a read shows the
-clock above 1:01. It also reads every frame at which a reading is due.
+clock above 1:01.
 
-`sample_ms`, or `--sample-ms` offline, only sets when a reading is published:
-at the first frame, and then at the first frame at or after each multiple of
-the interval from there. A start, a seek, a change of corners and a timestamp
-that goes back each begin again with a first frame. Reading a long recording
-offline therefore takes longer than its number of samples suggests.
+`per_second`, or `--per-second` offline, only sets when a reading is
+published: at the first frame, and then at the first frame at or after each
+multiple of one second divided by it from there. That step is kept in whole
+nanoseconds, rounded down, so 60 a second are due 16,666,666 ns apart and
+publish at every frame of a recording at 60 or at 59.94 frames a second whose
+frame times are exact. A frame is passed by only when no multiple of the step
+falls after the frame before it and at or before it. A rate whose step is not
+above the shortest gap between two frames therefore publishes at every frame,
+however long the recording. A container that rounds its frame times makes
+some gaps shorter than a frame. Matroska keeps them to the millisecond, and
+its recording at 60 frames a second has frames 16 and 17 ms apart: 63
+readings a second, due 15,873,015 ns apart, publish at every frame of it
+whatever its length. With frame times rounded to the nearest millisecond, 62
+pass no frame by for 12.9 hours and 61 for 93 minutes, and 60 pass every
+third frame by for the first 2.3 hours. A start, a seek, a change of corners
+and a timestamp that goes back each begin again with a first frame.
+
+A frame is not read for being due. Between two reads a reading is what the
+reads before it give at that frame, so two rates publish the same reading at
+a frame they share, and a recording takes as long to read offline at one
+reading a second as at sixty.
 
 ### What one read gives
 
@@ -453,7 +547,9 @@ At a due frame each field gets the value its reads confirm.
     lower value is enough.
   - The model lasts half a second past the last read that fits it. After that
     the clock is unknown until the reads give a new one. `0.0` is published
-    only while the board is read as showing it.
+    only while the board is read as showing it. The model's clock is
+    published as the filter spells it, so a leading zero the board lights
+    shows only in a first read: a board that reads `00.9` publishes `0.9`.
 - With a `clock_registration_radius`, a read is taken where the game clock's
   lamps put the board, or at the saved boxes when the lamps were not found.
   The board moved when the lamps put it more than 3 pixels from where a read
@@ -491,24 +587,30 @@ apart no clock. A recording at three frames a second gives only its clocks in
 minutes and seconds after what its first frame read, and one at two frames a
 second nothing.
 
-Limits remain for a clock in tenths. For a tenth of a second after it stops,
-the reading is one tenth lower than the board: the count runs on until the
-reads show that the clock stands. That takes every read of the standing value
-there to succeed. When one gives no value, the stop shows only after 14 reads
-in a row, about a quarter of a second, and the reading gets three tenths low;
-each further read without a value adds up to 0.22 s and two tenths. A value
-that ends in 8 takes a quarter of a second whatever its reads, and up to
-three tenths. A standing clock that one read shows one or two tenths low is
-taken to have started: the reading falls for 0.22 s, to four tenths below the
-board. And for the first half second after the clock starts again, the
-reading can follow a tenth of a second late.
+Limits remain for a clock in tenths. The times given are for 59.94 reads a
+second. For a tenth of a second after it stops, the reading is one tenth
+lower than the board: the count runs on until the reads show that the clock
+stands. That takes every read of the standing value to succeed, from the last
+one before the count leaves the value to the one that shows the stop. When
+one of them gives no value, the stop shows only 14 reads after it, and the
+reading gets three tenths low, or four when the unread read is the one that
+would have shown the stop or the one before it. The reading is then wrong
+until up to 0.43 s after the stop, and each further read without a value adds
+up to 0.22 s and two tenths. A value that ends in 8 takes a quarter of a
+second and three tenths while every read succeeds. After one read without a
+value there, the stop shows only when the reads have agreed in a row over
+440 ms, 28 reads later: the reading gets five to seven tenths low and is
+wrong until up to 0.8 s after the stop. A standing clock that one read shows
+one or two tenths low is taken to have started: the reading falls for 0.22 s,
+to four tenths below the board. And for the first half second after the clock
+starts again, the reading can follow a tenth of a second late.
 
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
 
 ## Set up another board
 
-Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a home penalty clock.
+Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and an away penalty clock.
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
@@ -542,6 +644,10 @@ recognizer.
    for its decimal to guide alignment. When the lamps are dark or give several
    plausible positions, the reader uses the saved boxes for that frame. A
    shifted cell that falls outside the image makes that format unreadable.
+   A vertical stroke of a digit passes for a colon's lamps. Where the last
+   minute shows no lamp, as with an implicit decimal, keep the radius well
+   under the distance from the colon to the nearest digit: Dublin Iceland
+   has 10 pixels there and a radius of 3.
 6. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
@@ -604,19 +710,38 @@ the same case for each rule above. `reading_gpu_test` also runs the kernel by
 itself for the registration flag, boxes at the board's edges and red boards.
 
 The offline reference and the GPU reader resample a digit differently, so a
-position's brightness can differ by one between them, and now and then a
+position's brightness can differ by one between them, or on a red board now
+and then by two, and now and then a
 digit at a threshold reads in one and not in the other: one field on one board
 in each of two generated suites of 696 and 632 boards, one field on one of
-1,200 real Vallco boards and none on 76 real Dublin boards. A separator lamp
+1,200 real Vallco boards and none on 1,192 real Dublin boards. A separator lamp
 whose contrast falls between 27.5 and 28 is lit for the GPU reader and dark
 for the offline one, because the kernel rounds each pixel's contrast to a
 whole number before it compares with 28.
+The brightness was compared on 840 more generated boards, 248 of them red: in
+either of its two measures it differed by one at 871 of 12,472 digits and by
+two at one, a digit of a red board in the light it is read by, 191 for the
+GPU reader and 189 offline (an RTX 5090, the offline reader on OpenCV 4.14.0).
+
+Two tests of the reader are tagged `manual`, and no suite or wildcard runs
+them: `//scripts:read_scoreboard_test`, which is
+`scripts/read_scoreboard_test.py` under Bazel and needs NumPy, OpenCV and PyAV
+in the `python3` on `PATH`, and
+`//src/apps/hstream-cli:configurator_scoreboard_uri_test`, which seeks a file
+source on an NVIDIA GPU and checks the game time its frames are read at. Run
+them by name:
+
+```bash
+bazelisk test --config=opt --cpu=k8 --local_test_jobs=1 \
+  //scripts:read_scoreboard_test \
+  //src/apps/hstream-cli:configurator_scoreboard_uri_test
+```
 
 ### Vallco
 
 `blackhawks-e1` is 94 minutes at the arena, filmed in 10 bits at 59.94 frames a
-second. Program read its first 5,640 s, of 5,648, on an RTX 5090 with a reading
-every 100 ms. Each of the 56,400 readings was compared with what the board
+second. Program read its first 5,640 s, of 5,648, on an RTX 5090 at ten
+readings a second. Each of the 56,400 readings was compared with what the board
 showed from 0.3 s before it to 0.11 s after. That reference was read from every
 sixth frame of the recording, and an independent transcription of 120 board
 pictures, each read twice, agreed with it on 1,919 of 1,920 values.
@@ -643,11 +768,16 @@ pixels, and its frames did not read. Two are on a penalty row near the end of
 the game, 0.1 and 0.8 s long, while the clock's lamps were not found. The
 fourth is one reading as a penalty row went dark.
 
-At the default of one reading a second Program publishes every tenth of these
-readings. A run at that interval, made before the filter's last two rules,
-published 5,641 readings, each the one the 100 ms run of the same build
-published at that frame. Of the 5,640 such readings here, none was wrong. The
-clock was not read on 1 of them and a penalty row on 1.
+A second run at the default of one reading a second published 5,640
+readings, each the one the first run published at that frame. None was wrong.
+The clock was not read on 1 of them and a penalty row on 1.
+
+A rate above ten a second, or one that does not divide ten, publishes at
+frames the reader does not read. For those the filter was given the stored
+reads of every sixth frame of both games and asked, outside the tenths, for
+its value at the five frames between each two reads: 1,147,806 values on
+`blackhawks-e1` and 1,094,130 on `blackhawks-p2`, none of them wrong, with 259
+and 1,995 not read. In the tenths every frame is read.
 
 The clock showed tenths on 5,860 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
@@ -669,6 +799,26 @@ readings of a 15 s Program run. On a copy of the game without corners the
 same run opened the selector, and with the corners chosen there every field
 was right except the clock on the first two readings, which come from pairs
 stitched before the selection.
+
+The same run was turned by one degree while it played. The 40 readings
+before the turn were right. The turned output had no corners: its first 20
+pairs were played without a reading. With the corners chosen again there,
+the selector's own picture gave a reading at once, and the cropper took the
+corners from the stitcher's epoch two pairs later. Every field was right on
+that reading and on the 40 that followed, from an untoned board (2.27% of its
+values at 250 or more; 2.36% before the turn, and 4.22% on a toned board), and
+on the 50 after the turned output's own angle was sent again (2.32%). A launch
+at the turned rotation read its 60 readings right, from an untoned board.
+
+Around 53:32 of that game the clock stands at 4:28, which a toned board
+reads as 4:23 for seconds at a time. A run turned and selected there gave one
+reading from the selector's own picture, without the clock, and then 70
+readings over seven seconds that were right in every field, and 31 more after
+the same angle was sent again. On an RTX 5090 the NVIDIA application did the
+same there: one reading without the clock, 70 right in every field from a
+board with 1.57% of its values at 250 or more, and 32 after the same angle. A
+build of it that does not give the stitcher its epoch again read 4:23 on 40
+of the 71 readings after the selection, from a board with 2.93%.
 
 ### Sharks Ice
 
@@ -846,26 +996,156 @@ checked by eye, and every value read was right.
 
 ### Dublin Iceland and GSE footage
 
+`tv-14-1-p1` is 82 minutes at the arena, filmed in 10 bits at 59.94 frames a
+second. The board has a four-digit game clock with a colon, a one-digit
+period, a score of two digits on each side and one penalty clock on each
+side. It shows no shots and no penalty player numbers. In the last minute the
+clock shows seconds and tenths in its first three positions, with the colon
+dark and the fourth position blank. It has no decimal lamp, so the tenths
+format is an implicit decimal.
+
+Each display has one digit size and one pitch: four clock digits of 30 by 52
+at a pitch of 35, with the colon between the second and the third; two score
+digits of 36 by 52 per side, 41 apart; a period digit of 27 by 44; three
+penalty digits of 23 by 39, the two of the seconds 25 apart and the minutes 35
+left of the first. The recording showed every numeral in the clock's last
+three positions, 1 to 5 and blank in its first, the home score from 0 to 9 and
+periods 1 to 3. The away score stayed 0 and the away penalty clock never lit:
+its row is the home row's mirror image and has not been seen. Neither score
+reached 10. Each score was read on every sixth frame of the recording with
+only its ones cell moved. The home score gave no wrong value and missed at
+most 7 frames with the cell from 7 pixels left to 6 right of its place, the
+away score at most 13 from 6 left to 8 right. A digit can thus stand 6 pixels
+left to 7 right of its cell at home and 8 left to 6 right away, so the tens
+cell, one pitch left of the ones, reads a digit that stands 35 to 47 pixels
+left of the ones on either side.
+
+Three choices in the layout come from this board.
+
+- `illumination: "red"`. White reflections stand between the clock's first
+  two digits and across the second, and a white line runs under the home
+  score. On sampled boards the plain light read the clock's second position
+  on 88% at best and took 5% for another numeral. By their red light every
+  position read on every sampled board, also 2 pixels from its place.
+- `clock_registration_radius: 3`. The last minute shows no lamp, a digit's
+  vertical stroke passes for a colon's lamps, and the second digit's right
+  stroke is 10 pixels from the colon. With a radius of 6 the reader found
+  the colon on that stroke in the last minute of period 2, read every field
+  6 pixels off and dropped the reads that followed: over the game each
+  score was not read on 733 readings of 49,086. With 8 the away score was
+  also wrong on 75, and with 16 on 207. Up to 5 it did not happen. The board
+  itself stayed within 2 pixels of its place for all but 66 seconds of the
+  game: 42 of them in one stretch 3 to 4 pixels away, the rest in bumps of
+  up to 8.
+- The place of the clock's first cell. The reflections lie beside the first
+  digit's right stroke. A cell that takes them in is not dark while the
+  minutes have one digit, and the clock is then unknown. A cell that stops
+  short of the stroke takes a lit 1 for the second digit's glow and reads
+  10:55 as 0:55. Where the colon registers, a cell reads both between 205
+  and 209. The layout registers it at 208 and has it at 209 for the last
+  minute, which is read where the boxes are.
+
+The home penalty clock is not in the layout. Three of its segments never lit
+in the game: the upper left of the minutes, the middle of the seconds' tens
+and the top of the seconds' ones. 2:00 shows as 2:0U, 0:16 as a 0 without its
+upper left and a 6 without its top, and a 7 in the last position as a 1. The
+reader takes a numeral only from its exact strokes. With boxes on the digits
+it reads twelve values (minutes 1 to 3 with seconds 01, 04, 11 and 14), and it
+takes x:07 for x:01 and x:17 for x:11. Of the 7,180 readings the table below
+counts for this row, boxes on the digits gave 173 right and 85 wrong, and the
+layout shipped before gave 38 right and 24 wrong. The row was lit on 7,175
+readings. The table leaves out 3 of them, for which the reference has no
+value, and counts the 2 after each of the 4 times the row went dark as lit
+and not read: a reading is compared with the reference from 0.2 s before it
+to its own frame. A reader would have to be told which segments are dead to
+read this row. On a repaired board the row is `[479,16,23,39]`,
+`[514,16,23,39]`, `[539,16,23,39]` with the lamps `[506,26,5,5]` and
+`[506,41,5,5]`.
+
+Every sixth frame of the recording, 49,086 boards, was read by the same
+kernel and rules outside Program, one read each 100 ms. The reference is what
+runs of agreeing reads of four layouts show, with the home penalty clock read
+by its live segments. Of 48 boards transcribed by eye, 239 of 240 values
+agreed with it, and the one that did not, a penalty digit, is the reference's
+5 on an enlargement. Right, wrong, lit and not read:
+
+| Field | Layout shipped before | This layout |
+| --- | ---: | ---: |
+| Game clock, minutes and seconds | 40,092 / 0 / 2,680 | 42,772 / 0 / 0 |
+| Game clock, tenths | 5,813 / 0 / 347 | 6,104 / 0 / 56 |
+| Home score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
+| Away score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
+| Period | 42,361 / 0 / 4 | 42,361 / 0 / 4 |
+| Home penalty clock | 38 / 24 / 7,118 | not in the layout |
+| Away penalty clock | not in the layout | never lit, never read |
+
+The four period readings are the first after the display lights, which one
+read cannot confirm. It lit four times: it was dark before the game and for
+about a minute three times in it, and its last value was then published for up
+to a second more, on 21 readings. Of the tenths not read, 19 are in the
+warm-up's last minute and 4 at the start of two last minutes, where one read
+in six shows a clean digit; 15 are 1.4 s of a clock standing at 33.2 while the
+board sat 3 pixels from its boxes; 18 are 1.7 s of the 0.0 after the game.
+Program reads every frame there. Every frame of the last minutes of periods 1
+and 2 went through the same rules at Program's cadence: 2,420 readings, none
+wrong against the reference and the clock not read on none.
+
+Moved as a whole in one direction at a time, the layout still gave no wrong
+value over the game up to 2 pixels left, 6 right, 4 up or 3 down. 3 pixels
+left gave one, 0:55 for 10:55 in a bump; 4 down gave 13 in tenths, 5 up gave
+10 and 7 right 53. Inside that range it already reads less, first in the last
+minute, which has no lamp to follow. The tenths, not read on 56 readings in
+place, were not read on 204 at 2 left, 412 at 3 right, 1,309 at 3 up and 143
+at 3 down. At 4 right the clock in minutes and seconds was not read on 378
+readings, and at 5 right on 2,680, with the home score on 1,692 and the
+period on 3,034. Two directions together are worse than each: 5 right and 3
+down gave 10 wrong values in tenths.
+
+Program read the whole recording twice on an RTX 4090, with the layout
+shipped before and with this one, a reading every 100 ms: 49,130 readings
+each, each compared with the reference from 0.3 s before it to 0.11 s after.
+
+| Field | Layout shipped before | This layout |
+| --- | ---: | ---: |
+| Game clock, minutes and seconds | 40,833 / 0 / 1,976 | 42,809 / 0 / 0 |
+| Game clock, tenths | 5,998 / 0 / 153 | 6,151 / 0 / 0 |
+| Home score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
+| Away score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
+| Period | 42,399 / 0 / 8 | 42,399 / 0 / 8 |
+| Home penalty clock | 62 / 31 / 7,097 | not in the layout |
+| Away penalty clock | not in the layout | never lit, never read |
+
+The eight period readings are the two around the first lit frame of each of
+the four times it lit. The reference has no value for the clock on 170
+readings, 15 moments at which a clock in tenths stops or starts, so the
+table counts none of them as right or wrong. Program published a value on
+169. Every frame of the board at those moments was read by the same kernel:
+166 of the values were on the board between 0.3 s before the reading and
+0.11 s after it, and three were not. Those are 54.1, 25.4 and 33.1, each for
+one reading after the clock stopped at 54.2, 25.5 and 33.2: the tenth of a
+second for which the count runs on after a stop (see
+[What stays unknown](#what-stays-unknown)). They come from that rule and not
+from the layout, and both passes outside Program published the same three.
+The clock showed tenths on 6,307 readings. From one reading to the next it
+stayed or fell by one or two tenths, except after those three, where it rose
+by one tenth to the standing value.
+
+At the default of one reading a second Program publishes every tenth of
+these readings. Of those 4,913 none was wrong, the clock was right on all
+4,894 the reference has a value for, and the period was not read on one. A
+run at that interval over 260 s, across the end of period 1 and the start of
+period 2, published 260 readings, none wrong and the clock read on every one.
+
+The left end of the board lies where this game's stitch mixes the two
+cameras, whose pictures of it stand 6 pixels apart. The away score is the
+right camera's at four fifths and read on every reading. The away penalty
+clock would be two thirds and one third: a row lit there may not read in
+this game.
+
 The selector located the board in both `tv-14-1-p1` and `gse-16a`. In Dublin
 the proposed outline scored 0.994 and covered 76% intersection over union
 with the saved corners. Its top-right and bottom edges cut into the board.
-At the calibration frame, the proposal read only the away score. The saved
-corners read home 9, away 0, period 3 and 0.0. Use the editable corners to
-check that all digits fit before mapping a layout.
-
-Four Dublin Program frames were set aside while fitting the layout. All 16
-visible scores, periods and game clocks matched independent visual readings.
-
-| Video time | Home | Away | Period | Game clock |
-| --- | ---: | ---: | ---: | ---: |
-| 2:00 | 0 | 0 | 1 | 14:37 |
-| 10:00 | 1 | 0 | 1 | 8:51 |
-| 18:00 | 2 | 0 | 1 | 3:13 |
-| 30:00 | 3 | 0 | 2 | 13:23 |
-
-At 24:00 a calibration frame read 13.6 and a home penalty at 0:34.
-Other lit penalty clocks returned null, including the frame at 40:30. Shots
-and penalty player numbers are absent from this layout.
+Use the editable corners to check that all digits fit before mapping a layout.
 
 In the 8K GSE stitched recording the locator scored 0.996. At 2:00, 10:00,
 18:00, 30:00 and 41:40 elapsed, the board showed 8:15, 8:23, 8:31, 8:43 and

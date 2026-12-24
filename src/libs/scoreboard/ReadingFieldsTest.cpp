@@ -6,6 +6,7 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/runtime_worker/Json.h"
 
 namespace {
@@ -48,6 +49,10 @@ void CheckFields() {
   digits[home.digits[0]] = 1;
   digits[home.digits[1]] = hm::scoreboard::kBlank;
   Check(!layout->Decode(0, digits, even).fields.at("home_score"), "Accepted trailing blank");
+  // A lit leading zero is not part of a number: a score that reads 0 and 5 is 5, as the offline reader has it.
+  digits[home.digits[0]] = 0;
+  digits[home.digits[1]] = 5;
+  Check(layout->Decode(0, digits, even).fields.at("home_score") == "5", "Kept the leading zero of a number");
   Check(!layout->registration.local_count, "A layout that does not register re-centred a field");
   auto doc = Json::Parse(kLayout);
   doc.Set("clock_registration_radius", int64_t(32));
@@ -358,9 +363,17 @@ void CheckClockErrors() {
       {"1 of 2 Dark separator boxes", "0 Blank digit boxes", "both unlit colon dots"});
 }
 void CheckSettings() {
-  auto config = YAML::Load("{rink: {scoreboard: {display: real, readings: {sample_ms: 1000, layout: null}}}}");
+  // The shipped baseline publishes one reading a second, and reads no board without a rink's layout.
+  const auto baseline = hm::baseline_config::load();
+  Check(baseline.ok(), "Cannot load the baseline");
+  auto options = ResolveReadingSettings(baseline->values);
+  Check(
+      options.ok() && options->per_second == 1 && options->profile.empty() &&
+          options->display == hm::scoreboard::DisplayMode::kReal,
+      "The baseline does not resolve to one reading a second of the real board");
+  auto config = YAML::Load("{rink: {scoreboard: {display: real, readings: {per_second: 1, layout: null}}}}");
   auto board = config["rink"]["scoreboard"];
-  auto options = ResolveReadingSettings(config);
+  options = ResolveReadingSettings(config);
   Check(options.ok() && options->profile.empty(), "Default should leave reader off");
   board["readings"]["layout"] = "";
   Check(ResolveReadingSettings(config).ok(), "Cannot request disabled readings from the command line");
@@ -373,10 +386,19 @@ void CheckSettings() {
   std::ofstream(path) << kLayout;
   board["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
   options = ResolveReadingSettings(config);
+  // The interval's former key, beside a layout read from a file.
+  const std::string former = "rink.scoreboard.readings.sample_ms", rate = "rink.scoreboard.readings.per_second";
+  const auto names = [](const absl::Status& status, const std::string& key) {
+    return !status.ok() && status.message().find(key) != absl::string_view::npos;
+  };
+  board["readings"]["sample_ms"] = 1000;
+  const auto file_layout = ResolveReadingSettings(config).status();
+  board["readings"].remove("sample_ms");
   std::filesystem::remove_all(dir);
   Check(
       options.ok() && options->profile == kLayout && options->display == hm::scoreboard::DisplayMode::kGenerated,
       "Encoded absolute draft path failed");
+  Check(names(file_layout, former) && names(file_layout, rate), "A layout file was read beside the former key");
   board["readings"]["layout"] = "file://another-host/path";
   Check(!ResolveReadingSettings(config).ok(), "Accepted remote file URI");
   board["display"] = "real";
@@ -399,9 +421,45 @@ void CheckSettings() {
   Check(!ResolveReadingSettings(config)->profile.empty(), "Lost the explicit game layout");
   board["readings"]["layout"] = "managed:missing";
   Check(!ResolveReadingSettings(config).ok(), "Accepted a missing named layout");
-  board["readings"]["layout"] = YAML::Node();
-  board["readings"]["sample_ms"] = 0;
-  Check(!ResolveReadingSettings(config).ok(), "Accepted a zero sample interval");
+  // The rate is a whole number from 1 to 1000, with a layout in use and without one.
+  for (const bool reading : {false, true}) {
+    board["readings"]["layout"] = reading ? YAML::Node("managed:north") : YAML::Node();
+    for (const auto& [text, value] : {std::pair{"1", 1}, std::pair{"60", 60}, std::pair{"1000", 1000}}) {
+      board["readings"]["per_second"] = text;
+      options = ResolveReadingSettings(config);
+      Check(options.ok() && options->per_second == uint64_t(value), "Lost a rate the reader accepts");
+      Check(options->profile.empty() != reading, "A rate changed which layout is in use");
+    }
+    // Twenty digits are more than any number the rate could be read into holds. A sign and a space are no
+    // digits, before the number or after it.
+    for (const char* text :
+         {"0", "1001", "1.5", "-1", "1e2", "0x10", "ten", "", "99999999999999999999", "+5", " 5", "5 "}) {
+      board["readings"]["per_second"] = text;
+      Check(names(ResolveReadingSettings(config).status(), rate), "Accepted a rate that is not 1 to 1000 in digits");
+    }
+    board["readings"]["per_second"] = YAML::Node();
+    Check(names(ResolveReadingSettings(config).status(), rate), "Accepted a null rate");
+    board["readings"].remove("per_second");
+    Check(names(ResolveReadingSettings(config).status(), rate), "Accepted a configuration without a rate");
+    board["readings"]["per_second"] = 1;
+  }
+  // The reader itself takes the same range and refuses the rest by the same name.
+  for (const uint64_t accepted : {1, 1000})
+    Check(hm::scoreboard::Reader::Create(kLayout, accepted).ok(), "The reader refused a rate from 1 to 1000");
+  for (const uint64_t refused : {0, 1001})
+    Check(
+        names(hm::scoreboard::Reader::Create(kLayout, refused).status(), rate), "The reader took a rate out of range");
+  // A configuration that still carries the interval's former key is refused where a board is read, and the
+  // refusal names both keys. A null still carries the key. A run that reads no board never read it.
+  for (const auto& value : {YAML::Node(1000), YAML::Node()}) {
+    board["readings"]["sample_ms"] = value;
+    board["readings"]["layout"] = "managed:north";
+    const auto refused = ResolveReadingSettings(config).status();
+    Check(names(refused, former) && names(refused, rate), "The former key was read or ignored beside a layout");
+    board["readings"]["layout"] = YAML::Node();
+    options = ResolveReadingSettings(config);
+    Check(options.ok() && options->profile.empty(), "The former key stopped a run that reads no board");
+  }
 }
 } // namespace
 int main() {

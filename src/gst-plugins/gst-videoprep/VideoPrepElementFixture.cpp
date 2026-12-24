@@ -12,8 +12,9 @@ class MarkInput final : public hm::CustomAlgorithmBase {
       return property.value == "1";
     // Stand-ins for the stitcher's rotation and for the scoreboard corners it leaves ungraded,
     // which it takes as belonging to the rotation it was given before them: corners here have
-    // to name the rotation this algorithm was last given.
-    if (property.key == "post-stitch-rotate-degrees") {
+    // to name the rotation this algorithm was last given. An output epoch carries a rotation, and
+    // stands for one here by its whole text.
+    if (property.key == "post-stitch-rotate-degrees" || property.key == "stitched-output-epoch") {
       rotation_ = property.value;
       return true;
     }

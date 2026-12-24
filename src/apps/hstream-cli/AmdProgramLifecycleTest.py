@@ -501,7 +501,7 @@ def scoreboard_reading_case(cli, game, start, directory):
     layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
                                   "size": [639, 320],
                                   "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
-    board.update({"readings": {"layout": str(layout), "sample_ms": 1000}, "position": "upper-left",
+    board.update({"readings": {"layout": str(layout), "per_second": 1}, "position": "upper-left",
                   "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
                   "flip_horizontal": False, "flip_vertical": False})
     for mode in ("real", "generated", "both", "hidden"):
@@ -814,27 +814,30 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
     runner would: a launch that runner refuses is refused with the corners unselected too.
 
     `scoreboard_reselect` is the streaming runner's: the footer's commands on a game with saved corners. A
-    capture of the preview asked for while the page is open is answered at once with a picture, and the run
-    plays on when the page is answered. While
-    the page is open, or asked for, a seek is refused by name, a cropper setting that would wait for the
-    operator is refused by name, the placement and the players' drawing are taken, a pause is prepared and
-    resumed, and a Stop ends the run cleanly with the corners as they were, in the middle of a run and at its
-    end. An abort while it is open leaves no claim on the game. A run of one pair waits at its end for the
-    operator, again for longer than 30 s. A selection then starts from the saved corners, replaces them in the
-    same run, and is reported for the run's stitched output; the drawing asked for while its page was open is
-    the cropper's afterwards, and the placement command moves the board.
+    capture of the preview asked for while the page is open is answered at once with the picture of the last
+    pair the run completed, no pair is completed while the page stands, and the run plays on when the page is
+    answered. While the page is open, or asked for, a seek is refused by name, a cropper setting that would
+    wait for the operator is refused by name, the placement and the players' drawing are taken, a pause is
+    prepared and resumed, and a Stop ends the run cleanly with the corners as they were, in the middle of a run
+    and at its end. An abort while it is open leaves no claim on the game. A run of one pair waits at its end
+    for the operator, again for longer than 30 s. A selection then starts from the saved corners, replaces them
+    in the same run, and is reported for the run's stitched output; the drawing asked for while its page was
+    open is the cropper's afterwards, and the placement command moves the board.
 
     `scoreboard_faults` is what goes wrong around the selector. On the streaming runner: an aborted run says
     that it was aborted, and a run whose selection the selector refuses, because the snapshot changed under the
     page, ends with the cropper's refusal; neither reports the camera source's interrupted wait. A cropper
     setting sent over and over from the launch of a game without corners is refused by name until the page is
-    open, and an abort then ends the run. A detached run of such a game asks nobody, and takes the cropper's
-    settings after its first picture. With saved corners, one command that asks for a selection and sets the
-    cropper applies neither; while the page is open the Pipeline tab's edit of the cropper is refused in the
-    tab's words and a second request opens no second page; a drawing asked for then is given to the cropper
-    when the page has closed, in a paused run and in a run of a few pairs that waits at its end. On the standard
-    CLI: a game without corners is refused the preview's Play and Rink layers at launch, as its default runner
-    refuses them, its run answers them `unsupported-layer`, and it prepares no preview rink map.
+    open, and an abort then ends the run. With a selection asked for before that first picture, and declined,
+    the first picture's own page follows, and the setting is refused by name across both. A detached run of
+    such a game asks nobody, and takes the cropper's settings after its first picture. With saved corners, one
+    command that asks for a selection and sets the cropper applies neither; while the page is open the Pipeline
+    tab's edit of the cropper is refused in the tab's words and a second request opens no second page; a
+    drawing asked for then is given to the cropper when the page has closed, in a paused run and in a run of a
+    few pairs that waits at its end. On the standard CLI: a game without corners is refused the preview's Play
+    and Rink layers at launch, as its default runner refuses them, whether the desktop's selection names them
+    or the launch's own settings do, its run answers them `unsupported-layer`, and it prepares no preview rink
+    map.
     """
     detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
     # A copy for this case alone: the two cases can run one after the other in one directory.
@@ -1140,6 +1143,16 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
                 wanted = "AMD Program preview does not draw the %s diagnostic overlay" % layer
                 assert refused.returncode != 0 and wanted in refused.stdout, (
                     case, layer, refused.returncode, refused.stdout[-2000:])
+                # The launch's own settings ask for the layer where no desktop names any: a preview that would
+                # draw into no window, refused in the default runner's words for its settings.
+                refused = subprocess.run(
+                    args("RENDER", "0.5", ["--options=preview_overlays.%s=true" % layer]),
+                    env=dict(unasked, HSTREAM_AMD_PREVIEW_OFFSCREEN="1"),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+                wanted = "AMD Program preview currently supports only the players diagnostic overlay"
+                assert refused.returncode != 0 and wanted in refused.stdout, (
+                    case, layer, refused.returncode, refused.stdout[-2000:])
+                assert "HSTREAM_AMD_FRAME " not in refused.stdout, (case, layer, "a refused launch played")
             assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
             # A preview that draws into no window, launched as the desktop launches it with its Rink checkbox
             # on: the map is the shared graph's own launches', so this run prepares none and says nothing of
@@ -1226,6 +1239,63 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
         assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
         flooded_with = len(answers)
 
+        # The same setting, sent again and again, with a selection asked for before that first picture. The
+        # cropper answers the request at the picture and, when the operator declines, asks as it does at a first
+        # picture, in the same call: two pages, and no picture between them. The run knows that the first
+        # picture is still owed when the first page closes, so the setting is refused by name across both pages
+        # and at no time waits inside the cropper for the second. Once that page is declined too the setting is
+        # taken, and the run plays without a scoreboard.
+        answers.clear()
+        run.clear()
+        opened, marks = [], []
+
+        def begin_asking(process):
+            run.append(process)
+            process.stdin.write(asked + "\n" + setting)
+            process.stdin.flush()
+
+        def flooding(wanted):
+            def match(line):
+                if line.startswith(("runtime command failed: " + layers, "runtime property " + layers)):
+                    answers.append(line)
+                    time.sleep(0.02)
+                    run[0].stdin.write(setting)
+                    run[0].stdin.flush()
+                return wanted(line)
+            return match
+
+        def another_page(line):
+            found = page(line)
+            return found if found and found.group(0) not in [seen.group(0) for seen in opened] else None
+
+        def decline(found):
+            marks.append(len(answers))
+            code, body = selector(found, "/cancel", post=True)
+            assert code == 200, (case, "the page's answer", code, body[:200])
+
+        def first_page(found):
+            opened.append(found)
+            decline(found)
+
+        def second_page(found):
+            opened.append(found)
+            marks.append(len(answers))
+
+        log = play("FAKE", "20", [
+            (flooding(another_page), first_page),
+            (flooding(another_page), second_page),
+            # The second page stands open for twenty more answers, each of them the refusal.
+            (flooding(lambda line: len(answers) >= marks[1] + 20), lambda found: decline(opened[1])),
+            (flooding(lambda line: line == "runtime property " + layers + "=1\n"), None),
+            (frames(3), "q"),
+        ], patience=300, quiet=90, started=begin_asking)
+        assert len(opened) == 2 and log.count(taken) == 1, (case, "a request before the first picture", len(opened))
+        assert marks[0] > 0 and all(line == busy for line in answers[:marks[2]]), (
+            case, "a cropper setting was taken or waited between the two pages", marks,
+            [line for line in answers[:marks[2]] if line != busy][:3])
+        assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+        across_pages = marks[2]
+
         # A detached run asks nobody and saves nothing. Its first picture leaves the cropper without a
         # selection, and the cropper's settings are taken from then on.
         log = play("FAKE", "20", [(frames(3), "@set-property " + layers + "=0"),
@@ -1284,7 +1354,8 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
         assert 2 <= completed <= 4, (case, "the run's pairs", completed)
         assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
         print(json.dumps(dict(case=case, aborted=aborted[0], failed=failed[0],
-                              refused_before_first_picture=flooded_with, last_pairs=completed)), flush=True)
+                              refused_before_first_picture=flooded_with, refused_across_two_pages=across_pages,
+                              last_pairs=completed)), flush=True)
         return
 
     assert case == "scoreboard_reselect" and streaming, (case, "the footer's commands need the streaming runner")
@@ -1293,20 +1364,46 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
 
     # A capture of the preview asked for while the page is open waits as a pause does, for the outputs and not
     # for the operator: the pairs behind the cropper reach no output while the page stands. It is answered at
-    # once with the picture the window shows, and the run plays on when the page is answered.
+    # once with the picture the window shows, and the run plays on when the page is answered. It is asked for a
+    # second after the page has opened, when every picture that left the cropper ahead of the one it holds has
+    # been drawn: the capture then names the last pair the run completed, under the request that armed the
+    # channel, and no pair is completed from its answer until the page is answered, two seconds later.
     picture = directory / (case + "-capture.png")
-    looker = answer(cancel=True, starts_from=wall, command="@capture-preview-frame program %s" % picture,
+    looker = answer(cancel=True, hold=2, starts_from=wall, command="@capture-preview-frame program %s" % picture,
                     leave_open=True)
+
+    def look(found):
+        command = looker(found)
+        time.sleep(1)
+        return command
+
+    pictured = "runtime preview frame channel=program path=%s width=" % picture
     log = play("RENDER", "20", [
         ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", asked),
         (taken, None),
-        (page, looker),
-        (lambda line: "runtime preview frame channel=program path=%s width=" % picture in line, looker.finish),
+        (page, look),
+        (lambda line: pictured in line, looker.finish),
         (frames(5), "q"),
     ], ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
         "--options=pipeline.hmaudio.enable=0"], dict(env, HSTREAM_AMD_PREVIEW_OFFSCREEN="1"), patience=300, quiet=45)
     assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (case, "the capture wrote no picture")
-    assert any("Scoreboard selection cancelled; keeping previous selection" in line for line in log), case
+    named = "runtime preview frame identity channel=program path=%s generation=1 pipeline-pts-ns=" % picture
+    identity = [line.split(named)[1] for line in log if named in line]
+    at = next(index for index, line in enumerate(log) if pictured in line)
+    cancelled = [index for index, line in enumerate(log)
+                 if "Scoreboard selection cancelled; keeping previous selection" in line]
+    assert len(cancelled) == 1 and at < cancelled[0], (case, "the page's answer", at, cancelled)
+
+    def completed(lines):
+        return [int(re.search(r" time-ns=(\d+)", line).group(1))
+                for line in lines if line.startswith("HSTREAM_AMD_FRAME ")]
+
+    before = completed(log[:at])
+    assert len(identity) == 1 and before, (case, "the capture did not name its picture", identity, len(before))
+    assert int(identity[0]) == before[-1] - before[0], (
+        case, "the capture is not of the last pair the run completed", identity, before[-3:])
+    assert not completed(log[at:cancelled[0]]), (
+        case, "a pair was completed while the page stood open", completed(log[at:cancelled[0]]))
     assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
 
     # While the page is open the run answers. What would move the graph is refused by name, what the cropper

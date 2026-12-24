@@ -697,6 +697,31 @@ class ReadingFilterTest(unittest.TestCase):
         # A clock that stopped at zero shows it.
         self.assertEqual(clock(*standing("0.0", 1000)).shown(1000), "0.0")
 
+    def test_zero_is_read_however_the_board_spells_it(self):
+        # A board that lights a leading zero shows 00.4 down to 00.0. Zero is what is read there, and the
+        # clock is published in the filter's own text.
+        field = clock((0, "00.4"), (100, "00.3"), (200, "00.2"), (210, "00.1"))
+        self.assertEqual(field.shown(308), "0.1")
+        self.assertIsNone(field.shown(308, 1))
+        field.read(320, "00.0")
+        self.assertEqual(field.shown(320), "0.0")
+        self.assertEqual(field.shown(820), "0.0")
+        # Zero in minutes and seconds is not what a clock in tenths shows: one read of 0:00 where the
+        # line ends publishes nothing.
+        ending = ((0, "0.4"), (100, "0.3"), (200, "0.2"), (210, "0.1"))
+        self.assertIsNone(clock(*ending, (320, "0:00")).shown(320))
+        # Such a board read at every frame of a 59.94 fps recording, from 01.9 down to 00.0, where it
+        # stands. The first read is published as the board spells it, for 260 ms. Once the line gives a
+        # value, every frame publishes what the board shows, and 0.0 from the first read of 00.0.
+        board = One(True)
+        for frame in range(200):
+            time = frame * 16683333
+            tenths = max(0, 19 - frame // 6)
+            shown = f"{tenths // 10}.{tenths % 10}"
+            board.filter.push(time, {board.name: "0" + shown}, (0, 0), False)
+            expected = "01.9" if frame < 16 else None if frame < 18 else shown
+            self.assertEqual(board.filter.publish(time)[board.name], expected, frame)
+
     def test_whole_seconds_end_the_tenths(self):
         # The next period. One read of 20:00 is not the display yet.
         field = clock(*standing("0.0", 1000), (1050, "20:00"))

@@ -12,6 +12,7 @@
 #include "hstream/src/libs/common/RuntimeControlConfig.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
@@ -56,6 +57,7 @@
 #include "src/apps/hstream-ui/ScoreboardCameraDialog.h"
 #include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
+#include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/StitchingExperimentDialog.h"
 #include "src/apps/hstream-ui/StitchingStillPreview.h"
 #include "src/apps/hstream-ui/TelemetryCsvPublisher.h"
@@ -185,6 +187,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -4106,6 +4109,92 @@ YAML::Node scoreboard_layout_config(const QString& game, const YAML::Node& basel
   return merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString()))["rink"]["scoreboard"];
 }
 
+// One recording's frame rate, as its header states it. A header that was read is remembered by the file's
+// path, size and modification time: the check that asks is repeated when the window is raised and when the
+// playback start is edited, and then costs no more than the file's status. A file that changed is read again.
+std::optional<std::pair<int, int>> recording_frame_rate(
+    const QString& file,
+    qint64 timeout_ms,
+    const std::function<bool()>& cancelled) {
+  const QFileInfo info(file);
+  if (!info.isFile())
+    return std::nullopt;
+  const std::string identity = info.absoluteFilePath().toStdString() + '\n' + std::to_string(info.size()) + '\n' +
+      std::to_string(info.lastModified().toMSecsSinceEpoch());
+  static std::mutex mutex;
+  static std::map<std::string, std::pair<int, int>> remembered;
+  {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto found = remembered.find(identity); found != remembered.end())
+      return found->second;
+  }
+  const auto track = hm::ui::ReadSourceCameraTrack(file, timeout_ms, cancelled);
+  if (!track.ok() || track->fps_n <= 0 || track->fps_d <= 0)
+    return std::nullopt;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (remembered.size() >= 64)
+    remembered.clear();
+  return remembered.insert_or_assign(identity, std::pair{track->fps_n, track->fps_d}).first->second;
+}
+
+// The frame rate Program plays a game's recordings at, as their headers state it: the slower camera's for a
+// pair (docs/mixed-camera-sources.md). Nothing where that is not known: a game without recordings, a live
+// source, a header that does not read, two cameras Program does not pair, more than two cameras, a
+// configuration that names its recordings in no readable way, and a recording that is only found in the game's
+// folder already stitched: a single source is one the saved game names, here as for the scoreboard's own frame.
+// It reads the first chapter's header of each camera, within the timeout, and decodes nothing; a game can be on
+// network storage, so it is for a worker thread.
+std::optional<std::pair<int, int>> program_frame_rate(
+    const QString& game,
+    const YAML::Node& config,
+    qint64 timeout_ms,
+    const std::function<bool()>& cancelled) try {
+  std::vector<std::string> cameras;
+  // A single source is the only populated playlist of the saved game, whatever its name, as the scoreboard's
+  // own frame is found. Otherwise the cameras are the ones stitching selects: saved or chosen roles, or the
+  // recordings it discovers.
+  if (const auto videos = hm::get_node(config, "game.videos"); videos && videos->IsMap())
+    for (const auto& entry : *videos) {
+      const auto& playlist = entry.second;
+      if (playlist.IsScalar() && !playlist.Scalar().empty())
+        cameras.push_back(playlist.Scalar());
+      else if (playlist.IsSequence() && playlist.size() && playlist[0].IsScalar())
+        cameras.push_back(playlist[0].Scalar());
+    }
+  if (cameras.size() != 1) {
+    cameras.clear();
+    const auto playlists = hm::stitching::SelectDecodePlaylists(game.toStdString(), config);
+    if (!playlists.ok())
+      return std::nullopt;
+    // Left and Right are the pair, whatever else is selected. A Center beside other cameras is not stitched.
+    const bool pair = playlists->count("left") && playlists->count("right");
+    for (const auto& [camera, chapters] : *playlists)
+      if (!chapters.empty() &&
+          (pair ? camera == "left" || camera == "right" : camera != "center" || playlists->size() == 1))
+        cameras.push_back(chapters.begin()->second);
+  }
+  if (cameras.empty() || cameras.size() > 2)
+    return std::nullopt;
+  // A camera's chapters have one rate, so its first chapter gives it.
+  std::vector<std::pair<int, int>> rates;
+  for (const auto& camera : cameras) {
+    const auto file = (fs::path(game.toStdString()) / camera).string();
+    const auto rate = recording_frame_rate(QString::fromStdString(file), timeout_ms, cancelled);
+    if (!rate)
+      return std::nullopt;
+    rates.push_back(*rate);
+  }
+  if (rates.size() == 1)
+    return rates.front();
+  const auto paired =
+      hm::media::ResolveStereoFrameRates(rates[0].first, rates[0].second, rates[1].first, rates[1].second);
+  if (!paired.ok())
+    return std::nullopt;
+  return std::pair{paired->fps_n, paired->fps_d};
+} catch (const std::exception&) {
+  return std::nullopt;
+}
+
 // Remove equal leaves and empty maps, preserving explicit nulls and sequences.
 YAML::Node preset_difference(const YAML::Node& values, const YAML::Node& baseline) {
   YAML::Node result(YAML::NodeType::Map);
@@ -7434,6 +7523,22 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   connect(scoreboard_manage_layouts_, &QPushButton::clicked, this, &HStreamWindow::manageScoreboardLayouts);
   readings_row->addWidget(scoreboard_manage_layouts_);
   readings_row->addWidget(scoreboard_layout_path_);
+  scoreboard_reading_rate_spin_ = new QSpinBox();
+  scoreboard_reading_rate_spin_->setObjectName("scoreboardReadingRateSpin");
+  scoreboard_reading_rate_spin_->setRange(1, hm::scoreboard::kMaximumReadingsPerSecond);
+  // As wide as its widest range: the row does not move when the recording's frame rate becomes known.
+  scoreboard_reading_rate_spin_->setMinimumWidth(scoreboard_reading_rate_spin_->sizeHint().width());
+  scoreboard_reading_rate_spin_->setToolTip(
+      "How many scoreboard readings a second Program publishes on the next playback, for the generated graphic "
+      "and the reading records: from 1 to the recording's frame rate. The board itself is read ten times a "
+      "second, and at every frame while the game clock shows a minute or less, whatever this number.");
+  auto* reading_rate_label = new QLabel("Readings per second:");
+  reading_rate_label->setBuddy(scoreboard_reading_rate_spin_);
+  readings_row->addWidget(reading_rate_label);
+  readings_row->addWidget(scoreboard_reading_rate_spin_);
+  connect(scoreboard_reading_rate_spin_, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
+    updatePresetDirtyState();
+  });
   readings_row->addStretch();
   const auto readings_changed = [this] {
     updateScoreboardControls();
@@ -12026,6 +12131,8 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
           : layout;
       args << "--options=rink.scoreboard.readings.layout=" + encoded;
     }
+    if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
+      args << QString("--options=rink.scoreboard.readings.per_second=%1").arg(scoreboard_reading_rate_spin_->value());
   }
   args << "--options=pipeline.hmaudio.enable=1";
   return args;
@@ -18048,9 +18155,10 @@ void HStreamWindow::updateScoreboardRinkLayout() {
     return;
   const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
   const auto reference = scoreboard_catalog_["rinks"].toObject()[rink].toString();
-  const auto label = reference.startsWith("managed:")
-      ? scoreboard_catalog_["layouts"].toObject()[reference.mid(8)].toObject()["name"].toString(reference)
-      : reference;
+  // The rink's layout by the text its own row has in the list, as the browser names it. A reference no layout in
+  // the list has stays as it is.
+  const auto row = scoreboard_layout_labels_.find(reference);
+  const auto label = row != scoreboard_layout_labels_.end() ? row->second : reference;
   const auto index = scoreboard_layout_combo_->findData("@rink");
   if (index >= 0)
     scoreboard_layout_combo_->setItemText(
@@ -18071,9 +18179,14 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
   scoreboard_layout_combo_->clear();
   scoreboard_layout_combo_->addItem("Rink default", "@rink");
   scoreboard_layout_combo_->addItem("Readings off", "");
+  scoreboard_layout_labels_.clear();
+  const auto add_layout = [this](const QString& label, const QString& selector) {
+    scoreboard_layout_combo_->addItem(label, selector);
+    scoreboard_layout_labels_[selector] = label;
+  };
   const auto installed = installedScoreboardLayouts(QDir(baseline_config_root_).filePath("scoreboard-layouts"));
   for (auto it = installed.cbegin(); it != installed.cend(); ++it)
-    scoreboard_layout_combo_->addItem(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
+    add_layout(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
   const auto installedCount = scoreboard_layout_combo_->count();
   const auto owned = scoreboard_catalog_["layouts"].toObject();
   for (auto it = owned.begin(); it != owned.end(); ++it) {
@@ -18081,7 +18194,7 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
     const int match = scoreboard_layout_combo_->findText(label, Qt::MatchFixedString);
     if (match >= 0 && match < installedCount)
       label += " (personal)";
-    scoreboard_layout_combo_->addItem(label, "managed:" + it.key());
+    add_layout(label, "managed:" + it.key());
   }
   if (selected.startsWith("managed:") && scoreboard_layout_combo_->findData(selected) < 0)
     scoreboard_layout_combo_->addItem(selected.mid(8) + " (unavailable)", selected);
@@ -18098,6 +18211,11 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
   // Local recording and calibration publications replace files atomically. Watch
   // both directories so a newly created _hockeymon directory is picked up too.
   if (game != scoreboard_layout_game_ || selectionChanged) {
+    // Another game's recordings have another frame rate, which is not known until they are read.
+    if (game != scoreboard_layout_game_) {
+      scoreboard_recording_rate_.reset();
+      updateScoreboardReadingRateRange();
+    }
     QStringList paths;
     if (!game.isEmpty()) {
       paths << game;
@@ -18131,11 +18249,22 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
   auto checked = std::make_shared<absl::Status>();
   scoreboard_layout_probe_due_ = false;
   const int64_t startNs = qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000;
-  auto* worker = QThread::create([game, baseline, checked, startNs] {
+  auto* worker = QThread::create([this, revision, game, baseline, checked, startNs] {
     try {
-      const auto board = scoreboard_layout_config(game, baseline);
-      *checked = hm::scoreboard::CheckLayoutFrameEligibility(
-          game.toStdString(), board, [] { return QThread::currentThread()->isInterruptionRequested(); }, startNs);
+      const auto cancelled = [] { return QThread::currentThread()->isInterruptionRequested(); };
+      const auto path = QDir(game).filePath("_hockeymon/config.yaml");
+      const auto config =
+          QFileInfo::exists(path) ? merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString())) : baseline;
+      const auto board = config["rink"]["scoreboard"];
+      // The recordings' frame rate bounds the readings a second. It is told to the window before the frame
+      // is checked, which can take far longer than reading two headers. The check below reports a timeout
+      // that is no number.
+      const auto rate =
+          program_frame_rate(game, config, board["camera"]["operation_timeout_ms"].as<qint64>(0), cancelled);
+      if (!cancelled())
+        QMetaObject::invokeMethod(
+            this, [this, revision, rate] { applyScoreboardRecordingRate(revision, rate); }, Qt::QueuedConnection);
+      *checked = hm::scoreboard::CheckLayoutFrameEligibility(game.toStdString(), board, cancelled, startNs);
     } catch (const std::exception& error) {
       *checked = absl::InvalidArgumentError(std::string("Check the game configuration: ") + error.what());
     }
@@ -18150,7 +18279,26 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
     applyScoreboardLayoutAvailability(*checked);
   });
   connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  // HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS: before it checks, the check's thread keeps a snapshot of the game
+  // until it is asked to stop, for this long at most, as a check that has a generation to hash keeps one on a real
+  // game. The thread runs this before its own work.
+  if (const int hold_ms = qEnvironmentVariableIntValue("HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS"); hold_ms > 0)
+    connect(worker, &QThread::started, [game, hold_ms] {
+      const auto stopped = [] { return QThread::currentThread()->isInterruptionRequested(); };
+      const auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(game.toStdString());
+      for (QDeadlineTimer held(hold_ms); snapshot.ok() && *snapshot && !stopped() && !held.hasExpired();)
+        QThread::msleep(1);
+    });
   worker->start();
+}
+
+// What a worker read of the selected game's recordings. A read that the selection has overtaken says nothing
+// about the recordings selected now.
+void HStreamWindow::applyScoreboardRecordingRate(quint64 revision, const std::optional<std::pair<int, int>>& rate) {
+  if (revision != scoreboard_layout_revision_)
+    return;
+  scoreboard_recording_rate_ = rate;
+  updateScoreboardReadingRateRange();
 }
 
 void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status) {
@@ -18290,11 +18438,29 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   }
   if (!std::isfinite(scale) || scale <= 0)
     throw std::invalid_argument("Scoreboard scale must be finite and positive");
+  // Readings a second: a whole number from 1 to the reader's bound, in digits, as the reader takes it. A saved
+  // number the reader would refuse is refused here, with the game's other settings, before a launch is. The
+  // refusal names the key, as the reader's does: for the account's defaults, read when the window is built, it
+  // is all the desktop shows before it exits.
+  const auto readings_rate = board["readings"]["per_second"];
+  static const QRegularExpression whole_number("^[0-9]{1,9}$");
+  const QString rate_text = readings_rate.IsDefined() && readings_rate.IsScalar()
+      ? QString::fromStdString(readings_rate.Scalar())
+      : QString();
+  if (!whole_number.match(rate_text).hasMatch() || rate_text.toInt() < 1 ||
+      rate_text.toInt() > hm::scoreboard::kMaximumReadingsPerSecond)
+    throw std::invalid_argument(
+        "rink.scoreboard.readings.per_second must be a whole number from 1 to " +
+        std::to_string(hm::scoreboard::kMaximumReadingsPerSecond));
   const QSignalBlocker scale_blocker(scoreboard_scale_spin_);
   // Preserve existing configuration values outside the usual editing range.
   scoreboard_scale_spin_->setRange(std::min(0.1, scale), std::max(4.0, scale));
   scoreboard_scale_spin_->setValue(scale);
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
+  saved_scoreboard_reading_rate_ = rate_text.toInt();
+  const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
+  updateScoreboardReadingRateRange();
+  scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
   for (auto& flip : scoreboard_flips_) {
     const bool baseline = baseline_layer_["rink"]["scoreboard"][flip.key].as<bool>();
     bool checked = baseline;
@@ -18340,6 +18506,20 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   updateScoreboardControls();
 }
 
+// From 1 to the frame rate Program plays the selected recordings at, rounded up: 59.94 gives 60. While that rate
+// is not known the reader's own bound stands: a run publishes no more than one reading a frame, whatever it is
+// asked for. A saved value above the range stays in it, so that loading a game never changes the value.
+void HStreamWindow::updateScoreboardReadingRateRange() {
+  if (!scoreboard_reading_rate_spin_)
+    return;
+  int limit = hm::scoreboard::kMaximumReadingsPerSecond;
+  if (scoreboard_recording_rate_) {
+    const auto [fps_n, fps_d] = *scoreboard_recording_rate_;
+    limit = static_cast<int>(std::clamp<qint64>((qint64{fps_n} + fps_d - 1) / fps_d, 1, limit));
+  }
+  scoreboard_reading_rate_spin_->setRange(1, std::max(limit, saved_scoreboard_reading_rate_));
+}
+
 void HStreamWindow::updateScoreboardControls() {
   if (!scoreboard_select_button_)
     return;
@@ -18356,6 +18536,7 @@ void HStreamWindow::updateScoreboardControls() {
   scoreboard_scale_spin_->setEnabled(editable);
   scoreboard_display_combo_->setEnabled(editable && !backend_.isHockeyMon());
   scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
+  scoreboard_reading_rate_spin_->setEnabled(scoreboard_layout_combo_->isEnabled());
   QString reason = scoreboard_layout_reason_;
   if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
     reason = "Select a game to manage its scoreboard layouts.";
@@ -21654,7 +21835,14 @@ void HStreamWindow::resetCameraControls() {
   }
   if (!pipeline_running) {
     loaded_projection_framing_ = default_projection_framing_;
+    // The reload shows the account's readings a second, or the baseline's, and takes that number for the saved
+    // one. The game's saved number stays the one a change is measured against, so that Play, an exported job and
+    // Save Preset use the number shown, as after the browser's Reset Controls. The range goes back to the one the
+    // saved number has, and a number above it comes down to it.
+    const int saved_reading_rate = saved_scoreboard_reading_rate_;
     loadRinkLevelingControls(baseline_config_);
+    saved_scoreboard_reading_rate_ = saved_reading_rate;
+    updateScoreboardReadingRateRange();
     if (projection_auto_fov_check_)
       projection_auto_fov_check_->setChecked(default_projection_framing_.auto_fov);
     updateProjectionFramingControls();
@@ -21857,6 +22045,8 @@ void HStreamWindow::captureSavedControlState() {
   saved_output_rink_map_ = outputRinkMapState();
   saved_scoreboard_display_ = scoreboard_display_combo_->currentData().toString();
   saved_scoreboard_layout_ = scoreboardLayout();
+  saved_scoreboard_reading_rate_ = scoreboard_reading_rate_spin_->value();
+  updateScoreboardReadingRateRange();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
@@ -21938,7 +22128,8 @@ void HStreamWindow::updatePresetDirtyState() {
       });
   const bool readings_dirty = scoreboard_layout_combo_ && !backend_.isHockeyMon() &&
       (scoreboardLayout() != saved_scoreboard_layout_ ||
-       scoreboard_display_combo_->currentData() != saved_scoreboard_display_);
+       scoreboard_display_combo_->currentData() != saved_scoreboard_display_ ||
+       scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_);
   bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
@@ -23166,6 +23357,8 @@ bool HStreamWindow::applySavedControlConfig(
     if (layout != saved_scoreboard_layout_)
       config["rink"]["scoreboard"]["readings"]["layout"] =
           layout.isEmpty() ? YAML::Node() : YAML::Node(layout.toStdString());
+    if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
+      config["rink"]["scoreboard"]["readings"]["per_second"] = scoreboard_reading_rate_spin_->value();
   }
   if (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) {
     config["rink"]["scoreboard"]["scoreboard_scale"] = scoreboard_scale_spin_->value();

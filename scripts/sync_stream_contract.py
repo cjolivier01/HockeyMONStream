@@ -709,6 +709,32 @@ def canvas_renderer_control(root):
     }
 
 
+def scoreboard_reading_rate_control(root):
+    """The Program scoreboard row's readings per second as Qt builds it.
+
+    Its label and hover text are read from the Qt source and its largest value
+    from the reader's header, so the browser restates none of them.
+    """
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    label = re.search(r'reading_rate_label = new QLabel\("([^"\n]+):"\);', qt)
+    description = re.search(
+        r"scoreboard_reading_rate_spin_->setToolTip\(\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    maximum = re.search(
+        r"kMaximumReadingsPerSecond = (\d+);",
+        (root / "src/libs/scoreboard/ScoreboardPlacement.h").read_text(),
+    )
+    if label is None or description is None or maximum is None:
+        raise ValueError("Qt readings per second control changed; review the shared control")
+    return {
+        "label": label.group(1),
+        "description": cpp_string(description.group(1)),
+        "maximum": int(maximum.group(1)),
+    }
+
+
 def qt_location(key):
     if key.startswith("stitching."):
         if (
@@ -1000,6 +1026,25 @@ def generate(root, *, native_revision=None, include_revision=True):
         )
         if key.endswith(".layout"):
             fields[-1]["type"] = "scoreboard_layout"
+
+    reading_rate = scoreboard_reading_rate_control(root)
+    add(
+        "rink.scoreboard.readings.per_second",
+        "Program scoreboard",
+        minimum=1,
+        maximum=reading_rate["maximum"],
+        label=reading_rate["label"],
+    )
+    fields[-1].update(
+        qt_control_id="scoreboardReadingRateSpin",
+        qt_stage="program",
+        qt_tab="Runtime",
+        description=reading_rate["description"],
+        # The maximum above is the reader's own bound. Qt lowers it to the frame
+        # rate Program plays the selected recording at, rounded up, once it has
+        # read that rate; a saved value above it stays. The browser does the same.
+        maximum_follows="recording_frame_rate",
+    )
 
     for key, label, identifier in (
         ("flip_horizontal", "Flip horizontally", "scoreboardFlipHorizontal"),
@@ -1455,6 +1500,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/libs/common/RuntimeControlConfig.h",
         "src/apps/hstream-ui/ScoreboardCameraDialog.cpp",
         "src/libs/scoreboard/CameraConfig.cpp",
+        "src/libs/scoreboard/ScoreboardPlacement.h",
         "src/libs/stitching/VideoDiscovery.cpp",
         "src/libs/common/GameStorage.h",
         "src/libs/common/GameStorage.cpp",

@@ -32,7 +32,9 @@ absl::StatusOr<SourceCameraTrack> ReadSourceCameraTrack(
         track->start_ns,
         track->duration_ns,
         "qtdemux",
-        track->display};
+        track->display,
+        track->fps_n,
+        track->fps_d};
   }
   // These containers do not share MP4's strict header timing contract. Inspect
   // headers and, if necessary, compressed timestamps only; never open a codec.
@@ -182,6 +184,8 @@ absl::StatusOr<SourceCameraTrack> ReadSourceCameraTrack(
       static_cast<int64_t>(std::llround(origin * 1e9)),
       static_cast<int64_t>(std::llround(seconds * 1e9)),
       g_strcmp0(context->iformat->name, "avi") == 0 ? "avidemux" : "matroskademux",
-      *display};
+      *display,
+      std::isfinite(fps) && fps > 0 ? video->avg_frame_rate.num : 0,
+      std::isfinite(fps) && fps > 0 ? video->avg_frame_rate.den : 1};
 }
 } // namespace hm::ui

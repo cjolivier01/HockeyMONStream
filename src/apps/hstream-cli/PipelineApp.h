@@ -234,8 +234,8 @@ class PipelineApplication {
   // Gives the stitcher the scoreboard corners the cropper takes during the run, by a selection or
   // by a command. A stitcher that tones the panorama leaves them untoned. They are recorded for
   // the stitcher a rebuild creates. Does nothing in a run whose launch would have given its
-  // stitcher no corners.
-  void give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
+  // stitcher no corners. True where a running stitcher took them.
+  bool give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
   static void handle_bus_message_static(AppCtx* app_ctx, GstMessage* message);
   void handle_bus_message(AppCtx* app_ctx, GstMessage* message);
   bool try_complete_runtime_seek();

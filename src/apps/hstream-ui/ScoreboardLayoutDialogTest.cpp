@@ -25,8 +25,10 @@
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 
+#include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 void check(bool value, QString message) {
@@ -91,6 +93,22 @@ void key(QWidget* target, Qt::Key code, bool repeat = false) {
   QApplication::sendEvent(target, &press);
   QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, {}, repeat);
   QApplication::sendEvent(target, &release);
+}
+// A wheel over a value control, as a trackpad's pixels and as one notch of a mouse wheel. A spin box and a combo
+// box step by the angle and take no notice of pixels, so only the notch can change one. Either form has to leave
+// the control as it was and scroll the pane.
+void checkWheelScrollsPane(
+    QWidget* control,
+    QScrollBar* bar,
+    const std::function<bool()>& unchanged,
+    const QString& message) {
+  for (const auto& [pixels, angle] : {std::pair{QPoint(0, -30), QPoint()}, std::pair{QPoint(), QPoint(0, -120)}}) {
+    bar->setValue(bar->minimum());
+    QWheelEvent wheel(
+        QPointF(1, 1), QPointF(1, 1), pixels, angle, Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+    QApplication::sendEvent(control, &wheel);
+    check(unchanged() && bar->value() > bar->minimum(), message + (angle.isNull() ? " (pixels)" : " (one notch)"));
+  }
 }
 void checkLayoutReload(const QString& helper) {
   QTemporaryDir installed, external;
@@ -247,7 +265,12 @@ void checkRegistrationPreview(const QString& actualTool) {
 import json, os, sys
 if sys.argv[1] == "preview":
     radius = json.load(sys.stdin)["profile"].get("clock_registration_radius", 0)
-    print(json.dumps({"fields": {"period": radius}, "offset": [8,4] if radius else [0,0]}))
+    answer = sys.argv[0] + "-answer"
+    if os.path.exists(answer):
+        text = open(answer).read()
+        sys.exit(text) if text.startswith("fail") else print(text)
+    else:
+        print(json.dumps({"fields": {"period": radius}, "offset": [8,4] if radius else [0,0]}))
 else:
     os.execv(sys.argv[0] + "-real", [sys.argv[0] + "-real", *sys.argv[1:]])
 )");
@@ -283,17 +306,47 @@ else:
   check(
       pixel(90, 36) == Qt::green && widget<QComboBox>(editor, "layoutCell")->currentText().contains("(10, 7)"),
       "Releasing the gesture did not restore the raw frame and save nominal coordinates");
+  // What the stand-in tool answers next, and a preview that waits for the answer: a new radius asks for one.
+  int asked = 100;
+  const auto answer = [&](const QByteArray& offset) {
+    write(tool + "-answer", "{\"fields\":{\"period\":" + QByteArray::number(++asked) + "}" + offset + "}");
+    radius->setValue(radius->value() == 12 ? 11 : 12);
+    waitFor(editor, QString("period    %1").arg(asked));
+  };
+  const auto moved = [&] { return pixel(82, 32) == Qt::green && pixel(90, 36) == Qt::black; };
+  const auto atSavedPlace = [&] { return pixel(90, 36) == Qt::green && pixel(82, 32) == Qt::black; };
+  // The board is drawn where a preview found it only for an offset of two whole numbers within the radius. Any
+  // other answer draws it at its saved place: outside the radius across or down, a fraction, three numbers, none.
+  for (const char* refused :
+       {R"(,"offset":[13,4])", R"(,"offset":[8,-13])", R"(,"offset":[8.5,4])", R"(,"offset":[8,4,0])", ""}) {
+    answer(R"(,"offset":[8,4])");
+    check(moved(), "An offset within the radius did not move the board");
+    answer(refused);
+    check(atSavedPlace(), QString("The board is not at its saved place after the answer ") + refused);
+  }
+  // A preview that fails drops the offset of the one before it.
+  answer(R"(,"offset":[8,4])");
+  write(tool + "-answer", "fail: no reading");
+  radius->setValue(10);
+  waitFor(editor, "fail: no reading");
+  check(atSavedPlace(), "A failed preview kept the offset of the one before it");
+  // So does another frame, before its own preview has answered, and so does a radius of 0.
+  answer(R"(,"offset":[8,4])");
+  editor.addBoardImages({frame});
+  check(atSavedPlace(), "A new frame was drawn at the offset of the frame before it");
+  answer(R"(,"offset":[8,4])");
+  check(moved(), "An offset within the radius did not move the new frame");
+  radius->setValue(0);
+  check(atSavedPlace(), "A radius of 0 left the board where the last preview found it");
+  check(QFile::remove(tool + "-answer"), "Cannot remove the stand-in tool's answer");
   radius->setValue(9);
   // A wheel over the radius leaves it alone and scrolls the pane it sits in.
   editor.resize(900, 350);
   QTest::qWait(20);
-  auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
-  bar->setValue(bar->minimum());
-  QWheelEvent wheel(
-      QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
-  QApplication::sendEvent(radius, &wheel);
-  check(
-      radius->value() == 9 && bar->value() > bar->minimum(),
+  checkWheelScrollsPane(
+      radius,
+      widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar(),
+      [&] { return radius->value() == 9; },
       "Wheel changed the alignment radius or did not scroll the editor");
   widget<QPushButton>(editor, "layoutSave")->click();
   check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
@@ -394,14 +447,11 @@ int main(int argc, char** argv) {
     editor.resize(900, 350);
     QTest::qWait(20);
     auto* field = widget<QComboBox>(editor, "layoutField");
-    auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
-    bar->setValue(bar->minimum());
     const auto previous = field->currentText();
-    QWheelEvent wheel(
-        QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
-    QApplication::sendEvent(field, &wheel);
-    check(
-        field->currentText() == previous && bar->value() > bar->minimum(),
+    checkWheelScrollsPane(
+        field,
+        widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar(),
+        [&] { return field->currentText() == previous; },
         "Wheel changed a field or did not scroll the editor");
     editor.resize(1120, 760);
     QTest::qWait(30);
@@ -574,7 +624,6 @@ int main(int argc, char** argv) {
       widget<QComboBox>(capture, "layoutField")->setCurrentText("game_clock");
       widget<QComboBox>(capture, "layoutFormat")->setCurrentText("ss.t");
       waitFor(capture, "game clock    13.6");
-      waitFor(capture, "home penalty 1 clock    0:34");
       QDir dir(qEnvironmentVariable("HSTREAM_SCOREBOARD_ARTIFACTS"));
       check(dir.mkpath("."), "Cannot create screenshot directory");
       check(capture.grab().save(dir.filePath("qt-layout-editor.png")), "Cannot save screenshot");

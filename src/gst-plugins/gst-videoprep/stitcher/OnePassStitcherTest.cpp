@@ -638,6 +638,17 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
       expect(
           leaves(stitch(*running, frame++, ten_bit), nullptr, true),
           format + "corners given while the stitcher runs outlived an epoch that switches the scoreboard off");
+      // Corners selected on such an output are given twice: as corners, which stay behind the
+      // epoch's own, and with the epoch again, as its own.
+      set(*running, polygon, later.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, true),
+          format + "corners given under an epoch that switches the scoreboard off came before the epoch's");
+      set(*running, "stitched-output-epoch", epoch(rotated, later.text));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, true),
+          format + "an epoch given again with the corners selected under it did not leave them ungraded");
+      set(*running, polygon, launched.text);
       set(*running, "stitched-output-epoch", epoch(rotated, ""));
       expect(
           leaves(stitch(*running, frame++, ten_bit), &launched, true),

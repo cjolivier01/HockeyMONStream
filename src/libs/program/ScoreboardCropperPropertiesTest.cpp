@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
     auto reading = YAML::Clone(saved);
     reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
     reading["rink"]["scoreboard"]["display"] = "both";
+    reading["rink"]["scoreboard"]["readings"]["per_second"] = 30;
     result = resolve(reading, {"pipeline.hmplaycropper.show-scoreboard=0"});
     Check(result.ok(), result.status().ToString());
     entries = Entries(result->text);
@@ -200,11 +201,16 @@ int main(int argc, char** argv) {
     Check(
         switched_off.ok() && !switched_off->unselected && switched_off->stitcher.empty(),
         "Switched-off corners were given to the stitcher to leave untoned");
+    // The run still reads the panorama once corners are chosen, by the footer or again after a rotation during
+    // Play has retired them: it has to know that, to give its stitcher the corners a selection saves.
+    Check(
+        switched_off->panoramic_readings,
+        "A launch that reads the board with its corners switched off does not say that its reader reads the panorama");
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
-            payload->sample_ms == 1000,
-        "The cropper must receive exactly the admitted layout and interval");
+            payload->per_second == 30,
+        "The cropper must receive exactly the admitted layout and rate");
 
     // The independent camera replaces the saved corners. Its settings travel as
     // one unpadded base64 value, which the cropper pads and decodes.

@@ -1115,6 +1115,8 @@ cc_library(
         ":detector_options",
         ":runtime_options",
         ":source_camera_player",
+        ":source_camera_track",
+        "//src/libs/media:stereo_frame_plan",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/libs/publication",
         "//src/libs/program:tone_controls",
@@ -2131,6 +2133,7 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":hstream_window",
+        ":source_camera_track",
         ":value_control_wheel",
         "//src/libs/media:test_mp4",
         "//src/libs/stitching:canvas_constraint_check",
