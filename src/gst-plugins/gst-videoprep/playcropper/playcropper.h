@@ -111,6 +111,13 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   bool layout_camera_failed_ = false;
   void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
+  // Whether this frame's pixels inside the corners in force are as the cameras gave them, by what its stitcher
+  // says of it (`stitching::StitchedScoreboardTone`). True for a frame that says nothing: only a stitcher that
+  // tones the panorama does. False without four corners.
+  bool ScoreboardUntoned(const NvDsFrameMeta* frame_meta) const;
+  // How many frames in a row the reader has passed over because they are toned at its corners. The cropper says
+  // when such a wait begins and, with this count, when the reader reads again.
+  uint64_t scoreboard_frames_toned_{0};
   scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
 
   std::optional<scoreboard::CameraSessionConfig> scoreboard_camera_config_;

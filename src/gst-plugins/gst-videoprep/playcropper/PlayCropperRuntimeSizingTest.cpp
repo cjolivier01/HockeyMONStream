@@ -11,6 +11,8 @@
 #include <future>
 #include <thread>
 #include <iostream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -59,6 +61,26 @@ class TestPlayCropperPriv : public hm::playcropper::PlayCropperPriv {
   }
   absl::Status EnsureScoreboardConfigured(hm::surface::Surface stitched_surface, const NvDsFrameMeta* frame_meta) {
     return EnsureScoreboardPerspectiveConfigured(stitched_surface, frame_meta);
+  }
+  // What the cropper does with the board of a stitched frame, for a hidden reader. The frame has no
+  // picture. A frame the cropper hands to the reader is refused there, before any GPU work, because the
+  // picture is smaller than the corners: that refusal says the frame reached the reader. A frame the
+  // cropper keeps from the reader comes back without an error. `said` is what the cropper printed.
+  enum class Board { kRead, kPassedOver, kFailed };
+  Board TakeBoard(const NvDsFrameMeta* frame_meta, std::string* said) {
+    NvBufSurfaceParams empty{};
+    empty.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+    std::ostringstream printed;
+    std::streambuf* const console = std::cout.rdbuf(printed.rdbuf());
+    const absl::Status status =
+        RenderScoreboard(hm::surface::Surface(&empty), hm::surface::Surface(&empty), frame_meta, nullptr);
+    std::cout.rdbuf(console);
+    *said = printed.str();
+    if (status.ok())
+      return Board::kPassedOver;
+    return absl::IsInvalidArgument(status) && status.message() == "Reading corners outside scoreboard source"
+        ? Board::kRead
+        : Board::kFailed;
   }
 };
 
@@ -229,9 +251,116 @@ bool scoreboard_config_polling_is_rate_limited() {
   return true;
 }
 
+// The reader samples the board inside the cropper's corners, in the stitched frame. A stitcher that
+// tones the panorama says on each frame inside which corners it left the pixels as the cameras gave
+// them. The cropper hands the reader a frame that says nothing, one that was not toned, and one that
+// was left untoned at the corners in force here: the cropper's own, a command's, or an output
+// epoch's. Any other frame is toned where the reader would sample it and is kept from the reader.
+// The cropper says when the reader starts to wait, and for how many frames it waited when it reads
+// again.
+bool scoreboard_is_read_where_the_stitcher_left_it() {
+  using Tone = hm::stitching::StitchedScoreboardTone;
+  using Board = TestPlayCropperPriv::Board;
+  const Tone::Corners corners{{{40.0f, 6.0f}, {90.0f, 6.0f}, {90.0f, 22.0f}, {40.0f, 22.0f}}};
+  const Tone::Corners moved{{{42.0f, 6.0f}, {92.0f, 6.0f}, {92.0f, 22.0f}, {42.0f, 22.0f}}};
+  const Tone::Corners epochs{{{1.0f, 2.0f}, {3.0f, 4.0f}, {5.0f, 6.0f}, {7.0f, 8.0f}}};
+  const std::string waits = "Scoreboard readings wait for a frame the stitcher left untoned at their corners\n";
+  const auto resumes = [](const char* frames) {
+    return std::string("Scoreboard readings resume after ") + frames + " the stitcher toned at their corners\n";
+  };
+  NvDsBatchMeta* batch = nvds_create_batch_meta(32);
+  if (!batch)
+    return false;
+  bool ok = true;
+  const auto expect = [&ok](bool condition, const std::string& what) {
+    if (!condition) {
+      std::cerr << "Scoreboard tone at the cropper: " << what << '\n';
+      ok = false;
+    }
+  };
+  uint64_t frames = 0;
+  // The next stitched frame: one that says this of its scoreboard, or nothing where no stitcher
+  // stamped it, with an output epoch's corners where given.
+  const auto stitched = [&](const std::optional<Tone>& tone, const char* epoch_corners = "") {
+    NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(batch);
+    if (frame) {
+      frame->base_meta.batch_meta = batch;
+      frame->buf_pts = ++frames * 16'683'333;
+      if (tone &&
+          !hm::stitching::add_stitched_output_generation_meta(
+              frame, "generation-a", *epoch_corners ? "authorization-a" : "", epoch_corners, "maps", *tone))
+        frame = nullptr;
+    }
+    expect(frame != nullptr, "could not make a stitched frame");
+    return frame;
+  };
+  TestPlayCropperPriv cropper(/*gpu_id=*/0, /*batch_size=*/1);
+  cropper.enable_hidden_reader();
+  // The cropper took this frame's board as `board`, and printed `said`.
+  const auto took = [&](const NvDsFrameMeta* frame, Board board, const std::string& said, const char* what) {
+    std::string printed;
+    const Board taken = frame ? cropper.TakeBoard(frame, &printed) : Board::kFailed;
+    expect(taken != Board::kFailed, std::string("the cropper failed on a frame: ") + what);
+    expect(
+        taken == board,
+        std::string(what) + (board == Board::kRead ? ": the frame was kept from the reader" : ": the frame was read"));
+    expect(printed == said, std::string(what) + ": the cropper said \"" + printed + "\"");
+  };
+  expect(
+      cropper.SetProperty({"scoreboard-perspective-polygon", "40,6,90,6,90,22,40,22"}),
+      "the cropper refused its corners");
+  took(stitched(std::nullopt), Board::kRead, "", "a frame that says nothing of its tones");
+  took(stitched(Tone{}), Board::kRead, "", "a frame that was not toned");
+  took(stitched(Tone{true, corners}), Board::kRead, "", "a frame left untoned at the cropper's corners");
+  // A wait begins at the first frame toned at the corners, is said once, and ends at the first frame
+  // that was left untoned there, with the number of frames passed over.
+  took(stitched(Tone{true, std::nullopt}), Board::kPassedOver, waits, "a frame toned whole");
+  took(stitched(Tone{true, moved}), Board::kPassedOver, "", "a frame left untoned at other corners");
+  took(stitched(Tone{true, corners}), Board::kRead, resumes("2 frames"), "the first frame left untoned again");
+  took(stitched(Tone{true, corners}), Board::kRead, "", "the frame after the wait");
+  // A command moves the cropper's corners. The frames stitched before the stitcher followed name
+  // the old ones.
+  expect(
+      cropper.SetProperty({"scoreboard-perspective-polygon", "42,6,92,6,92,22,42,22"}),
+      "the cropper refused a command's corners");
+  took(
+      stitched(Tone{true, corners}),
+      Board::kPassedOver,
+      waits,
+      "a frame left untoned at the corners a command replaced");
+  took(stitched(Tone{true, moved}), Board::kRead, resumes("1 frame"), "a frame left untoned at a command's corners");
+  // An output epoch's corners are the cropper's from the frame that carries them. A frame of that
+  // epoch that was stitched without them is not read.
+  const NvDsFrameMeta* const epoch_left = stitched(Tone{true, epochs}, "1,2,3,4,5,6,7,8");
+  expect(epoch_left && cropper.ApplyScoreboardEpoch(epoch_left), "the cropper refused an epoch's corners");
+  took(epoch_left, Board::kRead, "", "a frame left untoned at its epoch's corners");
+  took(
+      stitched(Tone{true, std::nullopt}, "1,2,3,4,5,6,7,8"),
+      Board::kPassedOver,
+      waits,
+      "a frame toned whole under an epoch with corners");
+  took(stitched(Tone{true, moved}), Board::kPassedOver, "", "a frame left untoned at corners an epoch replaced");
+  // An epoch that switches the scoreboard off leaves the reader no corners: no frame is read, and
+  // none is waited for.
+  const NvDsFrameMeta* const epoch_off = stitched(Tone{true, std::nullopt}, "0,0,0,0,0,0,0,0");
+  expect(epoch_off && cropper.ApplyScoreboardEpoch(epoch_off), "the cropper refused an epoch without a scoreboard");
+  took(epoch_off, Board::kPassedOver, "", "a frame of an epoch without a scoreboard");
+  took(stitched(Tone{}), Board::kPassedOver, "", "an untoned frame while the scoreboard is off");
+  // Corners once more: the wait the epoch ended is not resumed, and a new one is said.
+  expect(
+      cropper.SetProperty({"scoreboard-perspective-polygon", "40,6,90,6,90,22,40,22"}),
+      "the cropper refused corners after an epoch without a scoreboard");
+  took(stitched(Tone{true, corners}), Board::kRead, "", "a frame left untoned at corners given after the epoch");
+  took(stitched(Tone{true, std::nullopt}), Board::kPassedOver, waits, "a frame toned whole after the epoch");
+  nvds_destroy_batch_meta(batch);
+  return ok;
+}
+
 } // namespace
 
 int main() {
+  if (!scoreboard_is_read_where_the_stitcher_left_it())
+    return 1;
   {
     TestPlayCropperPriv waiting_cropper(0, 1);
     std::promise<void> held, release;
