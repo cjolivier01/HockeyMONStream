@@ -32,16 +32,42 @@ class Display:
     dots: tuple
     dark_dots: tuple
     blank_digits: tuple
+    # The dead segments of each digit, in the order of digits: a string of the letters a to g, empty
+    # for a digit that is whole. Empty when no digit has any.
+    dead_segments: tuple = ()
 
 
 CLOCK_CELLS = {"m:ss": (3, 2), "mm:ss": (4, 2), "s.t": (2, 1), "ss.t": (3, 1)}
+# The segments of a seven-segment digit: a top, b upper right, c lower right, d bottom, e lower left,
+# f upper left, g middle. Then the segments each numeral lights, 0 to 9.
+SEGMENTS = "abcdefg"
+NUMERAL_SEGMENTS = ("abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
+
+
+def dead_segments(spec, digits, label):
+    """The dead segments of each digit of a format: one string for each digit box, in their order.
+
+    A numeral that lights no working segment could not be told from a dark digit, so no entry may
+    hold every segment of one.
+    """
+    if "dead_segments" not in spec:
+        return ()
+    dead = spec["dead_segments"]
+    if not isinstance(dead, list) or len(dead) != digits:
+        raise ValueError(f"{label}: Dead segments need one entry for each digit")
+    for entry in dead:
+        if not isinstance(entry, str) or set(entry) - set(SEGMENTS) or len(set(entry)) != len(entry):
+            raise ValueError(f"{label}: Dead segments are the letters a to g, each at most once")
+        if any(set(lit) <= set(entry) for lit in NUMERAL_SEGMENTS):
+            raise ValueError(f"{label}: Dead segments leave a numeral with no working segment")
+    return tuple(dead) if any(dead) else ()
 
 
 def parse_display(field, pattern, spec, size):
     clock = field.endswith("_clock")
     label = f"{field.replace('_', ' ').capitalize()} ({pattern})"
     allowed = {"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal"} if clock else {"digits"}
-    if not isinstance(spec, dict) or set(spec) - allowed:
+    if not isinstance(spec, dict) or set(spec) - allowed - {"dead_segments"}:
         raise ValueError(f"{label}: Invalid display properties")
     if clock and pattern not in CLOCK_CELLS:
         raise ValueError(f"{label}: Unknown clock format")
@@ -79,6 +105,7 @@ def parse_display(field, pattern, spec, size):
     elif len(boxes) > 3:
         raise ValueError(f"{label}: Too many cells in display")
 
+    dead = dead_segments(spec, len(boxes), label)
     digits = tuple(rectangle(c, size, label) for c in boxes)
     if any(w < 3 or h < 5 for _, _, w, h in digits):
         raise ValueError(f"{label}: Digit cells too small")
@@ -102,7 +129,7 @@ def parse_display(field, pattern, spec, size):
         raise ValueError(f"{label}: Blank digit cells too small")
     if implicit and set(blank).intersection(digits):
         raise ValueError(f"{label}: Implicit decimal requires a separate blank digit")
-    return Display(pattern, digits, dots, dark, blank)
+    return Display(pattern, digits, dots, dark, blank, dead)
 
 
 @dataclass(frozen=True)
@@ -140,8 +167,11 @@ class Layout:
                 raise ValueError(f"unexpected field or missing formats: {name}")
             fields[name] = [parse_display(name, pattern, spec, size) for pattern, spec in formats.items()]
             for fmt in fields[name]:
-                cells.update((False, box) for box in fmt.digits + fmt.blank_digits)
-                cells.update((True, box) for box in fmt.dots + fmt.dark_dots)
+                # A box read with other dead segments is another cell, as the native parser counts it.
+                dead = fmt.dead_segments or ("",) * len(fmt.digits)
+                cells.update((False, box, frozenset(segments)) for box, segments in zip(fmt.digits, dead))
+                cells.update((False, box, frozenset()) for box in fmt.blank_digits)
+                cells.update((True, box, frozenset()) for box in fmt.dots + fmt.dark_dots)
         if len(cells) > 512:
             raise ValueError("layout exceeds 512 distinct cells")
         return cls(data["name"], size, fields, data.get("illumination") == "red", radius)
