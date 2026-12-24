@@ -27,9 +27,14 @@ slower camera's. The desktop reads that rate from the header of each camera's
 first chapter. Until it has it, and for a live source or recordings that give
 none, the control goes up to 1000, the reader's own limit: a run publishes no
 more than one reading a frame, whatever it is asked for. A value saved above
-the frame rate stays as saved. One the reader would refuse, such as 0 or 1001,
-does not load: the desktop names the range and holds Save Preset and Play
-until `config.yaml` is corrected and the game loaded again.
+the frame rate stays as saved. **Reset Controls** puts in the account's
+number, or the baseline's 1, as a change: it comes down to the control's
+range, Play uses the number shown and Save Preset keeps it. A saved number
+the reader would refuse, such as 0 or 1001, does not load: the desktop names
+the key and the range and holds Save Preset and Play until `config.yaml` is
+corrected and the game loaded again. The account's defaults
+(`~/.config/hstream-ui/defaults.yaml`) are read when the desktop starts: such
+a number there stops it with that message.
 The number does not change how often the board itself is read: see
 [When it reads](#when-it-reads).
 

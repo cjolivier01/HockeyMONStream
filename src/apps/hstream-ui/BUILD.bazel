@@ -2133,6 +2133,7 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":hstream_window",
+        ":source_camera_track",
         ":value_control_wheel",
         "//src/libs/media:test_mp4",
         "//src/libs/stitching:canvas_constraint_check",

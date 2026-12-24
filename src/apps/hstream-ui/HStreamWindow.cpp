@@ -18423,7 +18423,9 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   if (!std::isfinite(scale) || scale <= 0)
     throw std::invalid_argument("Scoreboard scale must be finite and positive");
   // Readings a second: a whole number from 1 to the reader's bound, in digits, as the reader takes it. A saved
-  // number the reader would refuse is refused here, with the game's other settings, before a launch is.
+  // number the reader would refuse is refused here, with the game's other settings, before a launch is. The
+  // refusal names the key, as the reader's does: for the account's defaults, read when the window is built, it
+  // is all the desktop shows before it exits.
   const auto readings_rate = board["readings"]["per_second"];
   static const QRegularExpression whole_number("^[0-9]{1,9}$");
   const QString rate_text = readings_rate.IsDefined() && readings_rate.IsScalar()
@@ -18432,7 +18434,7 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   if (!whole_number.match(rate_text).hasMatch() || rate_text.toInt() < 1 ||
       rate_text.toInt() > hm::scoreboard::kMaximumReadingsPerSecond)
     throw std::invalid_argument(
-        "Scoreboard readings per second must be a whole number from 1 to " +
+        "rink.scoreboard.readings.per_second must be a whole number from 1 to " +
         std::to_string(hm::scoreboard::kMaximumReadingsPerSecond));
   const QSignalBlocker scale_blocker(scoreboard_scale_spin_);
   // Preserve existing configuration values outside the usual editing range.
@@ -21817,7 +21819,14 @@ void HStreamWindow::resetCameraControls() {
   }
   if (!pipeline_running) {
     loaded_projection_framing_ = default_projection_framing_;
+    // The reload shows the account's readings a second, or the baseline's, and takes that number for the saved
+    // one. The game's saved number stays the one a change is measured against, so that Play, an exported job and
+    // Save Preset use the number shown, as after the browser's Reset Controls. The range goes back to the one the
+    // saved number has, and a number above it comes down to it.
+    const int saved_reading_rate = saved_scoreboard_reading_rate_;
     loadRinkLevelingControls(baseline_config_);
+    saved_scoreboard_reading_rate_ = saved_reading_rate;
+    updateScoreboardReadingRateRange();
     if (projection_auto_fov_check_)
       projection_auto_fov_check_->setChecked(default_projection_framing_.auto_fov);
     updateProjectionFramingControls();
