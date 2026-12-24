@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
+#include "hockeymon/csrc/play_tracker/PlayerSizeFilter.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/PlayTrackerTelemetryCsv.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/PlayTrackerTelemetryDb.h"
@@ -55,7 +56,8 @@ std::string fixture(
     bool continuous = false,
     bool zooming = false,
     bool roles = false,
-    int role_size_policy = 0) {
+    int role_size_policy = 0,
+    bool near_tie = false) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
   // A zooming recording keeps the frame's dead bands and spreads its skaters
@@ -136,18 +138,40 @@ std::string fixture(
     sample.seek_epoch = !continuous && tick >= 250 ? 1 : 0;
     std::vector<size_t> ids;
     std::vector<hm::BBox> boxes;
+    std::vector<size_t> ranking_ids;
+    std::vector<hm::BBox> ranking_boxes;
+    std::vector<bool> role_keep;
     if (tick >= 3 && tick != 81 && tick != 82) {
-      for (size_t player = 0; player < 12; ++player) {
+      for (size_t player = 0; player < (near_tie ? 5 : 12); ++player) {
         const float x = zooming ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
                                 : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
-        const int class_id = roles ? int(player / 4) : 0;
+        const int class_id = near_tie ? (player == 4 ? 2 : 0) : roles ? int(player / 4) : 0;
         const float box_width = role_size_policy ? (class_id == 2 ? 400 : 44 + player * 5) : 44;
+        hm::BBox box(x, y, x + box_width, y + 95);
+        hm::playtracker::TelemetryTrack observation{player + 1, x, y, box_width, 95, 1, class_id};
+        if (near_tie) {
+          const float raw_x = player == 4 ? 199.1F : float(player) * 300;
+          const float raw_width = player == 4 ? 111.2F : player == 0 ? 111.19998F : 40;
+          const float scale = 1.5F;
+          box = hm::BBox(raw_x * scale, 0, (raw_x + raw_width) * scale, 100 * scale);
+          observation = {player + 1, raw_x * scale, 0, raw_width * scale, 100 * scale, 1, class_id};
+          if (player == 4) {
+            const float reconstructed_area =
+                ((observation.left + observation.width) - observation.left) * observation.height;
+            check(
+                box.area() < boxes.front().area() && reconstructed_area > boxes.front().area(),
+                "Scaled TLWH reconstruction must reverse the near area tie");
+          }
+        }
+        ranking_ids.push_back(player + 1);
+        ranking_boxes.push_back(box);
+        role_keep.push_back(class_id == 0);
         if (class_id == 0) {
           ids.push_back(player + 1);
-          boxes.emplace_back(x, y, x + box_width, y + 95);
+          boxes.push_back(box);
         }
-        sample.tracks.push_back({player + 1, x, y, box_width, 95, 1, class_id});
+        sample.tracks.push_back(observation);
       }
     }
     auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
@@ -156,9 +180,11 @@ std::string fixture(
       state.implementation = hm::play_tracker::kPlayTrackerSnapshotBeforeRoleSize;
       captured.checkpoint = hm::play_tracker::serialize_snapshot(state);
     }
+    std::optional<int> largest_count;
+    if (role_size_policy == 2)
+      largest_count = hm::play_tracker::largest_count_after_role_filter(ranking_boxes, role_keep, 1);
     if (!(skipped_tick && tick == 85))
-      previous_results =
-          DsPlayTrackerStepCpu(&tracker, ids, boxes, role_size_policy == 2 ? std::optional<int>(0) : std::nullopt);
+      previous_results = DsPlayTrackerStepCpu(&tracker, ids, boxes, largest_count);
     for (const auto& box : previous_results.tracking_boxes)
       sample.policy_boxes.push_back({box.left, box.top, box.width(), box.height()});
     if (guided && !sample.policy_boxes.empty()) {
@@ -175,6 +201,13 @@ std::string fixture(
       replay.base_checkpoint = captured.base_checkpoint;
       for (size_t i = 0; i < ids.size(); ++i)
         replay.tracks.push_back({ids[i], {boxes[i].left, boxes[i].top, boxes[i].right, boxes[i].bottom}});
+      if (role_size_policy != 1) {
+        replay.ranking_tracks.emplace();
+        for (size_t i = 0; i < ranking_ids.size(); ++i) {
+          const auto& box = ranking_boxes[i];
+          replay.ranking_tracks->push_back({ranking_ids[i], {box.left, box.top, box.right, box.bottom}});
+        }
+      }
       sample.replay = std::move(replay);
     }
     if constexpr (std::is_same_v<Exporter, hm::playtracker::PlayTrackerTelemetryDb>)
@@ -649,6 +682,49 @@ int main(int argc, char** argv) {
             two_refs.ok() && same_frames(two_refs->frames, no_size->frames),
             "Multiple foreground refs consume multiple largest slots");
       }
+    }
+    // Exact pre-role TLBR must survive both writers. Reconstructing the ref
+    // from independently scaled TLWH would change this frame's largest person.
+    for (const auto& recording :
+         {fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+              directory / "near-tie-db", false, false, 3840, 2160, 10, false, 60, true, false, true, 2, true),
+          fixture<>(directory / "near-tie-csv", false, false, 3840, 2160, 10, false, 60, true, false, true, 2, true)}) {
+      auto options = drawing_options;
+      options.manifest_path = recording;
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto trial = (*session)->RunTrial("scaled near tie", DsPlayTrackerRuntimeTuning{});
+      check(trial.ok(), trial.status().ToString());
+      check(same_frames((*session)->original(), trial->frames, .02), "Near-tie historical parity");
+      const auto exported_path = (directory / "near-tie-trial.yaml").string();
+      check((*session)->SaveTrial(exported_path, *trial, MediaBinding{}).ok(), "Save near-tie trial");
+      check(
+          YAML::LoadFile(exported_path)["frames"][0]["largest_bbox_count"].as<int>() == 1,
+          "Exact smaller ref must not consume the largest skater's slot");
+      if (fs::path(recording).extension() == ".db") {
+        hm::recording::Database db(recording, true);
+        db.Exec("UPDATE tracks SET attributes_json='{}' WHERE class_id=2");
+      } else {
+        const auto replay_path =
+            fs::path(recording).parent_path() / YAML::LoadFile(recording)["sidecars"]["replay"].as<std::string>();
+        std::ifstream input(replay_path);
+        std::string line, contents;
+        while (std::getline(input, line)) {
+          auto record = YAML::Load(line);
+          record.remove("ranking_tracks");
+          YAML::Emitter output;
+          output << YAML::Flow << record;
+          contents += std::string(output.c_str()) + '\n';
+        }
+        input.close();
+        std::ofstream(replay_path) << contents;
+      }
+      const auto missing = ReplaySession::Prepare(options);
+      check(
+          !missing.ok() && missing.status().message().find("exact pre-role camera boxes") != std::string::npos,
+          "New checkpoints must reject missing exact role geometry");
     }
     DsPlayTrackerRuntimeTuning filtered;
     filtered.ignore_largest_bbox_count = 2;

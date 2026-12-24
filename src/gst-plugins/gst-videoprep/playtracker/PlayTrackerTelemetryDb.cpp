@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <regex>
 #include <sstream>
@@ -154,6 +155,11 @@ struct PlayTrackerTelemetryDb::Impl {
       q.Bind(9, b.class_id);
       q.Execute();
     }
+    std::map<uint64_t, std::array<float, 4>> ranking_boxes;
+    if (s.replay && s.replay->ranking_tracks)
+      for (const auto& [id, box] : *s.replay->ranking_tracks)
+        if (!ranking_boxes.emplace(id, box).second)
+          throw std::runtime_error("Duplicate ranking track identity");
     for (size_t i = 0; i < s.tracks.size(); ++i) {
       const auto& b = s.tracks[i];
       auto& q = query("INSERT INTO tracks VALUES(?,?,?,?,?,?,?,?,?,?,?)");
@@ -167,9 +173,20 @@ struct PlayTrackerTelemetryDb::Impl {
       q.Bind(8, double(b.height));
       q.Bind(9, double(b.score));
       q.Bind(10, b.class_id);
-      q.Bind(11, "{}");
+      std::ostringstream attributes;
+      attributes << std::setprecision(std::numeric_limits<float>::max_digits10) << '{';
+      const auto exact = ranking_boxes.find(b.tracking_id);
+      if (exact != ranking_boxes.end()) {
+        const auto& box = exact->second;
+        attributes << "\"camera_box_tlbr\":[" << box[0] << ',' << box[1] << ',' << box[2] << ',' << box[3] << ']';
+        ranking_boxes.erase(exact);
+      }
+      attributes << '}';
+      q.Bind(11, attributes.str());
       q.Execute();
     }
+    if (!ranking_boxes.empty())
+      throw std::runtime_error("Ranking track missing from original observations");
     if (!s.policy_boxes.empty()) {
       for (const auto* role : {"fast", "program", "program-native"}) {
         if (std::string(role) == "program-native" && !s.native_program)

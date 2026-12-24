@@ -933,12 +933,22 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
       (*rink_tracks)[rink_count++] = {tracking_id, tracking_boxes.back(), false};
   }
 
+  // Preserve the exact pre-role TLBR floats; independently scaled telemetry
+  // widths cannot reconstruct them at near area ties.
+  std::vector<size_t> ranking_ids;
+  std::vector<hm::BBox> ranking_boxes;
+  if (frame.capture_replay) {
+    ranking_ids = tracking_ids;
+    ranking_boxes = tracking_boxes;
+  }
   const int largest_count =
       hm::tracking::FilterCameraRoles(tracking_ids, tracking_boxes, role_keep, play_tracker_ctx->play_tracker_config);
   if (frame.capture_replay) {
     try {
       frame.replay_input = DsPlayTrackerCaptureReplayInput(
           *play_tracker_ctx, ctx->arena_box, tracking_ids, tracking_boxes, frame.checkpoint_replay);
+      frame.replay_input->ranking_ids = std::move(ranking_ids);
+      frame.replay_input->ranking_boxes = std::move(ranking_boxes);
     } catch (const std::exception& error) {
       g_printerr("Could not capture playtracker replay state: %s\n", error.what());
       return false;

@@ -84,6 +84,8 @@ struct DsPlayTrackerReplayInput {
   hm::BBox arena;
   std::vector<size_t> tracking_ids;
   std::vector<hm::BBox> tracking_boxes;
+  std::vector<size_t> ranking_ids;
+  std::vector<hm::BBox> ranking_boxes;
   bool has_received_tracks{false};
   bool stepped{false};
   std::string checkpoint;
