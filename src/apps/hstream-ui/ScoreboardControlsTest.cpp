@@ -1,6 +1,7 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "src/apps/hstream-ui/HStreamWindow.h"
+#include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include <QtCore/QDir>
@@ -248,6 +249,26 @@ int main(int argc, char** argv) {
     QDir().mkpath(root.filePath("games/changing/_hockeymon"));
     Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: clip.mp4}}\n");
     record("games/changing/clip.mp4", "25");
+    // A single Matroska recording, whose header loses its frame rate during the test.
+    QDir().mkpath(root.filePath("games/matroska/_hockeymon"));
+    Write(root.filePath("games/matroska/_hockeymon/config.yaml"), "game: {videos: {single: clip.mkv}}\n");
+    record("games/matroska/clip.mkv", "50");
+    // A Left camera filmed at 50 frames a second, with a Center beside it at 25.
+    QDir().mkpath(root.filePath("games/beside/_hockeymon/hstream-ui/center"));
+    Write(
+        root.filePath("games/beside/_hockeymon/config.yaml"),
+        "hstream_ui: {video_roles: {center: [_hockeymon/hstream-ui/center/panorama.mp4]}}\n");
+    record("games/beside/left.mp4", "50");
+    record("games/beside/_hockeymon/hstream-ui/center/panorama.mp4", "25");
+    // A game that saved 30 readings a second of a recording at 60 frames a second.
+    QDir().mkpath(root.filePath("games/reset/_hockeymon"));
+    const auto reset_path = root.filePath("games/reset/_hockeymon/config.yaml");
+    Write(reset_path, "game: {videos: {single: clip.mp4}}\nrink: {scoreboard: {readings: {per_second: 30}}}\n");
+    record("games/reset/clip.mp4", "60");
+    // A game that saved 30 readings a second, for the backend that takes none.
+    QDir().mkpath(root.filePath("games/locked/_hockeymon"));
+    const auto locked_path = root.filePath("games/locked/_hockeymon/config.yaml");
+    Write(locked_path, "rink: {scoreboard: {readings: {per_second: 30}}}\n");
     QApplication app(argc, argv);
     install_value_control_wheel_guard();
     HStreamWindow window;
@@ -418,6 +439,58 @@ int main(int argc, char** argv) {
         rate->maximum() == 1000 && !manage->toolTip().isEmpty() &&
             !manage->toolTip().contains("Check the game configuration"),
         "Unreadable roles bounded the readings a second or replaced the scoreboard frame's own answer");
+    // A Matroska header states its rate too. One whose track has lost its frame duration still reads, and states
+    // no rate: the reader's own bound stands then, and the control is not held at one reading a second.
+    select_and_check("matroska");
+    Check(rate->maximum() == 50, "A Matroska recording gave no frame rate");
+    {
+      const auto recording = root.filePath("games/matroska/clip.mkv");
+      QFile file(recording);
+      Check(file.open(QIODevice::ReadWrite), "Cannot open the Matroska recording");
+      QByteArray header = file.readAll();
+      // The track's DefaultDuration element becomes an EBML Void of the same size.
+      const auto at = header.indexOf(QByteArray("\x23\xe3\x83", 3));
+      Check(at >= 0 && at + 3 < header.size(), "The Matroska recording has no frame duration to lose");
+      const int size = 4 + (static_cast<unsigned char>(header[at + 3]) & 0x7F);
+      QByteArray nothing(size, '\0');
+      nothing[0] = char(0xEC);
+      nothing[1] = char(0x80 | (size - 2));
+      header.replace(at, size, nothing);
+      Check(file.seek(0) && file.write(header) == header.size(), "Cannot rewrite the Matroska recording");
+      file.close();
+      const auto track = hm::ui::ReadSourceCameraTrack(recording, 5000);
+      Check(
+          track.ok() && track->width == 64 && track->height == 64 && track->fps_n == 0,
+          "The Matroska recording did not read without its frame rate");
+    }
+    raise();
+    Check(rate->maximum() == 1000, "A header that states no frame rate bounded the readings a second");
+    // A Center beside one other camera is not stitched with it: Program plays that camera, at its own rate.
+    select_and_check("beside");
+    Check(rate->maximum() == 50, "A Center beside one other camera bounded the readings a second");
+    // The same Center alone is the game's one camera, and Program plays it at its rate.
+    Check(QFile::remove(root.filePath("games/beside/left.mp4")), "Cannot remove the Left recording");
+    raise();
+    Check(rate->maximum() == 25, "A Center alone gave no frame rate");
+    // Reset Controls puts in the account's readings a second, or the baseline's where the account has none, as a
+    // change: the next playback and an exported job take the number shown, as after the browser's Reset Controls.
+    auto* reset_controls = Find<QPushButton>(window, "resetCameraButton");
+    const auto launched_rate = [](const QStringList& arguments) { return arguments.filter("readings.per_second"); };
+    select_and_check("reset");
+    Check(
+        rate->value() == 30 && rate->maximum() == 60 && !save->isEnabled() &&
+            launched_rate(HStreamWindowTestAccess::args(window)).isEmpty(),
+        "A game's saved readings a second did not load as saved");
+    reset_controls->click();
+    Check(
+        rate->value() == 1 && rate->maximum() == 60, "Reset Controls did not put in the baseline's readings a second");
+    Check(
+        save->isEnabled() &&
+            launched_rate(HStreamWindowTestAccess::args(window)) ==
+                QStringList{"--options=rink.scoreboard.readings.per_second=1"} &&
+            launched_rate(HStreamWindowTestAccess::jobArgs(window)) ==
+                QStringList{"--options=rink.scoreboard.readings.per_second=1"},
+        "The readings a second Reset Controls shows are not what the next playback and Save Preset take");
     game->setCurrentIndex(game->findText("one"));
     Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");
     Check(
@@ -595,10 +668,12 @@ int main(int argc, char** argv) {
       Check(rate->value() == 240 && rate->maximum() == 240, "The frame rate lowered a saved value above it");
       rate->setValue(10);
       Check(HStreamWindowTestAccess::save(window) && rate->maximum() == 25, "The range kept a value no longer saved");
-      // A saved number the reader would refuse does not load: the window says which numbers it takes, and shows
-      // the baseline's. The reader's bound itself loads, and widens the range as any saved value does.
+      // A saved number the reader would refuse does not load: the window names the key and the numbers it takes,
+      // as the reader does, and shows the baseline's. The reader's bound itself loads, and widens the range as any
+      // saved value does.
       const QString refusal =
-          "could not load saved camera controls: Scoreboard readings per second must be a whole number from 1 to 1000";
+          "could not load saved camera controls: rink.scoreboard.readings.per_second must be a whole number from 1 "
+          "to 1000";
       two = YAML::LoadFile(two_path.toStdString());
       const auto load = [&](const char* saved) {
         two["rink"]["scoreboard"]["readings"]["per_second"] = saved;
@@ -607,7 +682,7 @@ int main(int argc, char** argv) {
         HStreamWindowTestAccess::reload(window);
         return window.logText().count(refusal) - refusals;
       };
-      for (const char* refused : {"0", "1001", "2.5", "ten", "+5"})
+      for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 "})
         Check(load(refused) == 1 && rate->value() == 1, "A saved number the reader would refuse was loaded");
       Check(
           load("1000") == 0 && rate->value() == 1000 && rate->maximum() == 1000 && !save->isEnabled(),
@@ -724,6 +799,67 @@ int main(int argc, char** argv) {
             !Find<QComboBox>(python_window, "scoreboardLayoutCombo")->isEnabled() &&
             !Find<QSpinBox>(python_window, "scoreboardReadingRateSpin")->isEnabled(),
         "The Python Program backend exposed native-only scoreboard artwork controls");
+    {
+      // That backend takes none of the readings' settings: the number Reset Controls shows there is neither a
+      // change to save nor an option of the next playback, and Save Preset leaves the saved number.
+      auto* python_game = Find<QComboBox>(python_window, "gameSelector");
+      auto* python_rate = Find<QSpinBox>(python_window, "scoreboardReadingRateSpin");
+      auto* python_save = Find<QPushButton>(python_window, "savePresetButton");
+      python_game->setCurrentIndex(python_game->findText("locked"));
+      Check(
+          python_rate->value() == 30 && !python_save->isEnabled(), "The Python backend did not load the saved number");
+      Find<QPushButton>(python_window, "resetCameraButton")->click();
+      Check(
+          python_rate->value() == 1 && !python_rate->isEnabled() && !python_save->isEnabled() &&
+              launched_rate(HStreamWindowTestAccess::args(python_window)).isEmpty() &&
+              launched_rate(HStreamWindowTestAccess::jobArgs(python_window)).isEmpty(),
+          "The Python backend took the readings a second Reset Controls shows for a change");
+      Check(HStreamWindowTestAccess::save(python_window), "The Python backend could not save a preset");
+      const auto kept = YAML::LoadFile(locked_path.toStdString());
+      Check(
+          kept["rink"]["scoreboard"]["readings"]["per_second"].as<int>(0) == 30,
+          "The Python backend saved the readings a second Reset Controls shows");
+    }
+    {
+      // The account's readings a second are what Reset Controls puts in. Above the recording's frame rate they
+      // come down to it at once, as a draft does and as in the browser: 240 a second are 60 for a recording at 60
+      // frames a second. Save Preset keeps the number shown.
+      Write(root.filePath(".config/hstream-ui/defaults.yaml"), "rink: {scoreboard: {readings: {per_second: 240}}}\n");
+      HStreamWindow account;
+      auto* account_game = Find<QComboBox>(account, "gameSelector");
+      auto* account_rate = Find<QSpinBox>(account, "scoreboardReadingRateSpin");
+      auto* account_save = Find<QPushButton>(account, "savePresetButton");
+      account_game->setCurrentIndex(account_game->findText("reset"));
+      Check(
+          QTest::qWaitFor([&] { return account_rate->maximum() == 60; }) && account_rate->value() == 30 &&
+              !account_save->isEnabled(),
+          "A game's saved readings a second did not load beside the account's");
+      Find<QPushButton>(account, "resetCameraButton")->click();
+      Check(
+          account_rate->value() == 60 && account_rate->maximum() == 60 && account_save->isEnabled() &&
+              launched_rate(HStreamWindowTestAccess::args(account)) ==
+                  QStringList{"--options=rink.scoreboard.readings.per_second=60"},
+          "Reset Controls did not bring the account's readings a second down to the recording's frame rate");
+      Check(HStreamWindowTestAccess::save(account), "Could not save the readings a second Reset Controls put in");
+      Check(
+          YAML::LoadFile(reset_path.toStdString())["rink"]["scoreboard"]["readings"]["per_second"].as<int>(0) == 60 &&
+              !account_save->isEnabled() && launched_rate(HStreamWindowTestAccess::args(account)).isEmpty(),
+          "Save Preset did not keep the readings a second Reset Controls put in");
+    }
+    {
+      // The account's defaults are read when a window is built. A number there that the reader would refuse stops
+      // the desktop where it starts, and the key's name and the numbers it takes are all it then shows.
+      Write(root.filePath(".config/hstream-ui/defaults.yaml"), "rink: {scoreboard: {readings: {per_second: 5000}}}\n");
+      QString refusal;
+      try {
+        HStreamWindow refused;
+      } catch (const std::exception& error) {
+        refusal = QString::fromUtf8(error.what());
+      }
+      Check(
+          refusal == "rink.scoreboard.readings.per_second must be a whole number from 1 to 1000",
+          "The account's readings a second that the reader would refuse did not stop the desktop by the key's name");
+    }
     const auto artifacts = qEnvironmentVariable("HSTREAM_SCOREBOARD_ARTIFACTS");
     if (!artifacts.isEmpty()) {
       window.resize(1600, 1000);
