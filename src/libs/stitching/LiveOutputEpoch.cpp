@@ -69,4 +69,14 @@ absl::StatusOr<LiveOutputEpoch> parse_live_output_epoch(std::string_view value) 
   return epoch;
 }
 
+std::optional<LiveOutputEpoch> live_output_epoch_with_chosen_scoreboard(
+    const LiveOutputEpoch& epoch,
+    std::string_view corners) {
+  if (epoch.scoreboard_property_value.empty() || corners.empty() || epoch.scoreboard_property_value == corners)
+    return std::nullopt;
+  LiveOutputEpoch chosen = epoch;
+  chosen.scoreboard_property_value = std::string(corners);
+  return chosen;
+}
+
 } // namespace hm::stitching

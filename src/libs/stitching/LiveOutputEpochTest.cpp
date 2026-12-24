@@ -25,5 +25,27 @@ int main() {
     std::cerr << "FAIL: stitched-output epoch serialization did not round-trip safely\n";
     return 1;
   }
+  // Corners chosen on the output of an epoch that carries its own become that epoch's: the rotation and the
+  // authorization stay. An epoch that carries none, and one that carries these already, are left as they are.
+  const char* const chosen = "9.000000,8.000000,7.000000,6.000000,5.000000,4.000000,3.000000,2.000000";
+  const auto turned = hm::stitching::live_output_epoch_with_chosen_scoreboard(
+      {.post_stitch_rotate_degrees = 21.125, .authorization_id = "a1", .scoreboard_property_value = "0,0,0,0,0,0,0,0"},
+      chosen);
+  if (!turned || turned->post_stitch_rotate_degrees != 21.125 || turned->authorization_id != "a1" ||
+      turned->scoreboard_property_value != chosen) {
+    std::cerr << "FAIL: corners chosen under an epoch that carries its own did not become that epoch's\n";
+    return 1;
+  }
+  if (hm::stitching::live_output_epoch_with_chosen_scoreboard({.post_stitch_rotate_degrees = 21.125}, chosen) ||
+      hm::stitching::live_output_epoch_with_chosen_scoreboard(
+          {.post_stitch_rotate_degrees = 21.125, .authorization_id = "a1"}, chosen)) {
+    std::cerr << "FAIL: an epoch that carries no corners of its own was given the chosen ones\n";
+    return 1;
+  }
+  if (hm::stitching::live_output_epoch_with_chosen_scoreboard(*turned, chosen) ||
+      hm::stitching::live_output_epoch_with_chosen_scoreboard(*turned, "")) {
+    std::cerr << "FAIL: an epoch was replaced by one that carries the same corners, or none\n";
+    return 1;
+  }
   return 0;
 }

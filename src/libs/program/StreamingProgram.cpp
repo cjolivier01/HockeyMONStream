@@ -1765,11 +1765,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // others (`TakeSelected`). This thread gives the stitcher its outputs too,
   // and hands over what a selection saved before it gives it another
   // (`admit_rotation`), so corners are the stitcher's under the rotation they
-  // were chosen at. Corners chosen on a turned output are given like any
-  // others. The stitcher uses given corners for a frame whose epoch carries
-  // none of its own, and a turned output's epoch carries its own, none: that
-  // output's board stays toned for as long as its frames carry that epoch, as
-  // on NVIDIA.
+  // were chosen at.
+  //
+  // The stitcher uses given corners for a frame whose epoch carries none of
+  // its own. A rotation's epoch carries its own, none for a turned output, and
+  // those come first, at the stitcher and at the cropper. Corners chosen on
+  // such an output are made that epoch's: the stitcher is given its epoch once
+  // more, with them (`EpochWithChosenCorners`). It leaves them untoned from
+  // its next pair, its frames name them, and the cropper, which reads them
+  // since the selection, takes them once more at the first such frame. The
+  // output and the authorization are the ones the stitcher has, so no mask is
+  // made and the run counts the same output. The NVIDIA application gives its
+  // running stitcher the same epoch. The pairs stitched before this turn keep
+  // their tone, as after any selection.
   const auto give_selected_corners = [&] {
     std::string stitching;
     {
@@ -1780,10 +1788,23 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       g_object_set(reading_stitcher, "scoreboard-ungraded-polygon", corners->c_str(), nullptr);
       gboolean accepted = FALSE;
       g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
-      if (accepted)
-        g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners->c_str());
-      else
+      if (!accepted) {
         g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners->c_str());
+        return;
+      }
+      g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners->c_str());
+      gchar* epoch = nullptr;
+      g_object_get(reading_stitcher, "stitched-output-epoch", &epoch, nullptr);
+      const auto chosen = EpochWithChosenCorners(epoch ? epoch : "", *corners);
+      g_free(epoch);
+      if (chosen.empty())
+        return;
+      g_object_set(reading_stitcher, "stitched-output-epoch", chosen.c_str(), nullptr);
+      g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
+      if (accepted)
+        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners->c_str());
+      else
+        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", chosen.c_str());
     }
   };
   // What this thread does about the selection at each of its turns: in the

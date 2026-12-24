@@ -125,4 +125,12 @@ absl::StatusOr<LiveRotation> AdmitLiveRotation(const LiveRotationRun& run, std::
   admitted.completed = completed;
   return admitted;
 }
+
+std::string EpochWithChosenCorners(std::string_view epoch, std::string_view corners) {
+  const auto given = stitching::parse_live_output_epoch(epoch);
+  if (!given.ok())
+    return {};
+  const auto chosen = stitching::live_output_epoch_with_chosen_scoreboard(*given, corners);
+  return chosen ? stitching::serialize_live_output_epoch(*chosen) : std::string();
+}
 } // namespace hm::program
