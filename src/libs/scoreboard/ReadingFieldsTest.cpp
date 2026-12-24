@@ -48,6 +48,10 @@ void CheckFields() {
   digits[home.digits[0]] = 1;
   digits[home.digits[1]] = hm::scoreboard::kBlank;
   Check(!layout->Decode(0, digits, even).fields.at("home_score"), "Accepted trailing blank");
+  // A lit leading zero is not part of a number: a score that reads 0 and 5 is 5, as the offline reader has it.
+  digits[home.digits[0]] = 0;
+  digits[home.digits[1]] = 5;
+  Check(layout->Decode(0, digits, even).fields.at("home_score") == "5", "Kept the leading zero of a number");
   Check(!layout->registration.local_count, "A layout that does not register re-centred a field");
   auto doc = Json::Parse(kLayout);
   doc.Set("clock_registration_radius", int64_t(32));
