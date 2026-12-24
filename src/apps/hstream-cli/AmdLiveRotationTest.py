@@ -1367,6 +1367,73 @@ def main():
             assert "Timed out waiting for the Program outputs before a capture" not in text, text[-3000:]
             return dict(frames=frames(log), answered_s=round(state["answered"], 3))
 
+        def captured_when_paused():
+            """A capture of the preview asked of a paused run whose rotation's mask was finished during the
+            pause is answered with the picture the window shows. The changed output's first frame waits for
+            the resume, since a paused output takes none, and the capture does not wait for it."""
+            preview = dict(env, HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
+            to, picture = 21, root / "captured-when-paused.png"
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            answer = "runtime preview frame channel=program path=%s width=" % picture
+            prepared_pause = "HSTREAM_PROCESS_PAUSE status=prepared generation=7"
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "x1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit x1")
+                return None
+
+            def prepared(line):
+                assert not line.startswith(MASK_DONE), "The pause waited for the mask"
+                return line.startswith(prepared_pause)
+
+            def capture(_):
+                # Long enough for a frame of the changed output to reach an output, were a paused one to take it.
+                time.sleep(1.5)
+                state["asked"] = time.monotonic()
+                return "@capture-preview-frame program %s" % picture
+
+            def answered(line):
+                if line.startswith(answer):
+                    state["answered"] = time.monotonic() - state["asked"]
+                    return True
+                return False
+
+            steps = [
+                ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", None),
+                (after_frames(10), turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                # The worker has read the stitched frame back, and the model's seconds are ahead of it.
+                ("HSTREAM_TIMING scope=calibration step=mask-readback ", "@process-pause 7"),
+                (prepared, None),
+                # The mask is finished during the pause, and the changed output's first frame waits for the
+                # outputs. Nothing the capture could wait for comes before the resume.
+                (MASK_DONE, capture),
+                (answered, "@process-resume 7"),
+                ("HSTREAM_PROCESS_PAUSE status=resumed generation=7", None),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(5), "@quit"),
+            ]
+            try:
+                log = played(
+                    dialogue(launch("--ui-preview-windows=program:1001,stitched:1002", "--ui-preview-active=program",
+                                    "--options=pipeline.hmaudio.enable=0", sinks="RENDER"), preview, steps,
+                             limit=240, quiet=60),
+                    steps, "a capture in a paused run whose mask was finished")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert game.rotation() == to and not game.pending(), game.saved()["rink"]
+            assert state["answered"] < 5, ("A capture asked of a paused run waited", state["answered"])
+            held = text[text.index(prepared_pause):text.index(answer)]
+            assert MASK_DONE in held and "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
+            assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "The capture wrote no picture"
+            assert "Timed out waiting for the Program outputs before a capture" not in text, text[-3000:]
+            return dict(frames=frames(log), answered_s=round(state["answered"], 3))
+
         def automatic_mask():
             """A mask of the first frame the stitcher comes to, not of a selected time: the changed output's
             mask is made from the frame being stitched, and the game keeps no frame for it."""
@@ -1450,8 +1517,8 @@ def main():
         # would then run on the default runner.
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
-                 archive_turned_twice, selector_open, selected_after_turn, captured_in_mask, automatic_mask,
-                 default_runner)
+                 archive_turned_twice, selector_open, selected_after_turn, captured_in_mask, captured_when_paused,
+                 automatic_mask, default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:

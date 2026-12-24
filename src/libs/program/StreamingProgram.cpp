@@ -1856,8 +1856,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // as the selection is active, so in the first moments of a page a picture
     // that has left the cropper can still be on its way to the window: the
     // capture then reports the one the sink holds, and the window goes on to
-    // the next.
-    if (settle([&] { return selection.active(); }) == Settle::kTimedOut)
+    // the next. A paused run counts as settled too: its outputs take no frame,
+    // so the first frame of an output whose mask the stitcher's worker
+    // finished during the pause waits for the resume, and the window shows
+    // the picture it had when the run was paused.
+    if (settle([&] { return paused || selection.active(); }) == Settle::kTimedOut)
       return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a capture");
     {
       std::lock_guard lock(mutex);
