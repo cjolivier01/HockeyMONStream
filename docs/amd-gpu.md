@@ -1279,13 +1279,17 @@ What it covers and what it does not:
 - No AMD package is staged yet. The check of a staged package comes with it.
 
 CUDA discovery honors
-`CUDA_PATH` first, then `CUDA_HOME`, before the existing PATH-based discovery.
+`CUDA_PATH` first, then `CUDA_HOME`, before it looks for `ptxas` on `PATH` and
+then takes `/usr/local/cuda`. That `PATH` is the one `tools/bazel` starts Bazel
+with, which holds no toolkit's own directory, so a `ptxas` found on it is a
+distribution package's, in `/usr/bin`.
 A ROCm build has no target that depends on the toolkit's repository, and it
 analyses with no toolkit installed. Debian's `nvidia-cuda-toolkit` package is
 not a usable toolkit for an NVIDIA build: rules_cuda globs the whole toolkit
 directory, that package maps `lib64` to the system library tree, and a
-directory symlink cycle there, which HDF5 installs, fails the glob. NVIDIA
-builds need CUDA 13 under `/usr/local` in any case.
+directory symlink cycle there, which HDF5 installs, fails the glob. A host that
+has that package beside a toolkit under `/usr/local` names the latter in
+`CUDA_PATH`. NVIDIA builds need CUDA 13 under `/usr/local` in any case.
 
 ## Hardware evidence
 

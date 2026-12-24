@@ -15,12 +15,17 @@
 : "${BAZEL_REAL:?tools/bazel is started by bazelisk, which names the Bazel to run in BAZEL_REAL}"
 
 # The scripts directory of Python's user scheme: bin under the user base, which
-# is ~/.local unless PYTHONUSERBASE names another.
+# is ~/.local unless PYTHONUSERBASE names another. The system's python3 is
+# asked and not the caller's, so that the caller's PATH has no say in the answer.
 question='import sysconfig; print(sysconfig.get_path("scripts", sysconfig.get_preferred_scheme("user")))'
-user_scripts="$(python3 -c "${question}" 2> /dev/null)" || user_scripts=""
-# Without a python3 that answers there is no such directory to add. An empty or
-# relative entry would name the directory each program is started in.
+user_scripts="$(/usr/bin/python3 -c "${question}" 2> /dev/null)"
+# Without an answer there is no such directory to add. An empty or relative
+# entry would name the directory each program is started in, and a colon or a
+# line break would make the answer more than one entry.
+line_break='
+'
 case "${user_scripts}" in
+  *:* | *"${line_break}"*) user_scripts="" ;;
   /*) ;;
   *) user_scripts="" ;;
 esac

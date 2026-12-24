@@ -23,8 +23,10 @@ single_version_override(
 
 # The installed CUDA toolkit: CUDA_PATH, else CUDA_HOME, else the one `ptxas`
 # is found in, else /usr/local/cuda. `ptxas` is looked for on the PATH
-# tools/bazel starts Bazel with, which holds no toolkit's own bin directory: a
-# toolkit that is neither /usr/local/cuda nor the distribution's is named in
+# tools/bazel starts Bazel with, which holds no toolkit's own bin directory:
+# the only one found there is a distribution package's, in /usr/bin, and it
+# then comes before /usr/local/cuda. A toolkit anywhere else, and
+# /usr/local/cuda on a host that also has the distribution's, is named in
 # CUDA_PATH. rules_cuda registers the toolchains of the repository it calls
 # `cuda`; the build files here and in the pinned repositories know it as
 # `local_cuda`.

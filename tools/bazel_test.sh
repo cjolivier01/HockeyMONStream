@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # The PATH tools/bazel starts Bazel with, and what else it hands on. Bazelisk is not run here: the
-# Bazel it would name in BAZEL_REAL and the python3 the wrapper asks are stand-ins.
+# Bazel it would name in BAZEL_REAL is a stand-in. The python3 the wrapper asks is this host's
+# /usr/bin/python3, steered by the two things its answer follows, PYTHONUSERBASE and PYTHONHOME.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 wrapper=${SCRIPT_DIR}/bazel
@@ -36,17 +37,19 @@ cat > "${bazel_real}" << 'STUB'
 exit "${BAZEL_STATUS:-0}"
 STUB
 
-# python3: answers what the case tells it to, whatever it is asked.
-pythons=${root}/pythons
-mkdir -p "${pythons}"
-cat > "${pythons}/python3" << 'STUB'
+# A python3 of the caller's, first on its PATH: it answers what the case tells it to. The wrapper
+# is not to ask it.
+callers_python=${root}/callers-python
+mkdir -p "${callers_python}"
+cat > "${callers_python}/python3" << 'STUB'
 #!/bin/sh
-printf '%s\n' "${PYTHON_SAYS-}"
-exit "${PYTHON_STATUS:-0}"
+printf '%s\n' "${CALLERS_PYTHON_SAYS-}"
+exit "${CALLERS_PYTHON_STATUS:-0}"
 STUB
-chmod +x "${bazel_real}" "${pythons}/python3"
+chmod +x "${bazel_real}" "${callers_python}/python3"
 
-# start CALLERS_PATH [NAME=VALUE ...] [-- ARGUMENT ...]: the wrapper as Bazelisk starts it.
+# start CALLERS_PATH [NAME=VALUE ...] [-- ARGUMENT ...]: the wrapper as Bazelisk starts it. The
+# test's own PYTHONUSERBASE and PYTHONHOME are not handed on unless the case names one.
 start() {
   local callers_path=$1
   shift
@@ -57,7 +60,8 @@ start() {
   done
   [[ $# -eq 0 ]] || shift
   rm -f "${started}"
-  env "${settings[@]}" PATH="${callers_path}" BAZEL_REAL="${bazel_real}" STARTED="${started}" "${wrapper}" "$@"
+  env -u PYTHONUSERBASE -u PYTHONHOME "${settings[@]}" PATH="${callers_path}" BAZEL_REAL="${bazel_real}" \
+    STARTED="${started}" "${wrapper}" "$@"
 }
 
 bazels_path() {
@@ -65,34 +69,53 @@ bazels_path() {
   sed -n 's/^PATH=//p' "${started}"
 }
 
-# What the caller's PATH held is gone, the stand-in python3's own directory included.
-callers_path="${pythons}:${root}/callers-own:/usr/local/bin:/usr/bin"
-expect_equal "$(bazels_path "${callers_path}" PYTHON_SAYS=/home/someone/.local/bin)" \
-  "/home/someone/.local/bin:/usr/bin:/bin" "the PATH Bazel is started with"
+callers_path="${callers_python}:${root}/callers-own:/usr/local/bin:/usr/bin"
 
-# Nothing is put in the directory's place when Python names none: an empty entry, like a relative
-# one, would be the directory each action and test is started in.
-expect_equal "$(bazels_path "${callers_path}" PYTHON_SAYS=)" "/usr/bin:/bin" "the PATH when python3 names no directory"
-expect_equal "$(bazels_path "${callers_path}" PYTHON_SAYS=.local/bin)" "/usr/bin:/bin" \
-  "the PATH when python3 names a relative directory"
-expect_equal "$(bazels_path "${callers_path}" PYTHON_SAYS=/home/someone/.local/bin PYTHON_STATUS=1)" "/usr/bin:/bin" \
-  "the PATH when python3 fails"
-mkdir "${root}/no-python"
-expect_equal "$(bazels_path "${root}/no-python")" "/usr/bin:/bin" "the PATH when the caller has no python3"
+if /usr/bin/python3 -c 'import sysconfig; sysconfig.get_preferred_scheme' 2> /dev/null; then
+  # The scripts directory of the user scheme is bin under the user base. What the caller's PATH
+  # held is gone.
+  users_scripts="$(env -u PYTHONUSERBASE -u PYTHONHOME /usr/bin/python3 -m site --user-base)/bin"
+  expect_equal "$(bazels_path "${callers_path}")" "${users_scripts}:/usr/bin:/bin" "the PATH Bazel is started with"
+  expect_equal "$(bazels_path "${callers_path}" PYTHONUSERBASE=/somewhere/else)" "/somewhere/else/bin:/usr/bin:/bin" \
+    "the PATH under another user base"
+  expect_equal "$(bazels_path "${callers_path}" "PYTHONUSERBASE=/with a space")" "/with a space/bin:/usr/bin:/bin" \
+    "the PATH under a user base with a space in its name"
+
+  # The caller's PATH has no say in it, whatever python3 comes first there: one that names another
+  # directory, one that fails, none at all.
+  expect_equal "$(bazels_path "${callers_path}" CALLERS_PYTHON_SAYS=/the/callers/python/bin)" \
+    "${users_scripts}:/usr/bin:/bin" "the PATH when the caller's python3 names another directory"
+  expect_equal "$(bazels_path "${callers_path}" CALLERS_PYTHON_STATUS=1)" "${users_scripts}:/usr/bin:/bin" \
+    "the PATH when the caller's python3 fails"
+  mkdir "${root}/no-python"
+  expect_equal "$(bazels_path "${root}/no-python")" "${users_scripts}:/usr/bin:/bin" \
+    "the PATH when the caller has no python3"
+
+  # Nothing is put in the directory's place when the answer cannot be one entry of a PATH: a
+  # relative one, like an empty one, would be the directory each action and test is started in,
+  # and a colon or a line break would make it two.
+  expect_equal "$(bazels_path "${callers_path}" PYTHONUSERBASE=relative/base)" "/usr/bin:/bin" \
+    "the PATH when the user base is relative"
+  expect_equal "$(bazels_path "${callers_path}" PYTHONUSERBASE=/one:/two)" "/usr/bin:/bin" \
+    "the PATH when the user base holds a colon"
+  expect_equal "$(bazels_path "${callers_path}" "PYTHONUSERBASE=$(printf '/one\n/two')")" "/usr/bin:/bin" \
+    "the PATH when the user base holds a line break"
+  # Nor when python3 does not answer: with a home that is not there it cannot start. What it says
+  # about that is not passed on.
+  start "${callers_path}" PYTHONHOME="${root}/no-python-home" > /dev/null 2> "${root}/said"
+  expect_equal "$(sed -n 's/^PATH=//p' "${started}")" "/usr/bin:/bin" "the PATH when python3 does not start"
+  [[ ! -s "${root}/said" ]] || fail "the wrapper passed on what a python3 that does not start said: $(cat "${root}/said")"
+else
+  echo "No /usr/bin/python3 here that names a user scheme: Bazel gets no scripts directory, and the cases of one are not run."
+  expect_equal "$(bazels_path "${callers_path}" CALLERS_PYTHON_SAYS=/the/callers/python/bin)" "/usr/bin:/bin" \
+    "the PATH Bazel is started with"
+fi
+
 # A caller with no PATH at all gets the same: Bazel is not left to the search path its shell assumes.
 rm -f "${started}"
 env -i BAZEL_REAL="${bazel_real}" STARTED="${started}" "${wrapper}" > /dev/null
 [[ "$(sed -n 's/^PATH=//p' "${started}")" =~ ^(/[^:]+:)?/usr/bin:/bin$ ]] ||
   fail "the PATH when the caller has none: '$(sed -n 's/^PATH=//p' "${started}")'"
-
-# The stand-in answers anything. This host's python3 is asked the wrapper's own question: the
-# scripts directory of the user scheme, which on Linux is bin under the user base.
-if python3 -c 'import sysconfig; sysconfig.get_preferred_scheme' 2> /dev/null; then
-  expect_equal "$(bazels_path "${PATH}")" "$(python3 -m site --user-base)/bin:/usr/bin:/bin" \
-    "the PATH with this host's python3"
-else
-  echo "No python3 here that names a user scheme; its case is not run."
-fi
 
 # Bazel gets the arguments as they were given, the rest of the environment, and returns its status.
 start "${callers_path}" CALLERS_VARIABLE=kept -- --output_base="/a b" build "" "\$HOME" -- "x  y" > /dev/null

@@ -758,7 +758,10 @@ expect_equal "${output}" 'ERROR: DEPLOY_DEEPSTREAM must be 0 or 1.' \
 # Run the script the builder sends to the Jetson as two builds with different
 # temporary roots, each up to the point where it starts Bazel.  Its PATH holds
 # only the stand-ins below, which answer or record and do nothing else, so a
-# command without one fails here instead of running.
+# command without one fails here instead of running.  The one program that is
+# not a stand-in is the python3 tools/bazel asks, by its own path, for the
+# user's scripts directory: this host's /usr/bin/python3, which follows HOME
+# and PYTHONUSERBASE as the Jetson's does.
 fixture_root="$(mktemp -d)"
 trap 'rm -rf "${fixture_root}"' EXIT
 jetson_script="${fixture_root}/remote-build.sh"
@@ -773,10 +776,7 @@ jetson_tool() {
 }
 jetson_tool mkdir 'exit 0'
 jetson_tool git 'exit 0'
-# Whatever it is asked, python3 answers what tools/bazel asks it, as Python
-# does: the scripts directory of the user base, which is PYTHONUSERBASE, else
-# .local under HOME.
-jetson_tool python3 'printf "%s/bin\n" "${PYTHONUSERBASE:-${HOME}/.local}"'
+jetson_tool python3 'exit 0'
 jetson_tool sudo 'exit 0'
 # Every build package reads as installed, so the script asks nothing of APT.
 jetson_tool dpkg-query "printf 'install ok installed'"
@@ -832,7 +832,15 @@ jetson_root_is_kept() {
 jetson_root_is_kept 1 "bazelisk's cache root"
 jetson_root_is_kept 2 "the root Bazel unpacks its install base under"
 jetson_bazel_path="$(sed -n 3p <<< "${first_jetson_build}")"
-if [[ "${jetson_bazel_path}" != /*:/usr/bin:/bin ]]; then
+if /usr/bin/python3 -c 'import sysconfig; sysconfig.get_preferred_scheme' 2> /dev/null; then
+  # The scripts directory is in front, so the comparison below is of the entry that follows HOME.
+  jetson_expected_path='/*:/usr/bin:/bin'
+else
+  echo "deploy_test: no /usr/bin/python3 here that names a user scheme; the Jetson PATH has no entry that could follow HOME" >&2
+  jetson_expected_path='/usr/bin:/bin'
+fi
+# shellcheck disable=SC2053  # the right side is a pattern
+if [[ "${jetson_bazel_path}" != ${jetson_expected_path} ]]; then
   fail "the Jetson build's Bazel is not started with the PATH tools/bazel gives it: ${jetson_bazel_path}"
 fi
 expect_equal "$(sed -n 3p <<< "${second_jetson_build}")" "${jetson_bazel_path}" \
