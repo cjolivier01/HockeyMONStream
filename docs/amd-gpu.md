@@ -4780,8 +4780,7 @@ What the check does not hold on AMD:
   the check's reader wants an image of the Qt preview window's own size, which
   the AMD capture does not write, so an AMD run has the default screen capture
   alone and needs the display above. A ROCm build of the check refuses the
-  capture at its start, with the reason it had before the AMD runners
-  answered.
+  capture at its start, with that reason.
 - **The reviewed-matches and failed-candidate routes** of the check
   (`HSTREAM_MATCH_EDITOR_REVIEWED_MATCHES`, `automatic-failed`) were not run
   with the AMD runner.

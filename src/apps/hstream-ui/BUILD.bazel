@@ -1491,7 +1491,7 @@ cc_binary(
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    # The check refuses the capture that only the NVIDIA runner answers in a ROCm build.
+    # In a ROCm build the check refuses the capture whose reader takes only the NVIDIA runner's picture.
     local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [

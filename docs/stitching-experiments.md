@@ -675,8 +675,8 @@ test with the dialog's reason.
 `native-gl-front` is the NVIDIA runner's: the option cannot use the AMD
 runners' answer to `@capture-preview-frame` as the code stands (above), so an
 AMD run uses the default capture, and a ROCm build of the test refuses
-`native-gl-front` at its start. Its message still gives the reason from before
-the AMD runners answered the command. The default capture asks the X server for the root window's pixels at
+`native-gl-front` at its start, with that reason. The default capture asks the
+X server for the root window's pixels at
 the dialog's window, so an unattended AMD run needs two things of its display.
 It must hold in its root window what clients draw, and its GL must
 take the preview's pictures: Xvfb does both where the software GL imports
