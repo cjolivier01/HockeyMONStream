@@ -563,6 +563,81 @@ cc_test(
     deps = [":output_rotation", "//src/libs/stitching:stitching_core"],
 )
 
+# The stitched outputs of one run, in order, and its pairs: what a live rotation changes.
+cc_library(
+    name = "output_epochs",
+    srcs = ["OutputEpochs.cpp"],
+    hdrs = ["OutputEpochs.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "output_epochs_test",
+    srcs = ["OutputEpochsTest.cpp"],
+    deps = [":output_epochs"],
+)
+
+cc_library(
+    name = "live_rotation_epoch",
+    srcs = ["LiveRotationEpoch.cpp"],
+    hdrs = ["LiveRotationEpoch.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        ":output_epochs",
+        ":output_rotation",
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:live_output_epoch",
+        "//src/libs/stitching:live_stitching_generation",
+        "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+# The desktop's side of a rotation during Play, for a test that drives a runner without the desktop. It is
+# kept out of src/apps/hstream-cli, whose sources the NVIDIA application takes by pattern.
+cc_binary(
+    name = "live_rotation_desk",
+    testonly = True,
+    srcs = ["LiveRotationDesk.cpp"],
+    visibility = ["//src/apps/hstream-cli:__pkg__"],
+    deps = [
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:live_output_epoch",
+        "//src/libs/stitching:live_stitching_generation",
+        "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "live_rotation_epoch_test",
+    srcs = ["LiveRotationEpochTest.cpp"],
+    deps = [
+        ":live_rotation_epoch",
+        "//src/libs/stitching:canvas_constraint_check",
+        "//src/libs/stitching:live_output_epoch",
+        "//src/libs/stitching:live_stitching_generation",
+        "//src/libs/stitching:rink_mask_input_store",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
+)
+
 cc_library(
     name = "calibration_graph_settings",
     srcs = ["CalibrationGraphSettings.cpp"],
@@ -921,7 +996,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":preview_frame_capture", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/common:preview_overlay_meta", "//src/libs/draw_display:rink_mini_map", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":preview_frame_capture", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/common:preview_overlay_meta", "//src/libs/draw_display:rink_mini_map", "//src/libs/media:audio_playlist", "//src/libs/stitching:stitched_output_generation_meta"],
 )
 
 cc_test(
@@ -936,6 +1011,7 @@ cc_test(
         ":archive_config", ":va_offscreen_display", ":va_program_bridge", "//src/libs/common:stitching_frame_pair_meta",
         "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool",
         "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4",
+        "//src/apps/apps-common:rink_mask_image", "//src/libs/stitching:stitched_output_generation_meta",
     ],
 )
 
@@ -1138,7 +1214,7 @@ cc_library(
         "//src/libs/recording:telemetry_replay",
         "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
         ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":calibration_graph_settings", ":launch_config", ":output_config",
-        ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
+        ":diagnostic_drawing", ":live_rotation_epoch", ":output_epochs", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",
         ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties", ":scoreboard_selection_watch", "//src/libs/scoreboard:paused_layout_frame",
         ":tone_controls", ":va_program_bridge",
@@ -1150,7 +1226,8 @@ cc_library(
         "//src/libs/media:mp4_audio_reader", "//src/libs/scoreboard:camera_clock",
         "//src/libs/media:clip_frames",
         "//src/libs/stitching:stitching_core",
-        "@com_google_absl//absl/cleanup",
+        "//src/libs/stitching:game_config", "//src/libs/stitching:rink_mask_input_store", "//src/libs/stitching:stitching_reframe",
+        "@com_google_absl//absl/cleanup", "@com_google_absl//absl/strings",
     ],
 )
 

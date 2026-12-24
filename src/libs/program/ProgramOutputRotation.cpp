@@ -257,4 +257,11 @@ absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::st
   }
 }
 
+absl::StatusOr<bool> ReconcileAbandonedLiveRotation(const std::filesystem::path& game, const YAML::Node& saved_game) {
+  if (Text(saved_game, "rink.stitched_output_pending_generation").empty() &&
+      Text(saved_game, "rink.stitched_output_pending_authorization_id").empty())
+    return false;
+  return stitching::reconcile_inactive_live_stitched_output_authorization(game.string());
+}
+
 } // namespace hm::program
