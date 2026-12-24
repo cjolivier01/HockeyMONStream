@@ -785,7 +785,8 @@ jetson_tool dpkg-query "printf 'install ok installed'"
 # Bazel takes --output_user_root, else a directory named for the user under
 # HOME/.cache/bazel; any one name serves here.  bazelisk then starts the
 # wrapper of the source it is in, tools/bazel, in place of the Bazel it names
-# in BAZEL_REAL: here a stand-in that prints the PATH it was started with.
+# in BAZEL_REAL, unless BAZELISK_SKIP_WRAPPER is set: here a stand-in that
+# prints the PATH it was started with.
 jetson_tool bazel-real 'printf "%s\n" "${PATH}"'
 jetson_tool bazelisk '
 bazelisk_root="${BAZELISK_HOME_LINUX:-${BAZELISK_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/bazelisk}}"
@@ -796,7 +797,11 @@ for argument in "$@"; do
     build) break ;;
   esac
 done
-bazel_path="$(BAZEL_REAL="${JETSON_TEST_BAZEL}" ./tools/bazel "$@")"
+if [ -n "${BAZELISK_SKIP_WRAPPER-}" ]; then
+  bazel_path="$("${JETSON_TEST_BAZEL}" "$@")"
+else
+  bazel_path="$(BAZEL_REAL="${JETSON_TEST_BAZEL}" ./tools/bazel "$@")"
+fi
 printf "%s\n%s\n%s\n" "${bazelisk_root}" "${bazel_root}" "${bazel_path}" > "${JETSON_TEST_STARTED_FROM}"
 exit 77'
 jetson_started_from() {

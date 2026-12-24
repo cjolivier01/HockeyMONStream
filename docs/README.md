@@ -10,6 +10,6 @@ This repository can generate API documentation from the source code using Doxyge
 - Open: `bazel-bin/docs/site_html/html/index.html`
 
 Notes
-- Requires `doxygen` in `/usr/bin`, where a package manager installs it: the build's `PATH` is the one `tools/bazel` gives Bazel, not your shell's.
+- Requires `doxygen` in a system directory: `/usr/bin`, where a package manager installs it, or `/usr/local/bin`. The action that runs it gets no `PATH` from the build, so `docs/doxygen.sh` looks on bash's built-in one and not on your shell's.
 - The docs include source browsing and cross-references (who-references / referenced-by).
 - CUDA sources (`.cu/.cuh`) are mapped to C++ for parsing.

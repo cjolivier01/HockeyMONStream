@@ -185,7 +185,11 @@ This repo also includes DeepStream-Yolo-derived model conversion/config docs und
    - Bazelisk starts Bazel through `tools/bazel`, which gives it one `PATH`: the Python user scripts directory
      (`~/.local/bin`), `/usr/bin` and `/bin`. The build, its tests and what `bazelisk run` starts do not see what
      else your shell's `PATH` holds, such as a conda or virtual-environment `python3` or a program in
-     `/usr/local/bin`; `BAZELISK_SKIP_WRAPPER=1 bazelisk ...` skips the wrapper.
+     `/usr/local/bin`; `BAZELISK_SKIP_WRAPPER=1 bazelisk ...` skips the wrapper. A test that needs a Python module
+     takes it from the system's `python3`: OpenCV for `scoreboard_layout_dialog_test`, `onnx` and `onnxruntime` for
+     three of the four cases of `quantize_detector_onnx_test`, which are skipped without them, and PyAV for the
+     manual `read_scoreboard_test` (`python3-opencv`, `python3-onnx`, `python3-onnxruntime` and `python3-av` on
+     Ubuntu).
 
 3. Prepare a game directory:
    - Default: `$HOME/Videos/<game_id>`

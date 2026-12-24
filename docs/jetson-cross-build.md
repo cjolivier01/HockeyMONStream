@@ -67,8 +67,11 @@ tests must run on the Jetson, with the matching Qt runtime installed.
 The platform plugins provide desktop/offscreen rendering, and the image plugins
 provide formats such as WebP for highlight cards. Media tests also need an
 FFmpeg/ffprobe build with `lavfi` and `libx264`; a minimal NVIDIA build may omit
-these. A separate test installation can be selected through `PATH` without
-replacing the device's FFmpeg. The source-camera fixture tests use
+these. A separate test installation can be used without replacing the device's
+FFmpeg. Tests get the `PATH` `tools/bazel` starts Bazel with, not the shell's,
+so name the installation for them with
+`--test_env=PATH=/path/to/its/bin:/usr/bin:/bin`, or link its `ffmpeg` and
+`ffprobe` into `~/.local/bin`. The source-camera fixture tests use
 `HSTREAM_TEST_FFMPEG=/absolute/path/to/ffmpeg` for this override.
 
 On an X11 desktop (`QT_QPA_PLATFORM=xcb`), Program, Stitched and camera previews
