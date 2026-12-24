@@ -594,11 +594,9 @@ pixels, and its frames did not read. Two are on a penalty row near the end of
 the game, 0.1 and 0.8 s long, while the clock's lamps were not found. The
 fourth is one reading as a penalty row went dark.
 
-At the default of one reading a second Program publishes every tenth of these
-readings. A run at that interval, made before the filter's last two rules,
-published 5,641 readings, each the one the 100 ms run of the same build
-published at that frame. Of the 5,640 such readings here, none was wrong. The
-clock was not read on 1 of them and a penalty row on 1.
+A second run at the default of one reading a second published 5,640
+readings, each the one the first run published at that frame. None was wrong.
+The clock was not read on 1 of them and a penalty row on 1.
 
 The clock showed tenths on 5,860 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
