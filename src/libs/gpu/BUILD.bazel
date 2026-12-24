@@ -93,6 +93,7 @@ test_suite(
         "//src/gst-plugins/gst-videoprep/algorithm-base:runtime_output_failure_test",
         "//src/gst-plugins/gst-videoprep/stitcher:high_bit_stitch_kernel_test",
         "//src/gst-plugins/gst-videoprep/playcropper:play_cropper_kernel_test",
+        "//src/gst-plugins/gst-videoprep/playcropper:playcropper_board_read_test",
         "//src/libs/player_analytics/runtime:pose_gpu_test",
         "//src/libs/player_analytics/runtime:team_gpu_test",
         "@jetson-utils//cuda:cuda_image_behaviour_test",

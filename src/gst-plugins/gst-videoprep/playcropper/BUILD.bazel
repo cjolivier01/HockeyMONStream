@@ -123,6 +123,31 @@ cc_test(
     linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
 )
 
+# The cropper's reader reads a stitched frame only where its stitcher left the scoreboard's
+# corners untoned. It reads on the GPU, so the test is among the kernel tests both backends run.
+cc_test(
+    name = "playcropper_board_read_test",
+    srcs = ["PlayCropperBoardReadTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = ["//src/libs/gpu:runtime", "//src/libs/program:scoreboard_reading_property"] + select({
+        "//:use_hip": [
+            ":playcropper",
+            "//src/libs/stitching",
+        ],
+        "//conditions:default": cuda_dependencies("playcropper_board_read_test", [
+            ":playcropper",
+            "//src/libs/stitching",
+            "@deepstream//:deepstream_lib",
+            "@gstreamer",
+            "@local_cuda//:nppc",
+            "@local_cuda//:nppif",
+            "@local_cuda//:nppig",
+            "//toolchains/jetson:cuda_runtime",
+        ], testonly = True),
+    }),
+    linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
+)
+
 cc_test(
     name = "playcropper_metadata_alignment_test",
     srcs = ["PlayCropperMetadataAlignmentTest.cpp"],

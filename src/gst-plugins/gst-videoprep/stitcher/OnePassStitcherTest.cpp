@@ -2,6 +2,7 @@
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 #include "absl/status/status.h"
 #include "gst-nvevent.h"
@@ -18,6 +19,7 @@
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -365,6 +367,8 @@ bool expect_ungraded_scoreboard_choice() {
 // Corners given while it runs take the launch's place from the next frame: they belong to the
 // rotation in force then, eight zeros give none, a value that is not four corners is refused and
 // changes nothing, and a thread may give them while another converts frames.
+// Every frame says what was done to it: that it was toned, and inside which corners it was not.
+// A frame whose lift and exposure are both zero says that it was not toned, corners or none.
 bool expect_stitcher_leaves_scoreboard_ungraded() {
 #if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
   // This CUDA-pointer fixture cannot exercise Jetson's EGL mapping path.
@@ -428,6 +432,9 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
       expect(set && built.usable, "could not build a high-bit stitcher");
       return stitcher;
     };
+    // What the newest frame says of its scoreboard's tones, where it says anything.
+    using Tone = hm::stitching::StitchedScoreboardTone;
+    std::optional<Tone> said;
     // The next frame the stitcher gives, as 32-bit words in either output format.
     const auto stitch = [&](hm::stitcher::StitcherPriv& stitcher, int frame, bool ten_bit) {
       NvBufSurfaceParams inputs[2]{};
@@ -459,6 +466,12 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
         nvds_add_frame_meta_to_batch(batch_meta, meta);
       }
       const absl::Status status = stitcher.GenerateOutput(batch_meta, &input_surface, &output_surface);
+      said.reset();
+      for (const NvDsMetaList* item = batch_meta->frame_meta_list; item; item = item->next) {
+        if (const auto* stitched =
+                hm::stitching::find_stitched_output_generation_meta(static_cast<const NvDsFrameMeta*>(item->data)))
+          said = stitched->scoreboard_tone();
+      }
       nvds_destroy_batch_meta(batch_meta);
       std::vector<uint32_t> pixels(canvas_width * height);
       const bool read = status.ok() && cudaStreamSynchronize(stream) == cudaSuccess &&
@@ -507,7 +520,10 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
       auto plain = launch(ten_bit, {});
       if (!ok)
         break;
-      const std::vector<uint32_t> graded = stitch(*toned, 0, ten_bit), ungraded = stitch(*plain, 0, ten_bit);
+      const std::vector<uint32_t> graded = stitch(*toned, 0, ten_bit);
+      expect(said == Tone{true, std::nullopt}, format + "a frame toned all over does not say so");
+      const std::vector<uint32_t> ungraded = stitch(*plain, 0, ten_bit);
+      expect(said == Tone{}, format + "a frame that was not toned says that it was");
       set(*toned, "post-stitch-rotate-degrees", "3");
       set(*plain, "post-stitch-rotate-degrees", "3");
       const std::vector<uint32_t> graded_rotated = stitch(*toned, 1, ten_bit),
@@ -515,11 +531,14 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
       if (!ok)
         break;
       // Whether a frame has exactly these corners ungraded, or none of its pixels when there are
-      // no corners. The tone has to change pixels on both sides for that to say anything.
+      // no corners. The tone has to change pixels on both sides for that to say anything. The
+      // frame, which is the newest one stitched, has to say the same of itself.
       const auto leaves = [&](const std::vector<uint32_t>& frame, const Corners* corners, bool rotation) {
         const auto& with_tone = rotation ? graded_rotated : graded;
         const auto& without_tone = rotation ? ungraded_rotated : ungraded;
         if (frame.size() != with_tone.size())
+          return false;
+        if (said != Tone{true, corners ? hm::scoreboard::ParsePolygon(corners->text) : std::nullopt})
           return false;
         size_t kept = 0, changed = 0;
         for (int y = 0; y < height; ++y) {
@@ -653,6 +672,31 @@ bool expect_stitcher_leaves_scoreboard_ungraded() {
       expect(
           leaves(stitch(*running, frame++, ten_bit), &launched, true),
           format + "corners given while the stitcher runs did not return when the epoch carried none");
+
+      // A frame is toned where its lift or its exposure is above zero. With both at zero the
+      // conversion changes no pixel, with corners or without, and the frame says that it was
+      // not toned: its board is as the cameras gave it wherever a reader samples it.
+      auto untoned = launch(ten_bit, {{polygon, launched.text}});
+      Peer::MarkRunning(*untoned);
+      expect(
+          stitch(*untoned, 0, ten_bit) == ungraded && said == Tone{},
+          format + "a frame without lift or exposure is not as an untoned stitch has it, or says that it was toned");
+      set(*untoned, "exposure", "0.6");
+      stitch(*untoned, 1, ten_bit);
+      expect(
+          said == Tone{true, hm::scoreboard::ParsePolygon(launched.text)},
+          format + "a frame with an exposure alone does not say that it was toned outside its corners");
+      set(*untoned, "exposure", "0");
+      set(*untoned, "shadow-lift", "100");
+      stitch(*untoned, 2, ten_bit);
+      expect(
+          said == Tone{true, hm::scoreboard::ParsePolygon(launched.text)},
+          format + "a frame with a shadow lift alone does not say that it was toned outside its corners");
+      set(*untoned, "shadow-lift", "0");
+      set(*untoned, "shadow-lift-black-point", "1");
+      expect(
+          stitch(*untoned, 3, ten_bit) == ungraded && said == Tone{},
+          format + "a black-point toe without a lift changed a frame, or the frame says that it was toned");
 
       // The launch's corners are replaced the same way, and eight zeros take them away.
       auto replaced = launch(ten_bit, with_corners);
