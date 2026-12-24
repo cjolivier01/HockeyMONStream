@@ -391,6 +391,12 @@ int main() {
     Check(EpochWithChosenCorners("0:4", chosen).empty(), "The launch's epoch was given corners");
     // An epoch that has them is not given again, and a value that does not read gives nothing.
     Check(EpochWithChosenCorners(Epoch(4, "turn", chosen), chosen).empty(), "An epoch was given the corners it has");
+    // A second selection on the turned output replaces the corners the first one gave its epoch.
+    const auto moved =
+        hm::stitching::parse_live_output_epoch(EpochWithChosenCorners(Epoch(4, "turn", chosen), kCorners));
+    Check(
+        moved.ok() && moved->authorization_id == "turn" && moved->scoreboard_property_value == kCorners,
+        "Corners chosen again on a turned output did not replace the ones its epoch carried");
     Check(EpochWithChosenCorners("", chosen).empty() && EpochWithChosenCorners("turn", chosen).empty(), "No epoch");
   }
 

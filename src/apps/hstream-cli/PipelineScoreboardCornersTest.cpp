@@ -474,6 +474,20 @@ struct PipelineScoreboardCornersTestAccess {
       Check(
           *run.stitcher->writes == std::vector<std::string>{corners},
           "The stitcher was given an epoch again that carries the selected corners already");
+      // A second selection on the turned output moves the corners: the epoch is given with the new ones.
+      const char* const moved = "42.000000,6.000000,92.000000,6.000000,92.000000,22.000000,42.000000,22.000000";
+      run.stitcher->writes->clear();
+      run.Selected(moved, turned, "a1");
+      Check(
+          *run.stitcher->writes ==
+              std::vector<std::string>{
+                  std::string(kStitcherProperty) + "=" + moved, "stitched-output-epoch=" + epoch(moved)},
+          "Corners selected again on a turned output were not given to the stitcher as its epoch's own");
+      run.stitcher->writes->clear();
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
+          "The first corners selected once more were not given to the stitcher as its epoch's own");
       // A rebuilt stitcher is given what the running one has: the epoch with the corners, and the corners.
       run.application.begin_pipeline_recreation();
       run.BuildGraph(2.0, "a1");

@@ -47,5 +47,13 @@ int main() {
     std::cerr << "FAIL: an epoch was replaced by one that carries the same corners, or none\n";
     return 1;
   }
+  // A second selection on the same output replaces the corners the first one gave the epoch.
+  const char* const moved = "9.000000,8.000000,7.000000,6.000000,5.000000,4.000000,3.000000,1.000000";
+  const auto second = hm::stitching::live_output_epoch_with_chosen_scoreboard(*turned, moved);
+  if (!second || second->post_stitch_rotate_degrees != 21.125 || second->authorization_id != "a1" ||
+      second->scoreboard_property_value != moved) {
+    std::cerr << "FAIL: corners chosen again under an epoch did not replace the ones it carried\n";
+    return 1;
+  }
   return 0;
 }
