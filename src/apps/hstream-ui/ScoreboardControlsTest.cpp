@@ -390,22 +390,39 @@ int main(int argc, char** argv) {
         ownSharks > factoryFremont && layout->itemText(ownSharks) == "sharks-ice" && namedSharks > factoryFremont &&
             layout->itemText(namedSharks) == "Sharks Ice (personal)",
         "A factory layout hid or renamed the personal layout saved under its identifier");
-    // Whichever of the two entries this game had saved, it has the one it saves next: the five saves take the
-    // personal and the factory entry through every ordered pair, the same entry twice included.
+    // Whatever this game has stored, it has the entry it saves next. The eight saves put each of the two entries
+    // over itself, over the other one and over a setting that is neither, and a third layout over each of them.
+    // The first pass never loads the game again and the second does after every save, so each of the eight is
+    // made once over what Save Preset itself kept and once over what a load found: the first save of the first
+    // pass follows the load above, and the first of the second pass the last save of the first. Save Preset is
+    // enabled before a save exactly when the picked entry is not the stored one, and disabled after it.
     const std::pair<QString, QString> ownEntry{"managed:sharks-ice", "sharks-ice"},
-        factoryEntry{"sharks-ice", "Sharks Ice"};
+        factoryEntry{"sharks-ice", "Sharks Ice"}, otherEntry{"vallco", "Vallco"};
     const auto twoConfig = root.filePath("games/two/_hockeymon/config.yaml").toStdString();
-    for (const auto& [choice, label] : {ownEntry, factoryEntry, factoryEntry, ownEntry, ownEntry}) {
-      layout->setCurrentIndex(layout->findData(choice));
-      Check(
-          HStreamWindowTestAccess::save(window) &&
-              YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
-                  choice.toStdString(),
-          "Saving one Sharks Ice layout entry stored another");
-      HStreamWindowTestAccess::reload(window);
-      Check(
-          layout->currentData() == choice && layout->currentText() == label,
-          "A reload confused the factory layout and the personal layout that share an identifier");
+    QString stored; // Off, saved and loaded again above.
+    for (const bool reload : {false, true}) {
+      for (const auto& [choice, label] :
+           {ownEntry, ownEntry, factoryEntry, factoryEntry, otherEntry, factoryEntry, ownEntry, otherEntry}) {
+        layout->setCurrentIndex(layout->findData(choice));
+        Check(
+            save->isEnabled() == (choice != stored),
+            "Save Preset did not tell the picked scoreboard layout entry from the stored one");
+        Check(
+            HStreamWindowTestAccess::save(window) &&
+                YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
+                    choice.toStdString(),
+            "Save Preset stored another scoreboard layout entry than the picked one");
+        Check(
+            !save->isEnabled() && layout->currentData() == choice && layout->currentText() == label,
+            "Save Preset did not keep the scoreboard layout entry it had just stored");
+        stored = choice;
+        if (!reload)
+          continue;
+        HStreamWindowTestAccess::reload(window);
+        Check(
+            !save->isEnabled() && layout->currentData() == choice && layout->currentText() == label,
+            "A reload showed another scoreboard layout entry than the stored one");
+      }
     }
     layout->setCurrentIndex(layout->findData("managed:vallco"));
     Check(
