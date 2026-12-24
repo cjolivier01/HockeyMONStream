@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -170,6 +171,21 @@ bool expect_ungraded_quad(cudaStream_t stream) {
   const UngradedQuad elsewhere{{{300.0f, 300.0f}, {340.0f, 300.0f}, {340.0f, 330.0f}, {300.0f, 330.0f}}};
   // Corners far beyond what a pixel coordinate can hold: the quad is cut to the output first.
   const UngradedQuad everything{{{-1e30f, -1e30f}, {1e30f, -1e30f}, {1e30f, 1e30f}, {-1e30f, 1e30f}}};
+  // One corner at infinity. The corners still turn the same way at each of them, as the
+  // conversions measure it, so nothing but their test for finite corners refuses this quad.
+  const UngradedQuad infinite{
+      {{20.0f, 40.0f}, {20.0f, 20.0f}, {60.0f, 10.0f}, {std::numeric_limits<float>::infinity(), 30.0f}}};
+  for (size_t i = 0; i < infinite.size(); ++i) {
+    const auto& p = infinite[i];
+    const auto& q = infinite[(i + 1) % infinite.size()];
+    const auto& r = infinite[(i + 2) % infinite.size()];
+    const double cross = (static_cast<double>(q[0]) - p[0]) * (static_cast<double>(r[1]) - q[1]) -
+        (static_cast<double>(q[1]) - p[1]) * (static_cast<double>(r[0]) - q[0]);
+    if (!(cross > 0.0)) {
+      std::cerr << "The quad with a corner at infinity does not turn one way at corner " << i << '\n';
+      ok = false;
+    }
+  }
 
   for (const bool ten_bit : {false, true}) {
     for (const double rotation : {0.0, 5.0}) {
@@ -252,7 +268,8 @@ bool expect_ungraded_quad(cudaStream_t stream) {
         ok = false;
       }
 
-      // Corners that do not make a convex quad are refused, and nothing is converted.
+      // Corners that do not make a convex quad are refused, and nothing is converted. So are
+      // corners that are not finite.
       const float nan = std::nanf("");
       for (const UngradedQuad& refused :
            {UngradedQuad{{rectangle[0], rectangle[2], rectangle[1], rectangle[3]}},
@@ -260,6 +277,7 @@ bool expect_ungraded_quad(cudaStream_t stream) {
             UngradedQuad{{{20.0f, 10.0f}, {60.0f, 10.0f}, {30.0f, 15.0f}, {20.0f, 40.0f}}},
             UngradedQuad{{{20.0f, 10.0f}, {20.0f, 10.0f}, {60.0f, 40.0f}, {20.0f, 40.0f}}},
             UngradedQuad{{{20.0f, 10.0f}, {60.0f, nan}, {60.0f, 40.0f}, {20.0f, 40.0f}}},
+            infinite,
             UngradedQuad{}}) {
         if (hm::stitcher::isConvexQuad(refused) ||
             convert(ten_bit, rotation, true, &refused, &mixed) != cudaErrorInvalidValue) {
