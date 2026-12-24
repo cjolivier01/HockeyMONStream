@@ -179,6 +179,24 @@ struct HStreamWindowTestAccess {
         window.scoreboard_reading_rate_spin_->isEnabled() && window.scoreboard_flips_[0].check->isEnabled() &&
         window.scoreboard_flips_[1].check->isEnabled();
   }
+  // Whether Select scoreboard is offered while Program of the selected game plays and can take the request.
+  static bool selectOfferedDuringPlayback(HStreamWindow& window) {
+    QProcess process;
+    process.start("/bin/sleep", {"30"});
+    if (!process.waitForStarted(5000))
+      throw std::runtime_error("Cannot start a stand-in for playback");
+    auto* original = std::exchange(window.pipeline_process_, &process);
+    window.active_run_game_id_ = window.game_id_edit_->text().trimmed();
+    window.scoreboard_runtime_ready_ = true;
+    window.updateScoreboardControls();
+    const bool offered = window.scoreboard_select_button_->isEnabled();
+    process.kill();
+    process.waitForFinished(5000);
+    window.pipeline_process_ = original;
+    window.active_run_game_id_.clear();
+    window.updateScoreboardControls();
+    return offered;
+  }
 };
 namespace {
 void Check(bool value, const char* message) {
@@ -663,6 +681,10 @@ int main(int argc, char** argv) {
         "rink: {scoreboard: {scoreboard_scale: 1.5, position: upper-right, display: both, flip_horizontal: true, "
         "flip_vertical: true, readings: {layout: eagles, per_second: 30}}}\n");
     record("games/reset/clip.mp4", "60");
+    // A game whose board comes from its own camera.
+    QDir().mkpath(root.filePath("games/board-camera/_hockeymon"));
+    Write(
+        root.filePath("games/board-camera/_hockeymon/config.yaml"), "rink: {scoreboard: {camera: {enabled: true}}}\n");
     // A game that saved 30 readings a second, for the backend that takes none.
     QDir().mkpath(root.filePath("games/locked/_hockeymon"));
     const auto locked_path = root.filePath("games/locked/_hockeymon/config.yaml");
@@ -979,6 +1001,20 @@ int main(int argc, char** argv) {
                 "upper-center" &&
             !save->isEnabled() && launched_board(HStreamWindowTestAccess::args(window)).isEmpty(),
         "A position picked after Reset Controls was not saved at once, or left a change behind");
+    // The reload also reads the baseline's scoreboard camera, which is off. The game's camera is no control of
+    // the row: Select scoreboard stays off while a game plays whose board comes from its own camera, where the
+    // cropper opens no selector.
+    Check(
+        HStreamWindowTestAccess::selectOfferedDuringPlayback(window),
+        "Select scoreboard was not offered while a game without a scoreboard camera played");
+    select_and_check("board-camera");
+    Check(
+        !HStreamWindowTestAccess::selectOfferedDuringPlayback(window),
+        "Select scoreboard was offered for a game whose board comes from its own camera");
+    reset_controls->click();
+    Check(
+        !HStreamWindowTestAccess::selectOfferedDuringPlayback(window),
+        "Reset Controls took the baseline's scoreboard camera, which is off, for the game's");
     game->setCurrentIndex(game->findText("one"));
     Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");
     Check(

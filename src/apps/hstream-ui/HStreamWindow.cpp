@@ -21963,7 +21963,11 @@ void HStreamWindow::resetCameraControls() {
     const QString saved_position = saved_scoreboard_position_;
     const double saved_scale = saved_scoreboard_scale_;
     const bool saved_flips[] = {scoreboard_flips_[0].saved, scoreboard_flips_[1].saved};
+    // The game's scoreboard camera is no control of the row, and Select scoreboard reads it. A clone: a copy
+    // of the node would show what the reload assigns.
+    const YAML::Node saved_camera = YAML::Clone(scoreboard_camera_config_);
     loadRinkLevelingControls(baseline_config_);
+    scoreboard_camera_config_ = saved_camera;
     saved_scoreboard_reading_rate_ = saved_reading_rate;
     saved_scoreboard_display_ = saved_display;
     saved_scoreboard_layout_ = saved_layout;
