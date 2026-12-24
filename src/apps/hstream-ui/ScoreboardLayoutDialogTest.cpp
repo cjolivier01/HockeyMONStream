@@ -5,6 +5,8 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtGui/QKeyEvent>
@@ -527,6 +529,49 @@ void checkDeadSegments(const QString& helper, const QString& image) {
   }
 }
 } // namespace
+// An account saved a copy of City National as "sharks-ice" before a package shipped the Sharks Ice layout under
+// that identifier. The copy stays in the library under its own name and takes edits, and saving it leaves the
+// packaged file alone.
+void checkPersonalLayoutWithFactoryIdentifier(const QString& helper, const QString& installed, const QString& home) {
+  QFile national(QDir(installed).filePath("city-national.json")), factory(QDir(installed).filePath("sharks-ice.json"));
+  check(national.open(QIODevice::ReadOnly) && factory.open(QIODevice::ReadOnly), "Cannot read the installed layouts");
+  const auto shipped = factory.readAll();
+  auto copy = QJsonDocument::fromJson(national.readAll()).object();
+  check(
+      QJsonDocument::fromJson(shipped).object()["name"] == "Sharks Ice" && copy["fields"].toObject().size() == 14,
+      "The Sharks Ice or City National factory layout is missing");
+  copy["name"] = "sharks-ice";
+  QFile library(QDir(home).filePath(".config/hstream-ui/scoreboard-layouts.json"));
+  check(library.open(QIODevice::WriteOnly | QIODevice::Truncate), "Cannot write the layout library");
+  library.write(
+      QJsonDocument(
+          QJsonObject{{"version", 1}, {"layouts", QJsonObject{{"sharks-ice", copy}}}, {"rinks", QJsonObject{}}})
+          .toJson(QJsonDocument::Compact));
+  library.close();
+  ScoreboardLayoutDialog own(helper, installed, "managed:sharks-ice", {}, {}, {});
+  auto* profiles = widget<QComboBox>(own, "layoutLibrary");
+  auto* name = widget<QLineEdit>(own, "layoutName");
+  check(
+      profiles->currentData() == "managed:sharks-ice" && profiles->currentText() == "sharks-ice" &&
+          profiles->itemText(profiles->findData("sharks-ice")) == "Sharks Ice (installed)" &&
+          name->text() == "sharks-ice" && !name->isReadOnly(),
+      "A factory layout hid the personal layout saved under its identifier");
+  auto* lights = widget<QComboBox>(own, "layoutIllumination");
+  lights->setCurrentIndex(lights->findData("red"));
+  widget<QPushButton>(own, "layoutSave")->click();
+  QString error;
+  const auto kept = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject()["layouts"].toObject();
+  const auto saved = kept["sharks-ice"].toObject();
+  check(
+      own.result() == QDialog::Accepted && own.selection() == "managed:sharks-ice" && error.isEmpty() &&
+          kept.size() == 1 && saved["name"] == "sharks-ice" && saved["illumination"] == "red" &&
+          saved["size"] == copy["size"] && saved["fields"].toObject().keys() == copy["fields"].toObject().keys(),
+      "A factory layout prevented edits to the personal layout saved under its identifier");
+  check(
+      factory.seek(0) && factory.readAll() == shipped,
+      "Saving a personal layout wrote the factory layout that has its identifier");
+}
+
 int main(int argc, char** argv) {
   try {
     check(argc == 2, "Expected baseline configuration path");
@@ -735,6 +780,7 @@ int main(int argc, char** argv) {
     check(personal.result() == QDialog::Accepted && personal.selection() == "managed:home-arena" &&
               updated["layouts"].toObject()["home-arena"].toObject()["illumination"] == "red",
           "A new factory layout prevented edits to a personal layout with the same identifier");
+    checkPersonalLayoutWithFactoryIdentifier(helper, installed, root.path());
     if (!qEnvironmentVariableIsEmpty("HSTREAM_SCOREBOARD_EDITOR_FRAME")) {
       ScoreboardLayoutDialog capture(helper, installed, "dublin-iceland", "tv-dublin", {}, {});
       capture.show();

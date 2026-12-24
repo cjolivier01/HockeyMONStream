@@ -210,7 +210,8 @@ struct Reader::Impl {
   bool uploaded{false};
   Impl(ReadingLayout parsed, uint64_t per_second)
       : layout(std::move(parsed)),
-        // In whole nanoseconds, rounded down: a rate at or above the frame rate is due at every frame.
+        // In whole nanoseconds, rounded down: never longer than a frame of a recording at this rate, so a rate at
+        // or above the frame rate is due at every frame of a recording whose frame times are exact.
         interval(1000000000 / per_second),
         filter(Clocks(layout)),
         host(layout.cells.size()),

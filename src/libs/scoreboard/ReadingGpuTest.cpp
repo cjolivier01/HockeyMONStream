@@ -1268,6 +1268,21 @@ void Recording() {
           "Wrong observation after the frame at " + std::to_string(ms) + " ms");
     }
   }
+  // An observation is due at its time and not a nanosecond before it, and one a second is due a whole second
+  // after the first: the frame a nanosecond short of that is passed by.
+  {
+    Fixture test(kTicks, 1);
+    test.Set(TickBoard("12:35", 3));
+    for (const auto& [ns, published] :
+         {std::pair{500000000ULL, 500000000ULL},
+          std::pair{1499999999ULL, 500000000ULL},
+          std::pair{1500000000ULL, 1500000000ULL}}) {
+      test.Observe(quad, ns);
+      Check(
+          test.reader->latest()->time_ns == published,
+          "Wrong observation after the frame at " + std::to_string(ns) + " ns");
+    }
+  }
   // A layout that follows the game clock's lamps: the same fields, and a penalty row that follows a colon of its
   // own. A board of that layout has the row's colon 5 pixels right of its boxes, and is drawn this far from where
   // the layout has it.

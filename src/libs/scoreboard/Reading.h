@@ -28,9 +28,11 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
 //   minute. A read gives the filter what each field read, the offset the kernel applied to the game clock's cells
 //   and whether it found the clock's lamps there. What is read does not depend on per_second.
 // - An observation is due at the first frame after a reset and then at the first frame at or after each multiple
-//   of 1 s / per_second from there, in whole nanoseconds rounded down: at every frame where per_second is at
-//   least the frame rate. It holds what the filter gives at that frame, with that frame's time, and goes to
-//   stdout as one HSTREAM_SCOREBOARD_READING record. A due frame is not read for being due, so every rate
+//   of 1 s / per_second from there, in whole nanoseconds rounded down: at every frame that comes at least that
+//   step after the frame before it. That is every frame of a recording with exact frame times where per_second
+//   is at least its frame rate; docs/scoreboard-readings.md, "When it reads", has the frames that the rounded
+//   times of a container pass by. It holds what the filter gives at that frame, with that frame's time, and goes
+//   to stdout as one HSTREAM_SCOREBOARD_READING record. A due frame is not read for being due, so every rate
 //   publishes the same value at a frame they share.
 // - After a reset the first frame publishes what it read. A change of corners, orientation or source size and a
 //   time that goes back reset the reader.

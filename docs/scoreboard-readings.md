@@ -27,15 +27,21 @@ slower camera's. The desktop reads that rate from the header of each camera's
 first chapter. Until it has it, and for a live source or recordings that give
 none, the control goes up to 1000, the reader's own limit: a run publishes no
 more than one reading a frame, whatever it is asked for. A value saved above
-the frame rate stays as saved. One the reader would refuse, such as 0 or 1001,
-does not load: the desktop names the range and holds Save Preset and Play
-until `config.yaml` is corrected and the game loaded again.
+the frame rate stays as saved. **Reset Controls** puts in the account's
+number, or the baseline's 1, as a change: it comes down to the control's
+range, Play uses the number shown and Save Preset keeps it. A saved number
+the reader would refuse, such as 0 or 1001, does not load: the desktop names
+the key and the range and holds Save Preset and Play until `config.yaml` is
+corrected and the game loaded again. The account's defaults
+(`~/.config/hstream-ui/defaults.yaml`) are read when the desktop starts: such
+a number there stops it with that message.
 The number does not change how often the board itself is read: see
 [When it reads](#when-it-reads).
 
 The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
 **City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
-**Eagles** (`eagles`) and **Vallco** (`vallco`). Select one for recorded or
+**Eagles** (`eagles`), **Sharks Ice** (`sharks-ice`), **Sharks Ice Fremont**
+(`sharks-ice-fremont`) and **Vallco** (`vallco`). Select one for recorded or
 live playback in Program or in `_hockeymon/config.yaml`.
 
 ```yaml
@@ -66,6 +72,64 @@ by their red light. Three segments of the home penalty clock never light. The
 layout names them, and the reader reads those digits by the segments that
 work. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout and
 what it reads over a game.
+
+Sharks Ice has two layouts, because its two arenas have boards of one family
+that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
+Jose, measured on `sharks-14-p1`, and **Sharks Ice Fremont** the one at Sharks
+Ice Fremont, measured on `blackhawks-p3`. Both boards show Home and Guests
+scores, a four-digit game clock with the period under it and two penalty clocks
+at each end. Neither shows shots or penalty player numbers. Both layouts are
+800 by 200 and were measured with the four corners on the outline of the
+blue cabinet, so mark the corners there. In those frames the period digit
+stands at (471, 115) in San Jose and at (454, 126) in Fremont, the clock's
+third digit starts 69 after its second in San Jose and 64 in Fremont, and the
+away score's last digit starts at 609 and at 587. A number has one display in a
+layout, so one layout cannot read both boards.
+
+Each display has one digit size and one pitch in both: four clock digits 80
+high at a pitch of 48, 41 wide in San Jose and 39 in Fremont; two score digits
+of 45 by 88 per side, 58 apart in San Jose and 54 in Fremont; three penalty
+digits per row, 28 by 62 in San Jose and 26 by 64 in Fremont, with the second
+row 114 and 113 below the first.
+The colon lamps of the San Jose clock are 6 wide and its decimal lamp 9, where
+the other lamps of both layouts are 7. That board's decimal lamp is dim. With
+every lamp 7 wide, the two vertical strokes of the digit beside it scored as a
+colon within an eighth of the lamp's own score on one frame in seven of the
+last minute, and such a frame does not register. With these boxes it is one
+frame in sixty-six. A 24-pixel search around the clock's lamps follows either
+board, and each penalty row follows its own colon.
+
+The two games showed every numeral in the clock's minutes, seconds and tenths
+and in the seconds of a penalty row on each board, periods 1 to 3, penalty
+minutes 0 to 2, and scores 0 to 5 for the home side in San Jose, 0 to 2 for
+the home side and 0 to 6 for the away side in Fremont. San Jose's away score
+stayed 0 for the whole game. Neither game reached a score of 10 and neither
+lit a second penalty row, so no tens digit of a score and no second row has
+been seen lit. The second rows are placed by the dark windows under the
+first. A tens box has the size of the ones box. A score's dark window has
+its ones digit at the right edge. From its left edge to the far side of that
+digit it is about 90 wide in Fremont, which leaves a tens digit room no
+further than about 50 to the left of the ones, and Fremont's box stands 54 to
+the left. In San Jose the home score's window is about 110 wide and the away
+score's about 105, so a tens digit could stand beside the ones, about 50 to
+the left, or further out, as far as the window's left edge, which is 64 to 70
+from the home score's ones digit by the edges taken. San Jose's box stands 58
+to the left, where a 0 to a 7 pasted into the game's boards read from 50 to
+67 away. A tens digit that its box does not read leaves the ones digit alone
+as the score, or no score. The San Jose layout was measured on one sheet
+there.
+`sharks-12-1-r4` was filmed on another San Jose sheet, whose two boards look
+the same in the camera's picture. With this layout Program read its clock,
+scores and period, and its home penalty row once the corners fitted the
+displays; the away row, at the far end of that picture, mostly did not read.
+[Sharks Ice](#sharks-ice) has both checks. The other sheets have not been
+filmed.
+No rink has a default layout until a library assigns one: in the layout
+editor, **Use as default for** the rink gives **Sharks Ice** to the
+`sharks-ice` rink and **Sharks Ice Fremont** to `fremont`. A personal layout
+that a library already holds under the identifier `sharks-ice` stays in the
+list beside the bundled one and stays editable. [Sharks Ice](#sharks-ice) has
+what the layouts read over a game.
 
 Blaine Super Rink #1 uses the saved
 four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
@@ -110,6 +174,10 @@ seconds for a quarter of a second. A clock in tenths counts on, or stands, for
 half a second. The field is then cleared. A seek or selection change clears
 the previous observation.
 A displayed zero stays zero. An unavailable value appears as a dash.
+A Stop ends the reading. It ends an open selection through the cropper
+(`cancel-pending-work`), and the cropper reads no board after that: the frames
+the run still completes publish no reading. With a reading due at every pair,
+the last five pairs of a stopped run on an RX 9060 XT had none.
 
 The native reader keeps the rectified arena board and its seven-segment
 classifier on the GPU. Three bytes per calibrated digit or separator (what it
@@ -148,7 +216,8 @@ cases:
 - The frames already stitched when a selection is saved keep their tone. In a
   game's first run, where the selector opens on the first frame, the board
   was still toned one frame after the first reading and untoned from three
-  frames after it. The first reading of such a run comes from a toned board.
+  frames after it. The first reading of such a run comes from a toned board,
+  and a toned board can read wrong: see the next case but one.
 - A rotation during Play, the desktop's Rotation control on NVIDIA and on the
   AMD streaming runner, retires the corners with the output the run leaves.
   The turned output's frames carry scoreboard corners of their own, none, and
@@ -158,12 +227,20 @@ cases:
   goes, until **Select scoreboard** chooses corners on the turned output. The
   frames of the output the run leaves are read to the last, untoned.
 - Corners chosen on a turned output are read from the picture the selector
-  held, and the run gives them to the stitcher. That output's frames still
-  carry their own, none, so the board the reader samples there stays toned.
-  It is untoned from the next epoch the stitcher is given that carries those
-  corners or none: on NVIDIA when a seek rebuilds the pipeline, on either
-  backend when the desktop sends the turned output's own angle again, and at
-  the next Play at that rotation. A seek on AMD keeps the stitcher. A Play at
+  held, which was stitched before they were chosen and is toned whole. That
+  one reading can be wrong: in a run on the RX 9060 XT it gave 4:23 where the
+  board showed 4:28, and the 32 readings after it were right. Nothing yet
+  keeps the reader from a frame whose board the stitcher toned. The run gives
+  the corners to its stitcher twice: as corners, and with the turned output's
+  epoch again, as
+  that epoch's own, because a frame's own corners come first. The epoch keeps
+  its rotation and its authorization, so no mask is made. The stitcher leaves
+  the corners untoned from its next frame, and the cropper takes them once
+  more at the first frame that names them, which resets the reader. On the RX
+  9060 XT that was the first, second or third pair behind the selector's
+  picture, and on an RTX 5090 the third frame. The NVIDIA application also
+  records that epoch for a stitcher that a seek rebuilds (the rebuild by the
+  code and `pipeline_scoreboard_corners_test`; no seek was run). A Play at
   another rotation drops the turned output's mask and corners and asks again.
 - A turn back to the rotation the corners were saved for brings them with it
   only while the turned output's mask is not yet published: the frames that
@@ -353,7 +430,7 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. All five bundled layouts read
+has the value `{"display":"7:43","milliseconds":463000}`. All seven bundled layouts read
 final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
 National also displays `0.0` at zero.
 
@@ -815,13 +892,196 @@ stitched before the selection.
 The same run was turned by one degree while it played. The 40 readings
 before the turn were right. The turned output had no corners: its first 20
 pairs were played without a reading. With the corners chosen again there,
-the readings came back at the next pair, from a toned board (4.22% of its
-values at 250 or more, where the untoned board has 2.36%): of 41 readings
-none was wrong, and the clock was not read on 21, a penalty clock on 5 and a
-score on 2. Once the turned output's own angle was sent again the board was
-untoned (2.32%) and every field was right on the 50 readings that followed. A
-launch at the turned rotation read its 60 readings right, from an untoned
-board.
+the selector's own picture gave a reading at once, and the cropper took the
+corners from the stitcher's epoch two pairs later. Every field was right on
+that reading and on the 40 that followed, from an untoned board (2.27% of its
+values at 250 or more; 2.36% before the turn, and 4.22% on a toned board), and
+on the 50 after the turned output's own angle was sent again (2.32%). A launch
+at the turned rotation read its 60 readings right, from an untoned board.
+
+Around 53:32 of that game the clock stands at 4:28, which a toned board
+reads as 4:23 for seconds at a time. A run turned and selected there gave one
+reading from the selector's own picture, without the clock, and then 70
+readings over seven seconds that were right in every field, and 31 more after
+the same angle was sent again. On an RTX 5090 the NVIDIA application did the
+same there: one reading without the clock, 70 right in every field from a
+board with 1.57% of its values at 250 or more, and 32 after the same angle. A
+build of it that does not give the stitcher its epoch again read 4:23 on 40
+of the 71 readings after the selection, from a board with 2.93%.
+
+### Sharks Ice
+
+`sharks-14-p1` is 87 minutes at Sharks Ice San Jose and `blackhawks-p3` 91
+minutes at Sharks Ice Fremont, both filmed in 10 bits at 59.94 frames a second.
+Every sixth frame of each was read by the reader's kernel and rules outside
+Program, one read each 100 ms, with the corners on the board's outline: 52,083
+readings in San Jose and 54,369 in Fremont. Each was compared with what the
+board showed from 0.2 s before it to itself. That reference is the runs of
+reads that agree, with a detector of lit displays that reads no digit. Forty
+board pictures of each game, read by eye, agreed with it on 239 of 239 legible
+values in San Jose and on 238 of 240 in Fremont, where the other two are
+tenths digits caught while they changed.
+
+| Field | San Jose: right | Wrong | Lit and not read | Fremont: right | Wrong | Lit and not read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Game clock, minutes and seconds | 47,050 | 0 | 0 | 48,220 | 0 | 0 |
+| Game clock, tenths | 4,408 | 0 | 89 | 5,994 | 0 | 2 |
+| Home score | 52,083 | 0 | 0 | 54,218 | 0 | 0 |
+| Away score | 52,083 | 0 | 0 | 54,218 | 0 | 0 |
+| Period | 48,679 | 0 | 3 | 48,798 | 0 | 4 |
+| Home penalty clock 1 | 7,819 | 0 | 78 | 539 | 0 | 1 |
+| Away penalty clock 1 | 3,639 | 0 | 2 | 7,080 | 0 | 2 |
+
+The rows do not add up to the readings. The reference has no value for the
+clock on 536 readings in San Jose and 153 in Fremont, a penalty row is dark
+for most of a game and the period between periods, and for the last 15 s of
+the recording the Fremont board showed its clock alone, at 11:59, with the
+scores and the period dark. No dark display was read as lit. A number stays
+published for up to a second after its display goes dark, which is the
+filter's hold and not a read: 13 readings of the period in San Jose and 28 in
+Fremont, and 7 of each score when Fremont's scores went dark. No second
+penalty row lit in either game.
+
+Of San Jose's 89 unread readings in tenths, 27 were reads that gave no value
+and 8 that gave another value. The other 54 read the right value, and the
+model of a clock in tenths did not publish them: it runs on three values that
+agree, and at one read each 100 ms a value gets one read where Program takes
+six in the last minute, so one failed read stops it for several readings.
+Fremont's two unread readings in tenths are the same thing, two in a row after
+one read without a value. Of the 78 unread readings of San Jose's home penalty
+row, 61 gave no value, in 23 runs of at most 1.9 s. Its digits are about 17 by
+39 camera pixels. Size alone does not explain it: Fremont's home penalty
+digits are about 15 by 37 and read on 539 of 540. The other twelve unread
+readings of the two games are single readings as a display lit.
+
+Neither camera held still. Over the game the clock's lamps put the San Jose
+board up to 12 pixels from the boxes, and more than 3 pixels on one reading in
+four; the Fremont board up to 6 pixels, and more than 3 on one reading in
+twenty.
+
+Program itself read both recordings from start to end on an RTX 4090 with a
+reading every 100 ms, 52,134 readings in San Jose and 54,422 in Fremont. Each
+reading was compared with what the board showed from 0.3 s before it to 0.11 s
+after. Program's time and the reference's are one clock in both games: on
+the game clock's ticks that both saw, 2,484 in San Jose and 2,801 in Fremont,
+the reference, which holds every sixth frame, was never more than five frames
+later than Program. `sharks-14-p1`'s saved state is in the older flat game
+layout, which Program no longer reads, so Program read a private copy
+calibrated from scratch, with the outline's corners carried over from the
+saved panorama through the camera's pixels.
+
+| Field | San Jose: right | Wrong | Lit and not read | Fremont: right | Wrong | Lit and not read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Game clock, minutes and seconds | 47,092 | 0 | 0 | 48,262 | 0 | 0 |
+| Game clock, tenths | 4,468 | 0 | 0 | 5,992 | 0 | 0 |
+| Home score | 52,134 | 0 | 0 | 54,273 | 0 | 0 |
+| Away score | 52,134 | 0 | 0 | 54,273 | 0 | 0 |
+| Period | 48,727 | 0 | 5 | 48,849 | 0 | 6 |
+| Home penalty clock 1 | 7,645 | 0 | 263 | 539 | 0 | 3 |
+| Away penalty clock 1 | 3,628 | 0 | 19 | 7,088 | 0 | 4 |
+
+No dark display was read as lit and no second row was read. Program reads
+every frame of the last minute, and the clock in tenths was right on each of
+its readings. The reference has no value for the clock on 574 readings in San
+Jose and 168 in Fremont. A number stayed published after its display went
+dark on 15 readings of the period in San Jose, and in Fremont on 27 of the
+period and 7 of each score. The 263 unread readings of San Jose's home
+penalty row are in 58 runs of at most 2.4 s, 142 of them during one penalty.
+The other unread readings of both games are in runs of at most 0.8 s.
+
+San Jose's run read the file as it was before its tens boxes moved, 54 to the
+left of the ones. The two files differ in those two boxes alone. At the
+default of one reading a second, with the file as it is now, Program read
+600 s of the San Jose recording from 3,280 s: on its 600 readings both scores
+were right every time, the clock on the 571 for which the reference has a
+value, the period on 536 of 537 and the home penalty row on 50 of 52, with no
+wrong value and no dark display read as lit. On the 239 frames that this run
+and the whole-game run both read, the two published the same values.
+
+No tens digit of a score was lit in either game, so San Jose's tens boxes were
+placed by digits that were made. Lit digits were pasted into 24 boards of
+`sharks-14-p1` for each score, 44 to 72 to the left of the ones digit, and the
+boards read by the kernel with the tens box 54 to 62 to the left: three
+examples of each numeral, the home score's own digits for 0 to 5, 6 to 9 put
+together from those, and the clock's digits enlarged to the score's size. With
+the box 58 to the left, every paste of a 0 to a 7 from the score's digits, its
+own or put together, was right from 48 to 67, and every one enlarged from the
+clock from 50 to 69: at 48 and 49 the clock's 1 read as the ones digit alone
+on all but 5 of its 288 pastes. So a 0 to a 7 of any of the three kinds was
+right from 50 to 67. The test took the places a tens digit could stand as 50,
+62 and 67, and every enlarged clock digit was right at the three. An 8 or a 9
+made from the score's digits was right at 50, unread on two pastes in three at
+62 and not right at 67, where a third of the 8s read as 3. No box from 54 to
+62 read every numeral of every kind at all three places.
+
+Two of those three places are the home window's, and the further one is known
+only within a few pixels. Beside the ones, a tens digit stands about 50 to the
+left. One whose lit columns begin at the window's left edge stands 64 to 70 to
+the left, by the edges taken for the window and for the lit digit. One that
+keeps the distance from the left edge that the ones digit keeps from the right
+edge stands in that range too, 64 to 68 by the edges taken, because the ones
+digit ends at the right edge: in the rows where its stroke beside that edge is
+dark, the lower rows of a 2 and the upper rows of a 5, the digit's last lit
+column on the median board is within a pixel of the window's edge by luminance
+and two to three pixels inside it by the brightest channel. The 62 lies
+between the two places. The box at 58 read a 0 to a 7 of the score's digits up
+to 67. At 68 one example in three of its 0, of its 1 and of the made 7 read as
+the ones digit alone, and at 69 seven pastes in ten were not right, so a tens
+digit that begins at the window's edge can stand beyond what the box reads.
+The away window's left edge is 60 to 64 from its ones digit.
+
+With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
+one of any kind from 49. Every sixth frame of the game, read again with the
+boxes at 58, gave the 52,083 rows of the scan above field for field, and both
+tens cells were blank on every board. In Fremont the box at 54 read a pasted
+0 to 7 of the score's digits from 45 to 63 and one of any kind from 47, and
+the window leaves a tens digit room no further than about 50 to the left.
+
+`sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
+other cameras, 8K at 30 frames a second in 8 bits, its board about 500 camera
+pixels wide against 550 in `sharks-14-p1`. Its calibration fails with the
+default settings, as its saved state records. A private copy calibrated with
+the input lens held fixed (`stitching.input_lens.optimization=fixed`), and
+Program read it from 480 to 720 s, a stretch in which both first penalty rows
+are lit, with a reading every 100 ms. That game has no reference scan: a
+penalty clock was compared with the game clock, which it follows, and a row
+counted as lit where the kernel found both of its lamps.
+
+With the corners marked on the cabinet's outline in the camera's picture and
+carried into the panorama, the clock, both scores and the period had a value
+on all 2,400 readings: 0, 1 and period 1 throughout, as the camera's picture
+at 600 s shows them, and a clock that never went up. The home penalty row
+read on none of the 1,530 readings on which it was lit, and the away row
+right on 319, wrong on 17 and not at all on 1,092. The home row stood 21
+pixels from where the clock's lamps put it, and a row looks for its colon
+within 8. That was the corners. With the corners fitted so that the clock,
+the home score and both rows fall where the layout has them, the home end's
+two 13 panorama pixels further in and the bottom right one 6 lower, Program
+read the home row right on all 1,530 readings on which it was lit. These
+counts are of the readings on which a row was lit throughout, 1,530 of the
+home row and 1,428 of the away row. While a row lit or went dark, the second
+run read the home row on 6 of 8 readings and the first run the away row on
+one of 4, all right. The
+outline does not give those corners in that picture. The first marks at the
+home end were on a dark support that hangs beside the cabinet, 8 camera
+pixels outside its edge at the top, and corners marked again by eye on the
+cabinet's own edge, each within 6 pixels of the fitted one, read neither row
+with the kernel on the same frames. The board is 600 pixels wide in the
+panorama and seen at an angle, so a few pixels at one corner move the home
+end by more than a row's search.
+
+The away row mostly did not read with either set of corners, and that is
+the picture. It is the far end of that board, its digits about 16 camera
+pixels wide, and their lit strokes run together. Fremont's home penalty
+digits are no wider and read. With the fitted corners its
+lamps were found and its boxes stood on its digits, and it read on 127 of
+the 1,428 readings on which it was lit, 94 right and 33 wrong, with the 8 or
+9 of its last digit read as 2 or 3. A check without Program over the whole
+game, one frame every 10 s of one camera rectified in the camera's own
+picture and read once each by the kernel, read the clock on 411 of 414
+frames, the home score on 411 and the away score on 408, as 0, 1, 2 and 0,
+1, 2, 3, 4 in order, and the period on 402. Thirty-four of those boards were
+checked by eye, and every value read was right.
 
 ### Dublin Iceland and GSE footage
 

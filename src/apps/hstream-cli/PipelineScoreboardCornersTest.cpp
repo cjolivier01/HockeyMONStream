@@ -3,7 +3,7 @@
 // a run that started without corners among them, and the corners a command gives the cropper.
 // Only in a run in which the configurator would have given the stitcher saved corners at launch;
 // recorded so that a rebuilt stitcher is given them again; and no command names the stitcher's
-// own corners.
+// own corners. Corners selected under an output epoch that carries its own are that epoch's too.
 //
 // As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
 #include "hstream/src/libs/common/Status.h"
@@ -16,6 +16,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <tiffio.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -434,6 +435,98 @@ struct PipelineScoreboardCornersTestAccess {
     }
   }
 
+  // A live rotation gives the stitcher an epoch that carries scoreboard corners of its own, none for
+  // a turned output, and the stitcher puts an epoch's corners before the ones it is given. Corners
+  // selected on the turned output are therefore given to the running stitcher twice: as corners,
+  // and as the corners of its epoch, which keeps its rotation and its authorization. The record a
+  // rebuilt stitcher is given says the same.
+  static void CheckSelectionOnTurnedOutput(const fs::path& games) {
+    const char* const saved = "[[1, 2], [30, 2], [30, 20], [1, 20]]";
+    const char* const selected = "[[40, 6], [90, 6], [90, 22], [40, 22]]";
+    const auto epoch = [](const char* scoreboard) {
+      return hm::stitching::serialize_live_output_epoch({2.0, "a1", scoreboard});
+    };
+    const std::string turn = "set-property hmstitcher0 stitched-output-epoch=" + epoch("0,0,0,0,0,0,0,0");
+    const std::string corners = std::string(kStitcherProperty) + "=" + kSelected;
+    const std::string chosen = epoch(kSelected);
+    {
+      PipelineScoreboardCornersTestAccess run(games, "turned", {true, saved});
+      const std::string turned = run.OutputGeneration(2.0);
+      // The desktop's rotation, and then the turned output's mask and the selector's save in the game.
+      Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      run.Save(selected, turned);
+      run.stitcher->writes->clear();
+      printed.clear();
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
+          "Corners selected on a turned output were not given to the running stitcher as its epoch's own");
+      Check(
+          printed.find(std::string("hmstitcher: scoreboard corners given as its output epoch's own: ") + kSelected) !=
+              std::string::npos,
+          "The epoch given with the selected corners was not reported");
+      Check(
+          run.Recorded() == std::string(kSelected) && run.Recorded("hmstitcher0", "stitched-output-epoch") == chosen,
+          "The corners selected on a turned output were not recorded with their epoch");
+      // An epoch that carries the corners already is not given again.
+      run.stitcher->writes->clear();
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{corners},
+          "The stitcher was given an epoch again that carries the selected corners already");
+      // A second selection on the turned output moves the corners: the epoch is given with the new ones.
+      const char* const moved = "42.000000,6.000000,92.000000,6.000000,92.000000,22.000000,42.000000,22.000000";
+      run.stitcher->writes->clear();
+      run.Selected(moved, turned, "a1");
+      Check(
+          *run.stitcher->writes ==
+              std::vector<std::string>{
+                  std::string(kStitcherProperty) + "=" + moved, "stitched-output-epoch=" + epoch(moved)},
+          "Corners selected again on a turned output were not given to the stitcher as its epoch's own");
+      run.stitcher->writes->clear();
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
+          "The first corners selected once more were not given to the stitcher as its epoch's own");
+      // A rebuilt stitcher is given what the running one has: the epoch with the corners, and the corners.
+      run.application.begin_pipeline_recreation();
+      run.BuildGraph(2.0, "a1");
+      Check(run.application.reapply_runtime_properties(), "The turned output's corners did not replay after a rebuild");
+      run.application.end_pipeline_recreation(true);
+      std::vector<std::string> replayed = *run.stitcher->writes;
+      std::sort(replayed.begin(), replayed.end());
+      Check(
+          replayed == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
+          "A rebuilt stitcher was not given the turned output's epoch and corners once each");
+    }
+    {
+      // A stitcher that the launch gives no corners tones nothing, and keeps its epoch.
+      PipelineScoreboardCornersTestAccess run(games, "turned-toned-by-cropper", {false, saved});
+      const std::string turned = run.OutputGeneration(2.0);
+      Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      run.Save(selected, turned);
+      run.stitcher->writes->clear();
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          run.stitcher->writes->empty() &&
+              run.Recorded("playcropper0", "scoreboard-perspective-polygon") == std::string(kSelected),
+          "A stitcher that the launch gives no corners was given its epoch again after a selection");
+    }
+    {
+      // A stitcher that refuses the corners is not given an epoch that names them.
+      PipelineScoreboardCornersTestAccess run(games, "turned-refused", {true, saved});
+      const std::string turned = run.OutputGeneration(2.0);
+      Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      run.Save(selected, turned);
+      run.stitcher->writes->clear();
+      run.stitcher->refuse = TRUE;
+      run.Selected(kSelected, turned, "a1");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{corners},
+          "A stitcher that refused the selected corners was given its epoch with them");
+    }
+  }
+
   // A run that starts without corners: the cropper opens the selector by itself, and its receipt
   // for the corners the operator saved gives them to the stitcher, as after any other selection.
   static void CheckFirstSelection(const fs::path& games) {
@@ -520,6 +613,7 @@ int main(int argc, char** argv) {
     PipelineScoreboardCornersTestAccess::CheckCommittedSelection(games);
     PipelineScoreboardCornersTestAccess::CheckSelectionDuringTeardown(games);
     PipelineScoreboardCornersTestAccess::CheckSelectionsNotGiven(games);
+    PipelineScoreboardCornersTestAccess::CheckSelectionOnTurnedOutput(games);
     PipelineScoreboardCornersTestAccess::CheckFirstSelection(games);
     g_set_print_handler(previous);
     std::cout << "scoreboard corners handed to the stitcher: ok\n";

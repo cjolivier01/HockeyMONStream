@@ -374,6 +374,32 @@ int main() {
     Check(absl::IsAborted(admit(program, Epoch(3, "", "")).status()), "Program without a saved output");
   }
 
+  // Corners chosen on a turned output are given to the stitcher as its epoch's own. The epoch is the one the
+  // stitcher has, as its property gives it: the same rotation and authorization, with the chosen corners.
+  {
+    using hm::program::EpochWithChosenCorners;
+    const char* const chosen = "140.000000,120.000000,340.000000,120.000000,340.000000,200.000000,140.000000,200.5";
+    const auto again =
+        hm::stitching::parse_live_output_epoch(EpochWithChosenCorners(Epoch(4, "turn", kNoCorners), chosen));
+    Check(
+        again.ok() && again->post_stitch_rotate_degrees == 4 && again->authorization_id == "turn" &&
+            again->scoreboard_property_value == chosen,
+        "Corners chosen on a turned output did not become its epoch's");
+    // The launch's output and one the desktop sent again without an authorization carry no corners: the
+    // stitcher uses the corners it is given for their rotation, and keeps its epoch.
+    Check(EpochWithChosenCorners(Epoch(4, "", ""), chosen).empty(), "An epoch without corners was given some");
+    Check(EpochWithChosenCorners("0:4", chosen).empty(), "The launch's epoch was given corners");
+    // An epoch that has them is not given again, and a value that does not read gives nothing.
+    Check(EpochWithChosenCorners(Epoch(4, "turn", chosen), chosen).empty(), "An epoch was given the corners it has");
+    // A second selection on the turned output replaces the corners the first one gave its epoch.
+    const auto moved =
+        hm::stitching::parse_live_output_epoch(EpochWithChosenCorners(Epoch(4, "turn", chosen), kCorners));
+    Check(
+        moved.ok() && moved->authorization_id == "turn" && moved->scoreboard_property_value == kCorners,
+        "Corners chosen again on a turned output did not replace the ones its epoch carried");
+    Check(EpochWithChosenCorners("", chosen).empty() && EpochWithChosenCorners("turn", chosen).empty(), "No epoch");
+  }
+
   fs::remove_all(game);
   return failed ? 1 : 0;
 }

@@ -85,4 +85,17 @@ struct LiveRotation {
 // stitcher checks the frame itself, which takes seconds on a network
 // filesystem.
 absl::StatusOr<LiveRotation> AdmitLiveRotation(const LiveRotationRun& run, std::string_view value);
+
+// The value the runner gives the stitcher's `stitched-output-epoch` once more when a selection has saved the
+// scoreboard's `corners` on the output the stitcher is on. `epoch` is the value the stitcher has.
+//
+// The stitcher leaves the corners its epoch carries untoned before the ones it is given. A rotation's epoch
+// carries its own: none for a turned output. Corners chosen on such an output are that epoch's from then on, or
+// the reader would read them from a toned board for as long as the stitcher kept the epoch: the answer is the
+// epoch with them, of the same rotation and authorization, so the stitcher makes no mask for it and its frames
+// are of the same output.
+//
+// Empty where the stitcher keeps its epoch: one that carries no corners, under which the stitcher uses the
+// corners it is given for the epoch's rotation, one that carries these already, and a value that does not read.
+std::string EpochWithChosenCorners(std::string_view epoch, std::string_view corners);
 } // namespace hm::program
