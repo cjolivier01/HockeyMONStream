@@ -2441,8 +2441,9 @@ capture of the preview and the run's last pairs share (`settle` in
 quiet: while a rotation is pending, once the outputs have taken every frame
 the stitcher has put out, and otherwise once they have taken every pair given
 to the cameras, less the dropped ones. A caller names what holds the graph
-without a bound, which is the open scoreboard selector, and the wait ends for
-that too. The loop asks the cameras for room ahead of each pair
+without a bound, and the wait ends for that too: the open scoreboard selector,
+and for a capture a paused run as well. The loop asks the cameras for room
+ahead of each pair
 (`VaStereoSourcePump::AwaitRoom`, which answers within one
 `runtime.amd.cancellation_poll_ms`), counts the pair directly ahead of its push
 and takes the count back where the push gave nothing.
@@ -2523,7 +2524,9 @@ stitcher an epoch once no such frame is on its way (`OutputEpochs::Unread`):
   its epoch when it begins a pair. An epoch that is here before the run's
   first pair is given at once, and the first frame is the changed output's.
   That frame carries the authorization it was turned under, and the reader
-  takes the mask that epoch published for it. A run that follows its own
+  takes the mask that epoch published for it. Where the run was turned away
+  and back before its first pair, nothing was published and that mask is the
+  launch's own. A run that follows its own
   calibration holds the first mask it loads to the one the calibration
   selected, and asks that of a frame without an authorization alone: a script
   that turns such a run before its first pair gets the turned output too. No
@@ -2559,13 +2562,15 @@ read for that frame's output, and the runner reads the changed output's mask
 when it plays. A seek gives the play tracker a recording's camera only where
 the recording is of the output the run is on then.
 
-The saved-mask reader of `hmfieldmask` (`DsFieldMaskProcessSavedFrame`, in a
-file both backends compile and only AMD calls) had two rules no run could reach
-while the epoch was refused. It asked that a frame's authorization be the
+The saved-mask reader of `hmfieldmask` had two rules no run could reach while
+the epoch was refused. They are `master`'s, in `DsFieldMaskProcessSavedFrame`,
+a file both backends compile, which the element called then; its reader is
+`ProcessPlayedFrame` now (below). It asked that a frame's authorization be the
 pending one, which the mask's publication has just retired, and it compared the
 fingerprint of the mask a restart selected at every load. A frame that carries
 an authorization now takes the mask saved for its generation, as NVIDIA's
-reader does for every frame, and the fingerprint is the first load's. A frame
+reader does for every frame, and the fingerprint is asked of a context's first
+load where the frame carries no authorization. A frame
 of the output whose mask the context holds takes that mask, whatever
 authorization it carries, and the game is not read for it. The stitcher makes
 no second mask for the output whose mask is the saved one, the desktop asks
@@ -2602,7 +2607,11 @@ calls the shared `DsFieldMaskProcessSavedFrame`, which loads only for names
 its context does not hold: it checks the frame's size, prunes and attaches.
 That function's own load, the one playback had before an output could be
 turned during a run, is still in `dsfieldmask_lib.cpp`, and nothing reaches
-it. It stays because `libnvdsgst_dsfieldmask.so` compiles that file and links
+it: no product and no test runs it any more, since the rows that ran it at
+`master` call the new reader. Called without the fill it is what it was: it
+loads again at each changed authorization and refuses a frame without one
+beside any pending authorization. It stays because
+`libnvdsgst_dsfieldmask.so` compiles that file and links
 its library whole, and both ways of putting this change's code there changed
 functions NVIDIA runs without a line of theirs being touched. In the reader's
 file, the settings' parser changed how the compiler laid out the file's other
@@ -2611,9 +2620,12 @@ functions were the first copies the plugin's link met, and the linker gave
 them to every caller in the plugin: sixteen functions, thirteen of them
 reached from NVIDIA's own reader. Now that file differs from `master`'s in one
 thing, the context's layout, which is in a header (`dsfieldmask_ctx.h`)
-included in its place, and the plugin is `master`'s file byte for byte on x86
-and in the Jetson configuration. A change that is free to alter the plugin can
-take the unreached load out of the shared reader.
+included in its place, with fourteen empty lines behind the include so that
+every later line keeps `master`'s number, which the file's three `assert`s
+compile in. The plugin is `master`'s file byte for byte in the optimised
+build, which is the one packaged, on x86 and in the Jetson configuration, and
+on x86 in a build with assertions compiled in. The unreached load and the
+empty lines go with the next change that may alter the plugin.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
@@ -4076,7 +4088,9 @@ the selection draws, answers that there is no picture. Only when the sink
 holds no picture at all, at the run's start and after a seek, and one has
 been pushed, does the capture wait: for that picture's draw, up to
 `runtime.amd.operation_timeout_ms`. The streaming runner first lets its
-outputs take every pair the source was given, as it does before a pause.
+outputs take every pair the source was given, as it does before a pause, but
+not in a paused run or behind an open scoreboard selector, whose outputs take
+none.
 That is a wait of its own, on the thread that feeds the graph and up to the
 same bound, and where it runs out the run ends with `Timed out waiting for
 the Program outputs before a capture`. By reading it needs no pair that the
