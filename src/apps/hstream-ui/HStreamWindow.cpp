@@ -18489,8 +18489,8 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
 }
 
 // From 1 to the frame rate Program plays the selected recordings at, rounded up: 59.94 gives 60. While that rate
-// is not known the reader's own bound stands, and a run asked for more than its recording has publishes at every
-// frame. A saved value above the range stays in it, so that loading a game never changes the value.
+// is not known the reader's own bound stands: a run publishes no more than one reading a frame, whatever it is
+// asked for. A saved value above the range stays in it, so that loading a game never changes the value.
 void HStreamWindow::updateScoreboardReadingRateRange() {
   if (!scoreboard_reading_rate_spin_)
     return;

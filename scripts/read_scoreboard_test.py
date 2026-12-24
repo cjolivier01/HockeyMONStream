@@ -1061,9 +1061,9 @@ class ScoreboardTest(unittest.TestCase):
             [(0, True, True, frames[0]), (33366666, False, True, frames[1]), *[(t, True, True, f) for t, f in due[1:]]],
         )
         self.assertEqual(asked, [0, 33366666, 66733333, 1034366666, 1067733333])
-        # A rate at or above the recording's publishes at every frame, once for a repeated timestamp
-        # too. These frames are 30000/1001 a second: 30 a second is due every 33,333,333 ns, a little
-        # less than a frame.
+        # A rate at or above the recording's publishes at every frame of these, whose times are
+        # exact, once for a repeated timestamp too. They are 30000/1001 a second: 30 a second is due
+        # every 33,333,333 ns, a little less than a frame.
         for per_second in (30, 1000):
             every = list(frames_to_read(frames, per_second, tuple(SIZE), lambda time_ns: False))
             self.assertEqual(
@@ -1075,7 +1075,7 @@ class ScoreboardTest(unittest.TestCase):
         below = [time_ns for time_ns, _, _, _ in frames_to_read(frames, 29, tuple(SIZE), lambda time_ns: False)]
         self.assertEqual(below, [0, 66733333, 1034366666, 1067733333])
         # The step is 1 s / rate in whole nanoseconds, rounded down, as a frame's time is: 60 a second is
-        # due at every frame of a recording at 60, 16,666,666 ns after its first.
+        # due at every frame of a recording at 60 whose times are exact, 16,666,666 ns after its first.
         sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(120)]
         every = list(frames_to_read(sixty[:7], 60, tuple(SIZE), lambda time_ns: False))
         self.assertEqual([time_ns for time_ns, _, _, _ in every], [pts * 10**9 // 60 for pts in range(7)])
@@ -1168,7 +1168,8 @@ class ScoreboardTest(unittest.TestCase):
             published = {}
             for per_second in (10, 4, 1, 100):
                 # Away from the game's last minute a frame is read every 100 ms, whatever the rate: a
-                # frame is not read for being due. A rate above the recording's publishes every frame.
+                # frame is not read for being due. A hundred a second, due 10 ms apart, publish at every
+                # frame: no two frames are that close.
                 records, read = read_recording(ticking, layout, per_second)
                 self.assertEqual(read, 25, per_second)
                 due = range(0, 150, max(1, 60 // per_second))

@@ -102,8 +102,9 @@ def frames_to_read(frames, per_second, expected_size, wants):
     that are read or published. wants(time_ns) alone says which frames are read, so that what is read
     does not depend on the rate; a frame at which a reading is due is published, read or not. One is
     due at the first frame, and then at the first frame at or after each multiple of 1 s / per_second
-    from there, in whole nanoseconds rounded down as in Program's reader: at every frame when the
-    rate is at least the recording's."""
+    from there, in whole nanoseconds rounded down as in Program's reader: at every frame that comes at
+    least that step after the one before it, so at every frame of a recording with exact frame times
+    when the rate is at least the recording's."""
     origin = previous = None
     interval_ns = 1_000_000_000 // per_second
     due_ns = 0
