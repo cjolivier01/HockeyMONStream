@@ -792,13 +792,15 @@ std::string write_calibrated_game(const fs::path& game, const std::string& name)
 // What a one-pass stitcher says of a rink mask it makes, and to whom.
 //
 // A stitcher that holds a calibration run generation, or that configured the stitching in this run, makes
-// a calibration's mask: it prints the mask's start and completion and the calibration's completion, and
-// posts the completion its application waits for. It does so under a live rotation's authorization too.
+// a calibration's mask until it has reported that calibration complete: it prints the mask's start and
+// completion and the calibration's completion, and posts the completion its application waits for. It does
+// so under a live rotation's authorization too.
 //
-// A stitcher that holds neither is playing. The mask it makes for a frame that carries an authorization is
-// a live rotation's: it prints none of the three records and posts no completion, for its first such mask
-// and for a later one, and its own line still says each mask it made. A failure is still printed. With no
-// authorization on the frame such a stitcher announces a mask it makes as it always did.
+// Any other stitcher is playing: one that holds neither, and one whose own calibration is reported. The
+// mask it makes for a frame that carries an authorization is a live rotation's: it prints none of the three
+// records and posts no completion, for its first such mask and for a later one, and its own line still says
+// each mask it made. A failure is still printed. With no authorization on the frame a stitcher that holds
+// neither announces a mask it makes as it always did.
 bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
 #if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
   // This CUDA-pointer fixture cannot exercise Jetson's EGL mapping path.
@@ -1024,7 +1026,15 @@ bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
     expect(
         calibration(said) && saved_rotation(game) == 9.0,
         "a classified stitcher's mask under a rotation's authorization: " + said.counts());
-    // So does a stitcher that configured the stitching in this run, with no run generation.
+    // That was its calibration, and it is reported. The same stitcher plays on, as an unpaced launch at
+    // time zero keeps it, and a later turn is a rotation like any other.
+    expect(turn(turned_calibration, 10.0, "turn-3b"), "a later turn could not be given to the classified stitcher");
+    said = stitch(turned_calibration);
+    expect(
+        rotation(said) && saved_rotation(game) == 10.0,
+        "a classified stitcher's rotation after its calibration is reported: " + said.counts());
+    // A stitcher that configured the stitching in this run, with no run generation, is the same: its
+    // calibration under a rotation's authorization, and then a rotation.
     Playing configured = launch(game, hugin, "");
     Peer::MarkConfiguredDuringRun(*configured.stitcher);
     expect(turn(configured, 11.0, "turn-4"), "a turn could not be given to a stitcher that configured in its run");
@@ -1032,6 +1042,11 @@ bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
     expect(
         calibration(said) && saved_rotation(game) == 11.0,
         "the mask of a stitcher that configured in its run, under a rotation's authorization: " + said.counts());
+    expect(turn(configured, 12.0, "turn-4b"), "a later turn could not be given to the stitcher that configured");
+    said = stitch(configured);
+    expect(
+        rotation(said) && saved_rotation(game) == 12.0,
+        "the rotation of a stitcher that configured in its run, after its calibration is reported: " + said.counts());
 
     // A rotation's mask that fails is still reported, with no start before it. The game's settings cannot
     // be read when the stitcher comes to the mask.

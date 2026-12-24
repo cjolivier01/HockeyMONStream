@@ -182,20 +182,23 @@ fresh matching frame. Full-size paired Qt/browser and hardware qualification
 must verify regeneration latency, cancellation and repeated-angle presentation.
 
 A rink mask the stitcher makes for a live rotation is no calibration, and the
-stitcher announces none. A stitcher that holds no calibration run generation
-and configured nothing in its run is playing, and for a mask it makes for a
-frame that carries a live rotation's authorization it prints none of
-`HSTREAM_CALIBRATION stage=rink-mask status=started`, `stage=rink-mask
-status=complete` and `stage=calibration status=complete`, and posts no
-`hstream-stitching-calibration-complete` message. Its own lines say what was
-made: `Rink-mask input reload:` for a mask of a selected time, `Rink-mask
-inference/publication: elapsed-ms=N status=OK` once the mask is published, and
-the `HSTREAM_TIMING scope=calibration` records of the steps. A mask that fails
-still prints `stage=calibration status=failed`, with no start record before
-it. A classified calibration's stitcher, which holds a run generation or solved
-in its run, announces its masks as before, also where it is turned during its
-calibration: its application waits for that completion. So does a playing
-stitcher whose frame carries no authorization.
+stitcher announces none. A stitcher that holds a calibration run generation, or
+that configured the stitching in its run, has a calibration of its own until it
+has reported that calibration complete. Any other stitcher is playing, and for
+a mask it makes for a frame that carries a live rotation's authorization it
+prints none of `HSTREAM_CALIBRATION stage=rink-mask status=started`,
+`stage=rink-mask status=complete` and `stage=calibration status=complete`, and
+posts no `hstream-stitching-calibration-complete` message. Its own lines say
+what was made: `Rink-mask input reload:` for a mask of a selected time,
+`Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
+published, and the `HSTREAM_TIMING scope=calibration` records of the steps. A
+mask that fails still prints `stage=calibration status=failed`, with no start
+record before it. A stitcher with a calibration of its own announces that
+calibration's mask as before, also where it is turned during its calibration:
+its application waits for that completion. So does a playing stitcher whose
+frame carries no authorization. A stitcher that has reported its calibration
+complete and plays on, as the one of an unpaced NVIDIA launch at time zero
+does, makes a rotation's mask at a later turn like any other.
 
 Stitchers before that one announced a rotation's mask with the records of a
 launch's calibration: `stage=rink-mask status=started`, then, for the first

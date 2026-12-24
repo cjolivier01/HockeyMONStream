@@ -589,21 +589,25 @@ game is stored, because the mask's input is read from the game and the mask is
 published there: on an RTX 4090, 3 to 4 s with the game on local disk and 7 to
 13 s with it on an NFS home. No runner restarts playback for it.
 
-The stitcher announces nothing of a calibration for that mask. A stitcher
-that holds no calibration run generation and configured nothing in its run is
-playing, and the mask it makes for a frame that carries a live rotation's
-authorization is the rotation's: it prints none of `HSTREAM_CALIBRATION
-stage=rink-mask status=started`, `stage=rink-mask status=complete` and
-`stage=calibration status=complete`, and posts no completion message. What
-the runtime log has is the stitcher's own: the `HSTREAM_TIMING
-scope=calibration` records of the mask's steps, of which `step=mask-readback`
-comes in every mask, just before the rink model is given the frame,
-`Rink-mask input reload:` for a mask of a selected time, and `Rink-mask
-inference/publication: elapsed-ms=N status=OK` once the mask is published. A mask that fails still prints `stage=calibration
-status=failed`, with no start record before it. A classified calibration, whose
-stitcher holds a run generation or solved in its run, announces its masks as
-before, also where the control is turned during it, and so does a playing
-stitcher whose frame carries no authorization.
+The stitcher announces nothing of a calibration for that mask. A stitcher that
+holds a calibration run generation, or that configured the stitching in its
+run, has a calibration of its own until it has reported that calibration
+complete. Any other stitcher is playing, and the mask it makes for a frame that
+carries a live rotation's authorization is the rotation's: it prints none of
+`HSTREAM_CALIBRATION stage=rink-mask status=started`, `stage=rink-mask
+status=complete` and `stage=calibration status=complete`, and posts no
+completion message. What the runtime log has is the stitcher's own: the
+`HSTREAM_TIMING scope=calibration` records of the mask's steps, of which
+`step=mask-readback` comes in every mask, just before the rink model is given
+the frame, `Rink-mask input reload:` for a mask of a selected time, and
+`Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
+published. A mask that fails still prints `stage=calibration status=failed`,
+with no start record before it. A stitcher with a calibration of its own
+announces that calibration's mask as before, also where the control is turned
+during it, and so does a playing stitcher whose frame carries no authorization.
+An unpaced NVIDIA launch at time zero that calibrates keeps its stitcher for
+playback: once that stitcher has reported its calibration complete, a turn's
+mask is a rotation's there too.
 
 Stitchers before that one announced a rotation's mask with the records of a
 launch's calibration: the start, then, for the first mask a stitcher made,

@@ -1537,9 +1537,8 @@ What stands between the shared graph and the default:
   failed, could have none, and took a second turn's start record for a
   calibration in progress. The stitcher now announces nothing of a calibration
   for such a mask: none of the three records and no completion message, for a
-  stitcher that holds no calibration run generation, configured nothing in its
-  run and stitches a frame under a rotation's authorization
-  (`docs/web-preview.md`). The two rules stay for a runner built before that,
+  stitcher that has no calibration of its own to complete and stitches a frame
+  under a rotation's authorization (`docs/web-preview.md`). The two rules stay for a runner built before that,
   and the analyzer reads no calibration in a run that was turned. What
   remains: a Stop with publication during the mask is published only when the
   mask ends within the five seconds the NVIDIA application gives the end of
