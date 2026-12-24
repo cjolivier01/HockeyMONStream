@@ -394,7 +394,9 @@ At a due frame each field gets the value its reads confirm.
     lower value is enough.
   - The model lasts half a second past the last read that fits it. After that
     the clock is unknown until the reads give a new one. `0.0` is published
-    only while the board is read as showing it.
+    only while the board is read as showing it. The model's clock is
+    published as the filter spells it, so a leading zero the board lights
+    shows only in a first read: a board that reads `00.9` publishes `0.9`.
 - With a `clock_registration_radius`, a read is taken where the game clock's
   lamps put the board, or at the saved boxes when the lamps were not found.
   The board moved when the lamps put it more than 3 pixels from where a read

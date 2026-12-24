@@ -981,6 +981,33 @@ void CheckZeroIsPublishedOnlyWhileItIsRead() {
   Equal(Clock(Standing("0.0", 1000)).Shown(1000), "0.0", "A clock stopped at 0.0");
 }
 
+void CheckZeroIsReadHoweverTheBoardSpellsIt() {
+  // A board that lights a leading zero shows 00.4 down to 00.0. Zero is what is read there, and the clock is
+  // published in the filter's own text.
+  auto field = Clock(Sequence{{0, "00.4"}, {100, "00.3"}, {200, "00.2"}, {210, "00.1"}});
+  Equal(field.Shown(308), "0.1", "00.1 until the line leaves it");
+  Equal(field.Shown(308, 1), kNone, "A line in its last tenth while 00.1 is read");
+  field.Read(320, "00.0");
+  Equal(field.Shown(320), "0.0", "A line in its last tenth while 00.0 is read");
+  Equal(field.Shown(820), "0.0", "A line past its end while 00.0 is read");
+  // Zero in minutes and seconds is not what a clock in tenths shows: one read of 0:00 where the line ends
+  // publishes nothing.
+  const Sequence ending{{0, "0.4"}, {100, "0.3"}, {200, "0.2"}, {210, "0.1"}};
+  Equal(Clock(ending + Sequence{{320, "0:00"}}).Shown(320), kNone, "0:00 where the line ends");
+  // Such a board read at every frame of a 59.94 fps recording, from 01.9 down to 00.0, where it stands. The first
+  // read is published as the board spells it, for 260 ms. Once the line gives a value, every frame publishes what
+  // the board shows, and 0.0 from the first read of 00.0.
+  One board(true);
+  for (int frame = 0; frame < 200; ++frame) {
+    const int64_t time = frame * int64_t{16683333};
+    const int tenths = std::max(0, 19 - frame / 6);
+    const auto shown = std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+    board.filter.Push(time, {{board.name, "0" + shown}}, 0, 0, false);
+    const Text expected = frame < 16 ? Text("01.9") : frame < 18 ? kNone : Text(shown);
+    Equal(board.filter.Publish(time).at(board.name), expected, "A lit leading zero at frame " + std::to_string(frame));
+  }
+}
+
 void CheckWholeSecondsEndTheTenths() {
   // The next period. One read of 20:00 is not the display yet.
   auto field = Clock(Standing("0.0", 1000) + Sequence{{1050, "20:00"}});
@@ -1296,6 +1323,7 @@ const Case kCases[] = {
     {"WholeSecondsStartTheTenths", CheckWholeSecondsStartTheTenths},
     {"ReadOfTheValueTheLineShowsKeepsIt", CheckReadOfTheValueTheLineShowsKeepsIt},
     {"ZeroIsPublishedOnlyWhileItIsRead", CheckZeroIsPublishedOnlyWhileItIsRead},
+    {"ZeroIsReadHoweverTheBoardSpellsIt", CheckZeroIsReadHoweverTheBoardSpellsIt},
     {"WholeSecondsEndTheTenths", CheckWholeSecondsEndTheTenths},
     {"PublishingChangesNothing", CheckPublishingChangesNothing},
     {"ResetForgetsEverything", CheckResetForgetsEverything},
