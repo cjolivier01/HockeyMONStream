@@ -46,6 +46,12 @@ periods 1 to 3. Neither reached a score of 10: the tens position of each score
 is placed by its display's pitch and has not been seen lit.
 [Vallco](#vallco) has what the layout reads over a game.
 
+Dublin Iceland was calibrated on `tv-14-1-p1`. Its layout covers the scores,
+period, game clock and the away penalty clock of a board of red LEDs, read by
+their red light. The home penalty clock is left out: three of its segments
+are dead. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout,
+what it reads over a game and what that clock would need.
+
 Blaine Super Rink #1 uses the saved
 four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
 It covers the scores, period, game clock and the player number and clock in each
@@ -449,7 +455,7 @@ events. A wrong value that two reads agree on is published.
 
 ## Set up another board
 
-Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a home penalty clock.
+Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and an away penalty clock.
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
@@ -483,6 +489,10 @@ recognizer.
    for its decimal to guide alignment. When the lamps are dark or give several
    plausible positions, the reader uses the saved boxes for that frame. A
    shifted cell that falls outside the image makes that format unreadable.
+   A vertical stroke of a digit passes for a colon's lamps. Where the last
+   minute shows no lamp, as with an implicit decimal, keep the radius well
+   under the distance from the colon to the nearest digit: Dublin Iceland
+   has 10 pixels there and a radius of 3.
 6. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
@@ -548,7 +558,7 @@ The offline reference and the GPU reader resample a digit differently, so a
 position's brightness can differ by one between them, and now and then a
 digit at a threshold reads in one and not in the other: one field on one board
 in each of two generated suites of 696 and 632 boards, one field on one of
-1,200 real Vallco boards and none on 76 real Dublin boards. A separator lamp
+1,200 real Vallco boards and none on 1,192 real Dublin boards. A separator lamp
 whose contrast falls between 27.5 and 28 is lit for the GPU reader and dark
 for the offline one, because the kernel rounds each pixel's contrast to a
 whole number before it compares with 28.
@@ -613,26 +623,114 @@ stitched before the selection.
 
 ### Dublin Iceland and GSE footage
 
+`tv-14-1-p1` is 82 minutes at the arena, filmed in 10 bits at 59.94 frames a
+second. The board has a four-digit game clock with a colon, a one-digit
+period, a score of two digits on each side and one penalty clock on each
+side. It shows no shots and no penalty player numbers. In the last minute the
+clock shows seconds and tenths in its first three positions, with the colon
+dark and the fourth position blank. It has no decimal lamp, so the tenths
+format is an implicit decimal.
+
+Each display has one digit size and one pitch: four clock digits of 30 by 52
+at a pitch of 35, with the colon between the second and the third; two score
+digits of 36 by 52 per side, 41 apart; a period digit of 27 by 44; three
+penalty digits of 23 by 39, the two of the seconds 25 apart and the minutes 35
+left of the first. The recording showed every numeral in the clock's last
+three positions, 1 to 5 and blank in its first, the home score from 0 to 9 and
+periods 1 to 3. The away score stayed 0 and the away penalty clock never lit:
+its row is the home row's mirror image and has not been seen. Neither score
+reached 10. A score cell reads a digit from 6 pixels left to 8 right of its
+centre, so the tens cell, one pitch left of the ones, reads a digit that
+stands 35 to 48 pixels left of the ones.
+
+Three choices in the layout come from this board.
+
+- `illumination: "red"`. White reflections stand between the clock's first
+  two digits and across the second, and a white line runs under the home
+  score. On sampled boards the plain light read the clock's second position
+  on 88% at best and took 5% for another numeral. By their red light every
+  position read on every sampled board, also 2 pixels from its place.
+- `clock_registration_radius: 3`. The last minute shows no lamp, a digit's
+  vertical stroke passes for a colon's lamps, and the second digit's right
+  stroke is 10 pixels from the colon. With a radius of 6 the reader found
+  the colon on that stroke in the last minute of period 2, read every field
+  6 pixels off and dropped the reads that followed: over the game each
+  score was not read on 733 readings of 49,086. With 8 the away score was
+  also wrong on 75, and with 16 on 207. Up to 5 it did not happen. The board
+  itself stayed within 2 pixels of its place for all but 66 seconds of the
+  game: 42 of them in one stretch 3 to 4 pixels away, the rest in bumps of
+  up to 8.
+- The place of the clock's first cell. The reflections lie beside the first
+  digit's right stroke. A cell that takes them in is not dark while the
+  minutes have one digit, and the clock is then unknown. A cell that stops
+  short of the stroke takes a lit 1 for the second digit's glow and reads
+  10:55 as 0:55. Where the colon registers, a cell reads both between 205
+  and 209. The layout registers it at 208 and has it at 209 for the last
+  minute, which is read where the boxes are.
+
+The home penalty clock is not in the layout. Three of its segments never lit
+in the game: the upper left of the minutes, the middle of the seconds' tens
+and the top of the seconds' ones. 2:00 shows as 2:0U, 0:16 as a 0 without its
+upper left and a 6 without its top, and a 7 in the last position as a 1. The
+reader takes a numeral only from its exact strokes. With boxes on the digits
+it reads twelve values (minutes 1 to 3 with seconds 01, 04, 11 and 14), and it
+takes x:07 for x:01 and x:17 for x:11. Of the 7,175 readings with the row lit
+in the table below, boxes on the digits gave 173 right and 85 wrong, and the
+layout shipped before gave 38 right and 24 wrong. A reader would have to be
+told which segments are dead to read this row. On a repaired board the row is
+`[479,16,23,39]`, `[514,16,23,39]`, `[539,16,23,39]` with the lamps
+`[506,26,5,5]` and `[506,41,5,5]`.
+
+Every sixth frame of the recording, 49,086 boards, was read by the same
+kernel and rules outside Program, one read each 100 ms. The reference is what
+runs of agreeing reads of four layouts show, with the home penalty clock read
+by its live segments. Of 48 boards transcribed by eye, 239 of 240 values
+agreed with it, and the one that did not, a penalty digit, is the reference's
+5 on an enlargement. Right, wrong, lit and not read:
+
+| Field | Layout shipped before | This layout |
+| --- | ---: | ---: |
+| Game clock, minutes and seconds | 40,092 / 0 / 2,680 | 42,772 / 0 / 0 |
+| Game clock, tenths | 5,813 / 0 / 347 | 6,104 / 0 / 56 |
+| Home score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
+| Away score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
+| Period | 42,361 / 0 / 4 | 42,361 / 0 / 4 |
+| Home penalty clock | 38 / 24 / 7,118 | not in the layout |
+| Away penalty clock | not in the layout | never lit, never read |
+
+The four period readings are the first after the display lights at the start
+of each period, which one read cannot confirm. The period went dark for about
+a minute after each period, and its last value was published for up to a
+second more on 21 readings. Of the tenths not read, 19 are in the warm-up's
+last minute and 4 at the start of two last minutes, where one read in six
+shows a clean digit; 15 are 1.4 s of a clock standing at 33.2 while the
+board sat 3 pixels from its boxes; 18 are 1.7 s of the 0.0 after the game.
+Program reads every frame there. Every frame of the last minutes of periods 1
+and 2 went through the same rules at Program's cadence: 2,420 readings, none
+wrong and the clock not read on none.
+
+Moved as a whole by up to 2 pixels left, 5 right or 3 up or down, the layout
+still gave no wrong value over the game. 3 pixels left gave one, 0:55 for
+10:55 in a bump.
+
+Program read the whole recording on an RTX 4090 with the layout shipped
+before, a reading every 100 ms: 49,130 readings, each compared with the
+reference from 0.3 s before it to 0.11 s after. Both scores were right on
+every reading and the period on all but 8 of its 42,407. The game clock was
+not read on 1,976 readings in minutes and seconds and on 153 in tenths, and
+never wrong. The home penalty clock was right on 62 readings, wrong on 31
+and not read on 7,097.
+
+The left end of the board lies where this game's stitch mixes the two
+cameras, whose pictures of it stand 6 pixels apart. The away score is the
+right camera's at four fifths and read on every reading. The away penalty
+clock would be two thirds and one third: a row lit there may not read in
+this game.
+
 The selector located the board in both `tv-14-1-p1` and `gse-16a`. In Dublin
 the proposed outline scored 0.994 and covered 76% intersection over union
 with the saved corners. Its top-right and bottom edges cut into the board.
-At the calibration frame, the proposal read only the away score. The saved
-corners read home 9, away 0, period 3 and 0.0. Use the editable corners to
-check that all digits fit before mapping a layout.
-
-Four Dublin Program frames were set aside while fitting the layout. All 16
-visible scores, periods and game clocks matched independent visual readings.
-
-| Video time | Home | Away | Period | Game clock |
-| --- | ---: | ---: | ---: | ---: |
-| 2:00 | 0 | 0 | 1 | 14:37 |
-| 10:00 | 1 | 0 | 1 | 8:51 |
-| 18:00 | 2 | 0 | 1 | 3:13 |
-| 30:00 | 3 | 0 | 2 | 13:23 |
-
-At 24:00 a calibration frame read 13.6 and a home penalty at 0:34.
-Other lit penalty clocks returned null, including the frame at 40:30. Shots
-and penalty player numbers are absent from this layout.
+Use the editable corners to check that all digits fit before mapping a layout.
 
 In the 8K GSE stitched recording the locator scored 0.996. At 2:00, 10:00,
 18:00, 30:00 and 41:40 elapsed, the board showed 8:15, 8:23, 8:31, 8:43 and

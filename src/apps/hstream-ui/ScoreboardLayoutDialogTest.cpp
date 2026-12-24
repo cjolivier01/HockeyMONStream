@@ -528,7 +528,6 @@ int main(int argc, char** argv) {
       widget<QComboBox>(capture, "layoutField")->setCurrentText("game_clock");
       widget<QComboBox>(capture, "layoutFormat")->setCurrentText("ss.t");
       waitFor(capture, "game clock    13.6");
-      waitFor(capture, "home penalty 1 clock    0:34");
       QDir dir(qEnvironmentVariable("HSTREAM_SCOREBOARD_ARTIFACTS"));
       check(dir.mkpath("."), "Cannot create screenshot directory");
       check(capture.grab().save(dir.filePath("qt-layout-editor.png")), "Cannot save screenshot");
