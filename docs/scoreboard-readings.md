@@ -625,8 +625,9 @@ A field is `null` at a due frame when its reads confirm no value there:
 - a clock whose reads have alternatives and no confirmed value to choose by:
   one first seen at a value that two numerals share, until the second read of
   its next value that only one numeral gives;
-- a number, and a clock in tenths, for as long as its reads have
-  alternatives.
+- a number, and a clock in tenths, whose reads have alternatives, once the
+  value read before them has run out: a second for a number, half a second
+  for a clock in tenths.
 
 Frames more than 260 ms apart confirm no number, and frames more than 460 ms
 apart no clock. A recording at three frames a second gives only its clocks in
@@ -659,11 +660,14 @@ alternatives one second apart both continue the clock, so neither counts: on
 a seconds digit without its lower left stroke, which shows 5 as 6 and 8 as 9,
 x:x6 is published for a quarter of a second as the second after x:x7, and the
 clock is then unknown until x:x4. A number and a clock in tenths take nothing
-from a read with alternatives: a number is unknown for as long as it shows a
-value that two numerals share. The same goes for a first digit that was unlit
-and lights as a numeral which shows like 0. On a tens digit without its
-middle bar, 85 after 5 reads as 5 or 85 and is unknown, and so is 85:23 after
-5:23 on a clock.
+from a read with alternatives. A number that comes to show a value two
+numerals share keeps the value read before it for the second any number is
+kept, and is then unknown for as long as it shows that value. The same goes
+for a first digit that was unlit and lights as a numeral which shows like 0.
+On a tens digit without its middle bar, 85 after 5 reads as 5 or 85: the 5
+is published for up to a second more and the number is then unknown. On a
+clock, 85:23 after 5:23 is 5:23 for up to a quarter of a second more and
+then unknown.
 
 A clock that changes to a value which shows like the one it left, or like
 the second after that, is not seen to change. Its reads continue the old
