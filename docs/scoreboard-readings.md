@@ -79,7 +79,13 @@ the home side and 0 to 6 for the away side in Fremont. San Jose's away score
 stayed 0 for the whole game. Neither game reached a score of
 10 and neither lit a second penalty row: the tens position of each score is
 placed one pitch to the left of its ones, the second rows by the dark windows
-under the first, and none of them has been seen lit. The San Jose layout was
+under the first, and none of them has been seen lit. San Jose's tens position
+is the less certain one. The dark window of a score there is about 110 wide
+with the ones digit at its right edge, where Fremont's is 93. A tens digit at
+the left edge of that window would stand 14 pixels left of its box for the
+home score and 9 for the away score. The box reads a digit up to 8 pixels
+left of it, and a tens digit that does not read leaves the ones digit alone as
+the score. The San Jose layout was
 measured on one sheet there. `sharks-12-1-r4` was filmed on another San Jose
 sheet, whose two boards look the same in the camera's picture. Its clock,
 scores and period read with this layout and its penalty rows did not, in a
@@ -681,22 +687,24 @@ tenths digits caught while they changed.
 
 The rows do not add up to the readings. The reference has no value for the
 clock on 536 readings in San Jose and 153 in Fremont, a penalty row is dark
-for most of a game and the period between periods, and the Fremont board was
-switched off for the last 15 s of the recording. No dark display was read as
-lit. A number stays published for up to a second after its display goes dark,
+for most of a game and the period between periods, and for the last 15 s of
+the recording the Fremont board showed its clock alone, at 11:59, with the
+scores and the period dark. No dark display was read as lit. A number stays published for up to a second after its display goes dark,
 which is the filter's hold and not a read: 13 readings of the period in San
-Jose and 28 in Fremont, and 7 of each score when the Fremont board went off.
+Jose and 28 in Fremont, and 7 of each score when Fremont's scores went dark.
 No second penalty row lit in either game.
 
 Of San Jose's 89 unread readings in tenths, 27 were reads that gave no value
 and 8 that gave another value. The other 54 read the right value, and the
 model of a clock in tenths did not publish them: it runs on three values that
 agree, and at one read each 100 ms a value gets one read where Program takes
-six in the last minute, so one failed read stops it for several readings. The
-home penalty row there is the smallest display of either game, its digits
-about 18 by 38 camera pixels: 61 of its 78 unread readings gave no value, in
-23 runs of at most 1.9 s. The other unread readings of both games are single
-readings as a display changed.
+six in the last minute, so one failed read stops it for several readings.
+Fremont's two unread readings in tenths are the same thing, two in a row after
+one read without a value. Of the 78 unread readings of San Jose's home penalty
+row, 61 gave no value, in 23 runs of at most 1.9 s. Its digits are about 18 by
+38 camera pixels. Size alone does not explain it: Fremont's home penalty
+digits are about 15 by 37 and read on 539 of 540. The other twelve unread
+readings of the two games are single readings as a display lit.
 
 Neither camera held still. Over the game the clock's lamps put the San Jose
 board up to 12 pixels from the boxes, and more than 3 pixels on one reading in
