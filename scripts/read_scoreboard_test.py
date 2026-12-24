@@ -1083,6 +1083,14 @@ class ScoreboardTest(unittest.TestCase):
         # whole milliseconds would be a frame early by frame 99.
         other = [time_ns for time_ns, _, _, _ in frames_to_read(sixty, 30, tuple(SIZE), lambda time_ns: False)]
         self.assertEqual(other, [pts * 10**9 // 60 for pts in range(0, 120, 2)])
+        # A reading is due at its time and not a nanosecond before it, and one a second is due a whole
+        # second after the first: the frame a nanosecond short of that is passed by.
+        edge = [
+            SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 10**9)})
+            for pts in (0, 999_999_999, 1_000_000_000)
+        ]
+        due = [time_ns for time_ns, _, _, _ in frames_to_read(edge, 1, tuple(SIZE), lambda time_ns: False)]
+        self.assertEqual(due, [0, 1_000_000_000])
         for change in ({"pts": 0}, {"pts": None}, {"is_corrupt": True}, {"height": 121}):
             invalid = frame(14)
             invalid.__dict__.update(change)
