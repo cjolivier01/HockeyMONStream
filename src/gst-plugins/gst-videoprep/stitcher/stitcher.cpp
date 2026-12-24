@@ -2837,7 +2837,16 @@ absl::Status StitcherPriv::GenerateOutput(
           mask_configured,
           /*report_latched=*/!calibration_run_generation_.empty(),
           process_calibration_completion_latch.delivered(completion_scope));
-      if (progress.create_mask) {
+      // A stitcher that holds no calibration run generation and configured nothing in this run is playing. A
+      // frame of its that carries an authorization was turned by a live rotation, and the mask it makes for
+      // that frame's output is the rotation's: no application takes its completion or restarts playback for
+      // it. So it announces no stage of a calibration and posts no completion. A failure is still reported,
+      // the phase still suspends the watchdog, and the stitcher's own lines say what was made.
+      const bool rotation_mask =
+          calibration_run_generation_.empty() && !configured_during_run_ && !output_authorization_id.empty();
+      if (rotation_mask)
+        progress.report = false;
+      if (progress.create_mask && !rotation_mask) {
         report_calibration_progress("rink-mask", "started", "Looking for the ice surface in the stitched panorama");
       }
       if (progress.create_mask) {

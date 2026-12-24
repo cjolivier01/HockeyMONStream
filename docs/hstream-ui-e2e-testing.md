@@ -587,34 +587,57 @@ epoch, and the stitcher makes the turned output's rink mask in the running
 graph. No frame leaves it meanwhile. How long that is depends on where the
 game is stored, because the mask's input is read from the game and the mask is
 published there: on an RTX 4090, 3 to 4 s with the game on local disk and 7 to
-13 s with it on an NFS home. The stitcher announces that mask with the records
-of a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask
-status=started`, then, for the first mask a stitcher makes, `stage=rink-mask
-status=complete` and `stage=calibration status=complete`. A later turn that
-the same stitcher takes prints the start alone. No runner restarts playback
-for it, so no `stage=playback-restart` record follows; the NVIDIA application
-drops the stitcher's completion as stale.
+13 s with it on an NFS home. No runner restarts playback for it.
 
-The window leaves those records to the rotation. Once the runner has
-acknowledged a `stitched-output-epoch` the window sent, and while one is
-written and not yet answered, a `started` or `complete` record of the stages
-`rink-mask` and `calibration` claims no calibration, opens no progress window
-and waits for no restart. That holds until the next launch, because the same
-stitcher goes on making a mask for every later turn. The runtime log says
-`the pipeline is making the turned output's rink mask; playback goes on when
-the mask is made, with no restart`, the operator's one sign of why the picture
-stands. Stop then asks about publication as during any Play and finishes the
-runner with `q`, and a run left to its end is published.
+The stitcher announces nothing of a calibration for that mask. A stitcher
+that holds no calibration run generation and configured nothing in its run is
+playing, and the mask it makes for a frame that carries a live rotation's
+authorization is the rotation's: it prints none of `HSTREAM_CALIBRATION
+stage=rink-mask status=started`, `stage=rink-mask status=complete` and
+`stage=calibration status=complete`, and posts no completion message. What
+the runtime log has is the stitcher's own: the `HSTREAM_TIMING
+scope=calibration` records of the mask's steps, of which `step=mask-readback`
+is the first of every mask, `Rink-mask input reload:` for a mask of a selected
+time, and `Rink-mask inference/publication: elapsed-ms=N status=OK` once the
+mask is published. A mask that fails still prints `stage=calibration
+status=failed`, with no start record before it. A classified calibration, whose
+stitcher holds a run generation or solved in its run, announces its masks as
+before, also where the control is turned during it, and so does a playing
+stitcher whose frame carries no authorization.
 
-A `failed` record is still claimed and reported in the progress window, at the
-rink-mask stage. A mask that ends its runner without that record is not
-reported as a failed mask. The stitcher prints the record for the failures it
-reports and not for every error of its mask block, and a runner that crashes
-prints none. Master's window had claimed at the start record, so it reported
-such an end as "Stitching calibration failed" at "Find the ice surface"; now
-nothing is pending when the runner ends, and the operator has the transport's
-error state and the log. `docs/web-preview.md` says what the browser shows
-there.
+Stitchers before that one announced a rotation's mask with the records of a
+launch's calibration: the start, then, for the first mask a stitcher made,
+`stage=rink-mask status=complete` and `stage=calibration status=complete`,
+and for a later turn of the same stitcher the start alone; the NVIDIA
+application dropped that stitcher's completion as stale. The window keeps the
+rule it was given for those records, for a runner built before the change.
+Once the runner has acknowledged a `stitched-output-epoch` the window sent,
+and while one is written and not yet answered, a `started` or `complete`
+record of the stages `rink-mask` and `calibration` claims no calibration,
+opens no progress window and waits for no restart. That holds until the next
+launch. At such a start record the window writes `the pipeline is making the
+turned output's rink mask; playback goes on when the mask is made, with no
+restart` to the runtime log; a stitcher that prints no start record gets no
+such line, and the stitcher's own lines are the operator's sign of why the
+picture stands. Stop asks about publication as during any Play and finishes
+the runner with `q`, and a run left to its end is published.
+
+A `failed` record is claimed and reported in the progress window, at the
+rink-mask stage, whether a start record came before it or not. A mask that
+ends its runner without that record is not reported as a failed mask. The
+stitcher prints the record for the failures it reports and not for every error
+of its mask block, and a runner that crashes prints none: nothing is pending
+when such a runner ends, and the operator has the transport's error state and
+the log. `docs/web-preview.md` says what the browser shows there, and what
+the failure analyzer makes of either stitcher's output.
+
+One record of the rink-mask stage can still come during a rotation's mask on
+an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching
+library says that the model runs on the CPU with `HSTREAM_CALIBRATION
+stage=rink-mask status=started message=GPU memory exhausted; finding the ice
+surface on CPU (may take longer)`, from inside the mask's inference. The
+window's rule leaves that record to the rotation, as it left an earlier
+stitcher's start.
 
 Everything else is read as before: records of other stages, the same records
 in a run whose Rotation control was not turned or whose turn the runner
@@ -623,37 +646,51 @@ at the stage the record names, shown in the progress window and held until
 `stage=playback-restart status=complete`.
 
 `HSTREAM_UI_TEST_ROTATION_MASK_ONLY=1` runs the CPU regression alone. The fake
-runner prints the stitcher's records around its acknowledgment of the epoch
-(`@test-stitcher-records`), and the case covers a first and a second turn, a
-record printed before the acknowledgment, Stop with publication while the mask
-is being made, a run left to its end, a failing mask, the same records with no
-turn and after a rejected turn, a stage other than the mask after a turn and
-the stage at which it is claimed, a turn made while a launch's calibration
-waits for its restart, a turn the runner acknowledges while a claimed
-calibration waits for its restart, and a calibration the run finds after an
-acknowledged turn, with the mask that follows its restart. At a Stop with
-publication it holds the request itself: the window writes `q` to the runner.
-It cannot tell whether the window then gives the runner its stop time, because
-the fake runner exits on `q` at once; `=mask` of the hardware case holds that.
+runner prints a stitcher's records around its acknowledgment of the epoch
+(`@test-stitcher-records`). With the records of a stitcher from before the
+change the case covers a first and a second turn, a record printed before the
+acknowledgment, Stop with publication while the mask is being made, a run left
+to its end, a failing mask, the same records with no turn and after a rejected
+turn, a stage other than the mask after a turn and the stage at which it is
+claimed, a turn made while a launch's calibration waits for its restart, a
+turn the runner acknowledges while a claimed calibration waits for its
+restart, and a calibration the run finds after an acknowledged turn, with the
+mask that follows its restart. With what this stitcher prints it covers a
+first and a second turn whose masks print the stitcher's own lines alone
+(nothing claimed, no progress window, no line of the window's, Stop with
+publication) and a mask that fails with no start record (claimed and reported
+at the rink-mask stage). At a Stop with publication it holds the request
+itself: the window writes `q` to the runner. It cannot tell whether the window
+then gives the runner its stop time, because the fake runner exits on `q` at
+once; `=mask` of the hardware case holds that.
 `HSTREAM_UI_TEST_ROTATION_MASK_SCREENSHOT` names a PNG file for a picture of
-what the operator has before them once the first rotation's mask is announced:
-the screen under `xcb`, otherwise the window, with the progress window beside
-it if that is up.
+what the operator has before them once an earlier stitcher's first rotation
+mask is announced: the screen under `xcb`, otherwise the window, with the
+progress window beside it if that is up.
 
 `HSTREAM_UI_E2E_LIVE_ROTATION=1` is the hardware case, with whichever runner
 the build launches. `HSTREAM_UI_E2E_GAME_ID` names a private copy of a
 calibrated game and `HM_GAME_DIR` its root; Qt's offscreen platform is enough,
 because the case plays with DriveGPT capture, no video output and Render video
 off. Once frames flow it turns the control by two degrees and requires the
-control applied, the turned output's mask, playback after it, and no pending
+control applied, the turned output's mask (the stitcher's `Rink-mask
+inference/publication: ... status=OK`), playback after it, and no pending
 calibration, no wait for a restart and no progress window at each of those
-points. At Stop it requires the window's question about publication shown and
+points. It also requires that the runner printed no `started` or `complete`
+record of the stages `rink-mask` and `calibration` from the turn on: a runner
+whose stitcher still announces a rotation's mask fails it, and so does a mask
+on a GPU without room for the rink model, whose notice is such a record. At
+Stop it requires the window's question about publication shown and
 answered, no interrupt line from the runner (the NVIDIA application prints
 `User Interrupted` when it is interrupted; the AMD runners print no such
 line), the runner's exit 0 and the exact telemetry receipt complete. `=twice`
 turns a second time once the first mask is made. `=0` is the same Play and
-Stop without the turn. `=mask` clicks Stop while the mask is being made and
-requires three things: the question shown and answered; no interrupt line; and
+Stop without the turn. `=mask` clicks Stop while the mask is being made, which
+it reads from the mask's first timing record, `HSTREAM_TIMING
+scope=calibration step=mask-readback`: the stitched frame has been read back
+for the rink model, and the model's session, its inference and the
+publication are ahead. It requires three things: the question shown and
+answered; no interrupt line; and
 a runner the window did not have to kill, that is one that ended within the
 window's stop time (`hstream_ui.runtime_controls.stop_timeout_ms`, thirty
 seconds in the baseline). A runner that is told nothing it acts on plays on,
@@ -667,7 +704,7 @@ gives the end of the stream five seconds (`PipelineApplication::stopPipeline`):
 a mask that ends within them is drained and the run is published, and one that
 outlasts them ends the run as failed, with exit 13 and its working files and
 manifest retained. Each `LIVE_ROTATION` line the case prints says what the
-window made of the runner's records up to that point.
+window had at that point.
 
 ## Evidence retained
 

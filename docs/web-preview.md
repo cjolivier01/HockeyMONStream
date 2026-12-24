@@ -181,49 +181,79 @@ retain their existing transaction timing; browser admission still requires a
 fresh matching frame. Full-size paired Qt/browser and hardware qualification
 must verify regeneration latency, cancellation and repeated-angle presentation.
 
-The stitcher announces a mask it makes for a live rotation with the records of
-a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask status=started`,
-then, for the first mask a stitcher makes, `stage=rink-mask status=complete`
-and `stage=calibration status=complete`. A later rotation that the same
-stitcher takes prints the start alone, because a stitcher reports one
-completion; a seek that rebuilds the pipeline brings a new stitcher, which
-reports its first mask's completion again. Neither application restarts
-playback for such a mask, so no `stage=playback-restart` record follows: the
-NVIDIA application drops the completion of a stitcher that holds no
-calibration run generation as stale. A reader that keeps a dialog up for a
-started stage, or waits for a restart after `calibration complete`, must not
-do so for a rotation of its own. Three readers take these records.
+A rink mask the stitcher makes for a live rotation is no calibration, and the
+stitcher announces none. A stitcher that holds no calibration run generation
+and configured nothing in its run is playing, and for a mask it makes for a
+frame that carries a live rotation's authorization it prints none of
+`HSTREAM_CALIBRATION stage=rink-mask status=started`, `stage=rink-mask
+status=complete` and `stage=calibration status=complete`, and posts no
+`hstream-stitching-calibration-complete` message. Its own lines say what was
+made: `Rink-mask input reload:` for a mask of a selected time, `Rink-mask
+inference/publication: elapsed-ms=N status=OK` once the mask is published, and
+the `HSTREAM_TIMING scope=calibration` records of the steps. A mask that fails
+still prints `stage=calibration status=failed`, with no start record before
+it. A classified calibration's stitcher, which holds a run generation or solved
+in its run, announces its masks as before, also where it is turned during its
+calibration: its application waits for that completion. So does a playing
+stitcher whose frame carries no authorization.
 
-The desktop leaves them to the rotation it sent, and claims a `failed` one at
-the rink-mask stage (`docs/hstream-ui-e2e-testing.md`).
+Stitchers before that one announced a rotation's mask with the records of a
+launch's calibration: `stage=rink-mask status=started`, then, for the first
+mask a stitcher made, `stage=rink-mask status=complete` and
+`stage=calibration status=complete`. A later rotation that the same stitcher
+took printed the start alone, because a stitcher reports one completion; a
+seek that rebuilt the pipeline brought a new stitcher, which reported its
+first mask's completion again. Neither application restarted playback for
+such a mask, so no `stage=playback-restart` record followed: the NVIDIA
+application dropped the completion of a stitcher that holds no calibration
+run generation as stale. A reader that keeps a dialog up for a started stage,
+or waits for a restart after `calibration complete`, must not do so for a
+rotation of its own, and a browser can be served by a native build from before
+the change. Three readers take these records, and two have a rule for them,
+which stays.
+
+The desktop leaves a `started` or `complete` record of the two stages to the
+rotation it sent, and claims a `failed` one at the rink-mask stage, whether a
+start came before it or not (`docs/hstream-ui-e2e-testing.md`). With what the
+stitcher prints now it has nothing to leave: nothing is claimed, no progress
+window opens and Stop offers publication.
 
 HockeyMONWeb's supervisor reads the records itself, in
-`stream/interactive.py`, and turned them into calibration progress: a first
-rotation in a run that had not restarted before left the page's dialog at
-"Restarting playback", and a second one left it at the ice surface, until the
-run ended. https://github.com/cjolivier01/HockeyMONWeb/pull/252 gives the
+`stream/interactive.py`, and turned an earlier stitcher's into calibration
+progress: a first rotation in a run that had not restarted before left the
+page's dialog at "Restarting playback", and a second one left it at the ice
+surface, until the run ended. https://github.com/cjolivier01/HockeyMONWeb/pull/252 gave the
 supervisor the desktop's rule for a rotation of the page's
 (`rotation_applied`): it opens no progress for them and reads a `failed` one
-as the rink-mask stage's.
+as the rink-mask stage's. With what the stitcher prints now only the last has
+a record to read.
 
-The failure analyzer (`stitching/CalibrationFailure`) is not changed. It keeps
-a `rink-mask started` that no completion follows, which is every mask after a
-stitcher's first and a first one that is cut short. The two interfaces use it
-differently, so they differ when a run ends failed after such a record,
-whatever made it fail: a mask that ends its runner with no `failed` record,
-the web's processing time limit, and, for a mask after a stitcher's first, a
-Stop with publication that the runner does not finish. For a stitcher's first
-mask that Stop is no such end: in the runs made, the stitcher finished the
-mask and announced its completion before the runner exited, and the analyzer
-then finds no failed calibration. The window reports a calibration's failure
-only for one it has claimed, and here it has claimed none: the operator has
-the log, and the transport's error state unless the run ended on the
-operator's own Stop, after which the transport reads STOPPED. The web
+The failure analyzer (`stitching/CalibrationFailure`) has no rule and cannot
+have one: only the stitcher knows which start belongs to a rotation. It keeps
+a `rink-mask started` that no completion follows. In an earlier stitcher's log
+that is every mask after a stitcher's first and a first one that is cut short,
+so a run that ended failed after such a record, whatever made it fail, was a
+failed calibration at "Find the ice surface" to the analyzer. The window
+reports a calibration's failure only for one it has claimed; the web
 supervisor runs the analyzer over the whole log of an interactive run that
-ends failed and was not cancelled, and the page then reports a failed
-calibration at "Find the ice surface". A stitcher that announced nothing of a
-calibration for a mask made by a playback instance would end that difference,
-and leave the two readers' rules nothing to match.
+ends failed and was not cancelled, and the page reported that verdict. With
+what the stitcher prints now a run that was turned, once or more, has no such
+record: the analyzer reads no calibration in it, and a later failure of the
+run is reported with none, by both interfaces. A rotation's mask that fails is
+a failed calibration to the analyzer under either stitcher. Without a start
+record the analyzer has no stage to name for it, and the context of a launch
+that plays names none, so its report says `Failed stage: calibration` where
+the window and the supervisor mark "Find the ice surface".
+
+One record of the rink-mask stage can still come during a rotation's mask on
+an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching
+library says that the model runs on the CPU with `HSTREAM_CALIBRATION
+stage=rink-mask status=started message=GPU memory exhausted; finding the ice
+surface on CPU (may take longer)`, from inside the mask's inference
+(`create_field_mask`). The stitcher does not print it and cannot withhold it.
+The window's and the supervisor's rules leave it to the rotation, and the
+analyzer keeps it as it kept an earlier stitcher's start. A ROCm build runs
+the rink model on the CPU from the start and prints no such notice.
 
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining

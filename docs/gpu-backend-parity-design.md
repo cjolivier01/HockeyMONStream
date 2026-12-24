@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 23, 2026.
+Updated December 24, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -1516,33 +1516,44 @@ What stands between the shared graph and the default:
   Two more tests of this kind passed in all of those suites and are named
   elsewhere in this document: `stitching_experiment_dialog_test` above, and
   `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
-- **After a rotation during Play the desktop took the turned output's rink
-  mask for a calibration found in the running pipeline.** The stitcher
-  announces that mask with the records of a launch's calibration, and the
-  window claimed one from them: it opened its progress window and waited for a
-  playback restart that no runner sends for a rotation, and a Stop from there
-  published nothing. With the real window and the NVIDIA runner on the RTX
-  4090, master read `publication-offered=0 published=0` after one turn of the
-  control; the rotation work measured the same with the ROCm runner on both
-  Radeons. The window now leaves a mask made under its own rotation to the
-  rotation, and the same Play publishes after one turn and after two
-  (`docs/hstream-ui-e2e-testing.md`). HockeyMONWeb's supervisor read the same
-  records the same way in `stream/interactive.py`: a first turn in a run that
-  had not restarted before left the page's dialog at "Restarting playback",
-  and a second turn left it open at the ice surface.
-  https://github.com/cjolivier01/HockeyMONWeb/pull/252 gives the supervisor
-  the same rule; neither rule was run through a browser session with a GPU.
-  Two things remain. A Stop with publication during the mask is published
-  only when the mask ends within the five seconds the NVIDIA application gives
-  the end of the stream (`PipelineApplication::stopPipeline`). On the RTX 4090
-  the mask took 7 to 13 s with the game on an NFS home, where that Stop ended
-  the run as failed with its working files and manifest retained, and 3 to 4 s
-  with the game on local disk, where the same Stop was published. And a
-  rotation's mask that ends its runner without a `failed` record is no longer
-  reported by the window as a failed mask, while the browser still reports a
-  failed calibration at the ice surface: the failure analyzer, which the web
-  supervisor runs over the log of a run that ends failed, keeps the mask's
-  start record (`docs/web-preview.md`).
+- **A rotation's rink mask was announced as a calibration.** A playing
+  stitcher makes the rink mask of an output a live rotation turned in the
+  running graph, and it announced that mask with the records of a launch's
+  calibration, with no restart to follow. The window claimed a calibration
+  from them: it opened its progress window and waited for a playback restart
+  that no runner sends for a rotation, and a Stop from there published
+  nothing. With the real window and the NVIDIA runner on the RTX 4090,
+  `master` as it was before the window's rule read `publication-offered=0
+  published=0` after one turn of the control; the rotation work measured the
+  same with the ROCm runner on both Radeons. HockeyMONWeb's supervisor read
+  the same records the same way in `stream/interactive.py`: a first turn in a
+  run that had not restarted before left the page's dialog at "Restarting
+  playback", and a second turn left it open at the ice surface. Each got a
+  rule that leaves such records to a rotation of its own
+  ([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692),
+  [https://github.com/cjolivier01/HockeyMONWeb/pull/252](https://github.com/cjolivier01/HockeyMONWeb/pull/252));
+  neither rule was run through a browser session with a GPU. The failure
+  analyzer, which the web supervisor runs over the log of a run that ends
+  failed, could have none, and took a second turn's start record for a
+  calibration in progress. The stitcher now announces nothing of a calibration
+  for such a mask: none of the three records and no completion message, for a
+  stitcher that holds no calibration run generation, configured nothing in its
+  run and stitches a frame under a rotation's authorization
+  (`docs/web-preview.md`). The two rules stay for a runner built before that,
+  and the analyzer reads no calibration in a run that was turned. What
+  remains: a Stop with publication during the mask is published only when the
+  mask ends within the five seconds the NVIDIA application gives the end of
+  the stream (`PipelineApplication::stopPipeline`). On the RTX 4090 the mask
+  took 7 to 13 s with the game on an NFS home, where that Stop ended the run
+  as failed with its working files and manifest retained, and 3 to 4 s with
+  the game on local disk, where the same Stop was published. On an NVIDIA GPU
+  without room for the rink model, the stitching library's notice that the
+  model runs on the CPU is still a `rink-mask started` record inside such a
+  mask: the two rules leave it to the rotation, and the analyzer keeps it. And
+  the analyzer's report of a rotation mask that fails names the stage
+  "calibration", where the start record gave it the rink mask's; a mask that
+  ends its runner without a `failed` record is a failed run to the window and
+  to the browser, and a failed mask to neither.
 - **`parity-qt-latency-experiment` is a local branch with one commit
   (`6c261f7e7`) and no pull request**, in the checkout `~/src/hstream` on the
   development hosts' shared home. It defers the AMD sink's latency queries

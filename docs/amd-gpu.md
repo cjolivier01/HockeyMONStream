@@ -2343,8 +2343,11 @@ The desktop's Rotation control turns the stitched output of a running AMD Play
 on the shared graph, through the transaction it uses on NVIDIA. The desktop
 writes an authorization into the game (`stitching::LiveRotationConfigOwner`),
 gives the stitcher its epoch (`hmstitcher0 stitched-output-epoch`), commits
-when the runner acknowledges and rolls back when it refuses. Nothing in Qt or
-the browser is new, and no second transaction, generation or mask path exists.
+when the runner acknowledges and rolls back when it refuses. No second
+transaction, generation or mask path exists. What the window and the browser's
+supervisor have of their own for a rotation is a rule for the records an
+earlier stitcher printed for the turned output's mask
+([below](#what-the-window-makes-of-a-rotations-mask)).
 
 The Program stitcher runs in one pass, as NVIDIA's does
 (`one-pass-mode=1;calibrate-field-mask=1`). With saved maps and a saved mask
@@ -2944,19 +2947,37 @@ answers the desktop's command as one it does not have, and the run goes on;
 the desktop then rolls its authorization back and puts the control back, by
 the window's code: no window was run on that runner, and the test's stand-in
 takes the authorization back. That runner
-plays an unrotated game that records no telemetry; the desktop's Play with
-DriveGPT capture, and any rotated launch, run the shared graph. After a
+plays an unrotated game that records no telemetry and whose scoreboard has
+saved corners or is switched off. Four launches run the shared graph: one
+that records telemetry, as the desktop's Play with DriveGPT capture does, one
+whose stitched output is rotated, a Program launch that draws or reads a
+scoreboard without saved corners, and one that asks for it
+(`HSTREAM_AMD_PROGRAM_RUNNER=streaming`, or the streaming binary). After a
 rotation the scoreboard corners are gone on either backend, until the footer's
 Select chooses them again on the turned output. A board read through a layout
 is then read untoned from the first pairs behind the selector's picture
 ([above](#the-scoreboards-corners-and-a-rotation)).
 
-The desktop's window leaves a rotation's mask pass to the rotation, with
-either backend's runner
-([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692);
-[the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have the window's
-rule and its hardware case): a turn of the control leaves no calibration
-pending and opens no progress window, and a Stop is offered its publication.
+<a id="what-the-window-makes-of-a-rotations-mask"></a>
+A rotation's mask is no calibration to the desktop's window, with either
+backend's runner: a turn of the control leaves no calibration pending and
+opens no progress window, and a Stop is offered its publication. The stitcher
+announces no calibration for a mask it makes under a live rotation's
+authorization while it plays, on both backends: none of the three records of
+a launch's mask, and no completion message
+([the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have what it
+prints instead and the hardware case). The rule the window was given while
+stitchers announced such a mask
+([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692))
+stays, for a runner built before that.
+The change is one condition in `StitcherPriv::GenerateOutput`, in the source
+both backends compile. NVIDIA's plugin built with assertions differs from the
+one before in that function alone. Its optimised build differs in more:
+`stitcher.cpp` is one translation unit compiled at `-O3`, the compiler decides
+what to inline over the whole unit, and an edit of one function lays other
+functions of the file out again, none of which has a changed line. Five ways
+of writing the condition were compiled and each moved other functions, so the
+plain one stayed.
 What the runner does at that Stop is its own. The AMD runner has no deadline
 for a mask that is being made and lets it finish before the stream's end. The
 NVIDIA application gives the end of the stream five seconds: a mask that ends
@@ -2977,11 +2998,14 @@ a Stop while the turned output's mask was being made, where the mask took
 Stop. The end of a run behind a mask has changed here since
 (`HSTREAM_AMD_ROTATION status=ending`, above).
 
-`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION=1` case plays a private copy
+`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION` case plays a private copy
 of a calibrated game through the real window with DriveGPT capture and no
-video, turns the Rotation control by two degrees and prints what the window
-did ([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)); `=0` is
-the same Play and Stop without the turn.
+video, and prints what the window had at each point
+([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)). It has four
+modes: `=1` turns the Rotation control by two degrees once frames flow, `=twice`
+turns it a second time once the first mask is made, `=mask` clicks Stop while
+the turned output's mask is being made, and `=0` is the same Play and Stop
+without a turn.
 
 ## Shared Program configuration
 
