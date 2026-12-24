@@ -2805,19 +2805,19 @@ file byte for byte.
 
 The load and the empty lines went with the first change after it that alters
 NVIDIA's plugins on purpose, the one that stopped the stitcher announcing a
-rotation's mask as a calibration
-([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)). Measured on
-the linked plugin, by symbol, against the commit before: in the optimised
-build, which is the one packaged, `DsFieldMaskProcessSavedFrame` and its cold
-part are the functions with another body, on x86 and in the Jetson
-configuration, and the plugin's procedure linkage table has one entry fewer,
-the load's. In a build with assertions compiled in, the two functions that
-hold the file's three `assert`s, `prune_detection_boxes` and
-`DsFieldMaskProcessFrame`, hand `__assert_fail` lines 61, 62 and 242 where
-they handed 76, 77 and 257, and differ in nothing else. No NVIDIA product
-calls `DsFieldMaskProcessSavedFrame`. The rule for what comes next is
-unchanged: AMD-only code stays out of that library, and a change to it is
-measured on the linked plugin, not on its objects alone.
+rotation's mask as a calibration ([the desktop's end-to-end
+checks](hstream-ui-e2e-testing.md)). Measured on the linked plugin, by symbol,
+against the commit before: in the optimised build, which is the one packaged,
+`DsFieldMaskProcessSavedFrame` is the one function with another body, on x86,
+where the compiler splits a cold part off it, and in the Jetson configuration,
+and on x86 the plugin's procedure linkage table has one entry fewer, the
+load's. In a build with assertions compiled in, the two functions that hold the
+file's three `assert`s, `prune_detection_boxes` and `DsFieldMaskProcessFrame`,
+hand `__assert_fail` lines 61, 62 and 242 where they handed 76, 77 and 257, and
+differ in nothing else. No NVIDIA product calls `DsFieldMaskProcessSavedFrame`.
+The rule for what comes next is unchanged: AMD-only code stays out of that
+library, and a change to it is measured on the linked plugin, not on its
+objects alone.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the

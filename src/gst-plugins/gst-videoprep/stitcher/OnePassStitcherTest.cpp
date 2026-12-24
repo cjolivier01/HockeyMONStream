@@ -1060,6 +1060,19 @@ bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
     expect(
         calibration(said) && saved_rotation(unmasked) == 0.0,
         "a playing stitcher's mask with no authorization on its frame: " + said.counts());
+
+    // The same stitcher is turned, and the publication of the turned output's mask fails: its own line
+    // says how the mask ended, and the calibration's failure follows, with no start and no completion.
+    expect(turn(unclassified, 15.0, "turn-6"), "a turn could not be given to the stitcher whose publication fails");
+    g_setenv("HM_TEST_RINK_INTERRUPT_AFTER_PREPARE_SYNC", "1", TRUE);
+    said = stitch(unclassified);
+    g_unsetenv("HM_TEST_RINK_INTERRUPT_AFTER_PREPARE_SYNC");
+    expect(
+        !said.status.ok() && said.failed == 1 && said.started == 0 && said.mask_complete == 0 &&
+            said.calibration_complete == 0 && said.made == 0 && said.completions == 0 && said.phases == 2 &&
+            said.text.find("Rink-mask inference/publication: elapsed-ms=") != std::string::npos &&
+            saved_rotation(unmasked) == 0.0,
+        "a rotation's mask whose publication fails: " + said.counts());
   }
   gst_object_unref(bus);
   gst_object_unref(owner);

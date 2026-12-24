@@ -22413,8 +22413,8 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   const bool turn = requested != "0";
   const bool stop_in_mask = requested == "mask";
   // The stitcher announces nothing of a calibration for a rotation's mask. Its own line about the mask's
-  // inference and publication follows every one of them, and the first timing record of a mask's making, the
-  // stitched frame read back for the rink model, says that one is being made: the model's session, its
+  // inference and publication follows every one of them, and the timing record of the stitched frame read
+  // back for the rink model, which every mask prints, says that one is being made: the model's session, its
   // inference and the publication follow it.
   const QString mask_begun = "HSTREAM_TIMING scope=calibration step=mask-readback ";
   const QRegularExpression mask_made("Rink-mask inference/publication: elapsed-ms=[0-9]+ status=OK");

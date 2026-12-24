@@ -597,9 +597,9 @@ stage=rink-mask status=started`, `stage=rink-mask status=complete` and
 `stage=calibration status=complete`, and posts no completion message. What
 the runtime log has is the stitcher's own: the `HSTREAM_TIMING
 scope=calibration` records of the mask's steps, of which `step=mask-readback`
-is the first of every mask, `Rink-mask input reload:` for a mask of a selected
-time, and `Rink-mask inference/publication: elapsed-ms=N status=OK` once the
-mask is published. A mask that fails still prints `stage=calibration
+comes in every mask, just before the rink model is given the frame,
+`Rink-mask input reload:` for a mask of a selected time, and `Rink-mask
+inference/publication: elapsed-ms=N status=OK` once the mask is published. A mask that fails still prints `stage=calibration
 status=failed`, with no start record before it. A classified calibration, whose
 stitcher holds a run generation or solved in its run, announces its masks as
 before, also where the control is turned during it, and so does a playing
@@ -686,7 +686,7 @@ answered, no interrupt line from the runner (the NVIDIA application prints
 line), the runner's exit 0 and the exact telemetry receipt complete. `=twice`
 turns a second time once the first mask is made. `=0` is the same Play and
 Stop without the turn. `=mask` clicks Stop while the mask is being made, which
-it reads from the mask's first timing record, `HSTREAM_TIMING
+it reads from the timing record `HSTREAM_TIMING
 scope=calibration step=mask-readback`: the stitched frame has been read back
 for the rink model, and the model's session, its inference and the
 publication are ahead. It requires three things: the question shown and
