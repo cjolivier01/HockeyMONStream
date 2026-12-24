@@ -59,8 +59,10 @@ for the chosen source. The selector finds the board's outline, and the layout
 identifies the digit and separator positions within it. In interactive
 playback a missing selection opens the selector, on AMD as on NVIDIA: an AMD
 Program launch that draws or reads a board without saved corners plays on the
-streaming runner, whose cropper has the selector. A detached run needs saved
-corners before it can read the board.
+streaming runner, whose cropper has the selector. A launch that draws no board
+and reads none opens no selector: with **Hide scoreboard** and no layout it
+plays without a scoreboard, and on AMD it stays on the runner it had. A
+detached run needs saved corners before it can read the board.
 
 The default interval is one second. A 100 ms interval can follow tenths in
 the last minute. The interval sets how often a reading is published. The
