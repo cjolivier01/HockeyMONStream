@@ -1377,6 +1377,18 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
   return absl::OkStatus();
 }
 
+bool PlayCropperPriv::ScoreboardUntoned(const NvDsFrameMeta* frame_meta) const {
+  if (scoreboard_perspective_polygion_.size() != 4)
+    return false;
+  const auto* stitched = stitching::find_stitched_output_generation_meta(frame_meta);
+  if (!stitched)
+    return true;
+  stitching::StitchedScoreboardTone::Corners corners;
+  for (size_t i = 0; i < corners.size(); ++i)
+    corners[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
+  return stitched->scoreboard_tone().Leaves(corners);
+}
+
 void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFrameMeta* frame) {
   if (scoreboard_perspective_polygion_.size() != 4 || scoreboard_selection_cancelled_)
     return layout_frame_->Reset(
@@ -1419,7 +1431,30 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   if (scoreboard_perspective_polygion_.empty()) {
     HM_RETURN_IF_ERROR(EnsureScoreboardPerspectiveConfigured(in_surface, frame_meta));
   }
-  if (scoreboard_reader_ && !scoreboard_selection_cancelled_ && scoreboard_perspective_polygion_.size() == 4) {
+  const bool reads =
+      scoreboard_reader_ && !scoreboard_selection_cancelled_ && scoreboard_perspective_polygion_.size() == 4;
+  // A high-bit stitcher tones the panorama and leaves the board as the cameras gave it only inside the
+  // corners it has, which each of its frames names. It is given a selection's corners, and on NVIDIA a
+  // command's, after the frames it stitched meanwhile, and one that is never given them tones every frame
+  // there. A frame toned where the reader would sample it is not read, and the reader forgets what it had:
+  // the first frame it reads publishes what it read, from an untoned board. Until then nothing is published.
+  const bool toned = reads && !ScoreboardUntoned(frame_meta);
+  // Each line is written whole: other threads print between this thread's writes.
+  if (toned) {
+    scoreboard_reader_->Reset();
+    if (!scoreboard_frames_toned_++)
+      std::cout << "Scoreboard readings wait for a frame the stitcher left untoned at their corners\n" << std::flush;
+  } else {
+    if (reads && scoreboard_frames_toned_)
+      std::cout << absl::StrCat(
+                       "Scoreboard readings resume after ",
+                       scoreboard_frames_toned_,
+                       scoreboard_frames_toned_ == 1 ? " frame" : " frames",
+                       " the stitcher toned at their corners\n")
+                << std::flush;
+    scoreboard_frames_toned_ = 0;
+  }
+  if (reads && !toned) {
     std::array<std::array<float, 2>, 4> polygon;
     for (size_t i = 0; i < polygon.size(); ++i)
       polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
