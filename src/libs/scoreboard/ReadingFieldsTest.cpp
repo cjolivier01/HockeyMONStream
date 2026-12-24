@@ -549,6 +549,27 @@ void CheckDeadSegmentsLeaveAlternatives() {
     auto both = two->Decode(0, codes, level);
     Check(reads(both, "game_clock", {}), "Two formats read, one of them with alternatives");
   }
+  // A clock in tenths has no 60 seconds either. A whole tens digit that reads 6 gives no value. One without its
+  // lower left stroke shows 5 and 6 alike, and the 5 alone is left: a plain read.
+  for (const bool whole : {true, false}) {
+    const auto seconds = ReadingLayout::Parse(
+        std::string(R"({"schema":"hstream-scoreboard-layout-v1","name":"Tenths","size":[100,40],"fields":{)") +
+        R"("game_clock":{"ss.t":{"digits":[[10,1,7,11],[20,1,7,11],[30,1,7,11]],"dots":[[28,10,1,2]])" +
+        (whole ? "" : dead(R"(["e","",""])")) + "}}}}");
+    Check(seconds.ok() && seconds->cells.size() == 4, "Cannot parse a clock in tenths");
+    const auto& format = seconds->fields.at("game_clock").front();
+    const std::vector<uint8_t> level(2 * seconds->cells.size(), 100);
+    const auto tens = [&](int8_t code) {
+      std::vector<int8_t> codes(seconds->cells.size(), kBlank);
+      codes[format.dots[0]] = 1;
+      codes[format.digits[0]] = code;
+      codes[format.digits[1]] = 3;
+      codes[format.digits[2]] = 2;
+      return seconds->Decode(0, codes, level);
+    };
+    Check(reads(tens(5), "game_clock", {"53.2"}), "Lost 53.2, or left it between 53.2 and 63.2");
+    Check(reads(tens(6), "game_clock", whole ? Texts{} : Texts{"53.2"}), "Kept 63 seconds in tenths, or lost 53.2");
+  }
 }
 // A game clock, then nine penalty clocks, each with a colon, in the order given.
 std::string PenaltyLayout(const std::vector<int>& order, const char* radius) {

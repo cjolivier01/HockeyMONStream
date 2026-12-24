@@ -477,10 +477,11 @@ void checkDeadSegments(const QString& helper, const QString& image) {
         "Editing one field changed the dead segments of another");
   }
   {
-    // A format that loses every digit loses the list with them, and the field its only format.
+    // A format that loses every digit loses the list with them, and the field its only format. The digits go
+    // from the last to the first: the list names a segment until its last entry goes.
     ScoreboardLayoutDialog editor(helper, installed.path(), selection, {}, {}, {});
     for (int i = 0; i < 3; ++i) {
-      select(editor, "home_penalty_1_clock", "digits", 0);
+      select(editor, "home_penalty_1_clock", "digits", 2 - i);
       widget<QPushButton>(editor, "layoutRemoveCell")->click();
     }
     for (int i = 0; i < 2; ++i) {
@@ -495,6 +496,34 @@ void checkDeadSegments(const QString& helper, const QString& image) {
                             .toObject()["fields"]
                             .toObject();
     check(fields.keys() == QStringList{"home_score"}, "A field without boxes was kept: " + fields.keys().join(","));
+  }
+  {
+    // The list is the digits' alone. A blank digit and a dark separator that are removed leave it as it was.
+    QFile file(installed.filePath("tenths.json"));
+    const QByteArray bytes =
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"Tenths","size":[160,58],"fields":{"game_clock":{"ss.t":{)"
+        R"("digits":[[4,4,20,30],[30,4,20,30],[64,4,20,30]],"dots":[[56,28,3,3]],)"
+        R"("dark_dots":[[56,10,3,3],[56,18,3,3]],"blank_digits":[[90,4,20,30],[116,4,20,30]],)"
+        R"("dead_segments":["a","","g"]}}}})";
+    check(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(), "Cannot write the tenths layout");
+    file.close();
+    ScoreboardLayoutDialog editor(helper, installed.path(), "tenths", {}, {}, {});
+    widget<QPushButton>(editor, "layoutClone")->click();
+    widget<QLineEdit>(editor, "layoutName")->setText("Tenths kept");
+    select(editor, "game_clock", "blank_digits", 0);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    select(editor, "game_clock", "dark_dots", 0);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    const auto tenths = saved(save(editor), "game_clock", "ss.t");
+    check(
+        strings(tenths["dead_segments"]) == QStringList{"a", "", "g"},
+        "Dead segments after a blank digit and a dark separator were removed: " +
+            strings(tenths["dead_segments"]).join(","));
+    check(
+        boxes(tenths["digits"]) == QList<QList<int>>{{4, 4, 20, 30}, {30, 4, 20, 30}, {64, 4, 20, 30}} &&
+            boxes(tenths["blank_digits"]) == QList<QList<int>>{{116, 4, 20, 30}} &&
+            boxes(tenths["dark_dots"]) == QList<QList<int>>{{56, 18, 3, 3}},
+        "The boxes are not the ones that were kept");
   }
 }
 } // namespace
