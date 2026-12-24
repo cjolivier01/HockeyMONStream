@@ -62,7 +62,14 @@ Program launch that draws or reads a board without saved corners plays on the
 streaming runner, whose cropper has the selector. A launch that draws no board
 and reads none opens no selector: with **Hide scoreboard** and no layout it
 plays without a scoreboard, and on AMD it stays on the runner it had. A
-detached run needs saved corners before it can read the board.
+detached run needs saved corners before it can read the board. So does a run
+with the scoreboard dialog switched off
+(`hstream_ui.show_scoreboard_dialog: false`, which the desktop passes to the
+run as `HM_NO_SCOREBOARD=1`): it opens no selector either. With a layout in
+use it stops at the first frame of a game without corners, with `Scoreboard
+readings require saved scoreboard corners. Select the board before running
+with prompts disabled.` Without a layout it saves the four zeros that switch
+the scoreboard off, and plays.
 
 The default interval is one second. A 100 ms interval can follow tenths in
 the last minute. The interval sets how often a reading is published. The
@@ -560,13 +567,32 @@ the same case for each rule above. `reading_gpu_test` also runs the kernel by
 itself for the registration flag, boxes at the board's edges and red boards.
 
 The offline reference and the GPU reader resample a digit differently, so a
-position's brightness can differ by one between them, and now and then a
+position's brightness can differ by one between them, or on a red board now
+and then by two, and now and then a
 digit at a threshold reads in one and not in the other: one field on one board
 in each of two generated suites of 696 and 632 boards, one field on one of
 1,200 real Vallco boards and none on 76 real Dublin boards. A separator lamp
 whose contrast falls between 27.5 and 28 is lit for the GPU reader and dark
 for the offline one, because the kernel rounds each pixel's contrast to a
 whole number before it compares with 28.
+The brightness was compared on 840 more generated boards, 248 of them red: in
+either of its two measures it differed by one at 871 of 12,472 digits and by
+two at one, a digit of a red board in the light it is read by, 191 for the
+GPU reader and 189 offline (an RTX 5090, the offline reader on OpenCV 4.14.0).
+
+Two tests of the reader are tagged `manual`, and no suite or wildcard runs
+them: `//scripts:read_scoreboard_test`, which is
+`scripts/read_scoreboard_test.py` under Bazel and needs NumPy, OpenCV and PyAV
+in the `python3` on `PATH`, and
+`//src/apps/hstream-cli:configurator_scoreboard_uri_test`, which seeks a file
+source on an NVIDIA GPU and checks the game time its frames are read at. Run
+them by name:
+
+```bash
+bazelisk test --config=opt --cpu=k8 --local_test_jobs=1 \
+  //scripts:read_scoreboard_test \
+  //src/apps/hstream-cli:configurator_scoreboard_uri_test
+```
 
 ### Vallco
 

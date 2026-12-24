@@ -2855,8 +2855,10 @@ What a launch gives the cropper depends on the state of the corners
   is switched off, it saves the four zeros instead and asks nobody; with
   `HSTREAM_PROGRAM_BATCH=1` it neither asks nor saves. A run that reads the
   board through a layout stops under either variable instead, with
-  `Scoreboard readings require saved scoreboard corners` (by the cropper's
-  code; not run).
+  `Scoreboard readings require saved scoreboard corners`. The four cases
+  were run on the cropper by itself in a CUDA build, a `PlayCropperPriv`
+  given the first frame of a game without corners; no AMD Program run was
+  made of the two that stop.
 - The four zeros go as they are and the overlay stays on, so that corners
   chosen later in the run are drawn. Only `show-scoreboard` off turns the
   overlay off.
