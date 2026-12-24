@@ -11684,12 +11684,12 @@ void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
     return;
   }
   if (!calibration_pending_) {
-    // The stitcher announces the rink mask of an output this window turned
-    // during the run as it announces a launch's: started, complete, then the
-    // calibration's completion. That mask belongs to the rotation. No runner
-    // restarts playback for it, so claiming it would hold the run behind the
-    // progress window and keep its outputs from being published. A failure is
-    // still claimed and reported, as a failure of the mask.
+    // The rink mask of an output this window turned during the run is the rotation's: no runner restarts
+    // playback for it, so claiming it would hold the run behind the progress window and keep its outputs
+    // from being published. A runner built before the stitcher told such a mask apart announces it as a
+    // launch's (started, complete, then the calibration's completion), and under a later one the stitching
+    // library's notice that the rink model runs on the CPU is still a start record there. Both are left to
+    // the rotation. A failure is still claimed and reported, as a failure of the mask.
     const bool rotation_mask = (stage == "rink-mask" || stage == "calibration") && liveRotationOwnsRinkMaskPass();
     if (rotation_mask && status == "started")
       appendLog(

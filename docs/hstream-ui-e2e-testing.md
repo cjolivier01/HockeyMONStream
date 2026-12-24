@@ -604,8 +604,10 @@ completion message. What the runtime log has is the stitcher's own: the
 `step=mask-readback` comes in every mask, just before the rink model is given
 the frame, `Rink-mask input reload:` for a mask of a selected time, and
 `Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
-published. A mask that fails still prints `stage=calibration status=failed`,
-with no start record before it. A stitcher with a calibration of its own
+published. A mask that fails prints `stage=calibration status=failed`
+wherever it ends, with no start record before it; one that is cancelled, or
+whose publication a newer rotation superseded, prints no record. A stitcher
+with a calibration of its own
 announces that calibration's mask as before, also where the control is turned
 during it, and so does a playing stitcher whose frame carries no authorization.
 An unpaced NVIDIA launch at time zero that calibrates keeps its stitcher for
@@ -617,7 +619,10 @@ launch's calibration: the start, then, for the first mask a stitcher made,
 `stage=rink-mask status=complete` and `stage=calibration status=complete`,
 and for a later turn of the same stitcher the start alone; the NVIDIA
 application dropped that stitcher's completion as stale. The window keeps the
-rule it was given for those records, for a runner built before the change.
+rule it was given for those records. It needs it for a runner built before the
+change, and for the stitching library's notice below, which is a start record
+under a later runner too; it can go when neither can reach the window
+(`docs/web-preview.md` has the two conditions).
 Once the runner has acknowledged a `stitched-output-epoch` the window sent,
 and while one is written and not yet answered, a `started` or `complete`
 record of the stages `rink-mask` and `calibration` claims no calibration,
@@ -625,18 +630,25 @@ opens no progress window and waits for no restart. That holds until the next
 launch. At such a start record the window writes `the pipeline is making the
 turned output's rink mask; playback goes on when the mask is made, with no
 restart` to the runtime log; a stitcher that prints no start record gets no
-such line, and the stitcher's own lines are the operator's sign of why the
-picture stands. Stop asks about publication as during any Play and finishes
+such line. With this stitcher the window tells the operator nothing while the
+picture stands for the mask, and the stitcher's own lines in the runtime log
+are the only sign of why. A record of the rotation's own, which is not built,
+would bring the line back. Stop asks about publication as during any Play and finishes
 the runner with `q`, and a run left to its end is published.
 
 A `failed` record is claimed and reported in the progress window, at the
-rink-mask stage, whether a start record came before it or not. A mask that
-ends its runner without that record is not reported as a failed mask. The
-stitcher prints the record for the failures it reports and not for every error
-of its mask block, and a runner that crashes prints none: nothing is pending
-when such a runner ends, and the operator has the transport's error state and
-the log. `docs/web-preview.md` says what the browser shows there, and what
-the failure analyzer makes of either stitcher's output.
+rink-mask stage, whether a start record came before it or not. This stitcher
+prints the record for every failure of a rotation's mask: at the game's
+settings, at the artifacts, at the input a preparation pass kept, at the copy
+to the GPU and at the publication. The report's text is the failure analyzer's
+and begins `Failed stage: calibration` beside the failed "Find the ice
+surface" row, because no record names the stage to the analyzer. A mask that
+ends without the record has not failed: it was cancelled, or a newer rotation
+superseded its publication and it is made again. A runner that crashes prints
+no record either: nothing is pending when such a runner ends, and the operator
+has the transport's error state and the log. `docs/web-preview.md` says what the
+browser shows there, and what the failure analyzer makes of either stitcher's
+output.
 
 One record of the rink-mask stage can still come during a rotation's mask on
 an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching
@@ -665,8 +677,10 @@ restart, and a calibration the run finds after an acknowledged turn, with the
 mask that follows its restart. With what this stitcher prints it covers a
 first and a second turn whose masks print the stitcher's own lines alone
 (nothing claimed, no progress window, no line of the window's, Stop with
-publication) and a mask that fails with no start record (claimed and reported
-at the rink-mask stage). At a Stop with publication it holds the request
+publication), a mask that fails with no start record (claimed and reported
+at the rink-mask stage) and one that fails before the rink model runs, with
+the timing record and the failure alone (the same, with its cause in the
+report). At a Stop with publication it holds the request
 itself: the window writes `q` to the runner. It cannot tell whether the window
 then gives the runner its stop time, because the fake runner exits on `q` at
 once; `=mask` of the hardware case holds that.

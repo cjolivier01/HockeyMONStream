@@ -2891,6 +2891,10 @@ load's. In a build with assertions compiled in, the two functions that hold the
 file's three `assert`s, `prune_detection_boxes` and `DsFieldMaskProcessFrame`,
 hand `__assert_fail` lines 61, 62 and 242 where they handed 76, 77 and 257, and
 differ in nothing else. No NVIDIA product calls `DsFieldMaskProcessSavedFrame`.
+The stitching library's function that load called,
+`load_authorized_field_mask_for_loaded_generation` (`ConfigureStitching.cpp`),
+is left where it is and has no product caller any more: only
+`FieldMaskPersistenceTest.cpp` runs it.
 The rule for what comes next is unchanged: AMD-only code stays out of that
 library, and a change to it is measured on the linked plugin, not on its
 objects alone.
@@ -3043,10 +3047,23 @@ announces no calibration for a mask it makes under a live rotation's
 authorization while it plays, on both backends: none of the three records of
 a launch's mask, and no completion message
 ([the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have what it
-prints instead and the hardware case). The rule the window was given while
+prints instead and the hardware case). `amd_live_rotation_test` holds that
+on the AMD runner: a run it turns must print no `HSTREAM_CALIBRATION` record
+from the first epoch the run admitted, and the records of a launch's own
+calibration come before that. A failure of such a mask prints the
+calibration's `failed` record wherever the mask ends, and the window claims it
+at the rink-mask stage; a cancelled mask and one whose publication a newer
+rotation superseded print no record. The window writes no line of its own
+while such a mask is made: its line came at the start record, so the operator
+has the stitcher's own lines in the runtime log and nothing else while the
+picture stands. The rule the window was given while
 stitchers announced such a mask
 ([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692))
-stays, for a runner built before that.
+stays. It guards against a runner built before that, and it leaves the
+stitching library's notice that the rink model runs on the CPU, a start record
+inside a rotation's mask on an NVIDIA GPU without room for the model, to the
+rotation; it can go when neither can reach the window
+([the three readers](web-preview.md)).
 The change is one condition in `StitcherPriv::GenerateOutput`, in the source
 both backends compile. NVIDIA's plugin built with assertions differs from the
 one before in that function alone. Its optimised build differs in more:

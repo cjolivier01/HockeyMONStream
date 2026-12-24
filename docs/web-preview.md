@@ -192,8 +192,13 @@ posts no `hstream-stitching-calibration-complete` message. Its own lines say
 what was made: `Rink-mask input reload:` for a mask of a selected time,
 `Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
 published, and the `HSTREAM_TIMING scope=calibration` records of the steps. A
-mask that fails still prints `stage=calibration status=failed`, with no start
-record before it. A stitcher with a calibration of its own announces that
+mask that fails prints `stage=calibration status=failed` wherever it ends,
+with no start record before it: at the game's settings, at the artifacts, at
+the input a preparation pass kept, at the copy to the GPU and at the
+publication. A mask that is cancelled prints no record, and neither does one
+whose publication a newer rotation superseded: the stitcher's own
+`Field-mask publication superseded` line says that, and the mask is tried
+again. A stitcher with a calibration of its own announces that
 calibration's mask as before, also where it is turned during its calibration:
 its application waits for that completion. So does a playing stitcher whose
 frame carries no authorization. A stitcher that has reported its calibration
@@ -215,11 +220,28 @@ rotation of its own, and a browser can be served by a native build from before
 the change. Three readers take these records, and two have a rule for them,
 which stays.
 
+The two rules do two things today. They are the guard against a runner built
+before the change, whose stitcher announces the mask. And they are what leaves
+the stitching library's notice to the rotation under a runner built after it:
+on an NVIDIA GPU without room for the rink model that notice is a
+`stage=rink-mask status=started` record inside a rotation's mask (below).
+Either rule can go only when both are gone: no native build from before the
+change can be that reader's runner any more (the desktop launches the CLI of
+its own build; the browser is served by whatever native is deployed), and the
+library's notice no longer prints a record of a calibration's stage during a
+rotation's mask.
+
 The desktop leaves a `started` or `complete` record of the two stages to the
 rotation it sent, and claims a `failed` one at the rink-mask stage, whether a
 start came before it or not (`docs/hstream-ui-e2e-testing.md`). With what the
 stitcher prints now it has nothing to leave: nothing is claimed, no progress
-window opens and Stop offers publication.
+window opens and Stop offers publication. It also writes nothing: its line
+`the pipeline is making the turned output's rink mask` was written at the
+start record, so with this stitcher the operator is told nothing while the
+picture stands for the mask, 3.2 to 3.3 s on the RTX 4090 and 7.5 to 15.9 s
+on the two Radeons in the runs recorded in `docs/amd-gpu.md`. The runtime log has the
+stitcher's own lines. A record of the rotation's own, under another name than
+a calibration's, would bring a line back in both interfaces; none is built.
 
 HockeyMONWeb's supervisor reads the records itself, in
 `stream/interactive.py`, and turned an earlier stitcher's into calibration
@@ -243,11 +265,15 @@ ends failed and was not cancelled, and the page reported that verdict. With
 what the stitcher prints now a run that was turned, once or more, has no such
 record: the analyzer reads no calibration in it, and a later failure of the
 run is reported with none, by both interfaces. A rotation's mask that fails is
-a failed calibration to the analyzer under either stitcher. Without a start
-record the analyzer has no stage to name for it, and the context of a launch
-that plays names none, so its report says `Failed stage: calibration` where
-the window and the supervisor mark "Find the ice surface". The window hands
-the analyzer its own stage only for a runner that sent no launch context.
+a failed calibration to the analyzer under either stitcher, because the
+stitcher prints the failure wherever such a mask ends. What each reader then
+shows differs in one word. The window marks its "Find the ice surface" row
+failed and the supervisor marks the same stage. The analyzer's text, which
+the window shows beside that row and the page shows as its verdict, begins
+`Failed stage: calibration`: without a start record the analyzer has no stage
+to name, and the context of a launch that plays names none. The window hands
+the analyzer its own stage only for a runner that sent no launch context, and
+then the text names the rink mask too.
 
 One record of the rink-mask stage can still come during a rotation's mask on
 an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching

@@ -1559,9 +1559,15 @@ What stands between the shared graph and the default:
   calibration in progress. The stitcher now announces nothing of a calibration
   for such a mask: none of the three records and no completion message, for a
   stitcher that has no calibration of its own to complete and stitches a frame
-  under a rotation's authorization (`docs/web-preview.md`). The two rules stay
-  for a runner built before that, and the analyzer reads no calibration in a
-  run that was turned. With that stitcher the desktop's hardware case passed
+  under a rotation's authorization (`docs/web-preview.md`). A failure of such
+  a mask prints the calibration's failure wherever the mask ends. The two
+  rules stay: for a runner built before that, and for the stitching library's
+  notice named below, and they can go when neither can reach their reader. The
+  analyzer reads no calibration in a run that was turned. The window writes no
+  line while such a mask is made, so the operator has the stitcher's lines in
+  the runtime log and nothing else for the seconds the picture stands; a
+  record of the rotation's own would bring one back and is not built. With
+  that stitcher the desktop's hardware case passed
   its four modes on the RTX 4090 and on both Radeons, and two of them on the
   Jetson Orin, on December 24 (`docs/amd-gpu.md`, Rotation during Play). What
   remains: a Stop with publication during the mask is published only when the
@@ -1574,9 +1580,10 @@ What stands between the shared graph and the default:
   model runs on the CPU is still a `rink-mask started` record inside such a
   mask: the two rules leave it to the rotation, and the analyzer keeps it. And
   the analyzer's report of a rotation mask that fails names the stage
-  "calibration", where the start record gave it the rink mask's; a mask that
-  ends its runner without a `failed` record is a failed run to the window and
-  to the browser, and a failed mask to neither.
+  "calibration", where the start record gave it the rink mask's, beside the
+  rink-mask row the window and the supervisor mark failed; a runner that
+  crashes during the mask prints no `failed` record and is a failed run to the
+  window and to the browser, and a failed mask to neither.
 - **`parity-qt-latency-experiment` is a local branch with one commit
   (`6c261f7e7`) and no pull request**, in the checkout `~/src/hstream` on the
   development hosts' shared home. It defers the AMD sink's latency queries
