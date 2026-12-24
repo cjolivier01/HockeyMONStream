@@ -46,9 +46,9 @@ and archive output. It is the performance-oriented counterpart to the Python
 [HockeyMON](https://github.com/cjolivier01/HockeyMON) project. Production
 calibration uses native C++/ONNX and does not invoke Python.
 
-A ROCm build of `hstream-cli` and `hstream-ui` supports saved-calibration Program playback on AMD,
-including stitching, detection, tracking, crop, native preview, audio and Program/4K HEVC archives.
-Automatic calibration and optional application features remain under development; see [AMD status and tests](docs/amd-gpu.md)
+A ROCm build of `hstream-cli` and `hstream-ui` calibrates a fresh stereo game and plays Program on AMD,
+including stitching, detection, tracking, crop, native preview, audio and HEVC or H.264 archives.
+Player analytics, Camera Experiments, Highlights and browser workflows are not on AMD yet; see [AMD status and tests](docs/amd-gpu.md)
 for supported commands, private runtime requirements and current limits.
 
 ### Who it is for
