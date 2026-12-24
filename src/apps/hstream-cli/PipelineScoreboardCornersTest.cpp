@@ -4,6 +4,8 @@
 // Only in a run in which the configurator would have given the stitcher saved corners at launch;
 // recorded so that a rebuilt stitcher is given them again; and no command names the stitcher's
 // own corners. Corners selected under an output epoch that carries its own are that epoch's too.
+// A rebuilt stitcher is given its epoch ahead of its corners, and the corners an epoch carries as
+// its own take the place of the recorded ones.
 //
 // As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
 #include "hstream/src/libs/common/Status.h"
@@ -16,7 +18,6 @@
 #include <opencv2/imgcodecs.hpp>
 #include <tiffio.h>
 
-#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -488,22 +489,96 @@ struct PipelineScoreboardCornersTestAccess {
       Check(
           *run.stitcher->writes == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
           "The first corners selected once more were not given to the stitcher as its epoch's own");
-      // A rebuilt stitcher is given what the running one has: the epoch with the corners, and the corners.
-      run.application.begin_pipeline_recreation();
-      run.BuildGraph(2.0, "a1");
-      Check(run.application.reapply_runtime_properties(), "The turned output's corners did not replay after a rebuild");
-      run.application.end_pipeline_recreation(true);
-      std::vector<std::string> replayed = *run.stitcher->writes;
-      std::sort(replayed.begin(), replayed.end());
+      // A rebuilt stitcher is given what the running one has, the epoch ahead of the corners: a stitcher takes
+      // corners for the rotation it has when it is given them, and a rebuilt one starts at the launch's.
+      const auto rebuild = [&run](const char* failure) {
+        run.application.begin_pipeline_recreation();
+        run.BuildGraph();
+        Check(run.application.reapply_runtime_properties(), failure);
+        run.application.end_pipeline_recreation(true);
+      };
+      const std::string cropped = std::string("scoreboard-perspective-polygon=") + kSelected;
+      rebuild("The turned output's corners did not replay after a rebuild");
       Check(
-          replayed == std::vector<std::string>{corners, "stitched-output-epoch=" + chosen},
-          "A rebuilt stitcher was not given the turned output's epoch and corners once each");
+          *run.stitcher->writes == std::vector<std::string>{"stitched-output-epoch=" + chosen, corners},
+          "A rebuilt stitcher was not given the turned output's epoch and then its corners, once each");
+      // The desktop sends the turned output's own angle again when its rotation control ends there: an epoch
+      // without authorization and without corners, under which both elements keep the corners they have. It is
+      // recorded behind them, and a rebuilt stitcher is still given it first.
+      const std::string same_angle = hm::stitching::serialize_live_output_epoch({2.0, "", ""});
+      Check(
+          run.application.handle_runtime_command_line("set-property hmstitcher0 stitched-output-epoch=" + same_angle),
+          "The stitcher was not given the turned output's own angle again");
+      Check(
+          run.Recorded() == std::string(kSelected) &&
+              run.Recorded("playcropper0", "scoreboard-perspective-polygon") == std::string(kSelected),
+          "An epoch without corners took the corners chosen on its output out of the record");
+      rebuild("The corners chosen on a turned output did not replay behind its own angle");
+      Check(
+          *run.stitcher->writes == std::vector<std::string>{"stitched-output-epoch=" + same_angle, corners},
+          "A stitcher rebuilt after the turned output's own angle was given its corners ahead of that epoch");
+      Check(
+          *run.cropper->writes == std::vector<std::string>{cropped},
+          "A cropper rebuilt after the turned output's own angle was not given the corners chosen on that output");
+    }
+    {
+      // Corners belong to the output they were chosen on. The epoch of the next rotation carries corners of its
+      // own, none, which both elements take in place of theirs, and the record follows it: a graph rebuilt on
+      // the second turned output, after that output's own angle was sent again, is told that there are none.
+      PipelineScoreboardCornersTestAccess run(games, "turned-twice", {true, saved});
+      const std::string turned = run.OutputGeneration(2.0);
+      const std::string none = "0,0,0,0,0,0,0,0";
+      const std::string epoch_property = "set-property hmstitcher0 stitched-output-epoch=";
+      Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      Check(
+          run.Recorded() == none && run.Recorded("playcropper0", "scoreboard-perspective-polygon") == none,
+          "A turned output's epoch did not put its own corners, none, on record for both elements");
+      run.Save(selected, turned);
+      run.Selected(kSelected, turned, "a1");
+      Check(run.Recorded() == std::string(kSelected), "The corners chosen on the turned output were not recorded");
+      Check(
+          run.application.handle_runtime_command_line(
+              epoch_property + hm::stitching::serialize_live_output_epoch({3.0, "a2", none})),
+          "The stitcher was not given the second turned output's epoch");
+      Check(
+          run.Recorded() == none && run.Recorded("playcropper0", "scoreboard-perspective-polygon") == none,
+          "The record kept corners of the output the run had left");
+      const std::string same_angle = hm::stitching::serialize_live_output_epoch({3.0, "", ""});
+      Check(
+          run.application.handle_runtime_command_line(epoch_property + same_angle),
+          "The stitcher was not given the second turned output's own angle again");
+      run.application.begin_pipeline_recreation();
+      run.BuildGraph();
+      Check(run.application.reapply_runtime_properties(), "The second turned output did not replay after a rebuild");
+      run.application.end_pipeline_recreation(true);
+      Check(
+          *run.stitcher->writes ==
+              std::vector<std::string>{
+                  "stitched-output-epoch=" + same_angle, std::string(kStitcherProperty) + "=" + none},
+          "A stitcher rebuilt on the second turned output was given corners of the first");
+      Check(
+          *run.cropper->writes == std::vector<std::string>{"scoreboard-perspective-polygon=" + none},
+          "A cropper rebuilt on the second turned output was given corners of the first");
+      // An epoch that brings corners with it, as a turn back to the completed output does before the turned
+      // output's mask is published: they are both elements' corners, and a rebuilt stitcher needs them given.
+      Check(
+          run.application.handle_runtime_command_line(
+              epoch_property + hm::stitching::serialize_live_output_epoch({2.0, "a3", kSelected})),
+          "The stitcher was not given an epoch that brings corners");
+      Check(
+          run.Recorded() == std::string(kSelected) &&
+              run.Recorded("playcropper0", "scoreboard-perspective-polygon") == std::string(kSelected),
+          "The corners an epoch brings were not recorded for both elements");
     }
     {
       // A stitcher that the launch gives no corners tones nothing, and keeps its epoch.
       PipelineScoreboardCornersTestAccess run(games, "turned-toned-by-cropper", {false, saved});
       const std::string turned = run.OutputGeneration(2.0);
       Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      Check(
+          !run.Recorded() &&
+              run.Recorded("playcropper0", "scoreboard-perspective-polygon") == std::string("0,0,0,0,0,0,0,0"),
+          "An epoch's corners were recorded for a stitcher that takes none, or not for the cropper");
       run.Save(selected, turned);
       run.stitcher->writes->clear();
       run.Selected(kSelected, turned, "a1");
@@ -511,6 +586,17 @@ struct PipelineScoreboardCornersTestAccess {
           run.stitcher->writes->empty() &&
               run.Recorded("playcropper0", "scoreboard-perspective-polygon") == std::string(kSelected),
           "A stitcher that the launch gives no corners was given its epoch again after a selection");
+    }
+    {
+      // A graph that only stitches has no cropper. Nothing is recorded for one: a replay fails on an element
+      // it does not find.
+      PipelineScoreboardCornersTestAccess run(games, "turned-stitched-only", {true, saved});
+      run.context->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+      Check(run.application.handle_runtime_command_line(turn), "The stitcher was not given the turned output's epoch");
+      Check(
+          !run.Recorded("playcropper0", "scoreboard-perspective-polygon") &&
+              run.Recorded() == std::string("0,0,0,0,0,0,0,0"),
+          "An epoch's corners were recorded for a cropper the graph does not have");
     }
     {
       // A stitcher that refuses the corners is not given an epoch that names them.
