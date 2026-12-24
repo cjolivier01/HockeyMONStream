@@ -163,9 +163,9 @@ cases:
   the corners untoned from its next frame, and the cropper takes them once
   more at the first frame that names them, which resets the reader. On the RX
   9060 XT that was the first, second or third pair behind the selector's
-  picture. The NVIDIA application gives its running stitcher the same epoch
-  and records it for a stitcher that a seek rebuilds (by the code and
-  `pipeline_scoreboard_corners_test`; not run on an NVIDIA card). A Play at
+  picture, and on an RTX 5090 the third frame. The NVIDIA application also
+  records that epoch for a stitcher that a seek rebuilds (the rebuild by the
+  code and `pipeline_scoreboard_corners_test`; no seek was run). A Play at
   another rotation drops the turned output's mask and corners and asks again.
 - A turn back to the rotation the corners were saved for brings them with it
   only while the turned output's mask is not yet published: the frames that
@@ -734,7 +734,11 @@ Around 53:32 of that game the clock stands at 4:28, which a toned board
 reads as 4:23 for seconds at a time. A run turned and selected there gave one
 reading from the selector's own picture, without the clock, and then 70
 readings over seven seconds that were right in every field, and 31 more after
-the same angle was sent again.
+the same angle was sent again. On an RTX 5090 the NVIDIA application did the
+same there: one reading without the clock, 70 right in every field from a
+board with 1.57% of its values at 250 or more, and 32 after the same angle. A
+build of it that does not give the stitcher its epoch again read 4:23 on 40
+of the 71 readings after the selection, from a board with 2.93%.
 
 ### Dublin Iceland and GSE footage
 

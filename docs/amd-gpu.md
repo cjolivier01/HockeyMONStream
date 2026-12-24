@@ -2518,7 +2518,8 @@ corners is left as it is, the launch's and the turned output's own angle sent
 again without an authorization: under it the stitcher uses the corners it is
 given. The NVIDIA application does the same in
 `remember_scoreboard_selection`, where its stitcher leaves the board untoned:
-it gives the running stitcher the epoch it records for a rebuilt one.
+it gives the running stitcher the epoch it records for a rebuilt one
+([scoreboard readings](scoreboard-readings.md) has its run on an RTX 5090).
 
 The stitcher takes corners it is given as belonging to the rotation of the
 output it was last given. This runner gives it both, on one thread, in an
