@@ -979,7 +979,7 @@ the corners chosen 225 pairs into the turned output, at 53:36.5, the picture
 the selector held once read 4:23. It now gives no reading: the reader passed
 over two frames and read 4:28 on the 33 readings after them. On an RTX 5090
 the NVIDIA application turned and selected there published nothing for three
-frames, then 72 readings right in every field from a board with 1.56% of its
+frames, then 71 readings right in every field from a board with 1.57% of its
 values at 250 or more, and 32 after the same angle. An earlier build of it
 that did not give the stitcher its epoch again read 4:23 on 40 of the 71
 readings after the selection, from a board with 2.93%.
