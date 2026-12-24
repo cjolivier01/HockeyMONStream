@@ -19,7 +19,9 @@ build --features=-set_soname
 build --host_features=-set_soname
 
 # Bazel 9 gives actions and tests a fixed PATH and no LD_LIBRARY_PATH. They get
-# the caller's, as before: tests find the programs they start on the same PATH.
+# the ones Bazel is started with, as before: tests find the programs they start
+# on the same PATH. tools/bazel, which Bazelisk runs in place of Bazel, starts
+# it with one PATH whatever the caller's is.
 build --noincompatible_strict_action_env
 
 # Tests get the caller's HOME. Bazel 6 left HOME unset: GLib and Python then
