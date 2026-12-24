@@ -304,16 +304,19 @@ bool RetireOutputOfAnotherRotation(
     char text[32];
     return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
   };
-  // With the overlay on and no scoreboard camera, the Program that follows
-  // the mask asks for the corners again: said here, where the launch drops
-  // them. A scoreboard camera has no corners to choose.
+  // Where it draws or reads the board and has no scoreboard camera, the
+  // Program that follows the mask asks for the corners again: said here,
+  // where the launch drops them. A scoreboard camera has no corners to
+  // choose, and a launch that neither draws the board nor reads it has no use
+  // for any (`ProgramScoreboardUnselected`).
   g_print(
       "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
       "again.%s\n",
       degrees(rotation).c_str(),
       degrees(*saved).c_str(),
-      had_polygon ? " The scoreboard polygon saved for that output is dropped: with the overlay on and no scoreboard "
-                    "camera, the Program that follows asks for the corners again at its first picture"
+      had_polygon ? " The scoreboard polygon saved for that output is dropped: where it draws or reads the board "
+                    "and has no scoreboard camera, the Program that follows asks for the corners again at its first "
+                    "picture"
                   : "");
   return true;
 }
@@ -1062,10 +1065,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // its own, and makes the mask again with the alignment kept. Nothing of the
     // game is written here, and a launch that must replay a recording is
     // refused below, where every launch on that way is. One refusal of the
-    // launch's own can follow the drop: an unrotated launch that draws the
-    // scoreboard, with corners saved for the other output and a Laplacian
-    // blend of other than eleven levels, is refused for the blend after the
-    // mask is made.
+    // launch's own can follow the drop: an unrotated launch that draws or
+    // reads the scoreboard, with corners saved for the other output and a
+    // Laplacian blend of other than eleven levels, is refused for the blend
+    // after the mask is made.
     if (launch.stages == LaunchStages::kProgram &&
         hm::program::SavedOutputIsOfAnotherRotation(launch.saved_game, rotation)) {
       Status(hm::program::ValidateMaskOfAnotherRotation(launch.saved_game, rotation));
