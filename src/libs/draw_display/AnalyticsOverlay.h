@@ -18,6 +18,9 @@ inline constexpr uint32_t kMaximumActiveTiles = 32768;
 inline constexpr uint32_t kMaximumTileReferences = 262144;
 inline constexpr size_t kMaximumUploadBytes = 2 * 1024 * 1024;
 inline constexpr size_t kMaximumAtlasBytes = 512 * 1024;
+inline constexpr size_t kMaximumImageBytes = 512 * 1024;
+inline constexpr uint32_t kMaximumImages = 8;
+inline constexpr uint32_t kMaximumImageSide = 128;
 inline constexpr uint32_t kTileSize = 16;
 
 struct Color {
@@ -42,9 +45,14 @@ struct ImageView {
   bool explicit_yuv_encoding{false};
   gpu::YuvEncoding yuv_encoding{};
 };
+struct Sprite {
+  const uint8_t* rgba{nullptr};
+  uint32_t width{0}, height{0};
+  std::shared_ptr<const void> owner;
+};
 
 namespace detail {
-enum class Kind : uint32_t { kLine, kDisc, kRectangle, kFill, kGlyph, kTriangle };
+enum class Kind : uint32_t { kLine, kDisc, kRectangle, kFill, kGlyph, kTriangle, kImage };
 struct Command {
   float x0, y0, x1, y1;
   Color color;
@@ -74,6 +82,8 @@ class CommandList {
   // Solid triangle with half-open shared edges, so a polygon fan blends each
   // pixel once. Either winding is accepted; degenerate triangles are rejected.
   bool AddTriangle(float x0, float y0, float x1, float y1, float x2, float y2, Color color);
+  // Scale a static RGBA sprite into [left,right) x [top,bottom). The owner keeps its pixels alive.
+  bool AddImage(float left, float top, float right, float bottom, Sprite sprite);
   // Text occupies fixed monospace cells: advance = 2/3 pixel_height. y is top,
   // not baseline. Spaces advance without emitting a glyph. Font atlas is fixed.
   bool AddText(
@@ -98,10 +108,15 @@ class CommandList {
   const detail::Command* data() const noexcept {
     return commands_.data();
   }
+  const std::vector<Sprite>& images() const noexcept {
+    return images_;
+  }
 
  private:
   bool Add(detail::Command command);
   std::vector<detail::Command> commands_;
+  std::vector<Sprite> images_;
+  size_t image_bytes_{0};
   uint32_t capacity_, glyph_capacity_, glyphs_{0};
   uint64_t rejected_{0};
 };

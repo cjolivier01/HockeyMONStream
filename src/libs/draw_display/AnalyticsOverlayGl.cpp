@@ -27,6 +27,9 @@ static_assert(
     detail::kGlyphWidth == 32 && detail::kGlyphHeight == 48 && detail::kAtlasColumns == 16 &&
     detail::kAtlasWidth == 512 && detail::kAtlasHeight == 576);
 static_assert(static_cast<int>(Kind::kGlyph) == 4);
+static_assert(static_cast<int>(Kind::kImage) == 6);
+constexpr int kSpriteAtlasWidth = 512, kSpriteAtlasHeight = 256, kSpriteCell = 128;
+static_assert(kSpriteAtlasWidth * kSpriteAtlasHeight * 4 == kMaximumImageBytes);
 
 struct Bounds {
   float left, top, right, bottom;
@@ -77,6 +80,7 @@ void main() {
 )GLSL";
 constexpr char kFragmentShader[] = R"GLSL(#version 120
 uniform sampler2D atlas;
+uniform sampler2D sprites;
 uniform vec4 viewport_mapping;
 varying vec2 pixel;
 varying vec4 ends;
@@ -91,7 +95,29 @@ float sample_cell(vec2 origin, vec2 xy) {
   if (xy.x < 0.0 || xy.x >= 32.0 || xy.y < 0.0 || xy.y >= 48.0) return 0.0;
   return texture2D(atlas, (origin + xy + vec2(0.5)) / vec2(512.0, 576.0)).r;
 }
+vec4 sample_sprite_texel(vec2 cell, vec2 source, vec2 xy) {
+  if (xy.x < 0.0 || xy.x >= source.x || xy.y < 0.0 || xy.y >= source.y) return vec4(0.0);
+  vec4 value = texture2D(sprites, (cell + xy + vec2(0.5)) / vec2(512.0, 256.0));
+  return vec4(value.rgb * value.a, value.a);
+}
+vec4 sample_sprite(vec2 cell, vec2 source, vec2 uv) {
+  vec2 base = floor(uv), f = fract(uv);
+  vec4 value = mix(mix(sample_sprite_texel(cell, source, base), sample_sprite_texel(cell, source, base + vec2(1, 0)), f.x),
+                   mix(sample_sprite_texel(cell, source, base + vec2(0, 1)),
+                       sample_sprite_texel(cell, source, base + vec2(1, 1)), f.x), f.y);
+  if (value.a > 0.0) value.rgb /= value.a;
+  return value;
+}
 void main() {
+  if (params.x > 5.5) {
+    float sprite = floor(params.z + 0.5);
+    vec2 cell = vec2(mod(sprite, 4.0) * 128.0, floor(sprite / 4.0) * 128.0);
+    vec2 uv = (pixel - ends.xy) * point3 / (ends.zw - ends.xy) - vec2(0.5);
+    vec4 ink = sample_sprite(cell, point3, uv);
+    if (ink.a <= 0.0) discard;
+    gl_FragColor = ink;
+    return;
+  }
   float coverage = 0.0;
   if (params.x > 4.5) {
     vec2 exact_pixel = vec2(gl_FragCoord.x-viewport_mapping.x,viewport_mapping.y-gl_FragCoord.y)*viewport_mapping.zw;
@@ -148,7 +174,7 @@ struct SavedState {
     GLfloat current[4];
   };
   std::array<Attribute, 5> attributes;
-  GLint program, array_buffer, element_buffer, active_texture, texture, unpack_buffer;
+  GLint program, array_buffer, element_buffer, active_texture, texture, sprite_texture, unpack_buffer;
   GLint unpack_alignment, unpack_row_length, unpack_skip_rows, unpack_skip_pixels;
   SavedState() {
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);
@@ -157,6 +183,9 @@ struct SavedState {
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &sprite_texture);
+    glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack_alignment);
     glGetIntegerv(GL_UNPACK_ROW_LENGTH, &unpack_row_length);
@@ -193,6 +222,8 @@ struct SavedState {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, element_buffer);
     glUseProgram(program);
     glBindTexture(GL_TEXTURE_2D, texture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, sprite_texture);
     glActiveTexture(active_texture);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack_buffer);
     glPixelStorei(GL_UNPACK_ALIGNMENT, unpack_alignment);
@@ -228,12 +259,13 @@ const char* Remedy(GlRenderStatus status) {
 struct GlCompositor::State {
   GLXContext context{nullptr};
   Display* display{nullptr};
-  GLuint program{0}, atlas{0}, index{0};
+  GLuint program{0}, atlas{0}, sprites{0}, index{0};
   std::array<GLuint, 3> buffers{};
   GLint extent{-1}, viewport_mapping{-1};
   size_t slot{0};
   bool poisoned{false}, font_failed{false};
   std::vector<Vertex> vertices;
+  std::vector<Sprite> images;
   ~State() {
     if (!context || glXGetCurrentContext() != context || glXGetCurrentDisplay() != display)
       return;
@@ -242,6 +274,8 @@ struct GlCompositor::State {
       glDeleteBuffers(1, &index);
     if (atlas)
       glDeleteTextures(1, &atlas);
+    if (sprites)
+      glDeleteTextures(1, &sprites);
     if (program)
       glDeleteProgram(program);
   }
@@ -368,6 +402,7 @@ GlRenderResult GlCompositor::Render(float width, float height, const CommandList
         state.viewport_mapping = glGetUniformLocation(state.program, "viewport_mapping");
         glUseProgram(state.program);
         glUniform1i(glGetUniformLocation(state.program, "atlas"), 0);
+        glUniform1i(glGetUniformLocation(state.program, "sprites"), 1);
         for (size_t i = 0; i < kMaximumCommands; ++i) {
           const uint16_t base = i * 4;
           const uint16_t quad[6] = {
@@ -425,10 +460,63 @@ GlRenderResult GlCompositor::Render(float width, float height, const CommandList
         if (error())
           return result;
       }
+      const bool images_changed = state.images.size() != commands.images().size() ||
+          !std::equal(state.images.begin(),
+                      state.images.end(),
+                      commands.images().begin(),
+                      [](const Sprite& a, const Sprite& b) {
+                        return a.owner == b.owner && a.rgba == b.rgba && a.width == b.width && a.height == b.height;
+                      });
+      if (images_changed && !commands.images().empty()) {
+        std::vector<uint8_t> pixels(kMaximumImageBytes, 0);
+        for (size_t index = 0; index < commands.images().size(); ++index) {
+          const auto& sprite = commands.images()[index];
+          const size_t cell_x = (index % 4) * kSpriteCell, cell_y = (index / 4) * kSpriteCell;
+          for (uint32_t y = 0; y < sprite.height; ++y)
+            std::memcpy(
+                pixels.data() + (cell_y + y) * kSpriteAtlasWidth * 4 + cell_x * 4,
+                sprite.rgba + size_t(y) * sprite.width * 4,
+                sprite.width * 4);
+        }
+        if (!state.sprites)
+          glGenTextures(1, &state.sprites);
+        glBindTexture(GL_TEXTURE_2D, state.sprites);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+        state.images = commands.images();
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA8,
+            kSpriteAtlasWidth,
+            kSpriteAtlasHeight,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            pixels.data());
+        ++counters_.atlas_uploads;
+        counters_.atlas_bytes += pixels.size();
+        if (error())
+          return result;
+      } else if (images_changed) {
+        state.images.clear();
+      }
       glUseProgram(state.program);
       glUniform2f(state.extent, width, height);
       glUniform4f(
           state.viewport_mapping, viewport[0], viewport[1] + viewport[3], width / viewport[2], height / viewport[3]);
+      if (state.sprites) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, state.sprites);
+        glActiveTexture(GL_TEXTURE0);
+      }
       glBindTexture(GL_TEXTURE_2D, state.atlas);
       glBindBuffer(GL_ARRAY_BUFFER, state.buffers[state.slot]);
       state.slot = (state.slot + 1) % state.buffers.size();

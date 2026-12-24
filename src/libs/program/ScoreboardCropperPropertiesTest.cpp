@@ -159,6 +159,9 @@ int main(int argc, char** argv) {
     reading["rink"]["scoreboard"]["display"] = "both";
     reading["rink"]["scoreboard"]["readings"]["per_second"] = 30;
     reading["rink"]["scoreboard"]["teams"]["home"]["name"] = "O'Brien & Sons (U18)-AAA";
+    const std::string icon =
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In-KAAAAEUlEQVR4nGP4z8Dwn-E_QwMAEHkDfiHA_Y0AAAAASUVORK5CYII";
+    reading["rink"]["scoreboard"]["teams"]["home"]["icon"] = icon;
     reading["rink"]["scoreboard"]["teams"]["away"]["color"] = "#ac001C";
     result = resolve(
         reading,
@@ -216,8 +219,17 @@ int main(int argc, char** argv) {
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
             payload->per_second == 30 && !payload->log_readings && payload->teams &&
             payload->teams->home.name == "O'Brien & Sons (U18)-AAA" && payload->teams->away.name == "null" &&
-            payload->teams->home.rgb == 0x07ffab && payload->teams->away.rgb == 0xac001c,
-        "The cropper must receive the admitted layout, rate, and exact team labels");
+            payload->teams->home.rgb == 0x07ffab && payload->teams->away.rgb == 0xac001c && payload->teams->home.icon &&
+            payload->teams->home.icon->encoded == icon &&
+            payload->teams->home.icon->rgba == std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 128} &&
+            !payload->teams->away.icon,
+        "The cropper must receive the admitted layout, rate, and exact team labels and logos");
+    const auto round_trip = hm::program::DecodeReadingProperty(hm::program::EncodeReadingProperty(*payload));
+    Check(
+        round_trip.ok() && round_trip->teams && round_trip->teams->home.icon &&
+            round_trip->teams->home.icon->encoded == icon &&
+            round_trip->teams->home.icon->rgba == payload->teams->home.icon->rgba,
+        "The native scoreboard property did not preserve the encoded logo through a round trip");
     const auto logging = resolve(reading, {"rink.scoreboard.readings.log=true"});
     Check(logging.ok(), logging.status().ToString());
     const auto logging_payload = hm::program::DecodeReadingProperty(Entries(logging->text).at("scoreboard-readings"));
