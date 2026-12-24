@@ -5770,8 +5770,8 @@ does for the shipped runners.
 Saved corners are coordinates in one stitched output. This runner produces the
 saved calibration's output turned by the launch's post-stitch rotation, refuses
 corners saved for another, and stops if a frame carries an output its stitcher
-was not given: the launch's, or one a rotation during the run gave it. With the scoreboard camera off and the
-overlay on, a game whose scoreboard was never selected is not refused: the
+was not given: the launch's, or one a rotation during the run gave it. With the scoreboard camera off, a
+game whose scoreboard is drawn or read and was never selected is not refused: the
 cropper is given the placement and no corners, and asks for them at its first
 picture as it does for the NVIDIA application. A game switched off by the four
 zeros keeps the overlay and its placement too, so that corners chosen while it
@@ -6218,7 +6218,8 @@ commands — is still not implemented here. The desktop cannot start this binary
 playback: it names an application YAML, which this entry point refuses. It
 reaches the shared graph through the standard CLI, which takes that file: for
 a run that records telemetry, whose stitched output is rotated after
-stitching or whose scoreboard has no saved corners, and for any run when
+stitching or that draws or reads a scoreboard without saved corners, and for
+any run when
 `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
 ([below](#asking-the-standard-cli-for-the-shared-graph)). The cases that
 qualify the previews launch the runner with the desktop's arguments and
