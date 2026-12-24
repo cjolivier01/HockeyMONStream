@@ -124,12 +124,184 @@ void streamWindows() {
       bounded.toPlainText().size() <= 256 && bounded.toPlainText().endsWith("second line"),
       "The total retained character count exceeds its cap");
 }
+
+// Only the reader moves a log sideways. Output, a selection put back after an
+// update, showing and resizing leave it at the left edge, or where they put it
+// while the lines in view reach that far, and a different source starts at the
+// left edge.
+void sideways() {
+  const QString wide = QString(400, 'x') + " end";
+  const auto at = [](QAbstractScrollArea& log, int position, const char* step) {
+    pump();
+    require(log.horizontalScrollBar()->maximum() > 60, "Fixture needs output wider than its view");
+    if (log.horizontalScrollBar()->value() != position)
+      throw std::runtime_error(std::string("Log moved sideways: ") + step);
+  };
+
+  // Qt scrolls a text view to its cursor when it first appears. The cursor is at
+  // the end of the last line, and the last line here is wider than the view. The
+  // view is made shorter before it appears, so only that scroll shows the last line.
+  RichLogTextEdit rich;
+  rich.setReadOnly(true);
+  rich.setLineWrapMode(QTextEdit::NoWrap);
+  rich.document()->setMaximumBlockCount(60);
+  rich.resize(500, 400);
+  for (int line = 0; line < 80; ++line)
+    rich.append(QString("Startup output %1").arg(line));
+  rich.append("Startup command " + wide);
+  rich.resize(500, 180);
+  rich.show();
+  at(rich, 0, "a rich log is first shown");
+  require(
+      rich.verticalScrollBar()->maximum() > 0 && rich.cursorRect().top() >= 0 &&
+          rich.cursorRect().bottom() <= rich.viewport()->height(),
+      "A rich log did not open at its newest output");
+  rich.horizontalScrollBar()->setValue(50);
+  rich.hide();
+  rich.show();
+  at(rich, 50, "a rich log is shown again after the reader scrolled sideways");
+
+  LogTextEdit log;
+  log.setReadOnly(true);
+  log.setLineWrapMode(QPlainTextEdit::NoWrap);
+  log.setMaximumBlockCount(100);
+  log.resize(500, 180);
+  for (int line = 0; line < 150; ++line)
+    log.appendLogText(QString("Hidden output %1 ").arg(line) + wide);
+  log.show();
+  at(log, 0, "first show");
+  log.appendLogText("Shown output " + wide);
+  at(log, 0, "append");
+  log.resize(400, 140);
+  at(log, 0, "resize");
+  QString snapshot;
+  for (int line = 0; line < 150; ++line)
+    snapshot += QString("Snapshot %1 ").arg(line) + wide + "\n";
+  log.setLogText(snapshot, "first");
+  log.horizontalScrollBar()->setValue(50);
+  // An append forgets the last snapshot, so the snapshot that extends it comes first.
+  log.setLogText(snapshot + "Extended " + wide, "first");
+  at(log, 50, "extended snapshot after the reader scrolled sideways");
+  log.setLogText("Replaced " + wide + "\n" + snapshot, "first");
+  at(log, 50, "replaced snapshot after the reader scrolled sideways");
+  log.appendLogText("While reading the end of a line " + wide);
+  at(log, 50, "append after the reader scrolled sideways");
+  log.hide();
+  log.appendLogText("Hidden while reading " + wide);
+  log.show();
+  at(log, 50, "show after the reader scrolled sideways");
+  log.setLogText(snapshot, "second");
+  at(log, 0, "a different source");
+
+  LogWindowTextEdit stream(512 * 1024);
+  stream.setLineWrapMode(QPlainTextEdit::NoWrap);
+  stream.resize(500, 180);
+  stream.show();
+  const auto format = [](const QString& text, bool) { return text.toHtmlEscaped(); };
+  quint64 end = 0;
+  const auto feed = [&](const QString& text) {
+    const QByteArray bytes = text.toUtf8();
+    stream.updateWindow("job", "one", window(bytes, end), "Waiting", format);
+    end += bytes.size();
+  };
+  for (int line = 0; line < 40; ++line)
+    feed(QString("Stream output %1 ").arg(line) + wide + "\n");
+  at(stream, 0, "stream");
+  // The reader scrolls right to select the end of a line and comes back. Each
+  // update puts that selection back, and Qt scrolls to a selection it is given.
+  stream.setTextCursor(stream.document()->find("end"));
+  require(stream.horizontalScrollBar()->value() > 0, "Fixture needs a selection out of view");
+  stream.horizontalScrollBar()->setValue(0);
+  feed("Stream output with a selection " + wide + "\n");
+  at(stream, 0, "stream update with a selection out of view");
+  require(stream.textCursor().selectedText() == "end", "A stream update lost the reader's selection");
+  stream.horizontalScrollBar()->setValue(50);
+  feed("Stream output while reading the end of a line " + wide + "\n");
+  at(stream, 50, "stream update after the reader scrolled sideways");
+
+  // Qt measures a QPlainTextEdit's lines as it draws them and sizes the sideways
+  // range from those. A new width or a replaced text starts that over from the
+  // newest lines, which are short here. The reader is at the one wide line, away
+  // from the tail and halfway along it.
+  QString mixed_text;
+  for (int line = 0; line < 30; ++line)
+    mixed_text += QString("Short line %1\n").arg(line);
+  mixed_text += "The one wide line " + wide + "\n";
+  for (int line = 0; line < 30; ++line)
+    mixed_text += QString("Short line after %1\n").arg(line);
+  const auto reading = [](QPlainTextEdit& view, int position, const char* step) {
+    pump();
+    if (view.horizontalScrollBar()->value() != position ||
+        !view.cursorForPosition({2, 2}).block().text().startsWith("The one wide line"))
+      throw std::runtime_error(std::string("Log left the line the reader was on: ") + step);
+  };
+  LogTextEdit mixed;
+  mixed.setReadOnly(true);
+  mixed.setLineWrapMode(QPlainTextEdit::NoWrap);
+  mixed.resize(500, 180);
+  mixed.setLogText(mixed_text, "mixed");
+  mixed.show();
+  pump();
+  mixed.verticalScrollBar()->setValue(30);
+  const int range = mixed.horizontalScrollBar()->maximum();
+  const int halfway = range / 2;
+  require(halfway > 200, "Fixture needs a line much wider than its view");
+  mixed.horizontalScrollBar()->setValue(halfway);
+  reading(mixed, halfway, "fixture");
+  mixed.resize(600, 180);
+  reading(mixed, halfway, "a wider view");
+  require(mixed.horizontalScrollBar()->maximum() == range - 100, "A wider view left a range that is not the text's");
+  mixed.resize(450, 180);
+  reading(mixed, halfway, "a narrower view");
+  require(mixed.horizontalScrollBar()->maximum() == range + 50, "A narrower view left a range that is not the text's");
+  mixed.hide();
+  mixed.resize(600, 180);
+  mixed.show();
+  reading(mixed, halfway, "shown again wider");
+  // A view wide enough for the wide line has no sideways range. The log is then
+  // at its left edge, and stays there when the view is narrow again.
+  mixed.resize(mixed.horizontalScrollBar()->maximum() + mixed.width() + 200, 180);
+  pump();
+  require(
+      mixed.horizontalScrollBar()->value() == 0 && mixed.horizontalScrollBar()->minimum() == 0 &&
+          mixed.horizontalScrollBar()->maximum() == 0,
+      "A view wide enough for every line kept a sideways position");
+  mixed.resize(500, 180);
+  pump();
+  require(mixed.horizontalScrollBar()->value() == 0, "A narrower view moved the log away from its left edge");
+  // A replaced text, read from its top, where the wide line is the second in view.
+  const QString top = "Short line above\nThe one wide line " + wide + "\n";
+  mixed.setLogText(top + mixed_text, "mixed");
+  mixed.verticalScrollBar()->setValue(0);
+  pump();
+  require(mixed.horizontalScrollBar()->maximum() >= halfway, "Fixture needs the wide line in view");
+  mixed.horizontalScrollBar()->setValue(halfway);
+  mixed.setLogText(top + "Short line between\n" + mixed_text, "mixed");
+  pump();
+  require(
+      mixed.horizontalScrollBar()->value() == halfway &&
+          mixed.cursorForPosition({2, 2}).block().text() == "Short line above",
+      "A replaced snapshot left the place the reader was at");
+
+  LogWindowTextEdit mixed_stream(512 * 1024);
+  mixed_stream.setLineWrapMode(QPlainTextEdit::NoWrap);
+  mixed_stream.resize(500, 180);
+  mixed_stream.show();
+  mixed_stream.updateWindow("job", "one", window(mixed_text.toUtf8()), "Waiting", format);
+  pump();
+  mixed_stream.verticalScrollBar()->setValue(30);
+  mixed_stream.horizontalScrollBar()->setValue(halfway);
+  reading(mixed_stream, halfway, "stream fixture");
+  mixed_stream.resize(600, 180);
+  reading(mixed_stream, halfway, "a wider stream view");
+}
 } // namespace
 
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   try {
     streamWindows();
+    sideways();
     LogTextEdit log;
     log.setReadOnly(true);
     log.setMaximumBlockCount(100);
@@ -208,7 +380,7 @@ int main(int argc, char** argv) {
     log.editLog([&] { log.clear(); }, true);
     log.setLogText(crlf, "crlf");
     require(log.toPlainText() == "first\nsecond\nthird\n", "Clearing retained a stale snapshot cache");
-    std::cout << "Log tail, manual scroll, bounded history, resize, hidden updates and reset passed\n";
+    std::cout << "Log tail, manual and sideways scroll, bounded history, resize, hidden updates and reset passed\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

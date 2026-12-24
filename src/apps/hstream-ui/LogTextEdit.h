@@ -2,16 +2,35 @@
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QScopedValueRollback>
+#include <QtGui/QAbstractTextDocumentLayout>
 #include <QtGui/QTextBlock>
 #include <QtGui/QTextCursor>
 #include <QtGui/QTextDocumentFragment>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollBar>
+#include <QtWidgets/QTextEdit>
 
 #include <algorithm>
 #include <functional>
 #include <optional>
 #include <utility>
+
+// The main runtime log is rich text. Qt scrolls a QTextEdit to its editing
+// cursor the first time it is shown, and a log's cursor has travelled with the
+// appended text to the end of the last line. Going down to the newest line is
+// wanted. Going sideways to the end of a line wider than the view is not: only
+// the reader moves a log sideways.
+class RichLogTextEdit : public QTextEdit {
+ public:
+  using QTextEdit::QTextEdit;
+
+ protected:
+  void showEvent(QShowEvent* event) override {
+    const int horizontal = horizontalScrollBar()->value();
+    QTextEdit::showEvent(event);
+    horizontalScrollBar()->setValue(horizontal);
+  }
+};
 
 // Match the main runtime log: follow new output until the reader scrolls away,
 // then resume only when they return to the tail. Document edits are not scrolling.
@@ -129,10 +148,27 @@ class LogTextEdit : public QPlainTextEdit {
     change();
     const int restore = reader.isNull() ? vertical : reader.block().firstLineNumber() + withinBlock;
     verticalScrollBar()->setValue(follows_tail_ ? verticalScrollBar()->maximum() : restore);
-    horizontalScrollBar()->setValue(reset ? 0 : horizontal);
+    restoreSideways(reset ? 0 : horizontal);
   }
 
  private:
+  // Qt measures the lines of a QPlainTextEdit as it draws them and sizes the
+  // sideways range from the lines measured so far. A new width or a replaced
+  // text starts that over from the newest lines, so the range can stop short of
+  // a position the lines in view still reach. Measure those lines first, and
+  // give the bar the range Qt gives it from what is measured.
+  void restoreSideways(int position) {
+    QScrollBar* bar = horizontalScrollBar();
+    if (position > bar->maximum()) {
+      const int bottom = viewport()->height();
+      for (QTextBlock block = firstVisibleBlock(); block.isValid(); block = block.next())
+        if (blockBoundingGeometry(block).translated(contentOffset()).top() > bottom)
+          break;
+      bar->setRange(0, int(document()->documentLayout()->documentSize().width()) - viewport()->width());
+    }
+    bar->setValue(position);
+  }
+
   void scrollToTail() {
     if (!follows_tail_)
       return;
