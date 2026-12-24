@@ -426,7 +426,8 @@ void CheckSettings() {
       Check(options.ok() && options->per_second == uint64_t(value), "Lost a rate the reader accepts");
       Check(options->profile.empty() != reading, "A rate changed which layout is in use");
     }
-    for (const char* text : {"0", "1001", "1.5", "-1", "1e2", "0x10", "ten", ""}) {
+    // Twenty digits are more than any number the rate could be read into holds.
+    for (const char* text : {"0", "1001", "1.5", "-1", "1e2", "0x10", "ten", "", "99999999999999999999"}) {
       board["readings"]["per_second"] = text;
       Check(names(ResolveReadingSettings(config).status(), rate), "Accepted a rate that is not 1 to 1000 in digits");
     }

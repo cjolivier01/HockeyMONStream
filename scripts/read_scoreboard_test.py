@@ -193,12 +193,20 @@ def write_video(path, boards):
 
 
 def read_recording(path, layout, per_second):
-    """The records the reader prints for a file that holds the whole board, and how many frames it read."""
+    """The records the reader prints for a file that holds the whole board, and how many frames it read.
+
+    The filter is given each read of a video, and nothing at a frame that is published without one.
+    A still is published as it reads, without the filter.
+    """
     args = SimpleNamespace(input=path, layout=layout, geometry=None, per_second=per_second, inspect=None)
     output = io.StringIO()
     counted = mock.patch.object(read_scoreboard, "read_fields", wraps=read_scoreboard.read_fields)
-    with counted as read, contextlib.redirect_stdout(output):
+    push = read_scoreboard.ReadingFilter.push
+    given = mock.patch.object(read_scoreboard.ReadingFilter, "push", autospec=True, side_effect=push)
+    with counted as read, given as pushed, contextlib.redirect_stdout(output):
         read_scoreboard.run(args)
+    if pushed.call_count != (read.call_count if per_second else 0):
+        raise AssertionError(f"the filter was given {pushed.call_count} reads of {read.call_count}")
     return [json.loads(line) for line in output.getvalue().splitlines()], read.call_count
 
 
@@ -1068,9 +1076,13 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(below, [0, 66733333, 1034366666, 1067733333])
         # The step is 1 s / rate in whole nanoseconds, rounded down, as a frame's time is: 60 a second is
         # due at every frame of a recording at 60, 16,666,666 ns after its first.
-        sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(7)]
-        every = list(frames_to_read(sixty, 60, tuple(SIZE), lambda time_ns: False))
+        sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(120)]
+        every = list(frames_to_read(sixty[:7], 60, tuple(SIZE), lambda time_ns: False))
         self.assertEqual([time_ns for time_ns, _, _, _ in every], [pts * 10**9 // 60 for pts in range(7)])
+        # 30 a second is due 33,333,333 ns apart, at every other frame of that recording. A step kept in
+        # whole milliseconds would be a frame early by frame 99.
+        other = [time_ns for time_ns, _, _, _ in frames_to_read(sixty, 30, tuple(SIZE), lambda time_ns: False)]
+        self.assertEqual(other, [pts * 10**9 // 60 for pts in range(0, 120, 2)])
         for change in ({"pts": 0}, {"pts": None}, {"is_corrupt": True}, {"height": 121}):
             invalid = frame(14)
             invalid.__dict__.update(change)
@@ -1200,6 +1212,18 @@ class ScoreboardTest(unittest.TestCase):
                 expected = "12:35" if frame < 42 or frame >= 102 else None if frame == 42 else "45.3"
                 self.assertEqual(clock, expected, frame)
             self.assertEqual(records[8]["fields"]["game_clock"], {"display": "45.3", "milliseconds": 45300})
+            # A reading holds what the filter gives at its frame's own time, and the filter is given the
+            # same reads whatever the rate. These rates are due between two frames of that recording: each
+            # publishes, at a frame it shares with a rate that publishes every frame, the same reading.
+            every, _ = read_recording(tenths, layout, 1000)
+            self.assertEqual(len(every), 120)
+            every = {record["time_ns"]: record["fields"] for record in every}
+            for per_second in (10, 59, 29, 7):
+                some, read = read_recording(tenths, layout, per_second)
+                self.assertEqual(read, 5 + 63 + 4, per_second)
+                self.assertLess(len(some), 120, per_second)
+                for record in some:
+                    self.assertEqual(record["fields"], every[record["time_ns"]], (per_second, record["time_ns"]))
             # The board goes dark after two reads. A number stays for one second after the read that
             # confirmed it and a clock for 260 ms. Then the field is unknown.
             dark = root / "dark.mkv"
