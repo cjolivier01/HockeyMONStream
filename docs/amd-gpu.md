@@ -1129,8 +1129,9 @@ that a loaded module and the host enforce the same admission rules.
 Both columns describe the default ROCm CLI. Where the opt-in
 `hstream-cli-streaming` has a row's remaining item whole, the row says so.
 It has part of some of the others — the stitched archive sink, the stitcher's
-three tone properties, and the live controls less the scoreboard selector's
-two, which it refuses — and
+three tone properties, and the live controls less one property, the
+scoreboard's corners, which Program refuses (`scoreboard-reselect` opens the
+selector there; Stitched playback, which has no cropper, refuses both) — and
 the feature table in
 [the parity design](gpu-backend-parity-design.md#feature-ownership) is what
 separates the two runners item by item.
@@ -2281,8 +2282,9 @@ The preview cases failed on the size they expected of the Stitched preview,
 as they did on an unrotated game
 ([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)). The
 cases were given the runner's sizes since
-([the desktop's cases on the shared graph](gpu-backend-parity-design.md#the-desktops-cases-on-the-shared-graph))
-and have not been run on a rotated game again.
+([the desktop's cases on the shared graph](gpu-backend-parity-design.md#the-desktops-cases-on-the-shared-graph)),
+and with rotation during Play the streaming runner's lists ran on a game saved
+at 3 degrees again, on the Radeon 780M: its five preview cases passed there.
 
 `amd_one_pass_calibration_test` and `amd_managed_telemetry_test` run the CLI's
 calibration entry and its launch, and passed on both GPUs with the launch at
@@ -2390,7 +2392,10 @@ puts out a frame of it. While one is pending:
   and its mask stay current after it.
 - `@capture-preview-frame` waits as a pause does, for the frames the stitcher
   has put out and not for the mask, and is answered while the worker works
-  with the picture the window shows.
+  with the picture the window shows. In a paused run it waits for nothing: the
+  first frame of an output whose mask was finished during the pause waits for
+  the resume, and the capture is answered with the picture the window had
+  when the run was paused.
 - A request for a scoreboard selection is refused by name
   ([below](#the-scoreboards-corners-and-a-rotation)).
 - A Stop, a time limit or the recording's end lets the pass finish: the mask is
@@ -2490,6 +2495,15 @@ Program's property commands now refuse `scoreboard-perspective-polygon` alone:
 the corners are the selector's to save. Stitched playback, which has no
 cropper, refuses the request for a selection too.
 
+One window in the cropper is left as `master` has it, for whoever touches it
+next. The cropper ends a selection by posting the end of its phase and then
+clearing its own flag (`SelectionActivity`'s destructor in `playcropper.cpp`),
+and it drops a request that finds the flag set. A request set between those
+two statements is acknowledged and dropped after the watch has ended the page:
+no page opens for it, the watch goes on expecting one, and with this change
+every epoch is refused meanwhile, until the next request's page has been
+answered. The two statements are adjacent, and no run has shown it.
+
 #### When the stitcher is given an epoch
 
 Given another epoch, the stitcher's worker makes that output's mask when it
@@ -2505,6 +2519,13 @@ stitcher an epoch once no such frame is on its way (`OutputEpochs::Unread`):
   its way to the stitcher or inside it included, because the stitcher reads
   its epoch when it begins a pair. An epoch that is here before the run's
   first pair is given at once, and the first frame is the changed output's.
+  That frame carries the authorization it was turned under, and the reader
+  takes the mask that epoch published for it. A run that follows its own
+  calibration holds the first mask it loads to the one the calibration
+  selected, and asks that of a frame without an authorization alone: a script
+  that turns such a run before its first pair gets the turned output too. No
+  window can, since the calibration dialog is modal until the restart is
+  acknowledged, and no hardware case does: the reader's row holds it.
 - After a change, the changed output's first frame, from the publication of
   its mask (the game then names an output the run has pending and has not
   played) until that frame has passed the reader. With a stitched archive a
@@ -2561,15 +2582,34 @@ authorization for another output does not own this output's mask: the load
 refuses a saved mask that is not the frame's output's, and NVIDIA's reader
 takes the frame. What is pending is read before the mask and after it, under
 the settings' lock, and the mask is taken where both reads agree; where an
-authorization was written in between, the mask is read again. That read of the
-settings is in a source of its own, `gst-fieldmask/PlayedMaskLoad.cpp`: in the
-reader's file, which NVIDIA's plugin compiles, the settings' parser changed how
-the compiler laid out functions NVIDIA runs, and with the load moved out the
-file's object differs from `master`'s in the reader alone. The window
+authorization was written in between, the mask is read again. Three changes
+during one frame's reads are followed; a fourth ends the run by name. The window
 writes its next authorization only once the command before it is answered
 (`flushScheduledRuntimeControls`), and the first command's answer waits for
 the run's first frame, so a control turned away and back as the run starts
 cannot name that frame's own output before the frame has its mask.
+
+None of this is in NVIDIA's plugin. The rule for which saved mask a frame
+takes is `gst-fieldmask/PlayedMaskReader.cpp`, and the read of the settings is
+`gst-fieldmask/PlayedMaskLoad.cpp`: a library of their own, `:played_mask`,
+which the AMD mask element and the reader's test link. The reader fills the
+shared context with the frame's mask under the frame's own names and then
+calls the shared `DsFieldMaskProcessSavedFrame`, which loads only for names
+its context does not hold: it checks the frame's size, prunes and attaches.
+That function's own load, the one playback had before an output could be
+turned during a run, is still in `dsfieldmask_lib.cpp`, and nothing reaches
+it. It stays because `libnvdsgst_dsfieldmask.so` compiles that file and links
+its library whole, and both ways of putting this change's code there changed
+functions NVIDIA runs without a line of theirs being touched. In the reader's
+file, the settings' parser changed how the compiler laid out the file's other
+functions. In a source of its own inside the same library, the parser's header
+functions were the first copies the plugin's link met, and the linker gave
+them to every caller in the plugin: sixteen functions, thirteen of them
+reached from NVIDIA's own reader. Now that file differs from `master`'s in one
+thing, the context's layout, which is in a header (`dsfieldmask_ctx.h`)
+included in its place, and the plugin is `master`'s file byte for byte on x86
+and in the Jetson configuration. A change that is free to alter the plugin can
+take the unreached load out of the shared reader.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
@@ -5904,11 +5944,14 @@ otherwise `stale-generation` to a generation that is not newer than that of
 the last seek it handed on. The runner's own refusals are tried in this
 order. A run with an archive answers `local-render-required`, as before,
 whether or not it records. A run that records its telemetry answers
-`recording-telemetry`: its database holds one run from start to end. A place
-named outright that lies past the run's horizon answers
+`recording-telemetry`: its database holds one run from start to end. A run
+that replays a recording's observations answers `historical-telemetry`. A
+place named outright that lies past the run's horizon answers
 `position-out-of-range`. A jump is not refused for its place: a target
-outside the run is moved to the nearer end of it. Last, a run whose rotation
-during Play is still pending answers `rotation-pending`.
+outside the run is moved to the nearer end of it. Then a run whose rotation
+during Play is still pending answers `rotation-pending`. Last, a run that has
+not settled while its scoreboard selector is open, or is to open at the
+cropper's next picture, answers `scoreboard-selection`.
 
 A seek that moves the run ends the parser's turn, in both AMD runners: the
 run looks at where the seek put it before the next queued command is taken. A
