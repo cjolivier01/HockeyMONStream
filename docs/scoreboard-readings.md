@@ -52,7 +52,10 @@ up: 59.94 frames a second give 60, and a pair filmed at two rates plays at the
 slower camera's. The desktop reads that rate from the header of each camera's
 first chapter. Until it has it, and for a live source or recordings that give
 none, the control goes up to 1000, the reader's own limit: a run publishes no
-more than one reading a frame, whatever it is asked for. A value saved above
+more than one reading a frame, whatever it is asked for. A game whose only
+recording is a `stitched_output-with-audio.mp4` found in its folder keeps 1
+to 1000 as well: that file is no camera's recording, and the desktop reads
+its header only where `game.videos` names it. A value saved above
 the frame rate stays as saved. **Reset Controls** puts in the account's
 number, or the baseline's 1, as a change: it comes down to the control's
 range, Play uses the number shown and Save Preset keeps it. A saved number

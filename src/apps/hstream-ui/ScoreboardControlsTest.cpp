@@ -638,9 +638,9 @@ int main(int argc, char** argv) {
       QDir().mkpath(QFileInfo(root.filePath(recording)).path());
       record(recording, "30");
     }
-    // A single recording that is replaced during the test.
+    // A single recording that is replaced during the test, saved as the list of its one chapter.
     QDir().mkpath(root.filePath("games/changing/_hockeymon"));
-    Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: clip.mp4}}\n");
+    Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: [clip.mp4]}}\n");
     record("games/changing/clip.mp4", "25");
     // A single Matroska recording, whose header loses its frame rate during the test.
     QDir().mkpath(root.filePath("games/matroska/_hockeymon"));
@@ -723,7 +723,21 @@ int main(int argc, char** argv) {
     Check(rate->maximum() == 13, "12.1 frames a second do not give 13 readings a second");
     HStreamWindowTestAccess::recordingRate(window, true, 2000, 1);
     Check(rate->maximum() == 1000, "A frame rate took the readings a second past the reader's bound");
-    HStreamWindowTestAccess::recordingRate(window, true, 25, 1);
+    {
+      // The control is as wide for a recording's frame rate as for the reader's bound, which is two digits
+      // longer: nothing in the readings row moves when the frame rate becomes known.
+      auto* row = RowOf(rate->parentWidget()->layout(), rate);
+      const auto places = [&] {
+        QList<QRect> items;
+        row->activate();
+        for (int i = 0; i < row->count(); ++i)
+          items << row->itemAt(i)->geometry();
+        return items;
+      };
+      const auto widest = places();
+      HStreamWindowTestAccess::recordingRate(window, true, 25, 1);
+      Check(rate->maximum() == 25 && places() == widest, "The readings row moved when the frame rate became known");
+    }
     {
       // The scoreboard and saved still workers hold this snapshot while checking calibration.
       // Poll ownership before the read finishes, as happens with large maps on network storage.
@@ -799,7 +813,7 @@ int main(int argc, char** argv) {
     // A header that was read is not opened again while its file stays as it was: the check is repeated
     // whenever the window is raised. A file that changed is read again.
     game->setCurrentIndex(game->findText("changing"));
-    Check(QTest::qWaitFor([&] { return rate->maximum() == 25; }), "A single recording gave no frame rate");
+    Check(QTest::qWaitFor([&] { return rate->maximum() == 25; }), "A single source saved as a list gave no frame rate");
     const auto raise = [&] {
       const auto checked = [&] { return !HStreamWindowTestAccess::layoutProbeRunning(window); };
       Check(QTest::qWaitFor(checked), "The scoreboard's frame was never checked");
@@ -1082,8 +1096,8 @@ int main(int argc, char** argv) {
       rate->setValue(10);
       Check(HStreamWindowTestAccess::save(window) && rate->maximum() == 25, "The range kept a value no longer saved");
       // A saved number the reader would refuse does not load: the window names the key and the numbers it takes,
-      // as the reader does, and shows the baseline's. The reader's bound itself loads, and widens the range as any
-      // saved value does.
+      // as the reader does, and shows the baseline's. Digits with anything beside them are such a number, a
+      // newline after them included. The reader's bound itself loads, and widens the range as any saved value does.
       const QString refusal =
           "could not load saved camera controls: rink.scoreboard.readings.per_second must be a whole number from 1 "
           "to 1000";
@@ -1095,7 +1109,7 @@ int main(int argc, char** argv) {
         HStreamWindowTestAccess::reload(window);
         return window.logText().count(refusal) - refusals;
       };
-      for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 "})
+      for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 ", "5\n"})
         Check(load(refused) == 1 && rate->value() == 1, "A saved number the reader would refuse was loaded");
       Check(
           load("1000") == 0 && rate->value() == 1000 && rate->maximum() == 1000 && !save->isEnabled(),

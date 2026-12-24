@@ -389,6 +389,12 @@ struct PipelineScoreboardCornersTestAccess {
     Check(
         run.stitcher->writes->empty() && run.Recorded() == std::string(kSelected),
         "A selection committed during teardown was not recorded for the next stitcher");
+    // For a stitcher that was torn down the answer is no: no element took the corners, and there is
+    // none to give an output epoch with them.
+    Check(
+        !run.application.give_stitcher_scoreboard_corners(run.context.get(), kSelected) &&
+            run.stitcher->writes->empty() && run.Recorded() == std::string(kSelected),
+        "A stitcher that was torn down was said to have taken the scoreboard corners");
     run.BuildGraph();
     Check(run.application.reapply_runtime_properties(), "The recorded corners did not replay after the teardown");
     Check(run.Given(kSelected), "The stitcher built after the teardown was not given the recorded corners");
