@@ -867,6 +867,7 @@ def main():
     assert "experiment-optics-filtering-v1" in capabilities["features"]
     assert "experiment-promotion-review-v1" in capabilities["features"]
     assert "highlight-pinned-archive-v1" in capabilities["features"]
+    assert "preview-browser-offer-v1" in capabilities["features"]
     assert len(capabilities["operations"]) == len(set(capabilities["operations"]))
     assert capabilities["maximum_request_bytes"] < capabilities["maximum_result_bytes"]
     with tempfile.TemporaryDirectory(prefix="hstream-web-contract-") as temporary:

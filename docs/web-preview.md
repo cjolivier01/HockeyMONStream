@@ -661,18 +661,94 @@ presentation headers. It uses encoded test packets with no decoder or audio
 device. This checks the sender contract; browser PCM/display timing still needs
 an independent repeat of the previously failing capture.
 
-The native sender initiates SDP negotiation. After all encoded input caps are
-available, it sends `{"type":"offer","sdp":"..."}`; the browser applies it and
-returns `{"type":"answer","sdp":"..."}`. ICE messages retain `type: candidate`,
-`candidate`, and `sdpMLineIndex`. Both sides queue candidates until the remote
-description is installed. Offering the actual encoder payload IDs and H.264
-profile/level avoids browser-selected RTP mappings and packet repayloading. A
-browser connecting during calibration waits for real caps before negotiation.
-The sender looks for those caps when the peer connects and then every 200 ms.
-The first look used to come 200 ms after the connection, which delayed every
-peer that replaced one mid-run although its caps were already known.
-The web client and native sender must be deployed together; browser-initiated
-offers are no longer the signaling protocol.
+Which side makes the SDP offer is the client's choice, made in the address it
+connects to. A browser that connects to `ws?offer=browser` sends
+`{"type":"offer","sdp":"..."}`, to receive video and audio, and the sender
+returns `{"type":"answer","sdp":"..."}`. The web service's pages and the viewer
+page this sender serves do that. A client that connects to `ws` alone is sent
+the sender's offer and answers it, as every client did before
+`preview-browser-offer-v1`; that is kept for a web service that predates the
+feature, so the sender can be deployed before it. ICE messages retain
+`type: candidate`, `candidate`, and `sdpMLineIndex`. Both sides queue candidates
+until the remote description is installed. A browser connecting during
+calibration waits for real caps before negotiation, whichever side offers: the
+sender looks for those caps when it can begin, that is when the peer connects
+or when the browser's offer arrives, and then every 200 ms.
+
+The offering side is the ICE controlling agent, and the browser is the one
+that should be. libnice, controlling with regular nomination, nominates a
+pair that is not host to host only when a second pair is valid or nothing is
+left to check, and to it a browser that hides its address behind an mDNS
+name is not a host candidate until the name resolves. Where that took ten
+seconds and the host's other addresses left pairs that could not complete,
+a peer waited ten seconds to connect. Chrome 159, controlling, nominated with
+its first check in every peer captured, and no peer waited (HockeyMONWeb's
+`docs/qt-web-parity.md`, December 23 and 24).
+
+A browser that offers numbers the payload types itself, and offers one number
+for each spelling of each H.264 profile and packetization mode it will
+receive. `webrtc_endpoint_accept_offer` binds every track, before the peer
+reads the offer, to the format the offer names for what the track carries: the
+same codec, clock rate, channels, packetization mode and H.264 profile, where
+two spellings of `profile_idc` and `profile-iop` that RFC 6184 (table 5) gives
+one profile are one profile. The preview's payloaders are fed byte-stream and
+publish the parameter sets without a `profile-level-id`, so the profile is
+read from the SPS there, and a track whose caps say neither yet is waited
+for like one without caps. The level is not compared: Chrome 159 offered
+level 3.1 for every profile it offered, and decoded the 1600x900 preview of
+the December 24 sessions, a larger picture than that level allows. The
+track then reaches that peer through a stage that renumbers its
+packets and its caps; the payloaders, RTP timestamps, sequence numbers and
+SSRCs are as they were, so frame receipts are unaffected, and nothing the
+peer prefers reaches a payloader. A kind of media the browser offers
+and the sender has no track for is answered inactive. The answer the peer
+makes is checked before it is set: a track it left out would fill its pad
+once the peer connected, so such an answer is refused.
+
+The offer's profile and packetization mode are read from its `a=fmtp` lines,
+not from the caps GStreamer makes of a media section. GStreamer 1.24.2, which
+Ubuntu 24.04 has, leaves the `profile-level-id` out of those caps for a format
+that allows level asymmetry, as each H.264 format Chrome 159 offers does; read
+from them, each of its formats was Baseline, and its offer was refused on such
+a host. GStreamer 1.28.2 keeps the field. Both versions also give such a
+format a `profile` field, their own name for the profile, as a payloader fed
+avc gives its caps one; the endpoint leaves that field out of what it
+compares and out of the caps it gives the peer, having chosen the format by
+the profile itself. The endpoint's test and a Chrome 159 that offers to it
+pass on both versions.
+
+An H.264 track whose profile the offer does not name is sent under the
+offer's first H.264 format of the track's packetization mode, however its
+payloader is fed, and the sender says so once on its error output, when the
+tracks are bound. Until the browser made the offer the preview's payloaders
+named no profile in the sender's offer, the browser answered with a format of
+its own, and the stream was sent whatever its profile; refusing such an offer
+would have ended previews that worked. The Chrome 159 measured offers
+Baseline, Constrained Baseline, Main and High 4:4:4 Predictive and no High.
+Sent the stream openh264 makes when asked for High (`640c0c`), it decoded it
+under its Baseline format when it offered, as it had under the sender's own
+number when the sender did. An offer with no H.264 format of the track's
+packetization mode, or none of the track's codec, is refused with an error, as
+is a second offer.
+
+A peer's offer or answer is set through the endpoint
+(`webrtc_endpoint_set_local_description`), and a peer is not retired while
+that is being applied. The last thing a peer does with its local description
+is start gathering candidates; closed in the middle of that, libnice 0.1.23
+returns credentials it did not fill and webrtcbin frees them. Before the
+endpoint waited, a client that left the moment it had its answer aborted the
+CPU test server in six runs of six, and one that left on the sender's offer
+had done so in one run of 120 on December 23; with the wait, none of 200 of
+each did.
+
+The wait ends when the peer has applied or refused the description, and also
+when the peer never reaches it. A pipeline that stops under a peer whose own
+thread is busy closes it with the description still queued, and webrtcbin
+1.28.2 drops a queued request without answering its promise. The endpoint
+therefore gives the peer the only reference to that promise and takes the
+promise's end, answered or not, as the peer being done; retiring such a peer
+afterwards returns at once. GStreamer logs the unanswered promise itself
+(`gst_promise_free: runtime check failed`), once.
 
 Signaling and explicit peer replacement run on the signaling main context.
 Promise and ICE callbacks retain their origin and dispatch back to that context;
@@ -684,7 +760,9 @@ serialized asynchronous drain transition, retaining ended-track state when audio
 and video finish at different times.
 
 The CPU regression test exercises stable pads, repeated replacement, video/audio
-codec preferences, detached EOS, and EOF during incomplete negotiation:
+codec preferences, detached EOS, EOF during incomplete negotiation, and an
+offering peer whose payload numbers and H.264 spellings differ from the
+sender's, connected and sent to:
 
 ```bash
 bazelisk test --config=opt //src/apps/apps-common:webrtc_endpoint_test
@@ -697,7 +775,8 @@ bazelisk run --config=opt //src/apps/apps-common:webrtc_preview_test_server -- 1
 ```
 
 Open `http://127.0.0.1:18080/`, verify moving video and audio, then reload or open a
-new browser session and verify playback again. The fixture generates CPU-only
+new browser session and verify playback again. The page makes the offer. The
+fixture generates CPU-only
 H.264 and Opus test media and uses the production signaling handlers. It requires
 the GStreamer OpenH264, Opus, WebRTC, DTLS/SRTP and libnice plugins. A missing
 `libsrtp2.so` can leave the WebRTC plugin discoverable while negotiation fails;
