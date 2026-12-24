@@ -784,7 +784,7 @@ for the lit digit. The box at 58 read a 0 to a 7 of the score's digits up to
 67. At 68 one example in three of its 0, of its 1 and of the made 7 read as
 the ones digit alone, and at 69 seven pastes in ten were not right, so a tens
 digit that begins at the window's edge can stand beyond what the box reads.
-The away window's left edge is 61 to 64 from its ones digit.
+The away window's left edge is 60 to 64 from its ones digit.
 
 With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
 one of any kind from 49. Every sixth frame of the game, read again with the
