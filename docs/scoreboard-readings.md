@@ -432,17 +432,23 @@ apart no clock. A recording at three frames a second gives only its clocks in
 minutes and seconds after what its first frame read, and one at two frames a
 second nothing.
 
-Limits remain for a clock in tenths. For a tenth of a second after it stops,
-the reading is one tenth lower than the board: the count runs on until the
-reads show that the clock stands. That takes every read of the standing value
-there to succeed. When one gives no value, the stop shows only after 14 reads
-in a row, about a quarter of a second, and the reading gets three tenths low;
-each further read without a value adds up to 0.22 s and two tenths. A value
-that ends in 8 takes a quarter of a second whatever its reads, and up to
-three tenths. A standing clock that one read shows one or two tenths low is
-taken to have started: the reading falls for 0.22 s, to four tenths below the
-board. And for the first half second after the clock starts again, the
-reading can follow a tenth of a second late.
+Limits remain for a clock in tenths. The times given are for 59.94 reads a
+second. For a tenth of a second after it stops, the reading is one tenth
+lower than the board: the count runs on until the reads show that the clock
+stands. That takes every read of the standing value to succeed, from the last
+one before the count leaves the value to the one that shows the stop. When
+one of them gives no value, the stop shows only 14 reads after it, and the
+reading gets three tenths low, or four when the unread read is the one that
+would have shown the stop or the one before it. The reading is then wrong
+until up to 0.43 s after the stop, and each further read without a value adds
+up to 0.22 s and two tenths. A value that ends in 8 takes a quarter of a
+second and three tenths while every read succeeds. After one read without a
+value there, the stop shows only when the reads have agreed in a row over
+440 ms, 28 reads later: the reading gets five to seven tenths low and is
+wrong until up to 0.8 s after the stop. A standing clock that one read shows
+one or two tenths low is taken to have started: the reading falls for 0.22 s,
+to four tenths below the board. And for the first half second after the clock
+starts again, the reading can follow a tenth of a second late.
 
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
