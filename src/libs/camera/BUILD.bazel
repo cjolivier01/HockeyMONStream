@@ -1,12 +1,10 @@
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/camera"
 
 cc_library(
     name = "camera",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "AutoFocus.cpp",
         "MediaCtl.cpp",
@@ -25,6 +23,21 @@ cc_library(
     ],
 )
 
+# A camera that cannot be focused, on either backend. The test's own `i2cset`
+# and a GStreamer without plugins stand in for the lens and the CSI source, so
+# no host writes to a bus or opens a camera.
+cc_test(
+    name = "auto_focus_test",
+    size = "small",
+    srcs = ["AutoFocusTest.cpp"],
+    deps = [
+        ":camera",
+        "@com_google_absl//absl/status",
+    ],
+)
+
+# The library builds for both backends. This program is for a Jetson's CSI
+# camera alone: `nvarguscamerasrc` into NVMM memory, with nothing to do on AMD.
 cc_binary(
     name = "auto_focus_main",
     tags = ["nvidia-only"],
