@@ -274,12 +274,23 @@ upstream's layout, which is not `.clang-format`'s, and upstream's last byte:
 `deepstream_preprocess.h` ends without a newline, as it does at the commit.
 An editor that formats a file when it saves it, or adds the newline, makes
 another file of it, and the check then names it. Two files at the
-repository's root keep the usual tools off: `.clang-format-ignore` names
-every `replaces` file and this directory's sources, so `clang-format` 18 and
-later leaves them as they are, and `.gitattributes` marks them `-text`, with
-this directory and the four shared patches, so git converts no line end in a
-file the manifest hashes, whatever `core.autocrlf` says. A file that gets a
-`replaces` line gets a line in each of the two.
+repository's root keep two usual tools off.
+
+`.clang-format-ignore` names every `replaces` file and this directory's
+sources. `clang-format` 18 and later then leaves a file alone that is named
+on its command line. An editor that pipes a file through standard input
+under the file's name is not covered: 18.1.3 formats the file all the same,
+and 21.1.8 prints nothing and exits 0, so an editor that writes the output
+back empties the file, and `clang-format-diff` without `-i` proposes to
+delete every line. The check names the file either way.
+
+`.gitattributes` marks the files the manifest hashes `-text`, and no other:
+every `replaces` file, this directory's `LICENSE` and what is under
+`includes/`, `src/` and `patches/`, and the four shared patches. Git then
+converts no line end in one of them, whatever `core.autocrlf` says. This
+directory's `BUILD.bazel`, `MANIFEST` and `README.md` stay text.
+
+A file that gets a `replaces` line gets a line in each of the two.
 
 The check reads the list from its one assignment, and Bazel reads a build
 file to its end. So the build file may do nothing with the list but assign

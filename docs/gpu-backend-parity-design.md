@@ -1806,10 +1806,11 @@ them to a closed function in a file AMD would compile
 **This was tried before it was written down.** On `rocky`, which has an AMD GPU,
 ROCm 10.2, GCC 15 and no NVIDIA SDK:
 
-- 24 source files of tag `v9.2.0`, 9,844 lines, were compiled as published:
-  the metadata library, its glue, the helpers and the mux. One line of one
-  header was changed, a forward declaration of CUDA's stream type. The mux got
-  the same patches and symbol renames the NVIDIA build gives it.
+- 24 source files of the pinned commit, 9,844 lines, were compiled as
+  published: the metadata library, its glue, the helpers and the mux. One
+  line of one header was changed, a forward declaration of CUDA's stream
+  type. The mux got the same patches and symbol renames the NVIDIA build
+  gives it.
 - A 101-line stand-in implemented `NvBufSurfaceCreate` and `Destroy` on HIP.
 - `HStreamLosslessMuxInputsTest.cpp`, unmodified, passed all 21 of its cases
   against that build: unequal inputs, three formats, restarts, cancellation.
@@ -2007,8 +2008,8 @@ Other measured facts the design depends on:
 **On NVIDIA nothing changes.** Plugins include the installed SDK's headers and
 link its libraries, as today.
 
-**On AMD the same source files include the same headers**, from a pinned copy
-of tag `v9.2.0`, and link one first-party shared library,
+**On AMD the same source files include the same headers**, from a copy of
+the pinned commit, and link one first-party shared library,
 `libhstream_dsbase_9_2_0.so`, in place of the SDK's five. Portable targets
 depend on one name, `//src/libs/dsbase:deepstream`, which is that library on
 AMD and the installed SDK on NVIDIA. The library is:
@@ -2051,7 +2052,7 @@ What the names mean on AMD, where the name says NVIDIA:
   payload, the camera arena and the telemetry mask checkpoint from that
   version, so on AMD they are enabled without touching the code.
 
-**The pin.** 72 files of tag `v9.2.0` are copied into
+**The pin.** 72 files of the pinned commit are copied into
 `third_party/deepstream/`, unmodified and under their upstream paths: 24
 sources and 48 headers, 32 of them the SDK's public ones. That is 22,364
 lines, all Apache-2.0. The first PR brings the 43 that the metadata library,

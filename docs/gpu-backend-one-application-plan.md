@@ -1481,11 +1481,17 @@ What building it showed, for the units that use the same measures:
   includes in the old sources. A clone with `core.autocrlf=true` gave every
   file the manifest hashes CR line ends: the fourteen, the pin's 73 and the
   five patches. Since review, `.clang-format-ignore` names the fourteen and
-  the pin's sources, so `clang-format` 18 and later leaves them as they are,
-  and `.gitattributes` marks the fourteen, the pin's directory and the
-  patches `-text`, so git converts no line end in them. A file that gets a
-  `replaces` line gets a line in each; with its line taken out, the file is
-  rewritten as before and `--check` names it. The third way stays: saving
+  the pin's sources, so `clang-format` 18 and later leaves one alone when it
+  is named on the command line, and `.gitattributes` marks those 92 files
+  `-text` and no other, so git converts no line end in them. An editor that
+  pipes a file through standard input under its name is not covered: 18.1.3
+  formats it all the same, and 21.1.8 prints nothing, so an editor that
+  writes the output back empties the file. `--check` names the file either
+  way. A file that gets a `replaces` line gets a line in each; with its line
+  taken out, the file is rewritten as before and `--check` names it. The
+  plan replaces no other file: the units after this one add `rebuilt`
+  lines, whose files keep this repository's layout and are not hashed, so
+  the two lists are complete. The third way stays: saving
   `deepstream_preprocess.h` in an editor that follows `.vscode/settings.json`
   adds the final newline that upstream's file does not have.
 - **What `--check` cannot name.** An edit of a replaced file that also
