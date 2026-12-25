@@ -240,7 +240,7 @@ int main() {
     ok &= expect(hm::stitching::is_field_mask_configured(root.string()), "Legacy automatic masks must remain reusable");
     {
       // A historical automatic mask can be selected without a frame record. Replace it after preflight
-      // and require both the streaming and direct Program loaders to reject the new pixels.
+      // and require both loads to reject the new pixels: playback's, and the authorized one no product calls.
       hm::stitching::FieldMaskSelection selected{"auto", {}};
       ok &= expect(
           hm::stitching::is_field_mask_configured_for_validated_generation(
@@ -276,7 +276,7 @@ int main() {
                       "current-owner",
                       selected.fingerprint)
                       .status()),
-          "Both Program loaders must reject replacement pixels after startup");
+          "Both loads of a pinned mask must reject replacement pixels after startup");
       fs::rename(backup, path);
     }
     legacy["stitching"]["rink_mask_frame_time"] = "00:00:05";

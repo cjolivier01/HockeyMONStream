@@ -2413,8 +2413,11 @@ The desktop's Rotation control turns the stitched output of a running AMD Play
 on the shared graph, through the transaction it uses on NVIDIA. The desktop
 writes an authorization into the game (`stitching::LiveRotationConfigOwner`),
 gives the stitcher its epoch (`hmstitcher0 stitched-output-epoch`), commits
-when the runner acknowledges and rolls back when it refuses. Nothing in Qt or
-the browser is new, and no second transaction, generation or mask path exists.
+when the runner acknowledges and rolls back when it refuses. No second
+transaction, generation or mask path exists. What the window and the browser's
+supervisor have of their own for a rotation is a rule for the records an
+earlier stitcher printed for the turned output's mask
+([below](#what-the-window-makes-of-a-rotations-mask)).
 
 The Program stitcher runs in one pass, as NVIDIA's does
 (`one-pass-mode=1;calibrate-field-mask=1`). With saved maps and a saved mask
@@ -2833,9 +2836,10 @@ when it plays. A seek gives the play tracker a recording's camera only where
 the recording is of the output the run is on then.
 
 The saved-mask reader of `hmfieldmask` had two rules no run could reach while
-the epoch was refused. They are `master`'s, in `DsFieldMaskProcessSavedFrame`,
-a file both backends compile, which the element called then; its reader is
-`ProcessPlayedFrame` now (below). It asked that a frame's authorization be the
+the epoch was refused. They were in `DsFieldMaskProcessSavedFrame`, in a file
+both backends compile: the element called that function then, and it loaded
+the mask itself. The element's reader is `ProcessPlayedFrame` now, and that
+function loads nothing (below). It asked that a frame's authorization be the
 pending one, which the mask's publication has just retired, and it compared the
 fingerprint of the mask a restart selected at every load. A frame that carries
 an authorization now takes the mask saved for its generation, as NVIDIA's
@@ -2868,34 +2872,53 @@ writes its next authorization only once the command before it is answered
 the run's first frame, so a control turned away and back as the run starts
 cannot name that frame's own output before the frame has its mask.
 
-None of this is in NVIDIA's plugin. The rule for which saved mask a frame
+None of that rule is in NVIDIA's plugin. The rule for which saved mask a frame
 takes is `gst-fieldmask/PlayedMaskReader.cpp`, and the read of the settings is
 `gst-fieldmask/PlayedMaskLoad.cpp`: a library of their own, `:played_mask`,
 which the AMD mask element and the reader's test link. The reader fills the
 shared context with the frame's mask under the frame's own names and then
-calls the shared `DsFieldMaskProcessSavedFrame`, which loads only for names
-its context does not hold: it checks the frame's size, prunes and attaches.
-That function's own load, the one playback had before an output could be
-turned during a run, is still in `dsfieldmask_lib.cpp`, and nothing reaches
-it: no product and no test runs it any more, since the rows that ran it at
-`master` call the new reader. Called without the fill it is what it was: it
-loads again at each changed authorization and refuses a frame without one
-beside any pending authorization. It stays because
-`libnvdsgst_dsfieldmask.so` compiles that file and links
-its library whole, and both ways of putting this change's code there changed
-functions NVIDIA runs without a line of theirs being touched. In the reader's
-file, the settings' parser changed how the compiler laid out the file's other
-functions. In a source of its own inside the same library, the parser's header
-functions were the first copies the plugin's link met, and the linker gave
-them to every caller in the plugin: sixteen functions, thirteen of them
-reached from NVIDIA's own reader. Now that file differs from `master`'s in one
-thing, the context's layout, which is in a header (`dsfieldmask_ctx.h`)
-included in its place, with fourteen empty lines behind the include so that
-every later line keeps `master`'s number, which the file's three `assert`s
-compile in. The plugin is `master`'s file byte for byte in the optimised
-build, which is the one packaged, on x86 and in the Jetson configuration, and
-on x86 in a build with assertions compiled in. The unreached load and the
-empty lines go with the next change that may alter the plugin.
+calls the shared `DsFieldMaskProcessSavedFrame`, which loads nothing. It
+refuses a context that does not hold a mask for the frame's output,
+calibration and authorization (`FAILED_PRECONDITION: Saved rink pruning
+requires a context that holds the frame's saved mask`), without reading the
+game; then it checks the frame's size, prunes and attaches. The reader's test
+holds the refusal, with the artifacts' lock held around it.
+
+The reader is a library of its own because `libnvdsgst_dsfieldmask.so`
+compiles `dsfieldmask_lib.cpp` and links its library whole, and both ways of
+putting the reader's code there changed functions NVIDIA runs without a line
+of theirs being touched. In the reader's file, the settings' parser changed
+how the compiler laid out the file's other functions. In a source of its own
+inside the same library, the parser's header functions were the first copies
+the plugin's link met, and the linker gave them to every caller in the plugin:
+sixteen functions, thirteen of them reached from NVIDIA's own reader. So the
+change that brought the reader left that file as `master`'s but for the
+context's layout, which went into a header (`dsfieldmask_ctx.h`) included in
+its place. It kept the load playback had before an output could be turned
+during a run, in `DsFieldMaskProcessSavedFrame`, where nothing reached it and
+no test ran it, and fourteen empty lines behind the include that held the
+file's three `assert`s to `master`'s line numbers: the plugin was `master`'s
+file byte for byte.
+
+The load and the empty lines went with the first change after it that alters
+NVIDIA's plugins on purpose, the one that stopped the stitcher announcing a
+rotation's mask as a calibration ([the desktop's end-to-end
+checks](hstream-ui-e2e-testing.md)). Measured on the linked plugin, by symbol,
+against the commit before: in the optimised build, which is the one packaged,
+`DsFieldMaskProcessSavedFrame` is the one function with another body, on x86,
+where the compiler splits a cold part off it, and in the Jetson configuration,
+and on x86 the plugin's procedure linkage table has one entry fewer, the
+load's. In a build with assertions compiled in, the two functions that hold the
+file's three `assert`s, `prune_detection_boxes` and `DsFieldMaskProcessFrame`,
+hand `__assert_fail` lines 61, 62 and 242 where they handed 76, 77 and 257, and
+differ in nothing else. No NVIDIA product calls `DsFieldMaskProcessSavedFrame`.
+The stitching library's function that load called,
+`load_authorized_field_mask_for_loaded_generation` (`ConfigureStitching.cpp`),
+is left where it is and has no product caller any more: only
+`FieldMaskPersistenceTest.cpp` runs it.
+The rule for what comes next is unchanged: AMD-only code stays out of that
+library, and a change to it is measured on the linked plugin, not on its
+objects alone.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
@@ -3025,20 +3048,59 @@ answers the desktop's command as one it does not have, and the run goes on;
 the desktop then rolls its authorization back and puts the control back, by
 the window's code: no window was run on that runner, and the test's stand-in
 takes the authorization back. That runner
-plays an unrotated game that records no telemetry; the desktop's Play with
-DriveGPT capture, and any rotated launch, run the shared graph. After a
+plays an unrotated game that records no telemetry and whose scoreboard has
+saved corners or is switched off. Four launches run the shared graph: one
+that records telemetry, as the desktop's Play with DriveGPT capture does, one
+whose stitched output is rotated, a Program launch that draws or reads a
+scoreboard without saved corners, and one that asks for it
+(`HSTREAM_AMD_PROGRAM_RUNNER=streaming`, or the streaming binary). After a
 rotation the scoreboard corners are gone on either backend, until the footer's
 Select chooses them again on the turned output. A board read through a layout
 is then read untoned, from the first frame the stitcher left untoned at the
 chosen corners, two or three pairs behind the selector's picture
 ([above](#the-scoreboards-corners-and-a-rotation)).
 
-The desktop's window leaves a rotation's mask pass to the rotation, with
-either backend's runner
-([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692);
-[the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have the window's
-rule and its hardware case): a turn of the control leaves no calibration
-pending and opens no progress window, and a Stop is offered its publication.
+<a id="what-the-window-makes-of-a-rotations-mask"></a>
+A rotation's mask is no calibration to the desktop's window, with either
+backend's runner: a turn of the control leaves no calibration pending and
+opens no progress window, and a Stop is offered its publication. The stitcher
+announces no calibration for a mask it makes under a live rotation's
+authorization while it plays, on both backends: none of the three records of
+a launch's mask, and no completion message
+([the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have what it
+prints instead and the hardware case). `amd_live_rotation_test` holds that
+on the AMD runner: a run it turns must print no `HSTREAM_CALIBRATION` record
+from the first epoch the run admitted, and the records of a launch's own
+calibration come before that. A failure of such a mask prints the
+calibration's `failed` record wherever the mask ends, and the window claims it
+at the rink-mask stage; a cancelled mask and one whose publication a newer
+rotation superseded print no record. Two returns of the mask's block are left
+as they were, inside a preparation pass's capture, which only the pass guards:
+on NVIDIA an epoch set between a preparation pass's completion and its
+teardown would bring a rotation's mask to them, and a failure there prints
+neither a start nor a failure record. The window writes no line of its own
+while such a mask is made: its line came at the start record, so the operator
+has the stitcher's own lines in the runtime log and nothing else while the
+picture stands. The rule the window was given while
+stitchers announced such a mask
+([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692))
+stays. It guards against a runner built before that, and it leaves the
+stitching library's notice that the rink model runs on the CPU, a start record
+inside a rotation's mask on an NVIDIA GPU without room for the model, to the
+rotation; it can go when neither can reach the window
+([the three readers](web-preview.md)).
+The change is in `StitcherPriv::GenerateOutput`, in the source both backends
+compile: the condition, and a lambda that reports a rotation's failure, which
+reads a result through two small overloads near the top of the file. Of the
+functions both have, NVIDIA's plugin built with assertions differs from the
+one before in that function alone; it gains 34 functions, the lambda's, the
+overloads' and what they instantiate, and the lines that function's
+`assert`s name move by nine. Its optimised build differs in more:
+`stitcher.cpp` is one translation unit compiled at `-O3`, the compiler decides
+what to inline over the whole unit, and an edit of one function lays other
+functions of the file out again, none of which has a changed line. Five ways
+of writing the condition's first form were compiled and each moved other
+functions, as the form that stayed does.
 What the runner does at that Stop is its own. The AMD runner has no deadline
 for a mask that is being made and lets it finish before the stream's end. The
 NVIDIA application gives the end of the stream five seconds: a mask that ends
@@ -3051,19 +3113,29 @@ Stop, and the runs on the network home are its author's. The window kills a
 run that has not ended thirty seconds after Stop
 (`hstream_ui.runtime_controls.stop_timeout_ms`), which bounds both backends.
 
-Before that change was on `master`, its window as it stood at `c917697c0` was
-put on this code as it stood at `68c2a0c52`, on the RX 9060 XT: the Stop after
-one turn and after two was offered its publication and published, and so was
-a Stop while the turned output's mask was being made, where the mask took
-11.7 s with the game on the network home and the run ended 12.8 s after the
-Stop. The end of a run behind a mask has changed here since
-(`HSTREAM_AMD_ROTATION status=ending`, above).
+`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION` case plays a private copy of
+a calibrated game through the real window with DriveGPT capture and no video,
+and prints what the window had at each point ([the desktop's end-to-end
+checks](hstream-ui-e2e-testing.md)). It has four modes: `=1` turns the Rotation
+control by two degrees once frames flow, `=twice` turns it a second time once
+the first mask is made, `=mask` clicks Stop while the turned output's mask is
+being made, and `=0` is the same Play and Stop without a turn.
 
-`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION=1` case plays a private copy
-of a calibrated game through the real window with DriveGPT capture and no
-video, turns the Rotation control by two degrees and prints what the window
-did ([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)); `=0` is
-the same Play and Stop without the turn.
+The four modes ran on December 24, 2026, with this stitcher: with the NVIDIA
+runner on the RTX 4090, the game on local disk, and with the ROCm runner on the
+Radeon 780M and on the RX 9060 XT, the game on the network home. In all twelve
+runs no record of a rink-mask or calibration stage came from the turn on, no
+calibration was pending and no progress window was up at any point the case
+reports, and the Stop was offered its publication and published. By the
+stitcher's own line a mask took 3.2 to 3.3 s on the RTX 4090, 7.5 to 7.9 s on
+the Radeon 780M and 13.7 to 15.9 s on the RX 9060 XT. `=mask` clicked Stop 12
+ms after the read-back record or sooner; the run ended 3.9 s after the Stop on
+the RTX 4090, 7.7 s after it on the Radeon 780M and 15.5 s after it on the RX
+9060 XT, and was published on all three. On the Jetson Orin, with its NVIDIA
+runner and the game on local disk, `=0` and `=1` ran: the turned output's mask
+took 15.1 s, no record came, and both runs were published. Against a stitcher
+that prints the start record again, `=1` on the RTX 4090 fails at "A rotation's
+rink mask must announce no calibration".
 
 ## Shared Program configuration
 

@@ -1,4 +1,5 @@
 #include "hstream/src/gst-plugins/gst-fieldmask/PlayedMaskReader.h"
+#include "hstream/src/gst-plugins/gst-fieldmask/dsfieldmask_ctx.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/dsfieldmask_lib.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -478,7 +479,7 @@ int main() {
       config["rink"]["stitched_output_pending_owner_process"] = *owner;
       std::ofstream(config_path) << config << '\n';
     };
-    NvDsBatchMeta* live_batch = nvds_create_batch_meta(20);
+    NvDsBatchMeta* live_batch = nvds_create_batch_meta(26);
     const auto frame_of = [&](const std::string& generation, const std::string& authorization) {
       NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(live_batch);
       frame->base_meta.batch_meta = live_batch;
@@ -735,12 +736,74 @@ int main() {
         cv::norm(unnamed_payload->mask(), turned_mask, cv::NORM_INF) == 0 &&
         cv::norm(renamed_payload->mask(), turned_mask, cv::NORM_INF) == 0;
 #endif
+    // The shared reader loads nothing. Playback's reader fills a context under the frame's own names and
+    // then calls it. Called by itself it refuses a context that holds no mask, and one that holds a mask
+    // under another output, another calibration or another authorization than the frame's, each with one
+    // status and message, and leaves the context as it was: the frame whose names the context holds is
+    // pruned after them. The game has the turned output's mask saved throughout, and the frame of the
+    // first refusal is one playback's reader takes. None of this reads the game: every call is answered
+    // while this holds the artifacts' lock, behind which a load waits.
+    const std::string unfilled = "Saved rink pruning requires a context that holds the frame's saved mask";
+    const auto empty_context = context({});
+    const auto dropped_context = context({});
+    NvDsFrameMeta* other_calibration_frame = nvds_acquire_frame_meta_from_pool(live_batch);
+    other_calibration_frame->base_meta.batch_meta = live_batch;
+    nvds_add_frame_meta_to_batch(live_batch, other_calibration_frame);
+    other_calibration_frame->source_frame_width = other_calibration_frame->pipeline_width = 64;
+    other_calibration_frame->source_frame_height = other_calibration_frame->pipeline_height = 64;
+    // A context that holds the frame's names and no mask: playback's reader filled it, and the mask went.
+    NvDsFrameMeta* dropped_frame = frame_of(*turned, "dropped");
+    const auto filled_then_dropped = hm::fieldmask::ProcessPlayedFrame(dropped_frame, dropped_context.get());
+    dropped_context->detection_u8_mask.release();
+    struct Unfilled {
+      const char* what;
+      NvDsFrameMeta* frame;
+      DsFieldMaskCtx* context;
+      absl::Status status;
+    };
+    std::vector<Unfilled> unfilled_calls{
+        {"a context that holds no mask", frame_of(*turned, {}), empty_context.get(), {}},
+        {"a context whose mask is gone", dropped_frame, dropped_context.get(), {}},
+        {"a mask held for another output", frame_of(*back, "again"), playing.get(), {}},
+        {"a mask held for another calibration", other_calibration_frame, playing.get(), {}},
+        {"a mask held under another authorization", frame_of(*turned, {}), playing.get(), {}}};
+    NvDsFrameMeta* held_frame = frame_of(*turned, "again");
+    absl::Status held_names;
+    bool refused_unread = false;
+    if (!hm::stitching::add_stitched_output_generation_meta(
+            other_calibration_frame, *turned, "again", {}, "another-calibration"))
+      std::abort();
+    {
+      auto artifacts = hm::stitching::HuginProject::RecoverAndLock(tmpdir);
+      if (!artifacts.ok())
+        return 47;
+      auto answered = std::async(std::launch::async, [&] {
+        for (Unfilled& call : unfilled_calls)
+          call.status = DsFieldMaskProcessSavedFrame(call.frame, call.context);
+        held_names = DsFieldMaskProcessSavedFrame(held_frame, playing.get());
+      });
+      refused_unread = answered.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+      artifacts->reset();
+      answered.get();
+    }
+    bool refused = filled_then_dropped.ok() && refused_unread && held_names.ok();
+    for (const Unfilled& call : unfilled_calls)
+      refused = refused && absl::IsFailedPrecondition(call.status) && call.status.message() == unfilled;
     nvds_destroy_batch_meta(live_batch);
     if (!held) {
       std::cerr << "A frame of the output whose mask the context holds must take it without reading the game: "
                 << "answered under the artifacts' lock " << unread << ", without an authorization " << unnamed
                 << ", under another " << renamed << '\n';
       return 42;
+    }
+    if (!refused) {
+      std::cerr << "The shared reader must refuse a context that is not filled for the frame, and load nothing: "
+                << "answered under the artifacts' lock " << refused_unread << ", the fill that was dropped "
+                << filled_then_dropped << ", the frame whose names the context holds " << held_names;
+      for (const Unfilled& call : unfilled_calls)
+        std::cerr << ", " << call.what << " " << call.status;
+      std::cerr << '\n';
+      return 48;
     }
   }
 

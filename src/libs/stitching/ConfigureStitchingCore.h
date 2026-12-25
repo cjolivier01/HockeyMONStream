@@ -442,8 +442,8 @@ absl::Status validate_selected_field_mask(
     const std::string& expected_invalidation_id,
     const std::string& expected_fingerprint);
 
-// Validates the frame's publication authorization while the same artifact
-// and config locks protect the mask read. Empty authorization denotes ordinary playback.
+// Validates the frame's publication authorization under the artifact and config locks that protect the mask
+// read; an empty one is ordinary playback. Since the saved-frame reader lost its load no product calls it.
 absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,

@@ -45,9 +45,11 @@ OPTIONS = [
     "stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,pipeline.hmplaycropper.show-scoreboard=0",
     "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml"]
 EPOCH = "hmstitcher0 stitched-output-epoch="
-MASK_DONE = "HSTREAM_CALIBRATION stage=rink-mask status=complete"
-# The stitcher announces a completed mask once in a run. Its own line says each one it made.
+# A playing stitcher announces nothing of a calibration for a rotation's mask. Its own line says each mask
+# it made and how the mask's publication ended: OK for a mask that is saved, which is what a case waits for,
+# and any other status for one that was refused, as a superseded one is.
 MASK_MADE = "Rink-mask inference/publication: elapsed-ms="
+MASK_PUBLISHED = re.compile(r"^Rink-mask inference/publication: elapsed-ms=\d+ status=OK$", re.M)
 # The commit of a rotation that retires saved corners marks them so, and the mark stays after the mask's
 # publication on both backends.
 RETIRED = "stitched_output_pending_scoreboard_polygon_invalidated"
@@ -94,8 +96,23 @@ def masks_made(log):
     return sum(line.startswith(MASK_MADE) and line.rstrip().endswith("status=OK") for line in log)
 
 
+def mask_published(line):
+    """A step's first part: the stitcher's line about a mask it made and published."""
+    return MASK_PUBLISHED.match(line.rstrip("\n")) is not None
+
+
 def said(log, text):
     return [line.rstrip("\n") for line in log if line.startswith(text)]
+
+
+def announced_after_a_turn(log):
+    """The calibration's records a run printed from the first epoch it admitted. A playing stitcher announces
+    nothing of a calibration for a rotation's mask, so there are none. The records of a launch's own
+    calibration come before the launch plays, and so before any epoch it can admit."""
+    for index, line in enumerate(log):
+        if line.startswith("HSTREAM_AMD_ROTATION status=admitted "):
+            return [later.rstrip("\n") for later in log[index:] if later.startswith("HSTREAM_CALIBRATION ")]
+    return []
 
 
 def admission(log, degrees, name):
@@ -262,6 +279,8 @@ def main():
             assert taken == len(steps), (what, "stopped at step", taken, "".join(log)[-5000:])
             assert code == 0, (what, code, "".join(log)[-5000:])
             assert SHARED_GRAPH in "".join(log), (what, "did not run the shared graph")
+            assert not announced_after_a_turn(log), (
+                what, "A turned run printed a calibration's record", announced_after_a_turn(log))
             return log
 
         def write_corners():
@@ -302,7 +321,7 @@ def main():
                 return "@process-pause 3"
 
             def prepared(line):
-                assert not line.startswith(MASK_DONE), "The pause waited for the mask"
+                assert not line.startswith(MASK_MADE), "The pause waited for the mask"
                 if line.startswith("HSTREAM_PROCESS_PAUSE status=prepared generation=3"):
                     state["prepared"] = time.monotonic()
                     return True
@@ -329,7 +348,7 @@ def main():
                 (prepared, None),
                 # The mask is finished during the pause. The changed output's frames wait for the outputs, which
                 # take none before the resume, and an epoch is refused until then.
-                (MASK_DONE, turn_again),
+                (mask_published, turn_again),
                 (line_starting(refusal), refused_while_paused),
                 ("HSTREAM_PROCESS_PAUSE status=resumed generation=3", None),
                 # A frame of the changed output has left the stitcher: the run seeks again.
@@ -342,10 +361,12 @@ def main():
             finally:
                 desk.close()
             text = "".join(log)
-            assert text.index("HSTREAM_SEEK status=failed generation=4") < text.index(MASK_DONE), "The mask was made first"
+            assert text.index("HSTREAM_SEEK status=failed generation=4") < MASK_PUBLISHED.search(text).start(), \
+                "The mask was made first"
             assert state["prepared"] - state["asked"] < 3, ("A pause during the mask pass waited", state)
             held = text[text.index("HSTREAM_PROCESS_PAUSE status=prepared generation=3"):text.index(refusal)]
-            assert MASK_DONE in held and "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
+            assert MASK_PUBLISHED.search(held) and "HSTREAM_AMD_FRAME " not in held, (
+                "A paused output took a frame", held)
             assert game.rotation() == 5 and game.picture() != before, "The changed output's mask was not saved"
             assert not game.pending() and game.corners() is None, (game.pending(), game.corners())
             assert game.retired() is True, "The retired corners are not marked as the NVIDIA run marks them"
@@ -407,7 +428,7 @@ def main():
                 desk.close()
             assert game.rotation() == rotation and game.picture() == before and not game.pending(), game.saved()["rink"]
             assert game.corners() == yaml.safe_load(CORNERS), "A refused rotation did not leave the corners"
-            assert MASK_DONE not in "".join(log) and not said(log, "HSTREAM_AMD_ROTATION "), "A refused epoch did something"
+            assert MASK_MADE not in "".join(log) and not said(log, "HSTREAM_AMD_ROTATION "), "A refused epoch did something"
             assert "runtime property hmstitcher0 exposure=much" not in "".join(log), "An unusable value was applied"
             assert "runtime property hmstitcher0 exposure=0.2" not in "".join(log), "Part of a refused command was applied"
             return dict(frames=frames(log))
@@ -474,10 +495,11 @@ def main():
             finally:
                 desk.close()
             text = "".join(log)
-            assert MASK_DONE in text and game.rotation() == 11 and not game.pending(), game.saved()["rink"]
+            assert MASK_PUBLISHED.search(text) and game.rotation() == 11 and not game.pending(), game.saved()["rink"]
             # The run's end reaches the outputs ahead of the pairs that waited behind the mask. None of them is
             # played, the archive ends at the last frame of the output the run was on, and they are counted.
-            assert "HSTREAM_AMD_FRAME " not in text[text.index(MASK_DONE):], "A pair behind the mask was played"
+            assert "HSTREAM_AMD_FRAME " not in text[MASK_PUBLISHED.search(text).start():], \
+                "A pair behind the mask was played"
             lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
             assert lost and int(lost[1]) > 0, "The pairs behind the mask were not counted"
             complete = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", text, re.M)
@@ -512,7 +534,10 @@ def main():
             try:
                 code, log, taken = dialogue(launch("--stitching-calibration-only"), env, steps)
                 assert taken == len(steps) and code == 0, (taken, code, "".join(log)[-5000:])
-                assert "HSTREAM_CALIBRATION stage=rink-mask" not in "".join(log), "Stitched playback made a mask"
+                # A mask made here would be a rotation's, which the stitcher does not announce: its own line
+                # would say it. The launch's own records are another matter and are left alone.
+                assert MASK_MADE not in "".join(log), "Stitched playback made a mask"
+                assert "HSTREAM_CALIBRATION stage=rink-mask" not in "".join(log), "Stitched playback announced a mask"
                 assert game.rotation() == rotation and game.picture() == before, "Stitched playback replaced the mask"
                 # The authorization is the desktop's to take back when the run has ended.
                 assert game.pending(), "The authorization was retired without a mask"
@@ -593,7 +618,7 @@ def main():
                 ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", "@set-preview-overlays 2 0 0 1"),
                 (tinted, turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
-                (MASK_DONE, None),
+                (mask_published, None),
                 (tinted_again, None),
                 (after_frames(5), "@quit"),
             ]
@@ -625,7 +650,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
-                (MASK_DONE, None),
+                (mask_published, None),
                 (after_frames(10), "@quit"),
             ]
             try:
@@ -691,7 +716,7 @@ def main():
                 ("HSTREAM_SEEK status=ok generation=1 ", None),
                 (after_frames(10), turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
-                (MASK_DONE, None),
+                (mask_published, None),
                 # The same place once the output is turned: the recording is of another output.
                 ("HSTREAM_AMD_FRAME ", "@seek 500000000 2"),
                 (passed, None),
@@ -1074,7 +1099,9 @@ def main():
                         state["still"].join()
                     desk.close()
                 text = "".join(log)
-                assert SHARED_GRAPH in text and MASK_DONE in text, (name, text[-5000:])
+                assert SHARED_GRAPH in text and MASK_PUBLISHED.search(text), (name, text[-5000:])
+                assert not announced_after_a_turn(log), (
+                    name, "A turned run printed a calibration's record", announced_after_a_turn(log))
                 assert game.rotation() == degrees and not game.pending(), game.saved()["rink"]
                 return code, text, taken == len(steps)
 
@@ -1084,7 +1111,8 @@ def main():
             assert late not in text, ("The wait for the mask had a deadline", text[-5000:])
             lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
             assert code == 0 and lost and int(lost[1]) > 0, (code, text[-5000:])
-            assert told and text.index(MASK_DONE) < text.index(ending), ("The mask's end was not said", text[-5000:])
+            assert told and MASK_PUBLISHED.search(text).start() < text.index(ending), (
+                "The mask's end was not said", text[-5000:])
             # Stood still once the changed output's first frame has left the stitcher: the drain is late. The
             # stop can land after the drain where that takes no time at all, and is then tried again.
             for attempt, degrees in enumerate((14, 16, 18)):
@@ -1122,7 +1150,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", first),
                 (lambda line: line == "runtime property " + EPOCH + state["first"] + "\n", committed),
-                (MASK_DONE, second),
+                (mask_published, second),
                 (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 22, None),
                 (after_frames(10), "@quit"),
@@ -1965,7 +1993,7 @@ def main():
                 return None
 
             def prepared(line):
-                assert not line.startswith(MASK_DONE), "The pause waited for the mask"
+                assert not line.startswith(MASK_MADE), "The pause waited for the mask"
                 return line.startswith(prepared_pause)
 
             def capture(_):
@@ -1989,7 +2017,7 @@ def main():
                 (prepared, None),
                 # The mask is finished during the pause, and the changed output's first frame waits for the
                 # outputs. Nothing the capture could wait for comes before the resume.
-                (MASK_DONE, capture),
+                (mask_published, capture),
                 (answered, "@process-resume 7"),
                 ("HSTREAM_PROCESS_PAUSE status=resumed generation=7", None),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
@@ -2007,7 +2035,8 @@ def main():
             assert game.rotation() == to and not game.pending(), game.saved()["rink"]
             assert state["answered"] < 5, ("A capture asked of a paused run waited", state["answered"])
             held = text[text.index(prepared_pause):text.index(answer)]
-            assert MASK_DONE in held and "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
+            assert MASK_PUBLISHED.search(held) and "HSTREAM_AMD_FRAME " not in held, (
+                "A paused output took a frame", held)
             assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "The capture wrote no picture"
             assert "Timed out waiting for the Program outputs before a capture" not in text, text[-3000:]
             return dict(frames=frames(log), answered_s=round(state["answered"], 3))
@@ -2039,7 +2068,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
-                (MASK_DONE, None),
+                (mask_published, None),
                 (after_frames(10), "@quit"),
             ]
             try:

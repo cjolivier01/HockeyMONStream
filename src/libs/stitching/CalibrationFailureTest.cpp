@@ -404,5 +404,88 @@ int main() {
       has(with_status.reported_cause, "the file ended early") &&
           !has(without_notices.reported_cause, "the file ended early"),
       "The reader notice fixture would not show a notice taken for the cause");
+  // A rotation during Play. The playing stitcher makes each turned output's rink mask and announces nothing of a
+  // calibration for it: its log has the stitcher's own lines and the timing records. A run that had two turns and
+  // then fails, whatever made it fail, had no calibration. Stitchers before that printed the calibration's records
+  // for such a mask, the start alone for one after their first: that start, which no completion follows, made the
+  // same failure a calibration's, at the rink mask.
+  const auto after_two_turns = [](bool announced) {
+    failure::Session turned(binding);
+    auto playing = context();
+    playing.calibration_required = false;
+    playing.calibration_start_stage.clear();
+    scope(turned, 1, playing);
+    for (int turn = 0; turn < 2; ++turn) {
+      if (announced)
+        line(
+            turned,
+            "HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface in the stitched "
+            "panorama");
+      line(turned, "HSTREAM_TIMING scope=calibration step=mask-identity ms=856.6");
+      line(turned, "Rink-mask input reload: format=half4-bits raw-bytes=314071200 file-bytes=11158091 elapsed-ms=2589");
+      line(turned, "HSTREAM_TIMING scope=calibration step=mask-readback ms=226.3 detail=12050x3258");
+      line(turned, "HSTREAM_TIMING scope=calibration step=mask-publish ms=3307.8");
+      line(turned, "Rink-mask inference/publication: elapsed-ms=6242 status=OK");
+      if (announced && turn == 0) {
+        line(turned, "HSTREAM_CALIBRATION stage=rink-mask status=complete message=Ice surface calibration is ready");
+        line(turned, "HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete");
+      }
+    }
+    return turned.Analyze("INTERNAL: App run failed");
+  };
+  const auto unannounced = after_two_turns(false);
+  check(
+      unannounced.applicability == "none" && unannounced.solve_outcome == "not-observed" &&
+          unannounced.restart_outcome == "not-observed" && unannounced.category == "terminal" &&
+          unannounced.reported_cause == "INTERNAL: App run failed" && unannounced.evidence.empty(),
+      "A run that fails after two rotations whose masks announced no calibration was reported as a calibration's");
+  const auto announced = after_two_turns(true);
+  check(
+      announced.applicability == "calibration" && announced.solve_outcome == "started" &&
+          announced.stage == "Find the ice surface",
+      "The rotation fixture would not show a second turn's start record taken for a calibration in progress");
+  // A rotation's mask that fails still reports the calibration's failure, with no start record before it. The
+  // analyzer has no stage to name then, and a playing launch's context names none: the report says "calibration"
+  // where the start record of an earlier stitcher gave it the rink mask's stage.
+  for (const bool started : {false, true}) {
+    failure::Session failed(binding);
+    auto playing = context();
+    playing.calibration_required = false;
+    playing.calibration_start_stage.clear();
+    scope(failed, 1, playing);
+    if (started)
+      line(failed, "HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface");
+    line(failed, "Rink-mask inference/publication: elapsed-ms=12 status=INTERNAL: Rink model inference failed");
+    line(failed, "HSTREAM_CALIBRATION stage=calibration status=failed message=INTERNAL: Rink model inference failed");
+    result = failed.Analyze("INTERNAL: App run failed");
+    check(
+        result.applicability == "calibration" && result.solve_outcome == "failed" &&
+            result.reported_cause == "INTERNAL: Rink model inference failed" &&
+            result.stage == (started ? "Find the ice surface" : "calibration"),
+        "A rotation's failed mask must be reported as a failed calibration, at the stage its records name");
+  }
+  // The same failure where the mask ends before the rink model runs: at the game's settings, its artifacts or
+  // the input a preparation pass kept. The stitcher has printed what it timed and no line of a mask, and then
+  // the calibration's failure, which is what makes the run a failed calibration with that cause. Without the
+  // record, which a rotation's mask did not print on those returns at first, the same run had no calibration.
+  for (const bool reported : {true, false}) {
+    failure::Session ended(binding);
+    auto playing = context();
+    playing.calibration_required = false;
+    playing.calibration_start_stage.clear();
+    scope(ended, 1, playing);
+    line(ended, "HSTREAM_TIMING scope=calibration step=mask-identity ms=301.9");
+    const std::string cause = "NOT_FOUND: The selected rink-mask frame has no retained original input";
+    if (reported)
+      line(ended, "HSTREAM_CALIBRATION stage=calibration status=failed message=" + cause);
+    result = ended.Analyze("INTERNAL: App run failed");
+    check(
+        reported ? result.applicability == "calibration" && result.solve_outcome == "failed" &&
+                result.stage == "calibration" && result.reported_cause == cause
+                 : result.applicability == "none" && result.solve_outcome == "not-observed" &&
+                result.reported_cause == "INTERNAL: App run failed",
+        reported ? "A rotation's mask that fails before the rink model must be reported as a failed calibration"
+                 : "The fixture would not show a failure with no record taken for no calibration");
+  }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

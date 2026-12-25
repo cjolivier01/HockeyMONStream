@@ -86,15 +86,10 @@ absl::Status ProcessPlayedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
   }
   // What is attached names the frame's own epoch.
   ctx->loaded_output_authorization_id = id->authorization_id();
-  // The context holds this frame's mask under the frame's own names now, and
-  // the shared reader loads only for names its context does not hold: it
-  // checks the frame's size against the mask, prunes the frame's detections
-  // and attaches the rink. Its own load is the one playback had before an
-  // output could be turned during a run. Nothing reaches it from here, and no
-  // product and no test runs it now. Called without this fill it loads again
-  // at each changed authorization and refuses a frame without one beside any
-  // pending authorization. It stays because NVIDIA's plugin compiles its
-  // file, and goes with the next change that may alter the plugin.
+  // The context holds this frame's mask under the frame's own names now. The
+  // shared reader loads nothing: it refuses a context that does not hold a
+  // mask under those names, checks the frame's size against the mask, prunes
+  // the frame's detections and attaches the rink.
   return DsFieldMaskProcessSavedFrame(frame, ctx);
 }
 
