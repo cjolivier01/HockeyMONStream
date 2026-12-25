@@ -571,10 +571,13 @@ PipelineInspectorWidget::PipelineInspectorWidget(QWidget* parent) : QWidget(pare
   auto* toolbar = new QHBoxLayout();
   auto* refresh = new QPushButton(action_icon(ActionIcon::Refresh), "Refresh");
   refresh->setObjectName("pipelineInspectorRefreshButton");
+  // Their text is a glyph; a screen reader says what they do.
   auto* zoom_out = new QPushButton(action_icon(ActionIcon::ZoomOut), "−");
   zoom_out->setObjectName("pipelineInspectorZoomOutButton");
+  zoom_out->setAccessibleName("Zoom out");
   auto* zoom_in = new QPushButton(action_icon(ActionIcon::ZoomIn), "+");
   zoom_in->setObjectName("pipelineInspectorZoomInButton");
+  zoom_in->setAccessibleName("Zoom in");
   auto* fit = new QPushButton(action_icon(ActionIcon::Fit), "Fit");
   fit->setObjectName("pipelineInspectorFitButton");
   fit->setToolTip("Fit the whole pipeline (F or Home in the graph)");

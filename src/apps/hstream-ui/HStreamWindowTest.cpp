@@ -48,6 +48,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QAccessible>
 #include <QtGui/QImage>
 #include <QtGui/QRegion>
 #include <QtGui/QScreen>
@@ -2679,6 +2680,15 @@ T* require_child(HStreamWindow* window, const char* name) {
     std::cerr << "Missing child: " << name << '\n';
   }
   return child;
+}
+
+// The words a tab shows. tabText() is what the tab was given, in which '&' marks a mnemonic:
+// "Color & Precision" is drawn "Color _Precision" and "Color && Precision" as its reader
+// expects. The accessible name is the text without those marks, as a screen reader says it.
+QString shown_tab_text(const QTabWidget* tabs, int index) {
+  QAccessibleInterface* bar = QAccessible::queryAccessibleInterface(tabs->tabBar());
+  QAccessibleInterface* tab = bar ? bar->child(index) : nullptr;
+  return tab ? tab->text(QAccessible::Name) : QString();
 }
 
 // A poll during an exclusive transaction, or before an owner releases its
@@ -7315,7 +7325,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               alignment_page->isAncestorOf(run_autooptimizer) && program_control_tabs->count() == 8 &&
               program_control_tabs->tabText(5) == "Runtime" && program_control_tabs->tabText(6) == "Detection" &&
               program_control_tabs->tabText(7) == "Players" && program_control_tabs->tabText(2) == "Rink framing" &&
-              stitched_control_tabs->count() == 5 && stitched_control_tabs->tabText(1) == "Color & Precision" &&
+              stitched_control_tabs->count() == 5 && shown_tab_text(stitched_control_tabs, 1) == "Color & Precision" &&
               stitched_control_tabs->tabText(2) == "Alignment" && stitched_control_tabs->tabText(3) == "Projection" &&
               stitched_control_tabs->tabText(4) == "Rink" &&
               program_controls_splitter->orientation() == Qt::Horizontal &&

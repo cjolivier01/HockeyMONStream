@@ -8558,7 +8558,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     color_layout->addStretch(1);
     color_scroll->setWidget(color_content);
     color_page_layout->addWidget(color_scroll, 1);
-    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color & Precision");
+    // A tab bar reads one '&' as a mnemonic marker and draws "Color _Precision"; two show one.
+    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color && Precision");
 
     const auto add_stitching_tab = [control_tabs](const QString& name, const QString& title) {
       auto* scroll = new QScrollArea();
