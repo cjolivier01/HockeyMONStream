@@ -17,22 +17,76 @@ bool expect(bool condition, const char* message) {
   return condition;
 }
 
-// What a frame made of `buffer` says of the game clock. The buffer's metadata reaches the frame through the
-// function the stream mux hands it over with.
+// A frame of a batch, as the stream mux makes one for a buffer.
+class Frame {
+ public:
+  Frame() : batch_(nvds_create_batch_meta(1)), frame_(nvds_acquire_frame_meta_from_pool(batch_)) {
+    nvds_add_frame_meta_to_batch(batch_, frame_);
+    // The mux sets this on the batches it makes, and a copy of the batch needs it.
+    batch_->max_frames_in_batch = 1;
+  }
+
+  ~Frame() {
+    nvds_destroy_batch_meta(batch_);
+  }
+
+  // Another library's user metadata, which the clock's reader has to pass by. The mux gives every frame of a
+  // decoded picture such an item. Taken for the stamp, this one reads as 42 seconds.
+  void AddOther() {
+    static GstClockTime other = 42 * GST_SECOND;
+    NvDsUserMeta* item = nvds_acquire_user_meta_from_pool(batch_);
+    item->user_meta_data = &other;
+    item->base_meta.meta_type = nvds_get_user_meta_type(const_cast<gchar*>("HSTREAM.TEST.NOT_THE_CLOCK"));
+    item->base_meta.copy_func = nullptr;
+    item->base_meta.release_func = nullptr;
+    nvds_add_user_meta_to_frame(frame_, item);
+  }
+
+  // Hands the buffer's metadata to the frame through the function the stream mux hands it over with.
+  void Take(GstBuffer* buffer) {
+    nvds_copy_gst_meta_to_frame_meta(buffer, batch_, frame_);
+  }
+
+  std::optional<GstClockTime> Time() const {
+    return hm::scoreboard::SourceSegmentGameTime(frame_);
+  }
+
+  // What the frame says in a copy of its batch, which is what a tee hands each of its branches.
+  std::optional<GstClockTime> CopiedTime() const {
+    auto* copy = static_cast<NvDsBatchMeta*>(nvds_batch_meta_copy_func(batch_, nullptr));
+    if (!copy)
+      return std::nullopt;
+    const auto* frame =
+        copy->frame_meta_list ? static_cast<const NvDsFrameMeta*>(copy->frame_meta_list->data) : nullptr;
+    const std::optional<GstClockTime> time = frame ? hm::scoreboard::SourceSegmentGameTime(frame) : std::nullopt;
+    nvds_destroy_batch_meta(copy);
+    return time;
+  }
+
+ private:
+  NvDsBatchMeta* batch_;
+  NvDsFrameMeta* frame_;
+};
+
+// What a frame made of `buffer` says of the game clock, with another library's item on each side of whatever
+// the buffer brings, so that the stamp is never the first item the reader meets.
 std::optional<GstClockTime> FrameTime(GstBuffer* buffer) {
-  NvDsBatchMeta* batch = nvds_create_batch_meta(1);
-  NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(batch);
-  nvds_add_frame_meta_to_batch(batch, frame);
+  Frame frame;
+  frame.AddOther();
   if (buffer)
-    nvds_copy_gst_meta_to_frame_meta(buffer, batch, frame);
-  const std::optional<GstClockTime> time = hm::scoreboard::SourceSegmentGameTime(frame);
-  nvds_destroy_batch_meta(batch);
-  return time;
+    frame.Take(buffer);
+  frame.AddOther();
+  return frame.Time();
 }
 
 // Whether a buffer got through and its frame carries exactly this stamp.
 bool carries(const std::optional<std::optional<GstClockTime>>& stamped, GstClockTime expected) {
   return stamped.has_value() && stamped->has_value() && **stamped == expected;
+}
+
+void CountComplaint(const gchar*, GLogLevelFlags, const gchar* message, gpointer data) {
+  ++*static_cast<int*>(data);
+  std::cerr << "GStreamer: " << message << '\n';
 }
 
 // A source the test feeds by hand: an identity with the clock on its src pad, in front of a sink that takes
@@ -72,21 +126,32 @@ class Source {
     return started_ && installed_ && refused_on_sink_;
   }
 
-  // What a frame says after one buffer at `pts`, in a time segment that begins at `start` and gives that moment
-  // the stream time `time`. Nothing at all when the buffer did not get through.
-  std::optional<std::optional<GstClockTime>> Stamped(GstClockTime start, GstClockTime time, GstClockTime pts) {
+  // One buffer at `pts` through the pad, in a segment of `format` that begins at `start` and gives that moment
+  // the stream time `time`. The stamped buffer, or nothing when it did not get through. It stays the source's.
+  GstBuffer* Push(GstClockTime start, GstClockTime time, GstClockTime pts, GstFormat format = GST_FORMAT_TIME) {
     GstSegment segment;
-    gst_segment_init(&segment, GST_FORMAT_TIME);
+    gst_segment_init(&segment, format);
     segment.start = start;
     segment.position = start;
     segment.time = time;
     GstBuffer* buffer = gst_buffer_new();
     GST_BUFFER_PTS(buffer) = pts;
     gst_clear_buffer(&kept_);
-    if (!gst_pad_send_event(input_, gst_event_new_segment(&segment)) || gst_pad_chain(input_, buffer) != GST_FLOW_OK ||
-        !kept_)
+    if (!gst_pad_send_event(input_, gst_event_new_segment(&segment)) || gst_pad_chain(input_, buffer) != GST_FLOW_OK)
+      return nullptr;
+    return kept_;
+  }
+
+  // What a frame says after such a buffer. Nothing at all when the buffer did not get through.
+  std::optional<std::optional<GstClockTime>> Stamped(
+      GstClockTime start,
+      GstClockTime time,
+      GstClockTime pts,
+      GstFormat format = GST_FORMAT_TIME) {
+    GstBuffer* stamped = Push(start, time, pts, format);
+    if (!stamped)
       return std::nullopt;
-    return FrameTime(kept_);
+    return FrameTime(stamped);
   }
 
  private:
@@ -122,26 +187,53 @@ int main(int argc, char** argv) {
       carries(sought.Stamped(0, 0, 3 * GST_SECOND), GST_CLOCK_TIME_NONE),
       "A frame from before the requested position must carry an explicit no-time");
   // After the seek the segment begins at the requested position: game time is stream time less the trim.
+  const GstClockTime half_a_second_in = kRequested + GST_SECOND / 2;
   ok &= expect(
-      carries(sought.Stamped(kRequested, kRequested, kRequested + GST_SECOND / 2), kRequested + GST_SECOND / 2 - kTrim),
+      carries(sought.Stamped(kRequested, kRequested, half_a_second_in), half_a_second_in - kTrim),
       "A frame after the seek must carry its stream time less the trim");
   ok &= expect(
       carries(sought.Stamped(kRequested, kRequested, GST_CLOCK_TIME_NONE), GST_CLOCK_TIME_NONE),
       "A frame without a presentation time must carry an explicit no-time");
+  // A picture from before the segment's start has no stream time.
+  ok &= expect(
+      carries(sought.Stamped(kRequested, kRequested, kRequested - GST_SECOND), GST_CLOCK_TIME_NONE),
+      "A frame from before its segment must carry an explicit no-time");
+
+  // A segment that does not count time has no stream time to give, whatever its numbers, and asking GStreamer
+  // for one is a programming error it complains of.
+  int complaints = 0;
+  const guint watching = g_log_set_handler("GStreamer", G_LOG_LEVEL_CRITICAL, CountComplaint, &complaints);
+  ok &= expect(
+      carries(sought.Stamped(0, kRequested, half_a_second_in, GST_FORMAT_BYTES), GST_CLOCK_TIME_NONE) &&
+          complaints == 0,
+      "A frame of a segment that is not in time must carry an explicit no-time, without a complaint");
+  g_log_remove_handler("GStreamer", watching);
+
+  // A tee hands each branch a copy of the batch. The stamp has to be in the copy.
+  if (GstBuffer* stamped = sought.Push(kRequested, kRequested, half_a_second_in)) {
+    Frame frame;
+    frame.Take(stamped);
+    ok &= expect(
+        frame.CopiedTime() == std::optional<GstClockTime>(half_a_second_in - kTrim),
+        "A copy of the batch must carry the frame's stamp");
+  } else {
+    ok = expect(false, "A buffer after the seek must get through");
+  }
 
   // A source asked for nothing: its first segment counts, and the trim is still not game time.
   Source unsought(kTrim, 0);
-  ok &= expect(unsought.ready(), "The clock must install on a second source");
-  if (!ok)
+  if (!expect(unsought.ready(), "The clock must install on a second source"))
     return 1;
   ok &= expect(
       carries(unsought.Stamped(0, 0, GST_SECOND), GST_CLOCK_TIME_NONE),
       "A frame inside the trim must carry an explicit no-time");
+  ok &= expect(carries(unsought.Stamped(0, 0, kTrim), 0), "The frame at the trim must be game time zero");
   ok &= expect(
       carries(unsought.Stamped(0, 0, kTrim + GST_SECOND / 2), GST_SECOND / 2),
       "A frame past the trim must carry its stream time less the trim");
 
-  // A frame that never crossed such a pad has no stamp at all, which is not the same answer.
+  // A frame that never crossed such a pad has no stamp at all, which is not the same answer, and another
+  // library's item on it is not one.
   ok &= expect(!FrameTime(nullptr).has_value(), "A frame from another source must carry no stamp");
 
   if (!ok)
