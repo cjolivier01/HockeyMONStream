@@ -1183,9 +1183,11 @@ owner under the launcher continues: codecs, devices, numerical qualification,
 appearance reassociation. What is the launcher's own stops, and comes from
 the one application instead: the default runner's cutover to the shared
 graph, and the launcher's catching up with what the NVIDIA application
-already has. A feature that is new to the NVIDIA application still owes its
-AMD half: the lock-step rule stands as written until the owner decides how
-it applies before the cutover
+already has. Until the cutover the runtime half of a change that lives in
+the NVIDIA application's own files has its AMD half in the one
+application's units and is not also built into the launcher. Everything
+else such a change touches, and any shared element, library or plugin,
+keeps the lock-step rule as written
 ([what ships meanwhile](gpu-backend-one-application-plan.md#what-ships-on-amd-meanwhile)).
 
 Both columns describe the default ROCm CLI, which plays a launch on one of two
