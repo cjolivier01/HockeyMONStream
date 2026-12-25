@@ -14,6 +14,7 @@
 #include "hstream/src/libs/scoreboard/ReadingFilter.h"
 #include "hstream/src/libs/scoreboard/ReadingKernel.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
+#include "hstream/src/libs/scoreboard/TeamIconCodec.h"
 
 namespace hm::scoreboard {
 namespace {
@@ -91,6 +92,17 @@ absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams) {
     label.name = name.Scalar();
     const auto& hex = color.Scalar();
     std::from_chars(hex.data() + 1, hex.data() + hex.size(), label.rgb, 16);
+    const auto icon = team["icon"];
+    if (icon.IsDefined()) {
+      if (!icon.IsScalar() || !ValidTeamIcon(icon.Scalar()))
+        return absl::InvalidArgumentError(path + ".icon must be unpadded base64url PNG data");
+      if (!icon.Scalar().empty()) {
+        auto decoded = DecodeTeamIcon(icon.Scalar());
+        if (!decoded.ok())
+          return absl::InvalidArgumentError(path + ".icon: " + std::string(decoded.status().message()));
+        label.icon = *decoded;
+      }
+    }
   }
   return result;
 }

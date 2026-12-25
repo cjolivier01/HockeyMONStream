@@ -15,6 +15,7 @@ std::string EncodeReadingProperty(const scoreboard::ReadingSettings& settings) {
     const auto put = [&](const char* side, const scoreboard::TeamLabel& label) {
       payload["teams"][side]["name"] = label.name;
       payload["teams"][side]["color"] = absl::StrCat("#", absl::Hex(label.rgb, absl::kZeroPad6));
+      payload["teams"][side]["icon"] = label.icon ? label.icon->encoded : "";
     };
     put("home", settings.teams->home);
     put("away", settings.teams->away);

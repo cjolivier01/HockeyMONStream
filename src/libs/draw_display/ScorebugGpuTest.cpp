@@ -82,7 +82,12 @@ int main() {
       graphics::ImageView frame{device, kWidth * sizeof(Pixel), kWidth, kHeight, graphics::PixelFormat::kRgba8};
       hm::scoreboard::Observation sample{};
       sample.fields = {{"home_score", "0"}, {"away_score", "5"}, {"game_clock", "11.0"}, {"period", "2"}};
-      const hm::scoreboard::Teams labels{{"JETS", 0x30ff20}, {"Owls", 0xff15d7}};
+      hm::scoreboard::Teams labels{{"JETS", 0x30ff20}, {"Owls", 0xff15d7}};
+      auto icon = std::make_shared<hm::scoreboard::TeamIcon>();
+      icon->width = 2;
+      icon->height = 1;
+      icon->rgba = {255, 0, 0, 255, 0, 255, 0, 255};
+      labels.home.icon = icon;
       graphics::CommandList commands;
       std::vector<Pixel> first;
       for (std::string clock : {"11.0", "10.9"}) {
@@ -97,6 +102,27 @@ int main() {
           throw std::runtime_error(graphics::ToString(result.status));
         Check(cudaMemcpyAsync(picture.data(), device, bytes, cudaMemcpyDeviceToHost, stream));
         Check(cudaStreamSynchronize(stream));
+        bool logo = false;
+        for (size_t i = 0; i < commands.size(); ++i) {
+          const auto& command = commands.data()[i];
+          if (command.kind != graphics::detail::Kind::kImage)
+            continue;
+          const int x0 = command.x0 + (command.x1 - command.x0) / 4;
+          const int x1 = command.x0 + (command.x1 - command.x0) * 3 / 4;
+          const int y = (command.y0 + command.y1) / 2;
+          const auto& left = picture[y * kWidth + x0];
+          const auto& right = picture[y * kWidth + x1];
+          if (left[0] < 200 || left[1] > 50 || left[2] > 50 || right[1] < 200 || right[0] > 50 || right[2] > 50 ||
+              left[3] != 255 || right[3] != 255)
+            throw std::runtime_error(
+                "Scorebug logo pixels left=" + std::to_string(left[0]) + "," + std::to_string(left[1]) + "," +
+                std::to_string(left[2]) + "," + std::to_string(left[3]) + " right=" + std::to_string(right[0]) + "," +
+                std::to_string(right[1]) + "," + std::to_string(right[2]) + "," + std::to_string(right[3]) + " at " +
+                std::to_string(x0) + "," + std::to_string(x1) + "," + std::to_string(y));
+          logo = true;
+        }
+        if (!logo)
+          throw std::runtime_error("Scorebug omitted the team logo command");
         int teal = 0, coral = 0, gold = 0, green = 0, pink = 0;
         for (int y = 0; y < kHeight; ++y) {
           for (int x = 0; x < kWidth; ++x) {

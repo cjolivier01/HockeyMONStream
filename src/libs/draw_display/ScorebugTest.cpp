@@ -10,6 +10,7 @@ namespace {
 using hm::draw_display::AppendScorebug;
 using hm::draw_display::FitScoreboardPair;
 using hm::draw_display::analytics::CommandList;
+using hm::draw_display::analytics::detail::Command;
 using hm::draw_display::analytics::detail::Kind;
 using hm::scoreboard::Observation;
 using hm::scoreboard::Position;
@@ -228,6 +229,34 @@ int main() {
         "Invalid inset");
     CommandList small(1, 1);
     Require(!AppendScorebug(&small, obs, labels, 1920, 1080, Position::kUpperLeft, 1, 0, 0), "Command budget ignored");
+    const auto without_icon = FitScoreboardPair(1920, 1080, Position::kUpperLeft, 1, 192, 94, labels);
+    auto icon = std::make_shared<hm::scoreboard::TeamIcon>();
+    icon->width = 2;
+    icon->height = 1;
+    icon->rgba = {255, 0, 0, 255, 0, 255, 0, 255};
+    labels.home.icon = icon;
+    const auto with_icon = FitScoreboardPair(1920, 1080, Position::kUpperLeft, 1, 192, 94, labels);
+    obs.fields = {{"home_score", "1"}, {"away_score", "2"}};
+    render();
+    Require(
+        without_icon && with_icon && with_icon->graphic_width > without_icon->graphic_width,
+        "Logo did not widen the board");
+    size_t images = 0;
+    const Command* sprite = nullptr;
+    const Command* home_letter = nullptr;
+    for (size_t i = 0; i < commands.size(); ++i) {
+      const auto& command = commands.data()[i];
+      if (command.kind == Kind::kImage) {
+        ++images;
+        sprite = &command;
+      }
+      if (!home_letter && sprite && command.kind == Kind::kGlyph)
+        home_letter = &command;
+    }
+    Require(
+        images == 1 && sprite && home_letter && sprite->x1 <= home_letter->x0 && commands.images().size() == 1 &&
+            commands.images()[0].owner == icon,
+        "Logo was not retained immediately left of the home name");
     return 0;
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

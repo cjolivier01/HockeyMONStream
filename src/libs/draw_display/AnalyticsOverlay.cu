@@ -50,6 +50,37 @@ __device__ float Coverage(const Command& c, float x, float y, const uint8_t* atl
   return coverage / 255.0F;
 }
 
+__device__ float4 SampleSprite(const Command& c, float x, float y, const uint8_t* sprites) {
+  if (!sprites || x < c.x0 || x >= c.x1 || y < c.y0 || y >= c.y1)
+    return make_float4(0, 0, 0, 0);
+  const int width = static_cast<int>(c.x2), height = static_cast<int>(c.y2);
+  const float u = (x - c.x0) * width / (c.x1 - c.x0) - 0.5F;
+  const float v = (y - c.y0) * height / (c.y1 - c.y0) - 0.5F;
+  const int ix = static_cast<int>(floorf(u)), iy = static_cast<int>(floorf(v));
+  const float fx = u - ix, fy = v - iy;
+  float4 value = make_float4(0, 0, 0, 0);
+  for (int j = 0; j < 2; ++j) {
+    for (int i = 0; i < 2; ++i) {
+      const int sx = ix + i, sy = iy + j;
+      if (sx < 0 || sx >= width || sy < 0 || sy >= height)
+        continue;
+      const auto* pixel = sprites + c.reserved + (sy * width + sx) * 4;
+      const float alpha = pixel[3] / 255.0F;
+      const float weight = alpha * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+      value.x += pixel[0] / 255.0F * weight;
+      value.y += pixel[1] / 255.0F * weight;
+      value.z += pixel[2] / 255.0F * weight;
+      value.w += weight;
+    }
+  }
+  if (value.w > 0) {
+    value.x /= value.w;
+    value.y /= value.w;
+    value.z /= value.w;
+  }
+  return value;
+}
+
 template <bool Packed>
 __device__ float4 Read(const uint32_t pixel) {
   if constexpr (Packed)
@@ -79,6 +110,7 @@ __global__ void Draw(
     const Tile* tiles,
     const uint32_t* references,
     const uint8_t* atlas,
+    const uint8_t* sprites,
     float units_x,
     float units_y) {
   const Tile tile = tiles[blockIdx.x];
@@ -91,7 +123,12 @@ __global__ void Draw(
   float4 value{};
   for (uint32_t i = 0; i < tile.reference_count; ++i) {
     const Command c = commands[references[tile.first_reference + i]];
-    const float alpha = c.color.alpha * Coverage(c, (x + 0.5F) * units_x, (y + 0.5F) * units_y, atlas);
+    const float4 ink = c.kind == Kind::kImage
+        ? SampleSprite(c, (x + 0.5F) * units_x, (y + 0.5F) * units_y, sprites)
+        : make_float4(c.color.red, c.color.green, c.color.blue, c.color.alpha);
+    const float alpha = c.kind == Kind::kImage
+        ? ink.w
+        : c.color.alpha * Coverage(c, (x + 0.5F) * units_x, (y + 0.5F) * units_y, atlas);
     if (!(alpha > 0))
       continue;
     if (!touched) {
@@ -102,9 +139,9 @@ __global__ void Draw(
     // alpha is decoded/encoded independently of all three 10-bit channels.
     const float old_alpha = value.w * (1 - alpha);
     const float next_alpha = alpha + old_alpha;
-    value.x = (c.color.red * alpha + value.x * old_alpha) / next_alpha;
-    value.y = (c.color.green * alpha + value.y * old_alpha) / next_alpha;
-    value.z = (c.color.blue * alpha + value.z * old_alpha) / next_alpha;
+    value.x = (ink.x * alpha + value.x * old_alpha) / next_alpha;
+    value.y = (ink.y * alpha + value.y * old_alpha) / next_alpha;
+    value.z = (ink.z * alpha + value.z * old_alpha) / next_alpha;
     value.w = next_alpha;
   }
   if (touched)
@@ -121,6 +158,7 @@ __global__ void Draw420(
     const Tile* tiles,
     const uint32_t* references,
     const uint8_t* atlas,
+    const uint8_t* sprites,
     float units_x,
     float units_y) {
   const Tile tile = tiles[blockIdx.x];
@@ -163,16 +201,34 @@ __global__ void Draw420(
     const float red = c.color.red, green = c.color.green, blue = c.color.blue;
     const float y_linear = color.kr * red + (1 - color.kr - color.kb) * green + color.kb * blue;
     const float target_y = color.y_offset + color.y_range * y_linear;
-    const float target_u = color.uv_offset + color.uv_range * (blue - y_linear) / (2 * (1 - color.kb));
-    const float target_v = color.uv_offset + color.uv_range * (red - y_linear) / (2 * (1 - color.kr));
-    float alpha_sum = 0.0F;
-    for (int j = 0; j < 2; ++j)
-      for (int i = 0; i < 2; ++i) {
-        const float alpha = c.color.alpha * Coverage(c, (x + i + 0.5F) * units_x, (y + j + 0.5F) * units_y, atlas);
-        luma[j * 2 + i] = luma[j * 2 + i] * (1.0F - alpha) + target_y * alpha;
-        alpha_sum += alpha;
-      }
+    float target_u = color.uv_offset + color.uv_range * (blue - y_linear) / (2 * (1 - color.kb));
+    float target_v = color.uv_offset + color.uv_range * (red - y_linear) / (2 * (1 - color.kr));
+    float alpha_sum = 0.0F, weighted_u = 0.0F, weighted_v = 0.0F;
+    if (c.kind == Kind::kImage) {
+      for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+          const float4 ink = SampleSprite(c, (x + i + 0.5F) * units_x, (y + j + 0.5F) * units_y, sprites);
+          const float ink_y = color.kr * ink.x + (1 - color.kr - color.kb) * ink.y + color.kb * ink.z;
+          const float ink_u = color.uv_offset + color.uv_range * (ink.z - ink_y) / (2 * (1 - color.kb));
+          const float ink_v = color.uv_offset + color.uv_range * (ink.x - ink_y) / (2 * (1 - color.kr));
+          luma[j * 2 + i] = luma[j * 2 + i] * (1.0F - ink.w) + (color.y_offset + color.y_range * ink_y) * ink.w;
+          weighted_u += ink_u * ink.w;
+          weighted_v += ink_v * ink.w;
+          alpha_sum += ink.w;
+        }
+    } else {
+      for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+          const float alpha = c.color.alpha * Coverage(c, (x + i + 0.5F) * units_x, (y + j + 0.5F) * units_y, atlas);
+          luma[j * 2 + i] = luma[j * 2 + i] * (1.0F - alpha) + target_y * alpha;
+          alpha_sum += alpha;
+        }
+    }
     if (alpha_sum > 0.0F) {
+      if (c.kind == Kind::kImage) {
+        target_u = weighted_u / alpha_sum;
+        target_v = weighted_v / alpha_sum;
+      }
       const float chroma_alpha = alpha_sum * 0.25F;
       u = u * (1.0F - chroma_alpha) + target_u * chroma_alpha;
       v = v * (1.0F - chroma_alpha) + target_v * chroma_alpha;
@@ -215,23 +271,24 @@ cudaError_t Raster(
     const uint32_t* references,
     uint32_t tile_count,
     const uint8_t* atlas,
+    const uint8_t* sprites,
     float units_x,
     float units_y,
     cudaStream_t stream) {
   const dim3 threads(kTileSize, kTileSize);
   if (image.format == PixelFormat::kP010)
     Draw420<true><<<tile_count, dim3(kTileSize / 2, kTileSize / 2), 0, stream>>>(
-        image, commands, tiles, references, atlas, units_x, units_y);
+        image, commands, tiles, references, atlas, sprites, units_x, units_y);
   else if (image.format == PixelFormat::kI420)
     Draw420<false><<<tile_count, dim3(kTileSize / 2, kTileSize / 2), 0, stream>>>(
-        image, commands, tiles, references, atlas, units_x, units_y);
+        image, commands, tiles, references, atlas, sprites, units_x, units_y);
   else if (image.format == PixelFormat::kNv12)
     Draw420<false, true><<<tile_count, dim3(kTileSize / 2, kTileSize / 2), 0, stream>>>(
-        image, commands, tiles, references, atlas, units_x, units_y);
+        image, commands, tiles, references, atlas, sprites, units_x, units_y);
   else if (image.format == PixelFormat::kRgb10A2)
-    Draw<true><<<tile_count, threads, 0, stream>>>(image, commands, tiles, references, atlas, units_x, units_y);
+    Draw<true><<<tile_count, threads, 0, stream>>>(image, commands, tiles, references, atlas, sprites, units_x, units_y);
   else
-    Draw<false><<<tile_count, threads, 0, stream>>>(image, commands, tiles, references, atlas, units_x, units_y);
+    Draw<false><<<tile_count, threads, 0, stream>>>(image, commands, tiles, references, atlas, sprites, units_x, units_y);
   return cudaGetLastError();
 }
 } // namespace hm::draw_display::analytics::detail
