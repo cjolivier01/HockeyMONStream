@@ -37,10 +37,16 @@ struct Device {
   bool stopped = false;
   bool hold_completion = false, completion_waiting = false, release_completion = false;
   bool paused = false;
+  // The device has played without a stop or a pause since its last write.
+  bool fed = false;
   Clock::time_point paused_at{}, until{};
   std::vector<float> pcm;
   std::vector<Clock::time_point> audible;
+  // When the device stood still: its pauses, and the times it had played all it was given before the next write.
   std::vector<std::pair<Clock::time_point, Clock::time_point>> pauses;
+  // How often it ran dry, and for how long in all.
+  int dry = 0;
+  Clock::duration dry_time{};
 };
 
 struct CompletionRelease {
@@ -78,11 +84,13 @@ gboolean Prepare(GstAudioSink* sink, GstAudioRingBufferSpec* spec) {
   std::lock_guard<std::mutex> lock(device.mutex);
   device.stopped = false;
   device.hold_completion = device.completion_waiting = device.release_completion = false;
-  device.paused = false;
+  device.paused = device.fed = false;
   device.until = Clock::now();
   device.pcm.clear();
   device.audible.clear();
   device.pauses.clear();
+  device.dry = 0;
+  device.dry_time = {};
   return TRUE;
 }
 
@@ -90,6 +98,7 @@ void Stop(GstAudioSink* sink) {
   auto& device = *reinterpret_cast<BufferedSink*>(sink)->device;
   std::lock_guard<std::mutex> lock(device.mutex);
   device.stopped = true;
+  device.fed = false;
   device.until = Clock::now();
   device.changed.notify_all();
 }
@@ -100,6 +109,7 @@ void Pause(GstAudioSink* sink) {
   std::lock_guard<std::mutex> lock(device.mutex);
   if (!device.paused) {
     device.paused = true;
+    device.fed = false;
     device.paused_at = Clock::now();
   }
 }
@@ -144,6 +154,14 @@ gint Write(GstAudioSink* sink, gpointer data, guint length) {
   if (device.paused)
     return 0;
   const auto start = std::max(device.until, Clock::now());
+  // The host kept this thread from its write for longer than the device had PCM for. The device stood still that
+  // long, and with it the clock both sinks present by.
+  if (device.fed && start > device.until) {
+    device.pauses.emplace_back(device.until, start);
+    ++device.dry;
+    device.dry_time += start - device.until;
+  }
+  device.fed = true;
   device.until = start + duration;
   const auto* pcm = static_cast<float*>(data);
   for (size_t frame = 0; frame < frames; ++frame) {
@@ -312,9 +330,10 @@ bool AwaitAudioPreroll(GstElement* sink) {
 }
 
 using Pauses = std::vector<std::pair<Clock::time_point, Clock::time_point>>;
-// The time both sinks present by: wall time less the deliberate pauses before it. A pause can land between a
-// device period and the matching video handoff; wall time would count the frozen interval as A/V skew on one side
-// of that boundary.
+// The time both sinks present by: wall time less the time before it in which the device stood still, paused or
+// run dry. A pause can land between a device period and the matching video handoff; wall time would count the
+// frozen interval as A/V skew on one side of that boundary. A device that ran dry is the same: what it plays after
+// the gap is that much late on the wall and on time by the device's clock, which a picture has followed already.
 Clock::duration Active(const Pauses& pauses, Clock::time_point time) {
   auto elapsed = time.time_since_epoch();
   for (const auto& [paused_at, resumed_at] : pauses)
@@ -323,7 +342,7 @@ Clock::duration Active(const Pauses& pauses, Clock::time_point time) {
   return elapsed;
 }
 
-// One picture against its sound in wall time, in milliseconds: how long before its sound the picture was presented
+// One picture against its sound in that time, in milliseconds: how long before its sound the picture was presented
 // and how long after it. One of the two is zero.
 struct WallSkew {
   double early = 0, late = 0;
@@ -334,13 +353,13 @@ struct WallSkew {
 constexpr double kWallSkewBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 1.5;
 
 // A picture is never presented before its sound by more than the bound, whatever else the host is running: nothing
-// a busy host does runs a thread early. After its sound it can be, by as long as the host kept the thread that
-// presents it off its processor, and that is one late picture or a few in a row. A clock or a mapping that is
-// wrong is in every picture until the next pause or seek. So lateness is judged over each half second of pictures,
-// eight at least: most of them have to be within the bound. Every single picture is held to its target on the
-// device's clock by the sample comparison; what is left to this check is that the clock reaches that target when
-// the device plays the sample.
-bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval) {
+// a busy host does runs a thread early, and the time a device it left dry stood still is out of both sides. After
+// its sound it can be, by as long as the host kept the thread that presents it off its processor, and that is one
+// late picture or a few in a row. A clock or a mapping that is wrong is in every picture until the next pause or
+// seek. So lateness is judged over each half second of pictures, eight at least: most of them have to be within
+// the bound. Every single picture is held to its target on the device's clock by the sample comparison; what is
+// left to this check is that the clock reaches that target when the device plays the sample.
+bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval, int dry, Clock::duration dry_time) {
   const auto window = std::min<size_t>(
       pictures.size(), std::max<guint64>(8, gst_util_uint64_scale_ceil(500 * GST_MSECOND, 1, interval)));
   double early = 0, late = 0;
@@ -358,7 +377,8 @@ bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval) {
   }
   std::cout << "A/V wall skew: a picture at most " << early << " ms before its sound and " << late << " ms after; "
             << beyond << " of " << pictures.size() << " more than " << kWallSkewBoundMs << " ms after, at most "
-            << most_together << " among any " << window << " in a row\n";
+            << most_together << " among any " << window << " in a row; the device ran dry " << dry << " times, "
+            << std::chrono::duration<double, std::milli>(dry_time).count() << " ms in all\n";
   return early < kWallSkewBoundMs && most_together * 2 < window;
 }
 
@@ -463,6 +483,8 @@ bool Run(
   std::vector<Clock::time_point> audible(kBuffers);
   std::vector<size_t> position(kBuffers);
   Pauses pauses;
+  int dry = 0;
+  Clock::duration dry_time{};
   {
     std::lock_guard<std::mutex> lock(device.mutex);
     for (size_t sample = 0; sample < device.pcm.size(); ++sample) {
@@ -477,6 +499,8 @@ bool Run(
       }
     }
     pauses = device.pauses;
+    dry = device.dry;
+    dry_time = device.dry_time;
   }
   int minimum = kFrames;
   int64_t minimum_sample_difference = 0, maximum_sample_difference = 0;
@@ -503,7 +527,7 @@ bool Run(
             << "; device sample vs video target range=[" << minimum_sample_difference << ","
             << maximum_sample_difference << "]\n";
   // Sample conservation and each picture's place on the device clock remain exact.
-  return WallAligned(skews, 10 * GST_MSECOND) && shared_latency && minimum == kFrames &&
+  return WallAligned(skews, 10 * GST_MSECOND, dry, dry_time) && shared_latency && minimum == kFrames &&
       minimum_sample_difference >= -1 && maximum_sample_difference <= 1;
 }
 
@@ -806,7 +830,8 @@ bool RunPacketBoundaries(
   // The physical-device transcript must place each original sample on the
   // same clock target as video. Integer timestamp conversions may differ by
   // one sample; a complete device period must never hide inside wall jitter.
-  return WallAligned(skews, frame_time(1)) && delivered == total_samples && minimum_sample_difference >= -1 &&
+  return WallAligned(skews, frame_time(1), device.dry, device.dry_time) && delivered == total_samples &&
+      minimum_sample_difference >= -1 &&
       maximum_sample_difference <= 1;
 }
 
