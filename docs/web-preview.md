@@ -195,7 +195,11 @@ published, and the `HSTREAM_TIMING scope=calibration` records of the steps. A
 mask that fails prints `stage=calibration status=failed` wherever it ends,
 with no start record before it: at the game's settings, at the artifacts, at
 the input a preparation pass kept, at the copy to the GPU and at the
-publication. A mask that is cancelled prints no record, and neither does one
+publication. Two returns are left as they were, inside a preparation pass's
+capture, which only the pass guards: on NVIDIA an epoch set between a
+preparation pass's completion and its teardown would bring a rotation's mask
+to them, and a failure there prints neither record. A mask that is cancelled
+prints no record, and neither does one
 whose publication a newer rotation superseded: the stitcher's own
 `Field-mask publication superseded` line says that, and the mask is tried
 again. A stitcher with a calibration of its own announces that
@@ -238,9 +242,11 @@ stitcher prints now it has nothing to leave: nothing is claimed, no progress
 window opens and Stop offers publication. It also writes nothing: its line
 `the pipeline is making the turned output's rink mask` was written at the
 start record, so with this stitcher the operator is told nothing while the
-picture stands for the mask, 3.2 to 3.3 s on the RTX 4090 and 7.5 to 15.9 s
-on the two Radeons in the runs recorded in `docs/amd-gpu.md`. The runtime log has the
-stitcher's own lines. A record of the rotation's own, under another name than
+picture stands for the mask. From the window's line that the stitcher has its
+epoch to the stitcher's line that the mask is made, that was 3.7 to 4.0 s on
+the RTX 4090, 12.8 s on the Jetson Orin, 8.4 to 9.9 s on the Radeon 780M and
+15.2 to 15.7 s on the RX 9060 XT in the desktop case's runs of December 24,
+2026. The runtime log has the stitcher's own lines. A record of the rotation's own, under another name than
 a calibration's, would bring a line back in both interfaces; none is built.
 
 HockeyMONWeb's supervisor reads the records itself, in

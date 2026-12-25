@@ -1571,8 +1571,11 @@ application replaces both:
   for such a mask: none of the three records and no completion message, for a
   stitcher that has no calibration of its own to complete and stitches a frame
   under a rotation's authorization (`docs/web-preview.md`). A failure of such
-  a mask prints the calibration's failure wherever the mask ends. The two
-  rules stay: for a runner built before that, and for the stitching library's
+  a mask prints the calibration's failure wherever the mask ends, but for two
+  returns inside a preparation pass's capture that only the pass guards: on
+  NVIDIA an epoch set between a preparation pass's completion and its teardown
+  would bring a rotation's mask to them, with no start and no failure record.
+  The two rules stay: for a runner built before that, and for the stitching library's
   notice named below, and they can go when neither can reach their reader. The
   analyzer reads no calibration in a run that was turned. The window writes no
   line while such a mask is made, so the operator has the stitcher's lines in

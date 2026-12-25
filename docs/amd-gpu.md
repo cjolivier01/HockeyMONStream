@@ -3070,7 +3070,11 @@ from the first epoch the run admitted, and the records of a launch's own
 calibration come before that. A failure of such a mask prints the
 calibration's `failed` record wherever the mask ends, and the window claims it
 at the rink-mask stage; a cancelled mask and one whose publication a newer
-rotation superseded print no record. The window writes no line of its own
+rotation superseded print no record. Two returns of the mask's block are left
+as they were, inside a preparation pass's capture, which only the pass guards:
+on NVIDIA an epoch set between a preparation pass's completion and its
+teardown would bring a rotation's mask to them, and a failure there prints
+neither a start nor a failure record. The window writes no line of its own
 while such a mask is made: its line came at the start record, so the operator
 has the stitcher's own lines in the runtime log and nothing else while the
 picture stands. The rule the window was given while
@@ -3081,9 +3085,13 @@ stitching library's notice that the rink model runs on the CPU, a start record
 inside a rotation's mask on an NVIDIA GPU without room for the model, to the
 rotation; it can go when neither can reach the window
 ([the three readers](web-preview.md)).
-The change is one condition in `StitcherPriv::GenerateOutput`, in the source
-both backends compile. NVIDIA's plugin built with assertions differs from the
-one before in that function alone. Its optimised build differs in more:
+The change is in `StitcherPriv::GenerateOutput`, in the source both backends
+compile: the condition, and a lambda that reports a rotation's failure, which
+reads a result through two small overloads near the top of the file. Of the
+functions both have, NVIDIA's plugin built with assertions differs from the
+one before in that function alone; it gains 34 functions, the lambda's, the
+overloads' and what they instantiate, and the lines that function's
+`assert`s name move by nine. Its optimised build differs in more:
 `stitcher.cpp` is one translation unit compiled at `-O3`, the compiler decides
 what to inline over the whole unit, and an edit of one function lays other
 functions of the file out again, none of which has a changed line. Five ways

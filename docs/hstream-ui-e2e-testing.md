@@ -606,7 +606,11 @@ the frame, `Rink-mask input reload:` for a mask of a selected time, and
 `Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
 published. A mask that fails prints `stage=calibration status=failed`
 wherever it ends, with no start record before it; one that is cancelled, or
-whose publication a newer rotation superseded, prints no record. A stitcher
+whose publication a newer rotation superseded, prints no record. Two returns
+inside a preparation pass's capture are left as they were, which only the
+pass guards: on NVIDIA an epoch set between a preparation pass's completion
+and its teardown would bring a rotation's mask to them, and a failure there
+prints neither a start nor a failure record. A stitcher
 with a calibration of its own
 announces that calibration's mask as before, also where the control is turned
 during it, and so does a playing stitcher whose frame carries no authorization.
