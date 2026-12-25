@@ -2871,12 +2871,13 @@ absl::Status StitcherPriv::GenerateOutput(
       // A failure of a rotation's mask is reported wherever the mask ends: no start record stands before it
       // for a reader to go by. A stitcher that announced the start prints on these returns what it always did,
       // and its readers have that record. A cancellation is not a failure, and a publication that a newer
-      // rotation superseded is tried again, not reported.
-      const auto report_for_rotation = [rotation_mask](auto result) {
+      // rotation superseded is tried again, not reported. The result is handed on as it came, a status or a
+      // value with one, for the statement that returns on its failure.
+      const auto report_for_rotation = [rotation_mask](auto&& result) -> decltype(auto) {
         const absl::Status& status = result_status(result);
         if (rotation_mask && !status.ok() && !absl::IsCancelled(status))
           (void)report_calibration_failure(status);
-        return result;
+        return std::forward<decltype(result)>(result);
       };
       if (progress.create_mask && !rotation_mask) {
         report_calibration_progress("rink-mask", "started", "Looking for the ice surface in the stitched panorama");
