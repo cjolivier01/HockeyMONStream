@@ -113,6 +113,7 @@ db64b7575b1ece3c94e0582701ea083c50d759555ec2b7976081ab6c8b2b3197  src/utils/nvds
 14f11e3355a11630546e0e4eeb985cdfd06a87d1efa088c49a9da0416d1e2cc0  src/utils/nvstreammux/nvstreammux_batch.cpp
 c877b61760bd7e587f950f8354137dad7596ac3b70b7325fb1bc5544895c2d6a  src/utils/nvstreammux/nvstreammux_pads.cpp
 
+replaces 5daf636596582ba452263fe67db5471617ea6891024b245ebadeb648c7f51930  src/apps/apps-common/deepstream_app_version.h  src/apps/common/includes/deepstream_app_version.h
 replaces 60ab0e48ddb69596b831620c453ba20e2fb45365b75b7846381816cc8a7bc4db  src/apps/apps-common/deepstream_c2d_msg.h  src/apps/common/includes/deepstream_c2d_msg.h
 replaces b67248cb9b567f81f81d54653b006a0474b753b5f3f2a1498cc8183173b5fc32  src/apps/apps-common/deepstream_c2d_msg_util.h  src/apps/common/includes/deepstream_c2d_msg_util.h
 replaces a12364deb41172a5133d604418427fb4924e4bbb1be331de992f12c990f4c2b5  src/apps/apps-common/deepstream_dewarper.h  src/apps/common/includes/deepstream_dewarper.h

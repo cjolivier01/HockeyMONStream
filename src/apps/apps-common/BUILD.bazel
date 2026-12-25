@@ -419,6 +419,7 @@ exports_files([
 # scripts/sync_deepstream_sources.py --upstream writes them.
 exports_files(
     [
+        "deepstream_app_version.h",
         "deepstream_c2d_msg.h",
         "deepstream_c2d_msg_util.h",
         "deepstream_dewarper.h",
