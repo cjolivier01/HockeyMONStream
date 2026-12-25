@@ -16,9 +16,12 @@ built. Everything merged up to December 24 was built as two applications, and
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
 7.1.0, 8.0.0 and 9.1.1, the tag `v9.2.0` of `github.com/NVIDIA/DeepStream`,
-and this repository's own history. The scripts are on the development hosts'
-shared home, under `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one
-later units need into the repository.
+and this repository's own history. Master has since moved to `f611f313e`,
+which changes none of the four shared files and none of the 70 files
+measured, so the counts and the line numbers hold there too. The scripts are
+on the development hosts' shared home, under
+`~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
+into the repository.
 
 ## Where the outline was wrong
 
@@ -54,7 +57,7 @@ later units need into the repository.
   not a function. It is elements: `nvinfer`'s BF16 and INT8 engines, NvDCF,
   NVENC's capability probe, `hmplayeranalytics` and `hmgpupreviewsink`.
 - **Six seams.** There are twelve, and the four files both builds compile
-  reach across them in 324 places that have to be cut.
+  reach across them in 322 places that have to be cut.
 - **The replacement check** is practical for the four sources as written and
   is not needed for the nine headers. It needs the manifest to know
   application files, which it does not today.
@@ -123,11 +126,17 @@ of February 9, 2026, which changed 680 files. It is the squash of
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2).
 The pull request's own commits are kept by the repository as
 `refs/pull/2/head`, `0e383deeb`: 1,609 commits from November 28, 2024 to
-February 9, 2026, whose last tree is the squash's. A file's first version is
-its blob in the commit that added it there. Renames are followed as git
-follows them, and where git does not: on March 1, 2025 commit `38b0229d8`
-moved seventeen files of apps-common from `src/NAME.c` to `NAME.cpp` and
-reformatted them, which git reads as seventeen deletions and additions.
+February 9, 2026, whose last tree is the squash's. That ref is the only
+complete copy. A clone does not fetch it, no branch and no tag holds
+`0e383deeb`, and the branch the pull request came from has moved on and
+holds 1,607 of the 1,609. `git fetch origin refs/pull/2/head` gets it.
+
+A file's first version is its blob in the commit that created it there.
+Renames are followed as git follows them, and where git does not: on March
+1, 2025 commit `38b0229d8` moved seventeen files of apps-common from
+`src/NAME.c` to `NAME.cpp` and reformatted them, which git reads as
+seventeen deletions and additions. A copy is not followed: a file that a
+commit makes as a copy of another begins at that commit.
 
 That history says which release the samples were taken from, which the
 design and the audit call not established:
@@ -140,9 +149,11 @@ design and the audit call not established:
 - `c84a55097`, February 28, 2025, adds 64 files of apps-common. 42 are
   7.1.0's byte for byte, 33 of them 8.0's as well, none 9.1.1's or 9.2's.
 - `e209234f2`, December 14, 2024, adds the gst-dsexample sample, whose
-  `gstdsexample.cpp` is 7.1.0's and not 8.0's.
-- Of the 70 files measured here, 46 were 7.1.0's files when first
-  committed. 21 were already changed, two are this repository's own and one
+  `gstdsexample.cpp` is 7.1.0's and not 8.0's. A week later `2959733a8`
+  makes `gstdsfieldmask.cpp` as a copy of that file as it then stood,
+  already changed.
+- Of the 70 files measured here, 45 were 7.1.0's files when first
+  committed. 22 were already changed, two are this repository's own and one
   was added on master later.
 
 So the samples are DeepStream 7.1.0's. That is the baseline the audit
@@ -258,19 +269,22 @@ file's hash.
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `A/deepstream_source_bin.cpp` | 5,694 | `src/deepstream_source_bin.c` | 23% | 90% | 1,422 | 211 | 21 | 22 | 3,225 |
 | `A/deepstream_sink_bin.cpp` | 2,446 | `src/deepstream_sink_bin.c` | 27% | 80% | 1,028 | 119 | 2 | 20 | 945 |
-| `F/gstdsfieldmask.cpp` | 499 | `gst-dsexample/gstdsexample.cpp` | 30% | 13% | 177 | 11 | 0 | 2 | 160 |
+| `F/gstdsfieldmask.cpp` | 499 | `gst-dsexample/gstdsexample.cpp` | 30% | 13% | 177 | 11 | 0 | 82 | 80 |
 | `A/WebRtcSignaling.cpp` | 781 | none that makes a row of the report | 1% | 1% | 7 | 27 | 0 | 0 | 585 |
 | `A/deepstream_dsfieldmask.h` | 360 | none that makes a row of the report | 2% | 1% | 6 | 11 | 0 | 111 | 84 |
-| **5 files** | **9,780** | | | | **2,640** | **379** | **23** | **155** | **4,999** |
+| **5 files** | **9,780** | | | | **2,640** | **379** | **23** | **235** | **4,919** |
 
 - `deepstream_source_bin.cpp` and `deepstream_sink_bin.cpp` are NVIDIA's
   decode and encode. The AMD build has `VaStereoVideo` and `VaProgramSink`
   instead. Both stay tagged and NVIDIA-only. Rebuilding them is possible and
   not needed: it would end the tag in the tree, at 42 lines of residue
   between them.
-- `gstdsfieldmask.cpp` is the `dsfieldmask` element's shell. It began as
-  7.1.0's `gstdsexample.cpp`, copied on December 14, 2024. AMD has
-  `hmfieldmask`. It stays tagged.
+- `gstdsfieldmask.cpp` is the `dsfieldmask` element's shell. Commit
+  `2959733a8` of December 21, 2024 made it as a copy of the repository's
+  `gstdsexample.cpp`, which had been 7.1.0's file a week before: 1,251
+  lines, 691 of them not the sample's. 82 of today's lines came with that
+  commit and are in no release. AMD has `hmfieldmask`. The file stays
+  tagged, so no decision rests on those lines.
 - `WebRtcSignaling.cpp` was added on master, by commit `4cab29871`, after the
   squash. 585 of its 619 code lines are in no release and in no file's first
   version: later commits wrote them. It carries the tag because it was split
@@ -337,6 +351,7 @@ comparison:
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | `A/deepstream_dsfieldmask.cpp` | rebuilt, untagged | 1,475 | 290 | 12 | 295 | `c84a55097`, February 28, 2025: 936 lines, no release's file |
 | `A/deepstream_dsfieldmask.h` | neither | 212 | 111 | 0 | 111 | `c84a55097`, February 28, 2025: no release's file |
+| `F/gstdsfieldmask.cpp` | neither | 350 | 82 | 2 | 96 | `2959733a8`, December 21, 2024: a copy of the sample's file, already changed |
 | `A/deepstream_primary_gie_bin.cpp` | rebuilt | 208 | 22 | 0 | 24 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_source_bin.cpp` | neither | 4,901 | 22 | 3 | 72 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_sink_bin.cpp` | neither | 2,114 | 20 | 7 | 23 | `c84a55097`, February 28, 2025: already changed |
@@ -348,7 +363,6 @@ comparison:
 | `A/deepstream_gie.h` | rebuilt | 61 | 2 | 0 | 2 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_sinks.h` | rebuilt | 180 | 2 | 0 | 2 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_sources.h` | rebuilt, untagged | 281 | 2 | 0 | 2 | `c84a55097`, February 28, 2025: already changed |
-| `F/gstdsfieldmask.cpp` | neither | 350 | 2 | 2 | 95 | `e209234f2`, December 14, 2024: 7.1.0's file |
 | `Y/deepstream_gie_yaml.cpp` | rebuilt | 197 | 1 | 0 | 3 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_c2d_msg_util.cpp` | rebuilt | 206 | 1 | 0 | 1 | `c84a55097`, February 28, 2025: already changed |
 | `A/deepstream_config_file_parser.h` | rebuilt | 106 | 1 | 0 | 1 | `c84a55097`, February 28, 2025: already changed |
@@ -521,39 +535,60 @@ that no AMD definition can stand behind it:
   or a reference or pointer to one of the four types inside the function
   that declares it, a range-for variable and a vector's element included. A
   chain such as `multi_src_bin.sub_bins[i].fakesink` is two;
-- a member call on a class only NVIDIA's build has: the browser session and
-  the INT8 sampler;
+- a call on a class only NVIDIA's build has, through an object or static:
+  the browser session and the INT8 sampler;
 - an element made by a factory name only NVIDIA's build registers, NVIDIA's
   own or this repository's `hmgpupreviewsink`, `hmpreviewisolation` and
   `dsfieldmask`;
 - a direct name: an X11 call, CUDA, TensorRT, the SDK's version, the
   broker, smart record, an SDK function the pin does not hold.
 
-There are 324:
+There are 322:
 
 | Kind of place | Places |
 | --- | ---: |
 | A field of the source bin, 77 through aliases, 7 of them writes | 121 |
-| A field of the sink bin | 67 |
-| A member call on the browser session (47) or the INT8 sampler (2) | 49 |
+| A field of the sink bin | 66 |
+| A call on the browser session (48) or the INT8 sampler (4) | 52 |
 | An X11 call | 22 |
-| An element by a factory name only NVIDIA registers | 22 |
+| An element by a factory name only NVIDIA registers | 18 |
 | CUDA, TensorRT or the SDK's version | 18 |
 | The broker or smart record | 17 |
 | An SDK function the pin does not hold | 8 |
 
-What the search does not see: a field reached through a third type, a
-reference handed to a function in another file, and a behaviour that differs
-with no name on it. The design lets a unit of AMD-only code add no line to
-the four files, because NVIDIA's deliverables have to stay hash-equal. So
-each place the search missed is one more cut under the application gate
-when an AMD unit meets it.
+**The count is a floor.** The search does not see a field reached through
+a third type, a reference handed to a function in another file, or an
+answer that differs with no NVIDIA name on it. The design lets a unit of
+AMD-only code add no line to the four files, because NVIDIA's deliverables
+have to stay hash-equal. So each place the search missed is one more cut
+under the application gate, and one met after unit 21 is a twelfth unit.
+Two such places are in sight now and are put into the units they fit:
+
+- *The audio bin*, a third type. `hmaudio_bin.bin` is read 13 times in
+  three files. The mute command finds `hmaudio_render_sinkN_volume` inside
+  it by name (`PipelineApp.cpp:6196-6226`), pacing looks there for the
+  audio sink (`:715-717`), the seek takes it to READY (`:10731-10736`),
+  the configurator seeks it (`configurator.cpp:9781-9843`) and the
+  application links it to a sink (`deepstream_app.cpp:2503`). AMD has no
+  audio bin: each output reads its own track. Unit 21 puts those five
+  uses behind functions of the audio seam.
+- *The backend's name.* `main` answers `--benchmark-backend` with "nvidia"
+  before it does anything else (`PipelineApp.cpp:11062-11064`), and
+  `scripts/benchmark_stitching.py` checks the answer. Unit 11 moves it
+  behind the start-up call.
+
+What would raise the count: another struct the shared code reads into as it
+reads into the audio bin, another answer `main` gives by itself, and a
+behaviour that only a run on AMD shows.
 
 Not counted as places:
 
 - 14 memory names and 11 uses of the converter's macro. `memory:NVMM` and
   `nvbuf-memory-type` keep their spelling on AMD, as Decision 1 of the
   design has it, and the macro resolves through `runtime.video_converter`.
+- 4 factory names that are words in a message: the mux's at
+  `PipelineApp.cpp:1101`, the converter's at `configurator.cpp:559`,
+  `:563` and `deepstream_app.cpp:2120`.
 - The structs the application holds by value: `AppCtx`, `NvDsPipeline` and
   `NvDsConfig`. `PipelineApp.cpp` names members of `AppCtx` 599 times and
   `deepstream_app.cpp` 345 times. The structs compile for AMD once units 3
@@ -568,14 +603,14 @@ Not counted as places:
 
 | Seam | NVIDIA's side | Calls an AMD side answers | Places to cut, and the unit | On AMD today | Missing on AMD |
 | --- | --- | --- | --- | --- | --- |
-| 1. Sources: playlists, the pair barrier, pause accounting, seek, bounded runs | `deepstream_source_bin.cpp`, 5,694 lines | 56 calls to 25 of the 35 functions `deepstream_sources.h` declares | 121 fields: 40 in creation, bounds, progress and the configurator (18), 21 in the seek (19), 18 in the bus handlers and teardown (20), 26 in the preview's taps (17), 9 of `nvmultiurisrcbin` (13), 7 in the audio builder (21) | `VaStereoGraphSource`, `VaStereoSourceBin`, `VaStereoSourcePump`, `VaStereoVideo`, `VaVideoPlaylist`, `VaVideoReader`: 1,811 lines | A thread that drives the pump. Answers to the 25 functions: the three pause reasons, the frame limit's state, initial offsets. The replacement of the sources at a seek, as one operation |
-| 2. Audio branches | `create_hmaudio_bin` and the branch builders, lines 154 to 660 and 1549 to 1774 of `deepstream_dsfieldmask.cpp`; the audio pads of the source bin | None today: `create_hmaudio_bin`, called once, is in a shared file | The builders move to NVIDIA's side (21) | `media/AudioPlaylist`, `Mp4AudioReader`, `AudioCoverage.h`, `ProgramAudioConfig`: 717 lines. Each bridge reads its own track | An independent file or ALSA input, routing, network audio |
-| 3. Sinks and encoders | `deepstream_sink_bin.cpp`, 2,446 lines; `EncoderDimensions`, `ArchiveWatermark`, `WebRtcSignaling` | 16 calls to 11 functions | 67 fields: 47 in creation, pacing and teardown (21), 16 in the preview and windows (17), 4 at the broker's sink (13). The encoder probe at `configurator.cpp:7419` (15) | `ProgramHandoffSink`, `VaProgramBridge`, `VaProgramSink`, `VaSinkConversion`, `VaStitchedArchiveBranch`, `ProgramFileOutput`, `ProgramArchiveConfig`, `EncodedColorimetry`: 4,660 lines | `create_sink_bin` over them. The end of a stream and a pause carried from the application's pipeline to each output's own. A codec answer for `configure_archive_codecs`. Network sinks |
-| 4. Model preparation | `TensorRtModelCache.cpp`, `DetectorPreprocessingCheck.cpp`, the BF16 builder, `Int8FrameSampler.cpp` | 3 calls to 2 functions of the model cache, 1 to the preprocessing check | 2 member calls on the sampler, 2 names (16) | `gpu/migraphx/MigraphxCache`, `MigraphxSession`, `ProgramDetectorSettings`, `HipDetector`: 1,102 lines | BF16 and INT8, and INT8 sampling |
-| 5. Preview, windows and start-up | `HmGpuPreview.cpp`, 2,637 lines; `configure_source_preview_sinks`, 630 lines of `PipelineApp.cpp`; `XWindow.cpp`; the start-up of `PipelineApp.cpp:866-1163`; `WebPreviewSession.cpp` | 24 calls to 15 functions | 22 X11 calls and 12 elements with the fields above (17). 47 member calls to 22 methods of the browser session (14). Start-up, 298 lines (11) | `VaProgramSink`'s preview, the bridge's Stitched and camera previews, `PreviewFrameCapture`, `VaOffscreenDisplay`, `gpu/AmdRuntime`. `PreviewRouteOwner`, `PreviewRouteGraph` and `SelectedPreviewStream` are portable already | The browser's session, target and overlay painter |
+| 1. Sources: playlists, the pair barrier, pause accounting, seek, bounded runs | `deepstream_source_bin.cpp`, 5,694 lines | 56 calls to 25 of the 35 functions `deepstream_sources.h` declares | 121 fields: 40 in creation, bounds, progress and the configurator (18), 21 in the seek (19), 18 in the bus handlers and teardown (20), 26 in the preview's taps (17), 9 of `nvmultiurisrcbin` (13), 7 in the audio builder (21) | `VaStereoGraphSource`, `VaStereoSourceBin`, `VaStereoSourcePump`, `VaStereoVideo`, `VaVideoPlaylist`, `VaVideoReader`: 1,811 lines | A thread that drives the pump. Answers to the 25 functions: the three pause reasons, the frame limit's state, initial offsets. The six steps of the replacement at a seek |
+| 2. Audio branches | `create_hmaudio_bin` and the branch builders, lines 154 to 660 and 1549 to 1774 of `deepstream_dsfieldmask.cpp`; the audio pads of the source bin | None today: `create_hmaudio_bin`, called once, is in a shared file | The builders move to NVIDIA's side, and the audio bin's 13 reads go behind functions (21) | `media/AudioPlaylist`, `Mp4AudioReader`, `AudioCoverage.h`, `ProgramAudioConfig`: 717 lines. Each bridge reads its own track | An independent file or ALSA input, routing, network audio |
+| 3. Sinks and encoders | `deepstream_sink_bin.cpp`, 2,446 lines; `EncoderDimensions`, `ArchiveWatermark`, `WebRtcSignaling` | 16 calls to 11 functions | 66 fields: 46 in creation, pacing and teardown (21), 16 in the preview and windows (17), 4 at the broker's sink (13). The encoder probe at `configurator.cpp:7419` (15) | `ProgramHandoffSink`, `VaProgramBridge`, `VaProgramSink`, `VaSinkConversion`, `VaStitchedArchiveBranch`, `ProgramFileOutput`, `ProgramArchiveConfig`, `EncodedColorimetry`: 4,660 lines | `create_sink_bin` over them. The end of a stream and a pause carried from the application's pipeline to each output's own. A codec answer for `configure_archive_codecs`. Network sinks |
+| 4. Model preparation | `TensorRtModelCache.cpp`, `DetectorPreprocessingCheck.cpp`, the BF16 builder, `Int8FrameSampler.cpp` | 3 calls to 2 functions of the model cache, 1 to the preprocessing check | 4 calls on the sampler, 2 of them static, and 2 names (16) | `gpu/migraphx/MigraphxCache`, `MigraphxSession`, `ProgramDetectorSettings`, `HipDetector`: 1,102 lines | BF16 and INT8, and INT8 sampling |
+| 5. Preview, windows and start-up | `HmGpuPreview.cpp`, 2,637 lines; `configure_source_preview_sinks`, 630 lines of `PipelineApp.cpp`; `XWindow.cpp`; the start-up of `PipelineApp.cpp:866-1163`; `WebPreviewSession.cpp` | 24 calls to 15 functions | 22 X11 calls and 12 elements with the fields above (17). 48 calls on the browser session: 47 to 22 methods and the static `Prepare` (14). Start-up, 298 lines, and the backend's name (11) | `VaProgramSink`'s preview, the bridge's Stitched and camera previews, `PreviewFrameCapture`, `VaOffscreenDisplay`, `gpu/AmdRuntime`. `PreviewRouteOwner`, `PreviewRouteGraph` and `SelectedPreviewStream` are portable already | The browser's session, target and overlay painter |
 | 6. Detector, mask and tracker | `deepstream_primary_gie_bin.cpp`, `deepstream_tracker_bin.cpp`, `TiledInference.cpp`, `gstdsfieldmask.cpp` | 1 call to each of the two bin builders | The mask element's name (15). The tracker's two pad events at `PipelineApp.cpp:10847` are pinned and stay | `hminfer`, `hmtracker`, `hmfieldmask` with its played-mask reader, `NativeTracker`: 1,267 lines | The three bin builders over them. Appearance reassociation |
-| 7. Batching | The mux choice in the start-up; the demux at `deepstream_app.cpp:2304` and `:2417` | None: `set_streammux_properties` is shared after unit 5 | The demux's name twice (15); the mux's with the start-up (11) | `hstreamlosslessmux` and `hstreambatchdemux` from the pin | The deadline mode, for live inputs |
-| 8. The converter and memory names | `NVDS_ELEM_VIDEO_CONV`, `nvbuf-memory-type`, `memory:NVMM` | None | None: 25 names that stay. The converter's default per backend (15) | `dsxvideoconvert` on HIP takes the same names | Nothing |
+| 7. Batching | The mux choice in the start-up; the demux at `deepstream_app.cpp:2304` and `:2417` | None: `set_streammux_properties` is shared after unit 5 | The demux's name twice (15); the mux's choice is a call in the start-up (11) | `hstreamlosslessmux` and `hstreambatchdemux` from the pin | The deadline mode, for live inputs |
+| 8. The converter and memory names | `NVDS_ELEM_VIDEO_CONV`, `nvbuf-memory-type`, `memory:NVMM` | None | None in the four files: 25 names that stay. The converter's default is decided in `deepstream_video_converter.cpp` (15) | `dsxvideoconvert` on HIP takes the same names | Nothing |
 | 9. Sample features outside the product: OSD, tiler, dewarper, analytics, secondary inference, broker, cloud messages, smart record, `nvmultiurisrcbin` | Twelve sources, `deepstream_c2d_msg.cpp` among them | 12 calls to bin builders that are shared after unit 5 | 39: broker and smart record 17, the custom messages 8, `nvmultiurisrcbin` 9, the broker's sink 4, the converter of messages 1 (13) | Nothing | Nothing. Refused by name |
 | 10. Version and device identity | `nvds_version_print`, CUDA device queries, `common:tensorrt_gpu_identity` | 4 calls to 4 functions, `CudaGpuTotalMemoryBytes` at `configurator.cpp:4834` among them | 16 names in `PipelineApp.cpp`, and its two includes of `cuda_runtime_api.h` (12) | `common/GpuMemoryProfile` on HIP | A `--version` answer |
 | 11. Calibration staging and the player scan | `DeepStreamPlayerFrameScan.cpp`; the rest is the application's own stage flow | `PlayerFrameScanGraph`, which is a seam already | None found | A second staging: `AmdCalibrationGraph`, `AmdStitchedPlayback`, `AmdPlayerScanGraph`, `Calibrate` in the launcher | Nothing but the application's stages running |
@@ -591,16 +626,12 @@ imitates NVIDIA's bin: its `bin`, a `tee` and a `fakesink` for each camera,
 its audio tee, its flags. For the source bin and the sink bin this plan
 cuts.
 
-- *The seek.* `seek_runtime_sources`, `PipelineApp.cpp:10651-10876`, takes
-  the source bin out of the pipeline, puts a new one in, relinks the ghost
-  pads and the audio tee, and tells the browser session. It reaches 16
-  fields and writes one. An imitation would have to be a bin the
-  application can remove and add, with NVIDIA's pads, around a stereo
-  reader that has one owner and replaces itself in `VaStereoGraphSource::Seek`.
-  So the replacement becomes one operation of the sources seam. NVIDIA's
-  side is this function, moved whole. The cost is unit 19: 226 lines of the
-  most delicate path NVIDIA has leave `PipelineApp.cpp` under the
-  application gate, with a seek on hardware in the session comparison.
+- *The seek.* `seek_runtime_sources`, `PipelineApp.cpp:10651-10876`,
+  replaces the source bin under a graph that stays paused. An imitation
+  would have to be a bin the application can remove and add, with NVIDIA's
+  pads, around a stereo reader that has one owner and replaces itself in
+  `VaStereoGraphSource::Seek`. So the replacement is cut. It is split, not
+  moved whole: [the split](#the-seek-split) is below.
 - *The bus handlers and teardown.* `bus_callback` finds which source bin
   posted an error and restarts an RTSP source, and `destroy_pipeline` walks
   the sub-bins: 18 fields, two of them written. None of that means anything
@@ -608,24 +639,125 @@ cuts.
   takes a bus message and one that tears down. The cost is unit 20, and it
   is small.
 
+#### The seek, split
+
+`seek_runtime_sources` is a private member of the application. It uses ten
+of the application's private data members and three of its member
+functions, and its 226 lines are two things that alternate.
+
+125 lines are surgery on NVIDIA's bin, in six runs:
+
+| Step | Lines | What it does |
+| --- | --- | --- |
+| 1. What the sources feed | `:10653-10703`, 51 | Walks the bin's source pads, leaves out the browser's bridges, and records each pad's name, its peer and whether it is a camera's audio. Refuses when there is none, or one it does not know |
+| 2. Stop | `:10712-10718`, 7 | Starts a flush at each peer, cancels the pair barrier, takes the sources to NULL |
+| 3. Unlink | `:10737-10743`, 7 | Unlinks each pad from its peer |
+| 4. Remove | `:10751-10754`, 4 | Takes the bin out of the pipeline and releases the playlists' generation state |
+| 5. Create and link | `:10772-10825`, 54 | Makes the bin from the configuration, adds it, sets the mux, fences its callbacks, makes the audio pads again, links each pad to its peer and ends the flush with `hstream-preserve-playtracker` |
+| 6. Start | `:10869-10870`, 2 | Brings the new sources to the pipeline's state |
+
+Three test hooks sit inside the fifth run. One exercises the playlist's
+callback fence and is the source's own, 8 lines. The other two, 7 lines,
+inject a failure and a delay. They go with the run, or the step is cut in
+three around them and the surgery is 118 lines; unit 19 chooses.
+
+The other 101 lines are the application's orchestration, around and between
+the runs:
+
+- the start stamp, two test hooks and the three `HSTREAM_SEEK_PHASE`
+  records;
+- pacing cancelled (`:10710`);
+- the browser session detached and attached again (`:10719-10725`,
+  `:10858-10865`);
+- the audio branches taken to READY (`:10731-10736`);
+- the preview's source routes forgotten and attached again
+  (`:10744-10750`, `:10853`);
+- the bus flushed (`:10758-10761`), the playback offset and the timing
+  reset (`:10766-10770`);
+- positioning through the configurator (`:10829-10830`) and the arming of
+  the initial seeks (`:10835`);
+- the detector's recovery (`:10840`) and the tracker's reset
+  (`:10845-10851`), which are seam 6's operations;
+- the play tracker's seed (`:10852`) and the start time (`:10868`).
+
+Moved whole to NVIDIA's side, the function would leave AMD to write those
+101 lines a second time, and the two seeks would drift, which is what one
+application is meant to end. So:
+
+- **The surgery is the seam's operation.** The six runs become six steps
+  of one operation of the sources seam, free functions over the bin in an
+  NVIDIA-only source. They share the record step 1 makes. Of the
+  application's private state they use only the browser session's test for
+  its bridges at `:10670`, which they are given.
+- **The orchestration stays shared.** It remains the application's member
+  and calls the steps in today's order. The order matters to the lines
+  between them: the browser's bridges are retired after the stop and before
+  the unlink, the preview forgets its routes before the bin goes, and the
+  scoreboard's clock is positioned after the flush has ended and before the
+  new sources start. A unit that merges two steps says why the lines between
+  them commute.
+- `stop_sources_for_seek`, `deepstream_app.cpp:2946-2954`, splits the same
+  way. Its pause of the pipeline stays shared, and the bin's NULL goes with
+  step 2.
+- Of the 21 fields unit 19 has, 16 go with the surgery. 5 become calls:
+  four flags in `seek_runtime_impl` and `try_complete_runtime_seek`, and the
+  count of sources that the tracker's reset reads at `:10846`.
+
+The cost is unit 19. 125 lines of the most delicate path NVIDIA has leave
+`PipelineApp.cpp` in six pieces under the application gate, with a seek in
+the session comparison and on hardware.
+
+On AMD the shared orchestration then runs as it is, and unit 29 supplies:
+
+- **The six steps over `VaStereoGraphSource`.** The AMD source stays in
+  the graph, so steps 1, 3 and 4 have nothing to do. Step 2 flushes the
+  source's peer and wakes the pump with `Interrupt`. Step 5 is
+  `VaStereoGraphSource::Seek` at the target, and ends the flush with the
+  same field. Step 6 lets the pump run. The application calls the steps
+  from its seek worker, the thread started at `PipelineApp.cpp:7993`, and
+  the reader has one owning thread (`VaStereoGraphSource.h:10-12`): each
+  step hands its work to that thread and waits for it.
+- **Answers to the calls the orchestration still makes:** the fences of the
+  main-context callbacks, `arm_uri_playlist_initial_seeks`, and the
+  positioning calls under `prepare_initial_pipeline_position`.
+- **Outputs that follow the pipeline to PAUSED and back.** The seek pauses
+  the application's pipeline (`deepstream_app.cpp:2949`), and each AMD
+  output runs a pipeline of its own.
+- **The first pair of the new position, with a PTS that starts at zero.**
+  The application completes a seek on that frame.
+
+Two things need nothing new. The tracker's reset is the two events the
+launcher already sends `hmtracker` (`StreamingProgram.cpp:1553-1556`). The
+play tracker's seed is the application's own, which the launcher's
+`RecordedSeekCamera` repeats.
+
+The application has a second seek, the whole pipeline made again, which it
+takes for a browser preview with no source seek pending, for legacy source
+windows, for `nvmultiurisrcbin` and for audio that is not the sources' own
+(`:10886-10896`). It is the application's destroy and create, and unit 29
+does not gate it.
+
 The interface of each seam:
 
 1. `create_multi_source_bin` and the functions of `deepstream_sources.h`,
    with `NvDsSrcParentBin` as a handle, and what units 18 to 20 add: a
-   function for each flag and count the application reads, the replacement
-   at a seek, a bus message, teardown.
-2. `create_hmaudio_bin`. On AMD it builds nothing in the graph and tells the
-   sinks which camera's track to read.
+   function for each flag and count the application reads, the six steps
+   of the replacement at a seek, a bus message, teardown.
+2. `create_hmaudio_bin`, and what unit 21 adds for the audio bin: mute,
+   the audio sink for pacing, the reset at a seek, the position at a start
+   and the link to a sink. On AMD the builder puts nothing in the graph and
+   tells the sinks which camera's track to read.
 3. `create_sink_bin`, `create_demux_sink_bin`, `destroy_sink_bin`, the render
    and normal-speed setters, a codec query for the configurator, and what
-   unit 21 adds for the 47 fields: the sink element of a branch, its tee,
+   unit 21 adds for the 46 fields: the sink element of a branch, its tee,
    whether a branch exists.
 4. One call that prepares the launch's models and returns what the
    detector's bin needs, and a sampler behind an abstract class.
 5. A builder that takes the route owner and returns `PreviewRouteGraph` taps,
    the per-sink operations `HmGpuPreview.h` declares, one call before
-   GStreamer starts, and the browser session behind an abstract class with
-   its 22 methods and no CUDA type in its header.
+   GStreamer starts, which also names the backend, and the browser session
+   behind an abstract class with its 22 methods, a factory in place of the
+   static `Prepare`, and no CUDA type in its header.
 6. `create_primary_gie_bin`, `create_dsfieldmask_bin`, `create_tracking_bin`,
    and two operations at a seek: the detector's flush recovery and the
    tracker's stream reset.
@@ -678,9 +810,13 @@ makes.
 - `runtime.amd.*` settings and the three VA import modes.
 - `HSTREAM_AMD_PROGRAM_RUNNER`, `hstream-cli-streaming` and the
   `HSTREAM_AMD_RUNNER` record, which go with the launcher.
-- The records `HSTREAM_AMD_FRAME` and `HSTREAM_AMD_COMPLETE`. The lifecycle
-  harness that stays reads them on 42 lines and the desktop's test on 6.
-  The one application prints them on AMD, or both readers change.
+- The records `HSTREAM_AMD_FRAME` and `HSTREAM_AMD_COMPLETE`. Six AMD test
+  scripts under `src/apps/hstream-cli` read them on 103 lines, 42 of those
+  in the lifecycle harness that stays, and three desktop test sources on
+  11. The readers do not change. The one application prints the records on
+  AMD from unit 24, where its first graph runs: its sink side prints the
+  first for each pair every output has taken, and the second when it is
+  torn down after the end of a stream.
 - `--benchmark-stitching` and its loop, `AmdPipelineApp.cpp:563-708`, which
   `scripts/benchmark_stitching.py` starts. NVIDIA's benchmark is a graph the
   application builds; unit 31 gives AMD that one.
@@ -701,20 +837,20 @@ same three forms at `PipelineApp.cpp:10631-10645`.
 What is new on AMD:
 
 - At unit 22, stand-ins that refuse by name: 60 functions, the browser
-  session's 22 methods and the sampler.
+  session's 22 methods and its factory, and the sampler.
 - Then the sides themselves: 25 source functions over the stereo source and
   a thread for it; 11 sink functions over the bridge; 15 preview functions;
   the four identity answers; model preparation.
 - The translation from NVIDIA's configuration structs, which the parsers
   fill on both backends: `NvDsSourceConfig` has 62 members,
-  `NvDsGieConfig` 43, `NvDsSinkEncoderConfig` 31, `NvDsStreammuxConfig` 24,
+  `NvDsGieConfig` 43, `NvDsSinkEncoderConfig` 34, `NvDsStreammuxConfig` 24,
   `NvDsTrackerConfig` 18.
 
 ## The order
 
 34 units to the retirement of the AMD launcher. Each is one pull request and
 leaves both backends shipping what they ship. Eleven of them, 11 to 21,
-change NVIDIA's code and take the application gate.
+change NVIDIA's code and take the application gate. Eleven is a floor.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -726,29 +862,29 @@ change NVIDIA's code and take the application gate.
 | 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records | The same | The ROCm set | 22 |
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
-| 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Three more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the three headers | 22 |
+| 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
-| 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call | The application gate | None | 22 |
-| 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them | The application gate | None | 22 |
+| 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064` | The application gate | None | 22 |
+| 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
 | 13. Sample features | 39 places: the broker, cloud messages, smart record, the custom messages and `nvmultiurisrcbin` leave the shared files for an NVIDIA-only source | The application gate | None | 22 |
-| 14. The browser session | 47 calls to 22 methods go through an abstract class; no CUDA type is left in `PipelineApp.h` | The application gate, with a browser preview in the session | None | 22 |
-| 15. The factory table | 8 names in the four files: the converter three times, the demux twice, the mask element, the encoder probe and the 3D sink. The analytics element's name in `PlayerAnalyticsBin.cpp` | The application gate | None | 24, 25 |
-| 16. Model preparation and the sampler | The preparation calls become one; the sampler goes behind an abstract class: 4 places | The application gate | None | 25 |
+| 14. The browser session | 48 calls go through an abstract class and a factory: 47 to 22 methods, and the static `Prepare`. No CUDA type is left in `PipelineApp.h` | The application gate, with a browser preview in the session | None | 22 |
+| 15. The factory table | 5 names in the four files: the demux twice, the mask element, the encoder probe and the 3D sink. Outside them, the converter's default in `deepstream_video_converter.cpp` and the analytics element's name in `PlayerAnalyticsBin.cpp` | The application gate | None | 24, 25 |
+| 16. Model preparation and the sampler | The preparation calls become one; the sampler goes behind an abstract class and a factory: 6 places | The application gate | None | 25 |
 | 17. Windows and preview sinks | 76 places: 22 X11 calls, 12 elements, 42 fields; `configure_source_preview_sinks` and the stitcher's preview sink move behind a builder that returns route taps | The application gate, with a preview route switch in the session | None | 28 |
 | 18. Sources: flags, counts and elements | 40 fields in creation, bounds, progress and the configurator become calls | The application gate | None | 24 |
-| 19. Sources: the replacement at a seek | `seek_runtime_sources` moves whole to NVIDIA's side: 226 lines and 16 fields. 5 more in the three functions around it become calls | The application gate, with a seek in the session and on hardware | None | 29 |
+| 19. Sources: the replacement at a seek | `seek_runtime_sources` is split. 125 of its 226 lines, the surgery on the bin, become six steps of one operation of the sources seam on NVIDIA's side, with 16 fields. The other 101 stay the application's and call the steps in today's order. 5 fields become calls | The application gate, with a seek in the session and on hardware | None | 29 |
 | 20. Sources: errors and teardown | 18 fields in the bus handlers, teardown, the model pause and recreation become two calls | The application gate, with a source error in the session | None | 24 |
-| 21. Sinks and audio | 47 sink fields become calls; the audio branch builders, about 730 lines, move to NVIDIA's side with their 7 source fields | The application gate | None | 26 |
+| 21. Sinks and audio | 46 sink fields become calls; the audio branch builders, about 730 lines, move to NVIDIA's side with their 7 source fields; the audio bin's 13 reads go behind five functions of the audio seam | The application gate, with the mute command in the session | None | 24, 26 |
 | 22. The application links for AMD | `hstream-cli-one`, AMD-only and manual: the application's sources with AMD sides that refuse by name | Deliverables hash-equal, as for every unit from here | Builds on `rocky` with no NVIDIA SDK. `--version`, `--help`; each of the 58 options accepted or refused by name | 23 |
 | 23. Configuration | The configurator runs on AMD to its resolved document; the cleans | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named | 24 |
-| 24. Sources | The self-driving stereo source behind the source functions | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
+| 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
-| 26. Sinks and audio | `create_sink_bin` over the bridge; the four archives; publication | The same | The archive comparison; `clip_length_test`; a managed run publishes; a first reading of the frame-rate floor | 27 |
+| 26. Sinks and audio | `create_sink_bin` over the bridge for the other sinks; the four archives; publication; the audio seam's functions | The same | The archive comparison; `clip_length_test`; a managed run publishes; a first reading of the frame-rate floor | 27 |
 | 27. Pause and commands | Pause accounting on AMD; the application's command handlers | The same | The lifecycle list's pause, property, tone and progress cases | 28 |
 | 28. Preview | `RENDER`, the desktop's channels, the layers, the capture, normal speed with sound | The same | The preview cases | 29 |
-| 29. Seek | Source replacement, the tracker's reset, the recorded camera | The same | The seek cases with a render sink; the contracts' seek sequence; the desktop's seek check on both Radeons | 30 |
+| 29. Seek | The six steps of the replacement over `VaStereoGraphSource::Seek`, handed to the reader's thread; answers to the fences, the arming and the positioning the shared seek calls; outputs that follow the pipeline to PAUSED and back; the first pair and its PTS | The same | The seek cases with a render sink; the contracts' seek sequence; the desktop's seek check on both Radeons | 30 |
 | 30. Calibration | The application's stages on AMD; rotation during Play; the scoreboard's selection | The same | The calibration lifecycle; the saved-view edits; the rotation and selection cases | 31 |
-| 31. The rest of what the launcher has | Telemetry, the rink map, rink framing, the player scan, the stitching benchmark, the launcher's two records | The same | Both lifecycle lists against the one application | 32 |
+| 31. The rest of what the launcher has | Telemetry, the rink map, rink framing, the player scan, the stitching benchmark | The same | Both lifecycle lists whole against the one application | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
 | 33. The AMD package | The package, its layout, `run.sh` | The NVIDIA package's tree equal | Installed: `--version`, a short run, a managed run that publishes; the scan for tagged files | |
 | 34. Retire the AMD launcher | 14,441 lines, their tests and documents | The same | The ROCm set | Milestones 10 and 11 |
@@ -764,28 +900,43 @@ comparison, the Jetson cross-build, and a Jetson hardware run where a Jetson
 path is touched. For those units the linked deliverables are also compared by
 symbol, so that only the objects the unit names differ.
 
-**Eleven cuts, and why not seven.** An earlier count had seven. It saw calls
-and direct names and the fields read straight off `multi_src_bin`. It did
-not follow a reference to the source bin into the function that holds it,
-which is where 77 of the 121 source fields are, and it did not see the sink
-bin's fields, the browser session's methods or the start-up at all. Eleven
-is what 324 places come to when each has a unit. It is a floor only in the
-sense above: a place the search cannot see is one more.
+**Eleven cuts, and why that is a floor.** An earlier count had seven. It saw
+calls and direct names and the fields read straight off `multi_src_bin`. It
+did not follow a reference to the source bin into the function that holds
+it, which is where 77 of the 121 source fields are, and it did not see the
+sink bin's fields, the browser session's methods or the start-up at all.
+Eleven is what 322 places come to when each has a unit, with the audio bin
+and the backend's name put into units 21 and 11. It is a floor and not a
+count of what a build will find. No AMD build of the four files exists
+before unit 22, and from then on a unit of AMD-only code may add no line to
+them. So a place the search could not see, met then, is a twelfth cut under
+the application gate before the AMD unit that met it can go on.
 
 **What unit 22 needs.** Units 1 to 14, all of them. The files, so that an
 AMD build may name them. The split and the three libraries, so that what
 the four files include builds for AMD: without unit 10, `configurator.h`
 includes `pipeline_utils.h` from a target a ROCm build leaves out, and
-without unit 9 `TensorRtModelCache.h` includes the BF16 builder's header
-from another. Start-up, because `main` runs it before it reads an option and
+without unit 9's four header targets `TensorRtModelCache.h` includes the
+BF16 builder's header, and `PipelineApp.cpp` includes `HmGpuPreview.h`, from
+others. Start-up, because `main` runs it before it reads an option and
 returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts. Identity
 and the sample features, which take the CUDA calls and the SDK functions the
-pin does not hold out of what AMD links. The browser session, whose header
-brings `cudaStream_t` into `PipelineApp.h`. Unit 8 is the gate's tool for
-11 to 14.
+pin does not hold out of what AMD links; unit 12 also leaves
+`TensorRtGpuIdentity.h` where a ROCm build can name it. The browser session,
+whose header brings `cudaStream_t` into `PipelineApp.h`. Unit 8 is the
+gate's tool for 11 to 14.
 
-Units 15 to 21 can each wait for the AMD unit that needs it: 15, 18 and 20
-for 24, 16 for 25, 21 for 26, 17 for 28 and 19 for 29.
+Units 15 to 21 can each wait for the AMD unit that needs it: 15, 18, 20 and
+21 for 24, 16 for 25, 17 for 28 and 19 for 29. Unit 24 needs 21 because the
+first graph already has a sink bin: `create_processing_instance` makes one
+and adds it at `deepstream_app.cpp:1579-1584`.
+
+**The launcher's two records come at unit 24.** The gates of units 24 to 30
+are cases of the lifecycle harness, and fifteen of its functions read
+`HSTREAM_AMD_FRAME` or `HSTREAM_AMD_COMPLETE`: the Stitched case that gates
+unit 24 among them, and the pause, runtime-control, preview, seek and
+scoreboard-selection cases that gate units 27 to 30. So the AMD sink side
+prints both from the first graph, and no gate waits for unit 31.
 
 **Seek comes after preview.** The application admits a seek only when every
 enabled sink is a render sink, or the WebRTC sink of the browser's private
@@ -833,9 +984,12 @@ No source, no notice.
    --history REF FILE...` prints, for each file, its base at the pinned
    commit, the two shares, the five line counts of this document and the
    line ranges of the first-commit and earlier-only columns. `--history` is
-   the ref that holds the pull request's commits, `refs/pull/2/head`. The
-   script follows renames as this document does, the seventeen moves of
-   `38b0229d8` included, and imports the report's tokenizer, so the two
+   a commit that holds the pull request's commits. A clone does not have
+   one: `git fetch origin refs/pull/2/head` brings `0e383deeb` as
+   `FETCH_HEAD`, and the script's help says so and refuses a history whose
+   last tree is not the squash's. The script follows renames as this
+   document does, the seventeen moves of `38b0229d8` included, takes a copy
+   as a file's beginning, and imports the report's tokenizer, so the two
    cannot disagree. Its test runs it on a small repository with four
    made-up releases, a squash and the branch behind it.
 6. The test of the sync script gains a case for each refusal.
@@ -943,10 +1097,11 @@ Work on it that stops:
 - The configurator's split and a first-party reader of its document. No
   logic moves out of `PipelineApp.cpp` into a library so that a second
   application can call it.
-- New options and new features in `AmdPipelineApp.cpp`,
-  `AmdPipelineOptions.cpp` and `StreamingProgram.cpp`: the options the
-  launcher lacks, 17 of the application's 58, the typed tone transaction,
-  the five refused rows, the stitched archive in calibration playback.
+- Closing the launcher's gaps to what the NVIDIA application already has:
+  the options it lacks, 17 of the application's 58, the typed tone
+  transaction, the five refused rows, the stitched archive in calibration
+  playback. A feature that is new to the shared application is another
+  matter: the lock-step rule, below.
 - New tests that hold an answer only the launcher gives.
 
 Work that continues:
@@ -976,9 +1131,10 @@ he makes it the rule stands as written, and such a feature is owed on the
 launcher too.
 
 At unit 34 the launcher's tests go with it, with one exception. The Python
-lifecycle harness, 4,071 lines, drives a CLI by its records, so it stays and
-its cases run against the one application from unit 31. A case that holds a
-launcher-only answer is deleted. `docs/amd-gpu.md` loses its sections on the
+lifecycle harness, 4,071 lines, drives a CLI by its records, so it stays.
+Its cases run against the one application from unit 24, each as the gate of
+the unit that delivers it, and both lists run whole at unit 31. A case that
+holds a launcher-only answer is deleted. `docs/amd-gpu.md` loses its sections on the
 two runners and keeps their hardware results. `AGENTS.md` loses its two
 paragraphs on the AMD CLI.
 
@@ -1020,7 +1176,7 @@ otherwise. One application removes 3, changes 11 and leaves 11.
 
 ## Risks, and what would make this wrong
 
-**Size.** Twelve seams. 324 places to cut in four shared files, and 106
+**Size.** Twelve seams. 322 places to cut in four shared files, and 106
 calls to 60 functions for AMD sides to answer. 59 tagged files replaced or
 rebuilt and 8 untagged ones rebuilt, with 356 lines of residue. 34 units, 11
 of them under the application gate. 14,441 lines of AMD launcher retired at
@@ -1041,7 +1197,8 @@ the end, and about 10,700 kept as AMD sides.
 - **Eleven cuts in shared NVIDIA code, with a gate that is half built.** The
   budget and the configurator comparison exist. The session comparison does
   not. The largest moves are `configure_source_preview_sinks`, 630 lines,
-  the start-up, 298, and the seek's replacement of its sources, 226.
+  the start-up, 298, and the surgery of the seek, 125 lines that leave in
+  six pieces while the 101 around them stay. Eleven is a floor.
 - **Three AMD code paths for 31 units.** The default runner, the shared
   graph and the one application. The launcher's lifecycle lists and the
   desktop's cases pass against the first two and must pass against the third.
@@ -1061,7 +1218,7 @@ the end, and about 10,700 kept as AMD sides.
   making one the same changes what ships on one backend.
 - **The model is NVIDIA's shape.** `NvDsSinkEncoderConfig` holds NVENC's
   bitrate units and keyframe properties, `NvDsGieConfig` an `nvinfer` file,
-  `NvDsTrackerConfig` a low-level library. The AMD sides translate 178
+  `NvDsTrackerConfig` a low-level library. The AMD sides translate 181
   members of five structs. NVENC and VA disagree, and the design already
   lists where.
 - **Plugins.** The NVIDIA CLI stages its plugins from
@@ -1088,10 +1245,11 @@ cover in a file the application cannot do without.
 
 1. The residue: whether the text that came with a file's first commit and
    is in no release is his. 356 lines in 17 of the files to rebuild, 290 of
-   them in `deepstream_dsfieldmask.cpp`, and 111 in
-   `deepstream_dsfieldmask.h`. His answer of December 24 was "one
-   application". This plan does not read into it what it covers of these
-   lines: each unit shows him its own, and he says.
+   them in `deepstream_dsfieldmask.cpp`; 111 in `deepstream_dsfieldmask.h`;
+   and 4 lines of `configs/ds_hockey_app_config.yaml`, which unit 7
+   rebuilds. His answer of December 24 was "one application". This plan
+   does not read into it what it covers of these lines: each unit shows him
+   its own, and he says.
 2. The 72 lines that an earlier release has and 9.2 does not, 27 of them
    from a file's first version: made 9.2's text, which changes NVIDIA, or
    kept.
@@ -1105,3 +1263,7 @@ cover in a file the application cannot do without.
    gate of unit 29.
 8. The lock-step rule until the cutover: as written, or its second reading.
 9. Whether an AMD package ships from the launcher before unit 33.
+10. A tag or a branch at `0e383deeb`. Every residue figure rests on the
+    1,609 commits behind master's squash commit, and only GitHub's
+    `refs/pull/2/head` holds them all. A name in the repository would keep
+    them.
