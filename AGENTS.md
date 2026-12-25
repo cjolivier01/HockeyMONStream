@@ -2,6 +2,7 @@
 
 ## Skills
 - Some skill scan be found in the files and dirs under the 'skills' dir
+- `skills/hstream/scoreboard-layout-from-video/` is how a new arena's scoreboard layout is made from a recording: the boards Program reads sampled from a game, one lattice measured for each display, the checks a layout has to pass and what a bundled layout touches in both repositories. Its helpers check themselves with `scripts/selftest.py`.
 
 ## Worktrees
 - Start new work in a Git worktree that is a sibling of this checkout, never inside it: `git worktree add -b <task> ../hstream-<task>`. Do not put a worktree under the repository root, including `.claude/worktrees/`.

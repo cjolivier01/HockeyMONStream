@@ -787,6 +787,12 @@ Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
 
+`skills/hstream/scoreboard-layout-from-video/SKILL.md` is the same work written
+for an agent, from a recording to a bundled layout. Its scripts sample the
+boards of a whole game as Program places them, measure a display on them, count
+what every digit box showed, and run a stretch of Program on a private copy of
+the game.
+
 1. Run `--inspect board.png` with the geometry and **without** a layout to
    save a clean rectified reference. Inspection uses the first video frame or
    the supplied still and requires a new output filename.
