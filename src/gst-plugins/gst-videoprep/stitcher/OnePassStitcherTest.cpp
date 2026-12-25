@@ -1443,7 +1443,9 @@ bool expect_live_rotation_mask_is_no_calibration(const fs::path& parent_dir) {
         "a rotation's mask from the input a preparation pass kept: " + said.counts());
     // The same input with a first row that does not decode, under a manifest that names those bytes and a
     // name that is that manifest's. The load passes, and the read of the rows is what fails: files alone
-    // make it, with no fault of the GPU.
+    // make it, with no fault of the GPU. The two rows that follow need a libtiff with the Deflate codec, as
+    // every host that runs this test has: without it PublishRinkMaskInput writes plain strips, two zeroed
+    // bytes break no row, and both rows fail.
     std::string undecodable;
     {
       const fs::path store = retained / "_hockeymon/rink-mask-input";
