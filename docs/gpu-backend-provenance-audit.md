@@ -72,10 +72,13 @@ The history establishes it. On master the application enters as one commit,
 `8c1fdf27d` of February 9, 2026, with the files already changed. That commit
 is the squash of
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2),
-and the 1,609 commits behind it are kept as `refs/pull/2/head`:
+and the 1,609 commits behind it are kept as `refs/pull/2/head`, which a
+clone does not fetch and no branch or tag holds whole:
 
 - `e209234f2`, December 14, 2024, adds `gst-dsexample`. Its
-  `gstdsexample.cpp` is 7.1.0's file byte for byte and not 8.0's.
+  `gstdsexample.cpp` is 7.1.0's file byte for byte and not 8.0's. A week
+  later `2959733a8` makes `gstdsfieldmask.cpp` as a copy of that file as it
+  then stood, already changed.
 - `eb711b13f`, December 20, 2024, adds the deepstream-app sample.
   `deepstream_app.h` and `deepstream_app_config_parser.c` are 7.1.0's files
   byte for byte and not 8.0's.
@@ -84,7 +87,7 @@ and the 1,609 commits behind it are kept as `refs/pull/2/head`:
   is 9.1.1's or 9.2's.
 
 Of the 70 application files
-[the plan](gpu-backend-one-application-plan.md#the-files) measures, 46 were
+[the plan](gpu-backend-one-application-plan.md#the-files) measures, 45 were
 7.1.0's files when first committed. Nothing older than 7.1 was read.
 
 The videoprep files state no release. The samples they are closest to, the

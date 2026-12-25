@@ -1833,13 +1833,15 @@ not who wrote it, and not which release it came from. The repository's
 history says the second. On master the application enters as one squash
 commit, `8c1fdf27d`, with the files already changed. The 1,609 commits behind
 it are kept as `refs/pull/2/head`, and they show each file's first version
-([the history](gpu-backend-one-application-plan.md#the-files)).
+([the history](gpu-backend-one-application-plan.md#the-files)). That ref is
+the only complete copy: a clone does not fetch it, and no branch or tag
+holds its last commit.
 
 The tagged files carry NVIDIA's proprietary notice. Their baseline is
 DeepStream 7.1.0, and the history establishes it. Commit `eb711b13f` of
 December 20, 2024 adds the deepstream-app sample and commit `c84a55097` of
 February 28, 2025 adds 64 files of the common application sources. Of the 70
-application files the plan measures, 46 were 7.1.0's files byte for byte when
+application files the plan measures, 45 were 7.1.0's files byte for byte when
 first committed. `deepstream_app_version.h` among them still is, and 58 of
 the 62 have the copyright years of their closest file in 7.1. In 7.1
 `deepstream-app`, the common application sources and `gst-dsexample` were
@@ -2335,16 +2337,20 @@ this section held, and says where that outline was wrong. In short:
   residue is the text that came with the file's first commit and that no
   release has. It is measured against four releases and the 1,609 commits
   behind master's squash commit: 356 lines in 17 of the 51 files to rebuild,
-  290 of them in `deepstream_dsfieldmask.cpp`. Each unit shows the owner its
-  own lines in its pull request.
+  290 of them in `deepstream_dsfieldmask.cpp`, and 4 lines of the
+  application's structural file. Each unit shows the owner its own lines in
+  its pull request.
 - **Seams.** Twelve, not six. The four files both builds compile make 106
   calls to 60 functions that only NVIDIA's build defines. Those are the
   interfaces that exist: a bin builder and the functions over the bin it
   filled, and the AMD side of a seam is another definition of them over the
-  first-party owners. The same files reach past those interfaces in 324
+  first-party owners. The same files reach past those interfaces in 322
   places: fields of the source bin and the sink bin, methods of the browser
   session, elements and direct names. Each such place is a cut in NVIDIA's
-  code, because a unit of AMD-only code may add no line to those files.
+  code, because a unit of AMD-only code may add no line to those files. The
+  seek's replacement of its sources is split: 125 lines of surgery on the
+  bin become the seam's operation, and the 101 lines of orchestration around
+  them stay shared, so that AMD does not write a second seek.
 - **Order.** 34 units to the retirement of the AMD launcher: seven for the
   files, the session comparison, a build split, three fenced libraries made
   portable, eleven cuts in the shared NVIDIA files under the plugin and
@@ -2352,7 +2358,8 @@ this section held, and says where that outline was wrong. In short:
   AMD at unit 22, which needs units 1 to 14. It plays a graph at unit 24 and
   becomes the ROCm build's `hstream-cli` at unit 32. Seek comes after
   preview, because the application admits a seek only when every sink
-  renders.
+  renders. Eleven cuts is a floor: a place a search of the text could not
+  see is one more.
 - **SDK calls.** The application's files make 60 calls to 37 SDK functions.
   None is closed in a file AMD compiles. 21 calls are to functions the pin
   does not hold. Version printing gets an AMD answer. Smart record, the
@@ -3349,15 +3356,16 @@ delivered, were built under two applications and stand.
   stream and a pause carried from the application's pipeline to their own.
   [The plan's risks](gpu-backend-one-application-plan.md#risks-and-what-would-make-this-wrong)
 - **Cutting seams in `PipelineApp.cpp` and `deepstream_app.cpp` can regress
-  NVIDIA.** Eleven units do, for 324 places a search of the four shared
-  files finds. A place the search cannot see is one more cut. The
+  NVIDIA.** Eleven units do, for 322 places a search of the four shared
+  files finds, and eleven is a floor: a place the search cannot see is one
+  more cut. The
   configurator guard and the budgets exist. The session comparison does not:
   no script records or compares a session, and unit 8 of the plan writes it
   before the first cut.
 - **Residue.** 356 lines of the 51 files to rebuild came with a file's first
   commit and are in no release read: 290 in `deepstream_dsfieldmask.cpp`, 6
-  in `PipelineApp.cpp`. Another 72 lines are in an earlier release and not
-  in 9.2. Whether they are his is the owner's to say, unit by unit. A file
+  in `PipelineApp.cpp`. So did 4 lines of the application's structural
+  file. Another 72 lines are in an earlier release and not in 9.2. Whether they are his is the owner's to say, unit by unit. A file
   whose residue he does not accept is rewritten, or stays on NVIDIA's side.
 - **Videoprep shares code with the MIT dewarper.** 17% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
