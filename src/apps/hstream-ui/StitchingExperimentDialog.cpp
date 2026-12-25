@@ -150,8 +150,11 @@ constexpr char kStitchedPreviewOptions[] =
 class StitchingExperimentVideoTarget : public hm::ui::NativePreviewSurface {
  public:
   explicit StitchingExperimentVideoTarget(QWidget* parent) : NativePreviewSurface(parent) {
-    if (QGuiApplication::platformName() == "xcb")
+    if (QGuiApplication::platformName() == "xcb") {
       setAttribute(Qt::WA_NativeWindow);
+      setAttribute(Qt::WA_PaintOnScreen);
+      setAttribute(Qt::WA_NoSystemBackground);
+    }
     setMinimumSize(320, 180);
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     policy.setRetainSizeWhenHidden(true);
@@ -159,7 +162,7 @@ class StitchingExperimentVideoTarget : public hm::ui::NativePreviewSurface {
     QPalette background = palette();
     background.setColor(QPalette::Window, Qt::black);
     setPalette(background);
-    setAutoFillBackground(true);
+    setAutoFillBackground(QGuiApplication::platformName() != "xcb");
   }
 
   void set_renderer_active(bool active) {
