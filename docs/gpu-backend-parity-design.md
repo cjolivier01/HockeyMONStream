@@ -1833,9 +1833,10 @@ not who wrote it, and not which release it came from. The repository's
 history says the second. On master the application enters as one squash
 commit, `8c1fdf27d`, with the files already changed. The 1,609 commits behind
 it are kept as `refs/pull/2/head`, and they show each file's first version
-([the history](gpu-backend-one-application-plan.md#the-files)). That ref is
-the only complete copy: a clone does not fetch it, and no branch or tag
-holds its last commit.
+([the history](gpu-backend-one-application-plan.md#the-files)). A clone does
+not fetch that ref. Since December 24, 2026 the annotated tag
+`history/pre-squash-pull-2` names its last commit, `0e383deeb`, so the
+history is kept in the repository.
 
 The tagged files carry NVIDIA's proprietary notice. Their baseline is
 DeepStream 7.1.0, and the history establishes it. Commit `eb711b13f` of
@@ -2301,11 +2302,17 @@ is in neither the 9.2 file nor identifiably ours". He answered "one
 application", and then "i want one application". Those two sentences are the
 whole record. This document takes them as the choice of route 1, which is
 yes to the question as it was asked. It does not read into them what they
-cover of code that is in no release and not identifiably written here. That
-is the first item of
-[what he still has to decide](gpu-backend-one-application-plan.md#what-the-owner-still-has-to-decide),
-and each unit shows him its own such lines, with their ranges, before it
-merges.
+cover of code that is in no release and not identifiably written here.
+
+That code was the first of ten things the plan then left to him. The same
+day he was shown the ten, with a recommendation beside some of them, and
+answered "do what you think should be done", and then "do what you think
+should be done wrt 1-10". So the ten choices are the plan's own, made on
+that word, and nothing more is read into it:
+[the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)
+gives each with its reason. The units proceed on the reading that the
+residue is his. Each lists its own such lines in its description, by file
+and line, and he merges each unit himself. Each choice is his to overrule.
 
 **Every milestone merged up to that day followed route 2,** which needed no
 decision: the AMD launcher `src/apps/hstream-cli/AmdPipelineApp.cpp` with its
@@ -2338,8 +2345,9 @@ this section held, and says where that outline was wrong. In short:
   release has. It is measured against four releases and the 1,609 commits
   behind master's squash commit: 356 lines in 17 of the 51 files to rebuild,
   290 of them in `deepstream_dsfieldmask.cpp`, and 4 lines of the
-  application's structural file. Each unit shows the owner its own lines in
-  its pull request.
+  application's structural file. The units proceed on the reading that it
+  is the owner's, and each lists its own lines in the description of its
+  pull request, which he merges himself.
 - **Seams.** Twelve, not six. The four files both builds compile make 106
   calls to 60 functions that only NVIDIA's build defines. Those are the
   interfaces that exist: a bin builder and the functions over the bin it
@@ -2360,6 +2368,19 @@ this section held, and says where that outline was wrong. In short:
   preview, because the application admits a seek only when every sink
   renders. Eleven cuts is a floor: a place a search of the text could not
   see is one more.
+- **Choices.** Ten things the plan had left to the owner were settled on
+  December 24, on his word "do what you think should be done"
+  ([the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)).
+  The residue is read as his and listed unit by unit. A line that only an
+  earlier release has takes 9.2's text where NVIDIA's object stays equal,
+  and otherwise stays and is listed. A rebuilt file is `Apache-2.0 AND
+  GPL-3.0-or-later`. `--version` says 9.2.0. `WebRtcSignaling.cpp` loses
+  the tag. The source bin and the sink bin are not rebuilt. The six places
+  where the two applications differ on purpose are kept behind their seams,
+  the admission of a seek among them. Until the cutover a change confined
+  to the application's own files has its AMD half in the one application's
+  units and is not also built into the launcher. No AMD package ships from
+  the launcher. The tag `history/pre-squash-pull-2` keeps the history.
 - **SDK calls.** The application's files make 60 calls to 37 SDK functions.
   None is closed in a file AMD compiles. 21 calls are to functions the pin
   does not hold. Version printing gets an AMD answer. Smart record, the
@@ -3365,8 +3386,12 @@ delivered, were built under two applications and stand.
 - **Residue.** 356 lines of the 51 files to rebuild came with a file's first
   commit and are in no release read: 290 in `deepstream_dsfieldmask.cpp`, 6
   in `PipelineApp.cpp`. So did 4 lines of the application's structural
-  file. Another 72 lines are in an earlier release and not in 9.2. Whether they are his is the owner's to say, unit by unit. A file
-  whose residue he does not accept is rewritten, or stays on NVIDIA's side.
+  file. The units proceed on the reading that this text is the owner's.
+  Each lists its own lines in its description, and he merges it himself.
+  Another 72 lines are in an earlier release and not in 9.2: one takes
+  9.2's text only where NVIDIA's object stays equal, and otherwise stays
+  and is listed. A unit whose list he does not accept is not merged, and
+  its file is rewritten or stays on NVIDIA's side.
 - **Videoprep shares code with the MIT dewarper.** 17% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
   28% of the dewarper's runs. The owner accepted the 7.1 and 8.0 dewarper
@@ -3470,10 +3495,13 @@ provenance in question 2 and requested a redistributable model for question
    nor identifiably ours". He said nothing more. Route 1 is followed from
    that day. Every milestone merged before it followed route 2.
    [The plan](gpu-backend-one-application-plan.md) says what the answer
-   starts, and lists
-   [what he still has to decide](gpu-backend-one-application-plan.md#what-the-owner-still-has-to-decide).
-   The first item there is what his answer covers of that code: the plan
-   does not read it into the two sentences.
+   starts. It left ten things to him, the first being what his answer
+   covers of that code, which is not read into the two sentences. Shown the
+   ten the same day, with a recommendation beside some of them, he answered
+   "do what you think should be done", and then "do what you think should
+   be done wrt 1-10".
+   [The ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)
+   are the plan's own, made on that word, and each is his to overrule.
 2. **Which untagged sample-derived files may AMD compile?** The owner
    accepted the DeepStream 7.1 and 8.0 MIT sample provenance for ten files.
    [LICENSING.md](../LICENSING.md#deepstream-mit-sample-material) lists
