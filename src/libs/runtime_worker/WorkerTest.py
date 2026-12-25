@@ -20,6 +20,13 @@ WORKER = Path(
         "src/apps/hstream-runtime-worker/hstream-runtime-worker",
     )
 ).resolve()
+# Makes reads of one file fail with ESTALE: see StaleReadShim.c.
+STALE_READ_SHIM = Path(
+    os.environ.get(
+        "HSTREAM_STALE_READ_SHIM",
+        "src/libs/runtime_worker/stale_read_shim.so",
+    )
+).resolve()
 
 
 class WorkerTest(unittest.TestCase):
@@ -455,6 +462,86 @@ while not os.path.exists('descendant'): time.sleep(.01)
         finally:
             done.set()
             thread.join(timeout=2)
+
+    def stale(self, name, **every):
+        """An environment in which every Nth open, fstat or read of `name` is stale."""
+        return {
+            **os.environ,
+            "LD_PRELOAD": str(STALE_READ_SHIM),
+            "HSTREAM_STALE_FILE": name,
+            **{f"HSTREAM_STALE_{call.upper()}": str(n) for call, n in every.items()},
+        }
+
+    def heartbeat(self, done):
+        sequence = 0
+        while not done.is_set():
+            sequence += 1
+            self.write(
+                self.root / "client.json",
+                {"token": self.request["token"], "sequence": sequence},
+            )
+            done.wait(0.0005)
+
+    def lease_survives_stale(self, call):
+        # Over NFS the lease a read opened can be gone from the server by the
+        # time it is examined; the call that examines it fails with ESTALE.
+        self.request["limits"]["client_timeout_ms"] = 1000
+        done = threading.Event()
+        thread = threading.Thread(target=self.heartbeat, args=(done,))
+        thread.start()
+        try:
+            self.start(environment=self.stale("client.json", **{call: 3}))
+            task = self.launch("import time; time.sleep(1.5)")
+            self.assertEqual(self.completed(task)["returncode"], 0)
+            self.finish()
+        finally:
+            done.set()
+            thread.join(timeout=2)
+
+    def test_lease_whose_open_is_stale_is_read_again(self):
+        self.lease_survives_stale("open")
+
+    def test_lease_whose_fstat_is_stale_is_read_again(self):
+        self.lease_survives_stale("fstat")
+
+    def test_lease_whose_read_is_stale_is_read_again(self):
+        self.lease_survives_stale("read")
+
+    def test_lease_that_can_never_be_read_still_expires(self):
+        # Skipping a stale read must not keep a session whose controller it
+        # cannot hear from: the lease runs out as if nothing were written.
+        self.request["limits"]["client_timeout_ms"] = 250
+        done = threading.Event()
+        thread = threading.Thread(target=self.heartbeat, args=(done,))
+        thread.start()
+        try:
+            self.start(environment=self.stale("client.json", fstat=1))
+            self.launch("import time; time.sleep(100)")
+            self.assertEqual(self.process.wait(timeout=5), 1)
+        finally:
+            done.set()
+            thread.join(timeout=2)
+        result = json.loads((self.root / "result.json").read_text())
+        self.assertTrue(result["stopped"])
+        self.assertIn("lease expired", result["error"])
+
+    def test_cancellation_watch_replaced_under_its_read_is_read_again(self):
+        task = self.batch("import time; time.sleep(60)")
+        cancel = self.workspace / "intent.json"
+        self.write(cancel, {"id": "owner", "epoch": 1})
+        self.request["cancel_files"] = [
+            {"path": str(cancel), "match": {"id": "owner", "epoch": 2}}
+        ]
+        # One read of a document makes two fstat calls and two read calls, so
+        # an even interval would fail every read; these fail a share of them.
+        self.start(environment=self.stale("intent.json", fstat=3, read=5))
+        # Many polls, a share of them stale, and the session is still there.
+        time.sleep(0.5)
+        self.assertIsNone(self.process.poll())
+        self.write(cancel, {"id": "owner", "epoch": 2})
+        result = self.batch_result()
+        self.assertTrue(result["cancelled"])
+        self.assertTrue(result["tasks"][task]["stopped"])
 
     def test_task_deadline_is_distinct_from_exit_success(self):
         self.start()

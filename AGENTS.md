@@ -36,6 +36,9 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   See `docs/runtime-worker.md`.
   Mailbox polling forces directory metadata revalidation at the configured poll
   rate so NFS cached misses cannot hide commands or cancellation markers.
+  The lease and cancellation watches are replaced by rename while the worker
+  reads them; over NFS that read can answer `ESTALE`. It is skipped and read
+  again at the next poll, never fatal, and the lease still expires.
   A session's `result.json` reports `elapsed_ms`, how long the worker ran once
   it had started; `scripts/hstream_workflow` copies it into the details of an
   attempt that ends on a result proving its task stopped, and the experiment workflow graph prints
