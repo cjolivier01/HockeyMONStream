@@ -6,11 +6,14 @@ repository whose pinned commit is tagged and which has moved on since, and
 three earlier releases as directories. The repository's master holds a branch
 as one commit, as this repository's does. The branch adds a file with text of
 its own, edits it, moves it in a way git does not see and renames it; it adds
-a file that is a release's and edits it, a file that is another named here,
-one that came in whole, copies of its own files and of one master had before
-it, and it removes a file. After the one commit master renames a file and,
-in the same commit, makes three: one with text it takes from the renamed
-file, one that is all text taken out of it, and one as a copy.
+a file that is a release's and edits it, a file that is another measured
+here, one that came in whole, copies of its own files and of one master had
+before it, and it removes a file. It removes a file and adds it again with
+another text, makes two C sources C++ ones, one with most of its text and one
+with little, and keeps a file whose name git quotes. After the one commit
+master renames a file and, in the same commit, makes four: one with text it
+takes from the renamed file, one that is all text taken out of it, one as a
+copy, and one of short lines.
 
 Every statement in them is ten tokens that begin with a name and end with a
 number of its own. A run of ten tokens is then one statement, or holds the
@@ -18,8 +21,11 @@ end of one and the beginning of the next, so it is found only where that
 statement is, or where the two follow each other, and each line of the
 measured file is of the kind its statements were put in. Real code is not so
 tidy: a line that ends in `;` shares a run with the nine tokens after it,
-and is counted with them. The repositories are made with git, which the test
-needs.
+and is counted with them. The short lines are four tokens each, too few for
+a run: the runs know such a line only with its neighbours, and the cases for
+the whole line are made of them. Two configuration files are measured by the
+line, one of them made as a copy of the other. The repositories are made with
+git, which the test needs.
 """
 
 import os
@@ -28,14 +34,18 @@ import subprocess
 import sys
 import tempfile
 
-# The report's functions say what the script's row has to be. Bazel runs this file from a directory of links.
+# The report's functions say what the script's row has to be, and one case calls the script's own reader of a
+# first version. Bazel runs this file from a directory of links.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import application_residue as measured_by  # noqa: E402
 import sdk_provenance_report as report  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).with_name("application_residue.py")
 # Git as the test and the script run it: with no configuration of the host's or the user's, an author of
-# its own and one date, so that the repositories the test makes have the same commits every time.
+# its own and one date, so that the repositories the test makes have the same commits every time. With one
+# date for every commit, git's order by date says nothing: the script has to take a file's commits in the
+# order of the history itself.
 os.environ.update(
     GIT_CONFIG_GLOBAL=os.devnull,
     GIT_CONFIG_SYSTEM=os.devnull,
@@ -61,6 +71,11 @@ def lines(*names):
     return "".join(statements(name) for name in names)
 
 
+def short(*names):
+    """One short statement for each name, each on a line of its own: four tokens, which is too few for a run."""
+    return "".join(f"{name} = {NUMBERS.setdefault(name, len(NUMBERS) + 1001)};\n" for name in names)
+
+
 def respaced(text):
     """The same tokens with every line changed, as a reformatting leaves them: git sees no line of the file it was."""
     return text.replace(" = make(a, b) + ", "=make( a,b )+")
@@ -81,11 +96,11 @@ MEASURED = (
     + "// A comment between two lines.\n"  # 17
     + lines("earlier_four")  # 18: in release 1 alone
     + lines("first_one", "first_two")  # 19-20: in the file's own first version; the checkout gained the second after its tag
-    + lines("moved_one")  # 21: in the first version of another file named
+    + lines("moved_one")  # 21: in the first version of another file measured
     + lines("written_one")  # 22: a later commit wrote it; a file that came in whole afterwards has it too
     + lines("gone_one")  # 23: in the file's own first version, though the history's last commit lacks it
     + lines("since_two")  # 24: nowhere but in the file, and in what the pinned commit has that is not a source
-    + lines("whole_one")  # 25: in the first version of a file that is not named
+    + lines("whole_one")  # 25: in the first version of a file that is not measured
     + statements("since_three", "earlier_five")  # 26: counted as earlier only, though it begins with text of another kind
     + statements("first_three", "since_four")  # 27: as the first commit's
     + statements("since_five", "base_seven")  # 28: as a later commit's
@@ -99,7 +114,7 @@ MEASURED = (
     + lines("written_two")  # 36: a later commit wrote it, before the file was moved in a way git does not see
     + lines("dropped_one")  # 37: a file had it when it was added, and the history's last commit has no such text
     + lines("ancient_one")  # 38: a file had it before the history began
-    + lines("moved_gone")  # 39: in the first version of another file named, though the history's last commit lacks it
+    + lines("moved_gone")  # 39: in the first version of another file measured, though the history's last commit lacks it
     + statements("first_five", "whole_one")  # 40: as the first commit's, and not again for what a file that came in whole has of it
     + statements("since_thirteen", "base_three")  # 41: as a later commit's alone: what a first version has of it is its base's text
     + lines("late_one")  # 42: in the first version of a file master made after the history, which gives no file a first version
@@ -107,21 +122,84 @@ MEASURED = (
 # One statement of the pinned commit's, which is too little for a row of the report; and none.
 SMALL = lines("base_two", "since_nine", "since_ten")
 ALONE = lines("since_eleven", "since_twelve")
-# The upstream repository at its pinned commit. The measured file's base has four lines it does not.
+# A file of short lines, as its first commit had it: three that its base has together, which make runs, and
+# then lines of its own and lines a release has by itself, each too short for a run.
+BRIEF_FIRST = short("s_base_a", "s_base_b", "s_base_c", "s_keep_a", "s_keep_b", "s_rel_base", "s_rel_other", "s_rel_early", "s_keep_c", "s_moved", "s_gone")
+# As a later commit of the branch leaves it: without its last line, and with one more.
+BRIEF_EDITED = BRIEF_FIRST.replace(short("s_gone"), "") + short("s_edit")
+# And as it is measured. A later line stands between every two of the first version's, so no run of ten
+# tokens is one the first version has, or a release, but for the three lines of the base that stand together.
+BRIEF_NOW = (
+    short("s_moved")  # 1: a line of the first version, which has moved: not where it was, so the upper bound's
+    + short("s_gone")  # 2: the same, and the history's last tree has no such line: the first version's all the same
+    + short("s_rel_other")  # 3: a later commit's line that a release has whole: not where the first version had it, so a later commit's
+    + short("s_base_a", "s_base_b", "s_base_c")  # 4-6: the base's, by their runs
+    + short("s_late_a", "s_keep_a")  # 7, 8: the first version's line where it was, in no release: the first commit's
+    + short("s_late_b", "s_keep_b")  # 9, 10: the same
+    + short("s_late_c", "s_rel_base")  # 11, 12: where it was, and the base has the line: the base's
+    + short("s_late_d", "s_rel_other")  # 13, 14: where it was, and another file of the pinned commit has it
+    + short("s_late_e", "s_rel_early")  # 15, 16: where it was, and an earlier release alone has it
+    + short("s_late_f", "s_keep_c")  # 17, 18: the first commit's
+    + short("s_late_g", "s_whole")  # 19, 20: a later line that is, whole, a line of a file that came in whole: too short for a run, and no bound's
+    + short("s_late_h")  # 21
+    + short("s_rel_early")  # 22: an earlier release's line where the first version did not have it: a later commit's, and no bound's
+)
+# A file master makes after the history, of short lines. Two are lines the file above had just before: one
+# from its first version and one a later commit wrote there.
+BRIEFLATE_FIRST = short("q_own_a", "s_keep_a", "q_own_b", "s_edit")
+BRIEFLATE_NOW = (
+    short("s_edit")  # 1: a line the first commit carried in, where the first version did not have it: a later commit's, and no bound's
+    + short("q_late_a", "q_own_a")  # 2, 3: new with the file, where it was: the first commit's
+    + short("q_late_b", "s_keep_a")  # 4, 5: carried in from the file above: that file's text, and here a later commit's
+    + short("q_late_c", "q_own_b")  # 6, 7: the first commit's
+    + short("q_late_d", "s_edit")  # 8, 9: carried in
+)
+# The upstream repository at its pinned commit. The measured file's base has four lines it does not. Its
+# configuration files are read as its sources are, wherever they are.
 UPSTREAM = {
     "src/apps/sample/sample.c": lines(*BASE, "theirs_one", "theirs_two", "theirs_three", "theirs_four", "base_seven", "base_eight", "base_nine"),
     "src/apps/other/other.c": lines("base_one", "base_two", "theirs_five", "other_one", "other_two", "other_three"),
     "src/apps/third/third.c": lines("other_three", "other_four", "other_five"),
+    "src/apps/brief/brief.c": short("s_base_a", "s_base_b", "s_base_c") + lines("theirs_six") + short("s_rel_base") + lines("theirs_seven"),
+    "src/apps/brief/also.c": lines("theirs_eight") + short("s_rel_other") + lines("theirs_nine"),
     "includes/public.h": lines("header_one"),
     "README.md": lines("since_two"),
+    "src/apps/sample/configs/app.yml": "# A comment in the pinned file.\napplication:\n  enable: 1\n  rows: 2\n  columns: 2\nsink:\n  sync: 0\n",
+    "src/apps/other/other.txt": "mode=fast\nlevel = 3\n",
+    "tools/extra.yaml": "outside: src\n",
 }
 # What the checkout gains after the tag: nothing of it is the pinned commit's.
-LATER = {"src/apps/sample/later.c": lines("first_two", "since_two")}
+LATER = {"src/apps/sample/later.c": lines("first_two", "since_two"), "src/apps/sample/configs/later.yml": "own-first: 1\n"}
 RELEASES = {
     "1.0.0": lines("base_one", "earlier_one", "earlier_two", "earlier_four", "earlier_five", "earlier_six", "header_one"),
-    "2.0.0": lines("earlier_one", "earlier_two", "earlier_seven"),
+    "2.0.0": lines("earlier_one", "earlier_two", "earlier_seven") + short("s_rel_early"),
     "3.0.0": lines("earlier_three"),
 }
+# The configuration file of the first release: one line of it is in no file of the pinned commit.
+OLD_CONFIG = "application:\nlegacy: true\n"
+# The repository's configuration file as its first commit had it, as a later commit left it, and as it is
+# measured: comment lines and blank lines are not counted, and a line is the same however it is spaced.
+CONFIG_FIRST = "# Ours, from a sample.\napplication:\n  enable: 1\n  rows: 2\nlegacy: true\nmode=fast\nown-first: 1\ngone-later: 1\n"
+CONFIG_EDITED = CONFIG_FIRST.replace("gone-later: 1\n", "written-later: 1\n")
+CONFIG_NOW = (
+    "# Ours, from a sample.\n"  # 1
+    "application:\n"  # 2: the base's
+    "  enable:   1\n"  # 3: the base's, spaced otherwise
+    "  rows: 2\n"  # 4: the base's
+    "\n"  # 5
+    "legacy: true\n"  # 6: in an earlier release alone, and the first version had it
+    "mode=fast\n"  # 7: in another configuration file of the pinned commit
+    "own-first: 1\n"  # 8: the first commit's; the checkout gained the line after its tag
+    "written-later: 1\n"  # 9: a later commit's, which the copy below had when it was made: the upper bound's alone
+    "now: 1\n"  # 10: a later commit's
+    "outside: src\n"  # 11: in a configuration file the pinned commit has outside src/
+    "  # A comment that is indented.\n"  # 12
+)
+# A second configuration file, which a commit makes as a copy of the first with one line more. A copy begins
+# where it was made, so what it took from the first file is its own first version, and it gives the first
+# file none.
+SECOND_CONFIG = CONFIG_EDITED + "only-second: 1\n"
+SECOND_CONFIG_NOW = SECOND_CONFIG + "second-now: 1\n"
 # The repository's branch, commit by commit: the files each leaves, and None for one it removes.
 FIRST = lines("earlier_one", "base_three", "first_one", "first_two", "first_three", "first_four", "first_five")
 SECOND = lines("moved_one", "moved_two", "base_four")
@@ -132,35 +210,70 @@ THIN = lines(*(f"origin_{digit}" for digit in "012345"), *(f"thinly_{digit}" for
 # What master had before the branch left it, and a file the branch makes as a copy of that.
 ANCIENT = lines("ancient_one", "ancient_two", "ancient_three", "ancient_four")
 LIKEOLD = lines("ancient_two", "ancient_three", "ancient_four", "likeold_one")
-# Its first line is one of a file that went, respaced, so that git does not take it for that file renamed.
-TWIN = respaced(lines("twin_a_one")) + lines("twin_new")
+# Its first two lines are a file that went, respaced, so that git does not take it for that file renamed: 11
+# of its 21 runs, which would do for a move. Two files of its name and kind went, so neither is where it was.
+TWIN = respaced(lines("twin_a_one", "twin_a_two")) + lines("twin_new")
+# A file that goes and comes again under its name, with another text: it begins where it came again.
+AGAIN = lines("again_two_a", "again_two_b")
+# Two C sources that one commit makes C++ ones. The first keeps four of its six statements, which is 31 of the
+# 51 runs of what it becomes: it moved. The second keeps two of its three, which is 11 of its own 21 runs and
+# 11 of the 51 of what it becomes: by what the new file holds, a file of the name went and another came.
+KEPT_C, KEPT_CPP = lines(*(f"kept_{digit}" for digit in "012345")), respaced(lines(*(f"kept_{digit}" for digit in "0123"))) + lines("kept_new_a", "kept_new_b")
+PART_C, PART_CPP = lines(*(f"part_{digit}" for digit in "012")), respaced(lines("part_0", "part_1")) + lines("part_new_a", "part_new_b", "part_new_c", "part_new_d")
+# A name git writes in quotes wherever it is not told otherwise.
+QUOTED = 'src/app/quo"te.cpp'
 BRANCH = [
     (
         "files taken from a release, some with text of their own",
         {
             "src/app/src/first.c": FIRST + lines("gone_one"),
-            "src/app/second.cpp": SECOND + lines("moved_gone"),
+            # Its last statement is one the file with the quoted name has in its own first version too.
+            "src/app/second.cpp": SECOND + lines("moved_gone", "quote_two"),
             "src/app/taken.cpp": RELEASES["1.0.0"],
             "src/app/origin.cpp": ORIGIN,
             "src/app/dropped.cpp": lines("dropped_one"),
             "src/app/a/twin.c": lines("twin_a_one", "twin_a_two"),
             "src/app/b/twin.c": lines("twin_b_one", "twin_b_two"),
+            "src/app/brief.cpp": BRIEF_FIRST,
+            "src/app/again.cpp": lines("again_one_a", "again_one_b"),
+            "src/app/src/kept.c": KEPT_C,
+            "src/app/src/part.c": PART_C,
+            QUOTED: lines("quote_one", "quote_two"),
+            "configs/app.yaml": CONFIG_FIRST,
         },
     ),
     (
         "three of them edited",
-        {"src/app/src/first.c": FIRST + lines("written_one", "written_two"), "src/app/second.cpp": SECOND, "src/app/taken.cpp": RELEASES["1.0.0"] + lines("written_three")},
+        {
+            "src/app/src/first.c": FIRST + lines("written_one", "written_two"),
+            "src/app/second.cpp": SECOND,
+            "src/app/taken.cpp": RELEASES["1.0.0"] + lines("written_three"),
+            "src/app/brief.cpp": BRIEF_EDITED,
+            "configs/app.yaml": CONFIG_EDITED,
+        },
     ),
     ("a C source made a C++ one and reformatted", {"src/app/src/first.c": None, "src/app/first.cpp": respaced(FIRST + lines("written_one", "written_two"))}),
     ("the file renamed", {"src/app/first.cpp": None, "src/app/moved.cpp": respaced(FIRST + lines("written_one", "written_two"))}),
-    ("a file that came in whole, and one that went", {"src/app/whole.cpp": lines("written_one", "whole_one"), "src/app/dropped.cpp": None}),
-    ("three copies", {"src/app/thick.cpp": THICK, "src/app/thin.cpp": THIN, "src/app/likeold.cpp": LIKEOLD}),
+    ("a file that came in whole, and two that went", {"src/app/whole.cpp": lines("written_one", "whole_one") + short("s_whole"), "src/app/dropped.cpp": None, "src/app/again.cpp": None}),
+    ("four copies", {"src/app/thick.cpp": THICK, "src/app/thin.cpp": THIN, "src/app/likeold.cpp": LIKEOLD, "configs/second.yaml": SECOND_CONFIG}),
     ("two files of one name and kind go and one comes", {"src/app/a/twin.c": None, "src/app/b/twin.c": None, "src/app/twin.cpp": TWIN}),
+    ("a file that went comes again, with another text", {"src/app/again.cpp": AGAIN}),
+    (
+        "two C sources made C++ ones, one with most of its text and one with little",
+        {"src/app/src/kept.c": None, "src/app/src/part.c": None, "src/app/kept.cpp": KEPT_CPP, "src/app/part.cpp": PART_CPP},
+    ),
 ]
-# What master does after the one commit, all in one commit. It renames the measured file and takes its last
+# A side of the branch, from its first commit, which the branch then joins: the commit that joins them has
+# the side for its first parent. By date alone, and every commit here has one date, git then lists the
+# branch's first commit before the later ones of its other side.
+SIDE = {"src/app/side.cpp": lines("side_one")}
+# What master does after the one commit, first in one commit. It renames the measured file and takes its last
 # statement out. It makes a file of two statements of its own and four the renamed file had just before, under
 # its old name: the first of the four runs on from a statement of the file's own, so its tokens are in runs of
-# both. It makes a file of the statement it took out, and one as a copy of another file.
+# both. It makes a file of the statement it took out, one as a copy of another file, one of short lines, and
+# one that two more commits remove and make again with another text. Master then goes on by one commit and
+# is joined with a side of it that left after the first of those commits, the side as the first parent: by
+# date alone git lists the commit that made the file first before the one that made it again.
 LATE = lines("late_one", "late_two", "first_four", "first_five", "written_one", "written_two")
 SPLIT = lines("written_two")
 AFTERCOPY = SECOND + lines("after_one")
@@ -172,7 +285,27 @@ MASTER = {
     "src/app/late.cpp": LATE,
     "src/app/split.cpp": SPLIT,
     "src/app/aftercopy.cpp": AFTERCOPY,
+    "src/app/brieflate.cpp": BRIEFLATE_FIRST,
+    "src/app/relate.cpp": lines("relate_one"),
 }
+RELATE = lines("relate_two")
+# The files that are measured together, as the repository's list names them, and each as it is measured.
+SOURCES = ["measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone", "brief", "brieflate", "again", "relate", "kept", "part"]
+FILES = [f"src/app/{name}.cpp" for name in SOURCES] + [QUOTED, "configs/app.yaml", "configs/second.yaml"]
+NOW = {
+    "src/app/measured.cpp": MEASURED,
+    "src/app/aftercopy.cpp": COPY_NOW,
+    "src/app/small.cpp": SMALL,
+    "src/app/alone.cpp": ALONE,
+    "src/app/brief.cpp": BRIEF_NOW,
+    "src/app/brieflate.cpp": BRIEFLATE_NOW,
+    "src/app/again.cpp": AGAIN + lines("again_now"),
+    "src/app/relate.cpp": RELATE + lines("relate_now"),
+    QUOTED: lines("quote_one", "quote_two", "quote_now"),
+    "configs/app.yaml": CONFIG_NOW,
+    "configs/second.yaml": SECOND_CONFIG_NOW,
+}
+LIST = "scripts/application_files.txt"
 
 
 def git(where, *arguments):
@@ -200,37 +333,54 @@ def commit(where, message, files=None):
 def make(scratch):
     """The tree: the repository, the checkout, the earlier releases.
 
-    Returns what the script is told, the pinned release as the report reads it from a directory, the pinned commit,
-    the commits of the repository's branch, the one commit that holds them on master, and the one after it.
+    Returns what the script is told, the pinned release's sources as the report reads them from a directory, the
+    pinned commit, the commits of the repository's branch, its last commit, which joins its two sides, the one
+    commit that holds them on master, and the three after it.
     """
     checkout = scratch / "checkout"
     write(checkout, UPSTREAM)
     release = report.read_release(checkout)
     # A link at the pinned commit is a file whose text is where it points: the script does not read it as a source.
     (checkout / "src/apps/sample/link.c").symlink_to("sample.c")
+    (checkout / "src/apps/sample/configs/link.yml").symlink_to("app.yml")
     pinned = commit(checkout, "the release")
     git(checkout, "tag", "v4.0.0")
     (checkout / "src/apps/sample/link.c").unlink()
+    (checkout / "src/apps/sample/configs/link.yml").unlink()
     commit(checkout, "later", LATER)
     earlier = []
     for version, text in RELEASES.items():
         write(scratch / version, {"version": f"Version: {version}\n", "sources/apps/sample.c": text})
         earlier += ["--earlier", str(scratch / version / "sources")]
+    write(scratch / "1.0.0", {"sources/apps/old.yml": OLD_CONFIG})
     root = scratch / "repository"
     fork = commit(root, "where the branch leaves master", {"src/old/ancient.cpp": ANCIENT})
     git(root, "checkout", "--quiet", "-b", "branch")
     branch = [commit(root, message, files) for message, files in BRANCH]
+    git(root, "checkout", "--quiet", "-b", "side", branch[0])
+    commit(root, "a side of the branch, from its first commit", SIDE)
+    git(root, "merge", "--quiet", "--no-ff", "--message", "the two sides of the branch joined", "branch")
+    tip = git(root, "rev-parse", "HEAD").strip()
     # Master holds the branch as one commit: its tree, on the commit the branch left.
-    squash = git(root, "commit-tree", branch[-1] + "^{tree}", "-p", fork, "-m", "the branch as one commit").strip()
+    squash = git(root, "commit-tree", tip + "^{tree}", "-p", fork, "-m", "the branch as one commit").strip()
     git(root, "checkout", "--quiet", "master")
     git(root, "reset", "--quiet", "--hard", squash)
     # A commit that changes nothing has the same tree: the one that holds the branch is the oldest with it.
     git(root, "commit", "--quiet", "--allow-empty", "--message", "nothing")
-    after = commit(root, "a rename and a file after it", MASTER)
+    after = [
+        commit(root, "a rename and files after it", MASTER),
+        commit(root, "a file master made goes", {"src/app/relate.cpp": None}),
+        commit(root, "and comes again, with another text", {"src/app/relate.cpp": RELATE}),
+    ]
+    onward = commit(root, "master goes on", {"src/app/onward.cpp": lines("onward_one")})
+    git(root, "checkout", "--quiet", "-b", "aside", after[0])
+    commit(root, "a side of master, from the commit after the one", {"src/app/aside.cpp": lines("aside_one")})
+    git(root, "merge", "--quiet", "--no-ff", "--message", "the two sides of master joined", onward)
+    git(root, "checkout", "--quiet", "-B", "master")
     manifest = f"repository https://example.invalid/sdk\ntag v4.0.0\ncommit {pinned}\nlicence Apache-2.0\n"
-    measured = {"src/app/measured.cpp": MEASURED, "src/app/aftercopy.cpp": COPY_NOW, "src/app/small.cpp": SMALL, "src/app/alone.cpp": ALONE}
-    write(root, {"third_party/deepstream/MANIFEST": manifest, **measured})
-    return root, checkout, earlier, release, pinned, branch, squash, after
+    listed = "# The files measured together.\n\n" + "\n".join(FILES) + "\n"
+    write(root, {"third_party/deepstream/MANIFEST": manifest, LIST: listed, "README.md": "Not a source, and no configuration file.\n", **NOW})
+    return root, checkout, earlier, release, pinned, branch, tip, squash, after
 
 
 def run(*arguments):
@@ -239,7 +389,7 @@ def run(*arguments):
 
 
 def row(name, text, release, counts, base=None):
-    """The row the script has to print for a file: the base and the two shares are the report's own."""
+    """The row the script has to print for a source: the base and the two shares are the report's own."""
     ours = report.runs_of(text)
     shared, _ = report.shared_with(ours, release)
     best = report.closest(shared, ours, release)
@@ -249,14 +399,25 @@ def row(name, text, release, counts, base=None):
     return f"| `{name}` | {report.line_count(text)} | {named} | {best[1] / len(ours):.0%} | {best[1] / len(release['runs'][best[0]]):.0%} | {counts} |"
 
 
+def section(output, name):
+    """What the script says of one file under its table: the line that names it, and its lines below."""
+    said, inside = [], False
+    for line in output.splitlines():
+        if line.startswith("- `"):
+            inside = line.startswith(f"- `{name}`:")
+        if inside:
+            said.append(line)
+    return said
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
-        root, checkout, earlier, release, pinned, (taken, edited, unseen, renamed, whole, copied, twins), squash, after = make(scratch)
-        told = ["--root", str(root), "--history", twins, *earlier]
-        files = [f"src/app/{name}.cpp" for name in ("measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone")]
-        status, output = run("--upstream", str(checkout), *told, *files)
+        root, checkout, earlier, release, pinned, branch, tip, squash, (after, _, back) = make(scratch)
+        taken, edited, unseen, renamed, whole, copied, twins, again, moved = branch
+        told = ["--root", str(root), "--history", tip, *earlier]
+        status, output = run("--upstream", str(checkout), *told)
         # The fixture is what the cases below take it for: one file of the pinned commit is close enough for a
         # row of the report and has runs the measured file lacks, so the two shares differ.
         ours = report.runs_of(MEASURED)
@@ -264,11 +425,19 @@ def main():
         if best[0] != "src/apps/sample/sample.c" or not best[2] or len(ours) == len(release["runs"][best[0]]):
             failures.append(f"the test's own tree is not what its cases take it for: {best}")
         thin = "which makes no row of the report"
+        first = "  - first commit, in its own first version,"
+        other = "  - first commit, in another measured file's first version,"
+        whole_line = "  - counted by the whole line, where the first version had it,"
+        carried = "  - later commits', with text its first commit carried in from another measured file,"
+        bound = "  - by the upper bound alone,"
+        # What is said once, and each file's row.
         expected = [
-            f"Against https://example.invalid/sdk at v4.0.0 ({pinned[:12]}): 4 source files.",
-            "Earlier releases: 1.0.0 (1 source files), 2.0.0 (1 source files), 3.0.0 (1 source files).",
-            f"History: {twins[:12]}, which {squash[:12]} holds as one commit; its commits added 12 source files.",
-            "| File | Lines | Its base at `v4.0.0` | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
+            f"Against https://example.invalid/sdk at commit {pinned[:12]}, pinned as v4.0.0: 6 source files and 3 configuration files.",
+            "Earlier releases: 1.0.0 (1 source files and 1 configuration files); 2.0.0 (1 source files and 0 configuration files); "
+            "3.0.0 (1 source files and 0 configuration files).",
+            f"History: {tip[:12]}, which {squash[:12]} holds as one commit; its commits added 20 source files and 2 configuration files.",
+            f"Measured together: 21 files, the 21 of {LIST}. Printed: 21.",
+            "| File | Lines | Its base at the pinned commit | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
             row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 10 | 10"),
             row("src/app/second.cpp", SECOND, release, "1 | 0 | 0 | 2 | 0", f"`src/apps/sample/sample.c`, {thin}"),
             row("src/app/taken.cpp", RELEASES["1.0.0"] + lines("written_three"), release, "1 | 1 | 5 | 0 | 1", f"`includes/public.h`, {thin}"),
@@ -278,127 +447,383 @@ def main():
             row("src/app/thin.cpp", THIN, release, "0 | 0 | 0 | 11 | 0"),
             row("src/app/likeold.cpp", LIKEOLD, release, "0 | 0 | 0 | 4 | 0"),
             row("src/app/aftercopy.cpp", COPY_NOW, release, "1 | 0 | 0 | 3 | 1", f"`src/apps/sample/sample.c`, {thin}"),
-            row("src/app/twin.cpp", TWIN, release, "0 | 0 | 0 | 2 | 0"),
+            row("src/app/twin.cpp", TWIN, release, "0 | 0 | 0 | 3 | 0"),
             row("src/app/small.cpp", SMALL, release, "1 | 0 | 0 | 0 | 2", f"`src/apps/other/other.c`, {thin}"),
             row("src/app/alone.cpp", ALONE, release, "0 | 0 | 0 | 0 | 2"),
-            "| **12 files** | **98** | | | | **10** | **7** | **12** | **47** | **19** |",
-            # The measured file: found through a rename on master, the one commit, a rename on the branch and a move git does not see.
-            f"- `src/app/measured.cpp`: first committed by {taken[:9]} as `src/app/src/first.c`",
-            "  - elsewhere in 4.0, 6 lines: 9-11 (src/apps/other/other.c), 12 (src/apps/third/third.c), 13 (includes/public.h), 32 (src/apps/third/third.c)",
-            "  - earlier only, 7 lines, 1 of them with a token of the file's first version: 14-15 (1.0.0, 2.0.0), 16 (3.0.0), 18 (1.0.0), 26 (1.0.0), 29 (1.0.0), 31 (2.0.0)",
-            "  - first commit, in its own first version, 7 lines: 19-20, 23, 27, 30, 34, 40",
-            "  - first commit, in another named file's first version, 3 lines: 21 (src/app/second.cpp), 33 (src/app/second.cpp), 39 (src/app/second.cpp)",
-            # The upper bound is the first commit's ten lines, whatever the history's last tree has of them, and the two it alone
-            # counts: a later commit's lines with later text that a file added whole has. Line 40 is counted once, and line 41 not.
-            "  - by the upper bound alone, 2 lines, which makes it 12: 22, 25",
-            f"- `src/app/second.cpp`: first committed by {taken[:9]} as `src/app/second.cpp`",
-            "  - first commit, in its own first version, 2 lines: 1-2",
-            # A release's file when it was first committed, and edited since: none of it is residue.
-            f"- `src/app/taken.cpp`: first committed by {taken[:9]} as `src/app/taken.cpp`, which is the file of DeepStream 1.0.0 byte for byte",
-            "  - elsewhere in 4.0, 1 lines: 1 (src/apps/other/other.c)",
-            "  - earlier only, 5 lines, 5 of them with a token of the file's first version: 2-3 (1.0.0, 2.0.0), 4-6 (1.0.0)",
-            # Made on master after the one commit: its first version is as that commit has it, less what the commit
-            # carried in from another named file as that file stood just before, under the name it had then. Of
-            # the carried lines, 4 is in the measured file's first version, and 5 and 6 a later commit wrote there.
-            f"- `src/app/late.cpp`: first committed by {after[:9]} as `src/app/late.cpp`, outside the history",
-            "  - first commit, in its own first version, 3 lines: 1-3",
-            "  - first commit, in another named file's first version, 1 lines: 4 (src/app/measured.cpp)",
-            "  - later commits', with text its first commit carried in from another named file, 2 lines: 5-6",
-            "  - by the upper bound alone, 1 lines, which makes it 5: 5",
-            # All of this one is text the commit took out of the measured file: none of it is the file's own.
-            f"- `src/app/split.cpp`: first committed by {after[:9]} as `src/app/split.cpp`, outside the history",
-            "  - later commits', with text its first commit carried in from another named file, 1 lines: 1",
-            # A copy begins where it was made, however much of it is the file it was copied from.
-            f"- `src/app/thick.cpp`: first committed by {copied[:9]} as `src/app/thick.cpp`",
-            f"- `src/app/thin.cpp`: first committed by {copied[:9]} as `src/app/thin.cpp`",
-            "  - first commit, in its own first version, 11 lines: 1-11",
-            "  - by the upper bound alone, 0 lines, which makes it 11: none",
-            # A copy of a file master had before the branch came with the branch: the one commit holds it, and it began there.
-            f"- `src/app/likeold.cpp`: first committed by {copied[:9]} as `src/app/likeold.cpp`",
-            "  - first commit, in its own first version, 4 lines: 1-4",
-            # A copy master made after the one commit began there, though the file it was copied from did not: what
-            # it copied is that file's text, and the line it added is its own. The line written since is a later
-            # commit's, and not one of carried text for the statement of its base's that it ends in.
-            f"- `src/app/aftercopy.cpp`: first committed by {after[:9]} as `src/app/aftercopy.cpp`, outside the history",
-            "  - first commit, in its own first version, 1 lines: 4",
-            "  - first commit, in another named file's first version, 2 lines: 1-2 (src/app/second.cpp)",
-            "  - later commits', with text its first commit carried in from another named file, 0 lines: none",
-            "  - by the upper bound alone, 0 lines, which makes it 3: none",
-            # Two files of the name went: neither is where this one was.
-            f"- `src/app/twin.cpp`: first committed by {twins[:9]} as `src/app/twin.cpp`",
-            "- `src/app/small.cpp`: not in HEAD's history: it has no first version of its own",
-            "- `src/app/alone.cpp`: not in HEAD's history: it has no first version of its own",
-            "  - elsewhere in 4.0, 0 lines: none",
-            "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
-            "  - first commit, in its own first version, 0 lines: none",
-            "  - first commit, in another named file's first version, 0 lines: none",
-            "  - by the upper bound alone, 0 lines, which makes it 0: none",
+            row("src/app/brief.cpp", BRIEF_NOW, release, "4 | 1 | 1 | 3 | 13", f"`src/apps/brief/brief.c`, {thin}"),
+            row("src/app/brieflate.cpp", BRIEFLATE_NOW, release, "0 | 0 | 0 | 2 | 7"),
+            row("src/app/again.cpp", NOW["src/app/again.cpp"], release, "0 | 0 | 0 | 2 | 1"),
+            row("src/app/relate.cpp", NOW["src/app/relate.cpp"], release, "0 | 0 | 0 | 1 | 1"),
+            row("src/app/kept.cpp", KEPT_CPP, release, "0 | 0 | 0 | 4 | 2"),
+            row("src/app/part.cpp", PART_CPP, release, "0 | 0 | 0 | 6 | 0"),
+            row(QUOTED, NOW[QUOTED], release, "0 | 0 | 0 | 2 | 1"),
+            "| **19 files** | **150** | | | | **14** | **8** | **13** | **68** | **44** |",
+            # The configuration files, by the line: the base is the one of the pinned commit that has the most of the
+            # file's lines, three of its nine and of the base's six. A comment line and a blank one are not counted.
+            "Configuration files, by the line: comment lines and blank lines are left out, and white space is collapsed.",
+            "| `configs/app.yaml` | 12 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 2 | 1 | 1 | 2 |",
+            "| `configs/second.yaml` | 10 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 3 | 1 |",
+            "| **2 files** | **22** | | | | **6** | **3** | **2** | **4** | **3** |",
         ]
         if status != 0:
             failures.append(f"the script failed on a tree it should measure:\n{output}")
         failures += [f"the script did not print `{line}`:\n{output}" for line in expected if line not in output.splitlines()]
+        # What it says of each file under the table, whole: a line more or a line less is a failure too.
+        sections = {
+            # The measured file: found through a rename on master, the one commit, a rename on the branch and a move git does not see.
+            "src/app/measured.cpp": [
+                f"- `src/app/measured.cpp`: first committed by {taken[:9]} as `src/app/src/first.c`",
+                "  - elsewhere in 4.0, 6 lines: 9-11 (src/apps/other/other.c), 12 (src/apps/third/third.c), 13 (includes/public.h), 32 (src/apps/third/third.c)",
+                "  - earlier only, 7 lines, 1 of them with a token of the file's first version: 14-15 (1.0.0, 2.0.0), 16 (3.0.0), 18 (1.0.0), 26 (1.0.0), 29 (1.0.0), 31 (2.0.0)",
+                f"{first} 7 lines: 19-20, 23, 27, 30, 34, 40",
+                f"{other} 3 lines: 21 (src/app/second.cpp), 33 (src/app/second.cpp), 39 (src/app/second.cpp)",
+                # Every line of it is a statement of ten tokens or two: a run tells each, and none is left to the whole line.
+                f"{whole_line} 0 lines: none",
+                # The upper bound is the first commit's ten lines, whatever the history's last tree has of them, and the two it alone
+                # counts: a later commit's lines with later text that a file added whole has. Line 40 is counted once, and line 41 not.
+                f"{bound} 2 lines, which makes it 12: 22, 25",
+            ],
+            "src/app/second.cpp": [
+                f"- `src/app/second.cpp`: first committed by {taken[:9]} as `src/app/second.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 2 lines: 1-2",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 2: none",
+            ],
+            # A release's file when it was first committed, and edited since: none of it is residue.
+            "src/app/taken.cpp": [
+                f"- `src/app/taken.cpp`: first committed by {taken[:9]} as `src/app/taken.cpp`, which is the file of DeepStream 1.0.0 byte for byte",
+                "  - elsewhere in 4.0, 1 lines: 1 (src/apps/other/other.c)",
+                "  - earlier only, 5 lines, 5 of them with a token of the file's first version: 2-3 (1.0.0, 2.0.0), 4-6 (1.0.0)",
+                f"{first} 0 lines: none",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 0: none",
+            ],
+            # Made on master after the one commit: its first version is as that commit has it, less what the commit
+            # carried in from another measured file as that file stood just before, under the name it had then. Of
+            # the carried lines, 4 is in the measured file's first version, and 5 and 6 a later commit wrote there.
+            "src/app/late.cpp": [
+                f"- `src/app/late.cpp`: first committed by {after[:9]} as `src/app/late.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 3 lines: 1-3",
+                f"{other} 1 lines: 4 (src/app/measured.cpp)",
+                f"{whole_line} 0 lines: none",
+                f"{carried} 2 lines: 5-6",
+                f"{bound} 1 lines, which makes it 5: 5",
+            ],
+            # All of this one is text the commit took out of the measured file: none of it is the file's own.
+            "src/app/split.cpp": [
+                f"- `src/app/split.cpp`: first committed by {after[:9]} as `src/app/split.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 0 lines: none",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{carried} 1 lines: 1",
+                f"{bound} 0 lines, which makes it 0: none",
+            ],
+            # A copy begins where it was made, however much of it is the file it was copied from, and the script says of what.
+            "src/app/thick.cpp": [
+                f"- `src/app/thick.cpp`: first committed by {copied[:9]} as `src/app/thick.cpp`, as a copy of `src/app/origin.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 11 lines: 1-11",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 11: none",
+            ],
+            "src/app/thin.cpp": [
+                f"- `src/app/thin.cpp`: first committed by {copied[:9]} as `src/app/thin.cpp`, as a copy of `src/app/origin.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 11 lines: 1-11",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 11: none",
+            ],
+            # A copy of a file master had before the branch came with the branch: the one commit holds it, and it began there.
+            "src/app/likeold.cpp": [
+                f"- `src/app/likeold.cpp`: first committed by {copied[:9]} as `src/app/likeold.cpp`, as a copy of `src/old/ancient.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 4 lines: 1-4",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 4: none",
+            ],
+            # A copy master made after the one commit began there, though the file it was copied from did not: what
+            # it copied is that file's text, and the line it added is its own. The line written since is a later
+            # commit's, and not one of carried text for the statement of its base's that it ends in.
+            "src/app/aftercopy.cpp": [
+                f"- `src/app/aftercopy.cpp`: first committed by {after[:9]} as `src/app/aftercopy.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 1 lines: 4",
+                f"{other} 2 lines: 1-2 (src/app/second.cpp)",
+                f"{whole_line} 0 lines: none",
+                f"{carried} 0 lines: none",
+                f"{bound} 0 lines, which makes it 3: none",
+            ],
+            # Two files of the name went: neither is where this one was, though it holds one of them whole.
+            "src/app/twin.cpp": [
+                f"- `src/app/twin.cpp`: first committed by {twins[:9]} as `src/app/twin.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 3 lines: 1-3",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 3: none",
+            ],
+            "src/app/small.cpp": [
+                "- `src/app/small.cpp`: not in HEAD's history: it has no first version of its own",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 0 lines: none",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 0: none",
+            ],
+            "src/app/alone.cpp": [
+                "- `src/app/alone.cpp`: not in HEAD's history: it has no first version of its own",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 0 lines: none",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 0: none",
+            ],
+            # Short lines, each between two a later commit wrote: no run tells them. Where the first version had
+            # them they are counted whole, each as what has that line: the base, another file of the pinned commit,
+            # an earlier release, or none of them. Lines 3 and 22 are a release's lines where the first version
+            # had none, and stay a later commit's. Lines 1 and 2 are the first version's own, in no release, and
+            # have moved: the upper bound counts the two. Line 20 is a line of another file that came in whole,
+            # and a line so short is not counted for that.
+            "src/app/brief.cpp": [
+                f"- `src/app/brief.cpp`: first committed by {taken[:9]} as `src/app/brief.cpp`",
+                "  - elsewhere in 4.0, 1 lines: 14 (src/apps/brief/also.c)",
+                "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 16 (2.0.0)",
+                f"{first} 3 lines: 8, 10, 18",
+                f"{other} 0 lines: none",
+                f"{whole_line} 6 lines: 8 (first commit), 10 (first commit), 12 (in the base), 14 (elsewhere in 4.0), 16 (earlier only), 18 (first commit)",
+                f"{bound} 2 lines, which makes it 5: 1-2",
+            ],
+            # Short lines of a file master made after the history. Lines 3 and 7 were new with it. Lines 5 and 9
+            # are lines another measured file had just before: the first commit carried them in, and they stay a
+            # later commit's. Line 1 is such a line where the first version did not have it: no bound counts it.
+            "src/app/brieflate.cpp": [
+                f"- `src/app/brieflate.cpp`: first committed by {after[:9]} as `src/app/brieflate.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 2 lines: 3, 7",
+                f"{other} 0 lines: none",
+                f"{whole_line} 2 lines: 3 (first commit), 7 (first commit)",
+                f"{carried} 2 lines: 5, 9",
+                f"{bound} 0 lines, which makes it 2: none",
+            ],
+            # A file that went and came again begins where it came again: its first life is another file's.
+            "src/app/again.cpp": [
+                f"- `src/app/again.cpp`: first committed by {again[:9]} as `src/app/again.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 2 lines: 1-2",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 2: none",
+            ],
+            # The same after the one commit: master made the file, removed it and made it again, and it begins there.
+            "src/app/relate.cpp": [
+                f"- `src/app/relate.cpp`: first committed by {back[:9]} as `src/app/relate.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 1 lines: 1",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{carried} 0 lines: none",
+                f"{bound} 0 lines, which makes it 1: none",
+            ],
+            # A C source made a C++ one with six tenths of its runs kept: it moved, and began as the C source.
+            "src/app/kept.cpp": [
+                f"- `src/app/kept.cpp`: first committed by {taken[:9]} as `src/app/src/kept.c`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 4 lines: 1-4",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 4: none",
+            ],
+            # One with two tenths kept: a file of the name went and another came, which begins where it came.
+            "src/app/part.cpp": [
+                f"- `src/app/part.cpp`: first committed by {moved[:9]} as `src/app/part.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 6 lines: 1-6",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 6: none",
+            ],
+            # A name git puts in quotes: read as it is, with its first version. Its second line is in another
+            # measured file's first version as well as in its own, and is its own.
+            QUOTED: [
+                f"- `{QUOTED}`: first committed by {taken[:9]} as `{QUOTED}`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 2 lines: 1-2",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 2: none",
+            ],
+            # A configuration file. Line 9 is a later commit's: the copy below had it when it was made, and a copy
+            # gives no other file a first version, so it is the upper bound's and not the first commit's.
+            "configs/app.yaml": [
+                f"- `configs/app.yaml`: first committed by {taken[:9]} as `configs/app.yaml`",
+                "  - elsewhere in 4.0, 2 lines: 7 (src/apps/other/other.txt), 11 (tools/extra.yaml)",
+                "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 6 (1.0.0)",
+                f"{first} 1 lines: 8",
+                f"{other} 0 lines: none",
+                f"{bound} 1 lines, which makes it 2: 9",
+            ],
+            # The copy: what it took from the first file is its own first version, with the line that was new in it.
+            "configs/second.yaml": [
+                f"- `configs/second.yaml`: first committed by {copied[:9]} as `configs/second.yaml`, as a copy of `configs/app.yaml`",
+                "  - elsewhere in 4.0, 1 lines: 6 (src/apps/other/other.txt)",
+                "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 5 (1.0.0)",
+                f"{first} 3 lines: 7-9",
+                f"{other} 0 lines: none",
+                f"{bound} 0 lines, which makes it 3: none",
+            ],
+        }
+        for name, wanted in sections.items():
+            said = section(output, name)
+            if said != wanted:
+                failures.append(f"of `{name}` the script did not say what it should:\n" + "\n".join(said) + "\nand not:\n" + "\n".join(wanted))
+        full = output
         # The releases are told apart by the versions they state, in whatever order they are named.
-        status, again = run("--upstream", str(checkout), "--root", str(root), "--history", twins, *earlier[4:], *earlier[:4], *files)
-        if status != 0 or again != output:
-            failures.append(f"the earlier releases named in another order gave another answer:\n{again}")
+        status, again_output = run("--upstream", str(checkout), "--root", str(root), "--history", tip, *earlier[4:], *earlier[:4])
+        if status != 0 or again_output != full:
+            failures.append(f"the earlier releases named in another order gave another answer:\n{again_output}")
         # With no history named the script takes the tag that keeps this repository's, and says how to get it
         # where the tag is not there.
-        status, again = run("--upstream", str(checkout), "--root", str(root), *earlier, *files)
+        status, again_output = run("--upstream", str(checkout), "--root", str(root), *earlier)
         hint = "`git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
-        if status == 0 or "does not have commit history/pre-squash-pull-2" not in again or hint not in again:
-            failures.append(f"a repository without the tag: not refused with the tag's name and how to fetch it:\n{again}")
-        git(root, "tag", "history/pre-squash-pull-2", twins)
-        status, again = run("--upstream", str(checkout), "--root", str(root), *earlier, *files)
-        if status != 0 or again != output:
-            failures.append(f"with no history named, the tag was not taken for it:\n{again}")
-        # A file's first-commit lines can be another file's only if that file is named with it.
-        status, output = run("--upstream", str(checkout), *told, files[0])
-        expected = [
-            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 7 | 13"),
-            "  - first commit, in another named file's first version, 0 lines: none",
-            "  - by the upper bound alone, 4 lines, which makes it 11: 21-22, 25, 33",
+        if status == 0 or "does not have commit history/pre-squash-pull-2" not in again_output or hint not in again_output:
+            failures.append(f"a repository without the tag: not refused with the tag's name and how to fetch it:\n{again_output}")
+        git(root, "tag", "history/pre-squash-pull-2", tip)
+        status, again_output = run("--upstream", str(checkout), "--root", str(root), *earlier)
+        if status != 0 or again_output != full:
+            failures.append(f"with no history named, the tag was not taken for it:\n{again_output}")
+        # The files named are the ones printed, and they are measured with every file of the list all the same:
+        # each row and each file's lines are what they were with all of them printed.
+        named = ["src/app/measured.cpp", "src/app/brief.cpp", "configs/app.yaml"]
+        status, output = run("--upstream", str(checkout), *told, *named)
+        if status != 0 or f"Measured together: 21 files, the 21 of {LIST}. Printed: 3." not in output.splitlines():
+            failures.append(f"three files named: not measured with the files of the list, or not said to be:\n{output}")
+        for name in named:
+            for wanted in [line for line in full.splitlines() if line.startswith(f"| `{name}` |")] + sections[name]:
+                if wanted not in output.splitlines():
+                    failures.append(f"three files named: measured with the list, `{name}` did not give `{wanted}` again:\n{output}")
+        if any(line.startswith("| `src/app/second.cpp` |") for line in output.splitlines()) or "| **19 files** |" in output:
+            failures.append(f"three files named: more than those three were printed:\n{output}")
+        # A file the list does not name is measured beside its files, and the script says so.
+        write(root, {"src/app/extra.cpp": lines("moved_one", "extra_one")})
+        status, output = run("--upstream", str(checkout), *told, "src/app/extra.cpp")
+        wanted = [
+            f"Measured together: 22 files, the 21 of {LIST} and 1 named beside them. Printed: 1.",
+            row("src/app/extra.cpp", lines("moved_one", "extra_one"), release, "0 | 0 | 0 | 1 | 1"),
+            f"{other} 1 lines: 1 (src/app/second.cpp)",
         ]
-        failures += [f"named by itself, the measured file did not give `{line}`:\n{output}" for line in expected if status != 0 or line not in output.splitlines()]
+        failures += [f"a file the list does not name: the script did not print `{line}`:\n{output}" for line in wanted if status != 0 or line not in output.splitlines()]
+        # Another list in place of the repository's: a file's first-commit lines can be another file's only if
+        # that file is measured with it.
+        write(scratch, {"alone.txt": "src/app/measured.cpp\n"})
+        status, output = run("--upstream", str(checkout), *told, "--together", str(scratch / "alone.txt"))
+        expected = [
+            f"Measured together: 1 files, the 1 of {scratch / 'alone.txt'}. Printed: 1.",
+            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 7 | 13"),
+            f"{other} 0 lines: none",
+            f"{bound} 4 lines, which makes it 11: 21-22, 25, 33",
+        ]
+        failures += [f"measured by itself, the measured file did not give `{line}`:\n{output}" for line in expected if status != 0 or line not in output.splitlines()]
         # In place of the pinned commit, sources in a directory: the pinned commit's src/ alone, as an
-        # installed SDK has it. The line that only a header outside src/ has is then in an earlier release only.
+        # installed SDK has it. The line that only a header outside src/ has is then in an earlier release only,
+        # and the configuration file's line that only a file outside src/ has is a later commit's.
         write(scratch / "installed", {"version": "Version: 4.0.0\n", **{"sources/" + name[4:]: text for name, text in UPSTREAM.items() if name.startswith("src/")}})
-        status, output = run("--sdk-sources", str(scratch / "installed/sources"), *told, *files)
+        status, output = run("--sdk-sources", str(scratch / "installed/sources"), *told)
         wanted = "| `src/app/measured.cpp` | 42 | `apps/sample/sample.c` |"
         if status != 0 or not any(line.startswith(wanted) and line.endswith("| 6 | 5 | 8 | 10 | 10 |") for line in output.splitlines()) or "13-15 (1.0.0, 2.0.0)" in output or "13 (1.0.0)" not in output:
             failures.append(f"sources in a directory were not measured against in place of the pinned commit:\n{output}")
-        # A checkout whose tag was moved: the manifest names a commit, and the tag has to be that commit.
+        if "| `configs/app.yaml` | 12 | `apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 1 | 3 |" not in output.splitlines():
+            failures.append(f"configuration files in a directory were not measured against in place of the pinned commit's:\n{output}")
+        # A first version that git cannot give stops the script, where the caller did not say what to take in
+        # its place: read as empty it would make every line of the file a later commit's.
+        history = measured_by.History(root, tip)
+        try:
+            history.text(taken, "src/app/no-such-file.cpp")
+            failures.append("a first version that git cannot give: read as empty")
+        except SystemExit as stopped:
+            if "cannot read `src/app/no-such-file.cpp` as commit" not in str(stopped):
+                failures.append(f"a first version that git cannot give: stopped without saying which: {stopped}")
+        if history.text(taken, "src/app/no-such-file.cpp", missing=b"") != b"" or history.text(taken, "src/app/second.cpp") != (SECOND + lines("moved_gone", "quote_two")).encode():
+            failures.append("a file as a commit has it: not read, or not empty where the caller takes a file that is not there for empty")
+        # The pin is the commit, and a tag can be moved. A checkout whose tag names a later commit, which has
+        # other files, is measured against as the first was, and so is one that does not have the tag: every
+        # line of the output is the same.
         elsewhere = scratch / "moved"
         subprocess.run(["git", "clone", "--quiet", str(checkout), str(elsewhere)], check=True, capture_output=True)
         git(elsewhere, "tag", "--force", "v4.0.0", "HEAD")
+        untagged = scratch / "untagged"
+        subprocess.run(["git", "clone", "--quiet", str(checkout), str(untagged)], check=True, capture_output=True)
+        git(untagged, "tag", "--delete", "v4.0.0")
+        for name, other in (("whose tag was moved to a later commit", elsewhere), ("that does not have the tag", untagged)):
+            status, output = run("--upstream", str(other), *told)
+            if status != 0 or output != full:
+                failures.append(f"a checkout {name}: not measured against at the pinned commit:\n{output}")
+        # A checkout that does not have the commit: another repository.
+        stranger = scratch / "stranger"
+        commit(stranger, "not the repository the manifest names", {"src/a.c": lines("stranger_one")})
         outside = ["--root", str(root), *earlier]
+        write(scratch, {"twice.txt": "src/app/measured.cpp\nsrc/app/second.cpp\nsrc/app/measured.cpp\n", "other-kind.txt": "src/app/measured.cpp\nREADME.md\n"})
         refused = [
-            ("a checkout whose tag is another commit", ["--upstream", str(elsewhere), *told, files[0]], "tag v4.0.0 is not commit"),
+            ("a checkout that does not have the commit", ["--upstream", str(stranger), *told, FILES[0]], f"does not have commit {pinned}, which is the pin"),
             ("a file that is not there", ["--upstream", str(checkout), *told, "src/app/missing.cpp"], "No file src/app/missing.cpp under"),
-            ("a history the repository does not have", ["--upstream", str(checkout), "--history", "1" * 40, *outside, files[0]], f"does not have commit {'1' * 40}"),
+            ("a file that is neither a source nor a configuration file", ["--upstream", str(checkout), *told, "README.md"], "README.md: not measured. The script measures a source"),
+            ("a list that names a file of another kind", ["--upstream", str(checkout), *told, "--together", str(scratch / "other-kind.txt")], "README.md: not measured. The script measures a source"),
+            ("a list that names a file twice", ["--upstream", str(checkout), *told, "--together", str(scratch / "twice.txt")], "lists src/app/measured.cpp more than once"),
+            ("a list that is not there", ["--upstream", str(checkout), *told, "--together", str(scratch / "no-list.txt")], "No list of the files measured together at"),
+            ("a history the repository does not have", ["--upstream", str(checkout), "--history", "1" * 40, *outside, FILES[0]], f"does not have commit {'1' * 40}"),
             (
                 "a history whose last tree master does not hold as one commit",
-                ["--upstream", str(checkout), "--history", copied, *outside, files[0]],
+                ["--upstream", str(checkout), "--history", copied, *outside, FILES[0]],
                 f"No commit that HEAD reaches has the tree of {copied}",
             ),
             (
                 "an earlier release that is the pinned one",
-                ["--upstream", str(checkout), *told, "--earlier", str(scratch / "installed/sources"), files[0]],
+                ["--upstream", str(checkout), *told, "--earlier", str(scratch / "installed/sources"), FILES[0]],
                 "Each release --earlier names has to be earlier than the one the report is against",
             ),
-            ("neither a checkout nor sources", [*told, files[0]], "one of the arguments --upstream --sdk-sources is required"),
+            ("neither a checkout nor sources", [*told, FILES[0]], "one of the arguments --upstream --sdk-sources is required"),
         ]
         for name, arguments, message in refused:
             status, output = run(*arguments)
             if status == 0 or message not in output:
                 failures.append(f"{name}: not refused with `{message}`:\n{output}")
+        # The repository's own list is the default: without it, and without another, nothing is measured.
+        (root / LIST).unlink()
+        status, output = run("--upstream", str(checkout), *told, FILES[0])
+        if status == 0 or f"No list of the files measured together at {root / LIST}" not in output:
+            failures.append(f"a repository without its list: not refused:\n{output}")
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:
         sys.exit(1)
     print(
-        "twelve files' lines are counted once each, as their base's text, text elsewhere in the pinned commit, earlier only, the first "
-        "commit's or a later one's, against a pinned commit, three earlier releases and a branch that master holds as one commit; "
-        f"each base and its shares are the report's; {len(refused)} requests are refused"
+        f"{len(SOURCES) + 1} sources' lines are counted once each, as their base's text, text elsewhere in the pinned commit, earlier only, the "
+        "first commit's or a later one's, against a pinned commit, three earlier releases and a branch that master holds as one commit; "
+        "each base and its shares are the report's; short lines are counted whole where the first version had them; two configuration "
+        f"files are measured by the line; the files of a list are measured together whichever are printed; {len(refused) + 3} requests are refused"
     )
 
 

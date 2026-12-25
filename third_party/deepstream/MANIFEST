@@ -10,6 +10,16 @@
 # file at LOCAL is built on UPSTREAM, and HASH is the SHA-256 that file has at the
 # commit. The base is not copied here: LOCAL opens with its base's notice, and then
 # a comment that names UPSTREAM. Two spaces part the hash and the paths, as in `patch`.
+# The pin is `commit`. `tag` is the tag that named that commit in the checkout the pin was
+# made from, and it names the release whose installed SDK is compared. Upstream has moved
+# the tag since: it is now 2a77198174b5d815a57c9ebd1bfd89ca7700ccb2, a commit of November 5,
+# 2026, 15 commits later. A checkout is held to the commit wherever its tag points. Every
+# file listed here is the same bytes at both.
+# Six files that files of the application are built on are not:
+# src/apps/common/includes/deepstream_streammux.h, and under src/apps/common/src/
+# deepstream_streammux.c, deepstream_config_file_parser.c and deepstream_secondary_gie_bin.c,
+# and under src/apps/sample_apps/deepstream-app/ deepstream_app_config_parser.c and
+# deepstream_app_config_parser_yaml.cpp. A `rebuilt` line's hash is the commit's.
 # Checked, refreshed and applied by scripts/sync_deepstream_sources.py. See README.md.
 repository https://github.com/NVIDIA/DeepStream
 tag v9.2.0

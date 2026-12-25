@@ -27,6 +27,14 @@ if the tree differs from the pinned commit. --installed does the same against
 an installed SDK of the pinned version, whose `sources` directory is the same
 text under other paths; an SDK of another version is reported and not compared.
 
+The pin is the commit. The manifest's `tag` is the tag that named the commit
+in the checkout the pin was made from, and it gives the release whose
+installed SDK --installed compares with. A tag can be moved, and upstream
+has moved this one. So a checkout is held to the commit alone: where its tag
+of that name points is not looked at, nor whether it has one, and a checkout
+that does not have the commit is refused. `git fetch origin <commit>` brings
+the commit into a checkout that lacks it.
+
 --apply is what the build runs. It copies each pinned directory given with
 --copy, and each pinned file given with --file, under OUT, applies the
 manifest's patches to the copies in the manifest's order, each only if it has
@@ -58,14 +66,34 @@ base. --upstream rewrites a `replaces` file from the checkout and records the
 hash of a `rebuilt` file's base; it and --compare also hold a `rebuilt` file's
 first comment to its base's own. --installed compares the `replaces` files
 with the SDK's and no base, since an installed SDK's samples are not the
-tag's throughout. --apply and --verify read past both kinds: the build needs
+pinned commit's throughout. --apply and --verify read past both kinds: the build needs
 none of those files. --check reads them from the repository's root, where a
 test finds only what it is given: the directory's BUILD.bazel names each in
 APPLICATION_FILES, its `pin` filegroup takes that list, and the check holds
-the list and the lines to each other.
+the list and the lines to each other. The list is read from its one
+assignment, so the build file may do nothing else with it than add it to
+another list with `+`.
 
-To change the pin, edit `commit` and `tag` in MANIFEST and run with
---upstream. To add a file or a patch, add a line with `-` for its hash and do
+Such a file is the repository's own file of that name. The four modes that
+look at it follow its path through every link and refuse one that leads
+anywhere else: a file that is a link, a directory above it that is one, a
+path that ends outside the repository. A tree a build makes of links to a
+checkout passes, because its manifest is a link into the same checkout; a
+link that is in the checkout does not. An upstream path has to be a regular
+file of the commit: a link there is refused, and so is a directory.
+
+--upstream writes all it has to write or nothing, as far as a file system
+allows. It reads everything first. It leaves a file that already has its
+bytes as it is. Before it writes it looks at every other target: a link, a
+file or a directory that cannot be written stops it there. Then it writes
+each new text to a file beside its target, and only when all are written
+does it rename them into place, the manifest last. What it cannot promise:
+a rename that fails after others have succeeded is not undone. The manifest
+is then still the old one, --check says which files differ from it, and
+--upstream can be run again.
+
+To change the pin, edit `commit` in MANIFEST, and `tag` to the tag that names
+that commit then, and run with --upstream. To add a file or a patch, add a line with `-` for its hash and do
 the same.
 """
 
@@ -163,6 +191,27 @@ def digest_of(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def led_astray(directory, local):
+    """Where the path of an application's file leads, when that is not the repository's own file of that name. None when it is.
+
+    The path is followed through every link, and so is the manifest's, which
+    says where the repository is: the file has to be the one of that name in
+    the tree the manifest is in. A file that is a link leads elsewhere, and
+    so does a directory above it that is one, and a path that ends outside
+    the repository. A tree a build makes of links to a checkout passes: its
+    manifest is a link into the same checkout. A link that is in the
+    checkout itself does not.
+    """
+    repository = (directory / "MANIFEST").resolve().parent.parent.parent
+    leads = (directory.parent.parent / local).resolve()
+    return None if leads == repository / pathlib.PurePosixPath(local) else leads
+
+
+ASTRAY = "is reached through a link, which leads to"
+# What a checkout is compared with: the commit the manifest names, and not the tag, which can be moved.
+PINNED = "the pinned commit"
+
+
 def read_manifest(path):
     """The manifest's fields, its file entries, what the build changes, its comment lines, and the application's files.
 
@@ -226,7 +275,7 @@ def read_manifest(path):
     return fields, entries, changes, comments, application
 
 
-def write_manifest(path, fields, entries, changes, comments, application):
+def manifest_text(fields, entries, changes, comments, application):
     lines = [line for line in comments if line.startswith("#")]
     lines += [f"{key} {fields[key]}" for key in FIELDS]
     lines.append("")
@@ -240,7 +289,7 @@ def write_manifest(path, fields, entries, changes, comments, application):
     held = [f"{kind} {digest}  {local}  {upstream}" for kind in KINDS for local, digest, upstream in sorted(application[kind])]
     if held:
         lines += [""] + held
-    path.write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
 
 
 def is_definition_flags(node, lists):
@@ -652,6 +701,13 @@ def given_files(directory):
     among others, so that every file in it reaches a test. A file without
     the list gives none, which is right for a manifest that holds no file.
     None where the list cannot be read.
+
+    The list is read from that one assignment, and Bazel reads a build file
+    to its end: `APPLICATION_FILES += [...]`, `APPLICATION_FILES.clear()`, a
+    second assignment, an item assigned or a function that is handed the
+    list all give the tests other files than the ones read here. So the
+    name may stand in two places only: as the target of its assignment, and
+    as one side of a `+`, which makes a new list and leaves this one alone.
     """
 
     def adds(node):
@@ -669,6 +725,17 @@ def given_files(directory):
     if not assigned:
         return set(), []
     problems = [f"BUILD.bazel line {node.lineno}: {APPLICATION_FILES} is assigned twice" for node in assigned[1:]]
+    for parent in ast.walk(tree):
+        for node in ast.iter_child_nodes(parent):
+            if not (isinstance(node, ast.Name) and node.id == APPLICATION_FILES):
+                continue
+            target = isinstance(parent, ast.Assign) and parent in assigned and node in parent.targets
+            added = isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Add)
+            if not (target or added):
+                problems.append(
+                    f"BUILD.bazel line {node.lineno}: {APPLICATION_FILES} is used other than as a list that `+` adds to another: "
+                    "the check reads it from its one assignment, and what changes it afterwards, or is handed it, gives the tests other files"
+                )
     try:
         value = ast.literal_eval(assigned[0].value)
     except (ValueError, SyntaxError):
@@ -699,6 +766,9 @@ def check_application(directory, fields, application):
     The files the lines name are exactly the files the pin's BUILD.bazel
     gives the tests: a line whose file a test could not read is refused
     here, where the file is still at hand, and so is a file given for no line.
+
+    Each is the repository's own file of that name: one whose path leads
+    through a link to another is refused and not read.
     """
     root = directory.parent.parent
     given, problems = given_files(directory)
@@ -709,8 +779,15 @@ def check_application(directory, fields, application):
             for name in sorted(named - given)
         ]
         problems += [f"BUILD.bazel gives the check {name}, which no `replaces` or `rebuilt` line names" for name in sorted(given - named)]
+    for kind in KINDS:
+        for local, _, _ in application[kind]:
+            leads = led_astray(directory, local)
+            if leads:
+                problems.append(f"{local} {ASTRAY} {leads}: a `replaces` or a `rebuilt` line names a file that stands in the repository under that name")
     for local, digest, upstream in application["replaces"]:
         file = root / local
+        if led_astray(directory, local):
+            continue
         if not file.is_file():
             problems.append(f"missing: {local}, which replaces {upstream}")
             continue
@@ -725,6 +802,8 @@ def check_application(directory, fields, application):
         file = root / local
         if digest == "-":
             problems.append(f"no hash recorded: {upstream}, on which {local} is built")
+        if led_astray(directory, local):
+            continue
         if not file.is_file():
             problems.append(f"missing: {local}, which is built on {upstream}")
             continue
@@ -989,25 +1068,49 @@ def verify_applied(directory, entries, changes, built, copies, **how):
 def pinned_commit(upstream, fields):
     """How a file of the pinned commit is read from a checkout: a function from its path to its bytes, or to None.
 
-    Stops unless the checkout has the commit and its tag is that commit. The
-    function gives None for a path the commit does not have, and for one
-    that is a directory there.
+    Stops unless the checkout has the commit. The pin is the commit: the
+    manifest's tag named it in the checkout it was pinned from, and where
+    this checkout's tag of that name points, or whether it has one, is not
+    looked at. The
+    function gives None for a path that is no regular file of the commit:
+    one it does not have, a directory, a link, whose bytes are only where
+    it points, or another repository. Its `link` says whether a path is a
+    link there.
     """
 
     def git(*arguments):
         return subprocess.run(["git", "-C", str(upstream), *arguments], capture_output=True)
 
     if git("cat-file", "-e", fields["commit"] + "^{commit}").returncode != 0:
-        sys.exit(f"{upstream} does not have commit {fields['commit']}")
-    tagged = git("rev-parse", "--verify", "--quiet", fields["tag"] + "^{commit}")
-    if tagged.returncode != 0 or tagged.stdout.decode().strip() != fields["commit"]:
-        sys.exit(f"in {upstream}, tag {fields['tag']} is not commit {fields['commit']}")
+        sys.exit(
+            f"{upstream} does not have commit {fields['commit']}, which is the pin, whatever {fields['tag']} names there: "
+            f"`git -C {upstream} fetch origin {fields['commit']}` brings it"
+        )
+
+    def entry(name):
+        """What the commit has at a path: ("file", its bytes), or ("link", None), ("directory", None) or (None, None)."""
+        listed = git("ls-tree", "-z", fields["commit"], "--", name).stdout
+        for record in listed.split(b"\0"):
+            # `<mode> <type> <object>`, a tab, and the path.
+            about, _, path = record.partition(b"\t")
+            if path.decode("utf-8", "replace") == name and len(about.split()) == 3:
+                mode, sort, identity = about.split()
+                if sort == b"blob" and mode != b"120000":
+                    return "file", git("cat-file", "blob", identity.decode()).stdout
+                return ("link" if sort == b"blob" else "directory"), None
+        # A path that ends in a slash lists what is under it.
+        return ("directory" if listed else None), None
 
     def show(name):
-        shown = git("cat-file", "blob", f"{fields['commit']}:{name}")
-        return shown.stdout if shown.returncode == 0 else None
+        return entry(name)[1]
 
+    show.link = lambda name: entry(name)[0] == "link"
     return show
+
+
+def absent(show, name, where):
+    """How a path that is no regular file of the pinned commit is spoken of: `not in`, or `a link in`."""
+    return f"a link in {where}, and no file" if show.link(name) else f"not in {where}"
 
 
 def upstream_files(show, fields, entries):
@@ -1015,23 +1118,66 @@ def upstream_files(show, fields, entries):
     for name, _ in entries:
         data = show(name)
         if data is None:
-            sys.exit(f"{name} is not in {fields['commit']}")
+            sys.exit(f"{name} is {absent(show, name, fields['commit'])}")
         yield name, data
 
 
-def sync(directory, files):
-    result = []
-    for name, data in files:
-        file = directory / name
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(data)
-        result.append((name, digest_of(data)))
-    return result
+def write_all(targets):
+    """Write each of `targets`, as (file, bytes), or none of them, as far as a file system allows.
+
+    A file that already holds its bytes is left as it is. For the others,
+    what can be seen to be in the way is looked for before anything is
+    written: a target that is a link or no file, one that cannot be
+    written, a directory nothing can be made in. Then each new text is
+    written to a file beside its target, in the same directory, so that a
+    rename replaces the target whole. Only when all of those are written
+    is each renamed into place, in the order given. Until the renames begin,
+    a failure leaves the tree as it was. A rename that fails after others
+    succeeded cannot be undone: the script says how many files were put in
+    place and stops.
+    """
+    changed = [(file, data) for file, data in targets if file.is_symlink() or not file.is_file() or file.read_bytes() != data]
+    for file, _ in changed:
+        if file.is_symlink() or (file.exists() and not file.is_file()):
+            sys.exit(f"{file} is a link, or no file: --upstream writes files, and has written nothing")
+        if file.exists() and not os.access(file, os.W_OK):
+            sys.exit(f"{file} cannot be written: --upstream has written nothing")
+        above = next(parent for parent in file.parents if parent.exists())
+        if not above.is_dir() or not os.access(above, os.W_OK | os.X_OK):
+            sys.exit(f"nothing can be written in {above}, where {file.name} goes: --upstream has written nothing")
+    made, beside = [], []
+    try:
+        for file, data in changed:
+            for parent in reversed([parent for parent in file.parents if not parent.exists()]):
+                parent.mkdir()
+                made.append(parent)
+            temporary = file.with_name(f".{file.name}.upstream-{os.getpid()}")
+            with open(temporary, "xb") as out:
+                beside.append((temporary, file))
+                out.write(data)
+            if file.exists():
+                shutil.copymode(file, temporary)
+    except OSError as error:
+        for temporary, _ in beside:
+            temporary.unlink(missing_ok=True)
+        for parent in reversed(made):
+            parent.rmdir()
+        sys.exit(f"cannot write beside {file}: {error}. --upstream has written nothing")
+    for index, (temporary, file) in enumerate(beside):
+        try:
+            os.replace(temporary, file)
+        except OSError as error:
+            for left, _ in beside[index:]:
+                left.unlink(missing_ok=True)
+            sys.exit(
+                f"{file} could not be put in place: {error}. {index} of {len(beside)} files were, and the rest are as they were: "
+                "--check says which differ from the manifest, and --upstream can be run again"
+            )
 
 
 def compare(directory, show, fields, entries):
     return [
-        f"differs from {fields['tag']}: {name}"
+        f"differs from {PINNED}: {name}"
         for name, data in upstream_files(show, fields, entries)
         if not (directory / name).is_file() or (directory / name).read_bytes() != data
     ]
@@ -1041,10 +1187,11 @@ def from_upstream(directory, show, fields, application):
     """What --upstream makes of the application's lines: each with the hash the pinned commit gives it, and what to write.
 
     A `replaces` file is rewritten where it stands with the commit's bytes,
-    so it has to be a file there already, and no link: --upstream makes none.
-    A `rebuilt` file is this repository's and is left alone; its line gets
-    the hash of its base. Stops on an upstream path the commit does not have.
-    Nothing is written here: the caller writes when everything has been read.
+    so it has to be a file there already: --upstream makes none. A `rebuilt`
+    file is this repository's and is left alone; its line gets the hash of
+    its base. Stops on a file whose path leads through a link to another,
+    and on an upstream path that is no regular file of the commit. Nothing
+    is written here: the caller writes when everything has been read.
 
     Returns the lines, and the files to rewrite as (file, bytes).
     """
@@ -1052,12 +1199,15 @@ def from_upstream(directory, show, fields, application):
     lines, rewritten = {kind: [] for kind in KINDS}, []
     for kind in KINDS:
         for local, _, upstream in application[kind]:
+            leads = led_astray(directory, local)
+            if leads:
+                sys.exit(f"{local} {ASTRAY} {leads}: --upstream writes no file through one")
             data = show(upstream)
             if data is None:
-                sys.exit(f"{upstream} is not in {fields['commit']}: the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'} it")
+                sys.exit(f"{upstream} is {absent(show, upstream, fields['commit'])}: the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'} it")
             if kind == "replaces":
                 file = root / local
-                if file.is_symlink() or not file.is_file():
+                if not file.is_file():
                     sys.exit(f"{local} is not a file here: --upstream rewrites the file a `replaces` line names, and makes none")
                 rewritten.append((file, data))
             lines[kind].append((local, digest_of(data), upstream))
@@ -1080,21 +1230,24 @@ def compare_application(directory, show, fields, application):
             data = show(upstream)
             file = root / local
             if data is None:
-                problems.append(f"not in {fields['tag']}: {upstream}, which the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'}")
+                problems.append(f"{absent(show, upstream, PINNED)}: {upstream}, which the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'}")
+            elif led_astray(directory, local):
+                # check_application says so, and the file it leads to is not read.
+                continue
             elif kind == "replaces":
                 if not file.is_file() or file.read_bytes() != data:
-                    problems.append(f"differs from {fields['tag']}: {local}, which replaces {upstream}")
+                    problems.append(f"differs from {PINNED}: {local}, which replaces {upstream}")
             else:
                 if digest not in ("-", digest_of(data)):
-                    problems.append(f"differs from {fields['tag']}: the hash recorded for {upstream}, on which {local} is built")
+                    problems.append(f"differs from {PINNED}: the hash recorded for {upstream}, on which {local} is built")
                 base = opening_comments(upstream, data)
                 ours = opening_comments(local, file.read_bytes()) if file.is_file() else None
                 if base is None:
                     problems.append(f"{upstream} is the base of {local}, and the check does not know how a file of its kind writes a comment")
                 elif not base:
-                    problems.append(f"{upstream} opens with no comment at {fields['tag']}: {local} has no notice of its base's to keep")
+                    problems.append(f"{upstream} opens with no comment at {PINNED}: {local} has no notice of its base's to keep")
                 elif ours and ours[0] != base[0]:
-                    problems.append(f"{local} does not open with the notice {upstream} has at {fields['tag']}, unchanged")
+                    problems.append(f"{local} does not open with the notice {upstream} has at {PINNED}, unchanged")
     return problems
 
 
@@ -1121,7 +1274,8 @@ def compare_installed(directory, roots, fields, entries, application):
 
     The application's `replaces` files are compared with the SDK's, as the
     pinned files are. No `rebuilt` file's base is: the samples an SDK
-    installs are not the tag's throughout, and the manifest records the tag's.
+    installs are not the pinned commit's throughout, and the manifest records
+    the commit's. The SDK is one of the release the manifest's tag names.
     """
     root = next((root for root in roots if (root / "version").is_file()), None)
     if root is None:
@@ -1131,7 +1285,7 @@ def compare_installed(directory, roots, fields, entries, application):
         if line.startswith("Version:"):
             version = line.split(":", 1)[1].strip()
     if "v" + version != fields["tag"]:
-        return [], f"the SDK at {root} is {version or 'of unknown version'} and the pin is {fields['tag']}; not compared"
+        return [], f"the SDK at {root} is {version or 'of unknown version'} and the pin was tagged {fields['tag']}; not compared"
     problems, compared = [], 0
     for name, _ in entries:
         known, installed = installed_copy(root, name)
@@ -1147,6 +1301,9 @@ def compare_installed(directory, roots, fields, entries, application):
         file = directory.parent.parent / local
         if not known:
             problems.append(f"{upstream} is under no directory the check knows an installed SDK to keep, so {local} is not compared")
+            continue
+        if led_astray(directory, local):
+            # check_application says so, and the file it leads to is not read.
             continue
         if installed is None:
             problems.append(f"not in the installed SDK: {upstream}, which {local} replaces")
@@ -1200,15 +1357,15 @@ def main():
         # Everything is read before anything is written: a path the commit does not have leaves the tree as it was.
         pinned = list(upstream_files(show, fields, entries))
         application, rewritten = from_upstream(arguments.directory, show, fields, application)
-        entries = sync(arguments.directory, pinned)
-        for file, data in rewritten:
-            file.write_bytes(data)
+        entries = [(name, digest_of(data)) for name, data in pinned]
         root = arguments.directory.parent.parent
         changes["patch"] = [
             (name, digest_of((root / name).read_bytes()) if (root / name).is_file() else digest, target)
             for name, digest, target in changes["patch"]
         ]
-        write_manifest(manifest, fields, entries, changes, comments, application)
+        # The pinned files, the application's, and the manifest last: all of them, or none.
+        written = manifest_text(fields, entries, changes, comments, application).encode()
+        write_all([(arguments.directory / name, data) for name, data in pinned] + rewritten + [(manifest, written)])
     problems = check(arguments.directory, fields, entries) + check_changes(arguments.directory, entries, changes)
     problems += check_application(arguments.directory, fields, application)
     note = ""
@@ -1223,7 +1380,7 @@ def main():
         print(problem, file=sys.stderr)
     if problems:
         sys.exit(f"{len(problems)} problems in {arguments.directory}")
-    print(f"{len(entries)} files match {fields['repository']} at {fields['tag']} ({fields['commit'][:12]})")
+    print(f"{len(entries)} files match {fields['repository']} at commit {fields['commit'][:12]}, pinned as {fields['tag']}")
     print(f"{len(changes['define'])} definitions and {len(changes['patch'])} patches are the ones the build files name")
     if any(application.values()):
         print(f"{len(application['replaces'])} files of the application are the commit's own and {len(application['rebuilt'])} are built on one and say so")

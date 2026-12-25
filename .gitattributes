@@ -1,0 +1,25 @@
+# Files that third_party/deepstream/MANIFEST holds to a hash are bytes to git,
+# not text: no line end is converted when one is checked out or committed,
+# whatever core.autocrlf says. They are the files the manifest names with a
+# `replaces` line, the pin's own directory, and the patches both builds apply.
+# A file that gets a `replaces` line gets its line here and in
+# .clang-format-ignore.
+src/apps/apps-common/deepstream_app_version.h -text
+src/apps/apps-common/deepstream_c2d_msg.h -text
+src/apps/apps-common/deepstream_c2d_msg_util.h -text
+src/apps/apps-common/deepstream_dewarper.h -text
+src/apps/apps-common/deepstream_dewarper_bin.cpp -text
+src/apps/apps-common/deepstream_dsanalytics.cpp -text
+src/apps/apps-common/deepstream_dsanalytics.h -text
+src/apps/apps-common/deepstream_image_save.h -text
+src/apps/apps-common/deepstream_osd.h -text
+src/apps/apps-common/deepstream_preprocess.cpp -text
+src/apps/apps-common/deepstream_preprocess.h -text
+src/apps/apps-common/deepstream_segvisual.h -text
+src/apps/apps-common/deepstream_segvisual_bin.cpp -text
+src/apps/apps-common/deepstream_tiled_display.h -text
+third_party/deepstream/** -text
+src/apps/apps-common/nvstreammux_lossless.patch -text
+src/apps/apps-common/nvstreammux_p010_caps.patch -text
+src/apps/apps-common/nvstreammux_lossless_state.patch -text
+src/apps/apps-common/nvstreamdemux_p010_caps.patch -text

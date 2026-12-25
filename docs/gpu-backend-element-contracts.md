@@ -20,9 +20,10 @@ Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
 On AMD it comes from one of two places:
 
-- **The pin**: NVIDIA's published sources at tag `v9.2.0`, compiled as they
-  are. Batch metadata, its `GstMeta` glue, the stream events and queries, the
-  mux and the demux.
+- **The pin**: NVIDIA's published sources at one commit, the one their tag
+  `v9.2.0` names in the checkout the pin was made from, compiled as they
+  are. Batch metadata, its `GstMeta` glue, the stream events and queries,
+  the mux and the demux.
 - **Written here**: the surface functions and the buffer pool, which NVIDIA
   does not publish, and the AMD elements.
 
@@ -182,8 +183,9 @@ This section is written here on AMD: `NvBufSurfaceCreate`, `Destroy` and
 `gst_nvds_buffer_pool_new` with its allocator. NVIDIA publishes none of it, so
 a shared statement here rests on the suite alone: the same test runs against
 the SDK's own libraries and prints what they do, and the AMD implementation is
-held to that. It runs against DeepStream 9.2 on an RTX 3060 Ti and 9.1.1 on a
-Jetson, and the SDK differs between the two: in what its default memory and
+held to that. It was run against DeepStream 9.2 on an RTX 3060 Ti and 9.1.1
+on a Jetson, which has had 9.2.0 since December 2, 2026, and the SDK differs
+between the two hosts: in what its default memory and
 its default compute are, and in how it lays a surface out. A statement that
 holds only for the SDK on x86-64 says so. AMD follows x86-64.
 
