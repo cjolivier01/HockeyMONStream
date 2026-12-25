@@ -33,6 +33,7 @@ using std::endl;
 
 gboolean parse_msgconsumer_yaml(NvDsMsgConsumerConfig* config, std::string group, const gchar* cfg_file_path) {
   gboolean ret = FALSE;
+  gchar** topicList = NULL;
   YAML::Node configyml = YAML::LoadFile(cfg_file_path);
   for (YAML::const_iterator itr = configyml[group].begin(); itr != configyml[group].end(); ++itr) {
     std::string paramKey = itr->first.as<std::string>();
@@ -62,7 +63,6 @@ gboolean parse_msgconsumer_yaml(NvDsMsgConsumerConfig* config, std::string group
       }
       g_free(str);
     } else if (paramKey == "subscribe-topic-list") {
-      gchar** topicList;
       std::string temp = itr->second.as<std::string>();
       std::vector<std::string> vec = split_string(temp);
       int length = (int)vec.size();

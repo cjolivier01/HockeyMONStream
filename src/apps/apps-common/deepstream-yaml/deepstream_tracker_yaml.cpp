@@ -40,7 +40,7 @@ gboolean parse_tracker_yaml(NvDsTrackerConfig* config, const YAML::Node& yaml_no
   config->input_tensor_gie_id = 0;
   config->compute_hw = 0;
   config->user_meta_pool_size = 32;
-  config->sub_batches = {};
+  config->sub_batches = NULL;
   config->sub_batch_err_recovery_trial_cnt = 0;
   config->reid_enable = FALSE;
   config->reid_config_file = nullptr;
