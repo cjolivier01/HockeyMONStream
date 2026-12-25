@@ -7417,7 +7417,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
         toggle->setChecked(true);
         // Every action button has an icon, and this one also says which way
         // its drawer folds: the disclosure arrow and the artwork the browser's
-        // drawer buttons carry are one icon, twice as wide as the default.
+        // drawer buttons carry are one icon, wider than the default.
         const int icon_extent = toggle->iconSize().height();
         toggle->setIconSize(disclosure_icon_size(icon_extent));
         toggle->setIcon(disclosure_icon(ActionIcon::Inspect, true, icon_extent));

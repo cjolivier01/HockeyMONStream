@@ -421,7 +421,9 @@ QIcon action_icon(ActionIcon action) {
 }
 
 QSize disclosure_icon_size(int extent) {
-  return QSize(2 * extent + extent / 4, extent);
+  // The arrow, a gap, the artwork, and the same gap before the button's text:
+  // the artwork fills its square, where the arrow leaves room around itself.
+  return QSize(2 * extent + 2 * (extent / 4), extent);
 }
 
 QIcon disclosure_icon(ActionIcon action, bool expanded, int extent) {
@@ -455,7 +457,7 @@ QIcon disclosure_icon(ActionIcon action, bool expanded, int extent) {
       native.end();
       painter.drawPixmap(arrow_area.topLeft(), tinted_pixmap(glyph, QColor("#2d7dd2")));
     }
-    artwork.paint(&painter, QRect(size.width() - extent, 0, extent, extent));
+    artwork.paint(&painter, QRect(extent + extent / 4, 0, extent, extent));
     painter.end();
     pixmap.setDevicePixelRatio(1);
     for (auto state : {QIcon::Off, QIcon::On})

@@ -47,8 +47,8 @@ void check_icon(const QIcon& icon, const QString& context) {
 // artwork, pixel for pixel, at the size a button shows unscaled.
 void check_disclosure_icon(const QString& context) {
   const QSize size = disclosure_icon_size();
-  if (size != QSize(36, 16) || disclosure_icon_size(24) != QSize(54, 24))
-    throw std::runtime_error((context + ": a fold icon is two squares and a gap").toStdString());
+  if (size != QSize(40, 16) || disclosure_icon_size(24) != QSize(60, 24))
+    throw std::runtime_error((context + ": a fold icon is two squares, each followed by a gap").toStdString());
   const auto pixels = [](const QPixmap& pixmap) {
     return pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
   };
@@ -67,8 +67,8 @@ void check_disclosure_icon(const QString& context) {
       }
     }
     const QImage image = pixels(icon.pixmap(size));
-    if (image.copy(size.width() - 16, 0, 16, 16) != artwork)
-      throw std::runtime_error((context + ": a fold icon ends with the action's own artwork").toStdString());
+    if (image.copy(20, 0, 16, 16) != artwork)
+      throw std::runtime_error((context + ": a fold icon carries the action's own artwork").toStdString());
     arrows[expanded] = image.copy(0, 0, 16, 16);
     require_colored(arrows[expanded], context + " arrow");
     if (pixels(icon.pixmap(size, 1.0, QIcon::Normal, QIcon::On)) != image)

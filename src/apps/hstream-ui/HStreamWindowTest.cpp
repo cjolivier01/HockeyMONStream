@@ -7422,7 +7422,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     const auto shown = [&] { return pixels(toggle->icon().pixmap(toggle->iconSize())); };
     const auto carries_artwork = [&](const QImage& image) {
       return image.size() == disclosure_icon_size(extent) &&
-          image.copy(image.width() - extent, 0, extent, extent) == artwork;
+          image.copy(extent + extent / 4, 0, extent, extent) == artwork;
     };
     const QImage unfolded = shown();
     const bool expanded = toggle->isChecked() && toggle->arrowType() == Qt::NoArrow &&
