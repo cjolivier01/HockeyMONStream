@@ -44,8 +44,10 @@ What the releases state about themselves:
   The audio template is among the sources of 7.1 and 8.0 and not of the
   later two.
 
-**Which release the code was taken from.** The repository's history does not
-say, and only one file says it of itself. What was observed:
+**Which release the code was taken from.** DeepStream 7.1.0. One file says it
+of itself, and the repository's history, which this audit did not read at
+first, shows it for the rest: see the end of this section. What the files
+show by themselves:
 
 - `src/apps/apps-common/deepstream_app_version.h` states 7.1.0. It is byte
   for byte 7.1's file. Each later release has that header with its own
@@ -62,10 +64,31 @@ say, and only one file says it of itself. What was observed:
   alone.
 
 That points to 7.1, or to a release whose samples were the same where they
-are shared, as the baseline the tagged files came from. It does not
-establish it. The measure compares runs of tokens and the years of a notice,
-not a file's history, and nothing older than 7.1 was read. How and when each
-file was imported is not known.
+are shared, as the baseline the tagged files came from. By itself it does
+not establish it: the measure compares runs of tokens and the years of a
+notice, not a file's history.
+
+The history establishes it. On master the application enters as one commit,
+`8c1fdf27d` of February 9, 2026, with the files already changed. That commit
+is the squash of
+[https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2),
+and the 1,609 commits behind it are kept as `refs/pull/2/head`, which a
+clone does not fetch and no branch or tag holds whole:
+
+- `e209234f2`, December 14, 2024, adds `gst-dsexample`. Its
+  `gstdsexample.cpp` is 7.1.0's file byte for byte and not 8.0's. A week
+  later `2959733a8` makes `gstdsfieldmask.cpp` as a copy of that file as it
+  then stood, already changed.
+- `eb711b13f`, December 20, 2024, adds the deepstream-app sample.
+  `deepstream_app.h` and `deepstream_app_config_parser.c` are 7.1.0's files
+  byte for byte and not 8.0's.
+- `c84a55097`, February 28, 2025, adds 64 files of the common application
+  sources. 42 are 7.1.0's byte for byte, 33 of them 8.0's as well, and none
+  is 9.1.1's or 9.2's.
+
+Of the 70 application files
+[the plan](gpu-backend-one-application-plan.md#the-files) measures, 45 were
+7.1.0's files when first committed. Nothing older than 7.1 was read.
 
 The videoprep files state no release. The samples they are closest to, the
 video template and the dewarper, are MIT in 7.1 and in 8.0, and
@@ -103,25 +126,32 @@ otherwise.
 | --- | --- | ---: | --- | --- | --- |
 | `gst-videoprep/customlib_impl/customlib_impl.cpp` | The video template's `customlib_impl.cpp` | 93% | MIT | Apache-2.0 | Admitted under MIT. Retains its original notice |
 | `gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | `nvdscustomlib_factory.hpp` | 80% | MIT in the audio template, at the same share as the proprietary copy in the A2V template | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | The video template's `nvdscustomlib_base.hpp` | 57% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | The video template's `customlib_impl.cpp` | 46% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | The video template's `nvdscustomlib_base.hpp` | 58% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | The video template's `customlib_impl.cpp` | 45% | MIT | Apache-2.0 | Admitted under MIT |
 | `libs/common/ApplicationPayload.cpp` | The video template's `customlib_impl.cpp` | 36% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | The video template's `nvdscustomlib_interface.hpp` | 34% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | The video template's `nvdscustomlib_interface.hpp` | 35% | MIT | Apache-2.0 | Admitted under MIT |
 | `gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | The video template's `customlib_impl.cpp` | 27% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/gstvideoprep.cpp` | `gst-nvdewarper/gstnvdewarper.cpp` | 19% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/gstvideoprep.h` | `gst-nvdewarper/gstnvdewarper.h` | 18% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-videoprep/algorithm-base/preputils.h` | `gst-nvdewarper/nvdewarper.h`; in 9.1 and 9.2 `gst-nvofvisual/gstnvofvisual.cpp` is closer, at 17% | 15% | MIT | Apache-2.0 | Admitted under MIT |
-| `gst-playtracker/gstplaytracker.cpp` | `gst-dsexample/gstdsexample_optimized.cpp` | 19% | Proprietary | Apache-2.0 | Held out |
+| `gst-videoprep/gstvideoprep.cpp` | `gst-nvdewarper/gstnvdewarper.cpp` | 17% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/gstvideoprep.h` | `gst-nvdewarper/gstnvdewarper.h` | 15% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/preputils.h` | `gst-nvdewarper/nvdewarper.h` in 7.1 and 8.0; in 9.1 and 9.2 `gst-nvofvisual/gstnvofvisual.cpp` is closer, at 13% | 12% in 7.1 | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-playtracker/gstplaytracker.cpp` | `gst-dsexample/gstdsexample_optimized.cpp` | 18% | Proprietary | Apache-2.0 | Held out |
 | `gst-playtracker/gstplaytracker.h` | `gst-dsexample/gstdsexample_optimized.h` | 28% | Proprietary | Apache-2.0 | Held out |
 | `gst-fieldmask/gstdsfieldmask.h` | `gst-dsexample/gstdsexample.h`; from 8.0 on `gst-dsexample-cuda/gstdsexample_cuda.h`, the same share | 28% | Proprietary | Apache-2.0 | Held out |
 | `libs/common/pipeline_utils.cpp` | `libs/gstnvdscustomhelper/gst-nvdscustommessage.c`; in 9.2 also `libs/gstnvdshelper/gst-nvmessage.c` | 2% | Proprietary | Apache-2.0 | One macro and three functions replaced |
-| `libs/draw_display/cudaDrawText.cu` | A different kernel file in each release | 3% in 7.1, 15% in 9.2 | | | Kept. Not a descendant |
+| `libs/draw_display/cudaDrawText.cu` | A different kernel file in each release | 3% in 7.1, 16% in 9.2 | | | Kept. Not a descendant |
 
 **Admitted under MIT** covers the ten rows above. The owner accepted the video
 and audio template and dewarper samples from DeepStream 7.1 and 8.0 as the
-provenance of their shared material. The exact release originally imported
-remains unknown. The factory header has an equally close proprietary A2V
-match; the accepted source is the MIT audio template. The project distributes
+provenance of their shared material. The history behind master's squash
+commit shows the release, which the audit called unknown. Commit `3fa94c079`
+of January 15, 2025 adds the video template's `customlib_impl.cpp` and its
+three `nvdscustomlib_*.hpp` headers as DeepStream 7.1.0's files byte for
+byte. Commit `e5928066e` of January 3, 2025 adds `gstvideoprep.cpp` and its
+header, already changed from the dewarper's element. The factory header has
+an equally close proprietary A2V match by the measure, and the accepted
+source is the MIT audio template; its first version here is the video
+template's own copy, which is MIT in 7.1 and differs in bytes from the other
+two. The project distributes
 the upstream copyright and permission notice alongside these files. Source
 headers retain their existing notices. These files may now be made portable;
 their dependencies still undergo the normal ROCm licence checks.
@@ -165,10 +195,11 @@ It is listed only against 9.2.
 
 ## What stays on NVIDIA's side whatever this says
 
-The rest of the untagged files the report lists are not on the path to an AMD
-build under the design's route 2, which gives AMD an application of its own:
+The heading was written under the design's route 2, which gave AMD an
+application of its own. The rest of the untagged files the report lists were
+not on the path to an AMD build then, and no AMD build compiles them today:
 
-- the application: `deepstream_app.cpp` (54% of it in the sample, which was
+- the application: `deepstream_app.cpp` (53% of it in the sample, which was
   proprietary in 7.1 and 8.0), `deepstream_app_config_parser_yaml.cpp`, the
   three `deepstream-yaml` parsers, `deepstream_sources.h`,
   `deepstream_dsfieldmask.cpp`, `PipelineApp.cpp`;
@@ -176,7 +207,15 @@ build under the design's route 2, which gives AMD an application of its own:
   `nvdstracker_bytetrack`;
 - the sample-like programs `simple-pipeline` and `dual-record`.
 
-Route 1 would bring some of them in. That is the design's first open question.
+Route 1 brings the application's files in, and on December 24, 2026 the
+owner chose it. The eight are `deepstream_app.cpp`,
+`deepstream_app_config_parser_yaml.cpp`, the three `deepstream-yaml`
+parsers, `deepstream_sources.h`, `deepstream_dsfieldmask.cpp` and
+`PipelineApp.cpp`.
+[The plan](gpu-backend-one-application-plan.md#untagged-files-that-need-the-same-treatment)
+gives each its closest 9.2 file and its residue, and rebuilds each on that
+file before an AMD build compiles it. What serves NVIDIA's closed elements,
+and the sample-like programs, stay on NVIDIA's side.
 
 ## Decision and remaining scope
 
@@ -186,6 +225,14 @@ each file and its sample. The Debian package and its Windows WSL installer
 include the same [notice](../third_party/DeepStream-samples-MIT.txt).
 
 The three files marked **Held out**, the tagged files, and the other
-NVIDIA-only sources above retain their separate status. Relying on the 9.1+
-relicensing for material that was proprietary in 7.1 and 8.0 would require a
-separate decision before the design's application-layer route 1.
+NVIDIA-only sources above retain their separate status until a unit of
+[the plan](gpu-backend-one-application-plan.md#the-order) changes one.
+Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
+8.0 requires a separate decision. The design's question 1 asks it for the
+application layer. On December 24, 2026 the owner was shown that question
+and answered "one application", and then "i want one application"
+([the record](gpu-backend-parity-design.md#open-questions-for-the-owner)).
+What that answer covers of text that is in no release at all is not read
+into it: it is the first item of
+[what he still has to decide](gpu-backend-one-application-plan.md#what-the-owner-still-has-to-decide).
+No unit of the plan needs the three held-out files.
