@@ -37,6 +37,8 @@ PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 # check refuses a line whose file is not listed here, and a file listed here
 # that no line names. A file named here is exported by its own package.
 APPLICATION_FILES = [
+    "//configs:ds_hockey_app_config.yaml",
+    "//configs:ds_hockey_configure_stitching.yaml",
     "//src/apps/apps-common:deepstream_app_version.h",
     "//src/apps/apps-common:deepstream_audio_classifier.h",
     "//src/apps/apps-common:deepstream_c2d_msg.h",
