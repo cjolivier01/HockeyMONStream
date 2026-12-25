@@ -23,11 +23,12 @@ Everything merged up to December 24 was built as two applications, and
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
 7.1.0, 8.0.0 and 9.1.1, the tag `v9.2.0` of `github.com/NVIDIA/DeepStream`,
-and this repository's own history. That tag was the commit `bbcd9ad3e` when
-the pin was made and the measures taken. Upstream moved it on November 5,
-2026 to `2a77198174`, 15 commits later. Wherever this document says the tag,
-or `v9.2.0`, of the text it measured or of a file's base, it means the
-commit `bbcd9ad3e`, which is the pin
+and this repository's own history. In the checkout the pin was made from,
+and the measures taken against, that tag is the commit `bbcd9ad3e`. Upstream
+has moved it since, to `2a77198174`, a commit of November 5, 2026, 15
+commits later. Wherever this document says the tag, or `v9.2.0`, of the text
+it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
+the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
 Master has moved since, to `de0d25c2f`
 when this was last changed. Nothing after `a565d5625` changes the four
@@ -97,9 +98,9 @@ into the repository.
   directory of an installed 9.2 SDK is the same text as tag `v9.2.0`. For
   the 72 pinned files it is. For the application it is not: 8 of its 74
   files differ, the installed ones being newer, and six of the eight are
-  counterparts of files to rebuild. Why came out later: upstream moved the
-  tag after the pin was made, and that SDK was built from where the tag
-  points now. The pin is the commit the tag named then.
+  counterparts of files to rebuild. Why came out later: upstream has moved
+  the tag, and that SDK has the text the tag names now. The pin is the
+  commit the tag names in the checkout the pin was made from.
 
 ## The files
 
@@ -1198,10 +1199,9 @@ files it measures together, `scripts/application_files.txt`,
    past the lines and look at no such file. An upstream path has to be a
    regular file of the commit: `--upstream` and `--compare` refuse a link
    there, and a directory. A checkout is held to the pinned commit and not
-   to its tag, which upstream moved after the pin was made: no mode looks
-   at where a checkout's `v9.2.0` points, or whether it has one, and a
-   checkout that does not have the commit is refused. The residue script
-   reads the commit the same way.
+   to its tag, which upstream has moved: no mode looks at where a checkout's
+   `v9.2.0` points, or whether it has one, and a checkout that does not have
+   the commit is refused. The residue script reads the commit the same way.
 5. `--upstream` rewrites a `replaces` file from the checkout and the hash of
    a `rebuilt` base. It writes all it has to write or nothing, as far as a
    file system allows. It reads everything first and leaves a file that has
@@ -1751,9 +1751,11 @@ read it, and the reading of choice 1 stays his to overrule at any unit.
 [The order](#the-order) has the rule by which each unit shows the third.
 
 **The pin stays the commit.** The same day the review of unit 2 found that
-upstream had moved the tag the pin names: `refs/tags/v9.2.0` of
-`github.com/NVIDIA/DeepStream` has been `2a77198174` since November 5, 2026,
-15 commits after the pinned `bbcd9ad3e`. The choice is this plan's own, made
+upstream has moved the tag the pin names: `refs/tags/v9.2.0` of
+`github.com/NVIDIA/DeepStream` is `2a77198174`, a commit of November 5, 2026,
+15 commits after the pinned `bbcd9ad3e`. The checkout the pin was made from,
+on November 28, still has the tag at the pinned commit, which is why no
+comparison had failed. The choice is this plan's own, made
 as the ten were, and the owner's to overrule: the pin stays the commit
 `bbcd9ad3e`. A commit does not move. The pin's files, the tables of this
 document and every measure so far are of it, and a rebuilt file keeps this

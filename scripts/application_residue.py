@@ -87,8 +87,9 @@ list. The output says how many files were measured together.
 --upstream is a checkout of the repository the manifest names; every source
 and configuration file of the pinned commit is read from it, wherever the
 checkout stands and wherever in the commit's tree the file is. The pin is
-the commit: the manifest's tag named it when it was pinned and gives the
-release its name, and where the checkout's tag points is not looked at. A
+the commit: the manifest's tag named it in the checkout the pin was made
+from and gives the release its name, and where a checkout's tag points is
+not looked at. A
 checkout that does not have the commit is refused. Each --earlier is the
 `sources` directory of an earlier release, with the `version` file an
 installation keeps beside it. --sdk-sources reads sources in a directory in
@@ -304,8 +305,8 @@ def read_pinned(checkout, fields, digests):
     tree. Nothing is written out: the files are read from the checkout's
     objects. The report knows a release by the version it states, and the
     pin's is the one the manifest's tag names: the tag is the name the
-    commit had when it was pinned, and nothing is read from where a tag
-    points.
+    commit had in the checkout it was pinned from, and nothing is read from
+    where a tag points.
     """
     pinned_commit(checkout, fields)
 
