@@ -99,6 +99,33 @@ std::array<unsigned, 4> Channels(uint32_t pixel, bool packed) {
     return {pixel & 1023U, (pixel >> 10) & 1023U, (pixel >> 20) & 1023U, pixel >> 30};
   return {pixel & 255U, (pixel >> 8) & 255U, (pixel >> 16) & 255U, pixel >> 24};
 }
+std::array<float, 4> SampleSprite(const a::CommandList& commands, const a::detail::Command& c, float x, float y) {
+  if (x < c.x0 || x >= c.x1 || y < c.y0 || y >= c.y1)
+    return {};
+  const auto& sprite = commands.images()[c.glyph];
+  const int width = c.x2, height = c.y2;
+  const float u = (x - c.x0) * width / (c.x1 - c.x0) - .5F;
+  const float v = (y - c.y0) * height / (c.y1 - c.y0) - .5F;
+  const int ix = std::floor(u), iy = std::floor(v);
+  const float fx = u - ix, fy = v - iy;
+  std::array<float, 4> value{};
+  for (int j = 0; j < 2; ++j) {
+    for (int i = 0; i < 2; ++i) {
+      const int sx = ix + i, sy = iy + j;
+      if (sx < 0 || sx >= width || sy < 0 || sy >= height)
+        continue;
+      const auto* pixel = sprite.rgba + (sy * width + sx) * 4;
+      const float alpha = pixel[3] / 255.0F, weight = alpha * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+      for (int channel = 0; channel < 3; ++channel)
+        value[channel] += pixel[channel] / 255.0F * weight;
+      value[3] += weight;
+    }
+  }
+  if (value[3] > 0)
+    for (int channel = 0; channel < 3; ++channel)
+      value[channel] /= value[3];
+  return value;
+}
 void CheckPixels(const Image& image, const a::CommandList& commands, const std::vector<uint8_t>& actual) {
   const bool packed = image.view.format == a::PixelFormat::kRgb10A2;
   const float color_max = packed ? 1023 : 255, alpha_max = packed ? 3 : 255;
@@ -112,11 +139,17 @@ void CheckPixels(const Image& image, const a::CommandList& commands, const std::
       float value[4] = {in[0] / color_max, in[1] / color_max, in[2] / color_max, in[3] / alpha_max};
       for (size_t i = 0; i < commands.size(); ++i) {
         const auto& c = commands.data()[i];
-        const float alpha = c.color.alpha * Coverage(c, x + 0.5F, y + 0.5F);
+        float foreground[3] = {c.color.red, c.color.green, c.color.blue}, alpha = 0;
+        if (c.kind == a::detail::Kind::kImage) {
+          const auto ink = SampleSprite(commands, c, x + 0.5F, y + 0.5F);
+          std::copy_n(ink.begin(), 3, foreground);
+          alpha = ink[3];
+        } else {
+          alpha = c.color.alpha * Coverage(c, x + 0.5F, y + 0.5F);
+        }
         if (alpha <= 0)
           continue;
         const float retained = value[3] * (1 - alpha), next_alpha = alpha + retained;
-        const float foreground[3] = {c.color.red, c.color.green, c.color.blue};
         for (int channel = 0; channel < 3; ++channel)
           value[channel] = (foreground[channel] * alpha + value[channel] * retained) / next_alpha;
         value[3] = next_alpha;
@@ -166,6 +199,17 @@ void EmptyAndCommandBounds() {
   a::CommandList triangles;
   Check(!triangles.AddTriangle(0, 0, 1, 1, 2, 2, {1, 0, 0, 1}), "degenerate triangle accepted");
   Check(!triangles.AddTriangle(0, 0, 2, 0, NAN, 2, {1, 0, 0, 1}), "nonfinite triangle accepted");
+  a::CommandList sprites;
+  auto sprite = std::make_shared<std::vector<uint8_t>>(a::kMaximumImageSide * a::kMaximumImageSide * 4, 255);
+  std::weak_ptr<const std::vector<uint8_t>> retained = sprite;
+  for (int i = 0; i < a::kMaximumImages; ++i)
+    Check(sprites.AddImage(0, 0, 1, 1, {sprite->data(), 128, 128, sprite}), "valid sprite rejected");
+  Check(!sprites.AddImage(0, 0, 1, 1, {sprite->data(), 128, 128, sprite}), "sprite count cap ignored");
+  Check(!sprites.AddImage(0, 0, 1, 1, {nullptr, 1, 1, sprite}), "null sprite pixels accepted");
+  Check(!sprites.AddImage(0, 0, 1, 1, {sprite->data(), 129, 128, sprite}), "oversize sprite accepted");
+  sprites.Clear();
+  sprite.reset();
+  Check(retained.expired() && sprites.images().empty(), "clear retained sprite ownership");
   std::cout << "empty_path cpu_allocations=0 device_allocations=0 uploads=0 launches=0\n";
 }
 void TriangleAndMappedPixels() {
@@ -214,6 +258,11 @@ void PixelTests() {
     commands.AddRectangle(20, 15, 80, 45, 3, {0.8F, 0.2F, 0.7F, 0.5F});
     commands.AddLine(10.5F, 8.5F, 10.5F, 8.5F, 5, {1, 1, 0, 1});
     commands.AddRectangle(-40, -40, 100, 100, 1, {1, 0, 1, 1}); // entirely off-screen border
+    auto sprite = std::make_shared<std::vector<uint8_t>>(
+        std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 255, 0});
+    Check(commands.AddImage(24, 4, 34, 14, {sprite->data(), 2, 2, sprite}), "sprite rejected");
+    auto second_sprite = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{0, 0, 255, 255});
+    Check(commands.AddImage(34, 4, 44, 14, {second_sprite->data(), 1, 1, second_sprite}), "second sprite rejected");
     image.Reset(stream.value);
     auto first = compositor.Render(image.view, commands, stream.value);
     Check(first.status == a::RenderStatus::kOk && first.launched, "pixel render failed");
@@ -222,6 +271,15 @@ void PixelTests() {
     image.Reset(stream.value);
     auto second = compositor.Render(image.view, commands, stream.value);
     Check(second.launched && image.Read(stream.value) == result, "overlap order is nondeterministic");
+    image.Reset(stream.value);
+    const auto third = compositor.Render(image.view, commands, stream.value);
+    Check(
+        third.upload_bytes == second.upload_bytes && image.Read(stream.value) == result, "third sprite slot differed");
+    image.Reset(stream.value);
+    const auto fourth = compositor.Render(image.view, commands, stream.value);
+    Check(
+        fourth.upload_bytes + 20 == third.upload_bytes && image.Read(stream.value) == result,
+        "unchanged sprite was uploaded again");
     const auto before = compositor.counters();
     a::CommandList offscreen;
     offscreen.AddDisc(-100, -100, 1, {1, 1, 1, 1});
@@ -234,6 +292,46 @@ void PixelTests() {
     Cuda(cudaStreamSynchronize(stream.value));
   }
   std::cout << "pixel_tests rgba8/rgb10a2 pitch clipping guard overlap source_over deterministic passed\n";
+}
+void SpriteCacheIdentity() {
+  Stream stream;
+  Image image(8, 8, a::PixelFormat::kRgba8);
+  auto pixels =
+      std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255});
+  a::Compositor compositor;
+  const auto draw = [&](const uint8_t* rgba, uint32_t width) {
+    a::CommandList commands;
+    Check(commands.AddImage(0, 0, width, 1, {rgba, width, 1, pixels}), "cache sprite rejected");
+    Check(compositor.Render(image.view, commands, stream.value).launched, "cache sprite render failed");
+    return image.Read(stream.value);
+  };
+  const auto red = draw(pixels->data(), 1);
+  Check(red[256] == 255 && red[257] == 0 && red[258] == 0, "initial cache sprite changed");
+  const auto green = draw(pixels->data() + 4, 1);
+  Check(green[256] == 0 && green[257] == 255 && green[258] == 0, "same-owner sprite pointer was cached");
+  const auto wide = draw(pixels->data() + 4, 2);
+  Check(wide[256] == 0 && wide[257] == 255 && wide[258] == 0, "resized sprite changed its first pixel");
+  Check(wide[260] == 0 && wide[261] == 0 && wide[262] == 255, "same-owner sprite dimensions were cached");
+}
+void MissingFontSpriteUpload() {
+  Stream stream;
+  Image image(16, 16, a::PixelFormat::kRgba8);
+  image.Reset(stream.value);
+  auto pixels =
+      std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255});
+  a::Compositor compositor({}, "/not-present/hstream-test-font.ttf");
+  a::CommandList commands;
+  for (int i = 0; i < 6; ++i) {
+    commands.Clear();
+    const uint32_t width = i % 2 + 1;
+    Check(commands.AddImage(0, 0, width, 1, {pixels->data(), width, 1, pixels}), "missing-font sprite rejected");
+    Check(commands.AddText(0, 4, 10, "1", {1, 1, 1, 1}), "missing-font text rejected");
+    Check(
+        compositor.Render(image.view, commands, stream.value).status == a::RenderStatus::kFontUnavailable,
+        "missing font did not suppress changing sprites");
+  }
+  Check(compositor.counters().h2d_calls == 0, "missing font uploaded sprite or command bytes");
+  Check(image.Read(stream.value) == image.original, "missing font changed output pixels");
 }
 void EncoderFormatTests() {
   Stream stream;
@@ -282,7 +380,10 @@ void EncoderFormatTests() {
       image.chroma_v_pitch = uv_pitch;
     }
     a::CommandList commands;
-    Check(commands.AddFill(4, 4, 20, 12, {1, 0, 0, 1}), "encoder mark fixture failed");
+    auto red = std::make_shared<std::vector<uint8_t>>(16 * 8 * 4, 255);
+    for (size_t i = 0; i < red->size(); i += 4)
+      (*red)[i + 1] = (*red)[i + 2] = 0;
+    Check(commands.AddImage(4, 4, 20, 12, {red->data(), 16, 8, red}), "encoder sprite fixture failed");
     a::Compositor compositor;
     if (format == a::PixelFormat::kNv12) {
       auto truncated = image;
@@ -299,9 +400,19 @@ void EncoderFormatTests() {
     Cuda(cudaStreamSynchronize(stream.value));
     hm::gpu::FreeDeviceReady(device);
     Check(actual[0] == original[0], "encoder watermark modified a pixel outside its rectangle");
+    const auto luma = [&](const std::vector<uint8_t>& data) {
+      const size_t at = 4 * y_pitch + 4 * (ten_bit ? 2U : 1U);
+      if (!ten_bit)
+        return unsigned(data[at]);
+      uint16_t value;
+      std::memcpy(&value, data.data() + at, 2);
+      return unsigned(value >> 6);
+    };
     Check(
-        actual[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)] != original[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)],
-        "encoder watermark did not modify luma");
+        luma(actual) != luma(original),
+        ("encoder watermark did not modify luma: actual=" + std::to_string(luma(actual)) +
+         " original=" + std::to_string(luma(original)))
+            .c_str());
     Check(
         actual
                 [y_bytes + 2 * uv_pitch +
@@ -675,6 +786,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--cpu-only")
       return 0;
     PixelTests();
+    SpriteCacheIdentity();
+    MissingFontSpriteUpload();
     TriangleAndMappedPixels();
     EncoderFormatTests();
     ExplicitYuvTests();

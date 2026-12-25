@@ -1685,17 +1685,21 @@ int main() {
       ok &= expect(
           loaded && untoned("1") && !untoned("0") && untoned("1"),
           "Whether the stitcher leaves the scoreboard untoned must follow the configuration it was last asked for");
+      const std::string icon =
+          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In-KAAAAEUlEQVR4nGP4z8Dwn-E_QwMAEHkDfiHA_Y0AAAAASUVORK5CYII";
       const bool changed = loaded && configurator.apply_config_item("rink.scoreboard.display", "both").ok() &&
           configurator.apply_config_item("rink.scoreboard.teams.home.name", "O'Brien & Sons (U18)-AAA").ok() &&
           configurator.apply_config_item("rink.scoreboard.teams.away.color", "#2ACfF0").ok() &&
+          configurator.apply_config_item("rink.scoreboard.teams.away.icon", icon).ok() &&
           hm::ConfiguratorTestAccess::apply_scoreboard(&configurator).ok();
       const auto packed =
           hm::get_node(configurator.config(), "pipeline.hmplaycropper.private-properties.scoreboard-readings");
       const auto readings = hm::program::DecodeReadingProperty(packed && packed->IsScalar() ? packed->Scalar() : "");
       ok &= expect(
           changed && readings.ok() && readings->teams && readings->teams->home.name == "O'Brien & Sons (U18)-AAA" &&
-              readings->teams->away.rgb == 0x2acff0,
-          "The cropper must receive the configured team labels with its scoreboard layout");
+              readings->teams->away.rgb == 0x2acff0 && readings->teams->away.icon &&
+              readings->teams->away.icon->encoded == icon,
+          "The cropper must receive the configured team labels and logos with its scoreboard layout");
     }
   }
 
