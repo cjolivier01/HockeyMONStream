@@ -80,6 +80,19 @@ int main(int argc, char** argv) {
           contains(packager, "DeDoDe-LICENSE.txt") && contains(packager, "NOTICE.txt"),
       "package must carry platform provenance, enforce each platform's CUDA ABI, and stage verified native models "
       "with their notices");
+  // LICENSING.md is the package's copyright file, and it names licence texts by their paths in the repository.
+  // Each has to be in the package under that path beside it. The DeepStream files the application is built on
+  // are Apache-2.0, which asks that whoever is given them is given its text: third_party/deepstream/LICENSE.
+  ok &= expect(
+      contains(packager, "install -m 0644 \"${TOPDIR}/LICENSING.md\" \"${package_doc}/copyright\"") &&
+          contains(
+              packager,
+              "install -D -m 0644 \"${TOPDIR}/third_party/deepstream/LICENSE\" \\\n"
+              "  \"${package_doc}/third_party/deepstream/LICENSE\"") &&
+          contains(packager, "\"${package_doc}/third_party/DeepStream-Yolo-LICENSE.txt\"") &&
+          contains(packager, "\"${package_doc}/third_party/DeepStream-samples-MIT.txt\""),
+      "desktop and Jetson packages must carry, beside their copyright file, the licence texts it names: DeepStream's "
+      "licence file with the Apache-2.0 text, and the two MIT notices");
   ok &= expect(
       contains(docker_runner, ":/root/.hstream/models:ro") && contains(docker_runner, "HSTREAM_MODEL_CACHE_DIR"),
       "immutable Docker build must expose the content-addressed native model cache read-only");
