@@ -46,12 +46,12 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. Nothing of the application builds for AMD yet. The
-three libraries its shared files call do, since December 25:
+what that launcher does. None of the application's four shared files builds
+for AMD yet. The three libraries they call do, since December 25:
 `common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera`
-build for both backends with no source changed. Every output an NVIDIA
-build or a ROCm build made before is byte-identical after, and five tests
-that name them run on both
+build for both backends, with one source line changed, an include a header
+lacked. Every output an NVIDIA build or a ROCm build made before is
+byte-identical after, and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
 Until the cutover NVIDIA keeps its
 launcher and AMD keeps its own, connected to the same video-processing
@@ -1708,6 +1708,15 @@ application replaces both:
   it and returns no bus, and only `auto_focus_main` calls that. Seen while
   the camera library got its test in unit 10 of the plan, and left: the test
   does not call it, and a change to that source would change NVIDIA's object.
+- **`auto_focus_cameras` can return success without a camera.** On a host
+  with GStreamer's plugins, no `nvarguscamerasrc` and an `i2cset` that only
+  succeeds, OpenCV reports the capture open, no frame comes, and after 100
+  seconds the call prints `Failed to capture frame.` and returns `OK`. On
+  the same host without an `i2cset` it returns `Could not focus camera`
+  after 35 seconds. Measured on both backends for unit 10 of the plan, and
+  left: whether success is right there is not that unit's to settle, the
+  application calls it only for a CSI source, and a change to
+  `AutoFocus.cpp` would change NVIDIA's object.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the

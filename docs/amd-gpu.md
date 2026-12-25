@@ -344,23 +344,29 @@ depend on `common:status` and `common:surface` where NVIDIA's build has
 [the one application's plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries),
 with `//src/libs/scoreboard:source_segment_clock` and `//src/libs/camera`.
 They are the three libraries the NVIDIA application's four shared files call
-into, and none needed a source changed. `common:utils` names its sources,
-headers and dependencies for each backend. NVIDIA compiles
+into, and building them for AMD changed no source. `common:utils` names its
+sources, headers and dependencies for each backend. NVIDIA compiles
 `ApplicationPayload.cpp`, `PlotContext.cpp`, `RenderSet.cpp` and
 `pipeline_utils.cpp` there over the SDK, as it did. A ROCm build compiles
 `pipeline_utils.cpp` there and depends on `application_payload_hip`,
 `plot_context_hip` and `render_set_hip`, the AMD-only libraries that already
 compiled the other three, so no source is compiled twice for a backend and
 what links one of those three links nothing new. The library's five headers
-come with it on both. Its other dependencies under ROCm are NVIDIA's list
-with the pinned batch library for the SDK and without the CUDA kernels and
-runtime, which no source of the library names. Nothing a ROCm build ships
-links `common:utils` yet: the one application is the first, at the plan's
-unit 22. `watchdog_budget_test`, `video_bit_depth_test` and
-`video_bitrate_test` run on both backends now, and so do
-`source_segment_clock_test` and `auto_focus_test`, which came with the unit.
-`camera:auto_focus_main` stays NVIDIA-only: it focuses a Jetson's CSI camera
-through `nvarguscamerasrc`.
+come with it on both: `utils_headers_test` includes each first in a source
+of its own and depends on the library alone, so a header or a dependency
+missing from one backend's branch fails it. `TempFile.h` got the `<fstream>`
+include it lacked for that, which changes no output. Its other dependencies
+under ROCm are NVIDIA's list with the pinned batch library for the SDK and
+without the CUDA kernels and runtime, which no source of the library names.
+Nothing a ROCm build ships links `common:utils` yet: its tests and
+`camera:auto_focus_main`, which no package carries, link it until the one
+application does, at the plan's unit 22. `watchdog_budget_test`,
+`video_bit_depth_test` and `video_bitrate_test` run on both backends now,
+and so do `source_segment_clock_test` and `auto_focus_test`, which came with
+the unit. `camera:auto_focus_main` builds for both as well: its source calls
+the library and names nothing of NVIDIA's. What it focuses is a Jetson's CSI
+camera, and [the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
+says what the library's call does on a host without one.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
@@ -1198,9 +1204,9 @@ that a loaded module and the host enforce the same admission rules.
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
 [the plan](gpu-backend-one-application-plan.md)). One unit of it is built:
-the three libraries the application's shared files call build for both
+the three libraries the application's four shared files call build for both
 backends, as [Implemented paths](#implemented-paths) says of `common:utils`.
-No file of the application builds for AMD yet. This
+None of the four shared files builds for AMD yet. This
 document still describes what the ROCm build does: the AMD launcher with its
 two runners, which ships until the one application does what it does. The
 remaining work below divides accordingly. What belongs to an element or an
