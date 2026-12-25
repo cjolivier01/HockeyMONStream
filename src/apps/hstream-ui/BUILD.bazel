@@ -1946,6 +1946,9 @@ sh_test(
     data = [":hstream-web-job", "//src/libs/playtracker_replay:playtracker_replay_test"],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     tags = ["local", "nvidia-only"],
+    # Forty seconds on an idle host, of which the dense recording's serializer is most; several times that beside
+    # the rest of the suite. The test takes its deadline for the native adapter from this.
+    timeout = "long",
 )
 
 sh_test(
