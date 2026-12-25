@@ -19,6 +19,7 @@
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
+#include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/CameraOpticsWidget.h"
 #include "src/apps/hstream-ui/InputLensWidget.h"
@@ -7405,6 +7406,42 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               controls_drawer_reclaims_preview_space(
                   1, stitched_controls_splitter, stitched_controls, stitched_controls_toggle, "Stitched"),
           "Collapsing Program or Stitched controls should return the side-pane width to the preview")) {
+    return false;
+  }
+  // The fold buttons are action buttons: each shows the artwork the browser's
+  // drawer buttons carry beside its disclosure arrow, folded or not, and keeps
+  // its name when folding hides the text.
+  auto controls_drawer_keeps_icon_and_name = [&](int tab_index, QToolButton* toggle, const QString& label) {
+    preview_tabs->setCurrentIndex(tab_index);
+    QApplication::processEvents();
+    const int extent = toggle->iconSize().height();
+    const auto pixels = [](const QPixmap& pixmap) {
+      return pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    };
+    const QImage artwork = pixels(action_icon(ActionIcon::Inspect).pixmap(extent, extent));
+    const auto shown = [&] { return pixels(toggle->icon().pixmap(toggle->iconSize())); };
+    const auto carries_artwork = [&](const QImage& image) {
+      return image.size() == disclosure_icon_size(extent) &&
+          image.copy(image.width() - extent, 0, extent, extent) == artwork;
+    };
+    const QImage unfolded = shown();
+    const bool expanded = toggle->isChecked() && toggle->arrowType() == Qt::NoArrow &&
+        toggle->iconSize() == disclosure_icon_size(extent) && carries_artwork(unfolded) && toggle->text() == label &&
+        toggle->accessibleName() == label;
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QApplication::processEvents();
+    const QImage folded = shown();
+    const bool collapsed = !toggle->isChecked() && toggle->arrowType() == Qt::NoArrow && carries_artwork(folded) &&
+        folded != unfolded && toggle->text().isEmpty() && toggle->accessibleName() == label;
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QApplication::processEvents();
+    return expanded && collapsed && toggle->isChecked() && shown() == unfolded && toggle->text() == label;
+  };
+  if (!expect(
+          controls_drawer_keeps_icon_and_name(0, program_controls_toggle, "Program Controls") &&
+              controls_drawer_keeps_icon_and_name(1, stitched_controls_toggle, "Stitched Controls"),
+          "The Program and Stitched fold buttons should show the Inspect artwork beside their arrow and keep their "
+          "accessible name while folded")) {
     return false;
   }
   preview_tabs->setCurrentIndex(0);

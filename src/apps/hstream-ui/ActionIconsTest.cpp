@@ -43,6 +43,41 @@ void check_icon(const QIcon& icon, const QString& context) {
   }
 }
 
+// A fold button's icon: the platform's disclosure arrow, then the action's own
+// artwork, pixel for pixel, at the size a button shows unscaled.
+void check_disclosure_icon(const QString& context) {
+  const QSize size = disclosure_icon_size();
+  if (size != QSize(36, 16) || disclosure_icon_size(24) != QSize(54, 24))
+    throw std::runtime_error((context + ": a fold icon is two squares and a gap").toStdString());
+  const auto pixels = [](const QPixmap& pixmap) {
+    return pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+  };
+  const QImage artwork = pixels(action_icon(ActionIcon::Inspect).pixmap(16, 16));
+  QImage arrows[2];
+  for (bool expanded : {false, true}) {
+    const QIcon icon = disclosure_icon(ActionIcon::Inspect, expanded);
+    for (auto mode : {QIcon::Normal, QIcon::Active, QIcon::Selected, QIcon::Disabled}) {
+      for (auto state : {QIcon::Off, QIcon::On}) {
+        for (qreal ratio : {1.0, 2.0}) {
+          const QPixmap pixmap = icon.pixmap(size, ratio, mode, state);
+          if (pixmap.size() != size * ratio)
+            throw std::runtime_error((context + ": a fold icon is drawn for each display scale").toStdString());
+          require_colored(pixmap.toImage(), context);
+        }
+      }
+    }
+    const QImage image = pixels(icon.pixmap(size));
+    if (image.copy(size.width() - 16, 0, 16, 16) != artwork)
+      throw std::runtime_error((context + ": a fold icon ends with the action's own artwork").toStdString());
+    arrows[expanded] = image.copy(0, 0, 16, 16);
+    require_colored(arrows[expanded], context + " arrow");
+    if (pixels(icon.pixmap(size, 1.0, QIcon::Normal, QIcon::On)) != image)
+      throw std::runtime_error((context + ": a checked fold button shows the same icon").toStdString());
+  }
+  if (arrows[0] == arrows[1])
+    throw std::runtime_error((context + ": folded and unfolded need different arrows").toStdString());
+}
+
 void check_control_glyph(QWidget& widget, QRect area) {
   widget.show();
   QApplication::processEvents();
@@ -80,6 +115,7 @@ int main(int argc, char** argv) {
     const QImage inspect = action_icon(ActionIcon::Inspect).pixmap(16, 16).toImage();
     if (detection == players || detection == inspect || players == inspect)
       throw std::runtime_error("Detection and Players tabs need distinct artwork instead of the generic Inspect icon");
+    check_disclosure_icon("direct fold icon");
     const QImage running = action_icon(ActionIcon::Running).pixmap(20, 20).toImage();
     const QImage succeeded = action_icon(ActionIcon::Succeeded).pixmap(20, 20).toImage();
     const QImage failed = action_icon(ActionIcon::Failed).pixmap(20, 20).toImage();
@@ -110,6 +146,7 @@ int main(int argc, char** argv) {
       application.setPalette(palette);
       for (int value = 0; value < static_cast<int>(ActionIcon::Count); ++value)
         check_icon(action_icon(static_cast<ActionIcon>(value)), QString("action %1").arg(value));
+      check_disclosure_icon(dark ? "dark fold icon" : "light fold icon");
       for (int value = QStyle::SP_TitleBarMenuButton; value <= static_cast<int>(QStyle::SP_TabCloseButton); ++value) {
         const auto standard = static_cast<QStyle::StandardPixmap>(value);
         const QIcon icon = application.style()->standardIcon(standard);

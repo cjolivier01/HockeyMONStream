@@ -7387,21 +7387,28 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
         toggle->setObjectName(object_name);
         toggle->setCheckable(true);
         toggle->setChecked(true);
-        toggle->setArrowType(Qt::DownArrow);
+        // Every action button has an icon, and this one also says which way
+        // its drawer folds: the disclosure arrow and the artwork the browser's
+        // drawer buttons carry are one icon, twice as wide as the default.
+        const int icon_extent = toggle->iconSize().height();
+        toggle->setIconSize(disclosure_icon_size(icon_extent));
+        toggle->setIcon(disclosure_icon(ActionIcon::Inspect, true, icon_extent));
         toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         toggle->setText(label);
+        // The folded button shows no text; it keeps its name.
+        toggle->setAccessibleName(label);
         toggle->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         set_control_help(
             toggle,
             "Show or hide the controls associated with this video stage to trade control space for a larger preview.");
-        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label](bool expanded) {
+        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label, icon_extent](bool expanded) {
           QWidget* controls_column = controls ? controls->parentWidget() : nullptr;
           auto* splitter = controls_column ? qobject_cast<QSplitter*>(controls_column->parentWidget()) : nullptr;
           const QList<int> previous_sizes = splitter ? splitter->sizes() : QList<int>();
           if (!expanded && controls_column && previous_sizes.size() >= 2 && previous_sizes.at(1) > 0)
             controls_column->setProperty("hstreamExpandedControlsWidth", previous_sizes.at(1));
 
-          toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+          toggle->setIcon(disclosure_icon(ActionIcon::Inspect, expanded, icon_extent));
           toggle->setToolButtonStyle(expanded ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
           toggle->setText(expanded ? label : QString());
           controls->setVisible(expanded);
