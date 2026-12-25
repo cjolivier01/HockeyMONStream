@@ -1179,6 +1179,8 @@ On December 24, 2026 the owner chose one application for both backends
 are built: the manifest's two kinds of line and the tools, fourteen files of
 the NVIDIA application that are now the pinned DeepStream commit's own, and
 sixteen of its headers that are built on that commit's files and say so.
+Unit 5 is built as well: thirteen of its sources are built on that commit's
+files in the same way, and `WebRtcSignaling.cpp` no longer carries the tag.
 None of them changes anything an AMD build compiles or runs. This document
 still describes what the ROCm build does: the AMD launcher with its two
 runners, which ships until the one application does what it does. The

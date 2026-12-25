@@ -55,6 +55,10 @@ Sixteen more, all headers, no longer carry the tag since
 [unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
 fifteen are built on their files of that commit and open with those files'
 notice, and one is this repository's own.
+Fourteen more, all sources, no longer carry it since
+[unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins):
+thirteen are built on their files of that commit, and `WebRtcSignaling.cpp`
+is this repository's own.
 The counts below are of the 62 that were tagged before. What the files
 showed by themselves:
 
@@ -256,6 +260,18 @@ now. The seventeenth, `deepstream_dsfieldmask.h`, has no file in any release
 to be built on. It lost the tag and carries no notice of its own. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
+Unit 5 changed fourteen sources the same day. Thirteen are built on their
+files of the pinned 9.2 commit, `src/apps/common/src/NAME.c`, in the way the
+headers are, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias)
+lists them. All thirteen were tagged. Each came into this repository as
+7.1.0's file of that name, eight of them byte for byte, so each is built on
+the file it came from. The fourteenth, `WebRtcSignaling.cpp`, was split out
+of the sink bin on master and took the sink bin's notice with it. Read
+beside the sample's sink bin in all four releases, it holds none of that
+file's text but lines any C file has. It lost the tag and carries no notice
+of its own. What the history cannot show being written in those fourteen is
+listed, line by line, in that unit's description, with the lines the measure
+cannot see because it empties strings and reads no comment.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

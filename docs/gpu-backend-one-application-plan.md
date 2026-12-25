@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Three of its
+under "Route 1, if chosen". It is ahead of implementation. Its first three
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -24,7 +24,13 @@ them `hstream-cli --version` says 9.2.0.
 [The third](#unit-3-rebuild-the-models-headers) rebuilds sixteen headers of
 the application on the pinned commit's files and takes the tag off one that
 is this repository's own, and no output of an NVIDIA build that a compiler
-or a linker makes changes with it. No file of the application builds for
+or a linker makes changes with it.
+[The fifth](#unit-5-rebuild-the-helpers-and-small-bins) is built as well: it
+rebuilds thirteen sources of the application on the pinned commit's files
+and takes the tag off `WebRtcSignaling.cpp`, which is this repository's own,
+and what changes in an NVIDIA build's objects is the line numbers that eleven
+of those sources print in their messages.
+No file of the application builds for
 AMD yet. Everything merged up to December 24 was built as two
 applications, and [what the ROCm build does](amd-gpu.md) is unchanged by
 this document.
@@ -129,10 +135,16 @@ under `src/apps/hstream-cli`, 4 config files and one under
 lines, and the report was regenerated with that unit.
 [Unit 3](#unit-3-rebuild-the-models-headers) has rebuilt the sixteen headers
 of the tables below and taken the tag off `A/deepstream_dsfieldmask.h`. 37
-files carry the tag since: 17 under `src/apps/apps-common`, 13 under its
+files carried the tag after it: 17 under `src/apps/apps-common`, 13 under its
 `deepstream-yaml`, 2 under `src/apps/hstream-cli`, the 4 config files and
-the one under `src/gst-plugins/gst-fieldmask`. 32 are C++ sources and
+the one under `src/gst-plugins/gst-fieldmask`. 32 were C++ sources and
 headers, 16,159 lines, and the report was regenerated again.
+[Unit 5](#unit-5-rebuild-the-helpers-and-small-bins) has rebuilt thirteen
+sources of the tables below and taken the tag off `A/WebRtcSignaling.cpp`.
+23 files carry the tag since: 3 under `src/apps/apps-common`, 13 under its
+`deepstream-yaml`, 2 under `src/apps/hstream-cli`, the 4 config files and
+the one under `src/gst-plugins/gst-fieldmask`. 18 are C++ sources, 12,635
+lines, and the report was regenerated once more.
 
 | What happens | Files | Lines |
 | --- | ---: | ---: |
@@ -378,12 +390,14 @@ At `a565d5625`, against the tag's `src/`, by runs alone:
   stays tagged, so no decision rests on those lines.
 - `WebRtcSignaling.cpp` was created on master, by commit `4cab29871` of
   October 25, 2026, which split it out of the sink bin: 706 lines then, and
-  it carries the tag because of the split. Of its 619 code lines at
+  it carried the tag because of the split. Of its 619 code lines at
   `a565d5625`, 108 hold text that was new in that commit and is in no
   release. 439 hold text
   the commit took from the sink bin, where later commits of the history had
-  written it. 38 were written since, and 34 are 9.2's text. It loses the
-  tag at unit 5, whose description lists the 108 (choice 5).
+  written it. 38 were written since, and 34 are 9.2's text. It lost the
+  tag at [unit 5](#unit-5-rebuild-the-helpers-and-small-bins), whose
+  description lists the 108 (choice 5) and says what the lines counted as
+  9.2's text are.
 - `deepstream_dsfieldmask.h` declares the stitcher, play-tracker, cropper
   and audio bins, which no release has. By runs alone, 111 of its 212 code
   lines came with its first commit and 84 were written later; with the
@@ -1665,6 +1679,186 @@ as planned, and no line took 9.2's text. What building it showed:
 - **Performance.** Every object, archive, library and program of an NVIDIA
   build is the file it was, on x86-64 and on the Jetson, so nothing can run
   slower or take more memory, and nothing was measured on a GPU.
+
+### Unit 5: rebuild the helpers and small bins
+
+Files: thirteen tagged sources of `src/apps/apps-common` among the rebuilt
+files: the three helpers (`deepstream_common.cpp`, `deepstream_perf.cpp`,
+`deepstream_streammux.cpp`), eight of the sample's bins
+(`deepstream_c2d_msg.cpp`, `deepstream_c2d_msg_util.cpp`,
+`deepstream_osd_bin.cpp`, `deepstream_secondary_preprocess.cpp`,
+`deepstream_tiled_display_bin.cpp`, `deepstream_dsexample.cpp`,
+`deepstream_secondary_gie_bin.cpp`, `deepstream_audio_classifier_bin.cpp`)
+and the detector's and the tracker's bins (`deepstream_primary_gie_bin.cpp`,
+`deepstream_tracker_bin.cpp`); and `WebRtcSignaling.cpp`. The manifest, the
+pin's `APPLICATION_FILES`, the package's build file, which exports them,
+`LICENSING.md`, the report.
+
+1. Each of the thirteen gets its base's notice, the change comment and its
+   `rebuilt` line, as unit 3's headers did. Its base is
+   `src/apps/common/src/NAME.c` at the pinned commit.
+2. `WebRtcSignaling.cpp` loses the tag (choice 5).
+3. The residue script's lines for the fourteen go into the unit's
+   description: by [the order](#the-order), 42 first-commit lines in six
+   files, the 108 of `WebRtcSignaling.cpp`, and 9 earlier-only lines.
+4. A line that an earlier release has and 9.2 does not is tried one at a
+   time, in both configurations (choice 2), by the measure below.
+
+Gate: each of the fourteen objects equal by `cmp` with `__LINE__` fixed, on
+x86-64 and in the Jetson configuration. Then a normal build, in which the
+outputs that hold one of the changed objects differ and no other does. The
+ROCm set.
+
+**As built**, on December 25, 2026: one commit for the thirteen, one for
+`WebRtcSignaling.cpp`, and one for the documents. The measure came out as
+planned, and no line took 9.2's text. What building it showed:
+
+- **The two comments** are unit 3's, word for word, with the base's path on
+  a line of its own. Each of the thirteen had the proprietary notice of
+  eleven lines and has the sixteen lines of its base's notice, an empty line
+  and the six lines of the change comment in its place, so every line below
+  moves down by twelve. Nothing below a notice changed: the bytes are the
+  bytes that were there.
+- **`WebRtcSignaling.cpp`** lost its notice and the empty line after it and
+  opens with its first `#include`, as the other first-party sources of its
+  directory open. It is twelve lines shorter.
+- **Each base is the file its source came from**, and not only the closest
+  by runs. The first version of each of the thirteen, in the history behind
+  the squash, is `src/apps/apps-common/src/NAME.c` of commit `c84a55097`:
+  for eight of them 7.1.0's file of that name byte for byte, and for five
+  that file with this repository's first changes
+  (`deepstream_common.c`, `deepstream_c2d_msg_util.c`,
+  `deepstream_osd_bin.c`, `deepstream_dsexample.c`,
+  `deepstream_primary_gie_bin.c`). All thirteen carried 7.1.0's notice
+  with its years. The file of the same name at the pinned commit, which
+  upstream moved from `apps/apps-common/src` to `apps/common/src`, is the
+  base, and it is the file the residue script chooses.
+- **Whether `WebRtcSignaling.cpp` has a base** was asked again, because
+  the review of unit 3 found a sample header's text in
+  `deepstream_dsfieldmask.h`, the other file this plan had said has no file
+  to be built on. Commit `4cab29871` split the file out of the sink bin,
+  which descends from the sample's `deepstream_sink_bin.c`, and gave it
+  the sink bin's notice. Its first version on master and the file as it is
+  were read beside the sample's sink bin at the pinned commit and in 7.1.0,
+  8.0.0 and 9.1.1, by whole lines with strings and comments kept, and by
+  the longest stretch of tokens the two share when every name is replaced
+  by one placeholder. Of the first version's 667 lines that are not empty,
+  95 are lines a sample sink bin has: the eleven lines of the notice it was
+  given, `(void)user_data;`, and 83 lines of any C file (`}` 64 times,
+  `#endif` seven, `#else` five, `} else {` four, `return FALSE;` and
+  `return TRUE;` three). No comment line of the sample stands in it but the
+  notice's. The longest shared stretch is 18 tokens, where the sink bin
+  itself, in that commit's parent, shares 610 with 7.1.0's sample and 343
+  with the pinned commit's. None of its 22 functions has a name of the
+  sample's eleven. One line is worded after the sample: it announces the
+  server with `*** HStream: WebRTC preview signaling on ... ***` where the
+  sample announces `*** DeepStream: Launched RTSP Streaming at ... ***`.
+  The 40 lines the script counts as the pinned commit's text in the file as
+  it is are nine `#include` lines, the two ends of the page's raw string,
+  seventeen lines that are `}`, `};` or a bare `return`, and twelve lines of
+  GLib and JSON-GLib use (`json_parser_new`, `if (error) {`, `g_error_free`,
+  `g_object_unref`, `g_clear_error`, and four `g_printerr` calls with this
+  repository's messages), each matched in a file it never came from. So the
+  file holds no text that descends from the sample's sink bin,
+  and it loses the tag with no notice, as planned. That choice is this
+  plan's own, and the owner's to overrule: were it read the other way, the
+  file would be rebuilt on `src/apps/common/src/deepstream_sink_bin.c`,
+  with that file's notice and a `rebuilt` line.
+- **How NVIDIA was measured.** `//...` was built at the unit's base from
+  nothing, with no disk cache, in one output root on each host, x86-64 and
+  natively on the Jetson with its Qt applications, and everything else was
+  built on top of it in the same root: the fourteen sources' objects with
+  `-D__LINE__=0` for those fourteen files alone, at the base and at the
+  head, and then the head as it is built. After the base's build and the
+  head's every output on disk was hashed, 8,897 files on x86-64 and 8,909 on
+  the Jetson.
+- **With `__LINE__` fixed** each of the fourteen objects is equal by `cmp`
+  before and after, in both forms the build makes of it: 28 of 28, on both.
+- **In the normal build** 38 outputs differ, the same 38 on both, and no
+  other. 22 are the objects of the eleven sources that print a line number,
+  in both forms. Ten hold one of them: the library's two archives, its
+  shared object and the link to it, and six programs (`hstream-cli`,
+  `hstream-ui`, `hstream-web-job`, `uri_playlist_switch_test`,
+  `tiled_inference_fixture`, `tracker_reid_native_test`). 37 more archives,
+  libraries and programs read the library, as the build declares inputs, and
+  are identical. Six are the lists of files of the three tests that are
+  given the pin's files, which name thirteen more. After the builds with
+  `__LINE__` fixed, the head's build as it is ran 143 actions in each
+  configuration, 74 of them in the sandbox.
+- **Three of the fourteen print no line number**: `deepstream_perf.cpp`,
+  `deepstream_streammux.cpp` and `WebRtcSignaling.cpp`. Their objects are
+  the same bytes before and after in the normal build too, and at the base
+  the same bytes with `__LINE__` fixed as without.
+- **The 22 objects differ in immediates alone.** Each has the size it had,
+  the same section table, and the same bytes in every section that holds no
+  instructions: symbols, relocations, strings and unwind tables. 132
+  instructions differ in each form, 264 in all: `mov $N,%edx` or `mov
+  $N,%r8d` on x86-64 and `mov wN, #N` on the Jetson, each with a number that
+  is twelve more at the head. Each number is a line of the base's source
+  that prints it: 75 uses of `NVGSTDS_ERR_MSG_V`, 20 of
+  `NVGSTDS_LINK_ELEMENT`, 17 of `NVGSTDS_WARN_MSG_V`, 16 of
+  `NVGSTDS_BIN_ADD_GHOST_PAD` and one each of `NVGSTDS_INFO_MSG_V`,
+  `GST_DEBUG` and `GST_CAT_DEBUG`. The largest is 425, far below where an
+  immediate takes another instruction on either processor.
+- **No action changed but the three tests' lists.** `bazelisk aquery` of
+  `//...` at base and head, with a digest of each action's key, arguments,
+  environment and the paths of its inputs: of 13,547 outputs on x86-64 and
+  13,554 on the Jetson, 18 are made by another action, six each of
+  `deepstream_pin_test`, `deepstream_pin_installed_test` and
+  `deepstream_mux_copies_sdk_test`. No compilation and no link is asked
+  anything else than before.
+- **Residue.** The script, run on the 72 files of its list together, gives
+  what [the order](#the-order) says: 42 first-commit lines in six of the
+  thirteen, 108 in `WebRtcSignaling.cpp`, and the same counts before the
+  unit and after it. The script empties strings and measures no comment, so
+  the description has a second list, of what it cannot see: 31 lines that
+  stand in a file's first version and in no release once strings and
+  comments are kept. Five differ from a release's statement in a string
+  alone, 17 are comments, and nine are lines of two statements of the
+  detector's bin that the script counts as text found elsewhere in 9.2.
+  18 of the 31 are in the caps filter that this repository's first
+  version put into the detector's bin, four in `print_pad_properties` of
+  `deepstream_common.cpp`, seven in `WebRtcSignaling.cpp`, and two are
+  commented-out lines. 42 more lines of the detector's bin stand in its
+  first version and in no release as whole lines, and are a release's
+  statements laid out otherwise.
+- **Earlier only: nine lines, and none took 9.2's text.** Each line that
+  has a text at the pinned commit was tried with it in its place: the
+  library was built with `__LINE__` fixed, and the source's two objects were
+  compared with the head's, on x86-64 and on the Jetson.
+  `g_hash_table_insert(hashMap, sensorStr, &sensorId);` in
+  `deepstream_c2d_msg_util.cpp` is 7.1's and 8.0's line, where 9.1 and the
+  pinned commit allocate the value: with their three lines the function
+  grows. `element_size = 1;` and `break;` after
+  `case INT8:`, in the secondary detector's, the audio classifier's and the
+  detector's bins, are lines the base has as they are, with `case UINT8:`
+  before them: with that label the switch's table grows in all three. The
+  last two, the first lines of the message "gpu-id: %u in primary-gie group
+  is ignored", are 7.1's alone: 8.0 already dropped the message, so there is
+  no text to take. All nine stay and are listed.
+- **Two bases are another text upstream now.** At the commit upstream's
+  `v9.2.0` names now, `deepstream_streammux.c` sets one more property of the
+  mux, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
+  detector. The other eleven bases are the same bytes at both, and every
+  line records the pinned commit's file.
+- **The report** states Apache-2.0 as their own notice for thirteen more
+  rows, and follows those thirteen through the earlier releases now.
+  `WebRtcSignaling.cpp` was the last tagged file that makes no row. No share
+  moves. 18 of the 93 files it lists carry the tag.
+- **The licence check of a ROCm build** reads thirteen more files for the
+  pin's file group and passes. A scratch file group that names the fourteen
+  passes it with the licence check as its only action; with the fourteen as
+  they were it names all fourteen, and with `WebRtcSignaling.cpp` alone as
+  it was it names that file. No ROCm target names `WebRtcSignaling.cpp`
+  yet: its library stays NVIDIA-only, because nothing in an AMD build uses
+  it.
+- **The browser service's contract** is the same file at base and head, and
+  so is the list of config checksums: it fingerprints none of the fourteen.
+- **Performance.** The fourteen objects are the objects they were when the
+  line number is held fixed, and where they differ as built, 132 moves of a
+  constant into a register load another constant. No instruction is added,
+  removed or moved, so nothing can run slower or take more memory, and
+  nothing was measured on a GPU.
 
 ## What ships on AMD meanwhile
 
