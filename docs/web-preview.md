@@ -181,49 +181,115 @@ retain their existing transaction timing; browser admission still requires a
 fresh matching frame. Full-size paired Qt/browser and hardware qualification
 must verify regeneration latency, cancellation and repeated-angle presentation.
 
-The stitcher announces a mask it makes for a live rotation with the records of
-a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask status=started`,
-then, for the first mask a stitcher makes, `stage=rink-mask status=complete`
-and `stage=calibration status=complete`. A later rotation that the same
-stitcher takes prints the start alone, because a stitcher reports one
-completion; a seek that rebuilds the pipeline brings a new stitcher, which
-reports its first mask's completion again. Neither application restarts
-playback for such a mask, so no `stage=playback-restart` record follows: the
-NVIDIA application drops the completion of a stitcher that holds no
-calibration run generation as stale. A reader that keeps a dialog up for a
-started stage, or waits for a restart after `calibration complete`, must not
-do so for a rotation of its own. Three readers take these records.
+A rink mask the stitcher makes for a live rotation is no calibration, and the
+stitcher announces none. A stitcher that holds a calibration run generation, or
+that configured the stitching in its run, has a calibration of its own until it
+has reported that calibration complete. Any other stitcher is playing, and for
+a mask it makes for a frame that carries a live rotation's authorization it
+prints none of `HSTREAM_CALIBRATION stage=rink-mask status=started`,
+`stage=rink-mask status=complete` and `stage=calibration status=complete`, and
+posts no `hstream-stitching-calibration-complete` message. Its own lines say
+what was made: `Rink-mask input reload:` for a mask of a selected time,
+`Rink-mask inference/publication: elapsed-ms=N status=OK` once the mask is
+published, and the `HSTREAM_TIMING scope=calibration` records of the steps. A
+mask that fails prints `stage=calibration status=failed` wherever it ends,
+with no start record before it: at the game's settings, at the artifacts, at
+the input a preparation pass kept, at the copy to the GPU and at the
+publication. Two returns are left as they were, inside a preparation pass's
+capture, which only the pass guards: on NVIDIA an epoch set between a
+preparation pass's completion and its teardown would bring a rotation's mask
+to them, and a failure there prints neither record. A mask that is cancelled
+prints no record, and neither does one
+whose publication a newer rotation superseded: the stitcher's own
+`Field-mask publication superseded` line says that, and the mask is tried
+again. A stitcher with a calibration of its own announces that
+calibration's mask as before, also where it is turned during its calibration:
+its application waits for that completion. So does a playing stitcher whose
+frame carries no authorization. A stitcher that has reported its calibration
+complete and plays on, as the one of an unpaced NVIDIA launch at time zero
+does, makes a rotation's mask at a later turn like any other.
 
-The desktop leaves them to the rotation it sent, and claims a `failed` one at
-the rink-mask stage (`docs/hstream-ui-e2e-testing.md`).
+Stitchers before that one announced a rotation's mask with the records of a
+launch's calibration: `stage=rink-mask status=started`, then, for the first
+mask a stitcher made, `stage=rink-mask status=complete` and
+`stage=calibration status=complete`. A later rotation that the same stitcher
+took printed the start alone, because a stitcher reports one completion; a
+seek that rebuilt the pipeline brought a new stitcher, which reported its
+first mask's completion again. Neither application restarted playback for
+such a mask, so no `stage=playback-restart` record followed: the NVIDIA
+application dropped the completion of a stitcher that holds no calibration
+run generation as stale. A reader that keeps a dialog up for a started stage,
+or waits for a restart after `calibration complete`, must not do so for a
+rotation of its own, and a browser can be served by a native build from before
+the change. Three readers take these records, and two have a rule for them,
+which stays.
+
+The two rules do two things today. They are the guard against a runner built
+before the change, whose stitcher announces the mask. And they are what leaves
+the stitching library's notice to the rotation under a runner built after it:
+on an NVIDIA GPU without room for the rink model that notice is a
+`stage=rink-mask status=started` record inside a rotation's mask (below).
+Either rule can go only when both are gone: no native build from before the
+change can be that reader's runner any more (the desktop launches the CLI of
+its own build; the browser is served by whatever native is deployed), and the
+library's notice no longer prints a record of a calibration's stage during a
+rotation's mask.
+
+The desktop leaves a `started` or `complete` record of the two stages to the
+rotation it sent, and claims a `failed` one at the rink-mask stage, whether a
+start came before it or not (`docs/hstream-ui-e2e-testing.md`). With what the
+stitcher prints now it has nothing to leave: nothing is claimed, no progress
+window opens and Stop offers publication. It also writes nothing: its line
+`the pipeline is making the turned output's rink mask` was written at the
+start record, so with this stitcher the operator is told nothing while the
+picture stands for the mask. From the window's line that the stitcher has its
+epoch to the stitcher's line that the mask is made, that was 3.7 to 4.0 s on
+the RTX 4090, 12.8 s on the Jetson Orin, 8.4 to 9.9 s on the Radeon 780M and
+15.2 to 15.7 s on the RX 9060 XT in the desktop case's runs of December 24,
+2026. The runtime log has the stitcher's own lines. A record of the rotation's own, under another name than
+a calibration's, would bring a line back in both interfaces; none is built.
 
 HockeyMONWeb's supervisor reads the records itself, in
-`stream/interactive.py`, and turned them into calibration progress: a first
-rotation in a run that had not restarted before left the page's dialog at
-"Restarting playback", and a second one left it at the ice surface, until the
-run ended. https://github.com/cjolivier01/HockeyMONWeb/pull/252 gives the
+`stream/interactive.py`, and turned an earlier stitcher's into calibration
+progress: a first rotation in a run that had not restarted before left the
+page's dialog at "Restarting playback", and a second one left it at the ice
+surface, until the run ended. https://github.com/cjolivier01/HockeyMONWeb/pull/252 gave the
 supervisor the desktop's rule for a rotation of the page's
 (`rotation_applied`): it opens no progress for them and reads a `failed` one
-as the rink-mask stage's.
+as the rink-mask stage's. With what the stitcher prints now only the last has
+a record to read.
 
-The failure analyzer (`stitching/CalibrationFailure`) is not changed. It keeps
-a `rink-mask started` that no completion follows, which is every mask after a
-stitcher's first and a first one that is cut short. The two interfaces use it
-differently, so they differ when a run ends failed after such a record,
-whatever made it fail: a mask that ends its runner with no `failed` record,
-the web's processing time limit, and, for a mask after a stitcher's first, a
-Stop with publication that the runner does not finish. For a stitcher's first
-mask that Stop is no such end: in the runs made, the stitcher finished the
-mask and announced its completion before the runner exited, and the analyzer
-then finds no failed calibration. The window reports a calibration's failure
-only for one it has claimed, and here it has claimed none: the operator has
-the log, and the transport's error state unless the run ended on the
-operator's own Stop, after which the transport reads STOPPED. The web
+The failure analyzer (`stitching/CalibrationFailure`) has no rule and cannot
+have one: only the stitcher knows which start belongs to a rotation. It keeps
+a `rink-mask started` that no completion follows. In an earlier stitcher's log
+that is every mask after a stitcher's first and a first one that is cut short,
+so a run that ended failed after such a record, whatever made it fail, was a
+failed calibration at "Find the ice surface" to the analyzer. The window
+reports a calibration's failure only for one it has claimed; the web
 supervisor runs the analyzer over the whole log of an interactive run that
-ends failed and was not cancelled, and the page then reports a failed
-calibration at "Find the ice surface". A stitcher that announced nothing of a
-calibration for a mask made by a playback instance would end that difference,
-and leave the two readers' rules nothing to match.
+ends failed and was not cancelled, and the page reported that verdict. With
+what the stitcher prints now a run that was turned, once or more, has no such
+record: the analyzer reads no calibration in it, and a later failure of the
+run is reported with none, by both interfaces. A rotation's mask that fails is
+a failed calibration to the analyzer under either stitcher, because the
+stitcher prints the failure wherever such a mask ends. What each reader then
+shows differs in one word. The window marks its "Find the ice surface" row
+failed and the supervisor marks the same stage. The analyzer's text, which
+the window shows beside that row and the page shows as its verdict, begins
+`Failed stage: calibration`: without a start record the analyzer has no stage
+to name, and the context of a launch that plays names none. The window hands
+the analyzer its own stage only for a runner that sent no launch context, and
+then the text names the rink mask too.
+
+One record of the rink-mask stage can still come during a rotation's mask on
+an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching
+library says that the model runs on the CPU with `HSTREAM_CALIBRATION
+stage=rink-mask status=started message=GPU memory exhausted; finding the ice
+surface on CPU (may take longer)`, from inside the mask's inference
+(`create_field_mask`). The stitcher does not print it and cannot withhold it.
+The window's and the supervisor's rules leave it to the rotation, and the
+analyzer keeps it as it kept an earlier stitcher's start. A ROCm build runs
+the rink model on the CPU from the start and prints no such notice.
 
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining
@@ -661,18 +727,94 @@ presentation headers. It uses encoded test packets with no decoder or audio
 device. This checks the sender contract; browser PCM/display timing still needs
 an independent repeat of the previously failing capture.
 
-The native sender initiates SDP negotiation. After all encoded input caps are
-available, it sends `{"type":"offer","sdp":"..."}`; the browser applies it and
-returns `{"type":"answer","sdp":"..."}`. ICE messages retain `type: candidate`,
-`candidate`, and `sdpMLineIndex`. Both sides queue candidates until the remote
-description is installed. Offering the actual encoder payload IDs and H.264
-profile/level avoids browser-selected RTP mappings and packet repayloading. A
-browser connecting during calibration waits for real caps before negotiation.
-The sender looks for those caps when the peer connects and then every 200 ms.
-The first look used to come 200 ms after the connection, which delayed every
-peer that replaced one mid-run although its caps were already known.
-The web client and native sender must be deployed together; browser-initiated
-offers are no longer the signaling protocol.
+Which side makes the SDP offer is the client's choice, made in the address it
+connects to. A browser that connects to `ws?offer=browser` sends
+`{"type":"offer","sdp":"..."}`, to receive video and audio, and the sender
+returns `{"type":"answer","sdp":"..."}`. The web service's pages and the viewer
+page this sender serves do that. A client that connects to `ws` alone is sent
+the sender's offer and answers it, as every client did before
+`preview-browser-offer-v1`; that is kept for a web service that predates the
+feature, so the sender can be deployed before it. ICE messages retain
+`type: candidate`, `candidate`, and `sdpMLineIndex`. Both sides queue candidates
+until the remote description is installed. A browser connecting during
+calibration waits for real caps before negotiation, whichever side offers: the
+sender looks for those caps when it can begin, that is when the peer connects
+or when the browser's offer arrives, and then every 200 ms.
+
+The offering side is the ICE controlling agent, and the browser is the one
+that should be. libnice, controlling with regular nomination, nominates a
+pair that is not host to host only when a second pair is valid or nothing is
+left to check, and to it a browser that hides its address behind an mDNS
+name is not a host candidate until the name resolves. Where that took ten
+seconds and the host's other addresses left pairs that could not complete,
+a peer waited ten seconds to connect. Chrome 159, controlling, nominated with
+its first check in every peer captured, and no peer waited (HockeyMONWeb's
+`docs/qt-web-parity.md`, December 23 and 24).
+
+A browser that offers numbers the payload types itself, and offers one number
+for each spelling of each H.264 profile and packetization mode it will
+receive. `webrtc_endpoint_accept_offer` binds every track, before the peer
+reads the offer, to the format the offer names for what the track carries: the
+same codec, clock rate, channels, packetization mode and H.264 profile, where
+two spellings of `profile_idc` and `profile-iop` that RFC 6184 (table 5) gives
+one profile are one profile. The preview's payloaders are fed byte-stream and
+publish the parameter sets without a `profile-level-id`, so the profile is
+read from the SPS there, and a track whose caps say neither yet is waited
+for like one without caps. The level is not compared: Chrome 159 offered
+level 3.1 for every profile it offered, and decoded the 1600x900 preview of
+the December 24 sessions, a larger picture than that level allows. The
+track then reaches that peer through a stage that renumbers its
+packets and its caps; the payloaders, RTP timestamps, sequence numbers and
+SSRCs are as they were, so frame receipts are unaffected, and nothing the
+peer prefers reaches a payloader. A kind of media the browser offers
+and the sender has no track for is answered inactive. The answer the peer
+makes is checked before it is set: a track it left out would fill its pad
+once the peer connected, so such an answer is refused.
+
+The offer's profile and packetization mode are read from its `a=fmtp` lines,
+not from the caps GStreamer makes of a media section. GStreamer 1.24.2, which
+Ubuntu 24.04 has, leaves the `profile-level-id` out of those caps for a format
+that allows level asymmetry, as each H.264 format Chrome 159 offers does; read
+from them, each of its formats was Baseline, and its offer was refused on such
+a host. GStreamer 1.28.2 keeps the field. Both versions also give such a
+format a `profile` field, their own name for the profile, as a payloader fed
+avc gives its caps one; the endpoint leaves that field out of what it
+compares and out of the caps it gives the peer, having chosen the format by
+the profile itself. The endpoint's test and a Chrome 159 that offers to it
+pass on both versions.
+
+An H.264 track whose profile the offer does not name is sent under the
+offer's first H.264 format of the track's packetization mode, however its
+payloader is fed, and the sender says so once on its error output, when the
+tracks are bound. Until the browser made the offer the preview's payloaders
+named no profile in the sender's offer, the browser answered with a format of
+its own, and the stream was sent whatever its profile; refusing such an offer
+would have ended previews that worked. The Chrome 159 measured offers
+Baseline, Constrained Baseline, Main and High 4:4:4 Predictive and no High.
+Sent the stream openh264 makes when asked for High (`640c0c`), it decoded it
+under its Baseline format when it offered, as it had under the sender's own
+number when the sender did. An offer with no H.264 format of the track's
+packetization mode, or none of the track's codec, is refused with an error, as
+is a second offer.
+
+A peer's offer or answer is set through the endpoint
+(`webrtc_endpoint_set_local_description`), and a peer is not retired while
+that is being applied. The last thing a peer does with its local description
+is start gathering candidates; closed in the middle of that, libnice 0.1.23
+returns credentials it did not fill and webrtcbin frees them. Before the
+endpoint waited, a client that left the moment it had its answer aborted the
+CPU test server in six runs of six, and one that left on the sender's offer
+had done so in one run of 120 on December 23; with the wait, none of 200 of
+each did.
+
+The wait ends when the peer has applied or refused the description, and also
+when the peer never reaches it. A pipeline that stops under a peer whose own
+thread is busy closes it with the description still queued, and webrtcbin
+1.28.2 drops a queued request without answering its promise. The endpoint
+therefore gives the peer the only reference to that promise and takes the
+promise's end, answered or not, as the peer being done; retiring such a peer
+afterwards returns at once. GStreamer logs the unanswered promise itself
+(`gst_promise_free: runtime check failed`), once.
 
 Signaling and explicit peer replacement run on the signaling main context.
 Promise and ICE callbacks retain their origin and dispatch back to that context;
@@ -684,7 +826,9 @@ serialized asynchronous drain transition, retaining ended-track state when audio
 and video finish at different times.
 
 The CPU regression test exercises stable pads, repeated replacement, video/audio
-codec preferences, detached EOS, and EOF during incomplete negotiation:
+codec preferences, detached EOS, EOF during incomplete negotiation, and an
+offering peer whose payload numbers and H.264 spellings differ from the
+sender's, connected and sent to:
 
 ```bash
 bazelisk test --config=opt //src/apps/apps-common:webrtc_endpoint_test
@@ -697,7 +841,8 @@ bazelisk run --config=opt //src/apps/apps-common:webrtc_preview_test_server -- 1
 ```
 
 Open `http://127.0.0.1:18080/`, verify moving video and audio, then reload or open a
-new browser session and verify playback again. The fixture generates CPU-only
+new browser session and verify playback again. The page makes the offer. The
+fixture generates CPU-only
 H.264 and Opus test media and uses the production signaling handlers. It requires
 the GStreamer OpenH264, Opus, WebRTC, DTLS/SRTP and libnice plugins. A missing
 `libsrtp2.so` can leave the WebRTC plugin discoverable while negotiation fails;

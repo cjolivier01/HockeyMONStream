@@ -99,6 +99,15 @@ absl::Status report_calibration_failure(const absl::Status& status) {
   return status;
 }
 
+// The status of a result that is one or holds one.
+const absl::Status& result_status(const absl::Status& status) {
+  return status;
+}
+template <typename T>
+const absl::Status& result_status(const absl::StatusOr<T>& result) {
+  return result.status();
+}
+
 bool calibration_starts_from_control_points() {
   return g_strcmp0(g_getenv("HSTREAM_CALIBRATION_START_STAGE"), "features") == 0;
 }
@@ -2848,7 +2857,29 @@ absl::Status StitcherPriv::GenerateOutput(
           mask_configured,
           /*report_latched=*/!calibration_run_generation_.empty(),
           process_calibration_completion_latch.delivered(completion_scope));
-      if (progress.create_mask) {
+      // A stitcher that holds a calibration run generation, or that configured the stitching in this run, has
+      // a calibration of its own to announce until it has reported that calibration complete. Any other
+      // stitcher is playing. A frame of its that carries an authorization was turned by a live rotation, and
+      // the mask it makes for that frame's output is the rotation's: no application takes its completion or
+      // restarts playback for it. So it announces no stage of a calibration and posts no completion. The phase
+      // still suspends the watchdog, and the stitcher's own lines say what was made.
+      const bool calibrating =
+          (!calibration_run_generation_.empty() || configured_during_run_) && !calibration_completion_reported_;
+      const bool rotation_mask = !calibrating && !output_authorization_id.empty();
+      if (rotation_mask)
+        progress.report = false;
+      // A failure of a rotation's mask is reported wherever the mask ends: no start record stands before it
+      // for a reader to go by. A stitcher that announced the start prints on these returns what it always did,
+      // and its readers have that record. A cancellation is not a failure, and a publication that a newer
+      // rotation superseded is tried again, not reported. The result is handed on as it came, a status or a
+      // value with one, for the statement that returns on its failure.
+      const auto report_for_rotation = [rotation_mask](auto&& result) -> decltype(auto) {
+        const absl::Status& status = result_status(result);
+        if (rotation_mask && !status.ok() && !absl::IsCancelled(status))
+          (void)report_calibration_failure(status);
+        return std::forward<decltype(result)>(result);
+      };
+      if (progress.create_mask && !rotation_mask) {
         report_calibration_progress("rink-mask", "started", "Looking for the ice surface in the stitched panorama");
       }
       if (progress.create_mask) {
@@ -2869,10 +2900,10 @@ absl::Status StitcherPriv::GenerateOutput(
           if (!saved.ok())
             return report_calibration_failure(saved.status());
           YAML::Node saved_config = saved->value_or(YAML::Node(YAML::NodeType::Map));
-          HM_RETURN_IF_ERROR(
-              stitching::ValidateCalibrationCameraFingerprint(saved_config, frame.expected_camera_fingerprint));
+          HM_RETURN_IF_ERROR(report_for_rotation(
+              stitching::ValidateCalibrationCameraFingerprint(saved_config, frame.expected_camera_fingerprint)));
           std::string requested_time;
-          HM_ASSIGN_OR_RETURN(requested_time, stitching::read_rink_mask_frame_time(saved_config));
+          HM_ASSIGN_OR_RETURN(requested_time, report_for_rotation(stitching::read_rink_mask_frame_time(saved_config)));
           if (mask_preparation_ && frame.selection != requested_time)
             return report_calibration_failure(absl::AbortedError("Rink mask frame selection changed before capture"));
           if (mask_preparation_ && requested_time != "auto" && !frame.recording_time_ns)
@@ -2934,7 +2965,7 @@ absl::Status StitcherPriv::GenerateOutput(
             if (mask_input_limits_) {
               limits = *mask_input_limits_;
             } else {
-              HM_ASSIGN_OR_RETURN(limits, stitching::ReadRinkMaskInputLimits(saved_config));
+              HM_ASSIGN_OR_RETURN(limits, report_for_rotation(stitching::ReadRinkMaskInputLimits(saved_config)));
             }
             // Keep the effective runtime bounds for validation of the saved
             // reference, including overrides supplied by the configurator.
@@ -2947,7 +2978,9 @@ absl::Status StitcherPriv::GenerateOutput(
             stitching::StitchArtifactContentIdentity identity;
             HM_ASSIGN_OR_RETURN(
                 identity,
-                stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(config_file_)));
+                report_for_rotation(
+                    stitching::stitch_artifact_content_identity_locked(
+                        hm::game_storage::StateDirectory(config_file_))));
             if (identity.generation_id != hugin_generation)
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
             identity_timer.Stop();
@@ -2989,14 +3022,15 @@ absl::Status StitcherPriv::GenerateOutput(
             } else {
               HM_ASSIGN_OR_RETURN(
                   retained,
-                  stitching::LoadRinkMaskInputForConfig(
-                      config_file_,
-                      saved_config,
-                      hugin_generation,
-                      identity.fingerprint,
-                      canvas->width(),
-                      canvas->height(),
-                      is_cancelled));
+                  report_for_rotation(
+                      stitching::LoadRinkMaskInputForConfig(
+                          config_file_,
+                          saved_config,
+                          hugin_generation,
+                          identity.fingerprint,
+                          canvas->width(),
+                          canvas->height(),
+                          is_cancelled)));
               if (retained->description.format != input_format)
                 return report_calibration_failure(
                     absl::FailedPreconditionError(
@@ -3016,7 +3050,7 @@ absl::Status StitcherPriv::GenerateOutput(
                                                 : high_bit_field_mask_canvas_->data_raw();
             const size_t pitch =
                 stitcher_rgb10_fp16_ ? current_high_bit_canvas->pitch() : high_bit_field_mask_canvas_->pitch();
-            HM_RETURN_IF_ERROR(
+            HM_RETURN_IF_ERROR(report_for_rotation(
                 stitching::ReadRinkMaskInputRows(
                     *retained,
                     [&](uint32_t y, const void* row, size_t bytes) -> absl::Status {
@@ -3024,22 +3058,22 @@ absl::Status StitcherPriv::GenerateOutput(
                           static_cast<char*>(target) + y * pitch, row, bytes, cudaMemcpyHostToDevice, cuda_stream_)));
                       return to_status(cudaStreamSynchronize(cuda_stream_));
                     },
-                    is_cancelled));
+                    is_cancelled)));
           }
           if (stitcher_rgb10_fp16_) {
-            HM_RETURN_IF_ERROR(to_status(convertHalf4ToCalibrationRgba8(
+            HM_RETURN_IF_ERROR(report_for_rotation(to_status(convertHalf4ToCalibrationRgba8(
                 current_high_bit_canvas->data(),
                 current_high_bit_canvas->pitch(),
                 current_high_bit_canvas->width(),
                 current_high_bit_canvas->height(),
                 &high_bit_field_mask_canvas_params_,
                 applied_post_stitch_rotation,
-                cuda_stream_)));
+                cuda_stream_))));
           } else {
-            HM_RETURN_IF_ERROR(apply_post_stitch_rotation(
-                field_mask_surface, canvas->width(), canvas->height(), applied_post_stitch_rotation));
+            HM_RETURN_IF_ERROR(report_for_rotation(apply_post_stitch_rotation(
+                field_mask_surface, canvas->width(), canvas->height(), applied_post_stitch_rotation)));
           }
-          HM_RETURN_IF_ERROR(to_status(cudaStreamSynchronize(cuda_stream_)));
+          HM_RETURN_IF_ERROR(report_for_rotation(to_status(cudaStreamSynchronize(cuda_stream_))));
           if (retained) {
             const auto elapsed = std::chrono::steady_clock::now() - input_started;
             const uint64_t raw_bytes = uint64_t(canvas->width()) * canvas->height() * (stitcher_rgb10_fp16_ ? 8 : 4);

@@ -22,8 +22,13 @@ single_version_override(
 )
 
 # The installed CUDA toolkit: CUDA_PATH, else CUDA_HOME, else the one `ptxas`
-# is found in, else /usr/local/cuda. rules_cuda registers the toolchains of the
-# repository it calls `cuda`; the build files here and in the pinned
+# is found in, else /usr/local/cuda. `ptxas` is looked for on the PATH
+# tools/bazel starts Bazel with, which holds no toolkit's own bin directory:
+# one found there is in the user's scripts directory or is a distribution
+# package's, in /usr/bin, and it then comes before /usr/local/cuda. A toolkit
+# anywhere else, and /usr/local/cuda on a host that also has the
+# distribution's, is named in CUDA_PATH. rules_cuda registers the toolchains
+# of the repository it calls `cuda`; the build files here and in the pinned
 # repositories know it as `local_cuda`.
 cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
 cuda.toolkit(
@@ -36,10 +41,12 @@ register_toolchains("//toolchains/jetson:jetson_toolchain")
 
 # Python tests and tools run the interpreter of the `python3` that is on PATH;
 # rules_python would otherwise download one that has none of the installed
-# packages. A system or conda `python3` is run as it is. For a virtual
-# environment's `python3` the rules take the environment's base interpreter,
-# which does not import what only the environment has installed; Bazel 6 ran
-# the environment's own.
+# packages. On the PATH tools/bazel starts Bazel with, that is the system's
+# unless the user's scripts directory holds one. Where Bazel is started
+# without that wrapper, a system or conda `python3` is run as it is, and for a
+# virtual environment's `python3` the rules take the environment's base
+# interpreter, which does not import what only the environment has installed;
+# Bazel 6 ran the environment's own.
 #
 # The first toolchain names that interpreter, so a test that starts another
 # Python process with sys.executable gets a real one. The second finds

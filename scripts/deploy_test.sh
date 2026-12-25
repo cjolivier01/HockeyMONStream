@@ -747,18 +747,21 @@ expect_equal "${output}" 'ERROR: DEPLOY_DEEPSTREAM must be 0 or 1.' \
   "make_deb_jetson.sh rejects an invalid DeepStream option before building"
 
 # The Jetson build runs under a HOME made for that one build, while Bazel's
-# output base stays in the build host's own cache for the next build.  Two
-# cache roots default to a place under HOME and must not follow it.  One is
-# bazelisk's: it puts the directory holding the Bazel it downloaded, which is
-# under that root, first on PATH, and an action that inherits PATH has it in
-# its cache key, so a PATH no earlier build had runs those actions again for an
-# unchanged source.  The other is the root Bazel unpacks its install base
-# under.
+# output base stays in the build host's own cache for the next build.  Three
+# places default to one under HOME and must not follow it.  One is Python's
+# user base: tools/bazel starts Bazel with that base's scripts directory first
+# on PATH, and an action that inherits PATH has it in its cache key, so a PATH
+# no earlier build had runs those actions again for an unchanged source.  The
+# others are the root bazelisk keeps the Bazel it downloaded under and the root
+# Bazel unpacks its install base under.
 #
 # Run the script the builder sends to the Jetson as two builds with different
 # temporary roots, each up to the point where it starts Bazel.  Its PATH holds
 # only the stand-ins below, which answer or record and do nothing else, so a
-# command without one fails here instead of running.
+# command without one fails here instead of running.  The one program that is
+# not a stand-in is the python3 tools/bazel asks, by its own path, for the
+# user's scripts directory: this host's /usr/bin/python3, which follows HOME
+# and PYTHONUSERBASE as the Jetson's does.
 fixture_root="$(mktemp -d)"
 trap 'rm -rf "${fixture_root}"' EXIT
 jetson_script="${fixture_root}/remote-build.sh"
@@ -780,7 +783,11 @@ jetson_tool dpkg-query "printf 'install ok installed'"
 # The two roots as bazelisk 1.27 and Bazel choose them.  bazelisk takes the
 # variable named for the OS, then BAZELISK_HOME, then the user cache directory.
 # Bazel takes --output_user_root, else a directory named for the user under
-# HOME/.cache/bazel; any one name serves here.
+# HOME/.cache/bazel; any one name serves here.  bazelisk then starts the
+# wrapper of the source it is in, tools/bazel, in place of the Bazel it names
+# in BAZEL_REAL, unless BAZELISK_SKIP_WRAPPER is set: here a stand-in that
+# prints the PATH it was started with.
+jetson_tool bazel-real 'printf "%s\n" "${PATH}"'
 jetson_tool bazelisk '
 bazelisk_root="${BAZELISK_HOME_LINUX:-${BAZELISK_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/bazelisk}}"
 bazel_root="${HOME}/.cache/bazel/_bazel_user"
@@ -790,18 +797,24 @@ for argument in "$@"; do
     build) break ;;
   esac
 done
-printf "%s\n%s\n" "${bazelisk_root}" "${bazel_root}" > "${JETSON_TEST_STARTED_FROM}"
+if [ -n "${BAZELISK_SKIP_WRAPPER-}" ]; then
+  bazel_path="$("${JETSON_TEST_BAZEL}" "$@")"
+else
+  bazel_path="$(BAZEL_REAL="${JETSON_TEST_BAZEL}" ./tools/bazel "$@")"
+fi
+printf "%s\n%s\n%s\n" "${bazelisk_root}" "${bazel_root}" "${bazel_path}" > "${JETSON_TEST_STARTED_FROM}"
 exit 77'
 jetson_started_from() {
   local root="${fixture_root}/$1"
   local status=0
-  mkdir -p "${root}/source"
+  mkdir -p "${root}/source/tools"
+  cp "${SCRIPT_DIR}/../tools/bazel" "${root}/source/tools/bazel"
   printf 'test-revision 0\n' > "${root}/source/.hstream-package-source"
   # A build host can set either variable itself.  bazelisk expands $HOME in
   # them when it starts, and by then that is the build's HOME.
   env -i HOME="${fixture_root}/login-home" PATH="${jetson_tools}" \
     'BAZELISK_HOME=$HOME/.cache/bazelisk' 'BAZELISK_HOME_LINUX=$HOME/.cache/bazelisk' \
-    JETSON_TEST_STARTED_FROM="${root}/started-from" \
+    JETSON_TEST_STARTED_FROM="${root}/started-from" JETSON_TEST_BAZEL="${jetson_tools}/bazel-real" \
     "${BASH}" -s -- "${root}" 1.2.3 1 1 < "${jetson_script}" > "${root}/output" 2>&1 || status=$?
   if [[ "${status}" -ne 77 ]]; then
     fail "the Jetson build script stopped with status ${status} before starting Bazel: $(tail -n 2 "${root}/output" | tr '\n' ' ')"
@@ -823,6 +836,20 @@ jetson_root_is_kept() {
 }
 jetson_root_is_kept 1 "bazelisk's cache root"
 jetson_root_is_kept 2 "the root Bazel unpacks its install base under"
+jetson_bazel_path="$(sed -n 3p <<< "${first_jetson_build}")"
+if /usr/bin/python3 -c 'import sysconfig; sysconfig.get_preferred_scheme' 2> /dev/null; then
+  # The scripts directory is in front, so the comparison below is of the entry that follows HOME.
+  jetson_expected_path='/*:/usr/bin:/bin'
+else
+  echo "deploy_test: no /usr/bin/python3 here that names a user scheme; the Jetson PATH has no entry that could follow HOME" >&2
+  jetson_expected_path='/usr/bin:/bin'
+fi
+# shellcheck disable=SC2053  # the right side is a pattern
+if [[ "${jetson_bazel_path}" != ${jetson_expected_path} ]]; then
+  fail "the Jetson build's Bazel is not started with the PATH tools/bazel gives it: ${jetson_bazel_path}"
+fi
+expect_equal "$(sed -n 3p <<< "${second_jetson_build}")" "${jetson_bazel_path}" \
+  "the PATH Bazel is started with in a second Jetson build"
 rm -rf "${fixture_root}"
 
 # The installer is copied to each node on its own and carries no copy of this

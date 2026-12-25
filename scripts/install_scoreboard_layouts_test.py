@@ -14,6 +14,9 @@ from install_scoreboard_layouts import merge_profile
 
 SCRIPTS = Path(__file__).absolute().parent
 HOOKS = SCRIPTS.parent / "packaging/scoreboard"
+# dpkg installs nothing unless ldconfig and start-stop-daemon are on PATH. They are in the system
+# administration directories, which the PATH tools/bazel starts Bazel with leaves out.
+DPKG_ENVIRONMENT = dict(os.environ, PATH=os.pathsep.join([os.environ.get("PATH", os.defpath), "/usr/sbin", "/sbin"]))
 FIXTURE = {
     "name": "Test Arena",
     "schema": "hstream-scoreboard-layout-v1",
@@ -69,7 +72,7 @@ class LayoutInstallTest(unittest.TestCase):
     def dpkg(self, *args):
         result = subprocess.run(
             ["dpkg", f"--root={self.root}", "--force-not-root", "--force-script-chrootless", *args],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, env=DPKG_ENVIRONMENT,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr

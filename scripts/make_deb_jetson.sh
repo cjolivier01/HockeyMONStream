@@ -158,14 +158,17 @@ output_base="${persistent_cache_root}/output"
 sandbox_base="${persistent_cache_root}/sandboxes"
 
 export HOME="${package_home}"
-# That HOME is new for every build. Two cache roots default to a place under it
-# and must not move with it:
-# - bazelisk's, where it keeps the Bazel it downloads. It puts the directory
-#   holding that Bazel first on PATH, and an action that inherits PATH has it
-#   in its cache key, so a PATH no earlier build had runs those actions again
-#   for an unchanged source: compiles, links, genrules. A new root is also a
-#   new download. bazelisk reads BAZELISK_HOME_LINUX ahead of BAZELISK_HOME.
+# That HOME is new for every build. Three roots default to a place under it and
+# must not move with it:
+# - Python's user base. tools/bazel starts Bazel with that base's scripts
+#   directory first on PATH, and an action that inherits PATH has it in its
+#   cache key, so a PATH no earlier build had runs those actions again for an
+#   unchanged source: compiles, links, genrules. The directory is this build
+#   host's own and holds nothing: the build still imports no user's packages.
+# - bazelisk's, where it keeps the Bazel it downloads: a new root is a new
+#   download. bazelisk reads BAZELISK_HOME_LINUX ahead of BAZELISK_HOME.
 # - Bazel's, where it unpacks its install base, again on every build.
+export PYTHONUSERBASE="${persistent_cache_root}/python-user"
 export BAZELISK_HOME="${persistent_cache_root}/bazelisk"
 export BAZELISK_HOME_LINUX="${BAZELISK_HOME}"
 bazel_user_root="${persistent_cache_root}/bazel"
