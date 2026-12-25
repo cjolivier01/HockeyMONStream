@@ -1,4 +1,3 @@
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/camera"
@@ -36,12 +35,10 @@ cc_test(
     ],
 )
 
-# The library builds for both backends. This program is for a Jetson's CSI
-# camera alone: `nvarguscamerasrc` into NVMM memory, with nothing to do on AMD.
+# Builds for both backends, as the library does: its source calls the library
+# and names nothing of NVIDIA's. What it focuses is a Jetson's CSI camera.
 cc_binary(
     name = "auto_focus_main",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "AutoFocusMain.cpp",
     ],
