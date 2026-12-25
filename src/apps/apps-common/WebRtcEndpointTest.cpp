@@ -206,19 +206,52 @@ GstPadProbeReturn sent(GstPad*, GstPadProbeInfo* info, gpointer data) {
     ++seen.other;
   return GST_PAD_PROBE_OK;
 }
-bool has_format(const GstSDPMedia* media, const char* payload, const char* direction, const char* parameter) {
+// Whether the section is sent as `payload` alone, or as `payload` and the
+// retransmission format bound to it where `retransmitted`.
+bool has_format(
+    const GstSDPMedia* media,
+    const char* payload,
+    const char* direction,
+    const char* parameter,
+    bool retransmitted = false) {
   bool directed = false;
   for (guint index = 0; index < gst_sdp_media_attributes_len(media); ++index)
     directed = directed || std::string(gst_sdp_media_get_attribute(media, index)->key) == direction;
   const char* fmtp = gst_sdp_media_get_attribute_val(media, "fmtp");
-  return directed && gst_sdp_media_formats_len(media) == 1 &&
+  return directed && gst_sdp_media_formats_len(media) == (retransmitted ? 2 : 1) &&
       std::string(gst_sdp_media_get_format(media, 0)) == payload &&
       (!parameter || (fmtp && std::string(fmtp).find(parameter) != std::string::npos));
+}
+// Whether the section has an attribute `key` whose value is `value`.
+bool has_attribute_value(const GstSDPMedia* media, const char* key, const std::string& value) {
+  for (guint index = 0;; ++index) {
+    const char* found = gst_sdp_media_get_attribute_val_n(media, key, index);
+    if (!found)
+      return false;
+    if (value == found)
+      return true;
+  }
+}
+// The element of a peer that keeps what it sent, to send it again.
+GstElement* retransmitter(GstElement* peer) {
+  GstElement* found = nullptr;
+  GstIterator* all = gst_bin_iterate_recurse(GST_BIN(peer));
+  GValue item = G_VALUE_INIT;
+  while (!found && gst_iterator_next(all, &item) == GST_ITERATOR_OK) {
+    auto* element = GST_ELEMENT(g_value_get_object(&item));
+    if (std::string(G_OBJECT_TYPE_NAME(element)) == "GstRtpRtxSend")
+      found = GST_ELEMENT(gst_object_ref(element));
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(all);
+  return found;
 }
 
 // A browser that makes the offer numbers the payload types. The receiver
 // stands for it: it offers the video's profile third, after another profile
-// and another packetization mode, and its own number for Opus.
+// and another packetization mode, and its own number for Opus. It offers to
+// ask for lost video packets again, as a browser does, and not for audio.
 void browser_offer() {
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* video = gst_element_factory_make("appsrc", nullptr);
@@ -256,6 +289,8 @@ void browser_offer() {
     g_signal_emit_by_name(
         receiver, "add-transceiver", GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_RECVONLY, caps, &transceiver);
     expect(transceiver);
+    if (std::string(offered).find("media=video") != std::string::npos)
+      g_object_set(transceiver, "do-nack", TRUE, nullptr);
     gst_object_unref(transceiver);
     gst_caps_unref(caps);
   }
@@ -313,9 +348,19 @@ void browser_offer() {
   apply(peer, "set-remote-description", offer);
   auto* answer = describe(peer, "create-answer", "answer");
   expect(gst_sdp_message_medias_len(answer->sdp) == 2);
-  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "profile-level-id=42e01f"));
-  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "packetization-mode=1"));
+  const GstSDPMedia* answered = gst_sdp_message_get_media(answer->sdp, 0);
+  expect(has_format(answered, "106", "sendonly", "profile-level-id=42e01f", true));
+  expect(has_format(answered, "106", "sendonly", "packetization-mode=1", true));
+  // The video is answered with the retransmission the offer binds to its
+  // format, under the offer's number for it, and takes the receiver's reports
+  // of what is missing. The audio is answered as it was offered: without.
+  const std::string again = gst_sdp_media_get_format(answered, 1);
+  expect(has_attribute_value(answered, "rtpmap", again + " rtx/90000"));
+  expect(has_attribute_value(answered, "fmtp", again + " apt=106"));
+  expect(has_attribute_value(answered, "rtcp-fb", "106 nack"));
+  expect(has_attribute_value(gst_sdp_message_get_media(offer->sdp, 0), "fmtp", again + " apt=106"));
   expect(has_format(gst_sdp_message_get_media(answer->sdp, 1), "111", "sendonly", nullptr));
+  expect(!has_attribute_value(gst_sdp_message_get_media(answer->sdp, 1), "rtcp-fb", "111 nack"));
   expect(hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
   expect(hstream::webrtc_endpoint_set_local_description(endpoint, answer));
   apply(receiver, "set-remote-description", answer);
@@ -341,6 +386,37 @@ void browser_offer() {
   }
   expect(video_sent.packets >= 6 && audio_sent.packets >= 2);
   expect(!video_sent.other && !audio_sent.other);
+  // A packet the receiver reports missing is sent again: the peer kept it
+  // under the browser's number, which is the one the retransmission is bound
+  // to. The report is the event the peer's session makes of a NACK.
+  GstElement* history = retransmitter(peer);
+  expect(history);
+  if (history) {
+    GstStructure* bound_formats = nullptr;
+    g_object_get(history, "payload-type-map", &bound_formats, nullptr);
+    expect(bound_formats && gst_structure_has_field(bound_formats, "106") && !gst_structure_has_field(bound_formats, "111"));
+    if (bound_formats)
+      gst_structure_free(bound_formats);
+    GstIterator* outputs = gst_element_iterate_src_pads(history);
+    GValue output = G_VALUE_INIT;
+    expect(gst_iterator_next(outputs, &output) == GST_ITERATOR_OK);
+    expect(gst_pad_send_event(
+        GST_PAD(g_value_get_object(&output)),
+        gst_event_new_custom(
+            GST_EVENT_CUSTOM_UPSTREAM,
+            gst_structure_new(
+                "GstRTPRetransmissionRequest", "seqnum", G_TYPE_UINT, 2u, "ssrc", G_TYPE_UINT, 12345u, nullptr))));
+    g_value_unset(&output);
+    gst_iterator_free(outputs);
+    guint requests = 0, repeated = 0;
+    for (int attempt = 0; attempt < 400 && !repeated; ++attempt) {
+      g_object_get(history, "num-rtx-requests", &requests, "num-rtx-packets", &repeated, nullptr);
+      if (!repeated)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(requests == 1 && repeated == 1);
+    gst_object_unref(history);
+  }
   // The next peer is not this browser's: the tracks drain under their own numbers again.
   hstream::webrtc_endpoint_detach_peer(endpoint);
   GstPad* valve_input = gst_ghost_pad_get_target(GST_GHOST_PAD(input));

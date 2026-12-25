@@ -606,9 +606,29 @@ admitted before it and keeps the ones admitted after it, one of which is that
 IDR. `selected_preview_stream_gpu_test` sets the periodic interval longer than
 its fixture: on an RTX 5090 it makes five requests and loses four to six
 frames across its route and peer changes. With the request put back to the
-event it fails, with at least 86 requests unanswered. A browser's PLI still
-arrives as an upstream key-unit event, which this encoder also drops, so
-recovery from packet loss still waits for the periodic IDR.
+event it fails, with at least 86 requests unanswered.
+
+Loss is answered in two ways. Each peer's video transceiver has `do-nack`: a
+browser's offer that binds a retransmission format to the video's is answered
+with that format and with `a=rtcp-fb:<payload> nack`, the sender's own offer
+to a client of the earlier protocol lists one, and the peer sends again, from
+what it kept of the last 500 packets, each packet the receiver reports
+missing. Audio is left without: a receiver conceals a lost Opus packet, and
+Chrome offers no retransmission for it. A receiver that cannot have a picture
+again reports that instead (PLI or FIR), which reaches the target as an
+upstream key-unit event; the encoder drops it, so the target takes it on the
+RTP gate's source pad and sets `force-idr` itself, at most once in 300 ms,
+since a receiver repeats the report until a keyframe arrives. Before this a
+lost packet cost the picture until an IDR arrived whole. With Chrome 159 on
+the CPU test server's viewer page and every packet crossing a relay that
+dropped a share of them and held the rest 20 ms each way, the receiver
+decoded 0.91 and 0.92 of 600 frames at 0.5 % loss, 0.73 and 0.80 at 2 % and
+0.41 and 0.42 at 5 %, with the picture frozen for 9 to 10 %, 22 to 27 % and
+54 to 60 % of 40 s; with retransmission it decoded all 600 at 0.5 % and 2 %
+with no freeze and 595 at 5 % with one freeze of 0.3 s, having received 10,
+20 and 66 retransmitted packets for 10, 20 and 69 lost. That fixture sends
+about two packets a frame and the preview some 25, which is why 0.5 % froze
+the preview for most of a session on December 23.
 
 A target that was stopped has `ResetMediaEpoch` called on it before it is
 started again, and that call closes the encoder's device: it takes the

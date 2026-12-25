@@ -69,6 +69,36 @@ GstPadProbeReturn encoded(GstPad*, GstPadProbeInfo* info, gpointer data) noexcep
   }
 }
 
+// A receiver that cannot have a lost picture again asks for a new one (RTCP
+// PLI or FIR), which reaches this pad as GStreamer's force-key-unit event. The
+// encoder drops that event, so the request is made through its property:
+// without it such a receiver waited for the periodic IDR. A receiver repeats
+// the request until a keyframe arrives; one IDR answers the requests of
+// kPictureLossIntervalUs.
+constexpr gint64 kPictureLossIntervalUs = 300 * 1000;
+struct PictureLoss {
+  std::shared_ptr<TransportMonitor> monitor;
+  // Borrowed: the target removes its probes before it releases the bin.
+  GstElement* encoder;
+  std::atomic<gint64> answered{0};
+};
+GstPadProbeReturn picture_loss(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+  auto* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (GST_EVENT_TYPE(event) != GST_EVENT_CUSTOM_UPSTREAM || !gst_event_has_name(event, "GstForceKeyUnit"))
+    return GST_PAD_PROBE_OK;
+  auto& loss = *static_cast<PictureLoss*>(data);
+  const gint64 now = g_get_monotonic_time();
+  gint64 answered = loss.answered.load();
+  if ((!answered || now - answered >= kPictureLossIntervalUs) && loss.answered.compare_exchange_strong(answered, now)) {
+    g_object_set(loss.encoder, "force-idr", TRUE, nullptr);
+    try {
+      loss.monitor->KeyframeRequest(true);
+    } catch (...) {
+    }
+  }
+  return GST_PAD_PROBE_OK;
+}
+
 struct PeerGate {
   GstElement* gate;
   GWeakRef endpoint;
@@ -332,6 +362,18 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
         delete static_cast<std::shared_ptr<TransportMonitor>*>(data);
       }))
     return fail(error, "Could not attach GPU preview transport and identity probes");
+  auto* feedback = gst_element_get_static_pad(rtp_gate_, "src");
+  const auto id = gst_pad_add_probe(
+      feedback,
+      GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
+      picture_loss,
+      new PictureLoss{monitor_, encoder},
+      [](gpointer data) { delete static_cast<PictureLoss*>(data); });
+  if (!id) {
+    gst_object_unref(feedback);
+    return fail(error, "Could not attach the preview's picture-loss feedback");
+  }
+  probes_.emplace_back(feedback, id);
   return true;
 }
 

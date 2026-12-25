@@ -19,6 +19,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -95,6 +96,7 @@ struct Observations {
   unsigned owned_frames{0};
   unsigned painted_frames{0};
   unsigned rtp_frames{0};
+  unsigned rtp_keyframes{0};
   unsigned keyframe_requests{0};
   unsigned errors{0};
   bool hold_pool{true};
@@ -113,6 +115,8 @@ void observe_events(hm::preview::WebPreviewTarget& target, Observations& observa
       continue;
     std::lock_guard<std::mutex> lock(observation.mutex);
     ++observation.rtp_frames;
+    if (event.frame.keyframe)
+      ++observation.rtp_keyframes;
     if (!GST_CLOCK_TIME_IS_VALID(observation.first_rtp_pts)) {
       observation.first_rtp_pts = event.frame.presentation_pts;
       observation.first_rtp_timestamp = event.rtp_timestamp;
@@ -352,9 +356,53 @@ int main(int argc, char** argv) {
   const std::array<const char*, 5> selections{"source0", "program", "none", "source0", "program"};
   unsigned next = 0;
   bool eof = false;
+  bool loss_reported = false, loss_answered = false;
   while (success && !eof && std::chrono::steady_clock::now() < deadline) {
     if (sources[0].frames >= 23)
       observe_events(*target, observation);
+    if (next == thresholds.size() && !loss_reported && sources[0].frames >= 104) {
+      // A receiver's picture-loss report reaches the target as this upstream
+      // event, here through the drain that stands for a peer. The encoder
+      // drops the event; the target asks through the property, and two
+      // reports at once are one request. Nothing is rejected: the peer keeps
+      // decoding the frames before the IDR.
+      loss_reported = true;
+      observe_events(*target, observation);
+      const auto before = target->counters();
+      unsigned keyframes = 0;
+      {
+        std::lock_guard<std::mutex> lock(observation.mutex);
+        keyframes = observation.rtp_keyframes;
+      }
+      for (guint count = 0; count < 2; ++count)
+        gst_element_send_event(
+            target->endpoint(),
+            gst_event_new_custom(
+                GST_EVENT_CUSTOM_UPSTREAM,
+                gst_structure_new(
+                    "GstForceKeyUnit",
+                    "running-time",
+                    GST_TYPE_CLOCK_TIME,
+                    GST_CLOCK_TIME_NONE,
+                    "all-headers",
+                    G_TYPE_BOOLEAN,
+                    FALSE,
+                    "count",
+                    G_TYPE_UINT,
+                    count,
+                    nullptr)));
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      bool answered = false;
+      while (!answered && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        observe_events(*target, observation);
+        std::lock_guard<std::mutex> lock(observation.mutex);
+        answered = observation.rtp_keyframes > keyframes;
+      }
+      const auto after = target->counters();
+      loss_answered = answered && after.keyframe_requests == before.keyframe_requests + 1 &&
+          after.rejected_encoded == before.rejected_encoded;
+    }
     if (next < thresholds.size() && sources[0].frames >= thresholds[next]) {
       if (next == 0) {
         std::lock_guard<std::mutex> lock(observation.mutex);
@@ -429,7 +477,8 @@ int main(int argc, char** argv) {
   }
   target.reset();
   gst_object_unref(pipeline);
-  success &= eof && next == thresholds.size() && observation.errors == 0 && sources[0].errors == 0 &&
+  success &= eof && next == thresholds.size() && loss_reported && loss_answered && observation.errors == 0 &&
+      sources[0].errors == 0 &&
       sources[1].errors == 0 && observation.raw_frames > 40 && observation.encoded_frames > 40 &&
       observation.raw_frames > observation.owned_frames && observation.owned_frames == observation.painted_frames &&
       observation.encoded_frames <= observation.owned_frames &&
@@ -450,6 +499,6 @@ int main(int argc, char** argv) {
             << " rejected-encoded=" << counters.rejected_encoded << " errors=" << observation.errors
             << " source-errors=" << sources[0].errors << ',' << sources[1].errors
             << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
-            << " eof=" << eof << '\n';
+            << " picture-loss-answered=" << loss_answered << " eof=" << eof << '\n';
   return success ? 0 : 1;
 }
