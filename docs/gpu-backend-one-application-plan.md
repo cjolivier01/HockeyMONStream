@@ -107,8 +107,11 @@ installed SDK's `sources`: `includes/` is `apps/common/includes/`, `src/` is
 `apps/sample_apps/deepstream-app/` and `gst-dsexample/` is
 `gst-plugins/gst-dsexample/`.
 
-**What the tables measure.** Every number is against the tag, because the
-tag is the pin and unit 1's script reads it. The report's measure is used:
+**What the tables measure.** Every number is against the tag's `src/`,
+because the tag is the pin. Unit 1's script reads the whole tag, `includes/`
+too, and counts a little more as text elsewhere in 9.2:
+[unit 1](#unit-1-the-manifest-and-the-tools) has both sets of numbers. The
+report's measure is used:
 runs of ten code tokens, with comments removed and string contents emptied.
 The last five columns count code lines, which leaves out blank lines and
 comments, and say where the tokens of a line are also found:
@@ -461,10 +464,12 @@ manifest could name another commit. Two new kinds of line:
 
 The pin's test reads its files from its runfiles, which today are the
 `pin` file group of `third_party/deepstream`. A file under `src/apps` or
-`configs` that the manifest names has to be there too. Unit 1 gives each of
-the three packages a file group, empty at first, and makes the three data
-of the test. A unit that adds a manifest line adds the file to its
-package's group. No deliverable's input changes with that.
+`configs` that the manifest names has to be there too. Unit 1 gives the
+pin's `BUILD.bazel` one list of such files, `APPLICATION_FILES`, empty at
+first, which the `pin` file group takes, and `--check` holds the list and
+the manifest's lines to each other. A unit that adds a manifest line adds
+the file's label to the list, and exports the file from its package. No
+deliverable's input changes with that.
 
 `--upstream` and `--compare` read both kinds from a checkout at the pinned
 commit, as they read the pin's files. `--installed` compares the `replaces`
@@ -891,7 +896,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
 | 1. Manifest and tools | The two manifest lines, the check, `scripts/application_residue.py`, the test's data | Deliverables hash-equal | The pin's three tests and the ROCm set on `rocky` | 2 to 7 |
-| 2. Replace the thirteen, and the version header | 14 files, 14 manifest lines, the package's file group. No residue to list | Headers: deliverables hash-equal. Sources: each object equal by `cmp` with `__LINE__` fixed. The version header: `--version` says 9.2.0 | The ROCm set | 3 |
+| 2. Replace the thirteen, and the version header | 14 files, 14 manifest lines, their labels in `APPLICATION_FILES`. No residue to list | Headers: deliverables hash-equal. Sources: each object equal by `cmp` with `__LINE__` fixed. The version header: `--version` says 9.2.0 | The ROCm set | 3 |
 | 3. Rebuild the model's headers | 15 tagged headers, `deepstream_sources.h`, `deepstream_dsfieldmask.h`. The description lists 12 residue lines in seven headers and 111 in `deepstream_dsfieldmask.h` | Deliverables hash-equal | The ROCm set; the licence check passes a ROCm target that names the 17 | 4 to 6, 9 |
 | 4. Rebuild the parsers | 13 tagged and 3 untagged YAML parsers, the two key-file parsers, the application's YAML parser: 19 files. The description lists 6 residue lines in two files | Each object equal with `__LINE__` fixed | The ROCm set | 9 |
 | 5. Rebuild the helpers and small bins | `deepstream_common.cpp`, `deepstream_perf.cpp`, `deepstream_streammux.cpp`, eight sample bins, the detector's and tracker's bins; `WebRtcSignaling.cpp` loses the tag: 14 files. The description lists 42 residue lines in six files and the 108 of `WebRtcSignaling.cpp` | The same | The ROCm set | 9 |
@@ -1053,49 +1058,65 @@ gate. Until then `hstream-cli-one` is a separate ROCm target, as
 ### Unit 1: the manifest and the tools
 
 Files: `third_party/deepstream/MANIFEST`, `third_party/deepstream/README.md`,
-`scripts/sync_deepstream_sources.py` and its test,
-`scripts/application_residue.py` and a test, `scripts/BUILD.bazel`, and the
-BUILD files of `src/apps/apps-common`, `src/apps/hstream-cli` and `configs`,
-each of which gains an empty file group for what the manifest names in it.
-No source, no notice.
+`third_party/deepstream/BUILD.bazel`, `scripts/sync_deepstream_sources.py`
+and its test, `scripts/application_residue.py` and a test,
+`scripts/BUILD.bazel`, `AGENTS.md`. No source, no notice.
 
 1. The manifest's header says what `replaces` and `rebuilt` mean. No such
    line is added yet.
-2. `--check` reads them. For `replaces` it hashes the local file. For
-   `rebuilt` it requires that the local file opens with a comment that names
-   `Apache-2.0` and no tag, followed by a comment that names the upstream
-   path. It refuses a local path under `third_party/`, a path named twice,
-   and an upstream path the tag does not have when `--compare` is given.
-   The script and the manifest change together: the reader stops on a line
-   it does not know, and both builds run it for the mux.
-3. `//scripts:deepstream_pin_test` takes the three file groups as data
-   beside `//third_party/deepstream:pin`, since `--check` reads runfiles.
+2. `--check` reads them. For `replaces` it hashes the local file and reads
+   its licence line. For `rebuilt` it requires that the local file opens,
+   on its first byte, with a comment that states `Apache-2.0`, followed by a
+   comment that names the upstream path by itself, and that the tag is
+   nowhere in the file. It refuses a local path under `third_party/`, a path
+   named twice, and an upstream path the tag does not have when `--compare`
+   is given. `--compare` also holds a rebuilt file's first comment to its
+   base's, byte for byte. The script and the manifest change together: the
+   reader stops on a line it does not know, and both builds run it for the
+   mux.
+3. `third_party/deepstream/BUILD.bazel` names the application's files the
+   manifest holds in one list, `APPLICATION_FILES`, which its `pin` file
+   group takes, since `--check` reads runfiles. `--check` holds the list and
+   the lines to each other, so a line whose file a test could not read is
+   refused in a checkout too. The three packages' build files do not change
+   here.
 4. `--upstream` rewrites a `replaces` file from the checkout and the hash of
-   a `rebuilt` base. `--installed` compares the `replaces` files with an SDK
-   of the pinned version and no base.
+   a `rebuilt` base, and reads everything before it writes. `--installed`
+   compares the `replaces` files with an SDK of the pinned version and no
+   base.
 5. `scripts/application_residue.py --upstream CHECKOUT --earlier DIR...
-   --history REF FILE...` prints, for each file, its base at the pinned
+   --history COMMIT FILE...` prints, for each file, its base at the pinned
    commit, the two shares, the five line counts of this document and the
-   line ranges of the first-commit and earlier-only columns. `--history` is
-   a commit that holds the pull request's commits (choice 10). A fresh
-   clone takes the tag `history/pre-squash-pull-2` with every other. A
-   clone made before December 24, 2026 needs
-   `git fetch origin tag history/pre-squash-pull-2`, which brings
-   `0e383deeb` under that name. The script's help says so, takes the tag as
-   its default, and refuses a history whose last tree is not the squash's.
-   A file created on master, as `WebRtcSignaling.cpp` was, is measured from
-   the commit that created it there, less what that commit carried in from
-   another measured file. The script follows renames as this
-   document does, the seventeen moves of `38b0229d8` included, takes a copy
-   as a file's beginning, and imports the report's tokenizer, so the two
-   cannot disagree. Its test runs it on a small repository with four
-   made-up releases, a squash and the branch behind it.
+   line ranges of every column outside the base, with the lines only the
+   upper bound counts. `--history` is a commit that holds the pull request's
+   commits (choice 10). A fresh clone takes the tag
+   `history/pre-squash-pull-2` with every other. A clone made before
+   December 24, 2026 needs `git fetch origin tag history/pre-squash-pull-2`,
+   which brings `0e383deeb` under that name. The script's help says so,
+   takes the tag as its default, and refuses a history whose last tree is
+   not the squash's. A file created on master, as `WebRtcSignaling.cpp` was,
+   is measured from the commit that created it there, less what that commit
+   carried in from another measured file, as that file stood just before
+   under the name it had then. The script follows renames as this document
+   does, the seventeen moves of `38b0229d8` included, takes a copy as a
+   file's beginning, and imports the report's tokenizer, so the two cannot
+   disagree. `--upstream` reads every source file of the pinned commit, and
+   `--sdk-sources DIRECTORY` measures against sources in a directory. Its
+   test runs it on a small repository with four made-up releases, a squash
+   and the branch behind it.
 6. The test of the sync script gains a case for each refusal.
 
 Checks: `//scripts:deepstream_pin_test`,
 `//scripts:sync_deepstream_sources_test`, the residue script's test, on a
 CUDA host, on `rocky` and in the Jetson configuration. The residue script,
-run on a development host, reproduces the tables of this document.
+run on a development host, reproduces the tables of this document when it
+is given what they were measured against, the tag's `src/` as a directory:
+every cell but one share, which the tables round twice
+(`A/deepstream_secondary_preprocess.h`, 93%). With `--upstream` it also
+reads the 762 source files the tag has outside `src/`, 745 of them under
+`includes/`, and their text counts as elsewhere in 9.2. Over the 51 files
+to rebuild that is 73 lines more: 1,403 elsewhere in 9.2, 61 earlier only,
+353 of residue, 11,935 from later commits, and 622 by the upper bound.
 
 Gate: the pin and tooling rows of the design. NVIDIA deliverables hash-equal
 to base under `--config=opt` and `--config=opt --config=jetson`: the mux's
@@ -1105,7 +1126,8 @@ on `rocky`.
 ### Unit 2: replace the thirteen, and the version header
 
 Files: the thirteen of the first table, `A/deepstream_app_version.h`, the
-manifest, the file group of `src/apps/apps-common`, `LICENSING.md`,
+manifest, the pin's `APPLICATION_FILES`, the build file of
+`src/apps/apps-common`, which exports them, `LICENSING.md`,
 `docs/gpu-backend-provenance.md`.
 
 Three commits, so that each has its own measure.
@@ -1146,8 +1168,9 @@ Files: the fifteen tagged headers among the rebuilt files
 `deepstream_secondary_gie.h`, `deepstream_secondary_preprocess.h`,
 `deepstream_sinks.h`, `deepstream_streammux.h`, `deepstream_tracker.h`,
 `C/deepstream_app.h`), the untagged `deepstream_sources.h`, and
-`deepstream_dsfieldmask.h`; the manifest, the two file groups,
-`LICENSING.md`, the report.
+`deepstream_dsfieldmask.h`; the manifest, the pin's `APPLICATION_FILES`,
+the two packages' build files, which export them, `LICENSING.md`, the
+report.
 
 1. Run the residue script on the seventeen and put its ranges in the pull
    request. Today it gives 12 lines of residue: 2 each in
