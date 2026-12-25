@@ -1439,6 +1439,21 @@ UPSTREAM_CASES = [
         "includes/a.h is a link, or no file: --upstream writes files, and has written nothing",
     ),
     (
+        "a pinned file whose place a directory has taken",
+        lambda root: ((root / "third_party/deepstream/includes/a.h").unlink(), (root / "third_party/deepstream/includes/a.h").mkdir()),
+        "includes/a.h is a link, or no file: --upstream writes files, and has written nothing",
+    ),
+    (
+        # A directory that was made for a new pinned file is taken away again, with what was written in it.
+        "a replaced file beside which no file can be written, after a directory was made for a new pinned file",
+        lambda root: (
+            edit(listed(root), f"{digest(SECOND)}  src/lib/second.c", f"{digest(SECOND)}  src/lib/second.c\n-  src/apps/app/built.c"),
+            rename(root, "src/app/kept.h", f"src/app/{'k' * 249}.h"),
+            (root / f"src/app/{'k' * 249}.h").write_text("as it was before\n"),
+        ),
+        "--upstream has written nothing",
+    ),
+    (
         # The name of the file written beside it is too long for a directory: the pinned file written before it is taken back.
         "a replaced file beside which no file can be written, after one was written beside a pinned file",
         lambda root: (rename(root, "src/app/kept.h", f"src/app/{'k' * 249}.h"), (root / f"src/app/{'k' * 249}.h").write_text("as it was before\n")),
@@ -1670,6 +1685,13 @@ def application(scratch, failures):
             failures.append(f"{mode}, a file below a directory that is a link out of the repository: not refused:\n{output}")
     if (outside(root) / "victim.h").read_text() != "of someone else\n" or snapshot(root) != before:
         failures.append("--upstream wrote through a directory that is a link out of the repository, or wrote in the repository before refusing")
+    # A file the manifest gains in a directory the pin does not have yet: --upstream makes the directory for it.
+    directory, root = pin("upstream-new-directory")
+    edit(listed(root), f"{digest(SECOND)}  src/lib/second.c", f"{digest(SECOND)}  src/lib/second.c\n-  src/apps/app/built.c")
+    code, output = run(directory, "--upstream", str(upstream))
+    made = directory / "src/apps/app/built.c"
+    if code != 0 or not made.is_file() or made.read_text() != BASE or f"{digest(BASE)}  src/apps/app/built.c" not in listed(root).read_text():
+        failures.append(f"--upstream, a pinned file in a directory the pin does not have yet: not written, or not recorded:\n{output}")
     # What --upstream cannot promise: a rename that fails after another succeeded is not undone. The script
     # stops there: the first file is in place, the others are as they were, nothing it wrote beside them is
     # left, and it says which file could not be put in place and how many were.

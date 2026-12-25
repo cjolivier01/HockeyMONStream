@@ -10,10 +10,11 @@ a file that is a release's and edits it, a file that is another measured
 here, one that came in whole, copies of its own files and of one master had
 before it, and it removes a file. It removes a file and adds it again with
 another text, makes two C sources C++ ones, one with most of its text and one
-with little, and keeps a file whose name git quotes. After the one commit
-master renames a file and, in the same commit, makes four: one with text it
-takes from the renamed file, one that is all text taken out of it, one as a
-copy, and one of short lines.
+with little, and keeps a file whose name git quotes. The commit that joins
+its two sides adds a file that no other commit adds. After the one commit
+master renames a file, and renames it again in a commit that also makes
+four: one with text it takes from the renamed file, one that is all text
+taken out of it, one as a copy, and one of short lines.
 
 Every statement in them is ten tokens that begin with a name and end with a
 number of its own. A run of ten tokens is then one statement, or holds the
@@ -118,6 +119,7 @@ MEASURED = (
     + statements("first_five", "whole_one")  # 40: as the first commit's, and not again for what a file that came in whole has of it
     + statements("since_thirteen", "base_three")  # 41: as a later commit's alone: what a first version has of it is its base's text
     + lines("late_one")  # 42: in the first version of a file master made after the history, which gives no file a first version
+    + statements("moved_two", "other_one", "other_two")  # 43: as the first commit's, of the other file, though more of it is another file's of the pinned commit
 )
 # One statement of the pinned commit's, which is too little for a row of the report; and none.
 SMALL = lines("base_two", "since_nine", "since_ten")
@@ -267,6 +269,8 @@ BRANCH = [
 # the side for its first parent. By date alone, and every commit here has one date, git then lists the
 # branch's first commit before the later ones of its other side.
 SIDE = {"src/app/side.cpp": lines("side_one")}
+# A file that the commit joining the two sides adds, and no other commit.
+JOINED = lines("joined_one")
 # What master does after the one commit, first in one commit. It renames the measured file and takes its last
 # statement out. It makes a file of two statements of its own and four the renamed file had just before, under
 # its old name: the first of the four runs on from a statement of the file's own, so its tokens are in runs of
@@ -275,12 +279,15 @@ SIDE = {"src/app/side.cpp": lines("side_one")}
 # is joined with a side of it that left after the first of those commits, the side as the first parent: by
 # date alone git lists the commit that made the file first before the one that made it again.
 LATE = lines("late_one", "late_two", "first_four", "first_five", "written_one", "written_two")
+# As it is measured: with a line written since, which ends in a statement the first commit carried in. The line
+# is no line of the first version, so only its runs say that it holds carried text.
+LATE_NOW = LATE + statements("since_fifteen", "written_two")
 SPLIT = lines("written_two")
 AFTERCOPY = SECOND + lines("after_one")
 # The copy as it is measured: with a line written since, which ends in a statement the copy carried in.
 COPY_NOW = AFTERCOPY + statements("since_fourteen", "base_four")
 MASTER = {
-    "src/app/moved.cpp": None,
+    "src/app/moving.cpp": None,
     "src/app/measured.cpp": respaced(FIRST + lines("written_one")),
     "src/app/late.cpp": LATE,
     "src/app/split.cpp": SPLIT,
@@ -290,10 +297,11 @@ MASTER = {
 }
 RELATE = lines("relate_two")
 # The files that are measured together, as the repository's list names them, and each as it is measured.
-SOURCES = ["measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone", "brief", "brieflate", "again", "relate", "kept", "part"]
+SOURCES = ["measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone", "brief", "brieflate", "again", "relate", "kept", "part", "joined"]
 FILES = [f"src/app/{name}.cpp" for name in SOURCES] + [QUOTED, "configs/app.yaml", "configs/second.yaml"]
 NOW = {
     "src/app/measured.cpp": MEASURED,
+    "src/app/late.cpp": LATE_NOW,
     "src/app/aftercopy.cpp": COPY_NOW,
     "src/app/small.cpp": SMALL,
     "src/app/alone.cpp": ALONE,
@@ -301,6 +309,7 @@ NOW = {
     "src/app/brieflate.cpp": BRIEFLATE_NOW,
     "src/app/again.cpp": AGAIN + lines("again_now"),
     "src/app/relate.cpp": RELATE + lines("relate_now"),
+    "src/app/joined.cpp": JOINED + lines("joined_now"),
     QUOTED: lines("quote_one", "quote_two", "quote_now"),
     "configs/app.yaml": CONFIG_NOW,
     "configs/second.yaml": SECOND_CONFIG_NOW,
@@ -359,7 +368,11 @@ def make(scratch):
     branch = [commit(root, message, files) for message, files in BRANCH]
     git(root, "checkout", "--quiet", "-b", "side", branch[0])
     commit(root, "a side of the branch, from its first commit", SIDE)
-    git(root, "merge", "--quiet", "--no-ff", "--message", "the two sides of the branch joined", "branch")
+    git(root, "merge", "--quiet", "--no-ff", "--no-commit", "branch")
+    # The commit that joins the two sides adds a file of its own: git shows no commit of the history adding it.
+    write(root, {"src/app/joined.cpp": JOINED})
+    git(root, "add", ".")
+    git(root, "commit", "--quiet", "--message", "the two sides of the branch joined, and a file with them")
     tip = git(root, "rev-parse", "HEAD").strip()
     # Master holds the branch as one commit: its tree, on the commit the branch left.
     squash = git(root, "commit-tree", tip + "^{tree}", "-p", fork, "-m", "the branch as one commit").strip()
@@ -367,6 +380,9 @@ def make(scratch):
     git(root, "reset", "--quiet", "--hard", squash)
     # A commit that changes nothing has the same tree: the one that holds the branch is the oldest with it.
     git(root, "commit", "--quiet", "--allow-empty", "--message", "nothing")
+    # Master renames the measured file a first time. The commit after it renames the file again and takes text
+    # out of it: what that commit carried into a new file is read from this file under the name it has here.
+    commit(root, "the file renamed a first time on master", {"src/app/moved.cpp": None, "src/app/moving.cpp": respaced(FIRST + lines("written_one", "written_two"))})
     after = [
         commit(root, "a rename and files after it", MASTER),
         commit(root, "a file master made goes", {"src/app/relate.cpp": None}),
@@ -436,12 +452,14 @@ def main():
             "Earlier releases: 1.0.0 (1 source files and 1 configuration files); 2.0.0 (1 source files and 0 configuration files); "
             "3.0.0 (1 source files and 0 configuration files).",
             f"History: {tip[:12]}, which {squash[:12]} holds as one commit; its commits added 20 source files and 2 configuration files.",
-            f"Measured together: 21 files, the 21 of {LIST}. Printed: 21.",
+            f"Measured together: 22 files, the 22 of {LIST}. Printed: 22.",
             "| File | Lines | Its base at the pinned commit | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
-            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 10 | 10"),
+            "| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "Lines outside a file's base, and what holds their text:",
+            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 11 | 10"),
             row("src/app/second.cpp", SECOND, release, "1 | 0 | 0 | 2 | 0", f"`src/apps/sample/sample.c`, {thin}"),
             row("src/app/taken.cpp", RELEASES["1.0.0"] + lines("written_three"), release, "1 | 1 | 5 | 0 | 1", f"`includes/public.h`, {thin}"),
-            row("src/app/late.cpp", LATE, release, "0 | 0 | 0 | 4 | 2"),
+            row("src/app/late.cpp", LATE_NOW, release, "0 | 0 | 0 | 4 | 3"),
             row("src/app/split.cpp", SPLIT, release, "0 | 0 | 0 | 0 | 1"),
             row("src/app/thick.cpp", THICK, release, "0 | 0 | 0 | 11 | 0"),
             row("src/app/thin.cpp", THIN, release, "0 | 0 | 0 | 11 | 0"),
@@ -456,8 +474,9 @@ def main():
             row("src/app/relate.cpp", NOW["src/app/relate.cpp"], release, "0 | 0 | 0 | 1 | 1"),
             row("src/app/kept.cpp", KEPT_CPP, release, "0 | 0 | 0 | 4 | 2"),
             row("src/app/part.cpp", PART_CPP, release, "0 | 0 | 0 | 6 | 0"),
+            row("src/app/joined.cpp", NOW["src/app/joined.cpp"], release, "0 | 0 | 0 | 1 | 1"),
             row(QUOTED, NOW[QUOTED], release, "0 | 0 | 0 | 2 | 1"),
-            "| **19 files** | **150** | | | | **14** | **8** | **13** | **68** | **44** |",
+            "| **20 files** | **154** | | | | **14** | **8** | **13** | **70** | **46** |",
             # The configuration files, by the line: the base is the one of the pinned commit that has the most of the
             # file's lines, three of its nine and of the base's six. A comment line and a blank one are not counted.
             "Configuration files, by the line: comment lines and blank lines are left out, and white space is collapsed.",
@@ -468,20 +487,25 @@ def main():
         if status != 0:
             failures.append(f"the script failed on a tree it should measure:\n{output}")
         failures += [f"the script did not print `{line}`:\n{output}" for line in expected if line not in output.splitlines()]
+        # The sources' table has no title, and nothing is printed in its place.
+        if "None" in output.splitlines():
+            failures.append(f"the script printed a title that the sources' table does not have:\n{output}")
         # What it says of each file under the table, whole: a line more or a line less is a failure too.
         sections = {
-            # The measured file: found through a rename on master, the one commit, a rename on the branch and a move git does not see.
+            # The measured file: found through two renames on master, the one commit, a rename on the branch and a move git does not see.
             "src/app/measured.cpp": [
                 f"- `src/app/measured.cpp`: first committed by {taken[:9]} as `src/app/src/first.c`",
                 "  - elsewhere in 4.0, 6 lines: 9-11 (src/apps/other/other.c), 12 (src/apps/third/third.c), 13 (includes/public.h), 32 (src/apps/third/third.c)",
                 "  - earlier only, 7 lines, 1 of them with a token of the file's first version: 14-15 (1.0.0, 2.0.0), 16 (3.0.0), 18 (1.0.0), 26 (1.0.0), 29 (1.0.0), 31 (2.0.0)",
                 f"{first} 7 lines: 19-20, 23, 27, 30, 34, 40",
-                f"{other} 3 lines: 21 (src/app/second.cpp), 33 (src/app/second.cpp), 39 (src/app/second.cpp)",
+                # Line 43 is named for the measured file whose first version has it, not for the file of the pinned
+                # commit that holds more of the line.
+                f"{other} 4 lines: 21 (src/app/second.cpp), 33 (src/app/second.cpp), 39 (src/app/second.cpp), 43 (src/app/second.cpp)",
                 # Every line of it is a statement of ten tokens or two: a run tells each, and none is left to the whole line.
                 f"{whole_line} 0 lines: none",
                 # The upper bound is the first commit's ten lines, whatever the history's last tree has of them, and the two it alone
                 # counts: a later commit's lines with later text that a file added whole has. Line 40 is counted once, and line 41 not.
-                f"{bound} 2 lines, which makes it 12: 22, 25",
+                f"{bound} 2 lines, which makes it 13: 22, 25",
             ],
             "src/app/second.cpp": [
                 f"- `src/app/second.cpp`: first committed by {taken[:9]} as `src/app/second.cpp`",
@@ -512,7 +536,8 @@ def main():
                 f"{first} 3 lines: 1-3",
                 f"{other} 1 lines: 4 (src/app/measured.cpp)",
                 f"{whole_line} 0 lines: none",
-                f"{carried} 2 lines: 5-6",
+                # Line 7 was written since, and ends in a statement the first commit carried in.
+                f"{carried} 3 lines: 5-7",
                 f"{bound} 1 lines, which makes it 5: 5",
             ],
             # All of this one is text the commit took out of the measured file: none of it is the file's own.
@@ -665,6 +690,17 @@ def main():
                 f"{whole_line} 0 lines: none",
                 f"{bound} 0 lines, which makes it 6: none",
             ],
+            # The file that only the commit joining the branch's sides adds: the history's commits say nothing of
+            # it, so it is as the one commit has it, and all of that is its first version.
+            "src/app/joined.cpp": [
+                f"- `src/app/joined.cpp`: first committed by {squash[:9]} as `src/app/joined.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 1 lines: 1",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 1: none",
+            ],
             # A name git puts in quotes: read as it is, with its first version. Its second line is in another
             # measured file's first version as well as in its own, and is its own.
             QUOTED: [
@@ -719,19 +755,19 @@ def main():
         # each row and each file's lines are what they were with all of them printed.
         named = ["src/app/measured.cpp", "src/app/brief.cpp", "configs/app.yaml"]
         status, output = run("--upstream", str(checkout), *told, *named)
-        if status != 0 or f"Measured together: 21 files, the 21 of {LIST}. Printed: 3." not in output.splitlines():
+        if status != 0 or f"Measured together: 22 files, the 22 of {LIST}. Printed: 3." not in output.splitlines():
             failures.append(f"three files named: not measured with the files of the list, or not said to be:\n{output}")
         for name in named:
             for wanted in [line for line in full.splitlines() if line.startswith(f"| `{name}` |")] + sections[name]:
                 if wanted not in output.splitlines():
                     failures.append(f"three files named: measured with the list, `{name}` did not give `{wanted}` again:\n{output}")
-        if any(line.startswith("| `src/app/second.cpp` |") for line in output.splitlines()) or "| **19 files** |" in output:
+        if any(line.startswith("| `src/app/second.cpp` |") for line in output.splitlines()) or "| **20 files** |" in output:
             failures.append(f"three files named: more than those three were printed:\n{output}")
         # A file the list does not name is measured beside its files, and the script says so.
         write(root, {"src/app/extra.cpp": lines("moved_one", "extra_one")})
         status, output = run("--upstream", str(checkout), *told, "src/app/extra.cpp")
         wanted = [
-            f"Measured together: 22 files, the 21 of {LIST} and 1 named beside them. Printed: 1.",
+            f"Measured together: 23 files, the 22 of {LIST} and 1 named beside them. Printed: 1.",
             row("src/app/extra.cpp", lines("moved_one", "extra_one"), release, "0 | 0 | 0 | 1 | 1"),
             f"{other} 1 lines: 1 (src/app/second.cpp)",
         ]
@@ -742,21 +778,34 @@ def main():
         status, output = run("--upstream", str(checkout), *told, "--together", str(scratch / "alone.txt"))
         expected = [
             f"Measured together: 1 files, the 1 of {scratch / 'alone.txt'}. Printed: 1.",
-            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 7 | 13"),
+            row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 7 | 14"),
             f"{other} 0 lines: none",
-            f"{bound} 4 lines, which makes it 11: 21-22, 25, 33",
+            f"{bound} 5 lines, which makes it 12: 21-22, 25, 33, 43",
         ]
         failures += [f"measured by itself, the measured file did not give `{line}`:\n{output}" for line in expected if status != 0 or line not in output.splitlines()]
+        # One source and no configuration file: no row of totals, and no table for a kind of which nothing is printed.
+        if "| **1 files** |" in output or "Configuration files, by the line" in output:
+            failures.append(f"measured by itself, the measured file got a row of totals, or a table of configuration files:\n{output}")
         # In place of the pinned commit, sources in a directory: the pinned commit's src/ alone, as an
         # installed SDK has it. The line that only a header outside src/ has is then in an earlier release only,
         # and the configuration file's line that only a file outside src/ has is a later commit's.
         write(scratch / "installed", {"version": "Version: 4.0.0\n", **{"sources/" + name[4:]: text for name, text in UPSTREAM.items() if name.startswith("src/")}})
         status, output = run("--sdk-sources", str(scratch / "installed/sources"), *told)
-        wanted = "| `src/app/measured.cpp` | 42 | `apps/sample/sample.c` |"
-        if status != 0 or not any(line.startswith(wanted) and line.endswith("| 6 | 5 | 8 | 10 | 10 |") for line in output.splitlines()) or "13-15 (1.0.0, 2.0.0)" in output or "13 (1.0.0)" not in output:
+        wanted = "| `src/app/measured.cpp` | 43 | `apps/sample/sample.c` |"
+        said = f"Against the sources of DeepStream 4.0.0 under {scratch / 'installed/sources'}, which are not the pin's: 5 source files and 2 configuration files."
+        if status != 0 or not any(line.startswith(wanted) and line.endswith("| 6 | 5 | 8 | 11 | 10 |") for line in output.splitlines()) or "13-15 (1.0.0, 2.0.0)" in output or "13 (1.0.0)" not in output:
             failures.append(f"sources in a directory were not measured against in place of the pinned commit:\n{output}")
+        if said not in output.splitlines():
+            failures.append(f"sources in a directory: the script did not say `{said}`:\n{output}")
         if "| `configs/app.yaml` | 12 | `apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 1 | 3 |" not in output.splitlines():
             failures.append(f"configuration files in a directory were not measured against in place of the pinned commit's:\n{output}")
+        # A configuration file that has no line of any configuration file of the pinned commit has no base.
+        try:
+            based = measured_by.closest_config({})
+        except ValueError as error:
+            based = error
+        if based is not None:
+            failures.append(f"a configuration file that shares no line with the pinned commit's: given a base, or not measured: {based}")
         # A first version that git cannot give stops the script, where the caller did not say what to take in
         # its place: read as empty it would make every line of the file a later commit's.
         history = measured_by.History(root, tip)

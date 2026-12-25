@@ -1,7 +1,10 @@
 # Files that third_party/deepstream/MANIFEST holds to a hash are bytes to git,
 # not text: no line end is converted when one is checked out or committed,
-# whatever core.autocrlf says. They are the files the manifest names with a
-# `replaces` line, the pin's own directory, and the patches both builds apply.
+# whatever core.autocrlf says. The patterns below match those files and no
+# other: the files the manifest names with a `replaces` line, one to a line;
+# the pin's copies, which are its LICENSE and everything under includes/, src/
+# and patches/; and the four patches both builds apply. The pin's BUILD.bazel,
+# MANIFEST and README.md are this repository's own text and are not listed.
 # A file that gets a `replaces` line gets its line here and in
 # .clang-format-ignore.
 src/apps/apps-common/deepstream_app_version.h -text
@@ -18,7 +21,10 @@ src/apps/apps-common/deepstream_preprocess.h -text
 src/apps/apps-common/deepstream_segvisual.h -text
 src/apps/apps-common/deepstream_segvisual_bin.cpp -text
 src/apps/apps-common/deepstream_tiled_display.h -text
-third_party/deepstream/** -text
+third_party/deepstream/LICENSE -text
+third_party/deepstream/includes/** -text
+third_party/deepstream/src/** -text
+third_party/deepstream/patches/** -text
 src/apps/apps-common/nvstreammux_lossless.patch -text
 src/apps/apps-common/nvstreammux_p010_caps.patch -text
 src/apps/apps-common/nvstreammux_lossless_state.patch -text
