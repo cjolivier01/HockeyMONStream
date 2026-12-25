@@ -2372,15 +2372,22 @@ this section held, and says where that outline was wrong. In short:
   December 24, on his word "do what you think should be done"
   ([the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)).
   The residue is read as his and listed unit by unit. A line that only an
-  earlier release has takes 9.2's text where NVIDIA's object stays equal,
-  and otherwise stays and is listed. A rebuilt file is `Apache-2.0 AND
-  GPL-3.0-or-later`. `--version` says 9.2.0. `WebRtcSignaling.cpp` loses
-  the tag. The source bin and the sink bin are not rebuilt. The six places
-  where the two applications differ on purpose are kept behind their seams,
-  the admission of a seek among them. Until the cutover a change confined
-  to the application's own files has its AMD half in the one application's
-  units and is not also built into the launcher. No AMD package ships from
-  the launcher. The tag `history/pre-squash-pull-2` keeps the history.
+  earlier release has is tried one at a time and takes 9.2's text where
+  there is one and NVIDIA's object stays equal; otherwise it stays and is
+  listed. A rebuilt file is `Apache-2.0 AND GPL-3.0-or-later`. `--version`
+  says 9.2.0. `WebRtcSignaling.cpp` loses the tag, and the 108 lines that
+  came with its first commit on master are listed. The source bin and the
+  sink bin are not rebuilt. The six places where the two applications
+  differ on purpose are kept behind their seams, the admission of a seek
+  among them. The seek's other answers are not kept: a reading of the plan
+  found five that the launcher gives its own way, and by a choice made the
+  same day on the same word the seek on AMD gives the application's from
+  unit 29 on, each listed there as a change of AMD behaviour. Until the
+  cutover the runtime half of a change that lives in the application's own
+  files has its AMD half in the one application's units and is not also
+  built into the launcher; its pull request names the seam and the unit,
+  and adds the row to the cutover's gate. No AMD package ships from the
+  launcher. The tag `history/pre-squash-pull-2` keeps the history.
 - **SDK calls.** The application's files make 60 calls to 37 SDK functions.
   None is closed in a file AMD compiles. 21 calls are to functions the pin
   does not hold. Version printing gets an AMD answer. Smart record, the
@@ -3311,10 +3318,10 @@ The AMD launcher stays tested through cutover.
     surface is spiked before this milestone is committed.
 12. **Retire the AMD launcher,** unit 34: both of its runners,
     `AmdPipelineApp.cpp`, the loop of `StreamingProgram.cpp`, its
-    configuration resolvers and its second calibration staging, 14,441 lines
+    configuration resolvers and its second calibration staging, 14,320 lines
     with the default runner's graph. The element shell that `hmrinkmap` uses
-    on both backends and the detector that `hminfer` runs are not part of
-    that. What became a seam's AMD side stays, and so do the VA fixes:
+    on both backends, the detector that `hminfer` runs and the clean that
+    starts no runtime are not part of that. What became a seam's AMD side stays, and so do the VA fixes:
     `EncodedColorimetry`, render-node
     selection, the unused-stream valves, the `vapostproc` NULL cycle and the
     seek-prefix discard in `VaVideoReader`.

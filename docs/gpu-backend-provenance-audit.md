@@ -235,9 +235,11 @@ and answered "one application", and then "i want one application"
 ([the record](gpu-backend-parity-design.md#open-questions-for-the-owner)).
 What that answer covers of text that is in no release at all is not read
 into it. It was the first of ten things the plan left to him. Shown the ten
-the same day, he answered "do what you think should be done", and then "do
-what you think should be done wrt 1-10". The plan's units proceed on the
-reading that the text is his, and each lists its own such lines in its
-description
+the same day, with a recommendation beside some of them, he answered "do
+what you think should be done", and then "do what you think should be done
+wrt 1-10". So the choices are the plan's own, made on that word, and each
+is his to overrule. The plan's units proceed on the reading that the text
+is his, and each lists its own such lines in its description, which he
+reads when he merges it
 ([the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)).
 No unit of the plan needs the three held-out files.
