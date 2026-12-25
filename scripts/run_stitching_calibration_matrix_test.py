@@ -306,13 +306,19 @@ class ProcessGroupTest(unittest.TestCase):
         time.sleep(0.02)
 
   def test_external_sigint_and_sigterm_are_forwarded(self) -> None:
-    for forwarded_signal in (signal.SIGINT, signal.SIGTERM):
-      with self.subTest(signal=forwarded_signal), tempfile.TemporaryDirectory(
+    # A signal can arrive while the pipeline runs and the matrix is still on its
+    # way back from starting it. The held cases keep the matrix there until the
+    # signal has been sent: it is forwarded all the same, and no pipeline is left.
+    for forwarded_signal, held in (
+        (signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGINT, True), (signal.SIGTERM, True)
+    ):
+      with self.subTest(signal=forwarded_signal, held=held), tempfile.TemporaryDirectory(
           prefix="matrix-forward-signal-test-"
       ) as root_text:
         root = Path(root_text)
         marker = root / "forwarded"
         ready = root / "ready"
+        signalled = root / "signalled"
         pipeline_pid = root / "pipeline.pid"
         pipeline = root / "pipeline"
         pipeline.write_text(
@@ -335,9 +341,19 @@ class ProcessGroupTest(unittest.TestCase):
                 f"""
                 import argparse
                 from pathlib import Path
+                import subprocess
                 import sys
+                import time
                 sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
                 import run_stitching_calibration_matrix as matrix
+                class Held(subprocess.Popen):
+                    def __init__(self, *arguments, **keywords):
+                        super().__init__(*arguments, **keywords)
+                        deadline = time.monotonic() + 30
+                        while not Path({str(signalled)!r}).exists() and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                if {held!r}:
+                    matrix.subprocess.Popen = Held
                 args = argparse.Namespace(
                     control_point_matcher="akaze-hamming",
                     control_points=900, frame_count=4, max_live_canvas_dimension=2048,
@@ -361,6 +377,7 @@ class ProcessGroupTest(unittest.TestCase):
             time.sleep(0.02)
           self.assertTrue(ready.exists())
           os.kill(process.pid, forwarded_signal)
+          signalled.write_text("", encoding="utf-8")
           stdout, stderr = process.communicate(timeout=5)
           self.assertNotEqual(process.returncode, 0, (stdout, stderr))
           self.assertEqual(

@@ -604,21 +604,20 @@ def run_state(
   termination_lock = threading.RLock()
   force_kill_timers: list[threading.Timer] = []
   external_signal_received = threading.Event()
-  process = subprocess.Popen(
-      command,
-      cwd=args.workspace,
-      env=environment,
-      stdout=subprocess.PIPE,
-      stderr=subprocess.STDOUT,
-      text=True,
-      errors="replace",
-      start_new_session=True,
-      bufsize=1,
-  )
-  process_group_id = process.pid
+  # A signal is forwarded once the pipeline has its process group and this
+  # function its cleanup around it. One that arrives while the pipeline is being
+  # started waits for that: the handler it had before would end this process and
+  # leave the pipeline running, and forwarding it outside the cleanup would end
+  # this process before the pipeline has stopped.
+  deferred_signals: list[int] = []
+  forwarding = False
+  process_group_id = 0
   previous_signal_handlers: dict[int, object] = {}
 
   def forward_external_signal(signal_number: int, _frame: object) -> None:
+    if not forwarding:
+      deferred_signals.append(signal_number)
+      return
     external_signal_received.set()
     signal_process_group(process_group_id, signal_number)
     if signal_number == signal.SIGINT:
@@ -629,6 +628,26 @@ def run_state(
     for signal_number in (signal.SIGINT, signal.SIGTERM):
       previous_signal_handlers[signal_number] = signal.getsignal(signal_number)
       signal.signal(signal_number, forward_external_signal)
+  try:
+    process = subprocess.Popen(
+        command,
+        cwd=args.workspace,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+        bufsize=1,
+    )
+  except BaseException:
+    # No pipeline to forward to: a signal that waited goes to the handler it had.
+    for signal_number, previous_handler in previous_signal_handlers.items():
+      signal.signal(signal_number, previous_handler)
+    if deferred_signals:
+      signal.raise_signal(deferred_signals[0])
+    raise
+  process_group_id = process.pid
 
   def terminate_running(marker: threading.Event | None = None, failure: str = "") -> bool:
     with termination_lock:
@@ -665,6 +684,9 @@ def run_state(
   timeout_thread.start()
   resource_thread.start()
   try:
+    forwarding = True
+    if deferred_signals:
+      forward_external_signal(deferred_signals[0], None)
     with log_path.open("w", encoding="utf-8") as log:
       assert process.stdout is not None
       for line in process.stdout:
