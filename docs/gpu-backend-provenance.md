@@ -37,19 +37,19 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 
 | File | Our notice | Lines | Closest SDK file | Of ours | Of theirs | Any SDK file | That file's licence today |
 | --- | --- | ---: | --- | ---: | ---: | ---: | --- |
-| `src/apps/apps-common/deepstream_c2d_msg.h` | LicenseRef-NvidiaProprietary | 52 | `apps/common/includes/deepstream_c2d_msg.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_c2d_msg_util.h` | LicenseRef-NvidiaProprietary | 46 | `apps/common/includes/deepstream_c2d_msg_util.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dewarper.h` | LicenseRef-NvidiaProprietary | 51 | `apps/common/includes/deepstream_dewarper.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | LicenseRef-NvidiaProprietary | 142 | `apps/common/src/deepstream_dewarper_bin.c` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dsanalytics.cpp` | LicenseRef-NvidiaProprietary | 57 | `apps/common/src/deepstream_dsanalytics.c` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dsanalytics.h` | LicenseRef-NvidiaProprietary | 44 | `apps/common/includes/deepstream_dsanalytics.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_image_save.h` | LicenseRef-NvidiaProprietary | 38 | `apps/common/includes/deepstream_image_save.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_osd.h` | LicenseRef-NvidiaProprietary | 72 | `apps/common/includes/deepstream_osd.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_preprocess.cpp` | LicenseRef-NvidiaProprietary | 57 | `apps/common/src/deepstream_preprocess.c` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_preprocess.h` | LicenseRef-NvidiaProprietary | 55 | `apps/common/includes/deepstream_preprocess.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_segvisual.h` | LicenseRef-NvidiaProprietary | 56 | `apps/common/includes/deepstream_segvisual.h` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | LicenseRef-NvidiaProprietary | 83 | `apps/common/src/deepstream_segvisual_bin.c` | 100% | 100% | 100% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_tiled_display.h` | LicenseRef-NvidiaProprietary | 78 | `apps/common/includes/deepstream_tiled_display.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | Apache-2.0 | 58 | `apps/common/includes/deepstream_c2d_msg.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | Apache-2.0 | 55 | `apps/common/includes/deepstream_c2d_msg_util.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dewarper.h` | Apache-2.0 | 59 | `apps/common/includes/deepstream_dewarper.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | Apache-2.0 | 144 | `apps/common/src/deepstream_dewarper_bin.c` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | Apache-2.0 | 69 | `apps/common/src/deepstream_dsanalytics.c` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | Apache-2.0 | 53 | `apps/common/includes/deepstream_dsanalytics.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_image_save.h` | Apache-2.0 | 45 | `apps/common/includes/deepstream_image_save.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_osd.h` | Apache-2.0 | 80 | `apps/common/includes/deepstream_osd.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | Apache-2.0 | 67 | `apps/common/src/deepstream_preprocess.c` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_preprocess.h` | Apache-2.0 | 64 | `apps/common/includes/deepstream_preprocess.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_segvisual.h` | Apache-2.0 | 64 | `apps/common/includes/deepstream_segvisual.h` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | Apache-2.0 | 95 | `apps/common/src/deepstream_segvisual_bin.c` | 100% | 100% | 100% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_tiled_display.h` | Apache-2.0 | 89 | `apps/common/includes/deepstream_tiled_display.h` | 100% | 100% | 100% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_c2d_msg.cpp` | LicenseRef-NvidiaProprietary | 190 | `apps/common/src/deepstream_c2d_msg.c` | 98% | 99% | 99% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | LicenseRef-NvidiaProprietary | 100 | `apps/common/src/deepstream_osd_bin.c` | 97% | 98% | 97% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_secondary_preprocess.cpp` | LicenseRef-NvidiaProprietary | 289 | `apps/common/src/deepstream_secondary_preprocess.c` | 96% | 99% | 96% | Apache-2.0 |
@@ -131,10 +131,10 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | none recognised | 1,774 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 10% | Apache-2.0 |
 | `src/apps/hstream-cli/PipelineApp.cpp` | none recognised | 11,209 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
 
-93 files are listed; 58 of them carry `LicenseRef-NvidiaProprietary` and 35 do not.
+93 files are listed; 45 of them carry `LicenseRef-NvidiaProprietary` and 48 do not.
 
-Of the 62 tagged files outside tests: 13 have at least 99.5% of their runs in one SDK
-file, 52 have more than half, and 52% of all their distinct runs occur somewhere
+Of the 48 tagged files outside tests: 0 have at least 99.5% of their runs in one SDK
+file, 39 have more than half, and 50% of all their distinct runs occur somewhere
 in the SDK sources. These are shares of distinct runs, not of lines or of
 tokens, and the measure says nothing about the rest of a file.
 
@@ -142,7 +142,6 @@ Files under `src/` that carry the tag and are not listed, because what they
 share with any one SDK file does not make a row:
 
 - `src/apps/apps-common/WebRtcSignaling.cpp`
-- `src/apps/apps-common/deepstream_app_version.h`
 - `src/apps/apps-common/deepstream_audio_classifier.h`
 - `src/apps/apps-common/deepstream_dsfieldmask.h`
 
@@ -179,6 +178,58 @@ releases, and each release is searched whole.
 
 | File | Release | Closest file | Of ours | Its licence then | Not under the tag | Of ours | Its licence then |
 | --- | --- | --- | ---: | --- | --- | ---: | --- |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | 7.1.0 | `apps/apps-common/includes/deepstream_c2d_msg.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | 8.0.0 | `apps/apps-common/includes/deepstream_c2d_msg.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | 9.1.1 | `apps/common/includes/deepstream_c2d_msg.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | 9.2.0 | `apps/common/includes/deepstream_c2d_msg.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | 7.1.0 | `apps/apps-common/includes/deepstream_c2d_msg_util.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | 8.0.0 | `apps/apps-common/includes/deepstream_c2d_msg_util.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | 9.1.1 | `apps/common/includes/deepstream_c2d_msg_util.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | 9.2.0 | `apps/common/includes/deepstream_c2d_msg_util.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dewarper.h` | 7.1.0 | `apps/apps-common/includes/deepstream_dewarper.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dewarper.h` | 8.0.0 | `apps/apps-common/includes/deepstream_dewarper.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dewarper.h` | 9.1.1 | `apps/common/includes/deepstream_dewarper.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dewarper.h` | 9.2.0 | `apps/common/includes/deepstream_dewarper.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_dewarper_bin.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_dewarper_bin.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | 9.1.1 | `apps/common/src/deepstream_dewarper_bin.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | 9.2.0 | `apps/common/src/deepstream_dewarper_bin.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_dsanalytics.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_dsanalytics.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | 9.1.1 | `apps/common/src/deepstream_dsanalytics.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | 9.2.0 | `apps/common/src/deepstream_dsanalytics.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | 7.1.0 | `apps/apps-common/includes/deepstream_dsanalytics.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | 8.0.0 | `apps/apps-common/includes/deepstream_dsanalytics.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | 9.1.1 | `apps/common/includes/deepstream_dsanalytics.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | 9.2.0 | `apps/common/includes/deepstream_dsanalytics.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_image_save.h` | 7.1.0 | `apps/apps-common/includes/deepstream_image_save.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_image_save.h` | 8.0.0 | `apps/apps-common/includes/deepstream_image_save.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_image_save.h` | 9.1.1 | `apps/common/includes/deepstream_image_save.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_image_save.h` | 9.2.0 | `apps/common/includes/deepstream_image_save.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_osd.h` | 7.1.0 | `apps/apps-common/includes/deepstream_osd.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_osd.h` | 8.0.0 | `apps/apps-common/includes/deepstream_osd.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_osd.h` | 9.1.1 | `apps/common/includes/deepstream_osd.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_osd.h` | 9.2.0 | `apps/common/includes/deepstream_osd.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_preprocess.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_preprocess.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | 9.1.1 | `apps/common/src/deepstream_preprocess.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | 9.2.0 | `apps/common/src/deepstream_preprocess.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_preprocess.h` | 7.1.0 | `apps/apps-common/includes/deepstream_preprocess.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_preprocess.h` | 8.0.0 | `apps/apps-common/includes/deepstream_preprocess.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_preprocess.h` | 9.1.1 | `apps/common/includes/deepstream_preprocess.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_preprocess.h` | 9.2.0 | `apps/common/includes/deepstream_preprocess.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_segvisual.h` | 7.1.0 | `apps/apps-common/includes/deepstream_segvisual.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_segvisual.h` | 8.0.0 | `apps/apps-common/includes/deepstream_segvisual.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_segvisual.h` | 9.1.1 | `apps/common/includes/deepstream_segvisual.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_segvisual.h` | 9.2.0 | `apps/common/includes/deepstream_segvisual.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_segvisual_bin.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_segvisual_bin.c` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | 9.1.1 | `apps/common/src/deepstream_segvisual_bin.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | 9.2.0 | `apps/common/src/deepstream_segvisual_bin.c` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_tiled_display.h` | 7.1.0 | `apps/apps-common/includes/deepstream_tiled_display.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_tiled_display.h` | 8.0.0 | `apps/apps-common/includes/deepstream_tiled_display.h` | 100% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_tiled_display.h` | 9.1.1 | `apps/common/includes/deepstream_tiled_display.h` | 100% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_tiled_display.h` | 9.2.0 | `apps/common/includes/deepstream_tiled_display.h` | 100% | Apache-2.0 | the same | | |
 | `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 95% | MIT | the same | | |
 | `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 94% | MIT | the same | | |
 | `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 93% | Apache-2.0 | the same | | |
@@ -320,4 +371,4 @@ releases, and each release is searched whole.
 | `src/apps/hstream-cli/PipelineApp.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
 | `src/apps/hstream-cli/PipelineApp.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
 
-35 files are followed through 4 releases.
+48 files are followed through 4 releases.

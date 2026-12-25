@@ -28,14 +28,59 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. The NVIDIA build also compiles proprietary source into
-  the CLI. Redistributing a combined binary requires permission for the
-  combination under all applicable licenses.
+  own license terms. 53 files carry the tag: 48 C++ sources and headers
+  under `src/apps/apps-common`, `src/apps/hstream-cli` and
+  `src/gst-plugins/gst-fieldmask`, four configuration files under
+  `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
+  the tagged sources into the CLI and into what links the same libraries.
+  Redistributing a combined binary requires permission for the
+  combination under all applicable licenses. No ROCm build compiles or
+  ships a tagged file: `bazel/licence.bzl` fails one that names any but the
+  one structural file it lists.
+- Fourteen files of the NVIDIA application are NVIDIA's published
+  Apache-2.0 files and no longer carry the tag. They are listed under
+  [DeepStream application files](#deepstream-application-files).
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
   depend on the distribution's Hugin tools. Consult the notices accompanying
   older releases that bundled Hugin.
+
+## DeepStream application files
+
+The NVIDIA application began from the samples of DeepStream 7.1, which were
+proprietary then. NVIDIA has published the samples under Apache-2.0 since
+DeepStream 9.1. A file listed here is the file of
+`github.com/NVIDIA/DeepStream` at tag `v9.2.0` byte for byte, under the name
+this repository gives it. It carries upstream's Apache-2.0 notice, because
+it is upstream's file, and `third_party/deepstream/LICENSE` is its licence.
+`third_party/deepstream/MANIFEST` records each with a `replaces` line and its
+SHA-256, and `scripts/sync_deepstream_sources.py --check` holds the file to
+that hash. The upstream paths are from the root of NVIDIA's repository.
+
+| HockeyMONStream file | File at `v9.2.0` |
+| --- | --- |
+| `src/apps/apps-common/deepstream_app_version.h` | `src/apps/common/includes/deepstream_app_version.h` |
+| `src/apps/apps-common/deepstream_c2d_msg.h` | `src/apps/common/includes/deepstream_c2d_msg.h` |
+| `src/apps/apps-common/deepstream_c2d_msg_util.h` | `src/apps/common/includes/deepstream_c2d_msg_util.h` |
+| `src/apps/apps-common/deepstream_dewarper.h` | `src/apps/common/includes/deepstream_dewarper.h` |
+| `src/apps/apps-common/deepstream_dewarper_bin.cpp` | `src/apps/common/src/deepstream_dewarper_bin.c` |
+| `src/apps/apps-common/deepstream_dsanalytics.cpp` | `src/apps/common/src/deepstream_dsanalytics.c` |
+| `src/apps/apps-common/deepstream_dsanalytics.h` | `src/apps/common/includes/deepstream_dsanalytics.h` |
+| `src/apps/apps-common/deepstream_image_save.h` | `src/apps/common/includes/deepstream_image_save.h` |
+| `src/apps/apps-common/deepstream_osd.h` | `src/apps/common/includes/deepstream_osd.h` |
+| `src/apps/apps-common/deepstream_preprocess.cpp` | `src/apps/common/src/deepstream_preprocess.c` |
+| `src/apps/apps-common/deepstream_preprocess.h` | `src/apps/common/includes/deepstream_preprocess.h` |
+| `src/apps/apps-common/deepstream_segvisual.h` | `src/apps/common/includes/deepstream_segvisual.h` |
+| `src/apps/apps-common/deepstream_segvisual_bin.cpp` | `src/apps/common/src/deepstream_segvisual_bin.c` |
+| `src/apps/apps-common/deepstream_tiled_display.h` | `src/apps/common/includes/deepstream_tiled_display.h` |
+
+The sources among them are C upstream and are compiled here as C++.
+`deepstream_app_version.h` gives the version `hstream-cli --version` prints
+as "deepstream-app version": 9.2.0.
+
+The manifest can also record a file as rebuilt on an upstream file. No file
+is recorded that way yet.
 
 ## DeepStream MIT sample material
 

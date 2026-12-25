@@ -146,7 +146,8 @@ under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
 line. The files listed so far are `replaces` files, all of them under
-`src/apps/apps-common`. No file is listed as `rebuilt` yet.
+`src/apps/apps-common`: `LICENSING.md` names each with its upstream path. No
+file is listed as `rebuilt` yet.
 
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's
