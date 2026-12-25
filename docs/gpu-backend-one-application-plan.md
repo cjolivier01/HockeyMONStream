@@ -14,17 +14,23 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation: nothing here is
-built. Everything merged up to December 24 was built as two applications, and
+under "Route 1, if chosen". It is ahead of implementation. Of its units only
+[the first](#unit-1-the-manifest-and-the-tools) is built, the manifest's two
+kinds of line and the tools, and it changes no file of the application.
+Everything merged up to December 24 was built as two applications, and
 [what the ROCm build does](amd-gpu.md) is unchanged by this document.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
 7.1.0, 8.0.0 and 9.1.1, the tag `v9.2.0` of `github.com/NVIDIA/DeepStream`,
-and this repository's own history. Master has moved since, to `89bf94992`
+and this repository's own history. Master has moved since, to `de0d25c2f`
 when this was last changed. Nothing after `a565d5625` changes the four
-shared files or the 70 files measured, so the counts and the line numbers
-hold there too. The scripts are
+shared files, so their counts and line numbers hold there too. Of the 70
+files measured one has changed: `50b2ab7c6` of December 24, 2026 changed
+`A/WebRtcSignaling.cpp`. This document's numbers for that file are of the
+file as it was at `a565d5625`, and
+[unit 1](#unit-1-the-manifest-and-the-tools) has what the script gives for
+it now. The other 69 are as they were. The scripts are
 on the development hosts' shared home, under
 `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
 into the repository.
@@ -1110,13 +1116,23 @@ Checks: `//scripts:deepstream_pin_test`,
 `//scripts:sync_deepstream_sources_test`, the residue script's test, on a
 CUDA host, on `rocky` and in the Jetson configuration. The residue script,
 run on a development host, reproduces the tables of this document when it
-is given what they were measured against, the tag's `src/` as a directory:
-every cell but one share, which the tables round twice
-(`A/deepstream_secondary_preprocess.h`, 93%). With `--upstream` it also
-reads the 762 source files the tag has outside `src/`, 745 of them under
-`includes/`, and their text counts as elsewhere in 9.2. Over the 51 files
-to rebuild that is 73 lines more: 1,403 elsewhere in 9.2, 61 earlier only,
-353 of residue, 11,935 from later commits, and 622 by the upper bound.
+is given what they were measured against, the tag's `src/` as a directory
+and the 70 files as they were at `a565d5625`: every cell but one share,
+which the tables round twice (`A/deepstream_secondary_preprocess.h`, 93%).
+With `--upstream` it also reads the 762 source files the tag has outside
+`src/`, 745 of them under `includes/`, and their text counts as elsewhere
+in 9.2. Over the 51 files to rebuild that is 73 lines more: 1,403 elsewhere
+in 9.2, 61 earlier only, 353 of residue, 11,935 from later commits, and 622
+by the upper bound.
+
+The script measures a file as the checkout has it, so it follows a file
+that master changes. `A/WebRtcSignaling.cpp`, which is none of the 51, is
+882 lines since `50b2ab7c6`, 702 of them code. Against the tag's `src/`, 7
+are in its base, 31 elsewhere in 9.2, none earlier only, 108 the first
+commit's and 556 later commits'. 463 of the 556 hold text its first commit
+carried in from another measured file, which leaves 93 written since. The
+first commit's lines number 108 as before, 105 of them the same text at
+other line numbers, and the upper bound is 112 as before.
 
 Gate: the pin and tooling rows of the design. NVIDIA deliverables hash-equal
 to base under `--config=opt` and `--config=opt --config=jetson`: the mux's
