@@ -147,6 +147,15 @@ browser audio transport. CPU sample-conservation tests and backend compilation
 are prerequisites; sustained source-correlated hardware playback, native frame
 receipts, pause, seek and graceful Stop still require qualification.
 
+One effect at the start is known from the CPU test and was not looked for on a
+device. PCM that reaches the sound sink while the pipeline is still on its way
+to PLAYING takes that sink to PLAYING by itself and writes its first burst
+under the sink's preroll lock. The pipeline's own change of that sink waits
+for the lock, and the video sink, changed after it, starts late: in
+`paced_playback_test`'s device model the first picture of a 10 fps stream came
+11 or 31 ms after its sound. The test starts each case once the PCM has
+prerolled, so no test holds that start.
+
 Same-stage calibration restarts preserve a surviving peer's PCM and clock through
 the shared asynchronous pause/resume requests. The GLib restart loop polls PCM
 quiescence under its existing deadline; it never waits for a device push to finish
