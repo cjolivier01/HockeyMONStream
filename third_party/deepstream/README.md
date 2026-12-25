@@ -1,9 +1,10 @@
 # DeepStream sources for the AMD build
 
 These are files of NVIDIA's DeepStream SDK, copied without changes from
-`github.com/NVIDIA/DeepStream` at one commit, the one its tag `v9.2.0` named
-when the pin was made. NVIDIA publishes them under Apache-2.0; `LICENSE` is
-that repository's licence file, and each file keeps its own notice.
+`github.com/NVIDIA/DeepStream` at one commit, the one its tag `v9.2.0` names
+in the checkout the pin was made from. NVIDIA publishes them under
+Apache-2.0; `LICENSE` is that repository's licence file, and each file keeps
+its own notice.
 `MANIFEST` names the repository, the commit and every file with its SHA-256.
 It can also hold files of the application to the same commit where they
 stand; "Files of the application" below says how.
@@ -35,11 +36,12 @@ the functions it uses.
 
 `MANIFEST` names a commit, `bbcd9ad3eca558a394318f8a6274e180a1f7bd60` of
 October 22, 2026, and that commit is the pin. Its `tag` line, `v9.2.0`, is
-the tag that named the commit when the pin was made. It names the release,
-and so the installed SDK that `--installed` compares with. A tag can be
-moved, and upstream moved this one: since November 5, 2026 `refs/tags/v9.2.0`
-of `github.com/NVIDIA/DeepStream` is
-`2a77198174b5d815a57c9ebd1bfd89ca7700ccb2`, 15 commits later.
+the tag that named the commit in the checkout the pin was made from, on
+November 28, 2026. It names the release, and so the installed SDK that
+`--installed` compares with. A tag can be moved, and upstream has moved this
+one: `refs/tags/v9.2.0` of `github.com/NVIDIA/DeepStream` is now
+`2a77198174b5d815a57c9ebd1bfd89ca7700ccb2`, a commit of November 5, 2026, 15
+commits later. When upstream moved it, git does not say.
 
 So a checkout is held to the commit and never to a tag. `--compare` and
 `--upstream`, and `scripts/application_residue.py --upstream`, read the

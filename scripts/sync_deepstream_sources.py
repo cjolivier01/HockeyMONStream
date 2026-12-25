@@ -28,12 +28,12 @@ an installed SDK of the pinned version, whose `sources` directory is the same
 text under other paths; an SDK of another version is reported and not compared.
 
 The pin is the commit. The manifest's `tag` is the tag that named the commit
-when it was pinned, and it gives the release whose installed SDK --installed
-compares with. A tag can be moved, and upstream moved this one after the pin
-was made. So a checkout is held to the commit alone: where its tag of that
-name points is not looked at, nor whether it has one, and a checkout that
-does not have the commit is refused. `git fetch origin <commit>` brings the
-commit into a checkout that lacks it.
+in the checkout the pin was made from, and it gives the release whose
+installed SDK --installed compares with. A tag can be moved, and upstream
+has moved this one. So a checkout is held to the commit alone: where its tag
+of that name points is not looked at, nor whether it has one, and a checkout
+that does not have the commit is refused. `git fetch origin <commit>` brings
+the commit into a checkout that lacks it.
 
 --apply is what the build runs. It copies each pinned directory given with
 --copy, and each pinned file given with --file, under OUT, applies the
@@ -1069,8 +1069,9 @@ def pinned_commit(upstream, fields):
     """How a file of the pinned commit is read from a checkout: a function from its path to its bytes, or to None.
 
     Stops unless the checkout has the commit. The pin is the commit: the
-    manifest's tag named it when it was pinned, and where the checkout's tag
-    of that name points, or whether it has one, is not looked at. The
+    manifest's tag named it in the checkout it was pinned from, and where
+    this checkout's tag of that name points, or whether it has one, is not
+    looked at. The
     function gives None for a path that is no regular file of the commit:
     one it does not have, a directory, a link, whose bytes are only where
     it points, or another repository. Its `link` says whether a path is a
