@@ -1741,11 +1741,12 @@ from, and its licence file puts source code under Apache-2.0. The `sources`
 directory of an
 installed 9.2 SDK is the same text: every file compared was byte-identical.
 Those were the files the pin holds. For the application's 74 files it is not
-so: eight differ between the installed 9.2.0 SDK and the tag, the installed
-ones being newer
+so: eight differ between the installed 9.2.0 SDK and that commit, the
+installed ones being newer
 ([found on December 24](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
-Upstream has moved the tag since, to a commit of November 5, 2026, which is
-why. The pin is that commit, and not the tag
+Upstream has moved the tag since: it now names `2a77198174`, a commit of
+November 5, 2026, and that SDK's eight files are that commit's text. The pin
+is the commit `bbcd9ad3e`, and not the tag
 ([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
 
 What that contains, for this design:
@@ -1797,10 +1798,11 @@ them to a closed function in a file AMD would compile
 **This was tried before it was written down.** On `rocky`, which has an AMD GPU,
 ROCm 10.2, GCC 15 and no NVIDIA SDK:
 
-- 24 source files of tag `v9.2.0`, 9,844 lines, were compiled as published:
-  the metadata library, its glue, the helpers and the mux. One line of one
-  header was changed, a forward declaration of CUDA's stream type. The mux got
-  the same patches and symbol renames the NVIDIA build gives it.
+- 24 source files of the pinned commit, 9,844 lines, were compiled as
+  published: the metadata library, its glue, the helpers and the mux. One
+  line of one header was changed, a forward declaration of CUDA's stream
+  type. The mux got the same patches and symbol renames the NVIDIA build
+  gives it.
 - A 101-line stand-in implemented `NvBufSurfaceCreate` and `Destroy` on HIP.
 - `HStreamLosslessMuxInputsTest.cpp`, unmodified, passed all 21 of its cases
   against that build: unequal inputs, three formats, restarts, cancellation.
@@ -1987,8 +1989,8 @@ Other measured facts the design depends on:
 **On NVIDIA nothing changes.** Plugins include the installed SDK's headers and
 link its libraries, as today.
 
-**On AMD the same source files include the same headers**, from a pinned copy
-of tag `v9.2.0`, and link one first-party shared library,
+**On AMD the same source files include the same headers**, from a copy of
+the pinned commit, and link one first-party shared library,
 `libhstream_dsbase_9_2_0.so`, in place of the SDK's five. Portable targets
 depend on one name, `//src/libs/dsbase:deepstream`, which is that library on
 AMD and the installed SDK on NVIDIA. The library is:
@@ -2031,7 +2033,7 @@ What the names mean on AMD, where the name says NVIDIA:
   payload, the camera arena and the telemetry mask checkpoint from that
   version, so on AMD they are enabled without touching the code.
 
-**The pin.** 72 files of tag `v9.2.0` are copied into
+**The pin.** 72 files of the pinned commit are copied into
 `third_party/deepstream/`, unmodified and under their upstream paths: 24
 sources and 48 headers, 32 of them the SDK's public ones. That is 22,364
 lines, all Apache-2.0. The first PR brings the 43 that the metadata library,
@@ -2341,6 +2343,14 @@ gives each with its reason. The units proceed on the reading that the
 residue is his. Each lists its own such lines in its description, by file
 and line, and he merges each unit himself. Each choice is his to overrule.
 
+That paragraph is a record of December 24 and stays as it was written. On
+December 25, 2026 he gave a direction for the whole plan
+([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
+Where the paragraph has him merge each unit himself, a unit's pull request
+is now merged once its review rounds are complete: its residue list stays
+in its description, where he can read it, and the reading stays his to
+overrule at any unit.
+
 **Every milestone merged up to that day followed route 2,** which needed no
 decision: the AMD launcher `src/apps/hstream-cli/AmdPipelineApp.cpp` with its
 default runner, and the shared graph of
@@ -2370,11 +2380,15 @@ this section held, and says where that outline was wrong. In short:
   file. A rebuilt file keeps its content and gets its base's notice. Its
   residue is the text that came with the file's first commit and that no
   release has. It is measured against four releases and the 1,609 commits
-  behind master's squash commit: 356 lines in 17 of the 51 files to rebuild,
-  290 of them in `deepstream_dsfieldmask.cpp`, and 4 lines of the
-  application's structural file. The units proceed on the reading that it
-  is the owner's, and each lists its own lines in the description of its
-  pull request, which he merges himself.
+  behind master's squash commit. By the plan's tables, which are of
+  `a565d5625`, against the pinned commit's `src/` and by runs alone, it is
+  356 lines in 17 of the 51 files to rebuild, 290 of them in
+  `deepstream_dsfieldmask.cpp`, and 4 lines of the application's structural
+  file. The units proceed on the reading that it is the owner's, and each
+  lists its own lines in the description of its pull request, where he can
+  read them. Since December 25, 2026 a unit's pull request is merged once
+  its review rounds are complete, and the reading stays his to overrule at
+  any unit.
 - **Seams.** Twelve, not six. The four files both builds compile make 106
   calls to 60 functions that only NVIDIA's build defines. Those are the
   interfaces that exist: a bin builder and the functions over the bin it
@@ -3417,15 +3431,19 @@ delivered, were built under two applications and stand.
   configurator guard and the budgets exist. The session comparison does not:
   no script records or compares a session, and unit 8 of the plan writes it
   before the first cut.
-- **Residue.** 356 lines of the 51 files to rebuild came with a file's first
-  commit and are in no release read: 290 in `deepstream_dsfieldmask.cpp`, 6
-  in `PipelineApp.cpp`. So did 4 lines of the application's structural
-  file. The units proceed on the reading that this text is the owner's.
-  Each lists its own lines in its description, and he merges it himself.
+- **Residue.** By the plan's tables, which are of `a565d5625`, against the
+  pinned commit's `src/` and by runs alone, 356 lines of the 51 files to
+  rebuild came with a file's first commit and are in no release read: 290
+  in `deepstream_dsfieldmask.cpp`, 6 in `PipelineApp.cpp`. So did 4 lines
+  of the application's structural file. The units proceed on the reading
+  that this text is the owner's. Each lists its own lines in its
+  description, where he can read them, and since December 25, 2026 its
+  pull request is merged once its review rounds are complete
+  ([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
   Another 72 lines are in an earlier release and not in 9.2: one takes
   9.2's text only where NVIDIA's object stays equal, and otherwise stays
-  and is listed. A unit whose list he does not accept is not merged, and
-  its file is rewritten or stays on NVIDIA's side.
+  and is listed. The reading stays his to overrule at any unit: a file
+  whose list he does not accept is rewritten or stays on NVIDIA's side.
 - **Videoprep shares code with the MIT dewarper.** 17% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
   28% of the dewarper's runs. The owner accepted the 7.1 and 8.0 dewarper

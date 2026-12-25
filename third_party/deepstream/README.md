@@ -68,7 +68,12 @@ are built on:
 A `rebuilt` line records the hash such a file has at the pinned commit. A
 file built on one keeps this repository's behaviour whichever text its base
 has, so the base is a record. An installed 9.2.0 SDK has one text or the
-other, by when it was built.
+other, by what it was built from and not by its date. Of the four on the
+development hosts, the Jetson's, whose `version` file is of October 16,
+2026, and meshy's, of November 30, have the pinned commit's text. Monster's
+and ripper's, of October 28, have the text the tag names now, eight days
+before that commit was made. Why each was built from the text it has is not
+known here.
 
 ## Keeping it honest
 
@@ -212,15 +217,27 @@ What the script holds of them, mode by mode:
   build's `--apply` and `--verify` among them. `--upstream` writes where a
   line says, so these are refused before anything is read.
 - The four modes that look at such a file, `--check`, `--compare`,
-  `--upstream` and `--installed`, take it only where it is the repository's
-  own file of that name. They follow its path through every link and refuse
-  one that leads anywhere else: a file that is a link, a directory above it
-  that is one, a path that ends outside the repository. A tree that a build
-  makes of links to a checkout passes, because the manifest there is a link
-  into the same checkout; a link that is in the checkout does not. The
-  build's two modes do not look: they are given the manifest and the
-  patches and none of these files, and where a build step runs outside a
-  sandbox the tree it stands in is one of links.
+  `--upstream` and `--installed`, hold it to one rule. Its path is followed
+  through every link, and so is the manifest's: the file has to be the one
+  of its name under the root that the manifest's own path ends in. What
+  that refuses, and does not read: a file that is a link, into the tree or
+  out of it, and a file under a directory that is a link where the manifest
+  is not reached the same way. What it passes is a tree that is reached
+  through links as a whole, because a build's tree is one: every file there
+  is a link into one checkout, the manifest among them. The rule cannot
+  tell such a tree from another that is laid out so. With the manifest and
+  every file a line names linked into one sub-tree of the checkout,
+  `--check` and `--compare` pass. With `third_party/`,
+  `src/apps/apps-common/` and `configs/` linked to a mirror outside the
+  repository, the four modes read the mirror, and `--upstream` rewrites a
+  `replaces` file there. The rule is for the files of the lines: a pinned
+  file under a directory of the pin that is a link is read where the link
+  leads, and `--upstream` rewrites it there. A hard link is a file like any
+  other. A file that is a link to itself is reported as missing under
+  Python 3.14, and under 3.12 it ends the script in a traceback, with
+  nothing written. The build's two modes do not look: they are given the
+  manifest and the patches and none of these files, and where a build step
+  runs outside a sandbox the tree it stands in is one of links.
 - `--compare` reads the pinned commit from a checkout. Each `UPSTREAM` has
   to be a regular file there: a path the commit does not have is refused,
   and so is a directory or a link, whose bytes at the commit are only the
@@ -241,15 +258,31 @@ What the script holds of them, mode by mode:
   there. Then it writes each new text to a file beside its target and, when
   all are written, renames them into place, the manifest last. A failure
   before the renames takes back what was written beside. What it cannot
-  promise: a rename that fails after others have succeeded is not undone.
-  The manifest is then still the old one, `--check` names the files that
-  differ from it, and `--upstream` can be run again.
+  promise: a rename that fails after others have succeeded is not undone,
+  and the manifest is then still the old one. What the script does then
+  depends on the failure. Where the rename alone fails, which is the case
+  its test makes, it removes what it wrote beside the files not yet in
+  place, says how many files are in place and stops; `--check` names the
+  files that differ from the manifest, and `--upstream` can be run again.
+  Where the target's directory has lost its write bit since the script
+  looked at it, removing what was written beside fails as the rename did,
+  and the script does not catch that. It ends in a Python traceback and
+  gives no count, and the files it wrote beside the targets not yet in
+  place stay, each as `.NAME.upstream-PID` beside its target. One of them
+  is beside the manifest, where the check takes it for a file the manifest
+  does not list: `--check` exits 1, and so does a second `--upstream`,
+  which does write the rest, until the leftover files are removed by hand.
+  Tried three times with three files to write: each time one was in place
+  and the manifest was the old one. A failure before the renames is taken
+  back by the same unguarded removal; a directory that lost its write bit
+  at that point was not tried.
 - `--installed` compares the `replaces` files with an installed SDK of the
   pinned version, which keeps the repository's `src/apps/` under
-  `sources/apps/`. It compares no base. An installed 9.2.0 SDK can be built
-  from the tag as upstream has it now: eight of the 74 sample sources such
-  an SDK ships under `apps/common` and `deepstream-app` are not the pinned
-  commit's, and the manifest records the commit's.
+  `sources/apps/`. It compares no base. An installed 9.2.0 SDK need not
+  have the pinned commit's text: in monster's and ripper's, eight of the 74
+  sample sources under `apps/common` and `deepstream-app` are the text the
+  tag names now, and the manifest records the commit's.
+  [The pin is a commit](#the-pin-is-a-commit) has the four hosts.
 - `--apply` and `--verify` read past both kinds. The build is given the
   manifest and the patches, and none of these files.
 
@@ -265,12 +298,27 @@ and not only where a test fails to find it. A file named there is exported
 by its own package, or Bazel does not load the test. The list is empty
 now.
 
-The check reads the list from its one assignment, and Bazel reads a build
-file to its end. So the build file may do nothing with the list but assign
-it once and add it to another with `+`: `APPLICATION_FILES += [...]`,
-`APPLICATION_FILES.clear()`, an item assigned, another name given to it or
-a function handed it are each refused, because each could give the tests
-other files than the check read.
+The check reads the list as text, from its one assignment, and Bazel reads
+a build file to its end. So the build file may do nothing with the name but
+assign it once and add it to another list with `+`:
+`APPLICATION_FILES += [...]`, `APPLICATION_FILES.clear()`, an item
+assigned, another name given to it or a function handed it are each
+refused, because each could give the tests other files than the check
+read.
+
+That reading is for a message, and it is not what holds the build. In a
+checkout, before anything is built, it names a line's file that the list
+lacks and a listed file that no line names. It cannot see what Bazel makes
+of the build file. A `load` placed after the assignment binds
+`APPLICATION_FILES` again, to a list of the loaded file, and a macro named
+`filegroup`, loaded from a `.bzl` file, can leave labels out of the `pin`
+file group: `--check` in the checkout passes on both. What holds a line's
+file to the build is `//scripts:deepstream_pin_test`. Its `--check` reads
+the files Bazel gave it, and it fails on a line whose file is not among
+them: tried under Bazel with each of the two, the test failed and named
+every file left out. It names such a file as one reached through a link
+and not as a missing one: a file the test was not given has no link into
+the checkout, so its path ends in the test's own tree.
 
 ### Measuring a file before it gets a line
 
@@ -291,10 +339,17 @@ kinds:
 - a later commit's: the rest.
 
 The fourth kind is the residue. The history cannot show such text being
-written, so its lines are what the owner is asked about before a file is
-rebuilt. Whoever rebuilds a file also reads each earlier-only line, and
-rewrites it where it is NVIDIA's earlier text and not ten tokens shared by
-chance.
+written. The unit of the plan that rebuilds a file lists these lines in its
+pull request's description, by file and line, where the owner can read
+them. The units proceed on the reading that the text is his; a unit's pull
+request is merged once its review rounds are complete, and the reading
+stays his to overrule at any unit
+([the plan, December 25](../../docs/gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
+Whoever rebuilds a file also reads each earlier-only line. Such a line takes
+9.2's text where there is one and NVIDIA's build stays equal with it, and
+otherwise stays and is listed with the residue (the plan's choice 2).
+[What the numbers are not](#what-the-numbers-are-not), below, says how the
+lists are off, and which lines the script cannot list.
 
 **A source** is measured by runs of ten code tokens, the measure of
 `scripts/sdk_provenance_report.py`, whose tokenizer the script imports. A
@@ -345,9 +400,10 @@ many files were measured together. A unit that renames or removes a listed
 file changes the list in the same commit; `--together` names another list.
 
 It reads every source and configuration file of the pinned commit from a
-checkout, `includes/` as well as `src/`, where the report reads an
-installed SDK's `sources`; `--sdk-sources` measures against sources in a
-directory instead, and its counts differ. The earlier releases' sources are
+checkout, which `--upstream` names by its root, `includes/` as well as
+`src/`, where the report reads an installed SDK's `sources`;
+`--sdk-sources` measures against sources in a directory instead, and its
+counts differ. The earlier releases' sources are
 not in the repository and cannot be: 7.1 and 8.0 are proprietary.
 
 The history is pull request 2,
@@ -365,9 +421,10 @@ and on through the history, children before parents whatever their dates:
 
 - by the renames git sees;
 - by a move it does not see, where a commit deletes one file and adds one
-  of the same name and kind, as `38b0229d8` did when it made seventeen C
-  sources C++ and reformatted them. At least half of the added file's runs
-  have to be the deleted file's: the seventeen keep 92% or more. Below
+  of the same name and kind, as `38b0229d8` did when it made fifteen C
+  sources C++, took two headers out of `includes/` and reformatted all
+  seventeen. At least half of the added file's runs have to be the deleted
+  file's: the seventeen keep 92% or more. Below
   that a file of the name went and another came, as with the two
   replacements of `basic-tutorial`, which keep 8% and 22%;
 - not through a copy: a file that a commit makes as a copy of another
@@ -390,6 +447,78 @@ script: none is read as empty.
 makes: a branch that master holds as one commit, with each of those cases
 in it.
 
+#### What the numbers are not
+
+The lists are where a unit starts, and each is off in a known way. The
+figures are of the 72 listed files, measured with `--upstream`.
+
+- **The first-commit list holds lines the first commit did not write
+  whole.** A line is counted when a run of its tokens was a first
+  version's, and the same line can hold later text. By the script's own
+  token classes, 94 of the 290 first-commit lines of
+  `deepstream_dsfieldmask.cpp`, 19 of the 119 of `deepstream_dsfieldmask.h`
+  and 98 of the 354 of the 51 files to rebuild also hold a token that no
+  release and no first version has. `git blame -w -M`, through a graft of
+  the history, gives 134 of those 290, 21 of the 119 and 3 of the 22 of
+  `deepstream_primary_gie_bin.cpp` to later commits.
+- **It also lacks lines the first commit did write.** The measure empties
+  string literals and leaves comments out. So a first-version line whose
+  only text that no release has is inside a string, or that is a comment,
+  is not in the list. One such code line is known:
+  `#include "deepstream_dsfieldmask.h"` in `deepstream_config_yaml.h`
+  stands in that file's first version, no release has it, and the script
+  counts it in the base. The review of the plan's unit 3 found it, and no
+  other among that unit's seventeen headers. More are to be expected in the
+  parsers and the bin builders, where a line that tests one more key or
+  prints one more message is a sample's line with another string in it. A
+  commented-out declaration that came with a first version, as that of
+  `link_audio_pad_to_muxer` in `deepstream_sinks.h`, is not measured at
+  all. So each unit gives a second list beside the script's: every line of
+  its files, strings and comments kept, that stands in the file's first
+  version and in no file of the pinned commit or of the earlier releases
+  as that text, and that the first list lacks. The script does not make
+  that list.
+- **A line of a first version that has moved is not looked at whole.** One
+  that the runs give to a later commit is therefore not in the residue.
+  Where no release has it whole it is in the upper bound's list, as
+  `deepstream_dsfieldmask.cpp:1550` is.
+- **The whole line is off in three ways.** The alignment can pair an equal
+  line that a later commit wrote and leave the first version's own to the
+  upper bound: so with 3 of the 17 lines counted whole as a first commit's,
+  in the two bins that stay tagged, and the count is the same either way.
+  Strings are emptied before whole lines are compared, as they are before
+  runs: 7 of the 191 lines counted whole as a release's are no release's
+  line as text, six of them one argument of a call, such as `"height",`,
+  and one this repository's own include. And only a line that the runs give
+  a later commit is looked at whole: in `deepstream_dsfieldmask.h` the line
+  `};` is counted as text elsewhere in 9.2 twice and as the first commit's
+  twelve times.
+- **A configuration file that began as a copy** has first-commit lines the
+  history shows being written. The script takes away what a file made on
+  master carried in from another, and does not do so for a copy made in
+  the history. `configs/ds_hockey_configure_stitching.yaml` has 15 such
+  lines, 16 against the tag's `src/`. All but one were in the first file
+  before the copy, where later commits had written them and its first
+  commit none, and line 215 came with the copy. The plan's table followed
+  the file through its copy and has none. Unit 7 gives both.
+- **What nothing holds.** `--upstream` of the residue script is given a
+  checkout's root. Given a directory under it, it reads the part of the
+  commit under that directory and says nothing: with
+  `~/src/DeepStream/src`, 1,262 of the 2,024 sources, and
+  `deepstream_sinks.h` comes out as 104, 14, 5, 2 and 55 for 114, 7, 2, 2
+  and 55. The manifest's `commit` is taken as any revision a checkout
+  resolves, a tag's name too, so it stays the full id. Only the residue
+  script reads `scripts/application_files.txt`: nothing holds the list to
+  the plan or to the manifest, and a file named there under two spellings
+  is measured twice. And five single edits of the two scripts pass both
+  tests: the alignment with difflib's `autojunk` on, which on the real
+  files moves 11 rows and no first-commit count; an upstream path that ends
+  in `/` taken for the first file listed under it; the repository's root
+  taken from the directory's name, and not from where it leads, where the
+  manifest itself is no link; a move accepted at a quarter of the added
+  file; and a text written beside its target over a file that is there
+  already.
+
 ## Moving the pin
 
 To move the pin, or to add a file or a patch, edit `MANIFEST` (`-` stands for
@@ -400,9 +529,10 @@ a hash not yet known) and run
 with a checkout that has the pinned commit. Then, before the change is
 proposed:
 
-- Name the commit. `tag` is the tag that names it on that day, for the
-  record and for the release's version; nothing is held to where the tag
-  points afterwards.
+- Name the commit, by its full id: the script takes whatever revision a
+  checkout resolves there, a tag's name too, and nothing refuses one.
+  `tag` is the tag that names it on that day, for the record and for the
+  release's version; nothing is held to where the tag points afterwards.
 - Look for a `NOTICE` file at the new commit. The pinned commit has none. If
   one appears, it is copied here and listed, and the package's notice quotes
   it.
