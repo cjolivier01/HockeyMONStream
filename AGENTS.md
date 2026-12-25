@@ -95,6 +95,7 @@ Notes:
 ## Coding Style & Naming
 - Language: C++17 (see `.bazelrc`); format with `.clang-format`.
 - Indentation: 2 spaces, no tabs; line length ≈ 120; left-aligned pointers; sorted includes.
+- Neither line applies to a file held byte for byte to the pinned DeepStream commit: the files `third_party/deepstream/MANIFEST` names with a `replaces` line, and the pin's own directory. They keep upstream's layout and include order, and are not formatted. `.clang-format-ignore` names them, so `clang-format` (18 and later) leaves them as they are, and `.gitattributes` marks them `-text`, so git converts no line end in them. A file that gets a `replaces` line gets its line in both. `scripts/sync_deepstream_sources.py --check` names a file that was changed all the same.
 - Bazel: use `cc_library` for reusable code and `cc_binary` for tools/tests. Prefer `INCLUDE_PREFIX` so includes look like `#include "hstream/src/libs/<mod>/Header.h"`.
 - File names: `PascalCase` for classes/headers, `snake_case` for Bazel targets when consistent with neighbors.
 
