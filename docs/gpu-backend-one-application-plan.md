@@ -1217,12 +1217,13 @@ the units that use the same measures:
 - **The four sources.** With `__LINE__` fixed, each object is equal by `cmp`
   before and after, in both forms the build makes of it, `.o` and `.pic.o`.
   In the normal build twenty outputs differ beside those lists, the same
-  twenty in both configurations: the eight objects, the four dependency lists of the two
-  sources whose include moved, the library's two archives, its shared
-  object and the link to it, and the four programs that link the objects
-  statically, `hstream-cli`, `hstream-ui`, `hstream-web-job` and
-  `uri_playlist_switch_test`. 39 other programs name the library and are
-  identical.
+  twenty in both configurations: the eight objects, the four dependency
+  lists of the two sources whose include moved, the library's two archives,
+  its shared object and the link to it, and four programs. `hstream-cli`
+  holds all four objects, and `hstream-ui`, `hstream-web-job` and
+  `uri_playlist_switch_test` hold `deepstream_dewarper_bin.o`. 39 other
+  programs name the library and are identical: 34 load its shared object,
+  and 5 hold none of the four objects.
 - **The version header.** `PipelineApp.cpp` is compiled for two targets,
   `hstream-cli` and `pipeline_application_test_library`, so the one object is
   three files. They differ, with `hstream-cli` and that library's two
@@ -1253,6 +1254,15 @@ the units that use the same measures:
 - **Residue: none.** `scripts/application_residue.py` puts every code line
   of the thirteen in its base, before the unit and after it. The version
   header's six code lines were 7.1's and are 9.2's.
+- **Performance**, which the owner made part of every unit's gate on
+  December 25, 2026, has one proof for each commit. The headers' commit
+  leaves every object the file it was. The sources' commit changes the line
+  numbers four objects print and nothing else in them. The version header's
+  commit changes `PipelineApp.o`, so [the reference run](reference-run.md)
+  was measured on the RTX 4090 at the unit's base and at its head, three
+  runs each: 77.336 and 77.321 frames per second at 7,216 MiB in the
+  standard memory profile, 68.666 and 68.567 at 4,876 MiB in the low one,
+  within the budget in both.
 
 ### Unit 3: rebuild the model's headers
 
