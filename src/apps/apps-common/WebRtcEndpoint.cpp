@@ -2,9 +2,13 @@
 
 #include <gst/webrtc/webrtc.h>
 
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hstream {
@@ -12,9 +16,27 @@ namespace {
 struct Track {
   GstElement* valve = nullptr; // Also retained through in-flight peer notifications.
   GstElement* drain = nullptr;
+  GstElement* map = nullptr; // Between the valve and a peer that answered a browser's offer.
   GstPad* peer_pad = nullptr; // Owned reference.
   GstCaps* caps = nullptr;
   bool eos = false;
+};
+// Whether the peer is done with the local description it was given: it applied
+// or refused it, or was closed with it still queued, which webrtcbin does by
+// dropping the promise unanswered.
+struct Described {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool done = false;
+  void finish() {
+    std::lock_guard<std::mutex> lock(mutex);
+    done = true;
+    changed.notify_all();
+  }
+  void wait() {
+    std::unique_lock<std::mutex> lock(mutex);
+    changed.wait(lock, [this] { return done; });
+  }
 };
 struct Endpoint {
   std::mutex mutex;
@@ -26,6 +48,7 @@ struct Endpoint {
   bool connected = false;
   std::uint64_t connection_revision = 0;
   GstElement* peer = nullptr; // Owned by endpoint.
+  std::shared_ptr<Described> describing; // The peer's local description, once it was given one. Under lifecycle.
   std::vector<Track> tracks;
   ~Endpoint() {
     for (auto& track : tracks) {
@@ -65,6 +88,254 @@ bool configure_sender_clock(GstElement* peer) {
   }
   gst_object_unref(rtp);
   return configured;
+}
+
+// Sends one track to one peer under the payload type that peer's offer gave
+// the track's format. Nothing else in a packet changes, and the peer's
+// preferences do not reach the payloader: this pad answers from its template.
+typedef struct _GstHmRtpPayloadMap {
+  GstElement parent;
+  GstPad *sink, *src;
+  guint8 payload;
+  gchar* profile_level_id; // The offer's spelling of the track's H.264 profile, if it gave one.
+} GstHmRtpPayloadMap;
+typedef struct _GstHmRtpPayloadMapClass {
+  GstElementClass parent_class;
+} GstHmRtpPayloadMapClass;
+G_DEFINE_TYPE(GstHmRtpPayloadMap, gst_hm_rtp_payload_map, GST_TYPE_ELEMENT)
+
+GstStaticPadTemplate map_input =
+    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS("application/x-rtp"));
+GstStaticPadTemplate map_output =
+    GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS("application/x-rtp"));
+
+GstFlowReturn map_chain(GstPad*, GstObject* parent, GstBuffer* packet) {
+  auto* self = reinterpret_cast<GstHmRtpPayloadMap*>(parent);
+  packet = gst_buffer_make_writable(packet);
+  guint8 second = 0; // The marker bit and the payload type.
+  if (gst_buffer_extract(packet, 1, &second, 1) == 1) {
+    second = (second & 0x80) | self->payload;
+    gst_buffer_fill(packet, 1, &second, 1);
+  }
+  return gst_pad_push(self->src, packet);
+}
+gboolean map_event(GstPad* pad, GstObject* parent, GstEvent* event) {
+  if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
+    return gst_pad_event_default(pad, parent, event);
+  auto* self = reinterpret_cast<GstHmRtpPayloadMap*>(parent);
+  GstCaps* caps = nullptr;
+  gst_event_parse_caps(event, &caps);
+  caps = gst_caps_copy(caps);
+  for (guint index = 0; index < gst_caps_get_size(caps); ++index) {
+    GstStructure* format = gst_caps_get_structure(caps, index);
+    gst_structure_set(format, "payload", G_TYPE_INT, static_cast<int>(self->payload), nullptr);
+    if (self->profile_level_id)
+      gst_structure_set(format, "profile-level-id", G_TYPE_STRING, self->profile_level_id, nullptr);
+    // GStreamer's own name for the profile, which a payloader fed avc writes
+    // and the peer would hold against the name it gives the offer's spelling.
+    // The format was chosen by the profile already.
+    gst_structure_remove_field(format, "profile");
+  }
+  GstEvent* renumbered = gst_event_new_caps(caps);
+  gst_event_set_seqnum(renumbered, gst_event_get_seqnum(event));
+  gst_caps_unref(caps);
+  gst_event_unref(event);
+  return gst_pad_push_event(self->src, renumbered);
+}
+void map_finalize(GObject* object) {
+  g_free(reinterpret_cast<GstHmRtpPayloadMap*>(object)->profile_level_id);
+  G_OBJECT_CLASS(gst_hm_rtp_payload_map_parent_class)->finalize(object);
+}
+void gst_hm_rtp_payload_map_class_init(GstHmRtpPayloadMapClass* type) {
+  G_OBJECT_CLASS(type)->finalize = map_finalize;
+  auto* element = GST_ELEMENT_CLASS(type);
+  gst_element_class_set_static_metadata(
+      element, "RTP payload type map", "Generic", "Renumbers one track for one peer", "HStream");
+  gst_element_class_add_static_pad_template(element, &map_input);
+  gst_element_class_add_static_pad_template(element, &map_output);
+}
+void gst_hm_rtp_payload_map_init(GstHmRtpPayloadMap* self) {
+  self->sink = gst_pad_new_from_static_template(&map_input, "sink");
+  self->src = gst_pad_new_from_static_template(&map_output, "src");
+  // The valve before this hands a payloader's list over one packet at a time.
+  gst_pad_set_chain_function(self->sink, map_chain);
+  gst_pad_set_event_function(self->sink, map_event);
+  gst_element_add_pad(GST_ELEMENT(self), self->sink);
+  gst_element_add_pad(GST_ELEMENT(self), self->src);
+}
+
+// The profile a profile-level-id names. RFC 6184 (table 5) gives one profile
+// several spellings of profile_idc and profile-iop, and a browser offers one of
+// them: these are the rows libwebrtc reads, which are the table's for the
+// profiles it decodes and constrained High. Any other spelling names itself.
+unsigned h264_profile(const char* profile_level_id) {
+  unsigned long value = 0x42000a; // Baseline, where the parameter is absent.
+  if (profile_level_id) {
+    char* end = nullptr;
+    value = std::strtoul(profile_level_id, &end, 16);
+    if (std::strlen(profile_level_id) != 6 || *end)
+      return 0;
+  }
+  const unsigned idc = static_cast<unsigned>(value >> 16), iop = static_cast<unsigned>(value >> 8) & 0xff;
+  static const struct {
+    unsigned idc, mask, flags, profile;
+  } kSpellings[] = {
+      {0x42, 0x4f, 0x40, 1}, // Constrained Baseline, and its two other spellings
+      {0x4d, 0x8f, 0x80, 1},
+      {0x58, 0xcf, 0xc0, 1},
+      {0x42, 0x4f, 0x00, 2}, // Baseline, and its other spelling
+      {0x58, 0xcf, 0x80, 2},
+      {0x4d, 0xaf, 0x00, 3}, // Main
+      {0x64, 0xff, 0x00, 4}, // High
+      {0x64, 0xff, 0x0c, 5}, // Constrained High
+      {0xf4, 0xff, 0x00, 6}, // High 4:4:4 Predictive
+  };
+  for (const auto& spelling : kSpellings)
+    if (spelling.idc == idc && (iop & spelling.mask) == spelling.flags)
+      return spelling.profile;
+  return 0x10000 | idc << 8 | iop;
+}
+// What an H.264 track's caps say it carries, as a profile-level-id. A
+// payloader fed byte-stream, as the preview's are, publishes the parameter
+// sets and not this: the first three bytes after an SPS's header are it. Empty
+// until the caps have either.
+std::string h264_profile_level_id(const GstStructure* track) {
+  if (const char* stated = gst_structure_get_string(track, "profile-level-id"))
+    return stated;
+  const char* sets = gst_structure_get_string(track, "sprop-parameter-sets");
+  if (!sets)
+    return {};
+  std::string found;
+  gchar** entries = g_strsplit(sets, ",", -1);
+  for (gchar** entry = entries; *entry && found.empty(); ++entry) {
+    gsize size = 0;
+    guchar* unit = **entry ? g_base64_decode(*entry, &size) : nullptr;
+    if (unit && size >= 4 && (unit[0] & 0x1f) == 7) {
+      gchar* text = g_strdup_printf("%02x%02x%02x", unit[1], unit[2], unit[3]);
+      found = text;
+      g_free(text);
+    }
+    g_free(unit);
+  }
+  g_strfreev(entries);
+  return found;
+}
+bool is_h264(const GstStructure* track) {
+  const char* encoding = gst_structure_get_string(track, "encoding-name");
+  return encoding && !g_ascii_strcasecmp(encoding, "H264");
+}
+const char* h264_packetization(const GstStructure* format) {
+  const char* mode = gst_structure_get_string(format, "packetization-mode");
+  return mode ? mode : "0";
+}
+bool has_attribute(const GstSDPMedia* media, const char* key) {
+  for (guint index = 0; index < gst_sdp_media_attributes_len(media); ++index)
+    if (!g_strcmp0(gst_sdp_media_get_attribute(media, index)->key, key))
+      return true;
+  return false;
+}
+// A parameter of the a=fmtp line the offer gives a payload type; empty where
+// the line or the parameter is absent. The profile is read here and not from
+// the caps GStreamer makes of a section: 1.24.2 leaves the profile-level-id
+// out of those for a format that allows level asymmetry, as each H.264 format
+// Chrome 159 offers does, and 1.28.2 keeps it.
+std::string format_parameter(const GstSDPMedia* media, int payload, const char* name) {
+  for (guint index = 0;; ++index) {
+    const char* line = gst_sdp_media_get_attribute_val_n(media, "fmtp", index);
+    if (!line)
+      return {};
+    char* rest = nullptr;
+    if (std::strtol(line, &rest, 10) != payload || rest == line)
+      continue;
+    std::string found;
+    gchar** parameters = g_strsplit(rest, ";", -1);
+    for (gchar** parameter = parameters; *parameter && found.empty(); ++parameter) {
+      gchar** pair = g_strsplit(*parameter, "=", 2);
+      if (pair[0] && pair[1] && !g_ascii_strcasecmp(g_strstrip(pair[0]), name))
+        found = g_strstrip(pair[1]);
+      g_strfreev(pair);
+    }
+    g_strfreev(parameters);
+    return found;
+  }
+}
+struct OfferedFormat {
+  guint payload = 0;
+  std::string profile_level_id;
+  bool same_profile = true; // False where the offer has no format of an H.264 track's profile.
+};
+// The first format of an untaken media section that will receive what `caps`
+// carries. webrtcbin binds a section to the track whose caps intersect one of
+// the section's formats, so the choice is checked the way it will be read.
+// An H.264 track whose profile the offer does not name takes the first H.264
+// format of its packetization mode: until the browser made the offer the
+// preview's payloaders named no profile, the browser answered with one of its
+// own and was sent the stream.
+bool offered_format(const GstSDPMessage* offer, const GstCaps* caps, std::vector<bool>& taken, OfferedFormat* chosen) {
+  const GstStructure* track = gst_caps_get_structure(caps, 0);
+  const char* kind = gst_structure_get_string(track, "media");
+  if (!kind || !gst_structure_has_field(track, "encoding-name"))
+    return false;
+  const bool h264 = is_h264(track);
+  const unsigned profile = h264 ? h264_profile(h264_profile_level_id(track).c_str()) : 0;
+  bool other = false; // Whether `chosen` holds a format of another profile.
+  guint other_section = 0;
+  for (guint section = 0; section < gst_sdp_message_medias_len(offer); ++section) {
+    const GstSDPMedia* media = gst_sdp_message_get_media(offer, section);
+    // A bundled section after the first is offered at port zero.
+    if (taken[section] || g_strcmp0(gst_sdp_media_get_media(media), kind) ||
+        (!gst_sdp_media_get_port(media) && !has_attribute(media, "bundle-only")) || has_attribute(media, "sendonly") ||
+        has_attribute(media, "inactive"))
+      continue;
+    for (guint index = 0; index < gst_sdp_media_formats_len(media); ++index) {
+      const int payload = std::atoi(gst_sdp_media_get_format(media, index));
+      GstCaps* offered = payload >= 0 && payload <= 127 ? gst_sdp_media_get_caps_from_media(media, payload) : nullptr;
+      if (!offered)
+        continue;
+      offered = gst_caps_make_writable(offered);
+      gst_structure_set_name(gst_caps_get_structure(offered, 0), "application/x-rtp");
+      GstCaps* sent = gst_caps_copy(caps);
+      GstStructure* ours = gst_caps_get_structure(sent, 0);
+      gst_structure_set(ours, "payload", G_TYPE_INT, payload, nullptr);
+      const std::string spelling = h264 ? format_parameter(media, payload, "profile-level-id") : std::string();
+      bool receives = true, same_profile = true;
+      if (h264) {
+        // A format that names no packetization mode means single NAL units.
+        const std::string mode = format_parameter(media, payload, "packetization-mode");
+        receives = (mode.empty() ? "0" : mode) == h264_packetization(ours);
+        same_profile = profile && profile == h264_profile(spelling.empty() ? nullptr : spelling.c_str());
+        if (!spelling.empty())
+          gst_structure_set(ours, "profile-level-id", G_TYPE_STRING, spelling.c_str(), nullptr);
+        // GStreamer names the profile of an offered format, and of a track
+        // whose payloader is fed avc, in a field of its own. The comparison
+        // above is the one that counts, here and in what the peer is given.
+        gst_structure_remove_field(ours, "profile");
+        gst_structure_remove_field(gst_caps_get_structure(offered, 0), "profile");
+      }
+      receives = receives && gst_caps_can_intersect(offered, sent);
+      gst_caps_unref(sent);
+      gst_caps_unref(offered);
+      if (!receives || (!same_profile && other))
+        continue;
+      chosen->payload = static_cast<guint>(payload);
+      chosen->profile_level_id = spelling;
+      chosen->same_profile = same_profile;
+      if (same_profile) {
+        taken[section] = true;
+        return true;
+      }
+      other = true;
+      other_section = section;
+    }
+  }
+  if (other)
+    taken[other_section] = true;
+  return other;
+}
+gboolean give_sticky_event(GstPad*, GstEvent** event, gpointer pad) {
+  if (GST_EVENT_TYPE(*event) != GST_EVENT_EOS)
+    gst_pad_send_event(GST_PAD(pad), gst_event_ref(*event));
+  return TRUE;
 }
 struct InputProbe {
   GWeakRef endpoint;
@@ -146,6 +417,13 @@ void remove_peer(GstElement* endpoint, Endpoint* state) {
     for (auto& track : state->tracks)
       g_object_set(track.valve, "drop", TRUE, nullptr);
   }
+  // The last thing a peer does with its local description is start gathering
+  // candidates. Closed during that, libnice 0.1.23 hands back credentials it
+  // did not fill and webrtcbin frees them: let the peer finish with the
+  // description. One that the pipeline closed first never applies it, and
+  // that ends the wait as well.
+  if (auto described = std::move(state->describing))
+    described->wait();
   if (old) {
     g_signal_handlers_disconnect_matched(
         old, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, reinterpret_cast<gpointer>(connection_changed), nullptr);
@@ -178,9 +456,38 @@ void remove_peer(GstElement* endpoint, Endpoint* state) {
       gst_bin_remove(GST_BIN(endpoint), track.drain);
       track.drain = nullptr;
     }
+    if (track.map) {
+      gst_element_set_state(track.map, GST_STATE_NULL);
+      gst_bin_remove(GST_BIN(endpoint), track.map);
+      track.map = nullptr;
+    }
   }
   if (old)
     gst_bin_remove(GST_BIN(endpoint), old);
+}
+// Puts a track's packets through the format the browser offered for them, and
+// gives the peer the track's caps under that format now: the peer reads what a
+// track carries from the caps its pad was sent, which the closed valve would
+// otherwise send with the first packet of a connected peer.
+bool map_track(GstElement* endpoint, Track& track, const OfferedFormat& format) {
+  auto* map = reinterpret_cast<GstHmRtpPayloadMap*>(g_object_new(gst_hm_rtp_payload_map_get_type(), nullptr));
+  map->payload = static_cast<guint8>(format.payload);
+  if (!format.profile_level_id.empty())
+    map->profile_level_id = g_strdup(format.profile_level_id.c_str());
+  track.map = GST_ELEMENT(map);
+  gst_bin_add(GST_BIN(endpoint), track.map);
+  GstPad* src = gst_element_get_static_pad(track.valve, "src");
+  GstPad* input = gst_element_get_static_pad(track.valve, "sink");
+  GST_PAD_STREAM_LOCK(input);
+  gst_pad_unlink(src, track.peer_pad);
+  const bool mapped = gst_pad_link(src, map->sink) == GST_PAD_LINK_OK &&
+      gst_pad_link(map->src, track.peer_pad) == GST_PAD_LINK_OK && gst_element_sync_state_with_parent(track.map);
+  if (mapped)
+    gst_pad_sticky_events_foreach(input, give_sticky_event, map->sink);
+  GST_PAD_STREAM_UNLOCK(input);
+  gst_object_unref(input);
+  gst_object_unref(src);
+  return mapped;
 }
 bool install_drain(GstElement* endpoint, Track& track) {
   track.drain = gst_element_factory_make("fakesink", nullptr);
@@ -283,6 +590,94 @@ bool webrtc_endpoint_prepare_offer(GstElement* endpoint) {
     gst_caps_unref(actual[index]);
   }
   return ready;
+}
+
+WebRtcOffer webrtc_endpoint_accept_offer(GstElement* endpoint, const GstSDPMessage* offer) {
+  auto* state = data(endpoint);
+  if (!state || !offer)
+    return WebRtcOffer::kRejected;
+  std::lock_guard<std::recursive_mutex> lifecycle(state->lifecycle);
+  // A peer that the end of every track retired has nothing to answer with.
+  if (!state->peer)
+    return WebRtcOffer::kWaiting;
+  if (state->tracks.empty())
+    return WebRtcOffer::kRejected;
+  std::vector<OfferedFormat> formats;
+  std::vector<bool> taken(gst_sdp_message_medias_len(offer));
+  for (const auto& track : state->tracks) {
+    if (track.map || !track.peer_pad)
+      return WebRtcOffer::kRejected;
+    GstPad* input = gst_element_get_static_pad(track.valve, "sink");
+    GstCaps* caps = gst_pad_get_current_caps(input);
+    gst_object_unref(input);
+    // A payloader's first caps can come before the parameter sets that say
+    // which profile it carries.
+    const GstStructure* carried = caps && gst_caps_is_fixed(caps) ? gst_caps_get_structure(caps, 0) : nullptr;
+    if (!carried || (is_h264(carried) && h264_profile_level_id(carried).empty())) {
+      if (caps)
+        gst_caps_unref(caps);
+      return WebRtcOffer::kWaiting;
+    }
+    OfferedFormat format;
+    const bool offered = offered_format(offer, caps, taken, &format);
+    gst_caps_unref(caps);
+    // A track the answer left out would fill its pad once the peer connected.
+    if (!offered)
+      return WebRtcOffer::kRejected;
+    formats.push_back(std::move(format));
+  }
+  for (size_t index = 0; index < state->tracks.size(); ++index)
+    if (!map_track(endpoint, state->tracks[index], formats[index]))
+      return WebRtcOffer::kRejected;
+  // Said once the tracks are bound, not each time an offer is looked at while
+  // another track still waits for its caps.
+  for (const auto& format : formats)
+    if (!format.same_profile)
+      g_printerr(
+          "WebRTC preview: the browser offers no H.264 format of the stream's profile; sending it as payload type %u%s%.6s\n",
+          format.payload,
+          format.profile_level_id.empty() ? "" : ", profile-level-id ",
+          format.profile_level_id.c_str());
+  return WebRtcOffer::kAccepted;
+}
+
+bool webrtc_endpoint_answer_sends_tracks(GstElement* endpoint, const GstSDPMessage* answer) {
+  auto* state = data(endpoint);
+  if (!state || !answer)
+    return false;
+  std::lock_guard<std::recursive_mutex> lifecycle(state->lifecycle);
+  int video = 0, audio = 0; // Tracks of a kind, less the answer's sections that send one.
+  for (const auto& track : state->tracks)
+    ++(g_strcmp0(gst_structure_get_string(gst_caps_get_structure(track.caps, 0), "media"), "audio") ? video : audio);
+  for (guint section = 0; section < gst_sdp_message_medias_len(answer); ++section) {
+    const GstSDPMedia* media = gst_sdp_message_get_media(answer, section);
+    if (gst_sdp_media_get_port(media) && has_attribute(media, "sendonly"))
+      --(g_strcmp0(gst_sdp_media_get_media(media), "audio") ? video : audio);
+  }
+  return !video && !audio;
+}
+
+bool webrtc_endpoint_set_local_description(GstElement* endpoint, GstWebRTCSessionDescription* description) {
+  auto* state = data(endpoint);
+  if (!state || !description)
+    return false;
+  std::lock_guard<std::recursive_mutex> lifecycle(state->lifecycle);
+  if (!state->peer)
+    return false;
+  state->describing = std::make_shared<Described>();
+  // The peer holds the only reference to this promise once it has been given
+  // it, so a description that is dropped unanswered still ends the promise.
+  GstPromise* promise = gst_promise_new_with_change_func(
+      [](GstPromise*, gpointer held) { (*static_cast<std::shared_ptr<Described>*>(held))->finish(); },
+      new std::shared_ptr<Described>(state->describing),
+      [](gpointer held) {
+        auto* described = static_cast<std::shared_ptr<Described>*>(held);
+        (*described)->finish();
+        delete described;
+      });
+  g_signal_emit_by_name(state->peer, "set-local-description", description, promise);
+  gst_promise_unref(promise);
+  return true;
 }
 
 void webrtc_endpoint_set_active(GstElement* endpoint, bool active) {

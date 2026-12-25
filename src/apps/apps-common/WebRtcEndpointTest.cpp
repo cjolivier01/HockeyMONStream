@@ -8,8 +8,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 namespace {
 void expect(bool condition) {
@@ -147,6 +150,664 @@ void connected_readiness(bool managed) {
   gst_object_unref(input);
   gst_object_unref(pipeline);
 }
+GstWebRTCSessionDescription* describe(GstElement* peer, const char* action, const char* field) {
+  GstPromise* promise = gst_promise_new();
+  g_signal_emit_by_name(peer, action, nullptr, promise);
+  expect(gst_promise_wait(promise) == GST_PROMISE_RESULT_REPLIED);
+  GstWebRTCSessionDescription* description = nullptr;
+  expect(gst_structure_get(
+      gst_promise_get_reply(promise), field, GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &description, nullptr));
+  gst_promise_unref(promise);
+  return description;
+}
+void apply(GstElement* peer, const char* action, GstWebRTCSessionDescription* description) {
+  GstPromise* promise = gst_promise_new();
+  g_signal_emit_by_name(peer, action, description, promise);
+  expect(gst_promise_wait(promise) == GST_PROMISE_RESULT_REPLIED);
+  const GstStructure* reply = gst_promise_get_reply(promise);
+  expect(!reply || !gst_structure_has_field(reply, "error"));
+  gst_promise_unref(promise);
+}
+GstBuffer* rtp_packet(guint8 payload, guint16 sequence, guint32 ssrc) {
+  const guint8 bytes[]{
+      0x80,
+      static_cast<guint8>(0x80 | payload),
+      static_cast<guint8>(sequence >> 8),
+      static_cast<guint8>(sequence),
+      0,
+      0,
+      0,
+      0,
+      static_cast<guint8>(ssrc >> 24),
+      static_cast<guint8>(ssrc >> 16),
+      static_cast<guint8>(ssrc >> 8),
+      static_cast<guint8>(ssrc),
+      0x65,
+      0x80};
+  GstBuffer* packet = gst_buffer_new_allocate(nullptr, sizeof(bytes), nullptr);
+  gst_buffer_fill(packet, 0, bytes, sizeof(bytes));
+  GST_BUFFER_PTS(packet) = 0;
+  return packet;
+}
+struct Sent {
+  std::atomic<int> packets{0}, other{0};
+  guint8 payload;
+  guint32 ssrc;
+};
+GstPadProbeReturn sent(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto& seen = *static_cast<Sent*>(data);
+  guint8 header[12]{};
+  expect(gst_buffer_extract(GST_PAD_PROBE_INFO_BUFFER(info), 0, header, sizeof(header)) == sizeof(header));
+  const guint32 ssrc = guint32(header[8]) << 24 | guint32(header[9]) << 16 | guint32(header[10]) << 8 | header[11];
+  // The marker, like everything but the payload type, is the payloader's.
+  if (header[1] == (0x80 | seen.payload) && ssrc == seen.ssrc)
+    ++seen.packets;
+  else
+    ++seen.other;
+  return GST_PAD_PROBE_OK;
+}
+bool has_format(const GstSDPMedia* media, const char* payload, const char* direction, const char* parameter) {
+  bool directed = false;
+  for (guint index = 0; index < gst_sdp_media_attributes_len(media); ++index)
+    directed = directed || std::string(gst_sdp_media_get_attribute(media, index)->key) == direction;
+  const char* fmtp = gst_sdp_media_get_attribute_val(media, "fmtp");
+  return directed && gst_sdp_media_formats_len(media) == 1 &&
+      std::string(gst_sdp_media_get_format(media, 0)) == payload &&
+      (!parameter || (fmtp && std::string(fmtp).find(parameter) != std::string::npos));
+}
+
+// A browser that makes the offer numbers the payload types. The receiver
+// stands for it: it offers the video's profile third, after another profile
+// and another packetization mode, and its own number for Opus.
+void browser_offer() {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* video = gst_element_factory_make("appsrc", nullptr);
+  GstElement* audio = gst_element_factory_make("appsrc", nullptr);
+  GstElement* endpoint = hstream::webrtc_endpoint_create("answering-endpoint", nullptr);
+  GstElement* receiver = gst_element_factory_make("webrtcbin", nullptr);
+  expect(video && audio && receiver);
+  g_object_set(receiver, "bundle-policy", GST_WEBRTC_BUNDLE_POLICY_MAX_BUNDLE, nullptr);
+  GstCaps* video_caps = gst_caps_from_string(
+      "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1,"
+      "profile-level-id=(string)42c01e,ssrc=(uint)12345");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, video_caps);
+  GstCaps* audio_caps = gst_caps_from_string(
+      "application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000,encoding-params=(string)2,"
+      "ssrc=(uint)54321");
+  GstPad* audio_input = hstream::webrtc_endpoint_add_track(endpoint, audio_caps);
+  // The sources say what they carry with their first packets, as an encoder does.
+  g_object_set(video, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  g_object_set(audio, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  GstCaps* caps = nullptr;
+  expect(input && audio_input);
+  gst_bin_add_many(GST_BIN(pipeline), video, audio, endpoint, receiver, nullptr);
+  expect(gst_element_link_pads(video, "src", endpoint, "sink_0"));
+  expect(gst_element_link_pads(audio, "src", endpoint, "sink_1"));
+  for (const char* offered :
+       {"application/x-rtp,media=video,encoding-name=H264,payload=102,clock-rate=90000,"
+        "packetization-mode=(string)1,profile-level-id=(string)42001f;"
+        "application/x-rtp,media=video,encoding-name=H264,payload=104,clock-rate=90000,"
+        "packetization-mode=(string)0,profile-level-id=(string)42e01f;"
+        "application/x-rtp,media=video,encoding-name=H264,payload=106,clock-rate=90000,"
+        "packetization-mode=(string)1,profile-level-id=(string)42e01f",
+        "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2"}) {
+    caps = gst_caps_from_string(offered);
+    GstWebRTCRTPTransceiver* transceiver = nullptr;
+    g_signal_emit_by_name(
+        receiver, "add-transceiver", GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_RECVONLY, caps, &transceiver);
+    expect(transceiver);
+    gst_object_unref(transceiver);
+    gst_caps_unref(caps);
+  }
+  expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+  GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+  expect(peer);
+  auto candidate = +[](GstElement*, guint index, gchar* text, gpointer other) {
+    g_signal_emit_by_name(other, "add-ice-candidate", index, text);
+  };
+  g_signal_connect(peer, "on-ice-candidate", G_CALLBACK(candidate), receiver);
+  g_signal_connect(receiver, "on-ice-candidate", G_CALLBACK(candidate), peer);
+  auto* offer = describe(receiver, "create-offer", "offer");
+  apply(receiver, "set-local-description", offer);
+  expect(gst_sdp_message_medias_len(offer->sdp) == 2);
+  // Nothing is encoded yet, as when a browser connects during calibration.
+  expect(hstream::webrtc_endpoint_accept_offer(endpoint, offer->sdp) == hstream::WebRtcOffer::kWaiting);
+  gst_app_src_set_caps(GST_APP_SRC(video), video_caps);
+  gst_app_src_set_caps(GST_APP_SRC(audio), audio_caps);
+  gst_caps_unref(video_caps);
+  gst_caps_unref(audio_caps);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, 1, 12345)) == GST_FLOW_OK);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(audio), rtp_packet(97, 1, 54321)) == GST_FLOW_OK);
+  auto accepted = hstream::WebRtcOffer::kWaiting;
+  for (int attempt = 0; attempt < 200 && accepted == hstream::WebRtcOffer::kWaiting; ++attempt) {
+    accepted = hstream::webrtc_endpoint_accept_offer(endpoint, offer->sdp);
+    if (accepted == hstream::WebRtcOffer::kWaiting)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(accepted == hstream::WebRtcOffer::kAccepted);
+  // A peer reads one offer: a second changes nothing.
+  const gint bound = GST_BIN_NUMCHILDREN(endpoint);
+  expect(hstream::webrtc_endpoint_accept_offer(endpoint, offer->sdp) == hstream::WebRtcOffer::kRejected);
+  expect(GST_BIN_NUMCHILDREN(endpoint) == bound);
+  // The peer was given each track's caps under the browser's number.
+  Sent video_sent{}, audio_sent{};
+  video_sent.payload = 106;
+  video_sent.ssrc = 12345;
+  audio_sent.payload = 111;
+  audio_sent.ssrc = 54321;
+  for (const auto& [name, seen, payload] :
+       {std::make_tuple("sink_0", &video_sent, 106), std::make_tuple("sink_1", &audio_sent, 111)}) {
+    GstPad* pad = gst_element_get_static_pad(peer, name);
+    expect(pad);
+    GstCaps* given = gst_pad_get_current_caps(pad);
+    expect(given);
+    const GstStructure* format = gst_caps_get_structure(given, 0);
+    int number = 0;
+    expect(gst_structure_get_int(format, "payload", &number) && number == payload);
+    if (payload == 106)
+      expect(std::string(gst_structure_get_string(format, "profile-level-id")) == "42e01f");
+    gst_caps_unref(given);
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, sent, seen, nullptr);
+    gst_object_unref(pad);
+  }
+  apply(peer, "set-remote-description", offer);
+  auto* answer = describe(peer, "create-answer", "answer");
+  expect(gst_sdp_message_medias_len(answer->sdp) == 2);
+  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "profile-level-id=42e01f"));
+  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "packetization-mode=1"));
+  expect(has_format(gst_sdp_message_get_media(answer->sdp, 1), "111", "sendonly", nullptr));
+  expect(hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
+  expect(hstream::webrtc_endpoint_set_local_description(endpoint, answer));
+  apply(receiver, "set-remote-description", answer);
+  gst_webrtc_session_description_free(answer);
+  bool connected = false;
+  std::uint64_t revision = 0;
+  for (int attempt = 0; attempt < 1000 && !connected; ++attempt) {
+    expect(hstream::webrtc_endpoint_connection_snapshot(endpoint, peer, &revision, &connected));
+    if (!connected)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(connected);
+  // The payloaders keep their numbers: a packet is renumbered alone or from a list.
+  for (int attempt = 0; attempt < 400 && (video_sent.packets < 6 || audio_sent.packets < 2); ++attempt) {
+    const guint16 sequence = static_cast<guint16>(2 + attempt * 3);
+    expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, sequence, 12345)) == GST_FLOW_OK);
+    GstBufferList* list = gst_buffer_list_new();
+    gst_buffer_list_add(list, rtp_packet(96, sequence + 1, 12345));
+    gst_buffer_list_add(list, rtp_packet(96, sequence + 2, 12345));
+    expect(gst_app_src_push_buffer_list(GST_APP_SRC(video), list) == GST_FLOW_OK);
+    expect(gst_app_src_push_buffer(GST_APP_SRC(audio), rtp_packet(97, sequence, 54321)) == GST_FLOW_OK);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(video_sent.packets >= 6 && audio_sent.packets >= 2);
+  expect(!video_sent.other && !audio_sent.other);
+  // The next peer is not this browser's: the tracks drain under their own numbers again.
+  hstream::webrtc_endpoint_detach_peer(endpoint);
+  GstPad* valve_input = gst_ghost_pad_get_target(GST_GHOST_PAD(input));
+  GstElement* valve = gst_pad_get_parent_element(valve_input);
+  GstPad* valve_output = gst_element_get_static_pad(valve, "src");
+  GstPad* drain_input = gst_pad_get_peer(valve_output);
+  GstElement* drain = gst_pad_get_parent_element(drain_input);
+  expect(std::string(G_OBJECT_TYPE_NAME(drain)) == "GstFakeSink");
+  gst_object_unref(drain);
+  gst_object_unref(drain_input);
+  gst_object_unref(valve_output);
+  gst_object_unref(valve);
+  gst_object_unref(valve_input);
+  g_signal_handlers_disconnect_by_data(peer, receiver);
+  g_signal_handlers_disconnect_by_data(receiver, peer);
+  // And the browser's next peer is bound afresh: nothing of the last one is left.
+  GstElement* next = hstream::webrtc_endpoint_reset_peer(endpoint);
+  expect(next && next != peer);
+  expect(hstream::webrtc_endpoint_accept_offer(endpoint, offer->sdp) == hstream::WebRtcOffer::kAccepted);
+  expect(GST_BIN_NUMCHILDREN(endpoint) == bound);
+  gst_webrtc_session_description_free(offer);
+  hstream::webrtc_endpoint_detach_peer(endpoint);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(next);
+  gst_object_unref(peer);
+  gst_object_unref(input);
+  gst_object_unref(audio_input);
+  gst_object_unref(pipeline);
+}
+
+// Each of an offer's formats against what a track carries. No transport is
+// made: the peer reads the offer and answers it.
+void offered_formats() {
+  struct Case {
+    const char* track; // What the track's caps say of its profile.
+    const char* offer;
+    const char* answered; // The format answered; kRefused, kWaits or kLeftOut.
+    bool single = false; // The track is sent in single NAL units, not in mode 1.
+  };
+  static const char* const kRefused = "the endpoint refuses the offer";
+  static const char* const kWaits = "the endpoint waits for the track's caps";
+  static const char* const kLeftOut = "the peer's answer does not send the track";
+  const std::string single = "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000";
+  const std::string h264 = single + ",packetization-mode=(string)1";
+  const std::string browser =
+      "m=video 9 UDP/TLS/RTP/SAVPF 96 100 102 104 106 108 110 114 112 116 118\r\n"
+      "c=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:96 VP8/90000\r\n"
+      // The first H.264 format in mode 1 is High 4:2:2, which no track below
+      // carries: a track that is given it was given it for want of its own.
+      "a=rtpmap:100 H264/90000\r\n"
+      "a=fmtp:100 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=7a001f\r\n"
+      // A format that names no profile is Baseline.
+      "a=rtpmap:102 H264/90000\r\n"
+      "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1\r\n"
+      "a=rtpmap:104 H264/90000\r\n"
+      "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f\r\n"
+      "a=rtpmap:106 H264/90000\r\n"
+      "a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n"
+      // Parameter names are matched whatever their case, and spaces dropped.
+      "a=rtpmap:108 H264/90000\r\n"
+      "a=fmtp:108 level-asymmetry-allowed=1; Packetization-Mode=1 ;Profile-Level-Id=4d001f\r\n"
+      "a=rtpmap:110 H264/90000\r\n"
+      "a=fmtp:110 level-asymmetry-allowed=1;profile-level-id=64001f\r\n"
+      "a=rtpmap:114 H264/90000\r\n"
+      "a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f\r\n"
+      "a=rtpmap:112 H264/90000\r\n"
+      "a=fmtp:112 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\r\n"
+      "a=rtpmap:116 H264/90000\r\n"
+      "a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f\r\n"
+      "a=rtpmap:118 H264/90000\r\n"
+      "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=6e001f\r\n";
+  const std::string session = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n";
+  const std::string transport =
+      "a=ice-ufrag:test\r\na=ice-pwd:0123456789abcdef01234567\r\na=setup:actpass\r\n"
+      "a=fingerprint:sha-256 "
+      "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\n";
+  const std::string offered = session + browser + transport;
+  std::string sending = offered;
+  sending.replace(sending.find("a=recvonly"), 10, "a=sendonly");
+  std::string inactive = offered;
+  inactive.replace(inactive.find("a=recvonly"), 10, "a=inactive");
+  std::string undirected = offered;
+  undirected.erase(undirected.find("a=recvonly\r\n"), 12);
+  const std::string other_codec = session +
+      "m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:96 VP8/90000\r\n" +
+      transport;
+  const std::string audio_only = session +
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:111 opus/48000/2\r\n" +
+      transport;
+  const std::string single_only = session +
+      "m=video 9 UDP/TLS/RTP/SAVPF 104 110\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:104 H264/90000\r\n"
+      "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f\r\n"
+      "a=rtpmap:110 H264/90000\r\n"
+      "a=fmtp:110 level-asymmetry-allowed=1;profile-level-id=64001f\r\n" +
+      transport;
+  const std::vector<Case> cases{
+      // A payloader fed byte-stream, as the preview's are, publishes the
+      // parameter sets and no profile-level-id: the SPS says what it carries,
+      // here High at level 5.1, Constrained Baseline, and Main after a PPS.
+      {"sprop-parameter-sets=(string)\"Z2QAM6w=,aM48gA==\"", offered.c_str(), "112"},
+      {"sprop-parameter-sets=(string)\"Z0LAHow=,aM48gA==\"", offered.c_str(), "106"},
+      {"sprop-parameter-sets=(string)\"aM48gA==,Z00AKKw=\"", offered.c_str(), "108"},
+      // Its first caps can come before the parameter sets: nothing says yet.
+      {"a-framerate=(string)30", offered.c_str(), kWaits},
+      {"sprop-parameter-sets=(string)\"aM48gA==\"", offered.c_str(), kWaits},
+      // Level 5.1 from the encoder, level 3.1 in the offer: one profile. The
+      // format that names no packetization mode means single NAL units, and
+      // constrained High, offered before High, is another profile. Main with
+      // the flag of constraint set 1 is Main still.
+      {"profile-level-id=(string)640033", offered.c_str(), "112"},
+      {"profile-level-id=(string)640c33", offered.c_str(), "114"},
+      {"profile-level-id=(string)f40033", offered.c_str(), "116"},
+      {"profile-level-id=(string)4d0028", offered.c_str(), "108"},
+      {"profile-level-id=(string)4d4028", offered.c_str(), "108"},
+      // Constrained Baseline is spelled 42c0, 42e0, 4d80 and 58c0; Baseline,
+      // which is another profile, 4200 and 5880.
+      {"profile-level-id=(string)42c01e", offered.c_str(), "106"},
+      {"profile-level-id=(string)4d8028", offered.c_str(), "106"},
+      {"profile-level-id=(string)58c01e", offered.c_str(), "106"},
+      {"profile-level-id=(string)42001f", offered.c_str(), "102"},
+      {"profile-level-id=(string)58801e", offered.c_str(), "102"},
+      // High 10 is not a profile the table has and is offered last: a profile
+      // the table does not have is itself and no other.
+      {"profile-level-id=(string)6e0033", offered.c_str(), "118"},
+      // CAVLC 4:4:4 Intra is not offered. It goes out under the browser's first
+      // format of its packetization mode, as it did when the sender offered
+      // without naming a profile; so does a track whose caps spell none.
+      {"profile-level-id=(string)2c0033", offered.c_str(), "100"},
+      {"profile-level-id=(string)64", offered.c_str(), "100"},
+      // A payloader fed avc also writes GStreamer's name for its profile, and
+      // GStreamer names the offer's too. Neither name decides anything: not for
+      // a profile that is offered, nor for one of two spellings, nor for one
+      // that is not offered.
+      {"profile-level-id=(string)640c0c,profile=(string)constrained-high", offered.c_str(), "114"},
+      {"profile-level-id=(string)4d8028,profile=(string)main", offered.c_str(), "106"},
+      {"profile-level-id=(string)2c0033,profile=(string)cavlc-4:4:4-intra", offered.c_str(), "100"},
+      // Single NAL units. VP8 comes first in the offer, with no mode and no
+      // profile to its name, and is not what the track carries; Baseline has no
+      // single NAL unit format there and Constrained Baseline's is the first.
+      {"profile-level-id=(string)42e01f", offered.c_str(), "104", true},
+      {"profile-level-id=(string)42000a", offered.c_str(), "104", true},
+      // A browser that does not receive video, or H.264, or receives single
+      // NAL units alone, or offers audio alone.
+      {"profile-level-id=(string)640033", sending.c_str(), kRefused},
+      {"profile-level-id=(string)640033", inactive.c_str(), kRefused},
+      {"profile-level-id=(string)640033", other_codec.c_str(), kRefused},
+      {"profile-level-id=(string)640033", single_only.c_str(), kRefused},
+      {"profile-level-id=(string)640033", audio_only.c_str(), kRefused},
+      // webrtcbin rejects a section that names no direction, whatever the
+      // endpoint bound to it: the answer is the last word on what is sent.
+      {"profile-level-id=(string)640033", undirected.c_str(), kLeftOut},
+  };
+  for (const auto& item : cases) {
+    GstElement* pipeline = gst_pipeline_new(nullptr);
+    GstElement* source = gst_element_factory_make("appsrc", nullptr);
+    GstElement* endpoint = hstream::webrtc_endpoint_create("format-endpoint", nullptr);
+    GstCaps* caps = gst_caps_from_string(((item.single ? single : h264) + "," + item.track).c_str());
+    expect(caps);
+    GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+    expect(input);
+    g_object_set(source, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    gst_bin_add_many(GST_BIN(pipeline), source, endpoint, nullptr);
+    expect(gst_element_link_pads(source, "src", endpoint, "sink_0"));
+    expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+    expect(gst_app_src_push_buffer(GST_APP_SRC(source), rtp_packet(96, 1, 1)) == GST_FLOW_OK);
+    GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+    expect(peer);
+    GstSDPMessage* sdp = nullptr;
+    expect(gst_sdp_message_new_from_text(item.offer, &sdp) == GST_SDP_OK);
+    auto accepted = hstream::WebRtcOffer::kWaiting;
+    for (int attempt = 0; attempt < (item.answered == kWaits ? 40 : 200) && accepted == hstream::WebRtcOffer::kWaiting;
+         ++attempt) {
+      accepted = hstream::webrtc_endpoint_accept_offer(endpoint, sdp);
+      if (accepted == hstream::WebRtcOffer::kWaiting)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(
+        accepted ==
+        (item.answered == kRefused     ? hstream::WebRtcOffer::kRejected
+             : item.answered == kWaits ? hstream::WebRtcOffer::kWaiting
+                                       : hstream::WebRtcOffer::kAccepted));
+    if (accepted == hstream::WebRtcOffer::kAccepted) {
+      auto* offer = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, sdp);
+      apply(peer, "set-remote-description", offer);
+      auto* answer = describe(peer, "create-answer", "answer");
+      expect(gst_sdp_message_medias_len(answer->sdp) == 1);
+      if (item.answered == kLeftOut) {
+        expect(!hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
+      } else {
+        expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), item.answered, "sendonly", nullptr));
+        expect(hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
+        // A browser can leave the moment it has the answer. The peer is
+        // retired once its description is applied, not during.
+        expect(hstream::webrtc_endpoint_set_local_description(endpoint, answer));
+        hstream::webrtc_endpoint_detach_peer(endpoint);
+        // Nothing is left to answer with: an offer waits for the next peer,
+        // and there is no peer to give a description.
+        expect(hstream::webrtc_endpoint_accept_offer(endpoint, offer->sdp) == hstream::WebRtcOffer::kWaiting);
+        expect(!hstream::webrtc_endpoint_set_local_description(endpoint, answer));
+      }
+      gst_webrtc_session_description_free(answer);
+      gst_webrtc_session_description_free(offer);
+    } else {
+      gst_sdp_message_free(sdp);
+    }
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(peer);
+    gst_object_unref(input);
+    gst_object_unref(pipeline);
+  }
+}
+
+// An answer sends a track in a section of its kind that has a port and says
+// sendonly; a section with either alone leaves the track out.
+void answers() {
+  GstElement* endpoint =
+      GST_ELEMENT(gst_object_ref_sink(hstream::webrtc_endpoint_create("answered-endpoint", nullptr)));
+  GstCaps* caps = gst_caps_from_string("application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  gst_caps_unref(caps);
+  expect(input);
+  const auto sends = [&](const char* kind, const char* port, const char* direction) {
+    const std::string text = std::string("v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=") + kind + " " + port +
+        " UDP/TLS/RTP/SAVPF 106\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=" + direction + "\r\n";
+    GstSDPMessage* sdp = nullptr;
+    expect(gst_sdp_message_new_from_text(text.c_str(), &sdp) == GST_SDP_OK);
+    const bool sent = hstream::webrtc_endpoint_answer_sends_tracks(endpoint, sdp);
+    gst_sdp_message_free(sdp);
+    return sent;
+  };
+  expect(sends("video", "9", "sendonly"));
+  expect(!sends("video", "0", "sendonly"));
+  expect(!sends("video", "9", "recvonly"));
+  expect(!sends("video", "9", "inactive"));
+  expect(!sends("audio", "9", "sendonly"));
+  gst_object_unref(input);
+  gst_object_unref(endpoint);
+}
+
+// A track that goes out under another profile's format is said so once, when
+// the tracks are bound: not at each look at an offer while another track still
+// waits for its caps.
+std::atomic<int> said{0};
+void said_once() {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* video = gst_element_factory_make("appsrc", nullptr);
+  GstElement* audio = gst_element_factory_make("appsrc", nullptr);
+  GstElement* endpoint = hstream::webrtc_endpoint_create("said-endpoint", nullptr);
+  GstCaps* caps = gst_caps_from_string(
+      "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1,"
+      "profile-level-id=(string)6e0033");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  g_object_set(video, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  gst_caps_unref(caps);
+  GstCaps* audio_caps = gst_caps_from_string(
+      "application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000,encoding-params=(string)2");
+  GstPad* audio_input = hstream::webrtc_endpoint_add_track(endpoint, audio_caps);
+  // The audio source has no caps until it is given them below.
+  g_object_set(audio, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  expect(input && audio_input);
+  gst_bin_add_many(GST_BIN(pipeline), video, audio, endpoint, nullptr);
+  expect(gst_element_link_pads(video, "src", endpoint, "sink_0"));
+  expect(gst_element_link_pads(audio, "src", endpoint, "sink_1"));
+  expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, 1, 1)) == GST_FLOW_OK);
+  GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+  expect(peer);
+  const std::string offer =
+      "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n"
+      "m=video 9 UDP/TLS/RTP/SAVPF 106\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:106 H264/90000\r\n"
+      "a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n"
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:111 opus/48000/2\r\n";
+  GstSDPMessage* sdp = nullptr;
+  expect(gst_sdp_message_new_from_text(offer.c_str(), &sdp) == GST_SDP_OK);
+  GPrintFunc before = g_set_printerr_handler(+[](const gchar* text) {
+    if (std::strstr(text, "no H.264 format"))
+      ++said;
+  });
+  // The video's caps come within these looks; the audio's do not.
+  for (int look = 0; look < 40; ++look) {
+    expect(hstream::webrtc_endpoint_accept_offer(endpoint, sdp) == hstream::WebRtcOffer::kWaiting);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(!said);
+  gst_app_src_set_caps(GST_APP_SRC(audio), audio_caps);
+  gst_caps_unref(audio_caps);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(audio), rtp_packet(97, 1, 2)) == GST_FLOW_OK);
+  auto accepted = hstream::WebRtcOffer::kWaiting;
+  for (int attempt = 0; attempt < 200 && accepted == hstream::WebRtcOffer::kWaiting; ++attempt) {
+    accepted = hstream::webrtc_endpoint_accept_offer(endpoint, sdp);
+    if (accepted == hstream::WebRtcOffer::kWaiting)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(accepted == hstream::WebRtcOffer::kAccepted);
+  expect(said == 1);
+  g_set_printerr_handler(before);
+  gst_sdp_message_free(sdp);
+  hstream::webrtc_endpoint_detach_peer(endpoint);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(peer);
+  gst_object_unref(input);
+  gst_object_unref(audio_input);
+  gst_object_unref(pipeline);
+}
+
+// A track that ended before the browser's peer is bound like the others, and
+// its end is not handed to the new peer: the endpoint keeps that to itself.
+void ended_track() {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* video = gst_element_factory_make("appsrc", nullptr);
+  GstElement* audio = gst_element_factory_make("appsrc", nullptr);
+  GstElement* endpoint = hstream::webrtc_endpoint_create("ended-endpoint", nullptr);
+  GstCaps* caps = gst_caps_from_string(
+      "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1,"
+      "sprop-parameter-sets=(string)\"Z0LAHow=,aM48gA==\"");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  g_object_set(video, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  gst_caps_unref(caps);
+  caps = gst_caps_from_string(
+      "application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000,encoding-params=(string)2");
+  GstPad* audio_input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  g_object_set(audio, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  gst_caps_unref(caps);
+  expect(input && audio_input);
+  gst_bin_add_many(GST_BIN(pipeline), video, audio, endpoint, nullptr);
+  expect(gst_element_link_pads(video, "src", endpoint, "sink_0"));
+  expect(gst_element_link_pads(audio, "src", endpoint, "sink_1"));
+  expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, 1, 1)) == GST_FLOW_OK);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(audio), rtp_packet(97, 1, 2)) == GST_FLOW_OK);
+  gst_app_src_end_of_stream(GST_APP_SRC(audio));
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+  expect(peer);
+  std::atomic<int> ended{0};
+  GstPad* audio_pad = gst_element_get_static_pad(peer, "sink_1");
+  expect(audio_pad);
+  gst_pad_add_probe(
+      audio_pad,
+      GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+      +[](GstPad*, GstPadProbeInfo* info, gpointer data) {
+        if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+          ++*static_cast<std::atomic<int>*>(data);
+        return GST_PAD_PROBE_OK;
+      },
+      &ended,
+      nullptr);
+  const std::string offer =
+      "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n"
+      "m=video 9 UDP/TLS/RTP/SAVPF 106\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:106 H264/90000\r\n"
+      "a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n"
+      // G722 comes first, and is not what the audio track carries.
+      "m=audio 9 UDP/TLS/RTP/SAVPF 9 111\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:9 G722/8000\r\na=rtpmap:111 opus/48000/2\r\n";
+  GstSDPMessage* sdp = nullptr;
+  expect(gst_sdp_message_new_from_text(offer.c_str(), &sdp) == GST_SDP_OK);
+  auto accepted = hstream::WebRtcOffer::kWaiting;
+  for (int attempt = 0; attempt < 200 && accepted == hstream::WebRtcOffer::kWaiting; ++attempt) {
+    accepted = hstream::webrtc_endpoint_accept_offer(endpoint, sdp);
+    if (accepted == hstream::WebRtcOffer::kWaiting)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(accepted == hstream::WebRtcOffer::kAccepted);
+  gst_sdp_message_free(sdp);
+  GstCaps* given = gst_pad_get_current_caps(audio_pad);
+  int number = 0;
+  expect(given && gst_structure_get_int(gst_caps_get_structure(given, 0), "payload", &number) && number == 111);
+  gst_caps_unref(given);
+  expect(!ended);
+  gst_object_unref(audio_pad);
+  hstream::webrtc_endpoint_detach_peer(endpoint);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(peer);
+  gst_object_unref(input);
+  gst_object_unref(audio_input);
+  gst_object_unref(pipeline);
+}
+
+// A pipeline that stops under a busy peer closes it with its local description
+// still queued, and webrtcbin drops that unanswered. The endpoint must not
+// wait for it when the peer is retired afterwards.
+void dropped_description() {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* source = gst_element_factory_make("appsrc", nullptr);
+  GstElement* endpoint = hstream::webrtc_endpoint_create("dropped-endpoint", nullptr);
+  GstCaps* caps = gst_caps_from_string(
+      "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1,"
+      "sprop-parameter-sets=(string)\"Z0LAHow=,aM48gA==\"");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  expect(input);
+  g_object_set(source, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  gst_caps_unref(caps);
+  gst_bin_add_many(GST_BIN(pipeline), source, endpoint, nullptr);
+  expect(gst_element_link_pads(source, "src", endpoint, "sink_0"));
+  expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+  expect(gst_app_src_push_buffer(GST_APP_SRC(source), rtp_packet(96, 1, 1)) == GST_FLOW_OK);
+  struct Busy {
+    GstElement* endpoint;
+    GstElement* peer;
+    std::atomic<bool> given{false};
+  } busy{endpoint, hstream::webrtc_endpoint_reset_peer(endpoint)};
+  expect(busy.peer);
+  const std::string text =
+      "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n"
+      "m=video 9 UDP/TLS/RTP/SAVPF 106\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
+      "a=rtpmap:106 H264/90000\r\n"
+      "a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n"
+      "a=ice-ufrag:test\r\na=ice-pwd:0123456789abcdef01234567\r\na=setup:actpass\r\n"
+      "a=fingerprint:sha-256 "
+      "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\n";
+  GstSDPMessage* sdp = nullptr;
+  expect(gst_sdp_message_new_from_text(text.c_str(), &sdp) == GST_SDP_OK);
+  auto accepted = hstream::WebRtcOffer::kWaiting;
+  for (int attempt = 0; attempt < 200 && accepted == hstream::WebRtcOffer::kWaiting; ++attempt) {
+    accepted = hstream::webrtc_endpoint_accept_offer(endpoint, sdp);
+    if (accepted == hstream::WebRtcOffer::kWaiting)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(accepted == hstream::WebRtcOffer::kAccepted);
+  auto* offer = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, sdp);
+  apply(busy.peer, "set-remote-description", offer);
+  gst_webrtc_session_description_free(offer);
+  // The answer arrives on the peer's own thread. That thread gives the
+  // endpoint the description and then stays busy until the peer has been told
+  // to stop, so the description is still queued when the peer closes.
+  GstPromise* created = gst_promise_new_with_change_func(
+      +[](GstPromise* promise, gpointer data) {
+        auto& busy = *static_cast<Busy*>(data);
+        GstWebRTCSessionDescription* answer = nullptr;
+        expect(gst_structure_get(
+            gst_promise_get_reply(promise), "answer", GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &answer, nullptr));
+        expect(hstream::webrtc_endpoint_set_local_description(busy.endpoint, answer));
+        gst_webrtc_session_description_free(answer);
+        busy.given = true;
+        for (GstState target = GST_STATE_PLAYING; target != GST_STATE_NULL;) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          GST_OBJECT_LOCK(busy.peer);
+          target = GST_STATE_TARGET(busy.peer);
+          GST_OBJECT_UNLOCK(busy.peer);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      },
+      &busy,
+      nullptr);
+  g_signal_emit_by_name(busy.peer, "create-answer", nullptr, created);
+  for (int attempt = 0; attempt < 1000 && !busy.given; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  expect(busy.given);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_promise_unref(created);
+  GstWebRTCSessionDescription* applied = nullptr;
+  g_object_get(busy.peer, "current-local-description", &applied, nullptr);
+  expect(!applied); // The peer closed before it reached the description.
+  hstream::webrtc_endpoint_detach_peer(endpoint);
+  gst_object_unref(busy.peer);
+  gst_object_unref(input);
+  gst_object_unref(pipeline);
+}
+
 void paused_drain_replacement() {
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
@@ -309,6 +970,12 @@ int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   connected_readiness(false);
   connected_readiness(true);
+  browser_offer();
+  offered_formats();
+  answers();
+  said_once();
+  ended_track();
+  dropped_description();
   paused_drain_replacement();
   run(false, false);
   run(true, true);
