@@ -351,35 +351,51 @@ struct WallSkew {
 // GstAudioSink publishes physical-clock progress in device-period units. Video wakeup can lag an audible sample by
 // one period plus scheduler jitter; retain a half-period scheduling margin.
 constexpr double kWallSkewBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 1.5;
+// Before its sound a picture is not presented: its sink waits until the clock, which is the device's, has reached
+// the picture's target. The most in the runs measured, on four hosts and beside busy loops, was 0.02 ms.
+constexpr double kWallEarlyBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 0.1;
 
-// A picture is never presented before its sound by more than the bound, whatever else the host is running: nothing
-// a busy host does runs a thread early, and the time a device it left dry stood still is out of both sides. After
-// its sound it can be, by as long as the host kept the thread that presents it off its processor, and that is one
-// late picture or a few in a row. A clock or a mapping that is wrong is in every picture until the next pause or
-// seek. So lateness is judged over each half second of pictures, eight at least: most of them have to be within
-// the bound. Every single picture is held to its target on the device's clock by the sample comparison; what is
-// left to this check is that the clock reaches that target when the device plays the sample.
+// No picture is presented before its sound by the early bound or more, whatever else the host is running: nothing a
+// busy host does runs a thread early, and the time a device it left dry stood still is out of both sides. After its
+// sound a picture can be, by as long as the host kept the thread that presents it off its processor. That is a
+// stretch of late pictures, or a few scattered ones: beside sixteen or twenty-four busy loops and other work on
+// sixteen processors, the most among any fifty pictures at 100 a second were thirteen late and six runs of late
+// pictures; among any thirty, four runs; among any eight or twelve, two. A clock or a mapping that is wrong is in
+// every picture until the next pause or seek, and a fault that comes round is in every few pictures. So lateness
+// is judged over each half second of pictures, eight at least: fewer than half of them may be later than the
+// bound, in three runs at most or a quarter as many runs as pictures. Every third picture late fails that where a
+// half second has thirty pictures or more; every eighth passes, as it does on a busy host. Every single picture is
+// held to its target on the device's clock by the sample comparison; what is left to this check is that the clock
+// reaches that target when the device plays the sample.
 bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval, int dry, Clock::duration dry_time) {
   const auto window = std::min<size_t>(
       pictures.size(), std::max<guint64>(8, gst_util_uint64_scale_ceil(500 * GST_MSECOND, 1, interval)));
+  const auto is_late = [&](size_t index) { return pictures[index].late >= kWallSkewBoundMs; };
+  // A run of late pictures begins at a late picture that follows one in time, or none.
+  const auto begins_run = [&](size_t index) { return is_late(index) && (index == 0 || !is_late(index - 1)); };
   double early = 0, late = 0;
-  size_t beyond = 0, together = 0, most_together = 0;
+  size_t beyond = 0, together = 0, most_together = 0, runs = 0, most_runs = 0;
   for (size_t index = 0; index < pictures.size(); ++index) {
     early = std::max(early, pictures[index].early);
     late = std::max(late, pictures[index].late);
-    if (pictures[index].late >= kWallSkewBoundMs) {
-      ++beyond;
-      ++together;
+    beyond += is_late(index);
+    together += is_late(index);
+    runs += begins_run(index);
+    if (index >= window) {
+      together -= is_late(index - window);
+      runs -= begins_run(index - window);
     }
-    if (index >= window && pictures[index - window].late >= kWallSkewBoundMs)
-      --together;
+    // A run that began before the window and reaches into it counts in the window too.
+    const size_t first = index >= window ? index - window + 1 : 0;
     most_together = std::max(most_together, together);
+    most_runs = std::max(most_runs, runs + (first > 0 && is_late(first) && is_late(first - 1) ? 1 : 0));
   }
   std::cout << "A/V wall skew: a picture at most " << early << " ms before its sound and " << late << " ms after; "
             << beyond << " of " << pictures.size() << " more than " << kWallSkewBoundMs << " ms after, at most "
-            << most_together << " among any " << window << " in a row; the device ran dry " << dry << " times, "
+            << most_together << " among any " << window << " in a row, in at most " << most_runs
+            << " runs; the device ran dry " << dry << " times, "
             << std::chrono::duration<double, std::milli>(dry_time).count() << " ms in all\n";
-  return early < kWallSkewBoundMs && most_together * 2 < window;
+  return early < kWallEarlyBoundMs && most_together * 2 < window && most_runs * 4 <= std::max<size_t>(window, 12);
 }
 
 bool Run(
