@@ -7,6 +7,7 @@
 #include "src/apps/hstream-ui/ApplicationIdentity.h"
 #include "src/apps/hstream-ui/BackendOptions.h"
 #include "src/apps/hstream-ui/DetectorOptions.h"
+#include "src/apps/hstream-ui/SavedCalibrationState.h"
 #include "src/apps/hstream-ui/ScoreboardTeamsDialog.h"
 #include "src/apps/hstream-ui/SourceCameraPlayer.h"
 
@@ -580,6 +581,7 @@ class HStreamWindow : public QMainWindow {
   void updateProjectionFramingControls();
   void loadRinkLevelingControls(const YAML::Node& config);
   void updateRinkLevelingControls();
+  void updateCalibrationEditors();
   bool cropRotationSuppressed() const;
   void updateCropRotationControls();
   double cameraPresetControlValue(const QString& id) const;
@@ -800,6 +802,7 @@ class HStreamWindow : public QMainWindow {
   void updateRinkMapControls();
   bool handleRinkMapStatus(const QString& line);
   QPushButton* rink_default_button_{nullptr};
+  SavedCalibrationReader saved_calibration_;
   QLabel* rink_rotation_source_{nullptr};
   std::vector<hm::stitching::StitchRinkConfiguration> rink_configurations_;
   QString saved_rink_configuration_;

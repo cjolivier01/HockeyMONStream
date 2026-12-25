@@ -108,6 +108,7 @@ RinkFramingControls::RinkFramingControls(QWidget* parent, MapCheck check) : QWid
   auto* actions = new QHBoxLayout();
   auto* retry = new QPushButton(action_icon(ActionIcon::Inspect), "Check map again");
   retry->setObjectName("rinkFramingCheckMap");
+  check_button_ = retry;
   connect(retry, &QPushButton::clicked, this, [this] { checkMap(true); });
   turn_off_ = new QPushButton(action_icon(ActionIcon::Stop), "Turn off rink-aware framing");
   turn_off_->setObjectName("rinkFramingTurnOff");
@@ -166,7 +167,20 @@ QStringList RinkFramingControls::arguments() const {
                   .arg(int(choices_[i]->isChecked()));
   return result;
 }
+void RinkFramingControls::refreshCheckAvailability() {
+  // Without a completed calibration there is nothing to check a map against;
+  // the browser disables its button for the same reason.
+  const bool calibrated = calibration_.read(directory_) == SavedCalibration::kComplete;
+  check_button_->setEnabled(calibrated);
+  const QString reason =
+      calibrated ? QString() : QStringLiteral("Complete and save stitching calibration before checking its rink map.");
+  // The window asks with every refresh of its controls.
+  if (check_button_->toolTip() != reason)
+    check_button_->setToolTip(reason);
+}
+
 void RinkFramingControls::refresh() {
+  refreshCheckAvailability();
   choices_[0]->setEnabled(map_ready_);
   choices_[0]->setToolTip(map_ready_ ? "Saved map is ready for this calibration." : map_error_);
   turn_off_->setVisible(choices_[0]->isChecked() && !map_ready_);

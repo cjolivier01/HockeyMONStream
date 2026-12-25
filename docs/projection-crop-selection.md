@@ -10,7 +10,12 @@ it does not report a playback failure.
 The UI uses the runner's version-aware metadata parser, so reusable legacy calibrations still receive crop review.
 
 Use **Stitched → Projection → Adjust crop…** to control how much of the projected rink is retained. Stop
-playback before editing. This control is available with the Nona mapping backend.
+playback before editing. This control is available with the Nona mapping backend, for a game whose saved stitching
+calibration is complete (or lacks only its rink mask): the editor works on that calibration's images. Until then the
+button and its Tools menu entry are disabled, and the tooltip says what to do first: "Complete and save stitching
+calibration before adjusting its geometry." for a game that was never calibrated or was cleaned, "Play to complete
+pending calibration before editing its images." while a saved change waits for its calibration. The browser's button
+follows the same rule.
 
 - **Auto — keep ice and scoreboard** encloses the complete ice mask and a confident scoreboard detection, with
   about 100 panorama pixels of padding on each side. It also uses compatible painted masks and saved scoreboard
@@ -107,7 +112,7 @@ mask stays with its map generation. Playback masks still come from the selected 
 individual detection layers. Crop brush edits carry forward into that result, and the paint editor can review
 the selected frame. That editor saves its strokes with the playback mask so compatible edits survive the next
 Auto reframe. The reframe also uses compatible saved scoreboard selections.
-Pending reframes retain that evidence until the replacement maps commit. If calibration is missing, busy, or does not match the current camera/projection settings, the
+Pending reframes retain that evidence until the replacement maps commit. If the calibration's files are missing, it is busy, or it does not match the current camera/projection settings, the
 editor explains why its preview is unavailable. Mode selection and numeric trims remain available; save and calibrate
 the current geometry to enable the preview.
 An incomplete or failed calibration is reported directly in the empty preview area, with instructions to finish
