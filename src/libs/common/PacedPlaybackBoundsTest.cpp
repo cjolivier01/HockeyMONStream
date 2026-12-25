@@ -347,6 +347,35 @@ int main(int argc, char** argv) {
               waiting.get() == GST_FLOW_FLUSHING,
           "Cancellation must retire transport mapping waits promptly");
     }
+    // A cancellation that keeps its reserved epoch leaves its flag set only until the next SEGMENT, and that can
+    // arrive before a mapping wait has run again. The wait was there for the cancellation all the same: it must not
+    // go on into the stream that follows and take that stream's mapping. The SEGMENT is sent straight after the
+    // cancellation here, which a wait rarely gets in between; once is enough to fail.
+    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+      Fixture test;
+      GstSegment segment;
+      gst_segment_init(&segment, GST_FORMAT_TIME);
+      std::atomic<bool> entering{false};
+      auto waiting = std::async(std::launch::async, [&] {
+        GstClockTime presentation;
+        entering.store(true);
+        return test.owner->PresentationTime(segment, 0, &presentation);
+      });
+      while (!entering.load())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      // A host that kept this thread waiting for the whole mapping timeout has no wait left to cancel.
+      if (waiting.wait_for(std::chrono::seconds(0)) != std::future_status::timeout)
+        continue;
+      auto* pad = gst_element_get_static_pad(test.ingress, "sink");
+      auto* next = gst_event_new_segment(&segment);
+      test.owner->Cancel();
+      const bool accepted = gst_pad_send_event(pad, next);
+      gst_object_unref(pad);
+      Check(accepted, "Replacement SEGMENT was rejected");
+      test.Push(test.ingress, 0);
+      Check(waiting.get() == GST_FLOW_FLUSHING, "A mapping wait outlived the cancellation of its reserved epoch");
+    }
     std::cout << "History eviction, device lead and unknown/overflowing source duration fail explicitly\n";
     return 0;
   } catch (const std::exception& error) {

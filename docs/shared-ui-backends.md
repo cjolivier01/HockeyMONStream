@@ -137,7 +137,11 @@ preserved physical cursor before releasing those pushes. The pipeline keeps its
 base time through that physical-clock pause: a device period published after
 the pause snapshot must not move video behind PCM retained by the device.
 Resume and cancellation restore ordinary start-time bookkeeping. Seek/READY
-cancels old waits and the next serialized source segment creates a fresh history. These
+cancels old waits and the next serialized source segment creates a fresh history.
+A cancellation that keeps its reserved epoch for the stream that follows still
+ends every mapping wait that was there for it: the next segment can arrive
+before such a wait has run again, and the wait must not go on into that stream
+and take its mapping. These
 changes do not qualify the independent HockeyMON Python Program backend or
 browser audio transport. CPU sample-conservation tests and backend compilation
 are prerequisites; sustained source-correlated hardware playback, native frame
