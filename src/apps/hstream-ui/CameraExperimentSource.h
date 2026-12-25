@@ -7,6 +7,14 @@
 #include <QtCore/QtGlobal>
 #include <memory>
 
+// Words the desktop dialog and the browser's session both show. The first two name the views
+// every experiment has before a trial exists; sync_stream_contract.py carries all three to the
+// web service, which checks a recorded-only catalog's view by its name.
+inline constexpr char kCameraExperimentRecordedView[] = "Recorded original";
+inline constexpr char kCameraExperimentBaselineView[] = "Recomputed baseline";
+inline constexpr char kCameraExperimentRinkMapMatches[] =
+    "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides.";
+
 // Archived camera launch origin, shared by Qt and authenticated replay.
 std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options);
 

@@ -44,6 +44,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -767,6 +768,20 @@ bool smoke() {
     if (actual != expected) {
       std::cerr << "Camera video time formatting failed: " << actual.toStdString() << " != " << expected.toStdString()
                 << '\n';
+      return false;
+    }
+  }
+  // Two rectangles of a real clip whose size lies within a single-precision rounding step of a
+  // printed boundary: the height 4425.550048828125 and the width 8830.449951171875. Subtracted in
+  // single precision they printed 4425.5 and 8830.5.
+  for (const auto& [box, expected] : std::vector<std::pair<std::array<float, 4>, QString>>{
+           {{4811.5f, 1.683349609375f, 12679.125f, 4427.2333984375f}, QString::fromUtf8("(4811.5, 1.7) 7867.6×4425.6")},
+           {{3187.852783203125f, 0.0f, 12018.302734375f, 4967.125f},
+            QString::fromUtf8("(3187.9, 0.0) 8830.4×4967.1")}}) {
+    const QString actual = hm::ui::format_camera_experiment_program_box(box[0], box[1], box[2], box[3]);
+    if (actual != expected) {
+      std::cerr << "Camera Program rectangle formatting failed: " << actual.toStdString()
+                << " != " << expected.toStdString() << '\n';
       return false;
     }
   }
