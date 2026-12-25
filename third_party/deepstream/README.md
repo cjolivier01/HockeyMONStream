@@ -168,20 +168,42 @@ What the script holds of them, mode by mode:
   of another kind is refused until the script is told how it writes one.
 - Every mode refuses a manifest in which a line's local path is under
   `third_party/`, two lines name one file, however its path is spelled, or
-  a path leaves the repository. `--upstream` writes where a line says, so
-  these are refused before anything is read.
+  a path leaves the repository: the six modes that read the manifest, the
+  build's `--apply` and `--verify` among them. `--upstream` writes where a
+  line says, so these are refused before anything is read.
+- The four modes that look at such a file, `--check`, `--compare`,
+  `--upstream` and `--installed`, take it only where it is the repository's
+  own file of that name. They follow its path through every link and refuse
+  one that leads anywhere else: a file that is a link, a directory above it
+  that is one, a path that ends outside the repository. A tree that a build
+  makes of links to a checkout passes, because the manifest there is a link
+  into the same checkout; a link that is in the checkout does not. The
+  build's two modes do not look: they are given the manifest and the
+  patches and none of these files, and where a build step runs outside a
+  sandbox the tree it stands in is one of links.
 - `--compare` reads the pinned commit from a checkout. Each `UPSTREAM` has
-  to be a file there. A `replaces` file equals it. A `rebuilt` line's hash is
+  to be a regular file there: a path the commit does not have is refused,
+  and so is a directory or a link, whose bytes at the commit are only the
+  path it points to. A `replaces` file equals it. A `rebuilt` line's hash is
   that file's, and the rebuilt file's first comment is that file's first
   comment byte for byte: a notice that says the same under another year is
   not the one the base carries.
 - `--upstream` rewrites each `replaces` file from the checkout and records
   its hash, records the hash of each `rebuilt` file's base, and then makes
-  the same comparison. It leaves a `rebuilt` file alone. It reads everything
-  before it writes anything, the pinned files included, and it rewrites
-  only a file that is there: a path the commit does not have, or a
+  the same comparison. It leaves a `rebuilt` file alone. It writes all it
+  has to write or nothing, as far as a file system allows. It reads
+  everything first, the pinned files included, and it rewrites only a file
+  that is there: a path that is no regular file of the commit, or a
   `replaces` line for a file that does not exist, stops it with the tree as
-  it was.
+  it was. A file that already has its bytes is left as it is. Of the others
+  it looks at every one before it writes: a target that is a link, a file
+  that cannot be written or a directory nothing can be written in stops it
+  there. Then it writes each new text to a file beside its target and, when
+  all are written, renames them into place, the manifest last. A failure
+  before the renames takes back what was written beside. What it cannot
+  promise: a rename that fails after others have succeeded is not undone.
+  The manifest is then still the old one, `--check` names the files that
+  differ from it, and `--upstream` can be run again.
 - `--installed` compares the `replaces` files with an installed SDK of the
   pinned version, which keeps the repository's `src/apps/` under
   `sources/apps/`. It compares no base. Eight of the 74 sample sources an
@@ -202,6 +224,13 @@ and not only where a test fails to find it. A file named there is exported
 by its own package, or Bazel does not load the test. The list is empty
 now.
 
+The check reads the list from its one assignment, and Bazel reads a build
+file to its end. So the build file may do nothing with the list but assign
+it once and add it to another with `+`: `APPLICATION_FILES += [...]`,
+`APPLICATION_FILES.clear()`, an item assigned, another name given to it or
+a function handed it are each refused, because each could give the tests
+other files than the check read.
+
 ### Measuring a file before it gets a line
 
 `scripts/application_residue.py` says where a file's code is also found.
@@ -217,28 +246,68 @@ kinds:
   lines the file's first version already had;
 - the first commit's: text that no release has and that was in the file's
   own first version in this repository's history, or in the first version
-  of another of the files named with it;
+  of another of the files measured with it;
 - a later commit's: the rest.
 
 The fourth kind is the residue. The history cannot show such text being
 written, so its lines are what the owner is asked about before a file is
 rebuilt. Whoever rebuilds a file also reads each earlier-only line, and
 rewrites it where it is NVIDIA's earlier text and not ten tokens shared by
-chance. Beside the residue the script prints the lines that only an upper
-bound counts: a later commit wrote them, and their text is also in the
-first version of some source file the history added, whatever the file is,
-and still somewhere in the history's last tree. Text is copied out of a
-file into a new one more often than into it, so these are not residue;
-they are given because a line can have come from a file that came in
-whole. The upper bound is the residue and these lines.
+chance.
 
-It uses the measure of `scripts/sdk_provenance_report.py`, runs of ten code
-tokens, and imports that script's tokenizer. It reads every source file of
-the pinned commit from a checkout, `includes/` as well as `src/`, where the
-report reads an installed SDK's `sources`; `--sdk-sources` measures against
-sources in a directory instead, and its counts differ. The earlier
-releases' sources are not in the repository and cannot be: 7.1 and 8.0 are
-proprietary.
+**A source** is measured by runs of ten code tokens, the measure of
+`scripts/sdk_provenance_report.py`, whose tokenizer the script imports. A
+run does not tell a short line by itself: a line of fewer than ten tokens
+is known only with its neighbours, and a line that a later commit wrote
+beside it makes a line of the first version look like a later commit's. So
+a line that the runs give to a later commit is looked at whole, where it
+still stands as the first version had it. The first version's code lines
+and the file's are aligned as a diff aligns them, and a line that the
+alignment pairs with an equal line is such a line. It is counted as its
+base's if the base has that whole line, as text elsewhere in the pinned
+commit or of an earlier release if one of those has it, and otherwise as
+the first commit's. The script lists the lines it counted this way, each
+with what it was counted as. A line of the first version that has moved is
+not told this way, because a line as short as `}` is a line of every file
+and only its place says whose it is.
+
+**A configuration file**, by its suffix `.yaml`, `.yml` or `.txt`, is
+measured by the line: comment lines and blank lines are left out, white
+space is collapsed, and a line is in the base, elsewhere in the pinned
+commit, in an earlier release only, in a first version or in none, against
+the configuration files of the pinned commit, of the earlier releases and
+of the history. Its base is the configuration file of the pinned commit
+that has the most of its lines. A file of any other kind is refused by
+name.
+
+Beside the residue the script prints the lines that only an upper bound
+counts. A later commit wrote them, and a run of their text, or for a
+configuration file the line, is also in the first version of some file the
+history added, whatever the file is, and still somewhere in the history's
+last tree. Text is copied out of a file into a new one more often than into
+it, so these are not residue; they are given because a line can have come
+from a file that came in whole. For a source the bound also holds a line
+that is, whole, a line of the file's own first version and of no release,
+and that stands elsewhere than that version had it: a first-commit line
+that has moved, or a short idiom the file repeats. The upper bound is the
+residue and these lines.
+
+**Which files are measured together.** A file's first-commit lines can be
+another file's, so its counts depend on the files measured with it: with
+`--upstream` the three sources of the plan's unit 6 have 294 first-commit
+lines, and 278 when they are measured by themselves. The script therefore
+always measures the files that `scripts/application_files.txt` lists, the
+70 sources the plan measured and the two structural configuration files,
+and prints the ones it is asked for, or all of them. A file named that the
+list lacks is measured beside them. The first lines of the output say how
+many files were measured together. A unit that renames or removes a listed
+file changes the list in the same commit; `--together` names another list.
+
+It reads every source and configuration file of the pinned commit from a
+checkout, `includes/` as well as `src/`, where the report reads an
+installed SDK's `sources`; `--sdk-sources` measures against sources in a
+directory instead, and its counts differ. The earlier releases' sources are
+not in the repository and cannot be: 7.1 and 8.0 are proprietary.
 
 The history is pull request 2,
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2):
@@ -251,19 +320,30 @@ clone has the tag, and a clone made before December 24, 2026 gets it with
     git fetch origin tag history/pre-squash-pull-2
 
 A file's first version is found from its name today, back to the one commit
-and on through the history: by the renames git sees, and by a move it does
-not see, where a commit deletes one file and adds one of the same name and
-kind, as `38b0229d8` did when it made seventeen C sources C++ and
-reformatted them. A copy is not followed: a file that a commit makes as a
-copy of another begins at that commit, as `gstdsfieldmask.cpp` does at
-`2959733a8`. A file that began outside the history, as
-`WebRtcSignaling.cpp` did when master's `4cab29871` split it out of the
-sink bin, has its first version in the commit where it began. What that
-commit carried in from another named file, as that file stood just before
-under the name it had then, is that file's text and not the new file's
-own, and such a file gives no other file a first version. A first-commit
-line can be another file's only if that file is named in the same run, so
-the files of a unit are measured together.
+and on through the history, children before parents whatever their dates:
+
+- by the renames git sees;
+- by a move it does not see, where a commit deletes one file and adds one
+  of the same name and kind, as `38b0229d8` did when it made seventeen C
+  sources C++ and reformatted them. At least half of the added file's runs
+  have to be the deleted file's: the seventeen keep 92% or more. Below
+  that a file of the name went and another came, as with the two
+  replacements of `basic-tutorial`, which keep 8% and 22%;
+- not through a copy: a file that a commit makes as a copy of another
+  begins at that commit, as `gstdsfieldmask.cpp` does at `2959733a8`. The
+  script says what it was copied from. A copy gives no other file a first
+  version: its own is the file it was copied from as that then stood, with
+  what later commits had written there;
+- not past the last time it was added: a file that was removed and added
+  again begins where it was added again.
+
+A file that began outside the history, as `WebRtcSignaling.cpp` did when
+master's `4cab29871` split it out of the sink bin, has its first version in
+the commit where it began. What that commit carried in from another
+measured file, as that file stood just before under the name it had then,
+is that file's text and not the new file's own, and such a file gives no
+other file a first version. A first version that git cannot give stops the
+script: none is read as empty.
 
 `//scripts:application_residue_test` runs the script on a small tree it
 makes: a branch that master holds as one commit, with each of those cases

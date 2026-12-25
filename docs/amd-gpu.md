@@ -1175,9 +1175,11 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). None of it is built. This
-document still describes what the ROCm build does: the AMD launcher with its
-two runners, which ships until the one application does what it does. The
+[the plan](gpu-backend-one-application-plan.md)). Of the plan only unit 1
+is built: the manifest's two kinds of line and the tools, which change no
+file of the application and nothing an AMD build runs. This document still
+describes what the ROCm build does: the AMD launcher with its two runners,
+which ships until the one application does what it does. The
 remaining work below divides accordingly. What belongs to an element or an
 owner under the launcher continues: codecs, devices, numerical qualification,
 appearance reassociation. What is the launcher's own stops, and comes from
