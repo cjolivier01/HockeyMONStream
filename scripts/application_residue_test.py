@@ -432,12 +432,12 @@ def main():
         bound = "  - by the upper bound alone,"
         # What is said once, and each file's row.
         expected = [
-            f"Against https://example.invalid/sdk at v4.0.0 ({pinned[:12]}): 6 source files and 3 configuration files.",
+            f"Against https://example.invalid/sdk at commit {pinned[:12]}, pinned as v4.0.0: 6 source files and 3 configuration files.",
             "Earlier releases: 1.0.0 (1 source files and 1 configuration files); 2.0.0 (1 source files and 0 configuration files); "
             "3.0.0 (1 source files and 0 configuration files).",
             f"History: {tip[:12]}, which {squash[:12]} holds as one commit; its commits added 20 source files and 2 configuration files.",
             f"Measured together: 21 files, the 21 of {LIST}. Printed: 21.",
-            "| File | Lines | Its base at `v4.0.0` | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
+            "| File | Lines | Its base at the pinned commit | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
             row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 10 | 10"),
             row("src/app/second.cpp", SECOND, release, "1 | 0 | 0 | 2 | 0", f"`src/apps/sample/sample.c`, {thin}"),
             row("src/app/taken.cpp", RELEASES["1.0.0"] + lines("written_three"), release, "1 | 1 | 5 | 0 | 1", f"`includes/public.h`, {thin}"),
@@ -768,14 +768,26 @@ def main():
                 failures.append(f"a first version that git cannot give: stopped without saying which: {stopped}")
         if history.text(taken, "src/app/no-such-file.cpp", missing=b"") != b"" or history.text(taken, "src/app/second.cpp") != (SECOND + lines("moved_gone", "quote_two")).encode():
             failures.append("a file as a commit has it: not read, or not empty where the caller takes a file that is not there for empty")
-        # A checkout whose tag was moved: the manifest names a commit, and the tag has to be that commit.
+        # The pin is the commit, and a tag can be moved. A checkout whose tag names a later commit, which has
+        # other files, is measured against as the first was, and so is one that does not have the tag: every
+        # line of the output is the same.
         elsewhere = scratch / "moved"
         subprocess.run(["git", "clone", "--quiet", str(checkout), str(elsewhere)], check=True, capture_output=True)
         git(elsewhere, "tag", "--force", "v4.0.0", "HEAD")
+        untagged = scratch / "untagged"
+        subprocess.run(["git", "clone", "--quiet", str(checkout), str(untagged)], check=True, capture_output=True)
+        git(untagged, "tag", "--delete", "v4.0.0")
+        for name, other in (("whose tag was moved to a later commit", elsewhere), ("that does not have the tag", untagged)):
+            status, output = run("--upstream", str(other), *told)
+            if status != 0 or output != full:
+                failures.append(f"a checkout {name}: not measured against at the pinned commit:\n{output}")
+        # A checkout that does not have the commit: another repository.
+        stranger = scratch / "stranger"
+        commit(stranger, "not the repository the manifest names", {"src/a.c": lines("stranger_one")})
         outside = ["--root", str(root), *earlier]
         write(scratch, {"twice.txt": "src/app/measured.cpp\nsrc/app/second.cpp\nsrc/app/measured.cpp\n", "other-kind.txt": "src/app/measured.cpp\nREADME.md\n"})
         refused = [
-            ("a checkout whose tag is another commit", ["--upstream", str(elsewhere), *told, FILES[0]], "tag v4.0.0 is not commit"),
+            ("a checkout that does not have the commit", ["--upstream", str(stranger), *told, FILES[0]], f"does not have commit {pinned}, which is the pin"),
             ("a file that is not there", ["--upstream", str(checkout), *told, "src/app/missing.cpp"], "No file src/app/missing.cpp under"),
             ("a file that is neither a source nor a configuration file", ["--upstream", str(checkout), *told, "README.md"], "README.md: not measured. The script measures a source"),
             ("a list that names a file of another kind", ["--upstream", str(checkout), *told, "--together", str(scratch / "other-kind.txt")], "README.md: not measured. The script measures a source"),

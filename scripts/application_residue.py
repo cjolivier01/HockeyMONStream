@@ -86,11 +86,14 @@ list. The output says how many files were measured together.
 
 --upstream is a checkout of the repository the manifest names; every source
 and configuration file of the pinned commit is read from it, wherever the
-checkout stands and wherever in the commit's tree the file is. Each
---earlier is the `sources` directory of an earlier release, with the
-`version` file an installation keeps beside it. --sdk-sources reads sources
-in a directory in place of the pinned commit, as the provenance report
-does: an installed SDK's samples are not the tag's throughout, and a 9.2.0
+checkout stands and wherever in the commit's tree the file is. The pin is
+the commit: the manifest's tag named it when it was pinned and gives the
+release its name, and where the checkout's tag points is not looked at. A
+checkout that does not have the commit is refused. Each --earlier is the
+`sources` directory of an earlier release, with the `version` file an
+installation keeps beside it. --sdk-sources reads sources in a directory in
+place of the pinned commit, as the provenance report does: an installed
+SDK's samples are not the pinned commit's throughout, and a 9.2.0
 installation's sources have no copy of the public headers, so its counts
 differ.
 
@@ -300,14 +303,16 @@ def read_pinned(checkout, fields, digests):
     Every source and configuration file of the commit, wherever in its
     tree. Nothing is written out: the files are read from the checkout's
     objects. The report knows a release by the version it states, and the
-    pin's is its tag's.
+    pin's is the one the manifest's tag names: the tag is the name the
+    commit had when it was pinned, and nothing is read from where a tag
+    points.
     """
     pinned_commit(checkout, fields)
 
     def text_of(name):
         return git(checkout, "cat-file", "blob", f"{fields['commit']}:{name}").stdout.decode("utf-8", "replace")
 
-    release = release_of(f"{fields['tag']} of {checkout}", fields["tag"].removeprefix("v"), files_at(checkout, fields["commit"]), digests, text_of)
+    release = release_of(f"commit {fields['commit'][:12]} of {checkout}", fields["tag"].removeprefix("v"), files_at(checkout, fields["commit"]), digests, text_of)
     if not release[SOURCE]["runs"]:
         sys.exit(f"No sources in {checkout} at {fields['commit']}")
     return release
@@ -710,8 +715,8 @@ def main():
 
     if arguments.upstream:
         pinned = read_pinned(arguments.upstream, fields, digests)
-        what = f"`{fields['tag']}`"
-        print(f"Against {fields['repository']} at {fields['tag']} ({fields['commit'][:12]}): {sizes(pinned)}.")
+        what = "the pinned commit"
+        print(f"Against {fields['repository']} at commit {fields['commit'][:12]}, pinned as {fields['tag']}: {sizes(pinned)}.")
     else:
         pinned = read_directory(arguments.sdk_sources, digests)
         what = f"DeepStream {pinned['version']}"

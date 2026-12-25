@@ -1,11 +1,12 @@
 # DeepStream sources for the AMD build
 
 These are files of NVIDIA's DeepStream SDK, copied without changes from
-`github.com/NVIDIA/DeepStream` at tag `v9.2.0`. NVIDIA publishes them under
-Apache-2.0; `LICENSE` is that repository's licence file, and each file keeps
-its own notice. `MANIFEST` names the repository, the commit and every file
-with its SHA-256. It can also hold files of the application to the same
-commit where they stand; "Files of the application" below says how.
+`github.com/NVIDIA/DeepStream` at one commit, the one its tag `v9.2.0` named
+when the pin was made. NVIDIA publishes them under Apache-2.0; `LICENSE` is
+that repository's licence file, and each file keeps its own notice.
+`MANIFEST` names the repository, the commit and every file with its SHA-256.
+It can also hold files of the application to the same commit where they
+stand; "Files of the application" below says how.
 
 The AMD build compiles them so that plugins written against DeepStream's batch
 metadata build for both GPU backends from one source. They contain no GPU
@@ -29,6 +30,43 @@ What NVIDIA does not publish is not here: the surface library
 (`NvBufSurfaceCreate`, `NvBufSurfTransform` and the rest) and the buffer pool
 behind `gst_nvds_buffer_pool_new`. The AMD build gets first-party versions of
 the functions it uses.
+
+## The pin is a commit
+
+`MANIFEST` names a commit, `bbcd9ad3eca558a394318f8a6274e180a1f7bd60` of
+October 22, 2026, and that commit is the pin. Its `tag` line, `v9.2.0`, is
+the tag that named the commit when the pin was made. It names the release,
+and so the installed SDK that `--installed` compares with. A tag can be
+moved, and upstream moved this one: since November 5, 2026 `refs/tags/v9.2.0`
+of `github.com/NVIDIA/DeepStream` is
+`2a77198174b5d815a57c9ebd1bfd89ca7700ccb2`, 15 commits later.
+
+So a checkout is held to the commit and never to a tag. `--compare` and
+`--upstream`, and `scripts/application_residue.py --upstream`, read the
+commit's files wherever the checkout's `v9.2.0` points and whether or not it
+has that tag, and refuse a checkout that does not have the commit. The
+commit is an ancestor of the tag as it is now and of `main`, so a clone has
+it. Into a checkout that lacks it,
+
+    git fetch origin bbcd9ad3eca558a394318f8a6274e180a1f7bd60
+
+brings it.
+
+Every file pinned here is the same bytes at both commits. 270 paths differ
+between the two, and six of them are files that files of the application
+are built on:
+
+- `src/apps/common/includes/deepstream_streammux.h`
+- `src/apps/common/src/deepstream_streammux.c`
+- `src/apps/common/src/deepstream_config_file_parser.c`
+- `src/apps/common/src/deepstream_secondary_gie_bin.c`
+- `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c`
+- `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp`
+
+A `rebuilt` line records the hash such a file has at the pinned commit. A
+file built on one keeps this repository's behaviour whichever text its base
+has, so the base is a record. An installed 9.2.0 SDK has one text or the
+other, by when it was built.
 
 ## Keeping it honest
 
@@ -209,9 +247,10 @@ What the script holds of them, mode by mode:
   differ from it, and `--upstream` can be run again.
 - `--installed` compares the `replaces` files with an installed SDK of the
   pinned version, which keeps the repository's `src/apps/` under
-  `sources/apps/`. It compares no base. Eight of the 74 sample sources an
-  installed 9.2.0 SDK ships under `apps/common` and `deepstream-app` are
-  not the tag's, and the manifest records the tag's.
+  `sources/apps/`. It compares no base. An installed 9.2.0 SDK can be built
+  from the tag as upstream has it now: eight of the 74 sample sources such
+  an SDK ships under `apps/common` and `deepstream-app` are not the pinned
+  commit's, and the manifest records the commit's.
 - `--apply` and `--verify` read past both kinds. The build is given the
   manifest and the patches, and none of these files.
 
@@ -375,8 +414,12 @@ a hash not yet known) and run
 with a checkout that has the pinned commit. Then, before the change is
 proposed:
 
-- Look for a `NOTICE` file at the new commit. Tag `v9.2.0` has none. If one
-  appears, it is copied here and listed, and the package's notice quotes it.
+- Name the commit. `tag` is the tag that names it on that day, for the
+  record and for the release's version; nothing is held to where the tag
+  points afterwards.
+- Look for a `NOTICE` file at the new commit. The pinned commit has none. If
+  one appears, it is copied here and listed, and the package's notice quotes
+  it.
 - Read the licence line of each new or changed file. The check accepts only
   the manifest's licence, so a file under another one fails it; do not widen
   the check to make it pass.
