@@ -34,8 +34,10 @@ files measured one has changed: `50b2ab7c6` of December 24, 2026 changed
 `A/WebRtcSignaling.cpp`. This document's numbers for that file are of the
 file as it was at `a565d5625`, and
 [unit 1](#unit-1-the-manifest-and-the-tools) has what the script gives for
-it now. The other 69 are as they were. The scripts are
-on the development hosts' shared home, under
+it now. The other 69 are as they were. The tables stay as they were
+measured then, each with its commit and its rule above it; the script that
+unit 1 adds counts a little differently, and unit 1 says by how much. The
+scripts are on the development hosts' shared home, under
 `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
 into the repository.
 
@@ -76,7 +78,8 @@ into the repository.
   reach across them in 322 places that have to be cut.
 - **The replacement check** is practical for the four sources as written and
   is not needed for the nine headers. It needs the manifest to know
-  application files, which it does not today.
+  application files, which it did not when this was written:
+  [unit 1](#unit-1-the-manifest-and-the-tools) has taught it.
 - **The session comparison** that the design makes the gate for every move
   of orchestration does not exist. No script in the repository records or
   compares a session. Unit 8 writes it.
@@ -125,14 +128,18 @@ installed SDK's `sources`: `includes/` is `apps/common/includes/`, `src/` is
 `apps/sample_apps/deepstream-app/` and `gst-dsexample/` is
 `gst-plugins/gst-dsexample/`.
 
-**What the tables measure.** Every number is against the tag's `src/`,
-because the tag is the pin. Unit 1's script reads the whole tag, `includes/`
-too, and counts a little more as text elsewhere in 9.2:
-[unit 1](#unit-1-the-manifest-and-the-tools) has both sets of numbers. The
-report's measure is used:
-runs of ten code tokens, with comments removed and string contents emptied.
-The last five columns count code lines, which leaves out blank lines and
-comments, and say where the tokens of a line are also found:
+**What the tables measure.** Every table of this section is of the files as
+`master` `a565d5625` had them, against the tag's `src/`, because the tag is
+the pin, and by runs alone: the report's measure, runs of ten code tokens,
+with comments removed and string contents emptied. Each table says so above
+it. Unit 1's script measures two things otherwise. It reads the whole tag,
+`includes/` too, and counts a little more as text elsewhere in 9.2. And a
+line that a later commit's edit cut out of its run is counted by its whole
+text where it still stands as the file's first version had it, which takes
+lines out of the last column. [Unit 1](#unit-1-the-manifest-and-the-tools)
+has its numbers beside these. The last five columns count code lines, which
+leaves out blank lines and comments, and say where the tokens of a line are
+also found:
 
 - **In the base**: every token is in a run the file's base has. The base is
   the one file the manifest will name for it.
@@ -194,6 +201,8 @@ inferred from the version header and could not establish.
 
 ### Replaced by upstream's text
 
+At `a565d5625`, against the tag's `src/`, by runs alone:
+
 | File | Lines | Its base at `v9.2.0` | Of ours | Of theirs | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `A/deepstream_c2d_msg.h` | 52 | `includes/deepstream_c2d_msg.h` | 100% | 100% | 34 | 0 | 0 | 0 | 0 |
@@ -231,6 +240,8 @@ as they were. As upstream's files they are 968 lines, 525 of them code, and
 the residue script puts every code line in its base.
 
 ### Rebuilt on the 9.2 counterpart
+
+At `a565d5625`, against the tag's `src/`, by runs alone:
 
 | File | Lines | Its base at `v9.2.0` | Of ours | Of theirs | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -279,9 +290,10 @@ the residue script puts every code line in its base.
 | `C/deepstream_app.h` | 451 | `app/deepstream_app.h` | 18% | 42% | 120 | 2 | 5 | 0 | 197 |
 | **43 files** | **8,616** | | | | **5,687** | **175** | **25** | **58** | **636** |
 
-Two config files are rebuilt with them, measured by line, with comments and
-blank lines left out and white space collapsed, against the tag's `.yml`,
-`.yaml` and `.txt` files:
+Two config files are rebuilt with them. At `a565d5625`, by the line, with
+comments and blank lines left out and white space collapsed, against the
+`.yml`, `.yaml` and `.txt` files of the tag's `src/`, the second file
+followed through its copy into the first:
 
 | File | Lines that are not comments | In a 9.2 config | With its first commit | Later commits |
 | --- | ---: | ---: | ---: | ---: |
@@ -295,13 +307,19 @@ sample. Its four lines are 578, 584, 588 and 594: the engine paths and
 config names of the sample's two secondary detectors, which are off. The
 two engine paths are in 7.1's sample configs. git follows the second file
 back into the first. Both are structural configuration the application
-parses, and the first is the licence check's last exception.
+parses, and the first is the licence check's last exception. Unit 1's
+script measures both by the same rule but for one thing: a copy begins a
+file, for a configuration file as for a source, so there the second file
+has first-commit lines of its own.
+[Unit 1](#unit-1-the-manifest-and-the-tools) has the numbers.
 
 A rebuilt file keeps its content. What changes is its notice and its record:
 the file says which 9.2 file it is built on, and the manifest holds that
 file's hash.
 
 ### Neither
+
+At `a565d5625`, against the tag's `src/`, by runs alone:
 
 | File | Lines | Its base at `v9.2.0` | Of ours | Of theirs | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -320,20 +338,23 @@ file's hash.
 - `gstdsfieldmask.cpp` is the `dsfieldmask` element's shell. Commit
   `2959733a8` of December 21, 2024 made it as a copy of the repository's
   `gstdsexample.cpp`, which had been 7.1.0's file a week before: 1,251
-  lines, 691 of them not the sample's. 82 of today's lines came with that
-  commit and are in no release. AMD has `hmfieldmask`. The file stays
-  tagged, so no decision rests on those lines.
+  lines, 691 of them not the sample's. 82 of its lines at `a565d5625` came
+  with that commit and are in no release. AMD has `hmfieldmask`. The file
+  stays tagged, so no decision rests on those lines.
 - `WebRtcSignaling.cpp` was created on master, by commit `4cab29871` of
   October 25, 2026, which split it out of the sink bin: 706 lines then, and
-  it carries the tag because of the split. Of today's 619 code lines, 108
-  hold text that was new in that commit and is in no release. 439 hold text
+  it carries the tag because of the split. Of its 619 code lines at
+  `a565d5625`, 108 hold text that was new in that commit and is in no
+  release. 439 hold text
   the commit took from the sink bin, where later commits of the history had
   written it. 38 were written since, and 34 are 9.2's text. It loses the
   tag at unit 5, whose description lists the 108 (choice 5).
 - `deepstream_dsfieldmask.h` declares the stitcher, play-tracker, cropper
-  and audio bins, which no release has. 111 of its 212 code lines came with
-  its first commit and 84 were written later. It loses the tag at unit 3,
-  whose description lists the 111 (choice 1).
+  and audio bins, which no release has. By runs alone, 111 of its 212 code
+  lines came with its first commit and 84 were written later; with the
+  whole line counted too, 119 did
+  ([unit 1](#unit-1-the-manifest-and-the-tools)). It loses the tag at unit
+  3, whose description lists them (choice 1).
 - `src/apps/hstream-cli/Makefile`, 79 lines, is the sample's. Bazel builds
   the application and nothing names the file. It is removed.
 - `configs/deepstream/config_dewarper_action1.txt` and
@@ -343,6 +364,8 @@ file's hash.
   stay out of every AMD package, as the design already says.
 
 ### Untagged files that need the same treatment
+
+At `a565d5625`, against the tag's `src/`, by runs alone:
 
 | File | Lines | Its base at `v9.2.0` | Of ours | Of theirs | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -375,7 +398,8 @@ not have. The history cannot show such text being written. Everything else
 no release has, it can: 11,994 lines of the files to rebuild were written by
 later commits.
 
-Over the 51 files to rebuild, 22,294 code lines:
+Over the 51 files to rebuild, 22,294 code lines, at `a565d5625`, against the
+tag's `src/`, by runs alone:
 
 | Where the text is | Lines |
 | --- | ---: |
@@ -386,7 +410,7 @@ Over the 51 files to rebuild, 22,294 code lines:
 | Written by a later commit | 11,994 |
 
 The residue, file by file, with the five files of the neither table for
-comparison:
+comparison, measured the same way:
 
 | File | What happens | Code lines | First commit | Of those, moved in | Upper bound | The file's first version |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -448,13 +472,19 @@ comparison:
 - **Against the installed SDK** the same files give 138 lines earlier only,
   360 of residue and 658 by the upper bound: the tag holds more samples
   than the SDK installs.
+- **With the whole line counted too**, as unit 1's script counts, the same
+  files against the same sources give 357 lines of residue and 642 by the
+  upper bound, and `deepstream_dsfieldmask.h` has 119 for its 111.
+  [Unit 1](#unit-1-the-manifest-and-the-tools) has the table and the
+  lines.
 
 The line ranges of every file are in
 `~/.hstream-parity/amdcal/w15/tools/residue-lines-a565d5625.txt` on the
 development hosts' shared home: the residue, the earlier-only lines, and
-apart from them the lines only the upper bound counts. Each of units 2 to 7
-puts the lines of its own files into its description, by file and line
-(choice 1). Unit 2 has none.
+apart from them the lines only the upper bound counts. Those are the lines
+of this section's measure. Each of units 2 to 7 puts the lines of its own
+files into its description, by file and line, as the script prints them
+when the unit is made (choice 1). Unit 2 has none.
 
 The measure has the limits the report states. It compares runs of ten
 tokens, so a short edit hides its neighbours. It has read four releases and
@@ -462,8 +492,9 @@ nothing older. Text taken in a later commit from a source that is in none
 of the four counts as written by that commit.
 
 `scripts/application_residue.py`, which unit 1 adds, prints the table rows
-and the line ranges for any file. It needs the tag, the three earlier
-releases' sources and the pull request's history. 7.1 and 8.0 are
+and the line ranges for a source, and for a configuration file by the line.
+It refuses a file of any other kind by name. It needs the tag, the three
+earlier releases' sources and the pull request's history. 7.1 and 8.0 are
 proprietary and cannot be in the repository, so the script runs on the
 development hosts.
 
@@ -491,13 +522,21 @@ pin's `BUILD.bazel` one list of such files, `APPLICATION_FILES`, empty at
 first, which the `pin` file group takes, and `--check` holds the list and
 the manifest's lines to each other. A unit that adds a manifest line adds
 the file's label to the list, and exports the file from its package. No
-deliverable's input changes with that.
+deliverable's input changes with that. The check reads the list from its
+one assignment, so the build file may do nothing else with the list than
+add it to another with `+`.
+
+A line's file is the repository's own file of that name. `--check`,
+`--compare`, `--installed` and `--upstream` follow its path through every
+link and refuse one that leads anywhere else, and an upstream path has to
+be a regular file of the commit.
 
 `--upstream` and `--compare` read both kinds from a checkout at the pinned
-commit, as they read the pin's files. `--installed` compares the `replaces`
-files with an installed SDK of the pinned version and leaves the bases out:
-six of them differ between the installed 9.2.0 SDK and the tag. The Jetson's
-9.1.1 SDK is reported and not compared, as now.
+commit, as they read the pin's files. `--upstream` writes all it has to
+write or nothing, as far as a file system allows. `--installed` compares
+the `replaces` files with an installed SDK of the pinned version and leaves
+the bases out: six of them differ between the installed 9.2.0 SDK and the
+tag. The Jetson's 9.1.1 SDK is reported and not compared, as now.
 
 Notices:
 
@@ -922,11 +961,11 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | --- | --- | --- | --- | --- |
 | 1. Manifest and tools | The two manifest lines, the check, `scripts/application_residue.py`, the test's data | Deliverables hash-equal | The pin's three tests and the ROCm set on `rocky` | 2 to 7 |
 | 2. Replace the thirteen, and the version header | 14 files, 14 manifest lines, their labels in `APPLICATION_FILES`. No residue to list | Headers: deliverables hash-equal. Sources: each object equal by `cmp` with `__LINE__` fixed. The version header: `--version` says 9.2.0 | The ROCm set | 3 |
-| 3. Rebuild the model's headers | 15 tagged headers, `deepstream_sources.h`, `deepstream_dsfieldmask.h`. The description lists 12 residue lines in seven headers and 111 in `deepstream_dsfieldmask.h` | Deliverables hash-equal | The ROCm set; the licence check passes a ROCm target that names the 17 | 4 to 6, 9 |
-| 4. Rebuild the parsers | 13 tagged and 3 untagged YAML parsers, the two key-file parsers, the application's YAML parser: 19 files. The description lists 6 residue lines in two files | Each object equal with `__LINE__` fixed | The ROCm set | 9 |
-| 5. Rebuild the helpers and small bins | `deepstream_common.cpp`, `deepstream_perf.cpp`, `deepstream_streammux.cpp`, eight sample bins, the detector's and tracker's bins; `WebRtcSignaling.cpp` loses the tag: 14 files. The description lists 42 residue lines in six files and the 108 of `WebRtcSignaling.cpp` | The same | The ROCm set | 9 |
-| 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records. The description lists 296 residue lines, 290 of them in `deepstream_dsfieldmask.cpp` | The same | The ROCm set | 22 |
-| 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the 4 residue lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
+| 3. Rebuild the model's headers | 15 tagged headers, `deepstream_sources.h`, `deepstream_dsfieldmask.h`. The description lists the residue: by this document's tables 12 lines in seven headers and 111 in `deepstream_dsfieldmask.h` | Deliverables hash-equal | The ROCm set; the licence check passes a ROCm target that names the 17 | 4 to 6, 9 |
+| 4. Rebuild the parsers | 13 tagged and 3 untagged YAML parsers, the two key-file parsers, the application's YAML parser: 19 files. The description lists the residue: by this document's tables 6 lines in two files | Each object equal with `__LINE__` fixed | The ROCm set | 9 |
+| 5. Rebuild the helpers and small bins | `deepstream_common.cpp`, `deepstream_perf.cpp`, `deepstream_streammux.cpp`, eight sample bins, the detector's and tracker's bins; `WebRtcSignaling.cpp` loses the tag: 14 files. The description lists the residue: by this document's tables 42 lines in six files and the 108 of `WebRtcSignaling.cpp` | The same | The ROCm set | 9 |
+| 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records. The description lists the residue: by this document's tables 296 lines, 290 of them in `deepstream_dsfieldmask.cpp` | The same | The ROCm set | 22 |
+| 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the residue: by this document's table the 4 lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
@@ -966,19 +1005,51 @@ comparison, the Jetson cross-build, and a Jetson hardware run where a Jetson
 path is touched. For those units the linked deliverables are also compared by
 symbol, so that only the objects the unit names differ.
 
+**No unit may make anything slower.** That is the owner's direction of
+[December 25](#december-25-all-the-units-their-merging-and-performance),
+and every unit's gate has it:
+
+- Where a unit leaves NVIDIA's deliverables hash-equal to its base, or the
+  objects it touched equal by `cmp`, that equality is the proof.
+- Where a deliverable differs, the reference run (`scripts/reference_run.py`,
+  [docs/reference-run.md](reference-run.md)) is measured at base and head
+  on the RTX 4090 in both memory profiles, and on the Jetson where a Jetson
+  path changed, and its `compare` has to hold.
+- Where what an AMD build runs differs, the same on the RX 9060 XT and the
+  Radeon 780M.
+- A unit that touches start-up or calibration also compares their timelines
+  (`scripts/calibration_timeline.py`,
+  [docs/calibration-wall-time.md](calibration-wall-time.md)).
+- At the cutover the one application is held to the launcher's own numbers
+  on both Radeons: no slower, and no more memory. Unit 32's row has a floor
+  of 5.284 fps; where the two differ, this rule is the stricter one, and it
+  is the one that holds.
+
 **What units 2 to 7 carry from the ten choices.** Each puts into its pull
 request's description the residue lines of its own files, by file and line,
-as the residue script prints them, and the owner merges each unit himself
-(choice 1). A line that an earlier release has and 9.2 does not is tried
+as the residue script prints them (choice 1). Choice 1 also had the owner
+merge each unit himself. Since
+[December 25](#december-25-all-the-units-their-merging-and-performance)
+each unit's pull request is merged once its review rounds are complete; its
+residue list stays in its description, where he can read it, and the
+reading of choice 1 stays his to overrule at any unit. A line that an
+earlier release has and 9.2 does not is tried
 one at a time: it takes 9.2's text where there is one and the unit's
 measure of NVIDIA stays equal, and otherwise stays and joins that list
 (choice 2). A rebuilt file opens with its base's notice and is `Apache-2.0
-AND GPL-3.0-or-later` (choice 3). Today the lists are: none for unit 2; 12
-lines and the 111 of `deepstream_dsfieldmask.h` for unit 3, with 19
-earlier-only lines; 6 for unit 4, with 8; 42 and the 108 of
+AND GPL-3.0-or-later` (choice 3). By this document's tables, which are of
+`a565d5625` against the tag's `src/` and by runs alone, the lists are: none
+for unit 2; 12 lines and the 111 of `deepstream_dsfieldmask.h` for unit 3,
+with 19 earlier-only lines; 6 for unit 4, with 8; 42 and the 108 of
 `WebRtcSignaling.cpp` for unit 5, with 9; 296 for unit 6, with 36; and the
 4 YAML lines for unit 7. That is the 356, the 111, the 108, the 4 and the
-72.
+72. A unit lists what the script prints when the unit is made. As
+[unit 1](#unit-1-the-manifest-and-the-tools) leaves the script, run with
+`--upstream`, that is: none for unit 2; 12 lines and 119 of
+`deepstream_dsfieldmask.h` for unit 3, with 11 earlier-only lines; 6 for
+unit 4, with 5; 42 and the 108 of `WebRtcSignaling.cpp` for unit 5, with 9;
+294 for unit 6, with 36; and for unit 7 the 4 lines of the first YAML file
+and 15 of the second.
 
 These units change two things in what NVIDIA runs, and no more. The
 `--version` line reads 9.2.0 from unit 2. And the line numbers that sources
@@ -1053,7 +1124,7 @@ from unit 29 on the seek on AMD gives the application's answers.
 | Queued before the first pair | Moves the run | `rejected`, `pipeline-not-playing` (`:7800`) |
 
 Each is a change of AMD behaviour at the cutover. Unit 29's description
-lists the five, for the owner to read before he merges it, and the harness's
+lists the five, for the owner to read, and the harness's
 seek cases change where they hold the launcher's own answer, which is this
 plan's rule for the launcher's tests. Two more of the launcher's words are
 held outside `seek_case` and follow the same rule: `failed`,
@@ -1084,7 +1155,8 @@ gate. Until then `hstream-cli-one` is a separate ROCm target, as
 
 Files: `third_party/deepstream/MANIFEST`, `third_party/deepstream/README.md`,
 `third_party/deepstream/BUILD.bazel`, `scripts/sync_deepstream_sources.py`
-and its test, `scripts/application_residue.py` and a test,
+and its test, `scripts/application_residue.py`, its test and the list of the
+files it measures together, `scripts/application_files.txt`,
 `scripts/BUILD.bazel`, `AGENTS.md`. No source, no notice.
 
 1. The manifest's header says what `replaces` and `rebuilt` mean. No such
@@ -1098,19 +1170,43 @@ and its test, `scripts/application_residue.py` and a test,
    is given. `--compare` also holds a rebuilt file's first comment to its
    base's, byte for byte. The script and the manifest change together: the
    reader stops on a line it does not know, and both builds run it for the
-   mux.
+   mux. Each of the six modes that read the manifest refuses a file that two
+   lines name, the build's `--apply` and `--verify` among them.
 3. `third_party/deepstream/BUILD.bazel` names the application's files the
    manifest holds in one list, `APPLICATION_FILES`, which its `pin` file
    group takes, since `--check` reads runfiles. `--check` holds the list and
    the lines to each other, so a line whose file a test could not read is
-   refused in a checkout too. The three packages' build files do not change
-   here.
-4. `--upstream` rewrites a `replaces` file from the checkout and the hash of
-   a `rebuilt` base, and reads everything before it writes. `--installed`
-   compares the `replaces` files with an SDK of the pinned version and no
-   base.
-5. `scripts/application_residue.py --upstream CHECKOUT --earlier DIR...
-   --history COMMIT FILE...` prints, for each file, its base at the pinned
+   refused in a checkout too. The check reads the list from its one
+   assignment and Bazel reads a build file to its end, so the build file
+   may do nothing with the list but add it to another with `+`: `+=`, a
+   method called on it, an item assigned, a second name or a function that
+   is handed it are refused. The build files of the three packages that
+   hold the application's files, `src/apps/apps-common`,
+   `src/apps/hstream-cli` and `configs`, do not change here: a unit that
+   adds a line exports its file.
+4. A line's file is the repository's own file of that name. `--check`,
+   `--compare`, `--installed` and `--upstream` follow its path through every
+   link and refuse a file that is a link, a directory above it that is one
+   and a path that ends outside the repository. A tree a build makes of
+   links to a checkout passes, because its manifest is a link into the same
+   checkout: the pin's test runs in such a tree. The build's two modes read
+   past the lines and look at no such file. An upstream path has to be a
+   regular file of the commit: `--upstream` and `--compare` refuse a link
+   there, and a directory.
+5. `--upstream` rewrites a `replaces` file from the checkout and the hash of
+   a `rebuilt` base. It writes all it has to write or nothing, as far as a
+   file system allows. It reads everything first and leaves a file that has
+   its bytes already as it is. It looks at every other target before it
+   writes: a link, a file that cannot be written or a directory nothing can
+   be written in stops it there. Then it writes each new text to a file
+   beside its target, and renames them into place only when all are
+   written, the manifest last. What it cannot promise is a rename that
+   fails after another succeeded: it stops there and says how many files
+   are in place, the manifest is still the old one, and `--check` names
+   the files that differ from it. `--installed` compares the `replaces`
+   files with an SDK of the pinned version and no base.
+6. `scripts/application_residue.py --upstream CHECKOUT --earlier DIR...
+   --history COMMIT [FILE...]` prints, for each file, its base at the pinned
    commit, the two shares, the five line counts of this document and the
    line ranges of every column outside the base, with the lines only the
    upper bound counts. `--history` is a commit that holds the pull request's
@@ -1125,38 +1221,137 @@ and its test, `scripts/application_residue.py` and a test,
    under the name it had then. The script follows renames as this document
    does, the seventeen moves of `38b0229d8` included, takes a copy as a
    file's beginning, and imports the report's tokenizer, so the two cannot
-   disagree. `--upstream` reads every source file of the pinned commit, and
-   `--sdk-sources DIRECTORY` measures against sources in a directory. Its
-   test runs it on a small repository with four made-up releases, a squash
-   and the branch behind it.
-6. The test of the sync script gains a case for each refusal.
+   disagree. `--upstream` reads every source and configuration file of the
+   pinned commit, and `--sdk-sources DIRECTORY` measures against sources in
+   a directory. Its test runs it on a small repository with four made-up
+   releases, a squash and the branch behind it.
+7. The script counts four things that this document's tables do not, or
+   count otherwise:
+   - **The whole line.** Runs do not tell a short line by itself: a line a
+     later commit wrote beside it makes a line of the first version look
+     like a later commit's. So a line the runs give to a later commit is
+     looked at whole where it still stands as the file's first version had
+     it, which an alignment of the two versions' code lines says. It is
+     counted as its base's when the base has that whole line, as text
+     elsewhere in 9.2 or of an earlier release when one of those has it,
+     and otherwise as the first commit's. The output lists each such line
+     with what it was counted as. A line of the first version that has
+     moved is not counted this way: a line as short as `}` is a line of
+     every file. Where it is a line of no release it goes to the upper
+     bound.
+   - **Configuration files.** A `.yaml`, `.yml` or `.txt` file is measured
+     by the line, as the two config files of [The files](#the-files) were,
+     against the configuration files of the commit, of the releases and of
+     the history. A file of any other kind is refused by name.
+   - **The files measured together.** A file's first-commit lines can be in
+     another measured file's first version, so its count depends on the
+     files measured with it: by themselves the three files of unit 6 give
+     278 first-commit lines with `--upstream`, and 294 with the others. So
+     every run measures the files `scripts/application_files.txt` lists,
+     the 70 of this document and the two config files, and any other file
+     named beside them. It prints the files named, or all of them, and says
+     how many it measured together. A unit that renames or removes a listed
+     file changes the list in the same commit.
+   - **The edges of the history.** A commit that deletes one file and adds
+     one of the same name and kind moved it if at least half of what the
+     added file holds is the deleted file's: the seventeen of `38b0229d8`
+     keep 92% or more, and two replacements in the history that keep 8% and
+     22% are new files. A file that was removed and added again begins
+     where it was added last. A file made as a copy begins there, and gives
+     no other file a first version. A first version that git cannot give
+     stops the script: none is taken for empty. A name that git would quote
+     is read as it is.
+8. The test of the sync script gains a case for each refusal.
 
 Checks: `//scripts:deepstream_pin_test`,
 `//scripts:sync_deepstream_sources_test`, the residue script's test, on a
-CUDA host, on `rocky` and in the Jetson configuration. The residue script,
-run on a development host, reproduces the tables of this document when it
-is given what they were measured against, the tag's `src/` as a directory
-and the 70 files as they were at `a565d5625`: every cell but one share,
-which the tables round twice (`A/deepstream_secondary_preprocess.h`, 93%).
-With `--upstream` it also reads the 762 source files the tag has outside
-`src/`, 745 of them under `includes/`, and their text counts as elsewhere
-in 9.2. Over the 51 files to rebuild that is 73 lines more: 1,403 elsewhere
-in 9.2, 61 earlier only, 353 of residue, 11,935 from later commits, and 622
-by the upper bound.
+CUDA host, on `rocky` and in the Jetson configuration.
+
+**The script beside this document's tables.** By runs alone, as the script
+was when this unit was first proposed, it reproduced the tables when it was
+given what they were measured against, the tag's `src/` as a directory and
+the 70 files as they were at `a565d5625`: every cell but one share, which
+the tables round twice (`A/deepstream_secondary_preprocess.h`, 93%), and
+but for the remark it makes on a base too thin for a row of the report,
+which it makes of the base of `A/deepstream_audio_classifier.h` and the
+table does not. With the whole line counted too, and the same inputs, 71
+of the 731 cells differ, in 27 files: 209 lines leave the last column for
+the column their whole text belongs in. With `--upstream` the
+script also reads the 762 source files the tag has outside `src/`, 745 of
+them under `includes/`, and their text counts as elsewhere in 9.2. Over the
+51 files to rebuild:
+
+| Where the text is | The tables | The script, same inputs | With `--upstream` |
+| --- | ---: | ---: | ---: |
+| In the file's base at `v9.2.0` | 8,542 | 8,698 | 8,697 |
+| Elsewhere in 9.2 | 1,330 | 1,333 | 1,406 |
+| In 7.1, 8.0 or 9.1.1 and not in 9.2 | 72 | 72 | 61 |
+| **Came with a first commit and is in no release: the residue** | **356** | **357** | **354** |
+| Written by a later commit | 11,994 | 11,834 | 11,776 |
+| The upper bound | 635 | 642 | 630 |
+
+- **The residue of the 51 files is 357 lines, one more.** Line 728 of
+  `A/deepstream_dsfieldmask.cpp` came with its first commit and stands
+  beside text later commits wrote: 291 for the table's 290.
+- **`A/deepstream_dsfieldmask.h` has 119, eight more than its 111**: lines
+  88, 121, 122, 195, 196, 299, 309 and 341, each a short declaration beside
+  lines later commits wrote.
+- **The files that stay tagged.** `A/deepstream_source_bin.cpp` has 28 for
+  22 and `A/deepstream_sink_bin.cpp` 21 for 20: each line more is one
+  argument of a call, which the first version already had on a line of its
+  own, such as `G_TYPE_INT,`. `F/gstdsfieldmask.cpp` has 83 for 82, a
+  member of an enum.
+- **Of the 209 lines counted whole, 192 are a release's** and 17 the first
+  commit's. In the 51 files, 156 go to the base, 3 to text elsewhere in 9.2
+  and 1 to the residue. The first two are NVIDIA's text, which the runs
+  counted as written here.
+- **The upper bound of the 51 files is 642**, for 635. It gains the lines
+  that are, whole, lines of the file's own first version and of no release
+  and that stand elsewhere than that version had them, and it loses lines
+  that are now counted as a release's.
+- **Against `git blame`**, which the review of this unit ran through a
+  graft of the history: of 109 code lines that blame gives a file's first
+  commit and the runs gave a later one, 86 are now counted by the whole
+  line, all fourteen that no release has among them. The other 23 are
+  lines of a release, such as `}`, `break;` and `goto done;`, which the
+  alignment pairs with no line of the first version. They stay later
+  commits' lines, and none of them would be residue.
+
+The two config files, with `--upstream`. `configs/ds_hockey_app_config.yaml`
+has 283 lines that are not comments: 154 in a 9.2 config, 123 of them in its
+base, `test5_dec_infer-resnet_tracker_sgie_tiled_display.yml`; 4 with its
+first commit, lines 578, 584, 588 and 594; and 125 from later commits.
+Against the tag's `src/` that is 153, 4 and 126, the table's row: one line
+is in a config the tag has outside `src/`. Its upper bound is 65 lines, and
+44 of the 61 it adds are lines later commits wrote into this file, which
+the second file had when `37ac5704e` made it as a copy.
+`configs/ds_hockey_configure_stitching.yaml` has 93: 38 in a 9.2 config, 15
+with its first commit and 40 from later commits, and against the tag's
+`src/` 37, 16 and 40, where the table has 37, none and 56. The table
+followed the file through its copy into the first file. The script takes
+the copy for the file's beginning, as it does for a source: 14 of the 15
+lines were in the first file when the copy was made, where later commits
+had written them, and one, `configure-only: 1` at line 215, came with the
+copy.
 
 The script measures a file as the checkout has it, so it follows a file
 that master changes. `A/WebRtcSignaling.cpp`, which is none of the 51, is
 882 lines since `50b2ab7c6`, 702 of them code. Against the tag's `src/`, 7
 are in its base, 31 elsewhere in 9.2, none earlier only, 108 the first
-commit's and 556 later commits'. 463 of the 556 hold text its first commit
-carried in from another measured file, which leaves 93 written since. The
+commit's and 556 later commits'. 468 of the 556 hold text its first commit
+carried in from another measured file, which leaves 88 written since. The
 first commit's lines number 108 as before, 105 of them the same text at
 other line numbers, and the upper bound is 112 as before.
 
 Gate: the pin and tooling rows of the design. NVIDIA deliverables hash-equal
 to base under `--config=opt` and `--config=opt --config=jetson`: the mux's
-patch step reads the manifest, and its copies must not change. The ROCm set
-on `rocky`.
+patch step reads the manifest, and its copies must not change. That
+equality is also this unit's proof that nothing runs slower. The ROCm set
+on `rocky`. The pin row names the behaviour suite on both backends and the
+four mux and demux tests on NVIDIA. Nothing they are built from changes
+here but the script the mux's step runs, so on NVIDIA their binaries are
+compared with the base's like the deliverables, and the tests are run once
+at the head on each backend.
 
 ### Unit 2: replace the thirteen, and the version header
 
@@ -1279,22 +1474,26 @@ the two packages' build files, which export them, `LICENSING.md`, the
 report.
 
 1. Run the residue script on the seventeen and put its ranges in the pull
-   request. Today it gives 12 lines of residue: 2 each in
-   `deepstream_config.h`, `deepstream_dsexample.h`, `deepstream_gie.h`,
+   request. By this document's tables it gives 12 lines of residue: 2 each
+   in `deepstream_config.h`, `deepstream_dsexample.h`, `deepstream_gie.h`,
    `deepstream_sinks.h` and `deepstream_sources.h`, 1 each in
    `deepstream_config_file_parser.h` and `deepstream_primary_gie.h`, and
-   none in the other nine with a base. `deepstream_dsfieldmask.h` has 111.
-   Earlier only: 19 lines in the sixteen, 10 of them with a token of the
-   file's first version; the pull request names each. `deepstream_app.h`
-   was 7.1.0's file when first committed and has no residue. The unit
-   proceeds on the reading that the residue is the owner's (choice 1): the
-   description lists every such line by file and line, and the owner merges
-   the unit himself.
+   none in the other nine with a base. `deepstream_dsfieldmask.h` has 111
+   there, and 119 as the script counts since
+   [unit 1](#unit-1-the-manifest-and-the-tools). Earlier only: 19 lines in
+   the sixteen against the tag's `src/`, and 11 with `--upstream`, which
+   reads the tag's `includes/` too; 10 of them have a token of the file's
+   first version, and the pull request names each. `deepstream_app.h` was
+   7.1.0's file when first committed and has no residue. The unit proceeds
+   on the reading that the residue is the owner's (choice 1): the
+   description lists every such line by file and line, and the pull request
+   is merged once its review rounds are complete
+   ([December 25](#december-25-all-the-units-their-merging-and-performance)).
 2. Each of the sixteen with a base gets its base's notice, the change
    comment and its `rebuilt` line. It is `Apache-2.0 AND GPL-3.0-or-later`
    (choice 3).
 3. `deepstream_dsfieldmask.h` loses the tag and takes the default notice,
-   with its 111 lines in the same list.
+   with its first-commit lines in the same list.
 4. A line that an earlier release has and 9.2 does not is tried one at a
    time, in both configurations (choice 2). It takes 9.2's text only where
    there is one and every NVIDIA deliverable stays hash-equal. Where the
@@ -1595,3 +1794,20 @@ overrule, and the first stays in front of him unit by unit.
 What stays open of the ten: nothing. What stays in front of the owner: the
 residue list in the description of each of units 2 to 7, which he reads
 when he merges it.
+
+## December 25: all the units, their merging, and performance
+
+On December 25, 2026 the owner gave a direction for the whole plan: "ok, do
+all of the units, one unit per PR, merge the PR once review rounds complete.
+make sure no performance regressions." Nothing is read into it beyond its
+three parts:
+
+- Every unit is to be done, one unit per pull request.
+- A pull request is merged once its review rounds are complete.
+- No unit may make anything slower.
+
+The section above is a record and stays as it was written. Where it has the
+owner merge each unit himself, the second part now holds instead: the
+residue list of each of units 2 to 7 stays in its description, where he can
+read it, and the reading of choice 1 stays his to overrule at any unit.
+[The order](#the-order) has the rule by which each unit shows the third.
