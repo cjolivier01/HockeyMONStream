@@ -4,6 +4,11 @@
 Each case builds a small pin in a temporary directory, breaks one thing and
 expects the message that names it. The pin has one header, one directory of
 two sources, a patch for the directory and a patch for one file in it.
+
+A pin can also hold files of the application to its commit where they stand:
+one that replaces an upstream file and three built on one. Those cases, and
+the ones that read a checkout or an installed SDK, are in `application`. The
+checkout is a repository the test makes, so the test needs git.
 """
 
 import difflib
@@ -16,6 +21,20 @@ import sys
 import tempfile
 
 SCRIPT = pathlib.Path(__file__).with_name("sync_deepstream_sources.py")
+# Git as the test and the script run it: with no configuration of the host's or the user's, an author of
+# its own and one date, so that the repository the test makes has the same commits every time.
+os.environ.update(
+    GIT_CONFIG_GLOBAL=os.devnull,
+    GIT_CONFIG_SYSTEM=os.devnull,
+    GIT_AUTHOR_NAME="A test",
+    GIT_AUTHOR_EMAIL="test@example.invalid",
+    GIT_AUTHOR_DATE="2026-01-01T00:00:00Z",
+    GIT_COMMITTER_NAME="A test",
+    GIT_COMMITTER_EMAIL="test@example.invalid",
+    GIT_COMMITTER_DATE="2026-01-01T00:00:00Z",
+)
+for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+    os.environ.pop(name, None)
 NOTICE = "/* Changed for a test: the manifest lists the patches."
 LICENCE = "/*\n * SPDX-License-Identifier: Apache-2.0\n */\n"
 HEADER = LICENCE + "int value;\n"
@@ -898,6 +917,569 @@ def refused(scratch, failures):
                 path.chmod(0o755)
 
 
+# Files of the application that a pin holds to its commit where they stand. Upstream's notice is a comment
+# of its own with the licence line. A file built on an upstream one keeps that notice and then names its base.
+TAG = "LicenseRef-" + "NvidiaProprietary"
+THEIRS = "/*\n * Copyright (c) 2020-2026 Upstream. All rights reserved.\n * SPDX-License-Identifier: Apache-2.0\n */\n"
+KEPT = THEIRS + "\nint kept;\n"
+BASE = THEIRS + "\nint base(void) {\n  return 1;\n}\n"
+# Lines that each begin a comment are one comment: the base is named on the second.
+BUILT = THEIRS + "\n// Changed here from the file NVIDIA published,\n// src/apps/app/built.c: the manifest has its hash.\n\nint base(void) {\n  return 2;\n}\n"
+ALSO_BUILT = THEIRS + "\n/* Changed here from src/apps/app/built.c. */\n\nint other(void) {\n  return 3;\n}\n"
+SAMPLE = "# Copyright (c) 2018-2026 Upstream. All rights reserved.\n# SPDX-License-Identifier: Apache-2.0\n\nsample:\n  enable: 1\n"
+CONFIG = SAMPLE.partition("\n\n")[0] + "\n\n# Changed here from src/apps/app/sample.yml.\n\nours:\n  enable: 1\n"
+# The files as the repository keeps them, and the lines that hold them: two files are built on one base.
+OURS = {"src/app/kept.h": KEPT, "src/app/built.cpp": BUILT, "src/app/also.cpp": ALSO_BUILT, "configs/app.yaml": CONFIG}
+HELD = [
+    f"replaces {digest(KEPT)}  src/app/kept.h  src/apps/app/kept.h",
+    f"rebuilt {digest(SAMPLE)}  configs/app.yaml  src/apps/app/sample.yml",
+    f"rebuilt {digest(BASE)}  src/app/also.cpp  src/apps/app/built.c",
+    f"rebuilt {digest(BASE)}  src/app/built.cpp  src/apps/app/built.c",
+]
+READ = "1 files of the application are the commit's own and 3 are built on one and say so"
+# What the repository the pin names has at the pinned commit: the pinned files, and those the application's stand for.
+UPSTREAM = {
+    "LICENSE": "Apache License\n",
+    "includes/a.h": HEADER,
+    "src/lib/first.c": FIRST,
+    "src/lib/second.c": SECOND,
+    "src/apps/app/kept.h": KEPT,
+    "src/apps/app/built.c": BASE,
+    "src/apps/app/sample.yml": SAMPLE,
+    "src/apps/app/bare.c": "int bare;\n",
+}
+NO_COMMIT = "commit " + "0" * 40
+# What the pin's build file gains with them: the list that names each by its label, and the filegroup the
+# tests are given, which takes the list.
+GIVEN = """
+APPLICATION_FILES = [
+    "//configs:app.yaml",
+    "//src/app:also.cpp",
+    "//src/app:built.cpp",
+    "//src/app:kept.h",
+]
+
+filegroup(
+    name = "pin",
+    srcs = glob(["**"]) + APPLICATION_FILES,
+)
+"""
+
+
+def label(name):
+    return "//" + ":".join(name.rsplit("/", 1))
+
+
+def hold(directory):
+    """Give a pin its files of the application, the lines that hold them and the list that gives them to the tests. Returns the repository's root."""
+    root = directory.parent.parent
+    for name, text in OURS.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    with (directory / "MANIFEST").open("a") as manifest:
+        manifest.write("\n" + "\n".join(HELD) + "\n")
+    with (directory / "BUILD.bazel").open("a") as build:
+        build.write(GIVEN)
+    return root
+
+
+def held(breakage):
+    """A case that breaks a pin that holds files of the application."""
+    return lambda directory: breakage(hold(directory))
+
+
+def listed(root):
+    return root / "third_party/deepstream/MANIFEST"
+
+
+def rehold(root, name, text):
+    """Change a file of the application and record its new hash, so that only what follows is at fault."""
+    old = (root / name).read_text()
+    (root / name).write_text(text)
+    edit(listed(root), digest(old), digest(text))
+
+
+def given(root):
+    return root / "third_party/deepstream/BUILD.bazel"
+
+
+def rename(root, old, new):
+    """Give a file of the application another name: in the tree, in the manifest and in the build file's list."""
+    (root / new).parent.mkdir(parents=True, exist_ok=True)
+    (root / old).rename(root / new)
+    edit(listed(root), f"  {old}  ", f"  {new}  ")
+    edit(given(root), f'"{label(old)}"', f'"{label(new)}"')
+
+
+def git(where, *arguments):
+    return subprocess.run(["git", "-C", str(where), *arguments], check=True, capture_output=True, text=True).stdout
+
+
+def checkout(where):
+    """A checkout of the repository a pin names, at `where`, and its pinned commit, which it tags v1.
+
+    The checkout has moved on since the tag: what the script reads is the commit, not what is checked out.
+    """
+    for name, text in UPSTREAM.items():
+        (where / name).parent.mkdir(parents=True, exist_ok=True)
+        (where / name).write_text(text)
+    git(where, "init", "--quiet")
+    git(where, "add", ".")
+    git(where, "commit", "--quiet", "--message", "the release")
+    git(where, "tag", "v1")
+    commit = git(where, "rev-parse", "HEAD").strip()
+    for name in UPSTREAM:
+        (where / name).write_text("moved on\n")
+    git(where, "commit", "--quiet", "--all", "--message", "later")
+    return where, commit
+
+
+# What --check must refuse of a pin that holds files of the application, with nothing but the tree to read.
+HELD_CASES = [
+    (
+        "a replaced file changed",
+        held(lambda root: (root / "src/app/kept.h").write_text(KEPT + "int more;\n")),
+        "differs from the manifest: src/app/kept.h, which replaces src/apps/app/kept.h",
+    ),
+    ("a replaced file is gone", held(lambda root: (root / "src/app/kept.h").unlink()), "missing: src/app/kept.h, which replaces src/apps/app/kept.h"),
+    ("a replaced file with no hash", held(lambda root: edit(listed(root), digest(KEPT), "-")), "no hash recorded: src/app/kept.h"),
+    (
+        "a replaced file under another licence",
+        held(lambda root: rehold(root, "src/app/kept.h", KEPT.replace("Apache-2.0", "MIT"))),
+        "not marked Apache-2.0: src/app/kept.h",
+    ),
+    ("a rebuilt file is gone", held(lambda root: (root / "src/app/built.cpp").unlink()), "missing: src/app/built.cpp, which is built on src/apps/app/built.c"),
+    (
+        "a rebuilt file whose base has no hash",
+        held(lambda root: edit(listed(root), f"{digest(BASE)}  src/app/built.cpp", "-  src/app/built.cpp")),
+        "no hash recorded: src/apps/app/built.c, on which src/app/built.cpp is built",
+    ),
+    (
+        "a rebuilt file that opens with code",
+        held(lambda root: (root / "src/app/built.cpp").write_text("int first;\n" + BUILT)),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file with a line before its notice",
+        held(lambda root: (root / "src/app/built.cpp").write_text("\n" + BUILT)),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file whose notice states another licence",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("Apache-2.0", "MIT"))),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file that states the licence only in its second comment",
+        held(lambda root: (root / "src/app/built.cpp").write_text("/* Changed here. */\n" + THEIRS.replace("*/", "   src/apps/app/built.c */") + "int base;\n")),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file whose notice is not closed",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace(" */\n", "\n", 1))),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file that still names the tag, below its two comments",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT + f"/* was {TAG} */\n")),
+        f"src/app/built.cpp names {TAG}",
+    ),
+    (
+        "a rebuilt file with its base's notice and nothing after it",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BASE)),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt file whose second comment names another file",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("src/apps/app/built.c", "src/apps/app/other.c"))),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt file whose second comment names a longer path that begins as its base's does",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("src/apps/app/built.c", "src/apps/app/built.cpp"))),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt file whose second comment names a longer path that ends as its base's does",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("src/apps/app/built.c", "more/src/apps/app/built.c"))),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt file that names its base only in its third comment",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("// Changed here", "// Changed here.\n\n// Changed here"))),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt file that names its base only below its code",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BASE.replace("\nint", "\n// Changed here.\n\nint") + "// From src/apps/app/built.c.\n")),
+        "src/app/built.cpp does not follow its notice with a comment that names src/apps/app/built.c",
+    ),
+    (
+        "a rebuilt configuration file whose notice states no licence",
+        held(lambda root: (root / "configs/app.yaml").write_text(CONFIG.replace("# SPDX-License-Identifier: Apache-2.0\n", ""))),
+        "configs/app.yaml does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt configuration file that names its base only in a value",
+        held(lambda root: (root / "configs/app.yaml").write_text(CONFIG.replace("# Changed here from src/apps/app/sample.yml.", "from: src/apps/app/sample.yml"))),
+        "configs/app.yaml does not follow its notice with a comment that names src/apps/app/sample.yml",
+    ),
+    (
+        "a rebuilt configuration file that writes its comments as C does",
+        held(lambda root: (root / "configs/app.yaml").write_text(THEIRS + CONFIG.partition("\n\n")[2])),
+        "configs/app.yaml does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt source that writes its comments as a configuration file does",
+        held(lambda root: (root / "src/app/built.cpp").write_text(CONFIG.replace("sample.yml", "built.c").replace("ours:\n  enable: 1", "int base;"))),
+        "src/app/built.cpp does not open with a comment that states Apache-2.0",
+    ),
+    (
+        "a rebuilt file of a kind whose comments the check does not read",
+        held(lambda root: rename(root, "configs/app.yaml", "configs/app.txt")),
+        "configs/app.txt is built on src/apps/app/sample.yml, and the check does not know how a file of its kind writes a comment",
+    ),
+    (
+        "a replaced file named under third_party/",
+        held(lambda root: rename(root, "src/app/kept.h", "third_party/app/kept.h")),
+        "third_party/app/kept.h is under third_party/",
+    ),
+    (
+        "a rebuilt file named in the pin's own directory",
+        held(lambda root: rename(root, "src/app/built.cpp", "third_party/deepstream/src/lib/built.cpp")),
+        "third_party/deepstream/src/lib/built.cpp is under third_party/",
+    ),
+    (
+        "a file that one line replaces and another builds on a base",
+        held(lambda root: edit(listed(root), "src/app/also.cpp", "src/app/kept.h")),
+        "src/app/kept.h is named twice",
+    ),
+    (
+        "a file named by two lines, spelled two ways",
+        held(lambda root: edit(listed(root), "src/app/also.cpp", "src/./app//built.cpp")),
+        "src/app/built.cpp is named twice",
+    ),
+    (
+        "a local path that leaves the repository",
+        held(lambda root: edit(listed(root), "  src/app/kept.h  ", "  ../app/kept.h  ")),
+        "paths must stay inside the repository",
+    ),
+    (
+        "a local path from the root of the file system",
+        held(lambda root: edit(listed(root), "  src/app/kept.h  ", f"  {root}/src/app/kept.h  ")),
+        "paths must stay inside the repository",
+    ),
+    (
+        "an upstream path that leaves its repository",
+        held(lambda root: edit(listed(root), "  src/apps/app/kept.h", "  ../apps/app/kept.h")),
+        "paths must stay inside the repository",
+    ),
+    (
+        "a line whose file the build file's list does not name",
+        held(lambda root: edit(given(root), '    "//src/app:kept.h",\n', "")),
+        "src/app/kept.h is not among the files BUILD.bazel gives the check",
+    ),
+    (
+        "lines, and a build file with no such list",
+        held(lambda root: edit(given(root), GIVEN, "")),
+        "configs/app.yaml is not among the files BUILD.bazel gives the check",
+    ),
+    (
+        "a file in the build file's list that no line names",
+        held(lambda root: edit(given(root), '    "//src/app:kept.h",\n', '    "//src/app:kept.h",\n    "//src/app:more.h",\n')),
+        "BUILD.bazel gives the check src/app/more.h, which no `replaces` or `rebuilt` line names",
+    ),
+    (
+        "a list the filegroup does not take",
+        held(lambda root: edit(given(root), 'glob(["**"]) + APPLICATION_FILES', 'glob(["**"])')),
+        "the `pin` filegroup does not add APPLICATION_FILES to its `srcs`",
+    ),
+    (
+        "a list the filegroup takes only some of",
+        held(lambda root: edit(given(root), 'glob(["**"]) + APPLICATION_FILES', 'glob(["**"]) + [name for name in APPLICATION_FILES if "kept" in name]')),
+        "the `pin` filegroup does not add APPLICATION_FILES to its `srcs`",
+    ),
+    (
+        "a list that another filegroup takes, and not the one the tests are given",
+        held(lambda root: edit(given(root), 'name = "pin"', 'name = "others"')),
+        "the `pin` filegroup does not add APPLICATION_FILES to its `srcs`",
+    ),
+    (
+        "a list put together from parts",
+        held(lambda root: edit(given(root), '    "//src/app:kept.h",\n]', '] + ["//src/app:kept.h"]')),
+        "APPLICATION_FILES is not a plain list of labels of this repository",
+    ),
+    (
+        "a list that names a file of another repository",
+        held(lambda root: edit(given(root), '"//src/app:kept.h"', '"@elsewhere//src/app:kept.h"')),
+        "APPLICATION_FILES is not a plain list of labels of this repository",
+    ),
+    (
+        "a list assigned a second time",
+        held(lambda root: edit(given(root), "\nfilegroup(", '\nAPPLICATION_FILES = ["//src/app:kept.h"]\n\nfilegroup(')),
+        "APPLICATION_FILES is assigned twice",
+    ),
+    ("a line whose hash is not one", held(lambda root: edit(listed(root), digest(KEPT), "0123abcd")), "MANIFEST:18: not a field"),
+    ("a line with one path", held(lambda root: edit(listed(root), "src/app/kept.h  src/apps/app/kept.h", "src/app/kept.h")), "MANIFEST:18: not a field"),
+    ("a line of a kind the manifest does not have", held(lambda root: edit(listed(root), "replaces ", "copies ")), "MANIFEST:18: not a field"),
+]
+
+# What --compare must refuse of such a pin: (what was broken, how, given the root and the checkout, the message).
+COMPARE_CASES = [
+    (
+        "an upstream path the commit does not have, for a replaced file",
+        lambda root, upstream: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app/gone.h"),
+        "not in v1: src/apps/app/gone.h, which the manifest says src/app/kept.h replaces",
+    ),
+    (
+        "an upstream path the commit does not have, for a rebuilt file",
+        lambda root, upstream: (
+            edit(listed(root), "src/app/built.cpp  src/apps/app/built.c", "src/app/built.cpp  src/apps/app/gone.c"),
+            edit(root / "src/app/built.cpp", "src/apps/app/built.c", "src/apps/app/gone.c"),
+        ),
+        "not in v1: src/apps/app/gone.c, which the manifest says src/app/built.cpp is built on",
+    ),
+    (
+        "an upstream path that is a directory of the commit",
+        lambda root, upstream: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app"),
+        "not in v1: src/apps/app, which the manifest says src/app/kept.h replaces",
+    ),
+    (
+        "a replaced file that is not the commit's, with its own hash recorded",
+        lambda root, upstream: rehold(root, "src/app/kept.h", KEPT + "int more;\n"),
+        "differs from v1: src/app/kept.h, which replaces src/apps/app/kept.h",
+    ),
+    (
+        "a base whose recorded hash is not the commit's",
+        lambda root, upstream: edit(listed(root), f"{digest(BASE)}  src/app/built.cpp", f"{digest(KEPT)}  src/app/built.cpp"),
+        "differs from v1: the hash recorded for src/apps/app/built.c, on which src/app/built.cpp is built",
+    ),
+    (
+        "a rebuilt file whose first comment is its base's notice under another year",
+        lambda root, upstream: edit(root / "src/app/built.cpp", "2020-2026", "2020-2027"),
+        "src/app/built.cpp does not open with the notice src/apps/app/built.c has at v1, unchanged",
+    ),
+    (
+        "a rebuilt configuration file whose first comment is not its base's",
+        lambda root, upstream: edit(root / "configs/app.yaml", "All rights reserved.", "Some rights reserved."),
+        "configs/app.yaml does not open with the notice src/apps/app/sample.yml has at v1, unchanged",
+    ),
+    (
+        "a base of a kind whose comments the check does not read",
+        lambda root, upstream: (
+            edit(listed(root), "configs/app.yaml  src/apps/app/sample.yml", "configs/app.yaml  LICENSE"),
+            edit(root / "configs/app.yaml", "src/apps/app/sample.yml", "LICENSE"),
+        ),
+        "LICENSE is the base of configs/app.yaml, and the check does not know how a file of its kind writes a comment",
+    ),
+    (
+        "a base that opens with no comment",
+        lambda root, upstream: (
+            edit(listed(root), f"{digest(BASE)}  src/app/built.cpp  src/apps/app/built.c", f"{digest('int bare;' + chr(10))}  src/app/built.cpp  src/apps/app/bare.c"),
+            edit(root / "src/app/built.cpp", "src/apps/app/built.c", "src/apps/app/bare.c"),
+        ),
+        "src/apps/app/bare.c opens with no comment at v1: src/app/built.cpp has no notice of its base's to keep",
+    ),
+    (
+        "a pinned file that is not the commit's, with its own hash recorded",
+        lambda root, upstream: repin(root / "third_party/deepstream", "includes/a.h", HEADER + "int more;\n"),
+        "differs from v1: includes/a.h",
+    ),
+    (
+        "a pinned file the commit does not have",
+        lambda root, upstream: (
+            (root / "third_party/deepstream/includes/a.h").rename(root / "third_party/deepstream/includes/b.h"),
+            edit(listed(root), "  includes/a.h", "  includes/b.h"),
+        ),
+        "includes/b.h is not in ",
+    ),
+    (
+        "a checkout that does not have the commit",
+        lambda root, upstream: edit(listed(root), "commit ", "commit 1111111111111111111111111111111111111111\n# was "),
+        "does not have commit 1111111111111111111111111111111111111111",
+    ),
+]
+
+# What --upstream must refuse, and write nothing: the tree has a pinned file to refresh, which stays as it was.
+UPSTREAM_CASES = [
+    (
+        "an upstream path the commit does not have, for a replaced file",
+        lambda root: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app/gone.h"),
+        "src/apps/app/gone.h is not in ",
+    ),
+    (
+        "an upstream path the commit does not have, for a rebuilt file",
+        lambda root: edit(listed(root), "src/app/built.cpp  src/apps/app/built.c", "src/app/built.cpp  src/apps/app/gone.c"),
+        "src/apps/app/gone.c is not in ",
+    ),
+    ("a replaced file that is not there to rewrite", lambda root: (root / "src/app/kept.h").unlink(), "src/app/kept.h is not a file here"),
+    (
+        "a replaced file that is a link to another",
+        lambda root: ((root / "src/app/kept.h").unlink(), (root / "src/app/kept.h").symlink_to("built.cpp")),
+        "src/app/kept.h is not a file here",
+    ),
+    (
+        "a replaced file named under third_party/",
+        lambda root: edit(listed(root), "  src/app/kept.h  ", "  third_party/deepstream/kept.h  "),
+        "third_party/deepstream/kept.h is under third_party/",
+    ),
+    (
+        "a pinned file the commit does not have, listed after one it has",
+        lambda root: edit(listed(root), "  src/lib/second.c", "  src/lib/third.c"),
+        "src/lib/third.c is not in ",
+    ),
+]
+
+# What --installed must refuse, given the root and an installed SDK of the pinned version.
+INSTALLED_CASES = [
+    (
+        "a replaced file that is not the SDK's",
+        lambda root, sdk: (sdk / "sources/apps/app/kept.h").write_text(KEPT + "int more;\n"),
+        "differs from the installed SDK: src/app/kept.h, which replaces src/apps/app/kept.h",
+    ),
+    (
+        "a replaced file the SDK does not have",
+        lambda root, sdk: (sdk / "sources/apps/app/kept.h").unlink(),
+        "not in the installed SDK: src/apps/app/kept.h, which src/app/kept.h replaces",
+    ),
+    (
+        "a replaced file whose upstream directory the check does not place in an SDK",
+        lambda root, sdk: edit(listed(root), "  src/apps/app/kept.h", "  elsewhere/app/kept.h"),
+        "elsewhere/app/kept.h is under no directory the check knows an installed SDK to keep, so src/app/kept.h is not compared",
+    ),
+]
+
+
+def application(scratch, failures):
+    """Files of the application held to the pinned commit where they stand: what each mode makes of them, and each refusal."""
+    upstream, commit = checkout(scratch / "upstream")
+
+    def pin(name, files=True):
+        """A correct pin of the commit the checkout tags, with the application's files or without."""
+        directory = make(scratch / name)
+        root = hold(directory) if files else directory.parent.parent
+        edit(directory / "MANIFEST", NO_COMMIT, f"commit {commit}")
+        return directory, root
+
+    def installed(root):
+        """An installed SDK of the pinned version. Its copy of a base is not the tag's, which is nothing to the check."""
+        sdk = root / "sdk"
+        for name, text in (("version", "Version: 1\n"), ("includes/a.h", HEADER), ("sources/apps/app/kept.h", KEPT), ("sources/apps/app/built.c", "another base\n")):
+            (sdk / name).parent.mkdir(parents=True, exist_ok=True)
+            (sdk / name).write_text(text)
+        return sdk
+
+    # The tree alone, a checkout, and an installed SDK: a correct pin passes each, and each says the lines were read.
+    directory, root = pin("held")
+    for mode in (["--check"], ["--compare", str(upstream)], ["--installed", str(installed(root))]):
+        code, output = run(directory, *mode)
+        if code != 0 or READ not in output:
+            failures.append(f"{mode[0]}: a correct pin that holds files of the application was rejected, or its lines not read:\n{output}")
+    if "2 files compared with the SDK at" not in output:
+        failures.append(f"--installed did not compare the pinned header and the replaced file, and nothing else:\n{output}")
+    # An SDK of another version is reported and not compared, whatever it holds.
+    (root / "sdk/version").write_text("Version: 2\n")
+    (root / "sdk/sources/apps/app/kept.h").write_text("another release's\n")
+    code, output = run(directory, "--installed", str(root / "sdk"))
+    if code != 0 or "is 2 and the pin is v1; not compared" not in output:
+        failures.append(f"--installed compared the application's files with an SDK of another version:\n{output}")
+
+    # The build's step reads past the lines: it is given the manifest and the patches, and none of those files.
+    directory = make(scratch / "held-apply")
+    with (directory / "MANIFEST").open("a") as manifest:
+        manifest.write("\n" + "\n".join(HELD) + "\n")
+    code, output = apply(directory)
+    if code != 0:
+        failures.append(f"--apply did not read past the application's lines:\n{output}")
+    code, output = run(directory, "--verify", str(directory.parent.parent / "out"), "--copy", "src/lib=lib")
+    if code != 0:
+        failures.append(f"--verify did not read past the application's lines:\n{output}")
+
+    # A pin that holds no file needs no list. One that has a list gives it to the tests, though it is empty, and
+    # names no file in it.
+    for name, more, message in (
+        ("an empty list the filegroup takes", 'APPLICATION_FILES = []\n\nfilegroup(name = "pin", srcs = glob(["**"]) + APPLICATION_FILES)\n', None),
+        ("an empty list the filegroup does not take", 'APPLICATION_FILES = []\n\nfilegroup(name = "pin", srcs = glob(["**"]))\n', "the `pin` filegroup does not add APPLICATION_FILES"),
+        ("a list with a file, and no line", GIVEN, "BUILD.bazel gives the check src/app/kept.h, which no `replaces` or `rebuilt` line names"),
+    ):
+        directory = make(scratch / f"plain-{name.replace(' ', '-').replace(',', '')}")
+        with (directory / "BUILD.bazel").open("a") as build:
+            build.write(more)
+        code, output = run(directory, "--check")
+        if (code != 0) != bool(message) or (message or "4 files match") not in output:
+            failures.append(f"check, a pin that holds no file of the application, with {name}: {'not refused' if message else 'refused'}:\n{output}")
+
+    # --upstream: a replaced file is rewritten from the commit, a base's hash recorded, a rebuilt file left alone.
+    directory, root = pin("held-upstream")
+    correct = listed(root).read_text()
+    for known in (digest(KEPT), digest(BASE), digest(SAMPLE), digest(HEADER)):
+        edit(listed(root), known, "-")
+    (root / "src/app/kept.h").write_text("as it was before\n")
+    (directory / "includes/a.h").write_text("as it was before\n")
+    code, output = run(directory, "--upstream", str(upstream))
+    if code != 0 or READ not in output:
+        failures.append(f"--upstream did not refresh a pin that holds files of the application:\n{output}")
+    if listed(root).read_text() != correct:
+        failures.append(f"--upstream did not record the hashes the commit gives, or did not keep the lines as they were:\n{listed(root).read_text()}")
+    for name, text in {**OURS, "third_party/deepstream/includes/a.h": HEADER}.items():
+        if (root / name).read_text() != text:
+            failures.append(f"--upstream left {name} as:\n{(root / name).read_text()}")
+    # What it leaves is held as --compare holds it: a rebuilt file whose first comment is not its base's fails.
+    edit(root / "src/app/built.cpp", "2020-2026", "2020-2027")
+    code, output = run(directory, "--upstream", str(upstream))
+    if code == 0 or "src/app/built.cpp does not open with the notice src/apps/app/built.c has at v1, unchanged" not in output:
+        failures.append(f"--upstream did not hold a rebuilt file's first comment to its base's:\n{output}")
+    # A manifest without such lines is written as it always was.
+    directory, root = pin("plain-upstream", files=False)
+    before = listed(root).read_text()
+    code, output = run(directory, "--upstream", str(upstream))
+    if code != 0 or listed(root).read_text() != before or "of the application" in output:
+        failures.append(f"--upstream rewrote a manifest that holds no file of the application, or spoke of one:\n{output}\n{listed(root).read_text()}")
+
+    for index, (name, breakage, message) in enumerate(HELD_CASES):
+        directory = make(scratch / f"held-{index}")
+        breakage(directory)
+        code, output = run(directory, "--check")
+        if code == 0:
+            failures.append(f"check, {name}: accepted")
+        elif message not in output:
+            failures.append(f"check, {name}: failed without saying `{message}`:\n{output}")
+    for index, (name, breakage, message) in enumerate(COMPARE_CASES):
+        directory, root = pin(f"compare-{index}")
+        breakage(root, upstream)
+        code, output = run(directory, "--compare", str(upstream))
+        if code == 0:
+            failures.append(f"compare, {name}: accepted")
+        elif message not in output:
+            failures.append(f"compare, {name}: failed without saying `{message}`:\n{output}")
+    # A tag that was moved: the manifest names a commit, and the tag has to be that commit.
+    moved, _ = checkout(scratch / "moved")
+    git(moved, "tag", "--force", "v1", "HEAD")
+    directory, root = pin("compare-moved")
+    code, output = run(directory, "--compare", str(moved))
+    if code == 0 or "tag v1 is not commit" not in output:
+        failures.append(f"compare, a checkout whose tag is another commit: not refused:\n{output}")
+    for index, (name, breakage, message) in enumerate(UPSTREAM_CASES):
+        directory, root = pin(f"upstream-{index}")
+        (directory / "LICENSE").write_text("as it was before\n")
+        breakage(root)
+        before = snapshot(root)
+        code, output = run(directory, "--upstream", str(upstream))
+        if code == 0 or message not in output:
+            failures.append(f"upstream, {name}: not refused with `{message}`:\n{output}")
+        if snapshot(root) != before:
+            failures.append(f"upstream, {name}: wrote something before refusing")
+    for index, (name, breakage, message) in enumerate(INSTALLED_CASES):
+        directory, root = pin(f"installed-{index}")
+        sdk = installed(root)
+        breakage(root, sdk)
+        code, output = run(directory, "--installed", str(sdk))
+        if code == 0:
+            failures.append(f"installed, {name}: accepted")
+        elif message not in output:
+            failures.append(f"installed, {name}: failed without saying `{message}`:\n{output}")
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory() as scratch:
@@ -910,6 +1492,7 @@ def main():
         text_that_reads_like_a_header(scratch, failures)
         refused(scratch, failures)
         elsewhere(scratch, failures)
+        application(scratch, failures)
         # A pin whose build file loads a shared file, with an SDK build file beside it, passes too.
         directory = make(scratch / "shared")
         share(directory)
@@ -967,7 +1550,10 @@ def main():
         f"{len(APPLY_CASES)} fail to apply and {len(VERIFY_CASES)} sets of copies fail to verify, each with its own message; "
         f"{len(REFUSED)} ways of writing outside the output or over something are refused, and no refusal leaves a copy behind; "
         f"a pin with a shared file and an SDK build file passes and {len(SHARED_CASES)} broken ones fail; "
-        f"single files read from an installed SDK apply and verify, and {len(ELSEWHERE_REFUSED)} such requests are refused"
+        f"single files read from an installed SDK apply and verify, and {len(ELSEWHERE_REFUSED)} such requests are refused; "
+        f"a pin that holds files of the application passes the check, a checkout and an installed SDK, and is refreshed from the "
+        f"checkout: {len(HELD_CASES) + 2} broken ones fail the check, {len(COMPARE_CASES) + 1} the comparison with a checkout and "
+        f"{len(INSTALLED_CASES)} the one with an SDK, and {len(UPSTREAM_CASES)} are not refreshed and nothing is written"
     )
 
 

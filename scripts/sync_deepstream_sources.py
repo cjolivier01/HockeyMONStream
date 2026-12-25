@@ -41,6 +41,29 @@ has worked. The NVIDIA build runs the same step on the installed SDK's files:
 a build produced must be exactly those, so a build that also does something
 else to them fails.
 
+The manifest also holds files of the application to the same commit, where
+they stand, outside the directory. Each is named from the repository's root
+and then by its path in NVIDIA's repository:
+
+    replaces <sha256>  src/apps/.../name.h  src/apps/common/includes/name.h
+    rebuilt <sha256>  src/apps/.../name.cpp  src/apps/common/src/name.c
+
+A `replaces` file is the commit's file byte for byte, and the hash is its
+own. A `rebuilt` file is built on the commit's file, whose hash is recorded;
+the base is not copied here. --check hashes the first kind and holds its
+licence line as it does a pinned file's. Of the second it holds the notice:
+the file opens with a comment that states the manifest's licence, names the
+proprietary tag nowhere, and follows that comment with one that names its
+base. --upstream rewrites a `replaces` file from the checkout and records the
+hash of a `rebuilt` file's base; it and --compare also hold a `rebuilt` file's
+first comment to its base's own. --installed compares the `replaces` files
+with the SDK's and no base, since an installed SDK's samples are not the
+tag's throughout. --apply and --verify read past both kinds: the build needs
+none of those files. --check reads them from the repository's root, where a
+test finds only what it is given: the directory's BUILD.bazel names each in
+APPLICATION_FILES, its `pin` filegroup takes that list, and the check holds
+the list and the lines to each other.
+
 To change the pin, edit `commit` and `tag` in MANIFEST and run with
 --upstream. To add a file or a patch, add a line with `-` for its hash and do
 the same.
@@ -65,6 +88,26 @@ ENTRY = re.compile(r"^([0-9a-f]{64}|-)  (\S+)$")
 DEFINE = re.compile(r"^define (\S+)$")
 PATCH = re.compile(r"^patch ([0-9a-f]{64}|-)  (\S+)  (\S+)$")
 NOTICE = re.compile(r"^notice (\S.*)$")
+# A file of the application that the manifest holds to the pinned commit where it stands: `replaces` when it
+# is the commit's file byte for byte, `rebuilt` when it is built on one. The local path, from the
+# repository's root, and then the path in the repository the manifest names.
+KINDS = ("replaces", "rebuilt")
+APPLICATION = re.compile(r"^(replaces|rebuilt) ([0-9a-f]{64}|-)  (\S+)  (\S+)$")
+# No such file is under here: what the directory holds is the pin, and a replaced file gets no second copy.
+NOT_UNDER = "third_party"
+# What a rebuilt file no longer carries. LICENSING.md says what the tag means.
+TAG = b"LicenseRef-NvidiaProprietary"
+# How a file writes a comment, by its suffix: C's two ways, or a line that begins with `#`. A rebuilt file
+# of another kind is refused until its suffix is added here, with a case in the script's test.
+C_COMMENTS = (".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".inc")
+HASH_COMMENTS = (".yaml", ".yml")
+# What may stand on either side of a path named in a comment. A longer path that holds it is another file.
+PATH_BEFORE, PATH_AFTER = rb"(?<![A-Za-z0-9_./-])", rb"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])"
+# The check reads such a file from the repository's root, and a test finds there only what it is given. The
+# pin's BUILD.bazel names each one by its label in this list, and this filegroup, which the tests are given,
+# adds the list to its `srcs`.
+APPLICATION_FILES, PIN_FILES = "APPLICATION_FILES", "pin"
+LABEL = re.compile(r"//([\w./-]*):([\w./+-]+)")
 SPDX = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)")
 # Upstream's own licence file states its terms in prose and has no SPDX line.
 WITHOUT_SPDX = ("LICENSE",)
@@ -121,15 +164,23 @@ def digest_of(data):
 
 
 def read_manifest(path):
-    """The manifest's fields, its file entries, what the build changes, and its comment lines.
+    """The manifest's fields, its file entries, what the build changes, its comment lines, and the application's files.
 
     Files, and what a patch applies to, are named from the directory. Patches
     are named from the repository's root, since most of them are shared with
     the NVIDIA build and live elsewhere. Patches keep the manifest's order,
     which is the order they are applied in.
+
+    The application's files are the `replaces` and the `rebuilt` lines, each
+    as (local path, hash, upstream path). The local path is named from the
+    repository's root and the upstream path from the root of the repository
+    the manifest names. A file is named by one such line, and none is under
+    third_party/: every mode stops on a manifest that says otherwise, the one
+    that writes among them.
     """
     fields, entries, comments = {}, [], []
     changes = {"define": [], "patch": [], "notice": None}
+    application = {kind: [] for kind in KINDS}
     for number, line in enumerate(path.read_text().splitlines(), 1):
         if not line or line.startswith("#"):
             comments.append(line)
@@ -139,29 +190,43 @@ def read_manifest(path):
             fields[key] = value.strip()
             continue
         define, patch, notice, entry = DEFINE.match(line), PATCH.match(line), NOTICE.match(line), ENTRY.match(line)
+        held = APPLICATION.match(line)
         if define:
             changes["define"].append(define.group(1))
         elif patch:
             changes["patch"].append((patch.group(2), patch.group(1), patch.group(3)))
         elif notice and changes["notice"] is None:
             changes["notice"] = notice.group(1)
+        elif held:
+            application[held.group(1)].append((held.group(3), held.group(2), held.group(4)))
         elif entry:
             entries.append((entry.group(2), entry.group(1)))
         else:
-            sys.exit(f"{path}:{number}: not a field, a `define`, a `patch`, the `notice` or a `<sha256>  <path>` line")
+            sys.exit(
+                f"{path}:{number}: not a field, a `define`, a `patch`, the `notice`, a `replaces`, a `rebuilt` or a `<sha256>  <path>` line"
+            )
     missing = [key for key in FIELDS if key not in fields]
     if missing:
         sys.exit(f"{path}: missing {', '.join(missing)}")
     for names in ([name for name, _ in entries], [name for name, _, _ in changes["patch"]], changes["define"]):
         if len(set(names)) != len(names):
             sys.exit(f"{path}: an entry is listed twice")
+    held = [line for kind in KINDS for line in application[kind]]
     paths = [name for name, _ in entries] + [name for name, _, _ in changes["patch"]] + [target for _, _, target in changes["patch"]]
+    paths += [local for local, _, _ in held] + [upstream for _, _, upstream in held]
     if not all(inside(name) for name in paths):
         sys.exit(f"{path}: paths must stay inside the repository")
-    return fields, entries, changes, comments
+    # One file, however its path is spelled: `a/./b` and `a//b` are `a/b`.
+    places = [pathlib.PurePosixPath(local) for local, _, _ in held]
+    for place in places:
+        if places.count(place) > 1:
+            sys.exit(f"{path}: {place} is named twice: one `replaces` or `rebuilt` line names a file")
+        if place.parts[:1] == (NOT_UNDER,):
+            sys.exit(f"{path}: {place} is under {NOT_UNDER}/: a `replaces` or a `rebuilt` line names a file where the application keeps it")
+    return fields, entries, changes, comments, application
 
 
-def write_manifest(path, fields, entries, changes, comments):
+def write_manifest(path, fields, entries, changes, comments, application):
     lines = [line for line in comments if line.startswith("#")]
     lines += [f"{key} {fields[key]}" for key in FIELDS]
     lines.append("")
@@ -171,6 +236,10 @@ def write_manifest(path, fields, entries, changes, comments):
     lines += [f"patch {digest}  {name}  {target}" for name, digest, target in changes["patch"]]
     lines.append("")
     lines += [f"{digest}  {name}" for name, digest in sorted(entries)]
+    # The application's files follow the pin's own, each kind by local path. A manifest without any is written as before.
+    held = [f"{kind} {digest}  {local}  {upstream}" for kind in KINDS for local, digest, upstream in sorted(application[kind])]
+    if held:
+        lines += [""] + held
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -480,6 +549,12 @@ def check_changes(directory, entries, changes):
     return problems
 
 
+def states(data, licence):
+    """Whether a file's bytes, or a comment's, give `licence` as their SPDX identifier: the first one written there."""
+    found = SPDX.search(data.decode("utf-8", "replace"))
+    return bool(found) and found.group(1) == licence
+
+
 def check(directory, fields, entries):
     """Every problem with the tree, as text. Empty when it matches the manifest."""
     problems = []
@@ -496,8 +571,7 @@ def check(directory, fields, entries):
             problems.append(f"differs from the manifest: {name}")
         if name in WITHOUT_SPDX:
             continue
-        found = SPDX.search(data[:4000].decode("utf-8", "replace"))
-        if not found or found.group(1) != fields["licence"]:
+        if not states(data[:4000], fields["licence"]):
             problems.append(f"not marked {fields['licence']}: {name}")
     for file in sorted(directory.rglob("*")):
         if not file.is_file():
@@ -506,6 +580,155 @@ def check(directory, fields, entries):
         # Patches are held to the manifest by check_changes.
         if name not in listed and name not in OURS and not name.startswith(PATCHES):
             problems.append(f"not in the manifest: {name}")
+    return problems
+
+
+def opening_comments(name, data):
+    """The comments a file opens with, in order, each as its bytes. None for a kind of file the check does not read.
+
+    The first begins on the file's first byte. A block comment is one
+    comment, and so are lines that each begin a line comment with no other
+    line between them. Only space stands between two of them: whatever else
+    comes first ends the list, so a comment below code is not one of them.
+    """
+    suffix = pathlib.PurePosixPath(name).suffix
+    if suffix not in C_COMMENTS + HASH_COMMENTS:
+        return None
+    mark = b"//" if suffix in C_COMMENTS else b"#"
+    comments, at = [], 0
+    while True:
+        if suffix in C_COMMENTS and data.startswith(b"/*", at):
+            end = data.find(b"*/", at + 2)
+            if end < 0:
+                break
+            end += 2
+        elif data.startswith(mark, at):
+            line = at
+            while True:
+                newline = data.find(b"\n", line)
+                end = len(data) if newline < 0 else newline
+                # The line below carries the comment on if it begins one too, however far it is indented.
+                line = end + 1
+                while data[line : line + 1] in (b" ", b"\t"):
+                    line += 1
+                if newline < 0 or not data.startswith(mark, line):
+                    break
+        else:
+            break
+        comments.append(data[at:end])
+        at = end
+        while data[at : at + 1].isspace():
+            at += 1
+    return comments
+
+
+def notice_problems(local, data, upstream, licence):
+    """Problems with the notice of a file that is built on an upstream one.
+
+    The file opens with a comment that states the manifest's licence, as its
+    base's notice does, and the comment after it names the base by its path
+    in the repository the manifest names. The proprietary tag is nowhere in
+    the file: a file that is rebuilt no longer carries it.
+    """
+    comments = opening_comments(local, data)
+    if comments is None:
+        return [f"{local} is built on {upstream}, and the check does not know how a file of its kind writes a comment"]
+    problems = []
+    if TAG in data:
+        problems.append(f"{local} names {TAG.decode()}: a file built on {upstream} keeps that file's notice and no tag")
+    if not comments or not states(comments[0], licence):
+        problems.append(f"{local} does not open with a comment that states {licence}: it is built on {upstream} and keeps that file's notice")
+    elif len(comments) < 2 or not re.search(PATH_BEFORE + re.escape(upstream.encode()) + PATH_AFTER, comments[1]):
+        problems.append(f"{local} does not follow its notice with a comment that names {upstream}, the file it is built on")
+    return problems
+
+
+def given_files(directory):
+    """The application's files that the pin's BUILD.bazel gives the tests, by path from the repository's root, and what is wrong there.
+
+    BUILD.bazel names them in one list, APPLICATION_FILES, assigned once at
+    the top of the file as a plain list of labels of this repository, and
+    the `pin` filegroup's `srcs` is put together with `+` from that list
+    among others, so that every file in it reaches a test. A file without
+    the list gives none, which is right for a manifest that holds no file.
+    None where the list cannot be read.
+    """
+
+    def adds(node):
+        """Whether an expression is the list, or sums put together with `+` of which one is."""
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return adds(node.left) or adds(node.right)
+        return isinstance(node, ast.Name) and node.id == APPLICATION_FILES
+
+    try:
+        tree = ast.parse((directory / "BUILD.bazel").read_text())
+    except SyntaxError:
+        # build_changes says so.
+        return None, []
+    assigned = [node for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == APPLICATION_FILES for target in node.targets)]
+    if not assigned:
+        return set(), []
+    problems = [f"BUILD.bazel line {node.lineno}: {APPLICATION_FILES} is assigned twice" for node in assigned[1:]]
+    try:
+        value = ast.literal_eval(assigned[0].value)
+    except (ValueError, SyntaxError):
+        value = None
+    if not (isinstance(value, list) and all(isinstance(item, str) and LABEL.fullmatch(item) for item in value)):
+        return None, problems + [f"BUILD.bazel line {assigned[0].lineno}: {APPLICATION_FILES} is not a plain list of labels of this repository, each `//package:file`"]
+    taken = False
+    for node in tree.body:
+        call = node.value if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) else None
+        if call and isinstance(call.func, ast.Name) and call.func.id == "filegroup":
+            given = {keyword.arg: keyword.value for keyword in call.keywords}
+            if isinstance(given.get("name"), ast.Constant) and given["name"].value == PIN_FILES and "srcs" in given:
+                taken = adds(given["srcs"])
+    if not taken:
+        problems.append(f"BUILD.bazel: the `{PIN_FILES}` filegroup does not add {APPLICATION_FILES} to its `srcs`, so a test is not given the files the list names")
+    return {"/".join(part for part in LABEL.fullmatch(item).groups() if part) for item in value}, problems
+
+
+def check_application(directory, fields, application):
+    """Problems with the application's files the manifest names. Each is held where it stands, outside the directory.
+
+    A `replaces` file is the pinned commit's file: it has the recorded hash,
+    and its licence line is the manifest's, as a pinned file's is. A
+    `rebuilt` file is this repository's, built on a file of the commit whose
+    hash is recorded: what the check holds of it is its notice. Nothing here
+    needs the commit; --compare and --upstream read it.
+
+    The files the lines name are exactly the files the pin's BUILD.bazel
+    gives the tests: a line whose file a test could not read is refused
+    here, where the file is still at hand, and so is a file given for no line.
+    """
+    root = directory.parent.parent
+    given, problems = given_files(directory)
+    named = {pathlib.PurePosixPath(local).as_posix() for kind in KINDS for local, _, _ in application[kind]}
+    if given is not None:
+        problems += [
+            f"{name} is not among the files BUILD.bazel gives the check: {APPLICATION_FILES} names the file of every `replaces` and `rebuilt` line"
+            for name in sorted(named - given)
+        ]
+        problems += [f"BUILD.bazel gives the check {name}, which no `replaces` or `rebuilt` line names" for name in sorted(given - named)]
+    for local, digest, upstream in application["replaces"]:
+        file = root / local
+        if not file.is_file():
+            problems.append(f"missing: {local}, which replaces {upstream}")
+            continue
+        data = file.read_bytes()
+        if digest == "-":
+            problems.append(f"no hash recorded: {local}")
+        elif digest_of(data) != digest:
+            problems.append(f"differs from the manifest: {local}, which replaces {upstream}")
+        if not states(data[:4000], fields["licence"]):
+            problems.append(f"not marked {fields['licence']}: {local}")
+    for local, digest, upstream in application["rebuilt"]:
+        file = root / local
+        if digest == "-":
+            problems.append(f"no hash recorded: {upstream}, on which {local} is built")
+        if not file.is_file():
+            problems.append(f"missing: {local}, which is built on {upstream}")
+            continue
+        problems += notice_problems(local, file.read_bytes(), upstream, fields["licence"])
     return problems
 
 
@@ -763,8 +986,13 @@ def verify_applied(directory, entries, changes, built, copies, **how):
     return problems, len(wanted)
 
 
-def upstream_files(upstream, fields, entries):
-    """Each listed file's bytes at the pinned commit of a checkout."""
+def pinned_commit(upstream, fields):
+    """How a file of the pinned commit is read from a checkout: a function from its path to its bytes, or to None.
+
+    Stops unless the checkout has the commit and its tag is that commit. The
+    function gives None for a path the commit does not have, and for one
+    that is a directory there.
+    """
 
     def git(*arguments):
         return subprocess.run(["git", "-C", str(upstream), *arguments], capture_output=True)
@@ -774,16 +1002,26 @@ def upstream_files(upstream, fields, entries):
     tagged = git("rev-parse", "--verify", "--quiet", fields["tag"] + "^{commit}")
     if tagged.returncode != 0 or tagged.stdout.decode().strip() != fields["commit"]:
         sys.exit(f"in {upstream}, tag {fields['tag']} is not commit {fields['commit']}")
+
+    def show(name):
+        shown = git("cat-file", "blob", f"{fields['commit']}:{name}")
+        return shown.stdout if shown.returncode == 0 else None
+
+    return show
+
+
+def upstream_files(show, fields, entries):
+    """Each listed file's bytes at the pinned commit of a checkout."""
     for name, _ in entries:
-        shown = git("show", f"{fields['commit']}:{name}")
-        if shown.returncode != 0:
+        data = show(name)
+        if data is None:
             sys.exit(f"{name} is not in {fields['commit']}")
-        yield name, shown.stdout
+        yield name, data
 
 
-def sync(directory, upstream, fields, entries):
+def sync(directory, files):
     result = []
-    for name, data in upstream_files(upstream, fields, entries):
+    for name, data in files:
         file = directory / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
@@ -791,12 +1029,73 @@ def sync(directory, upstream, fields, entries):
     return result
 
 
-def compare(directory, upstream, fields, entries):
+def compare(directory, show, fields, entries):
     return [
         f"differs from {fields['tag']}: {name}"
-        for name, data in upstream_files(upstream, fields, entries)
+        for name, data in upstream_files(show, fields, entries)
         if not (directory / name).is_file() or (directory / name).read_bytes() != data
     ]
+
+
+def from_upstream(directory, show, fields, application):
+    """What --upstream makes of the application's lines: each with the hash the pinned commit gives it, and what to write.
+
+    A `replaces` file is rewritten where it stands with the commit's bytes,
+    so it has to be a file there already, and no link: --upstream makes none.
+    A `rebuilt` file is this repository's and is left alone; its line gets
+    the hash of its base. Stops on an upstream path the commit does not have.
+    Nothing is written here: the caller writes when everything has been read.
+
+    Returns the lines, and the files to rewrite as (file, bytes).
+    """
+    root = directory.parent.parent
+    lines, rewritten = {kind: [] for kind in KINDS}, []
+    for kind in KINDS:
+        for local, _, upstream in application[kind]:
+            data = show(upstream)
+            if data is None:
+                sys.exit(f"{upstream} is not in {fields['commit']}: the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'} it")
+            if kind == "replaces":
+                file = root / local
+                if file.is_symlink() or not file.is_file():
+                    sys.exit(f"{local} is not a file here: --upstream rewrites the file a `replaces` line names, and makes none")
+                rewritten.append((file, data))
+            lines[kind].append((local, digest_of(data), upstream))
+    return lines, rewritten
+
+
+def compare_application(directory, show, fields, application):
+    """Problems with the application's files against the pinned commit, read from a checkout.
+
+    Each upstream path a line names is a file of the commit. A `replaces`
+    file is that file byte for byte. The hash a `rebuilt` line records is
+    its base's there, and the file opens with its base's own first comment,
+    unchanged: a notice that states the same licence in other words, or
+    under another year, is not the one the base carries.
+    """
+    root = directory.parent.parent
+    problems = []
+    for kind in KINDS:
+        for local, digest, upstream in application[kind]:
+            data = show(upstream)
+            file = root / local
+            if data is None:
+                problems.append(f"not in {fields['tag']}: {upstream}, which the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'}")
+            elif kind == "replaces":
+                if not file.is_file() or file.read_bytes() != data:
+                    problems.append(f"differs from {fields['tag']}: {local}, which replaces {upstream}")
+            else:
+                if digest not in ("-", digest_of(data)):
+                    problems.append(f"differs from {fields['tag']}: the hash recorded for {upstream}, on which {local} is built")
+                base = opening_comments(upstream, data)
+                ours = opening_comments(local, file.read_bytes()) if file.is_file() else None
+                if base is None:
+                    problems.append(f"{upstream} is the base of {local}, and the check does not know how a file of its kind writes a comment")
+                elif not base:
+                    problems.append(f"{upstream} opens with no comment at {fields['tag']}: {local} has no notice of its base's to keep")
+                elif ours and ours[0] != base[0]:
+                    problems.append(f"{local} does not open with the notice {upstream} has at {fields['tag']}, unchanged")
+    return problems
 
 
 # Where an installed SDK keeps what the repository keeps under these prefixes.
@@ -805,11 +1104,25 @@ INSTALLED = (
     ("src/utils/", ("sources/libs/",)),
     ("src/gst-utils/", ("sources/libs/",)),
     ("src/gst-plugins/", ("sources/gst-plugins/",)),
+    ("src/apps/", ("sources/apps/",)),
 )
 
 
-def compare_installed(directory, roots, fields, entries):
-    """Problems against the first installed SDK found, and a line saying what was done."""
+def installed_copy(root, name):
+    """An installed SDK's copy of a file of the repository: whether INSTALLED knows its directory, and the file or None."""
+    for prefix, places in INSTALLED:
+        if name.startswith(prefix):
+            return True, next((root / (place + name[len(prefix) :]) for place in places if (root / (place + name[len(prefix) :])).is_file()), None)
+    return False, None
+
+
+def compare_installed(directory, roots, fields, entries, application):
+    """Problems against the first installed SDK found, and a line saying what was done.
+
+    The application's `replaces` files are compared with the SDK's, as the
+    pinned files are. No `rebuilt` file's base is: the samples an SDK
+    installs are not the tag's throughout, and the manifest records the tag's.
+    """
     root = next((root for root in roots if (root / "version").is_file()), None)
     if root is None:
         return [], "no installed SDK; not compared"
@@ -821,16 +1134,24 @@ def compare_installed(directory, roots, fields, entries):
         return [], f"the SDK at {root} is {version or 'of unknown version'} and the pin is {fields['tag']}; not compared"
     problems, compared = [], 0
     for name, _ in entries:
-        for prefix, places in INSTALLED:
-            if name.startswith(prefix):
-                break
-        else:
+        known, installed = installed_copy(root, name)
+        if not known:
             continue
-        installed = next((root / (place + name[len(prefix) :]) for place in places if (root / (place + name[len(prefix) :])).is_file()), None)
         if installed is None:
             problems.append(f"not in the installed SDK: {name}")
         elif installed.read_bytes() != (directory / name).read_bytes():
             problems.append(f"differs from the installed SDK: {name}")
+        compared += 1
+    for local, _, upstream in application["replaces"]:
+        known, installed = installed_copy(root, upstream)
+        file = directory.parent.parent / local
+        if not known:
+            problems.append(f"{upstream} is under no directory the check knows an installed SDK to keep, so {local} is not compared")
+            continue
+        if installed is None:
+            problems.append(f"not in the installed SDK: {upstream}, which {local} replaces")
+        elif not file.is_file() or installed.read_bytes() != file.read_bytes():
+            problems.append(f"differs from the installed SDK: {local}, which replaces {upstream}")
         compared += 1
     return problems, f"{compared} files compared with the SDK at {root}"
 
@@ -853,7 +1174,7 @@ def main():
     manifest = arguments.directory / "MANIFEST"
     if not manifest.is_file():
         sys.exit(f"No manifest at {manifest}")
-    fields, entries, changes, comments = read_manifest(manifest)
+    fields, entries, changes, comments, application = read_manifest(manifest)
     if arguments.apply or arguments.verify:
         pairs = [arguments.copy, arguments.file, arguments.sources]
         if any("=" not in item for items in pairs for item in items) or not (arguments.copy or arguments.file):
@@ -874,20 +1195,29 @@ def main():
             sys.exit(f"{len(problems)} problems in {arguments.verify}")
         print(f"{compared} copies are what the manifest's patches make of the pinned files")
         return
+    show = pinned_commit(arguments.upstream or arguments.compare, fields) if arguments.upstream or arguments.compare else None
     if arguments.upstream:
-        entries = sync(arguments.directory, arguments.upstream, fields, entries)
+        # Everything is read before anything is written: a path the commit does not have leaves the tree as it was.
+        pinned = list(upstream_files(show, fields, entries))
+        application, rewritten = from_upstream(arguments.directory, show, fields, application)
+        entries = sync(arguments.directory, pinned)
+        for file, data in rewritten:
+            file.write_bytes(data)
         root = arguments.directory.parent.parent
         changes["patch"] = [
             (name, digest_of((root / name).read_bytes()) if (root / name).is_file() else digest, target)
             for name, digest, target in changes["patch"]
         ]
-        write_manifest(manifest, fields, entries, changes, comments)
+        write_manifest(manifest, fields, entries, changes, comments, application)
     problems = check(arguments.directory, fields, entries) + check_changes(arguments.directory, entries, changes)
+    problems += check_application(arguments.directory, fields, application)
     note = ""
     if arguments.compare:
-        problems += compare(arguments.directory, arguments.compare, fields, entries)
+        problems += compare(arguments.directory, show, fields, entries)
+    if show:
+        problems += compare_application(arguments.directory, show, fields, application)
     if arguments.installed:
-        installed, note = compare_installed(arguments.directory, arguments.installed, fields, entries)
+        installed, note = compare_installed(arguments.directory, arguments.installed, fields, entries, application)
         problems += installed
     for problem in problems:
         print(problem, file=sys.stderr)
@@ -895,6 +1225,8 @@ def main():
         sys.exit(f"{len(problems)} problems in {arguments.directory}")
     print(f"{len(entries)} files match {fields['repository']} at {fields['tag']} ({fields['commit'][:12]})")
     print(f"{len(changes['define'])} definitions and {len(changes['patch'])} patches are the ones the build files name")
+    if any(application.values()):
+        print(f"{len(application['replaces'])} files of the application are the commit's own and {len(application['rebuilt'])} are built on one and say so")
     if note:
         print(note)
 
