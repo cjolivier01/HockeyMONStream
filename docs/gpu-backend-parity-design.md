@@ -50,17 +50,23 @@ what that launcher does. The work on its files has begun and nothing of the
 application builds for AMD yet. The manifest of the pinned DeepStream
 sources can hold a file of the application to the pinned commit, and
 fourteen files of the NVIDIA application are now that commit's own files,
-byte for byte, under Apache-2.0: 53 files still carry the proprietary tag.
+byte for byte, under Apache-2.0.
 With them `hstream-cli --version` prints "deepstream-app version 9.2.0" in
 place of 7.1.0. That line, and the line numbers four of the sources print in
-their error messages, are all that an NVIDIA build runs differently. Until
+their error messages, are all that an NVIDIA build runs differently. Sixteen
+of its headers are built on that commit's files: each opens with its file's
+Apache-2.0 notice and says that it was changed here. One more header,
+`deepstream_dsfieldmask.h`, has no file in any release to be built on, and
+lost the tag. Neither changes anything an NVIDIA build makes, and 37 files
+still carry the proprietary tag. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
-files are named in a ROCm build by the pin's file group alone, for the
-manifest's check, which reads them and compiles none.
+files and the sixteen rebuilt headers are named in a ROCm build by the pin's
+file group alone, for the manifest's check, which reads them and compiles
+none.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1865,10 +1871,18 @@ Those are the numbers of December 24, 2026, which the plan was made from.
 Since December 25 the 13 and the version header are the pinned commit's own
 files and carry its Apache-2.0 notice
 ([unit 2](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
-48 source files carry the tag now, 18,497 lines, with the four config files
-and the Makefile. In the regenerated report none of the 48 has 99.5% of its
-runs in one file of 9.2, 39 share more than half, and 50% of their distinct
-runs occur somewhere in the 9.2 sources.
+48 source files carried the tag then, 18,497 lines, with the four config
+files and the Makefile. In the report regenerated with that unit none of the
+48 has 99.5% of its runs in one file of 9.2, 39 share more than half, and
+50% of their distinct runs occur somewhere in the 9.2 sources.
+[Unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers)
+took the tag off sixteen headers the same day: fifteen are built on their
+9.2 files and open with those files' notice, and
+`deepstream_dsfieldmask.h` is this repository's own. 32 source files carry
+the tag now, 16,159 lines, with the four config files and the Makefile. In
+the report regenerated again, 27 of the 32 share more than half their runs
+with one file of 9.2, and 51% of their distinct runs occur somewhere in the
+9.2 sources.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from

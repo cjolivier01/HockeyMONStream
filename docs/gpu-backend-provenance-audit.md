@@ -51,6 +51,10 @@ first, shows it for the rest: see the end of this section. Since December
 commit's own files and carry that commit's Apache-2.0 notice, the version
 header among them
 ([unit 2 of the plan](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
+Sixteen more, all headers, no longer carry the tag since
+[unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
+fifteen are built on their files of that commit and open with those files'
+notice, and one is this repository's own.
 The counts below are of the 62 that were tagged before. What the files
 showed by themselves:
 
@@ -241,6 +245,17 @@ every untagged file it lists: each has all of its runs in its counterpart in
 all four releases, which was proprietary in 7.1 and 8.0 and is Apache-2.0 in
 9.1.1 and 9.2. The text here is 9.2's, not a descendant of the earlier one.
 The fourteenth, the version header, is too short to make a row.
+Unit 3 changed seventeen headers the same day. Sixteen are built on their
+files of the pinned 9.2 commit: each opens with that file's Apache-2.0
+notice, unchanged, and then says that it was changed here and from which
+file, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists
+them. Fifteen of the sixteen were tagged and one, `deepstream_sources.h`,
+carried no notice. Their text is what it was: the report's shares for them
+do not move, and it follows the ones that were tagged through the releases
+now. The seventeenth, `deepstream_dsfieldmask.h`, has no file in any release
+to be built on. It lost the tag and carries no notice of its own. What the
+history cannot show being written in those seventeen is listed, line by
+line, in that unit's description.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question
