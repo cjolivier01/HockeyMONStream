@@ -355,9 +355,10 @@ what links one of those three links nothing new. The library's five headers
 come with it on both: `utils_headers_test` includes each first in a source
 of its own and depends on the library alone, so a header or a dependency
 missing from one backend's branch fails it. `TempFile.h` got the `<fstream>`
-include it lacked for that, which changes no output. Its other dependencies
-under ROCm are NVIDIA's list with the pinned batch library for the SDK and
-without the CUDA kernels and runtime, which no source of the library names.
+include it lacked for that, and no object changes with it. Its other
+dependencies under ROCm are NVIDIA's list with the pinned batch library for
+the SDK and without the CUDA kernels and runtime, which no source of the
+library names.
 Nothing a ROCm build ships links `common:utils` yet: its tests and
 `camera:auto_focus_main`, which no package carries, link it until the one
 application does, at the plan's unit 22. `watchdog_budget_test`,

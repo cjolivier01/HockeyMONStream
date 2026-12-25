@@ -51,7 +51,8 @@ for AMD yet. The three libraries they call do, since December 25:
 `common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera`
 build for both backends, with one source line changed, an include a header
 lacked. Every output an NVIDIA build or a ROCm build made before is
-byte-identical after, and six tests of them run on both
+byte-identical after, but for that header's own link in the output tree,
+and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
 Until the cutover NVIDIA keeps its
 launcher and AMD keeps its own, connected to the same video-processing

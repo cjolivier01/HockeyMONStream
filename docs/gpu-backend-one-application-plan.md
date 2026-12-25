@@ -905,7 +905,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the 4 residue lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
-| 10. Three fenced libraries. [Built](#unit-10-three-fenced-libraries) | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, but for an include `TempFile.h` lacked: every output of an NVIDIA build hash-equal | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
+| 10. Three fenced libraries. [Built](#unit-10-three-fenced-libraries) | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, but for an include `TempFile.h` lacked: every output of an NVIDIA build hash-equal but that header's own link | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
 | 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
 | 13. Sample features | 39 places: the broker, cloud messages, smart record, the custom messages and `nvmultiurisrcbin` leave the shared files for an NVIDIA-only source | The application gate | None | 22 |
@@ -1200,7 +1200,7 @@ Built. Files: the `BUILD.bazel` of `src/libs/common`, `src/libs/scoreboard`
 and `src/libs/camera`, three tests, and one line of `TempFile.h`. Nothing
 in a source had to change for the three libraries to build for AMD. The one
 line is the `<fstream>` include that `TempFile.h` lacked: a test that
-includes the header first needs it, and it changes no output.
+includes the header first needs it, and no object changes with it.
 
 **The 28 calls**, counted again at `master` `de0d25c2f` by the rule of
 [the seams](#the-seams):
@@ -1280,7 +1280,8 @@ how its test runs it.
 
 Measure: `//...` built at the base and at the head in one clone and one
 output root with no cache, for x86-64, natively on the Jetson, and under
-ROCm. Every output of the base is byte-identical at the head, in all three.
+ROCm. Every output of the base is byte-identical at the head in all three,
+but for `TempFile.h` itself, which Bazel links into the output tree.
 The head adds the three tests on NVIDIA, and under ROCm the three libraries,
 `auto_focus_main` and the six tests as well. Two builds in separate output
 roots are not comparable this way: they differ in objects whatever the
