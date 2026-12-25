@@ -256,6 +256,17 @@ now. The seventeenth, `deepstream_dsfieldmask.h`, has no file in any release
 to be built on. It lost the tag and carries no notice of its own. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
+Unit 4 changed nineteen configuration parsers the same day: the sixteen
+YAML parsers of `src/apps/apps-common/deepstream-yaml`, the key-file parser
+beside them and the application's two. Each is built on its file of the
+pinned 9.2 commit in the same way, and
+[LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them. Fifteen
+were tagged and four carried no notice. Two lines of them took the pinned
+commit's text, and the report's shares move for those two files alone;
+nothing else below a notice changed. That unit's description lists what
+the history cannot show being written in the nineteen, and beside it the
+first-version lines that the report's measure cannot tell from a release's:
+a line that differs from one only inside a string.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

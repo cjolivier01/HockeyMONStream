@@ -57,7 +57,11 @@ their error messages, are all that an NVIDIA build runs differently. Sixteen
 of its headers are built on that commit's files: each opens with its file's
 Apache-2.0 notice and says that it was changed here. One more header,
 `deepstream_dsfieldmask.h`, has no file in any release to be built on, and
-lost the tag. Neither changes anything an NVIDIA build makes, and 37 files
+lost the tag. Neither changes anything an NVIDIA build makes. Nineteen of
+its configuration parsers are built on that commit's files in the same way.
+Their notices are longer, so the line numbers that six of them print in
+their messages are twelve or twenty-four larger, and nothing else that an
+NVIDIA build makes changes with them. 22 files
 still carry the proprietary tag. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
@@ -66,7 +70,7 @@ files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
 files and the sixteen rebuilt headers are named in a ROCm build by the pin's
 file group alone, for the manifest's check, which reads them and compiles
-none.
+none. So are the nineteen rebuilt parsers.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1884,6 +1888,12 @@ the tag now, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated again, 27 of the 32 share more than half their runs
 with one file of 9.2, and 51% of their distinct runs occur somewhere in the
 9.2 sources.
+[Unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers)
+rebuilt nineteen configuration parsers on their 9.2 files the same day,
+fifteen of them tagged. 17 source files carry the tag now, 12,163 lines,
+with the four config files and the Makefile. In the report regenerated once
+more, 12 of the 17 share more than half their runs with one file of 9.2,
+and 37% of their distinct runs occur somewhere in the 9.2 sources.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from

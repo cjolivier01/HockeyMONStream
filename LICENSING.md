@@ -28,8 +28,8 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. 37 files carry the tag: 32 C++ sources and headers
-  under `src/apps/apps-common`, `src/apps/hstream-cli` and
+  own license terms. 22 files carry the tag: 17 C++ sources
+  under `src/apps/apps-common` and
   `src/gst-plugins/gst-fieldmask`, four configuration files under
   `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
   the tagged sources into the CLI and into what links the same libraries.
@@ -48,6 +48,12 @@ use those copies under the terms they received.
   Apache-2.0 files. Each opens with its upstream file's notice and then says
   that HockeyMONStream changed it. Fifteen of them carried the tag. They are
   listed under [Files built on NVIDIA's](#files-built-on-nvidias).
+- Nineteen configuration parsers of the NVIDIA application are built on
+  NVIDIA's published Apache-2.0 sources in the same way: the sixteen YAML
+  parsers and the key-file parser of `src/apps/apps-common`, and the
+  application's own two. Fifteen of them carried the tag and four carried
+  no notice. They are listed with the headers under
+  [Files built on NVIDIA's](#files-built-on-nvidias).
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
@@ -113,9 +119,26 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` |
 | `src/apps/apps-common/deepstream_audio_classifier.h` | `src/apps/common/includes/deepstream_audio_classifier.h` |
 | `src/apps/apps-common/deepstream_common.h` | `src/apps/common/includes/deepstream_common.h` |
 | `src/apps/apps-common/deepstream_config.h` | `src/apps/common/includes/deepstream_config.h` |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | `src/apps/common/src/deepstream_config_file_parser.c` |
 | `src/apps/apps-common/deepstream_config_file_parser.h` | `src/apps/common/includes/deepstream_config_file_parser.h` |
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
@@ -129,10 +152,19 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 | `src/apps/apps-common/deepstream_streammux.h` | `src/apps/common/includes/deepstream_streammux.h` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` |
 
-Fifteen of the sixteen upstream files are the same bytes at the commit
+Fifteen of the sixteen headers' upstream files are the same bytes at the commit
 upstream's `v9.2.0` names now. `deepstream_streammux.h` has one more struct
 member there. The manifest records the pinned commit's file.
+
+Sixteen of the nineteen parsers' upstream files are the same bytes at both
+commits too. `deepstream_config_file_parser.c` has 6 lines more at the
+commit upstream's `v9.2.0` names now, and `deepstream_app_config_parser.c`
+and `deepstream_app_config_parser_yaml.cpp` 13 each. The manifest records
+the pinned commit's files. The two key-file parsers are C upstream and are
+compiled here as C++.
 
 ## DeepStream MIT sample material
 
