@@ -7293,8 +7293,8 @@ absl::Status review_saved_field_mask(
 
 namespace {
 // The progress record of a rink model that runs on the CPU for want of room on
-// the GPU. An attempt at a mask writes it, between its own "started" and its
-// outcome.
+// the GPU. An attempt at a mask writes it before its outcome: after its own
+// "started", or with none before it where the mask is a live rotation's.
 void report_rink_cpu_fallback() {
   report_calibration_progress(
       "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");

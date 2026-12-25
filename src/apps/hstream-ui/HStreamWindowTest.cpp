@@ -25907,7 +25907,7 @@ bool test_stitch_rotation_export_inheritance() {
 // no progress window, publication offered at Stop. The same records with no rotation of the run behind them
 // are a calibration found in the running pipeline, as before, and a pending calibration reads its own records
 // whatever the Rotation control did meanwhile. A stitcher of this build prints none of those records for a
-// rotation's mask, only its own lines, and of a mask that fails the calibration's failure alone: two cases
+// rotation's mask, only its own lines, and of a mask that fails the calibration's failure alone: three cases
 // at the end hold what the window makes of that.
 bool test_live_rotation_rink_mask() {
   QTemporaryDir games;
