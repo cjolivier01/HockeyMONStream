@@ -230,12 +230,19 @@ def run(args) -> None:
     # avoids truncating the video when the selected audio stream ends early.
     filters.append(f"[{audio_index}:a:0]aresample=async=1:first_pts=0,apad[a]")
   command += ["-filter_complex", ";".join(filters), "-map", "[v]"]
+  duration = args.duration
   if has_audio:
     command += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    # The padded audio has no end, and FFmpeg 6.1 does not end such an output at -shortest: it goes on writing
+    # padding. Name the end of the shorter video where both ends are known.
+    ends = [video.end_time for video in videos]
+    if all(end is not None for end in ends):
+      remaining = round(min(ends) - args.start, 6)
+      duration = remaining if duration is None else min(duration, remaining)
   else:
     command += ["-an"]
-  if args.duration is not None:
-    command += ["-t", str(args.duration)]
+  if duration is not None:
+    command += ["-t", str(duration)]
   command += encoding_options + ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)]
   print(f"Output: {pane_width * 2}x{pane_height}, {fps} fps; {encoder}; quality {args.quality}; "
         f"audio: {args.audio if has_audio else 'none'}", flush=True)

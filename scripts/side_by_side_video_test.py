@@ -1,9 +1,12 @@
 """Check geometry and actual FFmpeg frame pairing, trimming and audio duration."""
 
 from array import array
+import contextlib
 from fractions import Fraction
+import io
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -101,6 +104,37 @@ class EncodingTest(unittest.TestCase):
     self.assertEqual(int(video["nb_read_frames"]), 20)
     self.assertAlmostEqual(float(video["duration"]), 2, places=2)
     self.assertAlmostEqual(float(audio["duration"]), 2, delta=0.06)
+
+  def test_padded_audio_names_its_end(self):
+    # FFmpeg 6.1 does not end an output whose audio is padded at -shortest; the command has to say where it ends.
+    def limit(*options):
+      printed = run(sys.executable, str(SCRIPT), str(self.left), str(self.right), str(self.directory / "dry.mp4"),
+                    "--encoder", "cpu", "--dry-run", *options).stdout.decode().splitlines()
+      command = shlex.split(printed[-1])
+      return float(command[command.index("-t") + 1]) if "-t" in command else None
+
+    def ends_at(expected, *options):
+      value = limit(*options)
+      self.assertIsNotNone(value, "The command names no end for its padded audio")
+      self.assertAlmostEqual(value, expected, delta=0.05)
+
+    # The left clip is two seconds of video with half a second of audio, the right one three seconds without any.
+    ends_at(2)
+    ends_at(1.5, "--start", "0.5")
+    ends_at(1, "--start", "0.5", "--duration", "1")
+    ends_at(2, "--duration", "5")
+    # Nothing is padded without audio, and the shorter video ends the output as before.
+    self.assertIsNone(limit("--audio", "none"))
+    self.assertIsNone(limit("--audio", "right"))
+    self.assertEqual(limit("--audio", "none", "--duration", "1"), 1)
+    # A video whose end is not known leaves the end to FFmpeg, as before.
+    arguments = side.parse_args([str(self.left), str(self.right), str(self.directory / "dry.mp4"),
+                                 "--encoder", "cpu", "--dry-run"])
+    printed = io.StringIO()
+    unknown = [side.Video(64, 48, Fraction(10), True, 2.0), side.Video(32, 48, Fraction(10), False, None)]
+    with mock.patch.object(side, "probe", side_effect=unknown), contextlib.redirect_stdout(printed):
+      side.run(arguments)
+    self.assertNotIn("-t", shlex.split(printed.getvalue().splitlines()[-1]))
 
   def test_different_rates_preserve_duration(self):
     output, streams = self.encode("mixed.mp4", "--audio", "none", right=self.slow)
