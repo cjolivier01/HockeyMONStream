@@ -536,6 +536,22 @@ cc_test(
     ],
 )
 
+# Each of the five headers of :utils, first in a source of its own, with
+# :utils as the one dependency: what a header needs comes with the library on
+# either backend, and what it declares links.
+cc_test(
+    name = "utils_headers_test",
+    size = "small",
+    srcs = [
+        "UtilsHeadersApplicationPayloadTest.cpp",
+        "UtilsHeadersPlotContextTest.cpp",
+        "UtilsHeadersRenderSetTest.cpp",
+        "UtilsHeadersTempFileTest.cpp",
+        "UtilsHeadersTest.cpp",
+    ],
+    deps = [":utils"],
+)
+
 cc_test(
     name = "video_bitrate_test",
     srcs = ["VideoBitrateTest.cpp"],
