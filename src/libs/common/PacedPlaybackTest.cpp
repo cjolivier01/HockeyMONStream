@@ -5,6 +5,7 @@
 #include <gst/audio/gstaudiosink.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -21,6 +22,9 @@ constexpr int kChannels = 2;
 constexpr int kFrames = 480;
 constexpr int kBuffers = 400;
 constexpr auto kPeriod = std::chrono::milliseconds(10);
+// How long the test waits for the graph to reach a place it goes on from. Such a wait turns a hang into a failure
+// and measures nothing, so it is far longer than a busy host takes.
+constexpr auto kHostDeadline = std::chrono::seconds(30);
 bool Failure(int line) {
   std::cerr << "Paced playback regression failed at line " << line << '\n';
   return false;
@@ -207,7 +211,29 @@ struct Observations {
   std::vector<VideoTarget> video_targets;
   std::vector<GstClockTime> video_pts;
   std::vector<Clock::time_point> video_time;
+  // Buffers that have reached the PCM mapper and the video sink, where each waits for its mapping.
+  std::atomic<unsigned> audio_entered{0}, video_entered{0};
 };
+
+GstPadProbeReturn Entered(GstPad*, GstPadProbeInfo*, gpointer data) {
+  ++*static_cast<std::atomic<unsigned>*>(data);
+  return GST_PAD_PROBE_OK;
+}
+
+// The PCM mapper is the element the owner put in front of the device.
+bool CountMapperInput(GstElement* sink, std::atomic<unsigned>* entered) {
+  GstPad* device_input = gst_element_get_static_pad(sink, "sink");
+  GstPad* mapper_output = gst_pad_get_peer(device_input);
+  GstElement* mapper = mapper_output ? gst_pad_get_parent_element(mapper_output) : nullptr;
+  GstPad* mapper_input = mapper ? gst_element_get_static_pad(mapper, "sink") : nullptr;
+  const bool counted =
+      mapper_input && gst_pad_add_probe(mapper_input, GST_PAD_PROBE_TYPE_BUFFER, Entered, entered, nullptr);
+  for (GstObject* object : {GST_OBJECT(mapper_input), GST_OBJECT(mapper), GST_OBJECT(mapper_output)})
+    if (object)
+      gst_object_unref(object);
+  gst_object_unref(device_input);
+  return counted;
+}
 
 void Archived(GstElement*, GstBuffer* buffer, GstPad*, gpointer data) {
   auto& observations = *static_cast<Observations*>(data);
@@ -267,6 +293,75 @@ bool Push(GstElement* audio, GstElement* video, int index) {
   return gst_app_src_push_buffer(GST_APP_SRC(video), buffer) == GST_FLOW_OK;
 }
 
+// The first PCM has to be waiting in the device's preroll before the graph plays. PCM that reaches the sink while
+// the graph changes state takes the sink to PLAYING itself and writes its first burst under the sink's preroll
+// lock. The graph's own change of that sink waits for the lock, the video sink is changed after it, and its first
+// picture is late by that burst: by how the host ran two threads, and by nothing the mapping decides.
+bool AwaitAudioPreroll(GstElement* sink) {
+  const auto deadline = Clock::now() + kHostDeadline;
+  for (;;) {
+    GST_BASE_SINK_PREROLL_LOCK(sink);
+    const bool waiting = GST_BASE_SINK(sink)->have_preroll;
+    GST_BASE_SINK_PREROLL_UNLOCK(sink);
+    if (waiting)
+      return true;
+    if (Clock::now() >= deadline)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+using Pauses = std::vector<std::pair<Clock::time_point, Clock::time_point>>;
+// The time both sinks present by: wall time less the deliberate pauses before it. A pause can land between a
+// device period and the matching video handoff; wall time would count the frozen interval as A/V skew on one side
+// of that boundary.
+Clock::duration Active(const Pauses& pauses, Clock::time_point time) {
+  auto elapsed = time.time_since_epoch();
+  for (const auto& [paused_at, resumed_at] : pauses)
+    if (time > paused_at)
+      elapsed -= std::min(time, resumed_at) - paused_at;
+  return elapsed;
+}
+
+// One picture against its sound in wall time, in milliseconds: how long before its sound the picture was presented
+// and how long after it. One of the two is zero.
+struct WallSkew {
+  double early = 0, late = 0;
+};
+
+// GstAudioSink publishes physical-clock progress in device-period units. Video wakeup can lag an audible sample by
+// one period plus scheduler jitter; retain a half-period scheduling margin.
+constexpr double kWallSkewBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 1.5;
+
+// A picture is never presented before its sound by more than the bound, whatever else the host is running: nothing
+// a busy host does runs a thread early. After its sound it can be, by as long as the host kept the thread that
+// presents it off its processor, and that is one late picture or a few in a row. A clock or a mapping that is
+// wrong is in every picture until the next pause or seek. So lateness is judged over each half second of pictures,
+// eight at least: most of them have to be within the bound. Every single picture is held to its target on the
+// device's clock by the sample comparison; what is left to this check is that the clock reaches that target when
+// the device plays the sample.
+bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval) {
+  const auto window = std::min<size_t>(
+      pictures.size(), std::max<guint64>(8, gst_util_uint64_scale_ceil(500 * GST_MSECOND, 1, interval)));
+  double early = 0, late = 0;
+  size_t beyond = 0, together = 0, most_together = 0;
+  for (size_t index = 0; index < pictures.size(); ++index) {
+    early = std::max(early, pictures[index].early);
+    late = std::max(late, pictures[index].late);
+    if (pictures[index].late >= kWallSkewBoundMs) {
+      ++beyond;
+      ++together;
+    }
+    if (index >= window && pictures[index - window].late >= kWallSkewBoundMs)
+      --together;
+    most_together = std::max(most_together, together);
+  }
+  std::cout << "A/V wall skew: a picture at most " << early << " ms before its sound and " << late << " ms after; "
+            << beyond << " of " << pictures.size() << " more than " << kWallSkewBoundMs << " ms after, at most "
+            << most_together << " among any " << window << " in a row\n";
+  return early < kWallSkewBoundMs && most_together * 2 < window;
+}
+
 bool Run(
     GstElement* pipeline,
     GstElement* audio,
@@ -296,7 +391,7 @@ bool Run(
       return Failure(__LINE__);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  if (!gst_bin_recalculate_latency(GST_BIN(pipeline)))
+  if (!AwaitAudioPreroll(sink) || !gst_bin_recalculate_latency(GST_BIN(pipeline)))
     return Failure(__LINE__);
   const auto& spec = GST_AUDIO_BASE_SINK(sink)->ringbuffer->spec;
   const auto physical = gst_util_uint64_scale(
@@ -366,42 +461,50 @@ bool Run(
   }
   std::vector<int> delivered(kBuffers);
   std::vector<Clock::time_point> audible(kBuffers);
+  std::vector<size_t> position(kBuffers);
+  Pauses pauses;
   {
     std::lock_guard<std::mutex> lock(device.mutex);
     for (size_t sample = 0; sample < device.pcm.size(); ++sample) {
       const float value = device.pcm[sample];
       if (value >= 1 && value <= kBuffers && value == std::floor(value)) {
         const int index = int(value) - 1;
-        if (!delivered[index])
+        if (!delivered[index]) {
           audible[index] = device.audible[sample];
+          position[index] = sample;
+        }
         ++delivered[index];
       }
     }
+    pauses = device.pauses;
   }
   int minimum = kFrames;
-  double maximum_skew = 0, minimum_signed_skew = 0, maximum_signed_skew = 0;
-  int worst_packet = 0;
+  int64_t minimum_sample_difference = 0, maximum_sample_difference = 0;
+  std::vector<WallSkew> skews(kBuffers);
   for (int index = 0; index < kBuffers; ++index) {
     minimum = std::min(minimum, delivered[index]);
-    const auto skew =
-        std::chrono::duration<double, std::milli>(audible[index] - observations.video_time[index]).count();
-    if (std::abs(skew) > maximum_skew)
-      worst_packet = index;
-    maximum_skew = std::max(maximum_skew, std::abs(skew));
-    minimum_signed_skew = std::min(minimum_signed_skew, skew);
-    maximum_signed_skew = std::max(maximum_signed_skew, skew);
     if (delivered[index] < kFrames * 9 / 10)
-      std::cerr << "under-delivered packet " << index << ": " << delivered[index] << " skew=" << skew << '\n';
+      std::cerr << "under-delivered packet " << index << ": " << delivered[index] << '\n';
+    if (!delivered[index])
+      continue;
+    // The midway pause is no skew: compare the active presentation clock, as the packet boundaries do.
+    const auto skew = std::chrono::duration<double, std::milli>(
+                          Active(pauses, audible[index]) - Active(pauses, observations.video_time[index]))
+                          .count();
+    skews[index] = {std::max(0.0, skew), std::max(0.0, -skew)};
+    // Each packet starts with its picture: the device has to play its first sample at the picture's clock target.
+    const auto difference = int64_t(position[index]) -
+        int64_t(gst_util_uint64_scale(observations.video_targets[index].physical_time, kRate, GST_SECOND));
+    minimum_sample_difference = std::min(minimum_sample_difference, difference);
+    maximum_sample_difference = std::max(maximum_sample_difference, difference);
   }
   std::cout << "device periods=" << periods << " shared latency=" << common / GST_MSECOND
             << " ms; pause=" << pause_midway << "; minimum delivered=" << minimum << "/" << kFrames
-            << "; max A/V skew=" << maximum_skew << " ms; signed range=[" << minimum_signed_skew << ","
-            << maximum_signed_skew << "]; worst packet=" << worst_packet << "\n";
-  // GstAudioSink publishes physical-clock progress in device-period units.
-  // Video wakeup can lag an audible sample by one period plus scheduler jitter;
-  // retain a half-period scheduling margin. Sample conservation remains exact.
-  const auto skew_bound_ms = std::chrono::duration<double, std::milli>(kPeriod).count() * 1.5;
-  return shared_latency && minimum == kFrames && maximum_skew < skew_bound_ms;
+            << "; device sample vs video target range=[" << minimum_sample_difference << ","
+            << maximum_sample_difference << "]\n";
+  // Sample conservation and each picture's place on the device clock remain exact.
+  return WallAligned(skews, 10 * GST_MSECOND) && shared_latency && minimum == kFrames &&
+      minimum_sample_difference >= -1 && maximum_sample_difference <= 1;
 }
 
 // A missing peer must never hold a shutdown or READY reconstruction hostage.
@@ -411,15 +514,26 @@ bool RunCancellation(
     GstElement* pipeline,
     GstElement* audio,
     GstElement* video,
+    Observations& observations,
     const std::shared_ptr<hm::gst::PacedPlayback>& owner,
     bool audio_first) {
   if (gst_element_set_state(pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE)
     return Failure(__LINE__);
+  const auto& entered = audio_first ? observations.audio_entered : observations.video_entered;
+  const auto before = entered.load();
   auto* buffer = gst_buffer_new_allocate(nullptr, audio_first ? kFrames * kChannels * sizeof(float) : 1, nullptr);
   GST_BUFFER_PTS(buffer) = 0;
   GST_BUFFER_DURATION(buffer) = 10 * GST_MSECOND;
   if (gst_app_src_push_buffer(GST_APP_SRC(audio_first ? audio : video), buffer) != GST_FLOW_OK)
     return Failure(__LINE__);
+  // The unmatched buffer has to be waiting for its peer when the epoch is cancelled, and it crosses queues and
+  // threads to get there. One that arrives afterwards is not what this cancels.
+  const auto arrival = Clock::now() + kHostDeadline;
+  while (entered.load() == before) {
+    if (Clock::now() >= arrival)
+      return Failure(__LINE__);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   const auto start = Clock::now();
   owner->Cancel();
@@ -525,7 +639,7 @@ bool RunPacketBoundaries(
       return Failure(__LINE__);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  if (!gst_bin_recalculate_latency(GST_BIN(pipeline)) ||
+  if (!AwaitAudioPreroll(sink) || !gst_bin_recalculate_latency(GST_BIN(pipeline)) ||
       gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
     return Failure(__LINE__);
   auto start = Clock::now();
@@ -645,9 +759,8 @@ bool RunPacketBoundaries(
       if (observations.archived_pcm[sample * kChannels + channel] != float(sample + 1))
         return Failure(__LINE__);
   int64_t maximum_sample_difference = 0, minimum_sample_difference = 0;
-  guint64 delivered = 0, worst_sample = 0;
-  size_t worst_frame = 0;
-  double maximum_skew = 0, minimum_signed_skew = 0, maximum_signed_skew = 0;
+  guint64 delivered = 0;
+  std::vector<WallSkew> skews(observations.video_pts.size());
   std::lock_guard<std::mutex> lock(device.mutex);
   for (size_t sample = 0; sample < device.pcm.size(); ++sample) {
     const auto marker = device.pcm[sample];
@@ -662,19 +775,14 @@ bool RunPacketBoundaries(
     const auto index = std::distance(observations.video_pts.begin(), next) - 1;
     if (index < 0)
       return Failure(__LINE__);
-    // Compare the common active presentation clock. A pause can land between
-    // a device period and the matching video handoff; wall time would count
-    // the deliberate frozen interval as A/V skew on one side of that boundary.
-    const auto active = [&](Clock::time_point time) {
-      auto elapsed = time.time_since_epoch();
-      for (const auto& [paused_at, resumed_at] : device.pauses)
-        if (time > paused_at)
-          elapsed -= std::min(time, resumed_at) - paused_at;
-      return elapsed;
-    };
-    const auto expected =
-        active(observations.video_time[index]) + std::chrono::nanoseconds(time - observations.video_pts[index]);
-    const auto skew = std::chrono::duration<double, std::milli>(active(device.audible[sample]) - expected).count();
+    // Compare the common active presentation clock.
+    const auto expected = Active(device.pauses, observations.video_time[index]) +
+        std::chrono::nanoseconds(time - observations.video_pts[index]);
+    const auto skew =
+        std::chrono::duration<double, std::milli>(Active(device.pauses, device.audible[sample]) - expected).count();
+    // A picture is as far from its sound as the sample of its interval that is farthest.
+    skews[index].early = std::max(skews[index].early, skew);
+    skews[index].late = std::max(skews[index].late, -skew);
     const auto& target = observations.video_targets[index];
     // Convert the complete target once. Adding separately floored frame and
     // within-frame sample positions loses a second sample at 14.985 fps.
@@ -686,28 +794,19 @@ bool RunPacketBoundaries(
     const auto difference = int64_t(sample) - int64_t(target_sample);
     maximum_sample_difference = std::max(maximum_sample_difference, difference);
     minimum_sample_difference = std::min(minimum_sample_difference, difference);
-    if (std::abs(skew) > maximum_skew) {
-      worst_sample = delivered;
-      worst_frame = index;
-    }
-    maximum_skew = std::max(maximum_skew, std::abs(skew));
-    minimum_signed_skew = std::min(minimum_signed_skew, skew);
-    maximum_signed_skew = std::max(maximum_signed_skew, skew);
     ++delivered;
   }
   std::cout << "AAC/video boundaries: fps=" << fps_n << '/' << fps_d << "; frames=" << video_frames
             << "; shorter-tail-samples=" << shorter_tail_samples << "; pause=" << pause_midway
             << "; inside-audio-stall=" << stall_inside_audio_interval << "; same-stage-restart=" << same_stage_restart
             << "; rounded-duration=" << rounded_duration << "; late-device-completion=" << late_device_completion
-            << "; delivered=" << delivered << "/" << total_samples << "; max A/V skew=" << maximum_skew
-            << " ms; signed range=[" << minimum_signed_skew << "," << maximum_signed_skew
-            << "]; worst sample=" << worst_sample << "; frame=" << worst_frame << "\n";
+            << "; delivered=" << delivered << "/" << total_samples << "\n";
   std::cout << "Device sample vs video target: pause=" << pause_midway << " late-completion=" << late_device_completion
             << " range=[" << minimum_sample_difference << "," << maximum_sample_difference << "]\n";
   // The physical-device transcript must place each original sample on the
   // same clock target as video. Integer timestamp conversions may differ by
   // one sample; a complete device period must never hide inside wall jitter.
-  return delivered == total_samples && maximum_skew < 15 && minimum_sample_difference >= -1 &&
+  return WallAligned(skews, frame_time(1)) && delivered == total_samples && minimum_sample_difference >= -1 &&
       maximum_sample_difference <= 1;
 }
 
@@ -823,11 +922,17 @@ int main(int argc, char** argv) {
   const bool duplicate_rejected = !hm::gst::PacedPlayback::Create(
       pipeline, video_pad, {16683, 4170, 0, 64, 3 * GST_SECOND, 1, 16384, 2, 3 * GST_SECOND});
   gst_object_unref(video_pad);
+  // Counted ahead of the probe that waits for a picture's mapping: the owner installs that one later.
+  GstPad* output_pad = gst_element_get_static_pad(output, "sink");
+  gst_pad_add_probe(output_pad, GST_PAD_PROBE_TYPE_BUFFER, Entered, &observations.video_entered, nullptr);
+  gst_object_unref(output_pad);
   bool ok = RunAudioPrerollFlush() && duplicate_rejected && linked && owner && owner->AttachVideoSink(output, 30) &&
-      owner->AttachAudioSink(sink) && Run(pipeline, audio, video, sink, observations, 20, owner, true) &&
+      owner->AttachAudioSink(sink) && CountMapperInput(sink, &observations.audio_entered) &&
+      Run(pipeline, audio, video, sink, observations, 20, owner, true) &&
       Run(pipeline, audio, video, sink, observations, 12, owner) &&
       RunPacketBoundaries(pipeline, audio, video, sink, observations, owner) &&
-      RunCancellation(pipeline, audio, video, owner, true) && RunCancellation(pipeline, audio, video, owner, false) &&
+      RunCancellation(pipeline, audio, video, observations, owner, true) &&
+      RunCancellation(pipeline, audio, video, observations, owner, false) &&
       RunPacketBoundaries(pipeline, audio, video, sink, observations, owner, true) &&
       RunPacketBoundaries(pipeline, audio, video, sink, observations, owner, true, true) &&
       RunPacketBoundaries(pipeline, audio, video, sink, observations, owner, true, true, true) &&
