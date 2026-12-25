@@ -182,6 +182,14 @@ This repo also includes DeepStream-Yolo-derived model conversion/config docs und
    - `make arm64` for native non-Jetson ARM64/SBSA hosts (for example GB300)
    - `make jetson` for Jetson targets/cross-builds
    - `make jetson-qt` to include Qt applications on Jetson (native or cross-built; see [Qt prerequisites](docs/jetson-cross-build.md#optional-qt-applications-native-and-cross-builds))
+   - Bazelisk starts Bazel through `tools/bazel`, which gives it one `PATH`: the Python user scripts directory
+     (`~/.local/bin`), `/usr/bin` and `/bin`. The build, its tests and what `bazelisk run` starts do not see what
+     else your shell's `PATH` holds, such as a conda or virtual-environment `python3` or a program in
+     `/usr/local/bin`; `BAZELISK_SKIP_WRAPPER=1 bazelisk ...` skips the wrapper. A test that needs a Python module
+     takes it from the system's `python3`: OpenCV for `scoreboard_layout_dialog_test`, `onnx` and `onnxruntime` for
+     three of the four cases of `quantize_detector_onnx_test`, which are skipped without them, and PyAV for the
+     manual `read_scoreboard_test`. Ubuntu packages them as `python3-opencv`, `python3-onnx` and `python3-av`, and
+     `onnxruntime` as `python3-onnxruntime` from 26.04 on; 24.04 has no package of it.
 
 3. Prepare a game directory:
    - Default: `$HOME/Videos/<game_id>`

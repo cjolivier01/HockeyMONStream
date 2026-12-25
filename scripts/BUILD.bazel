@@ -433,6 +433,9 @@ sh_test(
         "install_deb.sh",
         "//env/debian-package:Dockerfile",
         "//env/debian-package:build-hstream-deb.sh",
+        # Run by the stand-in for bazelisk: the PATH it starts Bazel with has
+        # to be the same from one Jetson build to the next.
+        "//tools:bazel",
     ],
 )
 

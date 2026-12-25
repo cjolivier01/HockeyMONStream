@@ -922,7 +922,11 @@ GPU reader and 189 offline (an RTX 5090, the offline reader on OpenCV 4.14.0).
 Two tests of the reader are tagged `manual`, and no suite or wildcard runs
 them: `//scripts:read_scoreboard_test`, which is
 `scripts/read_scoreboard_test.py` under Bazel and needs NumPy, OpenCV and PyAV
-in the `python3` on `PATH`, and
+in the `python3` Bazel runs. On the `PATH` `tools/bazel` starts Bazel with,
+that is `/usr/bin/python3` unless the user's scripts directory holds one,
+whatever `python3` the shell has: a distribution package (`python3-av` for
+PyAV) or an install into the user's site directory gives it a module, a conda
+environment does not. And
 `//src/apps/hstream-cli:configurator_scoreboard_uri_test`, which seeks a file
 source on an NVIDIA GPU and checks the game time its frames are read at. Run
 them by name:

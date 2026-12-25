@@ -1,0 +1,40 @@
+#!/bin/sh
+# Bazelisk runs this file in place of the Bazel it selected, which it names in
+# BAZEL_REAL, wherever it is started in this checkout: by the Makefile, by a
+# script or by hand.
+#
+# .bazelrc gives actions and tests the PATH Bazel is started with. Left as each
+# caller has it, the compiler Bazel configures, the python3 it runs and the
+# programs a test starts are whichever that shell finds first, and a PATH no
+# earlier build had runs its actions again. Bazel is therefore started with one
+# PATH: the directory Python installs a user's scripts in, where
+# scripts/install_bazelisk.sh puts bazelisk, then /usr/bin and /bin.
+#
+# BAZELISK_SKIP_WRAPPER=1 makes Bazelisk start Bazel without this file.
+
+: "${BAZEL_REAL:?tools/bazel is started by bazelisk, which names the Bazel to run in BAZEL_REAL}"
+
+# The scripts directory of Python's user scheme: bin under the user base, which
+# is ~/.local unless PYTHONUSERBASE names another. The system's python3 is
+# asked, by its path and in isolated mode (-I), so that these have no say in the
+# answer: the caller's PATH, the directory the launch starts in, whose modules
+# python3 would otherwise import ahead of its own, PYTHONPATH, PYTHONHOME and
+# the user's site packages. HOME and PYTHONUSERBASE decide it, and so would the
+# variables CPython reads for a cross build (_PYTHON_SYSCONFIGDATA_NAME and its
+# like).
+question='import sysconfig; print(sysconfig.get_path("scripts", sysconfig.get_preferred_scheme("user")))'
+user_scripts="$(/usr/bin/python3 -I -c "${question}" 2> /dev/null)"
+# Without an answer there is no such directory to add. An empty or relative
+# entry would name the directory each program is started in, and a colon or a
+# line break would make the answer more than one entry.
+line_break='
+'
+case "${user_scripts}" in
+  *:* | *"${line_break}"*) user_scripts="" ;;
+  /*) ;;
+  *) user_scripts="" ;;
+esac
+
+PATH="${user_scripts:+${user_scripts}:}/usr/bin:/bin"
+export PATH
+exec "${BAZEL_REAL}" "$@"
