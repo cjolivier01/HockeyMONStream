@@ -16,10 +16,12 @@
 
 # The scripts directory of Python's user scheme: bin under the user base, which
 # is ~/.local unless PYTHONUSERBASE names another. The system's python3 is
-# asked, by its path and in isolated mode (-I), so that nothing else of the
-# caller's has a say in the answer: not its PATH, not the directory the launch
-# starts in, whose modules python3 would otherwise import ahead of its own, and
-# not PYTHONPATH or PYTHONHOME.
+# asked, by its path and in isolated mode (-I), so that these have no say in the
+# answer: the caller's PATH, the directory the launch starts in, whose modules
+# python3 would otherwise import ahead of its own, PYTHONPATH, PYTHONHOME and
+# the user's site packages. HOME and PYTHONUSERBASE decide it, and so would the
+# variables CPython reads for a cross build (_PYTHON_SYSCONFIGDATA_NAME and its
+# like).
 question='import sysconfig; print(sysconfig.get_path("scripts", sysconfig.get_preferred_scheme("user")))'
 user_scripts="$(/usr/bin/python3 -I -c "${question}" 2> /dev/null)"
 # Without an answer there is no such directory to add. An empty or relative

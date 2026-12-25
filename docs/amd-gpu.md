@@ -1309,8 +1309,8 @@ What it covers and what it does not:
 CUDA discovery honors
 `CUDA_PATH` first, then `CUDA_HOME`, before it looks for `ptxas` on `PATH` and
 then takes `/usr/local/cuda`. That `PATH` is the one `tools/bazel` starts Bazel
-with, which holds no toolkit's own directory, so a `ptxas` found on it is a
-distribution package's, in `/usr/bin`.
+with, which holds no toolkit's own directory, so a `ptxas` found on it is in
+the user's scripts directory or is a distribution package's, in `/usr/bin`.
 A ROCm build has no target that depends on the toolkit's repository, and it
 analyses with no toolkit installed. Debian's `nvidia-cuda-toolkit` package is
 not a usable toolkit for an NVIDIA build: rules_cuda globs the whole toolkit
