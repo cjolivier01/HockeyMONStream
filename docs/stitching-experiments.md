@@ -251,9 +251,10 @@ the candidate panel and log to give the moving canvas more space while keeping p
 The restore icon, another double-click, **Escape**, or **Stop** returns to the previous split without replacing its
 native GPU window. The first three keep playback running; **Stop** ends it. Switching candidates starts the same passage against that candidate's maps and
 seam. Video surfaces remain GPU-resident.
-While idle, Qt paints the preview black, including newly exposed areas after resizing. Playback gives the same
-native window to the GPU renderer; Qt resumes painting after the renderer process exits and its shutdown cleanup
-finishes. If helper shutdown cannot be confirmed, the existing cleanup path quarantines the candidate workspace.
+The preview is renderer-compatible before its first native show, so the first Play does not switch Qt painting modes
+while the GPU renderer initializes. While idle, the native surface is black, including newly exposed areas after
+resizing. Playback gives the same native window to the GPU renderer; Qt resumes painting after the renderer process
+exits and its shutdown cleanup finishes. If helper shutdown cannot be confirmed, the existing cleanup path quarantines the candidate workspace.
 Candidate passages play at normal speed. In the main window, Stitching Calibration follows **Play at normal speed**.
 Leave it unchecked before pressing Play to measure stitched playback throughput after calibration completes.
 

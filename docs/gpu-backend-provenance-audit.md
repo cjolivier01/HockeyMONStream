@@ -73,7 +73,8 @@ The history establishes it. On master the application enters as one commit,
 is the squash of
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2),
 and the 1,609 commits behind it are kept as `refs/pull/2/head`, which a
-clone does not fetch and no branch or tag holds whole:
+clone does not fetch, and since December 24, 2026 under the tag
+`history/pre-squash-pull-2`:
 
 - `e209234f2`, December 14, 2024, adds `gst-dsexample`. Its
   `gstdsexample.cpp` is 7.1.0's file byte for byte and not 8.0's. A week
@@ -233,6 +234,12 @@ application layer. On December 24, 2026 the owner was shown that question
 and answered "one application", and then "i want one application"
 ([the record](gpu-backend-parity-design.md#open-questions-for-the-owner)).
 What that answer covers of text that is in no release at all is not read
-into it: it is the first item of
-[what he still has to decide](gpu-backend-one-application-plan.md#what-the-owner-still-has-to-decide).
+into it. It was the first of ten things the plan left to him. Shown the ten
+the same day, with a recommendation beside some of them, he answered "do
+what you think should be done", and then "do what you think should be done
+wrt 1-10". So the choices are the plan's own, made on that word, and each
+is his to overrule. The plan's units proceed on the reading that the text
+is his, and each lists its own such lines in its description, which he
+reads when he merges it
+([the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)).
 No unit of the plan needs the three held-out files.

@@ -331,6 +331,12 @@ void exercise_layout(StitchingExperimentDialog& dialog) {
     check_idle_preview(dialog);
   }
   auto* video = widget<QWidget>(dialog, "stitchExperimentVideo");
+  if (QGuiApplication::platformName() == "xcb") {
+    require(
+        video->testAttribute(Qt::WA_PaintOnScreen) && video->testAttribute(Qt::WA_NoSystemBackground) &&
+            !video->autoFillBackground(),
+        "The first native show must already own renderer pixels; first Play must not switch Qt painting modes");
+  }
   auto* candidate_panel = widget<QWidget>(dialog, "stitchExperimentCandidatePanel");
   auto* splitter = widget<QSplitter>(dialog, "stitchExperimentSplitter");
   auto* expand = widget<QToolButton>(dialog, "maximizeStitchExperimentButton");
