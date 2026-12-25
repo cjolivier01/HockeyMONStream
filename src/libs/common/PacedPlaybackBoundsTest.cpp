@@ -2,12 +2,15 @@
 
 #include <gst/base/gstbasesink.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 void Check(bool value, const char* detail) {
@@ -350,22 +353,33 @@ int main(int argc, char** argv) {
     // A cancellation that keeps its reserved epoch leaves its flag set only until the next SEGMENT, and that can
     // arrive before a mapping wait has run again. The wait was there for the cancellation all the same: it must not
     // go on into the stream that follows and take that stream's mapping. The SEGMENT is sent straight after the
-    // cancellation here, which a wait rarely gets in between; once is enough to fail.
-    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+    // cancellation here. One wait gets in between about every other time; sixteen wake one after another, and one
+    // that was late is enough to fail.
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
       Fixture test;
       GstSegment segment;
       gst_segment_init(&segment, GST_FORMAT_TIME);
-      std::atomic<bool> entering{false};
-      auto waiting = std::async(std::launch::async, [&] {
-        GstClockTime presentation;
-        entering.store(true);
-        return test.owner->PresentationTime(segment, 0, &presentation);
-      });
-      while (!entering.load())
+      constexpr unsigned kWaits = 16;
+      std::atomic<unsigned> entering{0};
+      std::vector<std::future<GstFlowReturn>> waiting;
+      const auto started = std::chrono::steady_clock::now();
+      for (unsigned wait = 0; wait < kWaits; ++wait)
+        waiting.push_back(std::async(std::launch::async, [&] {
+          GstClockTime presentation;
+          ++entering;
+          return test.owner->PresentationTime(segment, 0, &presentation);
+        }));
+      while (entering.load() < kWaits)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      // Each thread has still to get from its count into the wait, on a host that took this long to start them.
+      std::this_thread::sleep_for(
+          std::max<std::chrono::steady_clock::duration>(
+              std::chrono::milliseconds(100), 4 * (std::chrono::steady_clock::now() - started)));
       // A host that kept this thread waiting for the whole mapping timeout has no wait left to cancel.
-      if (waiting.wait_for(std::chrono::seconds(0)) != std::future_status::timeout)
+      bool expired = false;
+      for (auto& wait : waiting)
+        expired |= wait.wait_for(std::chrono::seconds(0)) != std::future_status::timeout;
+      if (expired)
         continue;
       auto* pad = gst_element_get_static_pad(test.ingress, "sink");
       auto* next = gst_event_new_segment(&segment);
@@ -374,7 +388,12 @@ int main(int argc, char** argv) {
       gst_object_unref(pad);
       Check(accepted, "Replacement SEGMENT was rejected");
       test.Push(test.ingress, 0);
-      Check(waiting.get() == GST_FLOW_FLUSHING, "A mapping wait outlived the cancellation of its reserved epoch");
+      unsigned outlived = 0;
+      for (auto& wait : waiting)
+        outlived += wait.get() != GST_FLOW_FLUSHING;
+      const std::string detail = std::to_string(outlived) + " of " + std::to_string(kWaits) +
+          " mapping waits outlived the cancellation of their reserved epoch";
+      Check(outlived == 0, detail.c_str());
     }
     std::cout << "History eviction, device lead and unknown/overflowing source duration fail explicitly\n";
     return 0;
