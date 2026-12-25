@@ -4,6 +4,7 @@
 #include "src/apps/hstream-ui/AnsiLogFormat.h"
 #include "src/apps/hstream-ui/HighlightItemEditor.h"
 #include "src/apps/hstream-ui/HighlightReelPipeline.h"
+#include "src/apps/hstream-ui/LogTextEdit.h"
 #include "src/apps/hstream-ui/NativePreviewSurface.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
 
@@ -344,7 +345,7 @@ HighlightsDialog::HighlightsDialog(
   status_->setObjectName("highlightStatus");
   status_->setWordWrap(true);
   root->addWidget(status_);
-  log_ = new QTextEdit(this);
+  log_ = new RichLogTextEdit(this);
   log_->setObjectName("highlightLog");
   log_->setReadOnly(true);
   log_->setAcceptRichText(true);

@@ -421,6 +421,12 @@ int main(int argc, char** argv) {
     std::cerr << "Highlights log did not follow the newest line" << std::endl;
     return 1;
   }
+  // The log scrolls sideways like the main runtime log: its lines are not
+  // wrapped, and two exports' output left the view at the left edge.
+  if (log->lineWrapMode() != QTextEdit::NoWrap || log->horizontalScrollBar()->value() != 0) {
+    std::cerr << "Highlights log wrapped its lines or moved sideways with its output" << std::endl;
+    return 1;
+  }
 
   // One interval is already the finished video, so it is encoded straight to
   // the output with no join pass. That shortcut still has to publish.

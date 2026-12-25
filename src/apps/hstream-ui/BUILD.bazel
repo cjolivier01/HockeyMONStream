@@ -1018,6 +1018,7 @@ cc_library(
         ":highlight_reel_pipeline",
         ":highlight_item_editor",
         ":highlights_encode_settings",
+        ":log_text_edit",
         "@qt//:qt_widgets",
     ],
 )
