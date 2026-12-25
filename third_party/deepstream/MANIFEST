@@ -143,6 +143,7 @@ rebuilt 0ce82033c53d3de6548a88952bfc7a6b0200541c6de251603cedf167e198196e  src/ap
 rebuilt 9d144352e20184f5499e155d0ae95fb36af51a698b0f7be91cefa5e0ac42f4e1  src/apps/apps-common/deepstream_config_file_parser.h  src/apps/common/includes/deepstream_config_file_parser.h
 rebuilt 2dd24754d718dc568e804507e827617c1fd31dda0011290c44388973958069ff  src/apps/apps-common/deepstream_config_yaml.h  src/apps/common/includes/deepstream_config_yaml.h
 rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsexample.h  src/apps/common/includes/deepstream_dsexample.h
+rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsfieldmask.h  src/apps/common/includes/deepstream_dsexample.h
 rebuilt f3e466ae47ed4a1f0f19f1ed6d3f2e77faf47652c2758050e66cca4137eff113  src/apps/apps-common/deepstream_gie.h  src/apps/common/includes/deepstream_gie.h
 rebuilt b04812e4dece8c0345e49cc6e7355f6cd782cbfd82fcdb2505c445c5cd9f983a  src/apps/apps-common/deepstream_perf.h  src/apps/common/includes/deepstream_perf.h
 rebuilt c961a4912581c193765839bcd2a4c10e5595ff280f9545c1146cff46b327b7ec  src/apps/apps-common/deepstream_primary_gie.h  src/apps/common/includes/deepstream_primary_gie.h
