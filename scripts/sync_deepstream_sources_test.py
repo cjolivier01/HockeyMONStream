@@ -1054,7 +1054,8 @@ def git(where, *arguments):
 def checkout(where):
     """A checkout of the repository a pin names, at `where`, and its pinned commit, which it tags v1.
 
-    The checkout has moved on since the tag: what the script reads is the commit, not what is checked out.
+    The checkout has moved on since that commit, and every file has another text in the commit after it: what
+    the script reads is the pinned commit, not what is checked out and not what a tag names.
     """
     for name, text in UPSTREAM.items():
         (where / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1298,7 +1299,7 @@ COMPARE_CASES = [
     (
         "an upstream path the commit does not have, for a replaced file",
         lambda root, upstream: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app/gone.h"),
-        "not in v1: src/apps/app/gone.h, which the manifest says src/app/kept.h replaces",
+        "not in the pinned commit: src/apps/app/gone.h, which the manifest says src/app/kept.h replaces",
     ),
     (
         "an upstream path the commit does not have, for a rebuilt file",
@@ -1306,17 +1307,17 @@ COMPARE_CASES = [
             edit(listed(root), "src/app/built.cpp  src/apps/app/built.c", "src/app/built.cpp  src/apps/app/gone.c"),
             edit(root / "src/app/built.cpp", "src/apps/app/built.c", "src/apps/app/gone.c"),
         ),
-        "not in v1: src/apps/app/gone.c, which the manifest says src/app/built.cpp is built on",
+        "not in the pinned commit: src/apps/app/gone.c, which the manifest says src/app/built.cpp is built on",
     ),
     (
         "an upstream path that is a link in the commit, for a replaced file",
         lambda root, upstream: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app/link.h"),
-        "a link in v1, and no file: src/apps/app/link.h, which the manifest says src/app/kept.h replaces",
+        "a link in the pinned commit, and no file: src/apps/app/link.h, which the manifest says src/app/kept.h replaces",
     ),
     (
         "an upstream path that is a link in the commit, for a rebuilt file",
         lambda root, upstream: edit(listed(root), "src/app/built.cpp  src/apps/app/built.c", "src/app/built.cpp  src/apps/app/link.h"),
-        "a link in v1, and no file: src/apps/app/link.h, which the manifest says src/app/built.cpp is built on",
+        "a link in the pinned commit, and no file: src/apps/app/link.h, which the manifest says src/app/built.cpp is built on",
     ),
     (
         "a replaced file that is a link to a file with the commit's bytes",
@@ -1326,27 +1327,27 @@ COMPARE_CASES = [
     (
         "an upstream path that is a directory of the commit",
         lambda root, upstream: edit(listed(root), "  src/apps/app/kept.h", "  src/apps/app"),
-        "not in v1: src/apps/app, which the manifest says src/app/kept.h replaces",
+        "not in the pinned commit: src/apps/app, which the manifest says src/app/kept.h replaces",
     ),
     (
         "a replaced file that is not the commit's, with its own hash recorded",
         lambda root, upstream: rehold(root, "src/app/kept.h", KEPT + "int more;\n"),
-        "differs from v1: src/app/kept.h, which replaces src/apps/app/kept.h",
+        "differs from the pinned commit: src/app/kept.h, which replaces src/apps/app/kept.h",
     ),
     (
         "a base whose recorded hash is not the commit's",
         lambda root, upstream: edit(listed(root), f"{digest(BASE)}  src/app/built.cpp", f"{digest(KEPT)}  src/app/built.cpp"),
-        "differs from v1: the hash recorded for src/apps/app/built.c, on which src/app/built.cpp is built",
+        "differs from the pinned commit: the hash recorded for src/apps/app/built.c, on which src/app/built.cpp is built",
     ),
     (
         "a rebuilt file whose first comment is its base's notice under another year",
         lambda root, upstream: edit(root / "src/app/built.cpp", "2020-2026", "2020-2027"),
-        "src/app/built.cpp does not open with the notice src/apps/app/built.c has at v1, unchanged",
+        "src/app/built.cpp does not open with the notice src/apps/app/built.c has at the pinned commit, unchanged",
     ),
     (
         "a rebuilt configuration file whose first comment is not its base's",
         lambda root, upstream: edit(root / "configs/app.yaml", "All rights reserved.", "Some rights reserved."),
-        "configs/app.yaml does not open with the notice src/apps/app/sample.yml has at v1, unchanged",
+        "configs/app.yaml does not open with the notice src/apps/app/sample.yml has at the pinned commit, unchanged",
     ),
     (
         "a base of a kind whose comments the check does not read",
@@ -1362,12 +1363,12 @@ COMPARE_CASES = [
             edit(listed(root), f"{digest(BASE)}  src/app/built.cpp  src/apps/app/built.c", f"{digest('int bare;' + chr(10))}  src/app/built.cpp  src/apps/app/bare.c"),
             edit(root / "src/app/built.cpp", "src/apps/app/built.c", "src/apps/app/bare.c"),
         ),
-        "src/apps/app/bare.c opens with no comment at v1: src/app/built.cpp has no notice of its base's to keep",
+        "src/apps/app/bare.c opens with no comment at the pinned commit: src/app/built.cpp has no notice of its base's to keep",
     ),
     (
         "a pinned file that is not the commit's, with its own hash recorded",
         lambda root, upstream: repin(root / "third_party/deepstream", "includes/a.h", HEADER + "int more;\n"),
-        "differs from v1: includes/a.h",
+        "differs from the pinned commit: includes/a.h",
     ),
     (
         "a pinned file the commit does not have",
@@ -1506,7 +1507,7 @@ def application(scratch, failures):
     (root / "sdk/version").write_text("Version: 2\n")
     (root / "sdk/sources/apps/app/kept.h").write_text("another release's\n")
     code, output = run(directory, "--installed", str(root / "sdk"))
-    if code != 0 or "is 2 and the pin is v1; not compared" not in output:
+    if code != 0 or "is 2 and the pin was tagged v1; not compared" not in output:
         failures.append(f"--installed compared the application's files with an SDK of another version:\n{output}")
 
     # A comment of lines goes on in a line that begins one after white space: the base is named there.
@@ -1651,7 +1652,7 @@ def application(scratch, failures):
     # What it leaves is held as --compare holds it: a rebuilt file whose first comment is not its base's fails.
     edit(root / "src/app/built.cpp", "2020-2026", "2020-2027")
     code, output = run(directory, "--upstream", str(upstream))
-    if code == 0 or "src/app/built.cpp does not open with the notice src/apps/app/built.c has at v1, unchanged" not in output:
+    if code == 0 or "src/app/built.cpp does not open with the notice src/apps/app/built.c has at the pinned commit, unchanged" not in output:
         failures.append(f"--upstream did not hold a rebuilt file's first comment to its base's:\n{output}")
     # A file of the application below a directory that is a link out of the repository: refused by the check,
     # and --upstream does not write through the link.
@@ -1744,13 +1745,27 @@ def application(scratch, failures):
             failures.append(f"compare, {name}: accepted")
         elif message not in output:
             failures.append(f"compare, {name}: failed without saying `{message}`:\n{output}")
-    # A tag that was moved: the manifest names a commit, and the tag has to be that commit.
+    # The pin is the commit, and a tag can be moved, as upstream moved the one this pin was made at. A checkout
+    # whose tag names a later commit, in which every file has another text, is held to the commit all the same,
+    # and so is a checkout without the tag: the comparison passes, and a refresh writes the commit's bytes.
     moved, _ = checkout(scratch / "moved")
     git(moved, "tag", "--force", "v1", "HEAD")
-    directory, root = pin("compare-moved")
-    code, output = run(directory, "--compare", str(moved))
-    if code == 0 or "tag v1 is not commit" not in output:
-        failures.append(f"compare, a checkout whose tag is another commit: not refused:\n{output}")
+    untagged, _ = checkout(scratch / "untagged")
+    git(untagged, "tag", "--delete", "v1")
+    for name, other in (("whose tag was moved to a later commit", moved), ("that does not have the tag", untagged)):
+        directory, root = pin(f"commit-compare-{other.name}")
+        code, output = run(directory, "--compare", str(other))
+        if code != 0 or READ not in output:
+            failures.append(f"--compare, a checkout {name}: not held to the commit:\n{output}")
+        directory, root = pin(f"commit-upstream-{other.name}")
+        correct = listed(root).read_text()
+        edit(listed(root), digest(KEPT), "-")
+        (root / "src/app/kept.h").write_text("as it was before\n")
+        (directory / "includes/a.h").write_text("as it was before\n")
+        code, output = run(directory, "--upstream", str(other))
+        written = ((root / "src/app/kept.h").read_text(), (directory / "includes/a.h").read_text(), listed(root).read_text())
+        if code != 0 or written != (KEPT, HEADER, correct):
+            failures.append(f"--upstream, a checkout {name}: did not refresh the pin from the commit:\n{output}")
     for index, (name, breakage, message) in enumerate(UPSTREAM_CASES):
         directory, root = pin(f"upstream-{index}")
         (directory / "LICENSE").write_text("as it was before\n")
@@ -1851,7 +1866,8 @@ def main():
         f"checkout: {len(HELD_CASES) + 2} broken ones fail the check, {len(COMPARE_CASES) + 1} the comparison with a checkout and "
         f"{len(INSTALLED_CASES)} the one with an SDK, and {len(UPSTREAM_CASES) + 1} are not refreshed and nothing is written; a file that "
         "two lines name stops each of the six modes; a tree of links to a checkout passes the check, and a link in the checkout does not; "
-        "the manifest is put in place last, and a rename that fails stops the refresh where it is"
+        "the manifest is put in place last, and a rename that fails stops the refresh where it is; a checkout is held to the "
+        "commit, whatever its tag names"
     )
 
 

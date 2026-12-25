@@ -23,7 +23,13 @@ Everything merged up to December 24 was built as two applications, and
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
 7.1.0, 8.0.0 and 9.1.1, the tag `v9.2.0` of `github.com/NVIDIA/DeepStream`,
-and this repository's own history. Master has moved since, to `de0d25c2f`
+and this repository's own history. That tag was the commit `bbcd9ad3e` when
+the pin was made and the measures taken. Upstream moved it on November 5,
+2026 to `2a77198174`, 15 commits later. Wherever this document says the tag,
+or `v9.2.0`, of the text it measured or of a file's base, it means the
+commit `bbcd9ad3e`, which is the pin
+([December 25](#december-25-all-the-units-their-merging-and-performance)).
+Master has moved since, to `de0d25c2f`
 when this was last changed. Nothing after `a565d5625` changes the four
 shared files, so their counts and line numbers hold there too. Of the 70
 files measured one has changed: `50b2ab7c6` of December 24, 2026 changed
@@ -91,7 +97,9 @@ into the repository.
   directory of an installed 9.2 SDK is the same text as tag `v9.2.0`. For
   the 72 pinned files it is. For the application it is not: 8 of its 74
   files differ, the installed ones being newer, and six of the eight are
-  counterparts of files to rebuild. The pin is the tag.
+  counterparts of files to rebuild. Why came out later: upstream moved the
+  tag after the pin was made, and that SDK was built from where the tag
+  points now. The pin is the commit the tag named then.
 
 ## The files
 
@@ -117,8 +125,8 @@ installed SDK's `sources`: `includes/` is `apps/common/includes/`, `src/` is
 `gst-plugins/gst-dsexample/`.
 
 **What the tables measure.** Every table of this section is of the files as
-`master` `a565d5625` had them, against the tag's `src/`, because the tag is
-the pin, and by runs alone: the report's measure, runs of ten code tokens,
+`master` `a565d5625` had them, against the tag's `src/`, the tag being the
+pinned commit, and by runs alone: the report's measure, runs of ten code tokens,
 with comments removed and string contents emptied. Each table says so above
 it. Unit 1's script measures two things otherwise. It reads the whole tag,
 `includes/` too, and counts a little more as text elsewhere in 9.2. And a
@@ -300,6 +308,21 @@ has first-commit lines of its own.
 A rebuilt file keeps its content. What changes is its notice and its record:
 the file says which 9.2 file it is built on, and the manifest holds that
 file's hash.
+
+Six of these bases are another text at upstream's `v9.2.0` as it is now than
+at the pinned commit:
+
+- `includes/deepstream_streammux.h`, on which unit 3 rebuilds;
+- `src/deepstream_config_file_parser.c`, `app/deepstream_app_config_parser.c`
+  and `app/deepstream_app_config_parser_yaml.cpp`, the last the base of an
+  untagged file: unit 4's;
+- `src/deepstream_streammux.c` and `src/deepstream_secondary_gie_bin.c`:
+  unit 5's.
+
+Each of those units rebuilds on the pinned commit's file: the notice it
+copies and the hash its line records are that commit's. A rebuilt file keeps
+this repository's behaviour whichever text its base has, so the base is a
+record, and no unit depends on which of the two a checkout's tag names.
 
 ### Neither
 
@@ -1141,7 +1164,8 @@ files it measures together, `scripts/application_files.txt`,
 `scripts/BUILD.bazel`, `AGENTS.md`. No source, no notice.
 
 1. The manifest's header says what `replaces` and `rebuilt` mean. No such
-   line is added yet.
+   line is added yet. It also says that the pin is the commit, and that
+   upstream has moved the tag that named it.
 2. `--check` reads them. For `replaces` it hashes the local file and reads
    its licence line. For `rebuilt` it requires that the local file opens,
    on its first byte, with a comment that states `Apache-2.0`, followed by a
@@ -1173,7 +1197,11 @@ files it measures together, `scripts/application_files.txt`,
    checkout: the pin's test runs in such a tree. The build's two modes read
    past the lines and look at no such file. An upstream path has to be a
    regular file of the commit: `--upstream` and `--compare` refuse a link
-   there, and a directory.
+   there, and a directory. A checkout is held to the pinned commit and not
+   to its tag, which upstream moved after the pin was made: no mode looks
+   at where a checkout's `v9.2.0` points, or whether it has one, and a
+   checkout that does not have the commit is refused. The residue script
+   reads the commit the same way.
 5. `--upstream` rewrites a `replaces` file from the checkout and the hash of
    a `rebuilt` base. It writes all it has to write or nothing, as far as a
    file system allows. It reads everything first and leaves a file that has
@@ -1721,3 +1749,17 @@ owner merge each unit himself, the second part now holds instead: the
 residue list of each of units 2 to 7 stays in its description, where he can
 read it, and the reading of choice 1 stays his to overrule at any unit.
 [The order](#the-order) has the rule by which each unit shows the third.
+
+**The pin stays the commit.** The same day the review of unit 2 found that
+upstream had moved the tag the pin names: `refs/tags/v9.2.0` of
+`github.com/NVIDIA/DeepStream` has been `2a77198174` since November 5, 2026,
+15 commits after the pinned `bbcd9ad3e`. The choice is this plan's own, made
+as the ten were, and the owner's to overrule: the pin stays the commit
+`bbcd9ad3e`. A commit does not move. The pin's files, the tables of this
+document and every measure so far are of it, and a rebuilt file keeps this
+repository's behaviour whichever text its base has, so the base is
+bookkeeping. The 73 pinned files and the fourteen that unit 2 replaces are
+the same bytes at both commits; six bases differ, which
+[Rebuilt on the 9.2 counterpart](#rebuilt-on-the-92-counterpart) names. The
+pin's tools hold a checkout to the commit and look at no tag
+([unit 1](#unit-1-the-manifest-and-the-tools)).

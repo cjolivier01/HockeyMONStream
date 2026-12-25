@@ -1735,14 +1735,17 @@ written before the facts in the next section were known.
 ### What NVIDIA publishes now
 
 DeepStream 9.2 is published as source. The repository is
-`github.com/NVIDIA/DeepStream`; tag `v9.2.0` is commit
-`bbcd9ad3eca558a394318f8a6274e180a1f7bd60`, and its licence file puts source
-code under Apache-2.0. The `sources` directory of an installed 9.2 SDK is the
-same text: every file compared was byte-identical. Those were the files the
-pin holds. For the application's 74 files it is not so: eight differ between
-the installed 9.2.0 SDK and the tag, the installed ones being newer
+`github.com/NVIDIA/DeepStream`; tag `v9.2.0` was commit
+`bbcd9ad3eca558a394318f8a6274e180a1f7bd60` when the pin was made, and its
+licence file puts source code under Apache-2.0. The `sources` directory of an
+installed 9.2 SDK is the same text: every file compared was byte-identical.
+Those were the files the pin holds. For the application's 74 files it is not
+so: eight differ between the installed 9.2.0 SDK and the tag, the installed
+ones being newer
 ([found on December 24](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
-The pin is the tag.
+Upstream moved the tag on November 5, 2026, which is why. The pin is the
+commit the tag named when the pin was made
+([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
 
 What that contains, for this design:
 

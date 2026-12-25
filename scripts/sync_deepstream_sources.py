@@ -27,6 +27,14 @@ if the tree differs from the pinned commit. --installed does the same against
 an installed SDK of the pinned version, whose `sources` directory is the same
 text under other paths; an SDK of another version is reported and not compared.
 
+The pin is the commit. The manifest's `tag` is the tag that named the commit
+when it was pinned, and it gives the release whose installed SDK --installed
+compares with. A tag can be moved, and upstream moved this one after the pin
+was made. So a checkout is held to the commit alone: where its tag of that
+name points is not looked at, nor whether it has one, and a checkout that
+does not have the commit is refused. `git fetch origin <commit>` brings the
+commit into a checkout that lacks it.
+
 --apply is what the build runs. It copies each pinned directory given with
 --copy, and each pinned file given with --file, under OUT, applies the
 manifest's patches to the copies in the manifest's order, each only if it has
@@ -58,7 +66,7 @@ base. --upstream rewrites a `replaces` file from the checkout and records the
 hash of a `rebuilt` file's base; it and --compare also hold a `rebuilt` file's
 first comment to its base's own. --installed compares the `replaces` files
 with the SDK's and no base, since an installed SDK's samples are not the
-tag's throughout. --apply and --verify read past both kinds: the build needs
+pinned commit's throughout. --apply and --verify read past both kinds: the build needs
 none of those files. --check reads them from the repository's root, where a
 test finds only what it is given: the directory's BUILD.bazel names each in
 APPLICATION_FILES, its `pin` filegroup takes that list, and the check holds
@@ -84,8 +92,8 @@ a rename that fails after others have succeeded is not undone. The manifest
 is then still the old one, --check says which files differ from it, and
 --upstream can be run again.
 
-To change the pin, edit `commit` and `tag` in MANIFEST and run with
---upstream. To add a file or a patch, add a line with `-` for its hash and do
+To change the pin, edit `commit` in MANIFEST, and `tag` to the tag that names
+that commit then, and run with --upstream. To add a file or a patch, add a line with `-` for its hash and do
 the same.
 """
 
@@ -200,6 +208,8 @@ def led_astray(directory, local):
 
 
 ASTRAY = "is reached through a link, which leads to"
+# What a checkout is compared with: the commit the manifest names, and not the tag, which can be moved.
+PINNED = "the pinned commit"
 
 
 def read_manifest(path):
@@ -1058,7 +1068,9 @@ def verify_applied(directory, entries, changes, built, copies, **how):
 def pinned_commit(upstream, fields):
     """How a file of the pinned commit is read from a checkout: a function from its path to its bytes, or to None.
 
-    Stops unless the checkout has the commit and its tag is that commit. The
+    Stops unless the checkout has the commit. The pin is the commit: the
+    manifest's tag named it when it was pinned, and where the checkout's tag
+    of that name points, or whether it has one, is not looked at. The
     function gives None for a path that is no regular file of the commit:
     one it does not have, a directory, a link, whose bytes are only where
     it points, or another repository. Its `link` says whether a path is a
@@ -1069,10 +1081,10 @@ def pinned_commit(upstream, fields):
         return subprocess.run(["git", "-C", str(upstream), *arguments], capture_output=True)
 
     if git("cat-file", "-e", fields["commit"] + "^{commit}").returncode != 0:
-        sys.exit(f"{upstream} does not have commit {fields['commit']}")
-    tagged = git("rev-parse", "--verify", "--quiet", fields["tag"] + "^{commit}")
-    if tagged.returncode != 0 or tagged.stdout.decode().strip() != fields["commit"]:
-        sys.exit(f"in {upstream}, tag {fields['tag']} is not commit {fields['commit']}")
+        sys.exit(
+            f"{upstream} does not have commit {fields['commit']}, which is the pin, whatever {fields['tag']} names there: "
+            f"`git -C {upstream} fetch origin {fields['commit']}` brings it"
+        )
 
     def entry(name):
         """What the commit has at a path: ("file", its bytes), or ("link", None), ("directory", None) or (None, None)."""
@@ -1164,7 +1176,7 @@ def write_all(targets):
 
 def compare(directory, show, fields, entries):
     return [
-        f"differs from {fields['tag']}: {name}"
+        f"differs from {PINNED}: {name}"
         for name, data in upstream_files(show, fields, entries)
         if not (directory / name).is_file() or (directory / name).read_bytes() != data
     ]
@@ -1217,24 +1229,24 @@ def compare_application(directory, show, fields, application):
             data = show(upstream)
             file = root / local
             if data is None:
-                problems.append(f"{absent(show, upstream, fields['tag'])}: {upstream}, which the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'}")
+                problems.append(f"{absent(show, upstream, PINNED)}: {upstream}, which the manifest says {local} {'replaces' if kind == 'replaces' else 'is built on'}")
             elif led_astray(directory, local):
                 # check_application says so, and the file it leads to is not read.
                 continue
             elif kind == "replaces":
                 if not file.is_file() or file.read_bytes() != data:
-                    problems.append(f"differs from {fields['tag']}: {local}, which replaces {upstream}")
+                    problems.append(f"differs from {PINNED}: {local}, which replaces {upstream}")
             else:
                 if digest not in ("-", digest_of(data)):
-                    problems.append(f"differs from {fields['tag']}: the hash recorded for {upstream}, on which {local} is built")
+                    problems.append(f"differs from {PINNED}: the hash recorded for {upstream}, on which {local} is built")
                 base = opening_comments(upstream, data)
                 ours = opening_comments(local, file.read_bytes()) if file.is_file() else None
                 if base is None:
                     problems.append(f"{upstream} is the base of {local}, and the check does not know how a file of its kind writes a comment")
                 elif not base:
-                    problems.append(f"{upstream} opens with no comment at {fields['tag']}: {local} has no notice of its base's to keep")
+                    problems.append(f"{upstream} opens with no comment at {PINNED}: {local} has no notice of its base's to keep")
                 elif ours and ours[0] != base[0]:
-                    problems.append(f"{local} does not open with the notice {upstream} has at {fields['tag']}, unchanged")
+                    problems.append(f"{local} does not open with the notice {upstream} has at {PINNED}, unchanged")
     return problems
 
 
@@ -1261,7 +1273,8 @@ def compare_installed(directory, roots, fields, entries, application):
 
     The application's `replaces` files are compared with the SDK's, as the
     pinned files are. No `rebuilt` file's base is: the samples an SDK
-    installs are not the tag's throughout, and the manifest records the tag's.
+    installs are not the pinned commit's throughout, and the manifest records
+    the commit's. The SDK is one of the release the manifest's tag names.
     """
     root = next((root for root in roots if (root / "version").is_file()), None)
     if root is None:
@@ -1271,7 +1284,7 @@ def compare_installed(directory, roots, fields, entries, application):
         if line.startswith("Version:"):
             version = line.split(":", 1)[1].strip()
     if "v" + version != fields["tag"]:
-        return [], f"the SDK at {root} is {version or 'of unknown version'} and the pin is {fields['tag']}; not compared"
+        return [], f"the SDK at {root} is {version or 'of unknown version'} and the pin was tagged {fields['tag']}; not compared"
     problems, compared = [], 0
     for name, _ in entries:
         known, installed = installed_copy(root, name)
@@ -1366,7 +1379,7 @@ def main():
         print(problem, file=sys.stderr)
     if problems:
         sys.exit(f"{len(problems)} problems in {arguments.directory}")
-    print(f"{len(entries)} files match {fields['repository']} at {fields['tag']} ({fields['commit'][:12]})")
+    print(f"{len(entries)} files match {fields['repository']} at commit {fields['commit'][:12]}, pinned as {fields['tag']}")
     print(f"{len(changes['define'])} definitions and {len(changes['patch'])} patches are the ones the build files name")
     if any(application.values()):
         print(f"{len(application['replaces'])} files of the application are the commit's own and {len(application['rebuilt'])} are built on one and say so")
