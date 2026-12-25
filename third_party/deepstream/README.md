@@ -82,9 +82,10 @@ NVIDIA build patches and where each copy goes. The installed SDK's build file,
 `--from` says where a pinned directory's files are read from, `--file` where
 one file's copy goes, and `--shared-only` leaves out the patch that is for the
 pin's copy alone. Those files are not held to the manifest's hashes, because
-an installed SDK may be another version than the pin, as a Jetson's is. The
-patches are, and one that does not fit the SDK's file stops the build. A copy
-a patch changed carries the notice there too.
+an installed SDK may be another version than the pin, as the Jetson's was
+until it got 9.2.0 on December 2, 2026. The patches are, and one that does
+not fit the SDK's file stops the build. A copy a patch changed carries the
+notice there too.
 
 Three checks hold both builds to the manifest, each for what it can see:
 
@@ -231,7 +232,13 @@ A `replaces` file is written by `--upstream` and by nothing else. It keeps
 upstream's layout, which is not `.clang-format`'s, and upstream's last byte:
 `deepstream_preprocess.h` ends without a newline, as it does at the commit.
 An editor that formats a file when it saves it, or adds the newline, makes
-another file of it, and the check then names it.
+another file of it, and the check then names it. Two files at the
+repository's root keep the usual tools off: `.clang-format-ignore` names
+every `replaces` file and this directory's sources, so `clang-format` 18 and
+later leaves them as they are, and `.gitattributes` marks them `-text`, with
+this directory and the four shared patches, so git converts no line end in a
+file the manifest hashes, whatever `core.autocrlf` says. A file that gets a
+`replaces` line gets a line in each of the two.
 
 The check reads the list from its one assignment, and Bazel reads a build
 file to its end. So the build file may do nothing with the list but assign

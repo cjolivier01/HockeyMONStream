@@ -57,8 +57,10 @@ their error messages, are all that an NVIDIA build runs differently. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
-files for the AMD port. The NVIDIA application's sources stay outside the AMD
-build until the plan's units bring them in.
+files for the AMD port. No AMD build compiles a source of the NVIDIA
+application until the plan's units bring them in. The fourteen replaced
+files are named in a ROCm build by the pin's file group alone, for the
+manifest's check, which reads them and compiles none.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1742,14 +1744,18 @@ written before the facts in the next section were known.
 ### What NVIDIA publishes now
 
 DeepStream 9.2 is published as source. The repository is
-`github.com/NVIDIA/DeepStream`; tag `v9.2.0` is commit
-`bbcd9ad3eca558a394318f8a6274e180a1f7bd60`, and its licence file puts source
+`github.com/NVIDIA/DeepStream`; tag `v9.2.0` was commit
+`bbcd9ad3eca558a394318f8a6274e180a1f7bd60` in the checkout the pin was made
+from, and its licence file puts source
 code under Apache-2.0. The `sources` directory of an installed 9.2 SDK is the
 same text: every file compared was byte-identical. Those were the files the
 pin holds. For the application's 74 files it is not so: eight differ between
 the installed 9.2.0 SDK and the tag, the installed ones being newer
 ([found on December 24](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
-The pin is the tag.
+The pin is that commit. Upstream's tag `v9.2.0` now names a later one,
+`2a77198174` of November 5, 2026 (found on December 25, 2026); the files the
+pin holds are the same bytes at both. Where this document says "tag
+`v9.2.0`" of pinned text, it means the commit.
 
 What that contains, for this design:
 
@@ -1817,8 +1823,9 @@ The following milestone 2 changes are on master:
   files, into one shared library. The pinned files equal what DeepStream 9.2
   installs on ripper, file for file.
 - One behaviour test of what first-party code relies on passes against
-  NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, and
-  against the pinned build on both AMD hosts.
+  NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, which
+  has 9.2.0 since December 2, 2026, and against the pinned build on both AMD
+  hosts.
 - The mux and the demux build from the pin with the shared patches, and the
   repository's four mux and demux tests pass on AMD. The NVIDIA CLI is the
   same file, byte for byte, before and after.
@@ -2121,11 +2128,12 @@ met:
   which stays a separately obtained dependency.
 
 The NVIDIA build keeps taking the mux from the installed SDK's sources, which
-match the installed binaries on that host. Jetson has DeepStream 9.1.1. The
-headers and the mux sources do not differ between 9.1.1 and 9.2 in any way the
-portable sources can see: of the 32 pinned public headers, 31 are identical on
-the Jetson and `nvds_version.h` differs only in its version numbers, and the
-mux and demux sources are identical.
+match the installed binaries on that host. The Jetson had DeepStream 9.1.1
+when this was written and has 9.2.0 since December 2, 2026. The headers and
+the mux sources do not differ between 9.1.1 and 9.2 in any way the portable
+sources can see: of the 32 pinned public headers, 31 were identical on the
+Jetson and `nvds_version.h` differed only in its version numbers, and the mux
+and demux sources were identical.
 
 **One shared library, and only one.** The glue registers the `GstMeta` that
 carries batch metadata once, under one type name and one quark, and the

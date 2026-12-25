@@ -34,9 +34,13 @@ use those copies under the terms they received.
   `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
   the tagged sources into the CLI and into what links the same libraries.
   Redistributing a combined binary requires permission for the
-  combination under all applicable licenses. No ROCm build compiles or
-  ships a tagged file: `bazel/licence.bzl` fails one that names any but the
-  one structural file it lists.
+  combination under all applicable licenses. A ROCm build compiles no
+  tagged file. It carries one: `configs/ds_hockey_app_config.yaml`, the
+  structural configuration file the AMD application and the desktop still
+  read, is among the data of its `hstream-cli` and `hstream-job` and of ten
+  of its tests. `bazel/licence.bzl` lists those twelve targets and fails a
+  ROCm build that names any other tagged file, or that file from another
+  target.
 - Fourteen files of the NVIDIA application are NVIDIA's published
   Apache-2.0 files and no longer carry the tag. They are listed under
   [DeepStream application files](#deepstream-application-files).
@@ -48,17 +52,27 @@ use those copies under the terms they received.
 
 ## DeepStream application files
 
-The NVIDIA application began from the samples of DeepStream 7.1, which were
-proprietary then. NVIDIA has published the samples under Apache-2.0 since
-DeepStream 9.1. A file listed here is the file of
-`github.com/NVIDIA/DeepStream` at tag `v9.2.0` byte for byte, under the name
-this repository gives it. It carries upstream's Apache-2.0 notice, because
-it is upstream's file, and `third_party/deepstream/LICENSE` is its licence.
+The NVIDIA application began from `deepstream-app` and the common
+application sources of DeepStream 7.1, which carried NVIDIA's proprietary
+notice in that release, as `gst-dsexample` did. Other samples of 7.1 were
+MIT, the video template and the dewarper plugin among them; what this
+repository took from those is listed under
+[DeepStream MIT sample material](#deepstream-mit-sample-material). NVIDIA has
+published the samples under Apache-2.0 since DeepStream 9.1.
+
+A file listed here is the file of `github.com/NVIDIA/DeepStream` at commit
+`bbcd9ad3eca558a394318f8a6274e180a1f7bd60` byte for byte, under the name this
+repository gives it. The pin was made under tag `v9.2.0`, which named that
+commit in the checkout it was made from. Upstream's tag of that name now
+names a later commit, `2a77198174`, where these fourteen files are the same
+bytes. The pin is the commit. A file listed here carries upstream's
+Apache-2.0 notice, because it is upstream's file, and
+`third_party/deepstream/LICENSE` is its licence.
 `third_party/deepstream/MANIFEST` records each with a `replaces` line and its
 SHA-256, and `scripts/sync_deepstream_sources.py --check` holds the file to
 that hash. The upstream paths are from the root of NVIDIA's repository.
 
-| HockeyMONStream file | File at `v9.2.0` |
+| HockeyMONStream file | File at the pinned commit |
 | --- | --- |
 | `src/apps/apps-common/deepstream_app_version.h` | `src/apps/common/includes/deepstream_app_version.h` |
 | `src/apps/apps-common/deepstream_c2d_msg.h` | `src/apps/common/includes/deepstream_c2d_msg.h` |

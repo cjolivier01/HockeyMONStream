@@ -926,7 +926,7 @@ three in between. The mux's patches are applied by the build from the list in
 the pin's `MANIFEST`, with no fuzz, and a patched copy says so in its first
 line. `deepstream_mux_copies_test` compares the copies the build made with what
 the manifest's patches make of the pinned files.
-The pinned files are copies of `github.com/NVIDIA/DeepStream` at the tag
+The pinned files are copies of `github.com/NVIDIA/DeepStream` at the commit
 `third_party/deepstream/MANIFEST` names, never edited here; see that
 directory's `README.md` for how the copy is checked and moved.
 

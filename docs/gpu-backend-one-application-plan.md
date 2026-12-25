@@ -536,7 +536,9 @@ commit, as they read the pin's files. `--upstream` writes all it has to
 write or nothing, as far as a file system allows. `--installed` compares
 the `replaces` files with an installed SDK of the pinned version and leaves
 the bases out: six of them differ between the installed 9.2.0 SDK and the
-tag. The Jetson's 9.1.1 SDK is reported and not compared, as now.
+tag. An installed SDK of another version is reported and not compared, as
+now. The Jetson's was 9.1.1 when this was written and is 9.2.0, the pin's
+version, since December 2, 2026, so the check compares there too.
 
 Notices:
 
@@ -589,7 +591,8 @@ the pinned file by hash, and its NVIDIA object is equal by `cmp` with
   do change: the line numbers their error messages print. Nothing reads
   those.
 - **On the Jetson.** The same. Base and head are both compiled against the
-  installed 9.1.1 headers, and the thirteen compare the same way with
+  headers installed there, which were 9.1.1's when this was written and are
+  9.2.0's since December 2, 2026. The thirteen compare the same way with
   9.1.1's files, so the text asks nothing of 9.2's headers. The comparison
   is made where a sysroot is, on `meshy`, or on `stubby`.
 
@@ -1388,9 +1391,11 @@ as their own notice, as far as each makes a row.
 Gate: as measured above, on x86-64 and in the Jetson configuration. The ROCm
 set, which compiles none of these yet. Residue to show: none.
 
-**As built**, on December 25, 2026: the three commits, and a fourth for the
-documents. The measures came out as planned. What building it showed, for
-the units that use the same measures:
+**As built**, on December 25, 2026: the three commits, each measured by
+itself, and after them commits that change no input of a compilation: the
+documents, and after review `.clang-format-ignore`, `.gitattributes` and a
+sentence of a packaging script's help. The measures came out as planned.
+What building it showed, for the units that use the same measures:
 
 - **How NVIDIA was measured.** `//...` was built at the unit's base and at
   each of the three commits, with no disk cache, on x86-64 and natively on
@@ -1427,9 +1432,10 @@ the units that use the same measures:
   `hstream-cli --version` printed `deepstream-app version 7.1.0` before the
   commit and prints `deepstream-app version 9.2.0` after it, on x86-64 and on
   the Jetson.
-- **The Jetson's SDK is 9.2.0** since December 2026, where this plan says
-  9.1.1. The installed check therefore compares the fourteen on the Jetson
-  too, and they are the SDK's files there as on x86-64.
+- **The Jetson's SDK is 9.2.0** since December 2, 2026. This plan was
+  written against 9.1.1 and says so where it speaks of the Jetson. The
+  installed check therefore compares the fourteen on the Jetson too, and
+  they are the SDK's files there as on x86-64.
 - **The report** has thirteen of the fourteen as rows, with Apache-2.0 as
   their own notice. The version header is too short to make a row. The
   thirteen are untagged now, so the report follows them through the earlier
@@ -1439,13 +1445,28 @@ the units that use the same measures:
   passes because they no longer carry the tag, and it refuses the group by
   name when a tagged file is put back.
 - **What could change a replaced file.** Nothing in the repository rewrites
-  one by itself: no hook, no attribute file at its root, no script or test
-  that applies `.clang-format`, and the web contract fingerprints none of
-  the fourteen. Two things a person can do would. Saving
+  one by itself: no hook, no script or test that applies `.clang-format`,
+  and the web contract fingerprints none of the fourteen. A person's tools
+  can, in three ways, and `--check` names the file in each.
+  `clang-format` with this repository's style changed thirteen of the
+  fourteen and all 72 of the pin's sources, and it is what once moved the two
+  includes in the old sources. A clone with `core.autocrlf=true` gave every
+  file the manifest hashes CR line ends: the fourteen, the pin's 73 and the
+  five patches. Since review, `.clang-format-ignore` names the fourteen and
+  the pin's sources, so `clang-format` 18 and later leaves them as they are,
+  and `.gitattributes` marks the fourteen, the pin's directory and the
+  patches `-text`, so git converts no line end in them. A file that gets a
+  `replaces` line gets a line in each; with its line taken out, the file is
+  rewritten as before and `--check` names it. The third way stays: saving
   `deepstream_preprocess.h` in an editor that follows `.vscode/settings.json`
-  adds the final newline that upstream's file does not have. Running
-  `clang-format` with this repository's style changes thirteen of the
-  fourteen. `--check` names the file in both cases.
+  adds the final newline that upstream's file does not have.
+- **What `--check` cannot name.** An edit of a replaced file that also
+  writes the file's new hash into the manifest. `--check` passes on it, and
+  so do both pin tests on a host without the SDK: the manifest is all they
+  have to compare with. `--compare` against a checkout that has the pinned
+  commit names the file, and so does the installed test on a host where
+  DeepStream 9.2.0 is installed. A change to the hash of a `replaces` line
+  is reviewed with one of those two.
 - **Residue: none.** `scripts/application_residue.py` puts every code line
   of the thirteen in its base, before the unit and after it. The version
   header's six code lines were 7.1's and are 9.2's.
@@ -1680,9 +1701,10 @@ the end, and about 10,700 kept as AMD sides.
   test 17. `hstream-job` exports `--encode-job`, which only the application
   takes. HockeyMONWeb's supervisor reads the same records. A record the
   launcher prints and the application does not, or the reverse, shows there.
-- **The Jetson.** Its SDK is 9.1.1 and the pin is 9.2. The replaced text is
-  the same in both. A rebuilt file's base is 9.2's, and its content is what
-  the Jetson compiles today.
+- **The Jetson.** Its SDK was 9.1.1 when this was written and is 9.2.0, the
+  pin's version, since December 2, 2026. The replaced text is the same in
+  both. A rebuilt file's base is 9.2's, and its content is what the Jetson
+  compiles today.
 
 What would make the route wrong: an AMD source that cannot hold the
 frame-rate floor or the 8 GiB card once it follows a pipeline; a cut whose
