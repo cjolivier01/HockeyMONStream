@@ -240,7 +240,9 @@ sources in a directory instead, and its counts differ. The earlier
 releases' sources are not in the repository and cannot be: 7.1 and 8.0 are
 proprietary.
 
-The history is pull request 2: 1,609 commits, which master holds as the one
+The history is pull request 2,
+[https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2):
+1,609 commits, which master holds as the one
 commit `8c1fdf27d`. `--history` names its last commit, and the script finds
 the one commit by its tree. No branch holds that last commit, `0e383deeb`.
 The tag `history/pre-squash-pull-2` keeps it and is the default. A fresh

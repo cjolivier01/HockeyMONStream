@@ -62,7 +62,8 @@ the public headers, so its counts differ.
 --history is the last commit of the history in which the files came into
 this repository, where the branch read holds that history as one commit: a
 commit that HEAD reaches has the same tree. The default is the tag
-history/pre-squash-pull-2, the head of pull request 2, whose 1,609 commits
+history/pre-squash-pull-2, the head of pull request 2
+(https://github.com/cjolivier01/HockeyMONStream/pull/2), whose 1,609 commits
 master holds as 8c1fdf27d and no branch holds. A fresh clone has the tag. A
 clone made before December 24, 2026 gets it with
 `git fetch origin tag history/pre-squash-pull-2`.
