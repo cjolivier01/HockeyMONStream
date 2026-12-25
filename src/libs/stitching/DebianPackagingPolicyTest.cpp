@@ -1,3 +1,5 @@
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -17,6 +19,20 @@ bool expect(bool condition, const char* message) {
   if (!condition)
     std::cerr << "FAIL: " << message << '\n';
   return condition;
+}
+
+// "DeepStream 9.1", "deepstream-9.2": the name, at most one separator, a digit.
+bool names_deepstream_release(const std::string& text) {
+  for (const char* name : {"DeepStream", "deepstream"}) {
+    for (std::size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+      std::size_t next = at + std::strlen(name);
+      if (next < text.size() && (text[next] == ' ' || text[next] == '-' || text[next] == '_'))
+        ++next;
+      if (next < text.size() && std::isdigit(static_cast<unsigned char>(text[next])))
+        return true;
+    }
+  }
+  return false;
 }
 } // namespace
 
@@ -272,5 +288,29 @@ int main(int argc, char** argv) {
           contains(windows_powershell, "Package: hstream-wsl-libcuda") &&
           !contains(windows_powershell, "nvidia-driver") && !contains(windows_powershell, "cuda-drivers"),
       "WSL provisioning must verify downloads, isolate HStream, and use only the Windows-projected CUDA driver");
+  // An HStream package depends on the DeepStream release it was built against. The Windows installer asks for a
+  // DeepStream package before it has that HStream package, so its build is given the package and its texts follow;
+  // what it installed is checked against the installed HStream's own dependency. make_windows_installer_test
+  // builds it both ways and deploy_test asks the helper both questions.
+  ok &= expect(
+      !names_deepstream_release(windows_nsis) && !names_deepstream_release(windows_powershell) &&
+          contains(windows_nsis, "!ifdef DEEPSTREAM_RELEASE") &&
+          contains(windows_nsis, "\"${DEEPSTREAM_SELECT_TEXT}\"") &&
+          contains(windows_nsis, "\"${DEEPSTREAM_MISSING_TEXT}\"") &&
+          contains(windows_nsis, "-DeepStreamDeb \"$DeepStreamDeb\"${DEEPSTREAM_RELEASE_ARGUMENT}'") &&
+          contains(windows_builder, "--print-deepstream-requirement --hstream-deb=\"${HSTREAM_DEB}\"") &&
+          contains(windows_builder, "-DDEEPSTREAM_RELEASE=\"${deepstream_release}\"") &&
+          contains(windows_builder, "${deepstream_defines[@]+\"${deepstream_defines[@]}\"}") &&
+          contains(
+              publisher,
+              "WINDOWS_INSTALLER_HSTREAM_DEB=\"${build_dir}/ubuntu24.04/hstream_${package_version}_amd64.deb\"") &&
+          contains(windows_powershell, "bash $Helper --print-deepstream-requirement)") &&
+          contains(windows_powershell, "Get-WslPackageState -Name $DistroName -Package $deepStreamPackage") &&
+          contains(windows_powershell, "\"--check-artifacts\", \"--deepstream-deb=$deepstreamLinux\"") &&
+          contains(installer, "--print-deepstream-requirement) PRINT_REQUIREMENT=1 ;;") &&
+          contains(installer, "--check-artifacts) CHECK_ARTIFACTS=1 ;;") &&
+          contains(installer, "if ! read_deepstream_requirement \"${HSTREAM_DEPENDS}\"; then"),
+      "the Windows installer must take the DeepStream release from the HStream package: no release in its texts or "
+      "its check, the release build compiles it from the Ubuntu 24.04 package, and the helper answers for it");
   return ok ? 0 : 1;
 }

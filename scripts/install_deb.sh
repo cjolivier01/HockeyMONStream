@@ -832,16 +832,27 @@ DEEPSTREAM_MIN_VERSION=""
 DEEPSTREAM_MAX_VERSION=""
 SIMULATE=0
 FORCE_HSTREAM=0
+# Two requests that only read, and so need no root: judge the artifacts and
+# stop, and say which DeepStream an HStream package requires.
+CHECK_ARTIFACTS=0
+PRINT_REQUIREMENT=0
 
 usage() {
   cat <<'USAGE'
 Usage:
   sudo ./install-hstream-deb \
-    --deepstream-deb=/path/to/deepstream-9.1_9.1.1-1_amd64.deb \
+    --deepstream-deb=/path/to/deepstream-*_amd64.deb \
     --hstream-deb=/path/to/hstream_*_amd64.deb
 
   sudo ./install-hstream-deb --no-deepstream \
     --hstream-deb=/path/to/hstream_*_amd64.deb
+
+  ./install-hstream-deb --check-artifacts \
+    --deepstream-deb=/path/to/deepstream-*_amd64.deb \
+    --hstream-deb=/path/to/hstream_*_amd64.deb
+
+  ./install-hstream-deb --print-deepstream-requirement \
+    [--hstream-deb=/path/to/hstream_*_amd64.deb]
 
 Options:
   --deepstream-deb FILE  The DeepStream release artifact this HStream package
@@ -855,6 +866,16 @@ Options:
   --force-hstream       Replace HStream even when this version is installed;
                         also permit an explicit downgrade to the local version.
   --simulate             Configure repositories and only simulate apt install.
+  --check-artifacts      Check the artifacts against each other and against
+                         this host, then stop.  Nothing is configured or
+                         installed and root is not needed.  Dependencies are
+                         not resolved; --simulate does that.
+  --print-deepstream-requirement
+                         Print "PACKAGE MINIMUM MAXIMUM", the DeepStream
+                         package and the versions of it (>= MINIMUM,
+                         << MAXIMUM) that the --hstream-deb artifact declares,
+                         or that the HStream installed here declares when no
+                         artifact is named, then stop.  Root is not needed.
   -h, --help             Show this help.
 USAGE
 }
@@ -868,6 +889,8 @@ while [[ $# -gt 0 ]]; do
     --hstream-deb=*) HSTREAM_DEB="${1#*=}" ;;
     --force-hstream) FORCE_HSTREAM=1 ;;
     --simulate) SIMULATE=1 ;;
+    --check-artifacts) CHECK_ARTIFACTS=1 ;;
+    --print-deepstream-requirement) PRINT_REQUIREMENT=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -881,39 +904,67 @@ if [[ "${NO_DEEPSTREAM}" -eq 1 && -n "${DEEPSTREAM_DEB}" ]]; then
   usage >&2
   exit 1
 fi
-if [[ -z "${HSTREAM_DEB}" ]] || [[ -z "${DEEPSTREAM_DEB}" && "${NO_DEEPSTREAM}" -eq 0 ]]; then
+if [[ "${PRINT_REQUIREMENT}" -eq 1 ]]; then
+  # A question about one package.  Every other option asks for work this
+  # request does not do, and dropping one silently would read as having done it.
+  if [[ -n "${DEEPSTREAM_DEB}" || "${NO_DEEPSTREAM}" -eq 1 || "${CHECK_ARTIFACTS}" -eq 1 ||
+        "${SIMULATE}" -eq 1 || "${FORCE_HSTREAM}" -eq 1 ]]; then
+    echo "ERROR: --print-deepstream-requirement takes --hstream-deb and no other option." >&2
+    usage >&2
+    exit 1
+  fi
+elif [[ -z "${HSTREAM_DEB}" ]] || [[ -z "${DEEPSTREAM_DEB}" && "${NO_DEEPSTREAM}" -eq 0 ]]; then
   echo "ERROR: --hstream-deb and --deepstream-deb are required." >&2
   echo "Pass --no-deepstream instead to keep the DeepStream already installed here." >&2
   usage >&2
   exit 1
 fi
-if [[ "${EUID}" -ne 0 ]]; then
+if [[ "${EUID}" -ne 0 && "${CHECK_ARTIFACTS}" -eq 0 && "${PRINT_REQUIREMENT}" -eq 0 ]]; then
   echo "ERROR: run this installer as root (for example, with sudo)." >&2
   exit 1
 fi
 
-LOCAL_DEBS=("${HSTREAM_DEB}")
-if [[ "${NO_DEEPSTREAM}" -eq 0 ]]; then LOCAL_DEBS+=("${DEEPSTREAM_DEB}"); fi
-for deb in "${LOCAL_DEBS[@]}"; do
-  if [[ ! -f "${deb}" ]]; then
-    echo "ERROR: Debian artifact not found: ${deb}" >&2
+if [[ "${PRINT_REQUIREMENT}" -eq 1 && -z "${HSTREAM_DEB}" ]]; then
+  # No artifact named: the question is about the HStream installed here.  dpkg
+  # answers for a package it only remembers, removed with its configuration
+  # left behind, as readily as for an installed one, so the status is read
+  # with the field and only an installed record counts.
+  HSTREAM_SOURCE="the hstream package installed here"
+  installed_hstream="$(dpkg-query -W -f='${db:Status-Status} ${Depends}\n' hstream 2>/dev/null || true)"
+  if [[ "${installed_hstream}" != "installed "* ]]; then
+    echo "ERROR: hstream is not installed here; name an artifact with --hstream-deb." >&2
     exit 1
   fi
-done
-HSTREAM_DEB="$(readlink -f "${HSTREAM_DEB}")"
-if [[ "$(dpkg-deb -f "${HSTREAM_DEB}" Package)" != "hstream" ]]; then
-  echo "ERROR: not an hstream package: ${HSTREAM_DEB}" >&2
-  exit 1
+  HSTREAM_DEPENDS="${installed_hstream#installed }"
+else
+  LOCAL_DEBS=("${HSTREAM_DEB}")
+  if [[ "${NO_DEEPSTREAM}" -eq 0 && "${PRINT_REQUIREMENT}" -eq 0 ]]; then LOCAL_DEBS+=("${DEEPSTREAM_DEB}"); fi
+  for deb in "${LOCAL_DEBS[@]}"; do
+    if [[ ! -f "${deb}" ]]; then
+      echo "ERROR: Debian artifact not found: ${deb}" >&2
+      exit 1
+    fi
+  done
+  HSTREAM_DEB="$(readlink -f "${HSTREAM_DEB}")"
+  if [[ "$(dpkg-deb -f "${HSTREAM_DEB}" Package)" != "hstream" ]]; then
+    echo "ERROR: not an hstream package: ${HSTREAM_DEB}" >&2
+    exit 1
+  fi
+  HSTREAM_SOURCE="${HSTREAM_DEB}"
+  HSTREAM_DEPENDS="$(dpkg-deb -f "${HSTREAM_DEB}" Depends 2>/dev/null || true)"
 fi
 # The package states which DeepStream it was built against, so read it from
 # there rather than carrying a release this installer would have to be edited
-# to follow.
-HSTREAM_DEPENDS="$(dpkg-deb -f "${HSTREAM_DEB}" Depends 2>/dev/null || true)"
-read_deepstream_requirement "${HSTREAM_DEPENDS}"
-if [[ -z "${DEEPSTREAM_PACKAGE}" || -z "${DEEPSTREAM_MIN_VERSION}" || -z "${DEEPSTREAM_MAX_VERSION}" ]]; then
-  echo "ERROR: ${HSTREAM_DEB} does not declare which DeepStream release it needs." >&2
+# to follow.  Tested, not just called: under errexit a bare call that fails
+# ends the script before the message below can name the package.
+if ! read_deepstream_requirement "${HSTREAM_DEPENDS}"; then
+  echo "ERROR: ${HSTREAM_SOURCE} does not declare which DeepStream release it needs." >&2
   echo "Depends: ${HSTREAM_DEPENDS:-(none)}" >&2
   exit 1
+fi
+if [[ "${PRINT_REQUIREMENT}" -eq 1 ]]; then
+  printf '%s %s %s\n' "${DEEPSTREAM_PACKAGE}" "${DEEPSTREAM_MIN_VERSION}" "${DEEPSTREAM_MAX_VERSION}"
+  exit 0
 fi
 
 if [[ "${NO_DEEPSTREAM}" -eq 1 ]]; then
@@ -1012,6 +1063,19 @@ for deb in "${LOCAL_DEBS[@]}"; do
     exit 1
   fi
 done
+
+if [[ "${CHECK_ARTIFACTS}" -eq 1 ]]; then
+  # Everything above read the artifacts and this host and changed nothing;
+  # everything below configures repositories or installs.  A check ends here,
+  # so a caller can refuse a wrong DeepStream package before it starts on work
+  # that takes minutes.
+  if [[ "${NO_DEEPSTREAM}" -eq 1 ]]; then
+    echo "Checked: this host's ${DEEPSTREAM_PACKAGE} ${installed_deepstream_version} is what ${HSTREAM_DEB} needs (>= ${DEEPSTREAM_MIN_VERSION}, << ${DEEPSTREAM_MAX_VERSION})."
+  else
+    echo "Checked: ${DEEPSTREAM_DEB} is ${DEEPSTREAM_PACKAGE} ${deepstream_version}, which ${HSTREAM_DEB} needs (>= ${DEEPSTREAM_MIN_VERSION}, << ${DEEPSTREAM_MAX_VERSION})."
+  fi
+  exit 0
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt_update_log=""
@@ -1301,7 +1365,7 @@ run_apt_update "${CUDA_REPOSITORY_PREFIX}"
 trt_runtime_version="$(apt-cache madison libnvinfer10 \
   | awk '$3 ~ /^10[.]/ && $3 ~ /[+]cuda13[.]2$/ && !found { print $3; found = 1 }')"
 if [[ -z "${trt_runtime_version}" ]]; then
-  echo "ERROR: NVIDIA repositories do not provide the TensorRT 10 / CUDA 13.2 dependencies required by DeepStream 9.1." >&2
+  echo "ERROR: NVIDIA repositories do not provide the TensorRT 10 / CUDA 13.2 dependencies required by ${DEEPSTREAM_PACKAGE}." >&2
   exit 1
 fi
 

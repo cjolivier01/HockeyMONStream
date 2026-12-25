@@ -15,17 +15,48 @@ time it:
 3. downloads a dated Canonical Ubuntu 24.04 AMD64 WSL root filesystem and
    verifies it against the SHA-256 digest embedded in the bootstrapper;
 4. imports a dedicated per-user distribution named `HStream`;
-5. before the first APT network operation, synchronizes the current user's and
+5. downloads the versioned Ubuntu 24.04 HStream package and verifies it against
+   the `SHA256SUMS` from the same GitHub Release;
+6. asks the repository's Debian installer, inside the distribution, whether the
+   user-selected local DeepStream package is the release and version that
+   HStream package declares, and stops here when it is not;
+7. before the first APT network operation, synchronizes the current user's and
    machine's valid Windows trusted roots into that distribution, excluding any
    certificates explicitly present in either Windows Disallowed store, so
    corporate TLS inspection works without disabling certificate verification;
-6. downloads the versioned Ubuntu 24.04 HStream package and verifies it against
-   the `SHA256SUMS` from the same GitHub Release;
-7. installs the user-selected local `deepstream-9.1` package and HStream with
-   the repository's normal Debian installer; and
-8. creates an `HStream Tools` Start-menu folder with shortcuts for the UI,
+8. installs the selected DeepStream package and HStream with that Debian
+   installer, then requires HStream at the release's version and the DeepStream
+   package the installed HStream declares to be installed; and
+9. creates an `HStream Tools` Start-menu folder with shortcuts for the UI,
    shell, games, and output folders. This is separate from WSLg's generated
    `HStream` app folder, which WSL periodically reconciles.
+
+## Which DeepStream release
+
+An HStream package depends on the DeepStream release it was built against and
+says so in its `Depends` field: `deepstream-9.2 (>= 9.2.0-1), deepstream-9.2
+(<< 9.3~)` for v0.1.17. `dpkg-deb -f PACKAGE Depends` prints it. Nothing in the
+installer names a release:
+
+- The dialog asks for a DeepStream package before the HStream package is
+  downloaded, so the release it names is compiled in.
+  `scripts/make_windows_installer.sh --hstream-deb FILE` reads it from the
+  package the installer will download, with the bundled Debian installer's
+  `--print-deepstream-requirement`, and `make publish` passes the Ubuntu 24.04
+  package it has just built. FILE has to be that package: this version, amd64,
+  built for Ubuntu 24.04. An installer built without it asks for the release
+  the HStream package requires and names none.
+- A wrong selection is refused in step 6 by the Debian installer's
+  `--check-artifacts`, which reads the downloaded HStream package and the
+  selected DeepStream package and changes nothing. Its message names the
+  release the HStream package needs and the one that was selected.
+- After installation, `hstream-wsl.ps1` asks the Debian installer which
+  DeepStream package the installed HStream declares and requires that package
+  to be installed.
+
+The installers of v0.1.14 through v0.1.17 were built before this. They ask for
+DeepStream 9.1 and check for `deepstream-9.1`, while those releases' packages
+require 9.2.
 
 The installer and UI shortcut resolve the invoking Windows user's Videos known
 folder and configure it as the dedicated Linux user's standard XDG Videos
@@ -69,6 +100,17 @@ Or select the release explicitly:
 ```bash
 make windows-installer WINDOWS_INSTALLER_VERSION=v0.2.0
 ```
+
+Give it that release's Ubuntu 24.04 package and the dialog names the DeepStream
+release the package declares:
+
+```bash
+make windows-installer WINDOWS_INSTALLER_VERSION=v0.2.0 \
+  WINDOWS_INSTALLER_HSTREAM_DEB=/path/to/hstream_v0.2.0_ubuntu24.04_amd64.deb
+```
+
+`scripts/nsis_installer_strings.py INSTALLER.exe` prints the texts compiled
+into an installer.
 
 The output is written under `dist/windows/`. Developer builds are unsigned.
 Release publication requires an Authenticode code-signing certificate and its
@@ -126,8 +168,9 @@ too.
 - WSLg for the Qt UI.
 - An NVIDIA Windows driver that exposes CUDA to WSL at
   `/usr/lib/wsl/lib/libcuda.so.1`.
-- The local AMD64 `deepstream-9.1` package at version
-  `>= 9.1.0-1` and `< 9.2`; Debian revision suffixes are not required.
+- The local AMD64 DeepStream package in the release and version range the
+  HStream package declares: `deepstream-9.2` at `>= 9.2.0-1` and `<< 9.3~` for
+  v0.1.17. Debian revision suffixes are not required.
 
 The installer never installs a Linux display driver. A small dependency marker
 inside the dedicated distro tells APT that the Windows-projected WSL CUDA driver

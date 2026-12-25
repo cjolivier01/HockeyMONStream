@@ -456,6 +456,23 @@ sh_test(
         # Read directly: the test pins the Windows installer's hard-coded
         # Ubuntu 24.04 package name to the ubuntu24 exclusion rule.
         "//packaging/windows:hstream-wsl.ps1",
+        # Read directly: the release hands the installer's build its Ubuntu
+        # 24.04 package through this file's windows-installer target.
+        "//:Makefile",
+    ],
+)
+
+sh_test(
+    name = "make_windows_installer_test",
+    size = "small",
+    srcs = ["make_windows_installer_test.sh"],
+    data = [
+        "install_deb.sh",
+        "make_windows_installer.sh",
+        # Run where NSIS is installed, to read a compiled installer's texts.
+        "nsis_installer_strings.py",
+        "//packaging/windows:HStreamWslInstaller.nsi",
+        "//packaging/windows:hstream-wsl.ps1",
     ],
 )
 
