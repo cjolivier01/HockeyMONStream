@@ -1548,6 +1548,19 @@ application replaces both:
   Two more tests of this kind passed in all of those suites and are named
   elsewhere in this document: `stitching_experiment_dialog_test` above, and
   `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
+
+  Four of the eleven have had a cause found and removed since
+  ([https://github.com/cjolivier01/HockeyMONStream/pull/719](https://github.com/cjolivier01/HockeyMONStream/pull/719)):
+  `paced_playback_test` (a cancellation its mapping wait could miss, and
+  timing assumptions of the test itself), `pipeline_startup_error_test` (the
+  error was read before the pipeline had put it on its bus),
+  `run_stitching_calibration_matrix_test` (a signal that arrived while the
+  matrix started its pipeline was not forwarded) and `workflow_setup_test`
+  (the `collect()` race). So has `hstream_ui_test`'s loss of
+  `test_game_setup`, a click on a button the window had fenced.
+  `paced_playback_test` still loses PCM when every processor is busy for
+  longer than its device model's buffer, and runs alone in a suite. The other
+  six tests, and the other two cases of `hstream_ui_test`, are as they were.
 - **A rotation's rink mask was announced as a calibration.** A playing
   stitcher makes the rink mask of an output a live rotation turned in the
   running graph, and it announced that mask with the records of a launch's
@@ -3004,7 +3017,8 @@ SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
 fails if a build left out a target that is not NVIDIA-only. The December 3 packaging failure in this
 set is recorded above. `hstream_ui_test`
 timed out in the first runs of the set and has not timed out since; it takes
-about 500 of its 900 seconds. `pipeline_startup_error_test`,
+about 500 seconds. Its limit was 900 seconds then and is 3600 since
+[https://github.com/cjolivier01/HockeyMONStream/pull/719](https://github.com/cjolivier01/HockeyMONStream/pull/719). `pipeline_startup_error_test`,
 `preview_rtp_gate_test`, `paced_playback_test` and `workflow_setup_test` have
 each failed in a full run there and passed by themselves.
 [Seen along the way](#seen-along-the-way) has the later failures of that set,
