@@ -380,6 +380,9 @@ class ProcessGroupTest(unittest.TestCase):
           signalled.write_text("", encoding="utf-8")
           stdout, stderr = process.communicate(timeout=5)
           self.assertNotEqual(process.returncode, 0, (stdout, stderr))
+          if forwarded_signal == signal.SIGTERM:
+            # The matrix ends with the status of a forwarded SIGTERM, once: the signal is not raised a second time.
+            self.assertEqual(process.returncode, 128 + signal.SIGTERM, (stdout, stderr))
           self.assertEqual(
               marker.read_text(encoding="utf-8").strip(), "INT" if forwarded_signal == signal.SIGINT else "TERM"
           )
@@ -398,6 +401,97 @@ class ProcessGroupTest(unittest.TestCase):
               os.killpg(child_pid, signal.SIGKILL)
             except ProcessLookupError:
               pass
+
+  def test_a_failure_after_the_pipeline_started_stops_it_and_restores_the_handlers(self) -> None:
+    # The matrix starts two watchdog threads once the pipeline runs. One that cannot be started must not leave the
+    # pipeline running, the forwarding handlers in place, or a signal that waited meanwhile unanswered.
+    for waiting_signal in (None, signal.SIGINT):
+      with self.subTest(waiting_signal=waiting_signal), tempfile.TemporaryDirectory(
+          prefix="matrix-start-failure-test-"
+      ) as root_text:
+        root = Path(root_text)
+        waiting_number = None if waiting_signal is None else int(waiting_signal)
+        pipeline = root / "pipeline"
+        pipeline.write_text("#!/bin/sh\ntrap 'exit 0' INT TERM\nwhile :; do sleep 0.1; done\n", encoding="utf-8")
+        pipeline.chmod(0o700)
+        game = root / "game"
+        game.mkdir()
+        (game / "_hockeymon").mkdir()
+        (game / "_hockeymon/config.yaml").write_text("{}\n", encoding="utf-8")
+        harness = root / "harness.py"
+        harness.write_text(
+            textwrap.dedent(
+                f"""
+                import argparse
+                import os
+                from pathlib import Path
+                import signal
+                import subprocess
+                import sys
+                import threading
+                sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+                import run_stitching_calibration_matrix as matrix
+                started = []
+                class Recorded(subprocess.Popen):
+                    def __init__(self, *arguments, **keywords):
+                        super().__init__(*arguments, **keywords)
+                        started.append(self.pid)
+                matrix.subprocess.Popen = Recorded
+                start = threading.Thread.start
+                def failing_start(thread):
+                    if thread.name == "matrix-timeout":
+                        if {waiting_number!r} is not None:
+                            os.kill(os.getpid(), {waiting_number!r})
+                        raise RuntimeError("can't start new thread")
+                    return start(thread)
+                threading.Thread.start = failing_start
+                before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+                args = argparse.Namespace(
+                    control_point_matcher="akaze-hamming",
+                    control_points=900, frame_count=4, max_live_canvas_dimension=2048,
+                    hstream_cli=Path({str(pipeline)!r}), workspace=Path({str(Path(__file__).resolve().parents[1])!r}),
+                    config_root=Path({str(Path(__file__).resolve().parents[1] / 'configs')!r}),
+                    pipeline_config=Path({str(Path(__file__).resolve().parents[1] / 'configs/ds_hockey_app_config.yaml')!r}),
+                    timeout=30, resource_check_interval=30,
+                    min_available_memory_gib=0, min_gpu_free_memory_gib=0, min_tmp_free_gib=0)
+                outcome = "returned"
+                try:
+                    matrix.run_state(args, Path({str(root)!r}), 'game', matrix.framing_states()[0], 1,
+                                     Path({str(root / 'run.log')!r}))
+                except RuntimeError as failure:
+                    outcome = "RuntimeError: " + str(failure)
+                except KeyboardInterrupt:
+                    outcome = "KeyboardInterrupt"
+                after = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+                print(outcome)
+                print("handlers restored" if before == after else "handlers left in place")
+                print(started[0])
+                """
+            ),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(harness)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        printed = result.stdout.splitlines()
+        self.assertEqual(len(printed), 3, (result.stdout, result.stderr))
+        pipeline_pid = int(printed[2])
+        try:
+          # A signal that could not be forwarded goes to the handler the process had: Python's raises.
+          self.assertEqual(
+              printed[:2],
+              ["RuntimeError: can't start new thread" if waiting_signal is None else "KeyboardInterrupt",
+               "handlers restored"],
+              result.stderr,
+          )
+          with self.assertRaises(ProcessLookupError):
+            os.kill(pipeline_pid, 0)
+        finally:
+          try:
+            os.killpg(pipeline_pid, signal.SIGKILL)
+          except ProcessLookupError:
+            pass
 
 
 if __name__ == "__main__":

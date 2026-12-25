@@ -681,9 +681,11 @@ def run_state(
 
   timeout_thread = threading.Thread(target=timeout_process, name="matrix-timeout", daemon=True)
   resource_thread = threading.Thread(target=watch_resource_headroom, name="matrix-resource-watchdog", daemon=True)
-  timeout_thread.start()
-  resource_thread.start()
   try:
+    # Inside the cleanup: a thread that cannot be started must not leave the pipeline running and these handlers
+    # in place.
+    timeout_thread.start()
+    resource_thread.start()
     forwarding = True
     if deferred_signals:
       forward_external_signal(deferred_signals[0], None)
@@ -724,8 +726,10 @@ def run_state(
         force_kill.cancel()
     if process.stdout is not None:
       process.stdout.close()
-    timeout_thread.join(timeout=1)
-    resource_thread.join(timeout=12)
+    if timeout_thread.ident is not None:
+      timeout_thread.join(timeout=1)
+    if resource_thread.ident is not None:
+      resource_thread.join(timeout=12)
     for force_kill in pending_force_kills:
       force_kill.join(timeout=1)
     process_group_clean = cleanup_process_group(process_group_id)
@@ -737,6 +741,9 @@ def run_state(
         print(f"Warning: {message}", file=sys.stderr, flush=True)
       else:
         raise RuntimeError(message)
+    if deferred_signals and not forwarding:
+      # The pipeline was stopped before this signal could be forwarded: it goes to the handler it had.
+      signal.raise_signal(deferred_signals[0])
   duration = time.monotonic() - started
   provenance: dict[str, str] = {}
   pto: dict[str, str] = {}
