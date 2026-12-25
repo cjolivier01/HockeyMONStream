@@ -14,9 +14,12 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation: nothing here is
-built. Everything merged up to December 24 was built as two applications, and
-[what the ROCm build does](amd-gpu.md) is unchanged by this document.
+under "Route 1, if chosen". It is ahead of implementation. One of its units
+is built: [unit 10](#unit-10-three-fenced-libraries) makes the three
+libraries the application's shared files call build for both backends. No
+file of the application builds for AMD yet. Everything merged up to December
+24 was built as two applications, and [what the ROCm build does](amd-gpu.md)
+is unchanged by this document.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
@@ -547,8 +550,10 @@ calls are the interface of a seam as it stands. They need no change in
 NVIDIA's code. An AMD side is another definition of the same function.
 There are 106 such calls to 60 functions, 26 more to ten functions of
 `//src/libs/common:utils`, and one each into `//src/libs/camera` and
-`scoreboard:source_segment_clock`, three libraries that are fenced and not
-NVIDIA's by nature.
+`scoreboard:source_segment_clock`, three libraries that were fenced and are
+not NVIDIA's by nature. They build for both backends since
+[unit 10](#unit-10-three-fenced-libraries), which also says what the ten
+are: nine functions of the library and one of GStreamer's.
 
 *Places to cut.* A place where a shared file reaches past an interface, so
 that no AMD definition can stand behind it:
@@ -899,7 +904,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the 4 residue lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
-| 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
+| 10. Three fenced libraries. [Built](#unit-10-three-fenced-libraries) | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, and no source had to change: every output of an NVIDIA build hash-equal | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
 | 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
 | 13. Sample features | 39 places: the broker, cloud messages, smart record, the custom messages and `nvmultiurisrcbin` leave the shared files for an NVIDIA-only source | The application gate | None | 22 |
@@ -970,11 +975,13 @@ the application gate before the AMD unit that met it can go on.
 
 **What unit 22 needs.** Units 1 to 14, all of them. The files, so that an
 AMD build may name them. The split and the three libraries, so that what
-the four files include builds for AMD: without unit 10, `configurator.h`
-includes `pipeline_utils.h` from a target a ROCm build leaves out, and
+the four files include builds for AMD. The libraries are done: until
+[unit 10](#unit-10-three-fenced-libraries), `configurator.h` included
+`pipeline_utils.h` from a target a ROCm build left out. The split is not:
 without unit 9's four header targets `TensorRtModelCache.h` includes the
 BF16 builder's header, and `PipelineApp.cpp` includes `HmGpuPreview.h`, from
-others. Start-up, because `main` runs it before it reads an option and
+targets a ROCm build leaves out. Start-up, because `main` runs it before it
+reads an option and
 returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts. Identity
 and the sample features, which take the CUDA calls and the SDK functions the
 pin does not hold out of what AMD links; unit 12 also leaves
@@ -1176,14 +1183,93 @@ Files: the fifteen tagged headers among the rebuilt files
 Checks: `--check` with sixteen `rebuilt` lines. 37 files carry the tag. The
 licence check passes a scratch ROCm target that names the seventeen as its
 headers. That target cannot compile them yet: `deepstream_app.h` pulls in
-64 first-party headers, and `configurator.h` among them includes
-`pipeline_utils.h`, which a ROCm build has only after unit 10. The seven
-SDK headers the seventeen include are all pinned.
+64 first-party headers. `configurator.h` among them includes
+`pipeline_utils.h`, which a ROCm build has since unit 10, and others belong
+to the application's library, which a ROCm build leaves out until unit 9
+splits it. The seven SDK headers the seventeen include are all pinned.
 
 Gate: every NVIDIA deliverable hash-equal to base, both configurations: a
 header's notice and its line numbers reach no object. If one differs, the
 header holds code that prints a line, and that source is compared with
 `__LINE__` fixed. The ROCm set.
+
+### Unit 10: three fenced libraries
+
+Built. Files: the `BUILD.bazel` of `src/libs/common`, `src/libs/scoreboard`
+and `src/libs/camera`, and two tests. No source of the three libraries
+changed.
+
+**The 28 calls**, counted again at `master` `de0d25c2f` by the rule of
+[the seams](#the-seams):
+
+| Name | Calls | In |
+| --- | ---: | --- |
+| `hm::save_dot_file` | 4 | `PipelineApp.cpp` 2, `configurator.cpp` 1, `deepstream_dsfieldmask.cpp` 1 |
+| `hm::seek_element` | 4 | `configurator.cpp` |
+| `hm::getVideoInfo` | 6 | `PipelineApp.cpp` 2, `configurator.cpp` 4 |
+| `hm::getVideoBitDepth` | 1 | `configurator.cpp` |
+| `hm::gstStateToString` | 2 | `configurator.cpp` |
+| `hm::waitForPipelineStop` | 1 | `PipelineApp.cpp` |
+| `hm::connectElementsWithGhostPads` | 2 | `deepstream_dsfieldmask.cpp` |
+| `hm::get_pipeline_element` | 1 | `deepstream_dsfieldmask.cpp` |
+| `hm::parse_watchdog_budget_us` | 1 | `deepstream_app.cpp` |
+| `gst_element_request_pad_simple` | 4 | `PipelineApp.cpp` 1, `deepstream_app.cpp` 2, `deepstream_dsfieldmask.cpp` 1 |
+| `hm::camera::auto_focus_cameras` | 1 | `PipelineApp.cpp:3301` |
+| `hm::scoreboard::InstallSourceSegmentClock` | 1 | `configurator.cpp:9615` |
+
+The first ten are names of `pipeline_utils.h`. Nine are functions of
+`common:utils`, with 22 calls. The tenth is GStreamer's: the header
+defines `gst_element_request_pad_simple` only for a GStreamer before 1.20,
+and the hosts have 1.24 and 1.28, so those four calls need the header and
+nothing of the library. The script prints three calls of
+`auto_focus_cameras`. Two are the application's own member function of that
+name, and one is the library's.
+
+None of the eleven got an AMD body. Each does on AMD what it does on NVIDIA,
+from the same source. The nine of `common:utils` need GStreamer and GLib,
+and `getVideoInfo` needs OpenCV. The clock stamps a buffer through the
+batch library, which is the pinned one in a ROCm build.
+`auto_focus_cameras` focuses a Jetson's CSI camera with `i2cset` and
+`nvarguscamerasrc`. The application calls it only for a CSI source, and on a
+host without that camera it fails by name on either backend.
+
+1. **`common:utils`** stays one library under its label, and its `srcs`,
+   `hdrs` and `deps` select on the backend. NVIDIA's branch of each is the
+   list it had, in its order, with `cuda_dependencies("utils", ...)` as it
+   was. A ROCm build compiles `pipeline_utils.cpp` and depends on
+   `application_payload_hip`, `plot_context_hip` and `render_set_hip`, which
+   already compiled the other three sources for AMD. So no source is
+   compiled twice for a backend, those three libraries are as they were, and
+   the five headers come with `common:utils` on both. Its other dependencies
+   under ROCm are NVIDIA's list with `//src/libs/dsbase:deepstream` for the
+   SDK and without the CUDA kernels and runtime, which no source of the
+   library names.
+2. **`scoreboard:source_segment_clock` and `//src/libs/camera`** lose the
+   kind and nothing else. `camera:auto_focus_main` keeps it: the program
+   focuses a Jetson's CSI camera and has nothing to do on AMD.
+3. **Tests.** `video_bitrate_test`, `watchdog_budget_test` and
+   `video_bit_depth_test` named `common:utils` and lose the kind with it.
+   `source_segment_clock_test` and `auto_focus_test` are new, because
+   neither library had a test that runs on AMD. The first sends buffers
+   through a pad with the clock installed and hands each to a frame with
+   `nvds_copy_gst_meta_to_frame_meta`, the function the mux uses. The second
+   gives the library an `i2cset` of its own and a GStreamer without plugins,
+   so that no host writes to a bus or opens a camera. All five run on both
+   backends.
+
+Measure: `//...` built at the base and at the head in one clone with no
+cache, for x86-64, natively on the Jetson, and under ROCm. Every output of
+the base is byte-identical at the head, in all three. The head adds the two
+tests on NVIDIA, and under ROCm the three libraries and the five tests as
+well. That nothing an NVIDIA or an AMD build ships differs is also the proof
+that nothing runs slower. The target kinds hold in both configurations. A
+scratch ROCm target that includes the three headers links all twelve names
+and runs.
+
+Not done here: in a ROCm build the stitcher and the play cropper still
+compile the clock's reading out, behind `HSTREAM_USE_HIP`, as they did.
+Nothing in a ROCm build installs the clock yet: the call is the
+configurator's.
 
 ## What ships on AMD meanwhile
 

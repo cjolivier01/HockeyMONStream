@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 24, 2026.
+Updated December 25, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -46,7 +46,14 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. None of that is built. Until then NVIDIA keeps its
+what that launcher does. Nothing of the application builds for AMD yet. The
+three libraries its shared files call do, since December 25:
+`common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera`
+build for both backends with no source changed. Every output an NVIDIA
+build or a ROCm build made before is byte-identical after, and five tests
+that name them run on both
+([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+Until the cutover NVIDIA keeps its
 launcher and AMD keeps its own, connected to the same video-processing
 elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
@@ -1693,6 +1700,14 @@ application replaces both:
   calibration's reference frame, both cameras are one frame later on AMD. The
   two Radeons' masks are the same bytes; the RTX 4090's differ from them in
   96 to 1,352 of two million pixels.
+- **`parseMediaCtlOutput` reads an entity's number before one is set.**
+  `src/libs/camera/MediaCtl.cpp` declares its current entity without an
+  initializer and tests `currentEntity.id != 0` at the first entity of a
+  listing, so a listing can come back with an entity nobody listed in front.
+  Nothing uses the answer: its one caller, `findI2CBusForVideoDevice`, drops
+  it and returns no bus, and only `auto_focus_main` calls that. Seen while
+  the camera library got its test in unit 10 of the plan, and left: the test
+  does not call it, and a change to that source would change NVIDIA's object.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
