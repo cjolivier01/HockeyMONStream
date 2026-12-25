@@ -16,7 +16,7 @@ The sources of four releases, each compared whole with every file under
 | --- | --- | --- |
 | DeepStream 7.1.0 | 2024-10-04 | The `sources` directory of an installed 7.1 |
 | DeepStream 8.0.0 | 2025-08-01 | The same directory of the 8.0 package, unpacked |
-| DeepStream 9.1.1 | 2026-08-18 | The Jetson's installed SDK when this was read; the Jetson has 9.2.0 since December 2, 2026 |
+| DeepStream 9.1.1 | 2026-08-18 | The Jetson's installed SDK when this was read; the Jetson has had 9.2.0 since December 2, 2026 |
 | DeepStream 9.2.0 | 2026-10-28 | The installed SDK the report is generated against |
 
 The second half of `docs/gpu-backend-provenance.md`, "Through earlier

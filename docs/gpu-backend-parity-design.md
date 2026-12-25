@@ -1823,8 +1823,8 @@ The following milestone 2 changes are on master:
   installs on ripper, file for file.
 - One behaviour test of what first-party code relies on passes against
   NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, which
-  has 9.2.0 since December 2, 2026, and against the pinned build on both AMD
-  hosts.
+  has had 9.2.0 since December 2, 2026, and against the pinned build on both
+  AMD hosts.
 - The mux and the demux build from the pin with the shared patches, and the
   repository's four mux and demux tests pass on AMD. The NVIDIA CLI is the
   same file, byte for byte, before and after.
@@ -2128,7 +2128,7 @@ met:
 
 The NVIDIA build keeps taking the mux from the installed SDK's sources, which
 match the installed binaries on that host. The Jetson had DeepStream 9.1.1
-when this was written and has 9.2.0 since December 2, 2026. The headers and
+when this was written and has had 9.2.0 since December 2, 2026. The headers and
 the mux sources do not differ between 9.1.1 and 9.2 in any way the portable
 sources can see: of the 32 pinned public headers, 31 were identical on the
 Jetson and `nvds_version.h` differed only in its version numbers, and the mux

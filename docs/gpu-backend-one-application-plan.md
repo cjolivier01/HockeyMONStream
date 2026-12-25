@@ -560,8 +560,8 @@ write or nothing, as far as a file system allows. `--installed` compares
 the `replaces` files with an installed SDK of the pinned version and leaves
 the bases out: six of them differ between the installed 9.2.0 SDK and the
 tag. An installed SDK of another version is reported and not compared, as
-now. The Jetson's was 9.1.1 when this was written and is 9.2.0, the pin's
-version, since December 2, 2026, so the check compares there too.
+now. The Jetson's was 9.1.1 when this was written and has been 9.2.0, the
+pin's version, since December 2, 2026, so the check compares there too.
 
 Notices:
 
@@ -614,8 +614,8 @@ the pinned file by hash, and its NVIDIA object is equal by `cmp` with
   do change: the line numbers their error messages print. Nothing reads
   those.
 - **On the Jetson.** The same. Base and head are both compiled against the
-  headers installed there, which were 9.1.1's when this was written and are
-  9.2.0's since December 2, 2026. The thirteen compare the same way with
+  headers installed there, which were 9.1.1's when this was written and have
+  been 9.2.0's since December 2, 2026. The thirteen compare the same way with
   9.1.1's files, so the text asks nothing of 9.2's headers. The comparison
   is made where a sysroot is, on `meshy`, or on `stubby`.
 
@@ -1460,7 +1460,7 @@ What building it showed, for the units that use the same measures:
   `hstream-cli --version` printed `deepstream-app version 7.1.0` before the
   commit and prints `deepstream-app version 9.2.0` after it, on x86-64 and on
   the Jetson.
-- **The Jetson's SDK is 9.2.0** since December 2, 2026. This plan was
+- **The Jetson's SDK has been 9.2.0** since December 2, 2026. This plan was
   written against 9.1.1 and says so where it speaks of the Jetson. The
   installed check therefore compares the fourteen on the Jetson too, and
   they are the SDK's files there as on x86-64.
@@ -1729,10 +1729,10 @@ the end, and about 10,700 kept as AMD sides.
   test 17. `hstream-job` exports `--encode-job`, which only the application
   takes. HockeyMONWeb's supervisor reads the same records. A record the
   launcher prints and the application does not, or the reverse, shows there.
-- **The Jetson.** Its SDK was 9.1.1 when this was written and is 9.2.0, the
-  pin's version, since December 2, 2026. The replaced text is the same in
-  both. A rebuilt file's base is 9.2's, and its content is what the Jetson
-  compiles today.
+- **The Jetson.** Its SDK was 9.1.1 when this was written and has been
+  9.2.0, the pin's version, since December 2, 2026. The replaced text is the
+  same in both. A rebuilt file's base is 9.2's, and its content is what the
+  Jetson compiles today.
 
 What would make the route wrong: an AMD source that cannot hold the
 frame-rate floor or the 8 GiB card once it follows a pipeline; a cut whose
