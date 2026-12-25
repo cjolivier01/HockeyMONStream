@@ -40,11 +40,15 @@ APPLICATION_FILES = [
     "//src/apps/apps-common:deepstream_c2d_msg.h",
     "//src/apps/apps-common:deepstream_c2d_msg_util.h",
     "//src/apps/apps-common:deepstream_dewarper.h",
+    "//src/apps/apps-common:deepstream_dewarper_bin.cpp",
+    "//src/apps/apps-common:deepstream_dsanalytics.cpp",
     "//src/apps/apps-common:deepstream_dsanalytics.h",
     "//src/apps/apps-common:deepstream_image_save.h",
     "//src/apps/apps-common:deepstream_osd.h",
+    "//src/apps/apps-common:deepstream_preprocess.cpp",
     "//src/apps/apps-common:deepstream_preprocess.h",
     "//src/apps/apps-common:deepstream_segvisual.h",
+    "//src/apps/apps-common:deepstream_segvisual_bin.cpp",
     "//src/apps/apps-common:deepstream_tiled_display.h",
 ]
 
