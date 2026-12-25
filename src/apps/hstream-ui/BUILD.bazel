@@ -1346,9 +1346,11 @@ cc_test(
     name = "hstream_ui_test",
     srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h"],
     # Drives the whole window through several thousand assertions, including
-    # fake pipeline processes and crop-dialog round trips; the medium default
-    # implied by size is not enough.
-    timeout = "long",
+    # fake pipeline processes and crop-dialog round trips. It takes about 500
+    # seconds in a whole suite on an idle host, 590 with a build beside the
+    # suite and 880 with sixteen busy loops beside it: the 900 of "long" are
+    # not enough for a host that is doing anything else.
+    timeout = "eternal",
     data = [
         "//src/apps/hstream-cli:hstream-cli",
         "//src/apps/hstream-job:hstream-job",
