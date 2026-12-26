@@ -73,7 +73,8 @@ def settings_of(game):
 def private_copy(game, work):
     """The copy of the game the run uses, made on first use and not refreshed."""
     copy = work / "games" / game.name
-    made_from = copy.with_name(f"{copy.name}.source.json")
+    # Beside the games directory, not in it: the run is given that directory as its games.
+    made_from = work / f"{game.name}.copied-from.json"
     if copy.exists():
         try:
             if made_from.is_file() and json.loads(made_from.read_text()) != settings_of(game):

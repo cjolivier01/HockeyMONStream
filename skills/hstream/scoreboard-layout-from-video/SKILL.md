@@ -132,7 +132,7 @@ It copies the game once under `--work` (links to the recordings, a copy of `_hoc
 Program on the copy, pauses it every half second and saves the board the run's own reader has: the
 stitched picture inside the saved corners, untoned, at the size the corners give. No layout is
 needed yet. A stretch of 180 s takes from a little over a minute on a free GPU to four minutes on
-a busy one and gives 100 to 300 boards, about three for every two seconds the run takes, in
+a busy one and gives about three boards for every two seconds the run takes, 100 to 360, in
 `/tmp/GAME-work/runs/t001860/` with the same summary pictures as the survey. All boards have one
 size. For a new arena that size is the layout's `size`.
 
@@ -228,9 +228,10 @@ keeps the report to those fields. Work through it in this order.
 
 **The lamps first.** Give the first draft a `clock_registration_radius` of 12. The lines under the
 header say on how many boards the game clock's lamps were found and at which offsets. They should
-be found on every board whose clock shows a lamp, at offsets that sit together (a last minute
-without a decimal lamp shows none: Dublin Iceland's are found on 54 of the 115 boards of a stretch
-that ends in one). If the offsets are not
+be found on every board whose clock shows a lamp, but for a board caught while a digit changes
+(Vallco's bundled layout: 210 of 211), at offsets that sit together. A last minute without a
+decimal lamp shows none: Dublin Iceland's are found on 54 of the 115 boards of a stretch that ends
+in one. If the offsets are not
 centred near 0,0, move the layout there. If boards at one end of the game find no lamps, the board
 moved further than the radius: raise it a few pixels above the largest offset. If a line beginning
 `!` lists offsets far from the rest, a digit stroke was taken for a lamp: the lamp boxes are the
@@ -281,8 +282,9 @@ Another game's corners put the digits a pixel or two from where this game's lamp
 Where the reader found the lamps it follows the board, so there the test moves the digit boxes
 against the lamps; where it found none it moves the whole board, but for a row that follows a colon
 of its own, whose digit boxes it moves against that colon. A field may be lost. `appeared` counts
-reads of a field that reads only with its boxes moved: nothing wrong is published, but when most
-of them lie one way, try the display a pixel that way and count again. The `changed`
+reads of a field that reads only with its boxes moved: nothing wrong is published. The report
+lists the first five, too few to say which way most lie: when there are many, try the display a
+pixel each way in your script and keep what the plain census reads on more boards. The `changed`
 column must be zero, with one exception that the report marks: a clock in tenths caught while a
 digit changes shows two numerals at once (a 4 turning into a 3 looks like a 9), and a moved box
 then reads the other one. Look at each such board with `explain_board.py` and `lit_runs.py` before
@@ -296,15 +298,16 @@ inside a digit: a layout that will publish wrong values.
 python3 $S/paste_test.py /tmp/GAME-work/runs/t001860/boards --layout /tmp/GAME-work/draft.json --field home_score
 ```
 
-It copies the lit ones digit into the tens box, and beside it, and reads the field. Its second line
-lists the numerals it pasted; boards that show a 0 are left out, because a 0 beside a 0 reads 0
-whether or not the copy is seen. A tens digit shows a 1 before anything else: if no 1 is among the
-numerals pasted, give it the boards of a stretch whose ones digit is a 1, or say that a 1 in the
-tens box was not tried. Every numeral should read at the box and for a few pixels either side, and
-none as another value there. Put the box in the middle of the range that reads. With a wide
-`--span`, a copy that stands a quarter of a pitch or more to the right of the box (12 of 52 pixels
-on Vallco's home score) reads as another value: that is the far end of the table, not a fault of
-the box.
+It copies the lit ones digit into the tens box, and beside it, and reads the field. Its `numerals
+pasted:` line lists the numerals it pasted; boards that show a 0 are left out, because a 0 beside a
+0 reads 0 whether or not the copy is seen. A tens digit shows a 1 before anything else: if no 1 is
+among the numerals pasted, give it the boards of a stretch whose ones digit is a 1, or say that a 1
+in the tens box was not tried. Every numeral should read at the box and for a few pixels either
+side, and none as another value there. Put the box in the middle of the range that reads. With a
+wide `--span` the far rows stop reading the copy: on Vallco's home score (pitch 52) fewer than half
+the boards read it from 9 pixels right of the box and from 17 left, the rest `unread` or `not
+seen`, and one board of 546 reads another value from 16 pixels right. That is the far end of the
+table, not a fault of the box.
 
 ## 5. Look at boards yourself
 
@@ -361,8 +364,8 @@ not given them.
 
 - `check_layout.py` prints 0 faults.
 - On Program's boards the census shows the lamps found on every board whose clock shows a lamp,
-  every lit position reading the numerals it showed, no unexplained dead segment, and the positions
-  never seen listed.
+  boards caught while a digit changes aside, every lit position reading the numerals it showed, no
+  unexplained dead segment, and the positions never seen listed.
 - With the digit boxes two pixels off, no field reads another value on any directory but for
   tenths digits caught changing, each looked at; pasted tens digits read.
 - About forty boards agree with your eye.
@@ -399,6 +402,7 @@ left, as `{"size":[W,H],"corners":[[x,y],[x,y],[x,y],[x,y]]}` in `/tmp/GAME-vide
 frame to find them on, and look at the result before sampling:
 
 ```sh
+mkdir -p /tmp/GAME-video /tmp/GAME-work
 ffmpeg -nostdin -v error -noautorotate -ss 600 -i VIDEO -frames:v 1 -pix_fmt rgb24 /tmp/GAME-video/frame.png
 python3 -B scripts/read_scoreboard.py /tmp/GAME-video/frame.png --geometry /tmp/GAME-video/board.json --inspect /tmp/GAME-video/clean.png
 python3 $S/sample_boards.py VIDEO --geometry /tmp/GAME-video/board.json --out /tmp/GAME-survey --every 60
@@ -418,7 +422,8 @@ python3 $S/check_readings.py /tmp/GAME-video/readings.jsonl
 
 The times of these readings count from the clip's first frame. For the board behind a finding,
 sample the clip itself at that time:
-`python3 $S/sample_boards.py /tmp/GAME-video/clip.mp4 --geometry /tmp/GAME-video/board.json --out /tmp/GAME-clip --times T`.
+`python3 $S/sample_boards.py /tmp/GAME-video/clip.mp4 --geometry /tmp/GAME-video/board.json --out /tmp/GAME-clip --times T`
+(`--times` takes several, `T1,T2`; `--out` is a new directory each time).
 The offline reader takes minutes for a stretch of a 4K video. A layout made this way fits Program
 only if the video shows the board as Program's reader samples it: a Program export with the real
 board drawn does, a camera chapter of a two-camera game does not.

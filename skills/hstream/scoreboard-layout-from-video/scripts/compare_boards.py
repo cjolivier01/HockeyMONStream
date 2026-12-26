@@ -77,33 +77,44 @@ def side(length):
 def shift(first, second):
     """How far the second picture's content stands from the first's, in pixels, and how sure."""
     height, width = side(first.shape[0]), side(first.shape[1])
-    first, second = np.ascontiguousarray(first[:height, :width]), np.ascontiguousarray(second[:height, :width])
+    # Copies: OpenCV multiplies the pictures it is given by the window, in place, when it has no
+    # need to pad them, and the caller measures the same pictures again part by part.
+    first, second = first[:height, :width].copy(), second[:height, :width].copy()
     window = cv2.createHanningWindow((width, height), cv2.CV_32F)
     (dx, dy), response = cv2.phaseCorrelate(first, second, window)
     return dx, dy, response
 
 
-def light_place(first, second, detail):
-    """Where the second picture's light stands from the first's, to a pixel, when that is clearly
-    elsewhere than its detail: the place within REACH pixels where the two pictures agree best, if
-    they agree better there than where the detail stands. None otherwise, and for a part too small
-    to look in or one whose detail stands further off than the reach."""
-    reach = min(REACH, (min(first.shape) - 16) // 2)
+def light_place(first, second, detail, ys=None, xs=None):
+    """Where the light of a part of the second picture stands from the first's, to a pixel, when that
+    is clearly elsewhere than its detail: the place within REACH pixels where the two pictures agree
+    best, if they agree better there than where the detail stands. The part (rows ys, columns xs;
+    the whole picture when not given) is the template, and the room to look in is taken from the
+    parts around it: only at the picture's edge is the template cut by the reach. None otherwise,
+    and for a part too small to look in or one whose detail has no clear place or stands further
+    off than the reach: there is then nothing for the light to stand elsewhere than."""
+    if not detail[2] >= CLEAR:
+        return None
+    height, width = first.shape
+    ys, xs = ys or slice(0, height), xs or slice(0, width)
+    top, bottom = max(ys.start, REACH), min(ys.stop, height - REACH)
+    left, right = max(xs.start, REACH), min(xs.stop, width - REACH)
     dx, dy = round(detail[0]), round(detail[1])
-    if reach < 3 or max(abs(dx), abs(dy)) > reach:
+    if bottom - top < 16 or right - left < 16 or max(abs(dx), abs(dy)) > REACH:
         return None
-    inner = np.ascontiguousarray(first[reach:-reach, reach:-reach])
+    inner = np.ascontiguousarray(first[top:bottom, left:right])
     if inner.std() < 8:
-        # What is left of the part inside the reach has nothing on it to place.
+        # What is left of the part has nothing on it to place, by the measure a ninth is left out by.
         return None
-    scores = cv2.matchTemplate(np.ascontiguousarray(second), inner, cv2.TM_CCOEFF_NORMED)
+    region = np.ascontiguousarray(second[top - REACH : bottom + REACH, left - REACH : right + REACH])
+    scores = cv2.matchTemplate(region, inner, cv2.TM_CCOEFF_NORMED)
     _, best, _, (x, y) = cv2.minMaxLoc(scores)
     # A bar or an edge agrees as well all along itself: only a place that is clearly better counts.
-    if best < AGREE or best - scores[dy + reach, dx + reach] <= BETTER:
+    if best < AGREE or best - scores[dy + REACH, dx + REACH] <= BETTER:
         return None
-    if max(abs(x - reach - detail[0]), abs(y - reach - detail[1])) <= 1.5:
+    if max(abs(x - REACH - detail[0]), abs(y - REACH - detail[1])) <= 1.5:
         return None
-    return float(x - reach), float(y - reach), 1.0
+    return float(x - REACH), float(y - REACH), 1.0
 
 
 def main():
@@ -140,7 +151,7 @@ def main():
                         detail = shift(one[ys, xs], two[ys, xs])
                         tiles.setdefault((row, column), []).append(detail)
                         # Where the light stands elsewhere than the detail, the part has both places.
-                        lit = light_place(one[ys, xs], two[ys, xs], detail) if detail[2] >= CLEAR else None
+                        lit = light_place(one, two, detail, ys, xs)
                         if lit:
                             tiles[row, column].append(lit)
     except (OSError, ValueError, cv2.error) as exc:

@@ -208,7 +208,7 @@ assert request["operation"] == "scoreboard-layout-frame", request
 assert (root / request["game_dir"] / "_hockeymon/mapping_0000.tif").is_file(), "the maps were not staged"
 tried = Path(os.environ["STAND_IN_STATE"]) / f"tried-{seconds:g}"
 first = not tried.exists()
-tried.touch()
+tried.write_text(str(os.getpid()))
 def listed(name):
     return [float(t) for t in os.environ.get(name, "").split(",") if t]
 fails = seconds in listed("STAND_IN_ALWAYS") or (first and seconds in listed("STAND_IN_ONCE"))
@@ -216,7 +216,7 @@ if os.environ.get("STAND_IN_DEAD") or fails:
     result = {"error": "DEADLINE_EXCEEDED: Camera preview timed out", "state": "failed"}
     (root / "operation-result.json").write_text(json.dumps(result))
     sys.exit(1)
-if os.environ.get("STAND_IN_SLOW"):
+if os.environ.get("STAND_IN_SLOW") and seconds not in listed("STAND_IN_QUICK"):
     import time
     time.sleep(float(os.environ["STAND_IN_SLOW"]))
 shutil.copyfile(os.environ["STAND_IN_PICTURE"], root / "scoreboard-layout-frame.png")
@@ -874,6 +874,25 @@ def comparing(scratch, boards):
         f"compare_boards is off on boards of a size the transform pads:\n{text}",
     )
 
+    # A part is measured on the pictures as they are. OpenCV's transform multiplies the pictures
+    # it is given by its window, in place, when their size suits it as this drawn board's does:
+    # measured after the whole board, marks in the board's last rows were dimmed to nothing.
+    def low(board):
+        low.count += 1
+        for x in range(20 + 7 * low.count, 280, 45):
+            board[111:116, x : x + 18] = LIT
+        return board
+
+    low.count = 0
+    marked = directory("low", low)
+    low.count = 0
+    text = run("compare_boards.py", marked, directory("low32", lambda board: moved(3, 2)(low(board))), status=2)
+    found = re.findall(r"bottom +(?:left|centre|right) +([+-][0-9.]+) +([+-][0-9.]+)", text)
+    check(
+        len(found) == 3 and all(abs(float(dx) - 3) < 0.5 and abs(float(dy) - 2) < 0.5 for dx, dy in found),
+        f"compare_boards did not measure marks in a board's last rows as they are:\n{text}",
+    )
+
     # Boards that stand 3 pixels off at two times and 9 at two others have no one place.
     def either(board):
         either.count += 1
@@ -941,6 +960,29 @@ def comparing(scratch, boards):
 
     text = run("compare_boards.py", directory("lined", lined), directory("lined-too", lined))
     check("within a pixel everywhere" in text, f"compare_boards gave a line along a part a second place:\n{text}")
+
+    # Light that lies within a few rows of the line between two parts is placed too: the part is
+    # the template, and the room to look in comes from its neighbours.
+    def banded(index, aside):
+        board = np.full((SIZE[1], SIZE[0], 3), 10, np.float32)
+        for x in range(20 + 7 * index, 280, 45):
+            board[35:45, x : x + 18] = LIT
+        light = 2 * cv2.GaussianBlur(board, (0, 0), 3)
+        if aside:
+            light = cv2.warpAffine(
+                light, np.float32([[1, 0, 6], [0, 1, 0]]), tuple(SIZE), borderMode=cv2.BORDER_REPLICATE
+            )
+        return np.clip(light + np.random.default_rng(11).normal(0, 6, (SIZE[1], SIZE[0], 1)), 0, 255).astype(np.uint8)
+
+    for name, aside in (("band", False), ("band-aside", True)):
+        (scratch / name).mkdir()
+        for index in range(4):
+            cv2.imwrite(str(scratch / name / f"t{index:09.2f}.png"), banded(index, aside))
+    text = run("compare_boards.py", scratch / "band", scratch / "band-aside", status=2)
+    check(
+        re.search(r"middle +centre +no one place: its pairs stand from \S+ to \+6\.0 right", text),
+        f"compare_boards did not place light that lies near the line between two parts:\n{text}",
+    )
     # The light's place counts only where the two pictures agree clearly better than at the detail's
     # place. A bar with a speck beside it agrees a hundredth better five pixels off: no second place.
     # A digit that stands six pixels off agrees there and nowhere else.
@@ -954,11 +996,25 @@ def comparing(scratch, boards):
 
     digits = cv2.imread(str(boards[0])).astype(np.float32).mean(axis=2)[0:40, 0:100]
     aside = cv2.warpAffine(digits, np.float32([[1, 0, 6], [0, 1, 0]]), (100, 40), borderMode=cv2.BORDER_REPLICATE)
+    unlike = np.random.default_rng(5).normal(60, 40, digits.shape).astype(np.float32)
     check(
         compare_boards.light_place(bar(50), bar(45), (0.0, 0.0, 1.0)) is None
         and compare_boards.light_place(digits, aside, (0.0, 0.0, 1.0)) == (6.0, 0.0, 1.0)
-        and compare_boards.light_place(digits, aside, (6.0, 0.0, 1.0)) is None,
+        and compare_boards.light_place(digits, aside, (6.0, 0.0, 1.0)) is None
+        # Two pictures that agree nowhere have no place by their light.
+        and compare_boards.light_place(digits, unlike, (0.0, 0.0, 1.0)) is None,
         "compare_boards does not place a part's light where it clearly stands, and only there",
+    )
+    # Light under the level a ninth with nothing on it is left out by is not placed, though it
+    # stands six pixels off; nor is any light where the detail has no clear place of its own.
+    faint = np.full((40, 100), 10, np.float32)
+    faint[12:28, 20:26] = 22
+    faint[15:22, 60:75] = 22
+    faint_aside = cv2.warpAffine(faint, np.float32([[1, 0, 6], [0, 1, 0]]), (100, 40), borderMode=cv2.BORDER_REPLICATE)
+    check(
+        compare_boards.light_place(faint, faint_aside, (0.0, 0.0, 1.0)) is None
+        and compare_boards.light_place(digits, aside, (0.0, 0.0, compare_boards.CLEAR / 2)) is None,
+        "compare_boards places light too faint to place, or light against a detail that has no place",
     )
     text = run("compare_boards.py", timed, timed)
     check("within a pixel everywhere" in text, f"compare_boards parts a directory from itself:\n{text}")
@@ -1037,7 +1093,7 @@ def program_runs(scratch, game):
     cv2.imwrite(str(scratch / "picture.png"), np.full((20, 30, 3), 90, np.uint8))
     os.environ["STAND_IN_PICTURE"] = str(scratch / "picture.png")
 
-    def play(how, tag, asked=4, answer=5.0, wall=60, boards=True, start=1000, work=work):
+    def play(how, tag, asked=4, answer=5.0, wall=60, boards=True, start=1000, work=work, every=0.05):
         program_window.ANSWER_SECONDS = answer
         os.environ["STAND_IN"] = how
         os.environ["STAND_IN_ASKED"] = str(asked if boards else 0)
@@ -1048,7 +1104,7 @@ def program_runs(scratch, game):
             work=work,
             layout=None if boards else str(scratch / "layout.json"),
             boards=boards,
-            board_every=0.05,
+            board_every=every,
             start=start,
             seconds=1,
             per_second=10,
@@ -1135,6 +1191,14 @@ def program_runs(scratch, game):
         and "left playing" in log,
         f"a run that answers late was left paused:\n{said}{log}",
     )
+    # A pause answered too late to be heard, and then the wall limit: the run stands paused, and is
+    # resumed before it is interrupted, so it ends by itself.
+    status, said, log, saved, _ = play("late", "late-limit", asked=100, answer=0.3, wall=2, every=1.0)
+    check(
+        status == 1 and "passed its wall limit" in said and "did not end" not in said and "left playing" in log,
+        f"a run stopped after a pause it answered late was not resumed first:\n{said}{log}",
+    )
+    check(not claim.exists(), "a run stopped after a late pause left the copy claimed")
     # The game's settings saved again after the copy was made: the run says that it uses the copy.
     check("settings were saved again" not in said, f"a copy of an unchanged game is called old:\n{said}")
     os.utime(game / "_hockeymon/config.yaml", (1_700_000_000, 1_700_000_000))
@@ -1143,6 +1207,13 @@ def program_runs(scratch, game):
         status == 0 and "settings were saved again since this copy was made" in said,
         f"an old copy was used silently:\n{said}",
     )
+    # A copy with no record of what it was made from says nothing either way.
+    record = work / "g1.copied-from.json"
+    kept = record.read_text()
+    record.unlink()
+    status, said, log, saved, _ = play("normal", "no-record")
+    check(status == 0 and "settings were saved again" not in said, f"a copy with no record is called old:\n{said}")
+    record.write_text(kept)
     os.utime(game / "_hockeymon/config.yaml", (1_600_000_000, 1_600_000_000))
     # A run that dies while paused leaves its claim; the next run sees that the process is gone.
     status, said, log, saved, _ = play("exit-in-pause", "dies")
@@ -1191,27 +1262,27 @@ def program_runs(scratch, game):
         f"after a failure the run was not resumed and interrupted:\n{log}",
     )
     check(not claim.exists(), "after a failure of the script the copy was left claimed")
-    # Told to end (a caller's timeout), the script ends its run first.
-    environment = dict(
-        os.environ, STAND_IN="normal", STAND_IN_ASKED="100000", STAND_IN_LOG=str(scratch / "stand-in-told.log")
-    )
-    command = [sys.executable, "-B", str(HERE / "program_window.py"), str(game), "--work", str(work), "--boards"]
-    command += ["--start", "1000", "--seconds", "1", "--board-every", "0.05", "--tag", "told", "--cli", str(stand_in)]
-    script = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    waited = time.monotonic()
-    while len(list((work / "runs/told/boards").glob("*.png"))) < 2 and time.monotonic() - waited < 60:
-        time.sleep(0.05)
-    script.send_signal(signal.SIGTERM)
-    said = script.communicate(timeout=120)[0]
-    log = (scratch / "stand-in-told.log").read_text()
-    check(
-        script.returncode == 130
-        and "the run was stopped first" in said
-        and "interrupted" in log
-        and "left playing" in log,
-        f"told to end, the script ended with {script.returncode} and its run was not stopped:\n{said}{log}",
-    )
-    check(not claim.exists(), "told to end, the script left the copy claimed")
+    # Told to end (a caller's timeout, a closed terminal), the script ends its run first.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        tag = f"told-{int(number)}"
+        log = scratch / f"stand-in-{tag}.log"
+        environment = dict(os.environ, STAND_IN="normal", STAND_IN_ASKED="100000", STAND_IN_LOG=str(log))
+        command = [sys.executable, "-B", str(HERE / "program_window.py"), str(game), "--work", str(work), "--boards"]
+        command += ["--start", "1000", "--seconds", "1", "--board-every", "0.05", "--tag", tag, "--cli", str(stand_in)]
+        script = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        waited = time.monotonic()
+        while len(list((work / "runs" / tag / "boards").glob("*.png"))) < 2 and time.monotonic() - waited < 60:
+            time.sleep(0.05)
+        script.send_signal(number)
+        said = script.communicate(timeout=120)[0]
+        check(
+            script.returncode == 130
+            and "the run was stopped first" in said
+            and "interrupted" in log.read_text()
+            and "left playing" in log.read_text(),
+            f"told to end by signal {int(number)}, the script ended with {script.returncode}:\n{said}{log.read_text()}",
+        )
+        check(not claim.exists(), "told to end, the script left the copy claimed")
 
 
 def game_survey(scratch):
@@ -1311,25 +1382,73 @@ def game_survey(scratch):
         done.returncode == 1 and "outside the game" in done.stderr and not (game / "boards").exists(),
         f"game_boards took an output directory inside the game:\n{done.stdout}{done.stderr}",
     )
-    # Told to end in the middle, the survey stops its jobs and leaves nothing.
-    state = scratch / "job-state-told"
-    state.mkdir()
-    environment = dict(
-        os.environ, STAND_IN_STATE=str(state), STAND_IN_PICTURE=str(scratch / "picture.png"), STAND_IN_SLOW="20"
+    # A link is not removed with what it names: an output directory that is one is refused.
+    (scratch / "linked-to").mkdir()
+    (scratch / "linked").symlink_to(scratch / "linked-to")
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(HERE / "game_boards.py"),
+            str(game),
+            "--out",
+            str(scratch / "linked"),
+            "--web-job",
+            str(job),
+        ],
+        capture_output=True,
+        text=True,
     )
-    out = scratch / "survey-told"
-    command = [sys.executable, "-B", str(HERE / "game_boards.py"), str(game), "--out", str(out), "--web-job", str(job)]
-    began = time.monotonic()
-    command += ["--times", "0,60,120,180"]
-    script = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    while not (state / "tried-0").exists() and time.monotonic() - began < 60:
-        time.sleep(0.05)
-    script.send_signal(signal.SIGTERM)
-    said = script.communicate(timeout=60)[1]
     check(
-        script.returncode == 130 and not out.exists() and time.monotonic() - began < 15,
-        f"told to end, game_boards ended with {script.returncode} after {time.monotonic() - began:.0f} s:\n{said}",
+        done.returncode == 1 and "is a symbolic link" in done.stderr and not list((scratch / "linked-to").iterdir()),
+        f"game_boards took a symbolic link for its output directory:\n{done.stdout}{done.stderr}",
     )
+
+    # Told to end, the survey stops the jobs that run, samples no time that still waits, and leaves
+    # nothing: while its first job runs alone, and among several.
+    def told(name, number, times, jobs, quick, wait_for):
+        state = scratch / f"job-state-{name}"
+        state.mkdir()
+        environment = dict(os.environ, STAND_IN_STATE=str(state), STAND_IN_PICTURE=str(scratch / "picture.png"))
+        environment.update(STAND_IN_SLOW="20", STAND_IN_QUICK=quick)
+        out = scratch / f"survey-{name}"
+        command = [
+            sys.executable,
+            "-B",
+            str(HERE / "game_boards.py"),
+            str(game),
+            "--out",
+            str(out),
+            "--web-job",
+            str(job),
+        ]
+        command += ["--times", times, "--jobs", str(jobs)]
+        script = subprocess.Popen(
+            command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+        )
+        began = time.monotonic()
+        while not all((state / f"tried-{seconds}").exists() for seconds in wait_for) and time.monotonic() - began < 60:
+            time.sleep(0.05)
+        time.sleep(0.2)
+        started = sorted(path.name for path in state.glob("tried-*"))
+        signalled = time.monotonic()
+        script.send_signal(number)
+        said = script.communicate(timeout=120)[1]
+        took = time.monotonic() - signalled
+        time.sleep(1)
+        check(
+            script.returncode == 130 and not out.exists() and took < 5,
+            f"told to end ({name}), game_boards ended with {script.returncode} after {took:.1f} s:\n{said}",
+        )
+        check(
+            sorted(path.name for path in state.glob("tried-*")) == started,
+            f"told to end ({name}), game_boards went on to sample times that waited: {sorted(state.glob('tried-*'))}",
+        )
+        running = [path.name for path in state.glob("tried-*") if Path(f"/proc/{path.read_text()}").exists()]
+        check(not running, f"told to end ({name}), game_boards left its jobs running: {running}")
+
+    told("told-first", signal.SIGTERM, "0,60,120,180", 4, "", ("0",))
+    told("told-among", signal.SIGHUP, "0,60,120,180,240,300", 2, "0", ("60", "120"))
 
 
 def pasting(scratch):

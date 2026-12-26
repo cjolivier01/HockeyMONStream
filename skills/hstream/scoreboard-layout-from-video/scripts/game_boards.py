@@ -97,6 +97,9 @@ def run(args):
         raise ValueError(f"{state}/config.yaml is missing: the game has no saved settings")
     if args.out.exists() and any(args.out.iterdir()):
         raise ValueError(f"{args.out} exists and is not empty: name a new directory")
+    if args.out.is_symlink():
+        # A link is not removed with what it names: a failed survey would leave its files there.
+        raise ValueError(f"{args.out} is a symbolic link: name the directory itself")
     out = args.out.resolve()
     if out == game or game in out.parents or out in game.parents:
         raise ValueError("--out must be a directory of its own, outside the game and not above it")
@@ -323,7 +326,8 @@ def main():
     try:
         run(args)
     except KeyboardInterrupt as exc:
-        parser.exit(130, f"game_boards: ended ({exc}); its jobs were stopped and the staged copy removed\n")
+        kept = "the staged copy kept, as asked" if args.keep_job else "the staged copy removed"
+        parser.exit(130, f"game_boards: ended ({exc}); its jobs were stopped and {kept}\n")
     except (OSError, ValueError, yaml.YAMLError, cv2.error) as exc:
         parser.exit(1, f"game_boards: {exc}\n")
 
