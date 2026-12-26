@@ -3425,7 +3425,7 @@ names NVIDIA's converter as the default, which unit 15 cuts.
 | `deepstream_sink_bin.cpp` | No: `cuda_runtime_api.h`, and it carries the tag | NVIDIA's encode, seam 3 | Stays (choice 6) |
 | `deepstream_primary_gie_bin.cpp` | No: `TiledInference.h` is the NVIDIA-only `:tiled_inference`'s | The detector's bin, seam 6: AMD gets a builder of its own | Unit 25 |
 | `deepstream_tracker_bin.cpp` | Yes | It defines `create_tracking_bin`, which seam 6 gives an AMD side. In a shared part only a dependency it lacks refuses it today, and with that named the application's debug category does | Unit 25 |
-| `deepstream_c2d_msg.cpp` | Yes | It calls `nv_msgbroker_connect`, `nv_msgbroker_subscribe`, `nv_msgbroker_disconnect`, `NvDsSRStart` and `NvDsSRStop`, which the pin does not define: a ROCm program that links the shared bins as a shared object stops at them | Seam 9. Unit 13 takes its callers out of the shared files, and it stays NVIDIA's |
+| `deepstream_c2d_msg.cpp` | Yes | It calls `nv_msgbroker_connect`, `nv_msgbroker_subscribe`, `nv_msgbroker_disconnect`, `NvDsSRStart` and `NvDsSRStop`, which the pin does not define: a ROCm program that links the shared bins as a shared object stops at them | Seam 9. Unit 13 took its callers out of the shared file, and it stays NVIDIA's |
 | `deepstream_dsfieldmask.cpp` | Yes | One of the four shared files. It calls `hm::gpu_preview::register_elements` and `renderer_available`, the sink bin's `link_webrtc_rtp_src_to_sink` and `render_playback_realtime`, and the source bin's `link_uri_source_audio_src` | Cuts 17 and 21. Unit 22 compiles it for AMD |
 
 The six call the shared bins (`link_element_to_tee_src_pad`,
@@ -3693,8 +3693,9 @@ given its library, and an edit of each behaviour the new test holds.
 
 Not done here: none of the four shared files builds for AMD;
 `deepstream_dsfieldmask.cpp` stays in NVIDIA's target until its cuts. Nothing
-a ROCm build ships links the parts. The converter's default and the sample
-features' refusal by name are units 15 and 13.
+a ROCm build ships links the parts. The converter's default is unit 15. The
+sample features' refusal by name is unit 22: unit 13 put the features behind
+hooks and refuses nothing.
 
 #### What unit 22 has to do with these targets
 
@@ -4689,10 +4690,11 @@ Not built. Its row is in [the order](#the-order).
 
 Built. Files: `SampleFeatureHooks.h` and `DeepStreamSampleFeatures.cpp`,
 new, beside `deepstream_app.cpp` in `src/apps/hstream-cli`;
-`deepstream_app.cpp`; three tests with their targets,
-`SampleFeatureHooksTest.cpp`, `DeepStreamSampleFeaturesTest.cpp` and
-`SampleFeaturesInProgramTest.py`, and the stand-in adaptor the second
-loads, `StandInMessageAdaptorTest.cpp`; and, for the new source's notice, a
+`deepstream_app.cpp`; four tests' sources with their targets,
+`SampleFeatureHooksTest.cpp`, `DeepStreamSampleFeaturesTest.cpp`,
+`SampleFeaturesInProgramTest.py` and `SampleFeaturesInLibraryTest.cpp`, and
+the stand-in adaptor the second loads, `StandInMessageAdaptorTest.cpp`; and,
+for the new source's notice, a
 line of `third_party/deepstream/MANIFEST`, an entry of the pin's
 `BUILD.bazel` and a line of `scripts/application_files.txt`.
 
@@ -4706,11 +4708,11 @@ was. It names the application's own structs (`AppCtx`, `NvDsConfig`,
 | Hook | `deepstream_app.cpp` asks, from | NVIDIA's side, which is the code that was there |
 | --- | --- | --- |
 | `reset_generation(AppCtx*)` | `reset_pipeline_generation_state`, which `create_pipeline` runs first and `destroy_pipeline` last: after the pipeline's record is cleared, before the context's tables are | Every `c2d_ctx[]` of the context is set to null |
-| `configure_multi_uri_source(NvDsConfig*, NvDsPipeline*)` | `create_pipeline`, for a configuration with `use-nvmultiurisrcbin`: after `create_nvmultiurisrcbin_bin` has made the source, before the source is added to the pipeline | The nine values set on `multi_src_bin.nvmultiurisrcbin` |
+| `configure_multi_uri_source(NvDsConfig*, NvDsPipeline*)` | `create_pipeline`, for a configuration with `use-nvmultiurisrcbin`, whether it lists its sources or has the one group for all of them: after `create_nvmultiurisrcbin_bin` has made the source and, with the one group, the count of sources is set to one, before the source is added to the pipeline | The nine values set on `multi_src_bin.nvmultiurisrcbin` |
 | `add_message_converter(NvDsConfig*, NvDsPipeline*, GstElement** src_elem)` | `create_common_elements`, where a common element was made: after the analytics probe is on its source pad, before the analytics tee is made. FALSE ends the creation | Where the converter is enabled: `nvmsgconv` is made, set, added and linked behind `*src_elem`, and becomes `*src_elem` |
 | `add_and_link_broker_sink(AppCtx*)` | `create_pipeline`, after the common elements, before they are linked to what follows them. FALSE ends the creation | The function of that name, whole |
-| `start_cloud_messages(AppCtx*)` | `create_pipeline`, its last step that can fail, after performance measurement is on. FALSE ends the creation, and `destroy_pipeline` then stops what was started | `start_cloud_to_device_messaging` for each consumer, and its failure's message |
-| `destroy_smart_record(AppCtx*)` | `destroy_pipeline`, under the application's lock and the teardown's watchdog: after the graceful stop, before the pipeline goes to NULL | `destroy_smart_record_bin(&multi_src_bin)` |
+| `start_cloud_messages(AppCtx*)` | `create_pipeline`, its last step that can fail: after performance measurement is on, before the pipeline's synchronous bus handler is installed. FALSE ends the creation with the bus left without that handler, and `destroy_pipeline` then stops what was started | `start_cloud_to_device_messaging` for each consumer, and its failure's message |
+| `destroy_smart_record(AppCtx*)` | `destroy_pipeline`, under the application's lock and the teardown's watchdog, which ends the process when the hook stalls: after the graceful stop, before `destroy_pipeline`'s own request for NULL. The pipeline is in NULL by then, unless the graceful stop could not take it there | `destroy_smart_record_bin(&multi_src_bin)`, which also sets the bin's count of sources to zero, in every teardown |
 | `stop_cloud_messages(AppCtx*)` | `destroy_pipeline`, after the pipeline is gone, before the generation's state is reset | `stop_cloud_to_device_messaging` for each context, which is then null |
 | `element_message(AppCtx*, GstMessage*)` | `bus_callback`, for an element message that the application's own handler did not take and that is not a forced end of the stream. FALSE ends the bus watch | The SDK's three custom messages: a stream added, a stream removed, a reconnect given up |
 
@@ -4743,7 +4745,11 @@ and a build that registers nothing has to turn such a configuration down
 before `create_pipeline`, which is [unit 22](#the-order)'s. NVIDIA's build
 registers its table in every program that makes a pipeline, so no NVIDIA
 launch takes the empty path. `sample_feature_hooks_test` does, in a program
-that compiles `deepstream_app.cpp` without NVIDIA's side.
+that compiles `deepstream_app.cpp` without NVIDIA's side. For seven of the
+eight hooks the empty path is what an NVIDIA launch without the feature
+does. Smart record's is the exception: NVIDIA's hook sets the source bin's
+count of sources to zero in every teardown, and the header says so where a
+side's author reads it.
 
 **State behind the seam.** One piece: the pointer to the registered table.
 It is an inline variable of the header, null in the program's image.
@@ -4846,8 +4852,19 @@ compiles from its directory, and no ROCm target compiles it.
 `deepstream_app.cpp` names nothing of it, so a program links without it and
 its hooks then do nothing in silence; a library would make that easy, since
 a linker drops an archive's member that nothing names.
-`sample_features_in_program_test` holds that the built `hstream-cli` has
-the side.
+Each program of NVIDIA's that compiles `deepstream_app.cpp` and is to have
+the side is held to it. `sample_features_in_program_test` reads the symbols
+of the built `hstream-cli` and of `pipeline_graceful_stop_test`, which takes
+the two sources from one list of the build file with
+`deepstream_sample_features_test`, a test that fails without the side.
+`sample_features_in_guard_test`, manual as its program is, reads
+`configurator_guard`'s. The application's test library is the one place
+where the side is an archive's member: it is linked whole (`alwayslink`),
+and `sample_features_in_library_test` and
+`sample_features_in_static_library_test` ask a program linked from it for
+the registered table, once against the library's shared object and once
+statically. `sample_feature_hooks_test` alone compiles `deepstream_app.cpp`
+without the side, which is its subject.
 
 **What stays in `deepstream_app.cpp`.**
 
@@ -4919,33 +4936,46 @@ of `deepstream_app.cpp` at 2,790 lines and 47% where it read 3,079 and 53%.
 head, they turned out to be further from the sample than the plan knew:
 
 - A configuration with a `message-converter` group, even one switched off,
-  with a sink of the broker's type, with a `message-consumer` group or with
-  `nvds-analytics` ends in an abort while it is parsed: the YAML parser
-  hands those groups' readers the configuration's directory where they
-  want its file.
+  with a `message-consumer` group, with `nvds-analytics`, or with a
+  broker's sink whose group has one of the nine keys it hands to the
+  converter's reader (`msg-conv-config` and its neighbours) ends in an
+  abort while it is parsed: the YAML parser hands those readers the
+  configuration's directory where they want its file.
+- A broker's sink without such a key is taken, and `create_pipeline` then
+  runs `add_and_link_broker_sink`, which links the sink to the analytics
+  tee. With the sink's own converter on, which is its default, `nvmsgconv`
+  has no file to read and the pipeline does not reach PAUSED. With it off
+  (`disable-msgconv: 1`) and a protocol library that answers, the SDK's
+  sample stream plays to its end, with one such sink or with two. With a
+  broker that refuses the connection the pipeline does not reach PAUSED,
+  and with no common element, so no analytics tee, the function refuses
+  the pipeline with its own message.
 - A key-file configuration, the form the sample's own files have, is
   refused before it is parsed: the asset stage reads every `-c` file as
   YAML, and the launch ends with status 3.
-- `use-nvmultiurisrcbin: 1` starts. The YAML form has no list of sources
-  for it, its REST server does not start in this application, and it idles
+- `use-nvmultiurisrcbin: 1` starts, in the branch of a listed source: the
+  YAML form reads `source0` and has no group for all sources. The element
+  is given its nine values there. The YAML form has no list of streams for
+  it, its REST server does not start in this application, and it idles
   until it is interrupted, so no stream is added and no custom message
   comes.
 - An RTSP source, which smart record needs, faults at its first decoded
   pad.
 
-So of the five only the start of `nvmultiurisrcbin` runs in the built
-application, and each of the others ends the same way at base and head
-before its own lines are reached. What a launch does run of the moved code
-is each hook's lines for no feature, in every launch that makes a
-pipeline: the contexts' reset, the converter's and the consumers' tests of
-the configuration, the loop over the sinks, `destroy_smart_record_bin`, the
-loop over the contexts at the stop, and the three predicates for an
-element message nobody took. The `nvmultiurisrcbin` launches run the
-source's nine values too, and the RTSP launch reaches `Pipeline ready`,
-past `create_pipeline`'s hooks, before it faults. The rest only
-`deepstream_sample_features_test` runs, below, on the SDK's own elements
-and messages: the three custom messages, the converter, a broker's sink,
-and the consumers' start and stop.
+So two of the five run moved lines of their own in the built application:
+a broker's sink, as far as `add_and_link_broker_sink` and the elements it
+links, and `nvmultiurisrcbin`, as far as its nine values. The measure below
+has launches of both, base beside head. Each of the other three ends the
+same way at base and head before its own lines are reached. What every
+launch that makes a pipeline runs of the moved code is each hook's lines
+for no feature: the contexts' reset, the converter's and the consumers'
+tests of the configuration, the loop over the sinks,
+`destroy_smart_record_bin`, the loop over the contexts at the stop, and the
+three predicates for an element message nobody took. The RTSP launch
+reaches `Pipeline ready`, past `create_pipeline`'s hooks, before it faults.
+The rest only `deepstream_sample_features_test` runs, below, on the SDK's
+own elements and messages: the three custom messages, the converter, and
+the consumers' start and stop.
 
 **Where the lines of `deepstream_app.cpp` stand.** The file is 2,790
 lines, 289 fewer. A line that unit 11's head has at L stands at:
@@ -4969,20 +4999,35 @@ lines, 289 fewer. A line that unit 11's head has at L stands at:
 A line number this document gives for the file, which is of `a565d5625`,
 is 24 lower than L: the notice came after it.
 
-**The tests.** Three targets of `src/apps/hstream-cli`, NVIDIA-only, in the
-ordinary suite. None needs a GPU. A failed expectation ends its case with
-its message, and the cases after it still run.
+**The tests.** Six targets of `src/apps/hstream-cli`, NVIDIA-only, five in
+the ordinary suite and one manual. None needs a GPU. A failed expectation
+ends its case with its message, and the cases after it still run.
 
-- `sample_feature_hooks_test` compiles `deepstream_app.cpp` without
-  NVIDIA's side, which is what a build without the features is. With
-  nothing registered it runs the bus handler on an element message, a
-  teardown of a pipeline that ran, and `create_pipeline` and
-  `destroy_pipeline` of a configuration without sources, and holds that
-  each goes through. With a table that records its calls it holds which
-  hooks are asked and in which order, with and without
-  `use-nvmultiurisrcbin`, where each stands among the application's own
-  steps, by marks the neighbouring steps leave, and that a hook that fails
-  ends the creation.
+- `sample_feature_hooks_test` compiles `deepstream_app.cpp` without NVIDIA's
+  side, which is what a build without the features is. With nothing
+  registered it runs the bus handler on an element message, a teardown of a
+  pipeline that ran, and `create_pipeline` and `destroy_pipeline` of four
+  configurations: the application's own source bin and `nvmultiurisrcbin`,
+  the second with the one group for all sources and with a listed source,
+  with performance measured and not. It holds that each goes through. With a
+  table that records its calls it holds which hooks are asked and in which
+  order, and where each stands among the application's own steps, by what
+  the hook finds at its moment: the pipeline's record cleared and the
+  context's tables not yet; the source made, not yet in the pipeline, with
+  one source counted; the analytics probe on and no tee; the tee made and
+  the demuxer unlinked; everything linked, performance measurement enabled
+  where the configuration asks for it, and the pipeline's synchronous bus
+  handler not yet installed; the pipeline in NULL under the application's
+  lock; the pipeline gone and the generation's state not yet reset. The
+  teardown of a pipeline that ran is run in a pipeline that counts its
+  requests for NULL: one when smart record's hook is asked, the graceful
+  stop's, and one more after it. A hook that fails ends the creation and
+  leaves the bus without the handler. A hook of smart record that stalls is
+  ended by the teardown's watchdog, with its status and its words: that case
+  runs in a child process. A table with one member asks that member at its
+  place and no other, for each of the eight. A recording hook that is handed
+  another context than the one under test writes that down and reads nothing
+  of it.
 - `deepstream_sample_features_test` links NVIDIA's side. It holds that the
   table is registered before `main`; the three custom messages, made by
   the SDK's own constructors, with the sensor records they add and remove,
@@ -5010,8 +5055,14 @@ its message, and the cases after it still run.
   base and head alike, where a `create_pipeline` fails after its consumers
   started.
 - `sample_features_in_program_test` reads the symbols of the built
-  `hstream-cli` and fails unless the program defines the table, the static
-  initialiser that registers it and two functions of the moved code.
+  `hstream-cli` and of `pipeline_graceful_stop_test`, and fails unless each
+  defines the table, the static initialiser that registers it and two
+  functions of the moved code. `sample_features_in_guard_test`, the manual
+  one, is the same test of `configurator_guard`.
+- `sample_features_in_library_test` and
+  `sample_features_in_static_library_test` are one source linked from the
+  application's test library in the two ways. Each fails unless a table with
+  all eight hooks is registered in it.
 
 **Single edits.** The list is made by rule, and was made before one was
 run: 268 edits, by the script the cut units share, at `299443ea3`. Every
@@ -5068,6 +5119,35 @@ program does as it was, and no check holds them. By line of
 - `:343`: the count of consumers is tested before the loop over them.
   Made always true, a count of zero does not enter the loop.
 
+What the script's operators do not make is the order of two statements, a
+call moved into a branch, a member taken for its neighbour, and an argument.
+A reviewer's edits of those kinds, by hand, found seven that passed every
+test: five moves of a hook's call in `deepstream_app.cpp` (smart record's
+hook after `destroy_pipeline`'s own request for NULL, and before the
+watchdog; the cloud start before the performance block, and after the bus
+handler; the source's hook only where no source is listed), a place of the
+header that looked at another member's presence, and the value handed to
+`batch-size`. An eighth, a null context handed on, failed only by a fault
+of the test's own recorder, where an expectation belonged.
+`sample_feature_hooks_test` gained the marks
+and cases its paragraph above tells, and a list of 34 such edits, written
+before one was run, was run by the shared runner at `9abd489eb`, each test
+inside the runner's container: 13 orders and branches of
+`deepstream_app.cpp`, 15 members and arguments of the header, 5 lines of the
+build file that take NVIDIA's side from a program that is to have it, and
+the value. 33 fail, each with a failed expectation that names its case. The
+one that passes is the value handed to `batch-size`,
+`DeepStreamSampleFeatures.cpp:386`: the installed SDK's `nvmultiurisrcbin`
+has no property of that name, so the sample's line sets nothing and GLib
+says so, at base and head; the test holds that the property is named, and
+the value only with an SDK whose element has it. At the same commit the
+header's 45 by rule were made and run again, since its comments changed,
+with the outcome they had, 4 that do not build and 41 that fail, and the
+twenty above pass as they did. `9abd489eb` is the branch's code with master
+`731ce30ce`; the head differs from it in the plan and in two test sources of
+unit 11's that master brought, and the three files that are edited, the
+build file and the unit's tests are the same blobs.
+
 Before the shared script was there, a list of 142 written by hand was run:
 141 edits of the three files at `c4cd67452` and `563904799`, and one of
 the build file at `363f37d73`. Each fails a test. Two of the 141 had passed
@@ -5077,7 +5157,9 @@ when every source gave up. The one of the build file leaves NVIDIA's side
 out of the application's target: the two function-level tests pass under
 it and `sample_features_in_program_test` fails.
 
-**Measure.** Unit 11's head against the head, by the gate every cut shows.
+**Measure.** The base against the head, by the gate every cut shows. The
+base was unit 11's head while that unit was open, and is master since it
+landed.
 The application was measured with the base at `9abdec612` and the head at
 `fbd1f95d9`, which is not in the branch: it is the unit's first commit,
 `6fc4102ed`, less thirty lines of one test's source, with the application's
@@ -5134,6 +5216,100 @@ merged base and at the merged head alike. Measured again there:
 The Jetson's tables, the sessions and the feature launches were not made
 again: master's changes are in base and head alike there.
 
+The first round of review and a third merge came after that. `73cc21eaf` and
+`ed71e2819` give the tests their marks and cases and the build file its
+rule, and change nothing of the application's sources but comments of the
+header. The gate was started with master at `731ce30ce`, where it held unit
+9's four parts of `src/apps/apps-common` and the scoreboard's fit for one
+game: at `27fad710e`, which is the merged base above with that master, and
+`9abd489eb`, the branch with it. Neither is in the branch, because unit 11
+then landed on master and the branch holds master `1f0578aa7` by one merge,
+`6f8ae55b5`: the base is master itself. Base and head each differ from the
+earlier pair in two test sources of unit 11's and this document, and
+`hstream-cli` is the same bytes at `27fad710e` and at master, and at
+`9abd489eb` and at the head, on x86-64 and on the Jetson. So what was made
+at the earlier pair is of the same programs: the comparison by symbol on
+both architectures, the unit's tests on the Jetson, and the single edits. At
+master and at the head:
+
+- the outputs, in the same roots: on x86-64 9,092 of master's 9,121 are the
+  same bytes at the head; 27 differ, which are the files they were less the
+  test library's two archives; those two are only master's, because the
+  library is linked whole now and its archives have another name; and 76 are
+  only the head's, the new source's objects, the tests with their files and
+  the stand-in adaptor. Under ROCm 8,663 of 8,673 are the same bytes and the
+  ten that differ are the ten. The compile command lines both have are
+  identical, 1,898 on x86-64 and 1,630 under ROCm. Of the 1,461 link and
+  archive command lines both have on x86-64, 1,457 are identical and four
+  gain the new object and nothing else, which are `hstream-cli`,
+  `configurator_guard`, `pipeline_graceful_stop_test` and the test library's
+  shared object, and under ROCm the 1,445 are identical;
+- the tests: the CUDA suite, 440 pass, 8 are skipped and none fails, at
+  `9abd489eb` and again at the head; the manual test of
+  `configurator_guard`; the ROCm test set, 377 pass, 71 are skipped and none
+  fails; the target kinds, with 1,048 of the rules in a ROCm build at master
+  and at the head, which leaves out nine of the unit's rules as NVIDIA's
+  where it left out six, and 1,194 at master and 1,203 at the head in a
+  CUDA build, the nine more;
+- the reference run in turn, with the device's compute programs read at the
+  start and at the end of every run, and a pair set aside where another
+  program held 300 MiB or more at any of its four readings. In the standard
+  profile 17 pairs were made in four holds of the device and 16 count: nine
+  of the two programs in their clones, of ten made, with one set aside for
+  another work's test that held 386 MiB as the head's run ended, and seven
+  from one place, the program file swapped for each launch as for the
+  start-up below. The head less the base, in fps: in the clones -0.044,
+  -0.184, -0.220, -0.242, -2.548, +3.646, -0.098, +0.020 and +0.027; from
+  one place -0.019, -0.043, -0.499, +1.318, -0.254, -0.048 and -0.079. In
+  the low profile four pairs were made and three count, the first having
+  another unit's application on the device, 4,869 MiB, as the base's run
+  began: +0.057, +0.497 and +1.143. The run's own comparison over the
+  pairs that count is within the budget in each set. The head is the
+  slower one in 12 of the 16 standard pairs and the faster one in the 3
+  low ones, and what sets a pair's runs apart is a short interval. The
+  application prints a progress record every five seconds, a run's rate is
+  the video between its first record and its last over the time between
+  them, and an interval delivers 385 frames, give or take one, unless
+  something holds the run up. Of the standard runs, 5 of master's 17 and 8
+  of the head's 17 have an interval that is 4 to 143 frames short, at any
+  place of the run; of the low runs, 4 of master's 4 and 2 of the head's 4.
+  The 12 standard runs of master without one have a median of 77.352 fps,
+  from 77.284 to 77.481, and the 9 of the head 77.306, from 77.292 to
+  77.468. In the 7 standard pairs where neither run has one the head less
+  the base is -0.098, -0.079, -0.044, -0.043, -0.019, +0.020 and +0.027
+  fps, median -0.043, which is 0.06% and under two frames of a run;
+- the launches that reach two of the features, with no game, base beside
+  head, two rounds with the side that goes first changing, 28 launches, no
+  compute program on the device before or after any. A broker's sink
+  without a key of the converter, with the unit's stand-in adaptor as its
+  protocol library: with the sink's converter on, status 13 at both, where
+  `nvmsgconv` has no file and the pipeline does not reach PAUSED, after the
+  adaptor was asked to connect and to disconnect; with the converter off,
+  and with two such sinks, the SDK's sample stream plays to its end with
+  status 0 at both, and the adaptor is asked to connect and to disconnect
+  once for each sink; with a broker that is not there, status 13 at both,
+  `Could not configure supporting library`, after two refused connections;
+  with no common element, status 13 at both and the function's own message,
+  `broker added without analytics`, printed by `add_and_link_broker_sink`
+  at line 1486 of `deepstream_app.cpp` at master and at line 186 of the new
+  source at the head. `nvmultiurisrcbin` with a listed source idles to the
+  time limit at both, after GLib's complaint that the element has no
+  property `batch-size`, which is one of the nine the hook sets. Each launch
+  prints the same lines at base and head, and the adaptor's log is the same
+  bytes. In the three configurations that play, the one with no feature
+  among them, lines that different threads print change places from one
+  launch to the next, between a side's two launches as between the sides,
+  and in one launch of master with no feature another thread's lines stand
+  between the words of one line. By elements and links the graphs are the
+  same in all 28 comparisons, 24 of them of launches that left dumps;
+- how often the bus handler reaches the hook's place, by a preloaded
+  counter in front of the SDK's `gst_nvmessage_is_stream_add`, which is the
+  first call at that place at both commits: 8 times in a run of the
+  reference command cut to ten seconds, at master and at the head, two runs
+  of each, every time on the process's first thread.
+
+The gate's parts, each with its first measure:
+
 - *Built.* `//...` and `configurator_guard`, a base and then its head in
   one clone and one output root, with no cache, every output hashed. A
   root's first snapshot is built from nothing. A later commit is built in
@@ -5188,6 +5364,25 @@ again: master's changes are in base and head alike there.
   for the one new exported symbol, the low bits of addresses, and its stub
   for the Cortex-A53's erratum 843419, which follows where an `adrp` lands
   and which six functions have only at the base and five only at the head.
+  Those tables are of builds with `__LINE__` fixed. As shipped, five more
+  functions of `deepstream_app.o` differ, each only by the immediate of a
+  line number that one of its messages prints, with its size unchanged: four
+  pad probes, which run once a buffer, `analytics_done_buf_prob` (187 bytes
+  on x86-64, 216 on the Jetson), `gie_processing_done_buf_prob` (1,769 and
+  1,612), `gie_primary_processing_done_buf_prob` (499 and 448) and
+  `no_primary_detection_snapshot_buf_prob` (418 and 428), and
+  `create_processing_instance` (2,181 and 2,192). So as shipped 44 of the
+  base's 54 functions are the same on x86-64 and 37 of 45 on the Jetson, and
+  the edited ones measure: `bus_callback` 2,715 bytes where it was 4,269 on
+  x86-64 and 2,420 where it was 3,756 on the Jetson, `create_pipeline`
+  12,730 where it was 13,534 and 13,380 where it was 14,080,
+  `destroy_pipeline` 1,489 where it was 1,504 and 1,548 where it was 1,552.
+  The shipped `hstream-cli` has 752 bytes more code on x86-64, 8,068,130
+  where it had 8,067,378, in a file 952 bytes larger; on the Jetson 904
+  more, in a file 1,360 larger. The shipped figures and the three
+  comparisons made again, without optimisation, line-fixed and as shipped,
+  are of the commits that hold master `731ce30ce`, on both architectures;
+  the first two give the counts above.
 - *What a hook costs.* None of the eight is on a buffer's path: no pad
   probe and no element's function calls one. Seven run once for a pipeline.
   `element_message` runs in the bus handler, for an element message that
@@ -5195,9 +5390,10 @@ again: master's changes are in base and head alike there.
   table's pointer, tests it and the member, and calls through it, before
   the three calls into the SDK that the base made at the same place.
   A run of the reference command cut to ten seconds posts 31 element
-  messages on its buses at base and head alike, among 3,263 messages: the
-  hook is asked a few tens of times in a run, not once a frame. The
-  reference run is the measure.
+  messages on all the buses of its bins at base and head alike, among 3,263
+  messages, and the handler reaches the hook's place 8 times: the hook is
+  asked a handful of times in a run, not once a frame. The reference run
+  is the measure.
 - *Tests.* The CUDA suite on the RTX 4090's host, whole, seven times as the
   work went up to `299443ea3`, beside other units' builds. At `363f37d73`
   434 pass, 8 are skipped and none fails, the three new tests among the
@@ -5232,7 +5428,9 @@ again: master's changes are in base and head alike there.
   at `e993b64b9` and at `363f37d73` alike, and leaves out six more at the
   second as NVIDIA's, which are the three tests, two rules of CUDA
   dependencies and the stand-in library; a CUDA build has those six more,
-  1,187 rules where it had 1,181. Every
+  1,187 rules where it had 1,181. The ROCm checks of the two bases,
+  `e993b64b9` and `ce96e5e68`, were made once more in one job with their
+  heads', and give the same counts. Every
   output of the ROCm build at `b65141e84` is the same bytes as at
   `299443ea3`.
 - *The reference run*, RTX 4090, three runs a side back to back. Standard
@@ -5244,6 +5442,33 @@ again: master's changes are in base and head alike there.
   The device's peak reading is 5,007 MiB in each of the six low runs, and
   7,347 or 7,738 MiB in the standard ones, each value at both sides: other
   jobs use the GPU beside a run.
+- *Start-up*, from the `HSTREAM_TIMING scope=startup` records, as paired
+  differences in turn. In the 18 pairs of the reference runs in turn up to
+  `ce96e5e68` and `d0a1cdbdd`, a base's run and a head's one after the
+  other with the base first in 12, the head less the base: `process`, from
+  the kernel's start of the process to the first stage, which is where the
+  registration's one store is, is longer at the head in 10 of 18, median
+  +3.4 ms; `pipeline`, in which `create_pipeline` asks four of the hooks,
+  in 15 of 18, median +15.5 ms; the steps' sum in 11 of 18, median +101 ms,
+  from -3,484 to +1,372, the large ones in `stitching` and `configuration`,
+  which this unit does not touch. In those runs each program stood in its
+  own clone. So at `ce96e5e68` and `d0a1cdbdd` the two programs were
+  launched from one place as well, the program file swapped for each
+  launch, so that the path, the runfiles, every plugin and every library
+  are the same files for both, beside the same two programs in their
+  clones: 60 rounds of four launches of the reference command cut to one
+  second, the order moving every round, in three holds of the device.
+  `pipeline`, head less base, from one place: longer in 30 rounds and
+  shorter in 29, median +0.2 ms, with a 95% interval of the median from
+  -8.0 to +5.1; in the clones 32 and 28, +1.8 ms, from -5.9 to +10.6. In the
+  20 rounds of the one hold with nothing else on the host: from one place
+  7 and 13, -11.1 ms, from -23.0 to +1.9; in the clones 14 and 6, +18.3 ms,
+  from +0.3 to +22.7. Where a difference shows it has the sign of the
+  reference runs in the clones and the other sign from one place: the
+  `pipeline` step goes with the place a program stands in, not with the
+  program. `process` from one place: +2.3 ms, 34 longer and 25 shorter. In
+  the session recordings, 58 a side, the head's `pipeline` median is the
+  lower one in each of the five sessions.
 - *Sessions*, with the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
   `0717213b7`, which was in review; the gate is recorded again with the
@@ -5285,7 +5510,9 @@ again: master's changes are in base and head alike there.
   the 13 comparisons whose launches left dumps, base against head and a
   side against itself; the launches of the other 12, the four that abort
   and the key-file ones, leave none. A broker that is there could not
-  change a launch that ends before a broker is asked for.
+  change those launches, which end before a broker is asked for. The
+  launches that do reach a broker's sink and the source's nine values came
+  with the first round of review and are above.
 - *The Jetson.* The build and the comparison by symbol are above. The
   three new tests and `pipeline_graceful_stop_test` pass there. Three sessions,
   three recordings a side, after a first launch of each side in new scratch
@@ -5314,10 +5541,14 @@ again: master's changes are in base and head alike there.
   replaced. One line of the Jetson's decoder,
   `VideoErrorInfo_OutputBufferUnavailable`, comes where `q` stops it in
   one of eleven `keys` recordings of the base and two of eleven of the
-  head. No reference run and no 4K archive were made on the Jetson.
+  head. No reference run and no 4K archive were made on the Jetson. At
+  the commits that hold master `731ce30ce` the application was built there
+  again at base and head for the comparison by symbol, and the unit's five
+  tests of the suite and `pipeline_graceful_stop_test` pass; the hash table
+  and the sessions were not made again.
 - *Single edits.* The 268 above: of the 264 that build, 244 fail a test of
   the repository and 20 leave the program's behaviour as it was, each
-  named by its line.
+  named by its line. Of the 34 by hand, 33 fail and one is named.
 
 Not done here: no AMD side is written, and nothing an AMD build compiles
 changes. [Unit 22](#the-order) links the application without NVIDIA's side
