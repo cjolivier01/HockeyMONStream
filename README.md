@@ -291,10 +291,12 @@ scripts/side_by_side_video.py before.mp4 after.mp4 clip.mp4 --start 00:10:00 --d
 
 Start and duration accept seconds or `HH:MM:SS[.fraction]`. Without them, the
 output covers both videos from the beginning until the shorter video ends.
-An FFmpeg before version 7 does not stop there while the audio is padded, so
-with one the script ends the padding itself, five seconds past the shorter
-video's probed end: a recording whose probed length is more than that short of
-its pictures, such as transport streams joined end to end, is cut there.
+An FFmpeg before version 7.1 does not stop there while the audio is padded
+(4.4, 5.1, 6.0, 6.1 and 7.0 were tried), so with one the script ends the
+padding itself, five seconds past the shorter video's probed end. A recording
+whose probed length is more than that short of its pictures, such as transport
+streams joined end to end, is cut there, and with FFmpeg 5.1 and 4.4 the audio
+runs those five seconds past the video.
 Equal-sized panes preserve aspect ratios with black padding and no upscaling.
 The canvas is at most 7680×4320: two 4K 16:9 inputs produce 7680×2160. Use
 `--max-size 3840x2160` for a smaller limit.

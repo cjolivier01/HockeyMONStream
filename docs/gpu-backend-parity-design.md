@@ -1558,7 +1558,7 @@ application replaces both:
   matrix started its pipeline was not forwarded), `workflow_setup_test` (the
   `collect()` race) and `//scripts:side_by_side_video_test` (FFmpeg 6.1 does
   not end the script's padded audio at `-shortest`, so the script never
-  returned on Ubuntu 24.04; for an FFmpeg before 7 it ends the padding itself
+  returned on Ubuntu 24.04; for an FFmpeg before 7.1 it ends the padding itself
   now). So has `hstream_ui_test`'s
   loss of `test_game_setup`, a click on a button the window had fenced.
   `paced_playback_test` still loses PCM when every processor is busy for
