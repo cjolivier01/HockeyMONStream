@@ -221,6 +221,7 @@ class QtSource:
         # How often help is set on a member, whatever expression reaches it:
         # `s.rink` where a dialog is built and `rink` inside its methods.
         self.member_sets = {}
+        self.member_help = {}
 
         def widget(position, target):
             return widgets.setdefault(
@@ -245,8 +246,10 @@ class QtSource:
                 found["function"] = function(position)
                 found["local"] = scope(position, target) != -1
             elif kind in ("tip", "help"):
-                widget(position, target)["help"].append(
-                    (function(position), cpp_string(match["text"]))
+                found = widget(position, target)
+                found["help"].append((function(position), cpp_string(match["text"])))
+                self.member_help.setdefault(found["member"], []).append(
+                    cpp_string(match["text"])
                 )
             elif kind == "set":
                 found = widget(position, target or match["helped"])
@@ -312,16 +315,20 @@ class QtSource:
         """The one text the control shows on hover.
 
         Help set by object name is set last and wins. Otherwise the control
-        must be given exactly one text, where it is built: a control whose
-        help changes with its state has no single text to share. `built`
-        asks for the text such a control is built with, the first of its
-        states.
+        must be given exactly one text: where it is built, or, for a member,
+        in the one statement of the file that sets its help at all. A
+        control whose help changes with its state has no single text to
+        share. `built` asks for the text such a control is built with, the
+        first of its states.
         """
         if name in self.table:
             return self.table[name]
         found = self.widget(name)
         texts = [text for where, text in found["help"] if where == found["function"]]
         given = found["set"] if found["local"] else self.member_sets[found["member"]]
+        if not texts and given == 1 and not found["local"]:
+            # Set once, with one literal, in the method that also enables it.
+            texts = [text for text in self.member_help.get(found["member"], [])]
         if len(texts) != 1 or (given != 1 and not built):
             raise ValueError(
                 f"Qt control {name} is given {given} hover texts in "
@@ -482,6 +489,7 @@ def control_help(root, specs):
             stitchExperimentCameraConfiguration stitchExperimentCameraAutoFov
             stitchExperimentEpipolarRansac stitchExperimentHomographyConsistency
             stitchExperimentPreferPlayerFrames stitchExperimentBlendFeather
+            startStitchExperimentBatchButton
             """,
         ),
         (
@@ -492,6 +500,13 @@ def control_help(root, specs):
             """,
         ),
         (scoreboard_camera, "scoreboardCameraOffset"),
+        (
+            QtSource(root / (UI + "ScoreboardTeamsDialog.cpp")),
+            """
+            scoreboardCatalogTeam scoreboardAddTeamButton
+            scoreboardEditTeamButton scoreboardDeleteTeamButton
+            """,
+        ),
     ):
         for name in names.split():
             result[name] = source.help(name)
