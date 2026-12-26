@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Four of its
+under "Route 1, if chosen". It is ahead of implementation. Five of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -43,10 +43,10 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `e76006f41`
-when this was last changed, with unit 3 on top of it. Nothing after
+Master has moved since, to `722dd9af8`
+when this was last changed, with unit 4 on top of it. Nothing after
 `a565d5625` changes the four shared files, so their counts and line numbers
-hold there too. Of the 70 files measured thirty-two have changed, counted
+hold there too. Of the 70 files measured fifty-one have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
 of December 24, 2026 changed `A/WebRtcSignaling.cpp`: this document's
@@ -59,8 +59,15 @@ for those are of the files as they were at `a565d5625` too.
 [Unit 3](#unit-3-rebuild-the-models-headers) gave seventeen headers the two
 opening comments of a rebuilt file and changed nothing below them: this
 document's counts for those hold, and each of their lines stands twelve
-lines lower than it did, twenty-four in `deepstream_sources.h`. The other 38
-are as they were. The tables stay as they were
+lines lower than it did, twenty-four in `deepstream_sources.h`.
+[Unit 4](#unit-4-rebuild-the-parsers) gave nineteen parsers the same two
+comments and changed one line below them in each of two: this document's
+counts for the nineteen hold but for those two lines, which the tables
+count as earlier-only and which are the base's text now, and each of
+their lines stands twelve lines lower than it did, twenty-four in the four
+that carried no notice, and thirteen between the two places of the
+declaration that moved in the consumer's parser. The other 19 are as they
+were. The tables stay as they were
 measured then, each with its commit and its rule above it; the script that
 unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under

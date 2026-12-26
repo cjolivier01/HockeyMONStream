@@ -130,8 +130,7 @@ second comment cut down to the path passes both. Nothing holds that the file
 named is the right one either: a file whose comment and whose line of the
 manifest both name another file of the pinned commit, with that file's hash,
 passes both. Thirty-five of the thirty-six are built on the file of the
-pinned commit
-that shares the most code with them, by the measure of
+pinned commit that shares the most code with them, by the measure of
 `scripts/application_residue.py`, and that was read off its output by hand:
 sixteen of the seventeen headers, and each of the nineteen parsers, whose
 upstream file is also the sample's file of its own name.
