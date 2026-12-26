@@ -970,7 +970,7 @@ application replaces both:
   progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
   successful". The next start, with the engine cached, ran. The Jetson Orin
   did the same after a ten-minute build.
-- **On the Jetson the reference run's command faults on the GPU.** Asked for
+- **On the Jetson the reference run's command faulted on the GPU.** Asked for
   the reference recording's 4K Program archive
   (`--enable-sinks=ENCODE_PROGRAM_4K_FILE`) on the Jetson AGX Orin,
   `hstream-cli` at `6994a8a76` makes its first batch, and a few seconds later
@@ -991,8 +991,13 @@ application replaces both:
   frames per second, with no GPU error. One more launch asked for the
   archive, for five seconds of video at `60c742f38`: it built the detector's
   engine first and its stall watchdog ended it before a first batch, so it
-  says nothing of the fault. Which stage writes outside its mapping was not
-  looked for, nor which of the two differences matters.
+  says nothing of the fault. Which stage wrote outside its mapping was not
+  looked for then, nor which of the two differences matters.
+  [Stitched archive resolution](stitched-archive-resolution.md) has what was
+  found since: the SDK's converter on the GPU, asked for the baseline's
+  `algo2` filter with a change of size and of format in one request. The
+  Jetson converts every archive on VIC now, and the reference run has still
+  to be made there.
 - **The NVIDIA runner's published MP4 carries the working file's clock.** Its
   working container is Matroska, whose tick is a millisecond, and the
   finalizer's stream copy keeps those times: 60 frames of a 60000/1001

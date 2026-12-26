@@ -3641,20 +3641,23 @@ the branch. They stand for this head because the files they loaded are this
 head's: `hstream-cli` and the plugins, built at the head in the clone that was
 measured, have the SHA-256 they had, on the RTX 4090's host and on the Jetson.
 On the Jetson the rule's half is not met. With the reference run's command the
-base's own `hstream-cli` takes a GPU fault a few seconds after its first
-batch, two tries of two ([Seen along the
-way](gpu-backend-parity-design.md#seen-along-the-way)), so there is no base to
-hold a head to; the head made no frame with the archive either, its one launch
-with it having built the detector's engine and been ended by the stall
+base's own `hstream-cli` took a GPU fault a few seconds after its first batch,
+two tries of two ([Seen along the
+way](gpu-backend-parity-design.md#seen-along-the-way)), so there was no base
+to hold a head to; the head made no frame with the archive either, its one
+launch with it having built the detector's engine and been ended by the stall
 watchdog before a first batch. What stands in its place is the objects' and
 the relinked files' equality above, and one measure that is not the reference
 run: with `FAKE` in place of the 4K archive and the cropper's scoreboard off,
 20 s of video three times a side gave 7.868 against 7.799 frames per second,
 which `compare` holds, with noise floors of 12.8% and 11.8% on a host that
 other work shares. It cannot show a loss under that floor, and it shows
-nothing of the encoder. The Jetson's half of the rule is owed: the reference
-run is made there, base and head of this unit, once master's program no longer
-faults. The CUDA suite ran at the unit's first cut: 429 of 430 tests pass, and
+nothing of the encoder. The Jetson's half of the rule is owed. The fault was
+found since in the SDK's converter on the GPU, and the Jetson converts every
+archive on VIC now ([Stitched archive
+resolution](stitched-archive-resolution.md)); the reference run has still to
+be made there, base and head of this unit on a master with that change. The
+CUDA suite ran at the unit's first cut: 429 of 430 tests pass, and
 `runtime_worker_test` missed a time limit once beside other builds, passes
 alone three times, and its outputs are the base's bytes. No suite was run at
 the base, so that one test is held by those two facts and not by a base's
