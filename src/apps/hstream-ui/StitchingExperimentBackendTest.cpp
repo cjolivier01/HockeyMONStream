@@ -214,9 +214,12 @@ bool imported_recordings(const fs::path& root) {
     fs::create_symlink(recordings / "right.mp4", game / right_alias);
     return game;
   };
-  const auto refused = [&](const fs::path& game, absl::StatusCode code, const char* message) {
+  // Each refusal is held by its status and by the words it answers with.
+  const std::string outside = "must be inside the selected game";
+  const auto refused = [&](const fs::path& game, absl::StatusCode code, const std::string& said, const char* message) {
     const auto workspace = CreateStitchingExperimentWorkspace(game, experiments, settings, 1);
-    if (workspace.ok() || workspace.status().code() != code) {
+    if (workspace.ok() || workspace.status().code() != code ||
+        std::string(workspace.status().message()).find(said) == std::string::npos) {
       std::cerr << (workspace.ok() ? "a candidate was created" : workspace.status().ToString()) << '\n';
       return expect(false, message);
     }
@@ -248,6 +251,7 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       workspace->game_directory,
       absl::StatusCode::kInvalidArgument,
+      outside,
       "a candidate's links under the import directory are not imports");
   const auto copy = CreateStitchingExperimentEditableCopy(*workspace, experiments, 2);
   ok &= expect(copy.ok(), "a candidate of imported recordings can be copied like any other");
@@ -277,17 +281,19 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       other,
       absl::StatusCode::kInvalidArgument,
+      outside + ": _hockeymon/inputs/left.mp4",
       "a link out of the game from private state other than the import directory must be refused");
 
   other = by_role("imported-unknown-role", "_hockeymon/hstream-ui/top/left.mp4");
   fs::create_directories(other / "_hockeymon/hstream-ui/top");
   fs::create_symlink(recordings / "left.mp4", other / "_hockeymon/hstream-ui/top/left.mp4");
-  ok &= refused(other, absl::StatusCode::kInvalidArgument, "the import directory has Left, Center and Right only");
+  ok &= refused(
+      other, absl::StatusCode::kInvalidArgument, outside, "the import directory has Left, Center and Right only");
 
   other = by_role("imported-nested", "_hockeymon/hstream-ui/left/more/left.mp4");
   fs::create_directories(other / "_hockeymon/hstream-ui/left/more");
   fs::create_symlink(recordings / "left.mp4", other / "_hockeymon/hstream-ui/left/more/left.mp4");
-  ok &= refused(other, absl::StatusCode::kInvalidArgument, "an import is a link directly under its role");
+  ok &= refused(other, absl::StatusCode::kInvalidArgument, outside, "an import is a link directly under its role");
 
   // The role directory is a link to a directory of links: the recording's
   // own name is as the import makes it, the directory above it is not the game's.
@@ -298,21 +304,32 @@ bool imported_recordings(const fs::path& root) {
   fs::remove(other / "_hockeymon/hstream-ui/left");
   fs::create_directory_symlink(links, other / "_hockeymon/hstream-ui/left");
   ok &= refused(
-      other, absl::StatusCode::kInvalidArgument, "a recording reached through a linked role directory must be refused");
+      other,
+      absl::StatusCode::kInvalidArgument,
+      outside,
+      "a recording reached through a linked role directory must be refused");
 
   other = by_role("imported-linked-role-of-files");
   fs::remove(other / "_hockeymon/hstream-ui/left");
   fs::create_directory_symlink(recordings, other / "_hockeymon/hstream-ui/left");
   ok &= refused(
-      other, absl::StatusCode::kInvalidArgument, "a file in a linked role directory is no link the import made");
+      other,
+      absl::StatusCode::kInvalidArgument,
+      outside,
+      "a file in a linked role directory is no link the import made");
 
   other = by_role("imported-not-a-video");
   fs::create_symlink(recordings / "notes.txt", other / left_alias);
-  ok &= refused(other, absl::StatusCode::kInvalidArgument, "an import that ends at something other than a video");
+  ok &= refused(
+      other,
+      absl::StatusCode::kInvalidArgument,
+      "resolves to an unsupported file",
+      "an import that ends at something other than a video");
 
   other = by_role("imported-dangling");
   fs::create_symlink(recordings / "removed.mp4", other / left_alias);
-  ok &= refused(other, absl::StatusCode::kNotFound, "an import whose recording is gone is missing, not usable");
+  ok &= refused(
+      other, absl::StatusCode::kNotFound, "is missing", "an import whose recording is gone is missing, not usable");
 
   other = by_role("imported-linked-sidecar");
   fs::create_symlink(recordings / "left.mp4", other / left_alias);
@@ -320,7 +337,19 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       other,
       absl::StatusCode::kInvalidArgument,
+      "calibration asset " + outside,
       "the import links recordings: a calibration sidecar linked out of the game must still be refused");
+
+  // An inventory that cannot be read says nothing about who made a link: no candidate.
+  other = by_role("imported-broken-inventory");
+  fs::create_symlink(recordings / "left.mp4", other / left_alias);
+  if (!write(other / "_hockeymon/manifest.json", "{ not an inventory"))
+    return false;
+  ok &= refused(
+      other,
+      absl::StatusCode::kFailedPrecondition,
+      "Invalid game manifest",
+      "a broken inventory must refuse the game, not pass for one that lists nothing");
 
   // Auto imports: a link in a camN directory that the import registered.
   const auto automatic = [&](const std::string& name) {
@@ -346,6 +375,7 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       auto_game,
       absl::StatusCode::kInvalidArgument,
+      outside,
       "links in camN directories that nothing registered must not leave the game");
   ok &= expect(register_import(auto_game, "hstream-ui"), "the Auto import registers its links");
   const auto auto_workspace = CreateStitchingExperimentWorkspace(auto_game, experiments, settings, 1);
@@ -363,6 +393,7 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       auto_workspace->game_directory,
       absl::StatusCode::kInvalidArgument,
+      outside,
       "a candidate's links to its source's recordings are not imports");
 
   // In the private import directory too, a link somebody else registered as
@@ -374,6 +405,7 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       other,
       absl::StatusCode::kInvalidArgument,
+      outside,
       "a link in the import directory that another producer registered is not the import's");
 
   auto_game = automatic("imported-auto-other-producer");
@@ -381,22 +413,47 @@ bool imported_recordings(const fs::path& root) {
   ok &= refused(
       auto_game,
       absl::StatusCode::kInvalidArgument,
+      outside,
       "only the import's own registration lets a camN link leave the game");
 
   auto_game = automatic("imported-auto-one-registered");
   ok &= expect(register_import(auto_game, "hstream-ui", false), "one of two links is registered");
   ok &= refused(
-      auto_game, absl::StatusCode::kInvalidArgument, "every camN link out of the game needs its own registration");
+      auto_game,
+      absl::StatusCode::kInvalidArgument,
+      outside,
+      "every camN link out of the game needs its own registration");
 
   auto_game = automatic("imported-auto-linked-directory");
   ok &= expect(register_import(auto_game, "hstream-ui"), "the Auto import registers its links");
   fs::remove(auto_game / "cam2/GX010100.MP4");
   fs::remove(auto_game / "cam2");
   fs::create_directory_symlink(recordings, auto_game / "cam2");
+  // Auto discovery does not count a linked folder as a camera folder at all.
   ok &= refused(
       auto_game,
       absl::StatusCode::kFailedPrecondition,
+      "at least two camera videos",
       "a camN directory that became a link is not a camera directory of the game");
+
+  // Named by a configuration, the same folder reaches the experiment's own
+  // check: the link below it is registered and ends at a video, and the folder
+  // above it is not the game's.
+  auto_game = automatic("imported-auto-linked-directory-configured");
+  ok &= expect(register_import(auto_game, "hstream-ui"), "the Auto import registers its links");
+  const auto camera_links = root / "imported-camera-links";
+  fs::create_directories(camera_links);
+  fs::create_symlink(recordings / "GX010100.MP4", camera_links / "GX010100.MP4");
+  fs::remove(auto_game / "cam2/GX010100.MP4");
+  fs::remove(auto_game / "cam2");
+  fs::create_directory_symlink(camera_links, auto_game / "cam2");
+  if (!write(auto_game / "_hockeymon/config.yaml", role_config("cam1/GX010082.MP4", "cam2/GX010100.MP4")))
+    return false;
+  ok &= refused(
+      auto_game,
+      absl::StatusCode::kInvalidArgument,
+      outside + ": cam2/GX010100.MP4",
+      "a registered link reached through a linked camN directory must be refused");
   return ok;
 }
 

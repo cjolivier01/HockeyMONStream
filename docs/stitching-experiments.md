@@ -147,10 +147,15 @@ Those two links are taken by their place and, for Auto, by that registration: th
 real folders of the game, the link must end at a video file, and the candidate links to that file itself. Any
 other link that leads out of the game is refused with `Experiment input video must be inside the selected game`
 and the name: a link elsewhere in private state, one in a `camN` folder that no import registered, one in either
-place that another producer registered as its input, a recording reached through a linked folder, and every
-calibration sidecar. A candidate's own links to its source's recordings are registered by the experiment and are
-not imports either, so a candidate is still no source for `CreateStitchingExperimentWorkspace`; copies of a
-candidate go through the workspace clone, as before.
+place that another producer registered as its input, and a recording reached through a linked role or `camN`
+folder that a configuration names. A calibration sidecar linked out of the game is refused the same way, as a
+`calibration asset`. Three cases answer otherwise: an import that ends at something other than a video `resolves
+to an unsupported file`, one whose recording is gone `is missing`, and a `camN` folder that is itself a link is no
+camera folder to Auto discovery, which then finds fewer than two camera videos. An inventory that cannot be read
+refuses the game with `Invalid game manifest`; it is never taken for one that lists nothing. A candidate's own
+links to its source's recordings are registered by the experiment and are not imports either, so a candidate is
+still no source for `CreateStitchingExperimentWorkspace`; copies of a candidate go through the workspace clone,
+as before.
 `stitching_experiment_backend_test` holds each of those cases, and `stitching_experiment_dialog_test`
 (`HSTREAM_TEST_IMPORTED_RECORDINGS_ONLY=1` for that part alone) adds a candidate of imported recordings through
 the dialog. With `HSTREAM_TEST_SCREENSHOT_DIR` naming an existing private directory it keeps the dialog as Add
