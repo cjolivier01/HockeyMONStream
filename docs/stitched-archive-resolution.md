@@ -1,16 +1,46 @@
 Stitched archives keep the pipeline's stitched canvas at its configured size.
-The archive branch scales the image on the GPU, only when required by the
-selected encoder. In the NVIDIA application its `nvvideoconvert` does that just
-before batch demux and encoding; in the streaming AMD runner the branch's
-bridge does it after the demux. Output dimensions are even, preserve the canvas
-aspect ratio to rounding precision, and never increase the image size.
+The archive branch scales the image on the GPU (on the Jetson, on VIC), only
+when required by the selected encoder. In the NVIDIA application its
+`nvvideoconvert` does that just before batch demux and encoding; in the
+streaming AMD runner the branch's bridge does it after the demux. Output
+dimensions are even, preserve the canvas aspect ratio to rounding precision,
+and never increase the image size.
 Tracking, preview, and the `max-output-width` stitching setting retain their
 existing behavior.
 
-Jetson Main10 uses its VIC hardware converter because CUDA conversion does not
-support packed 10-bit RGB/BGR surface-array input. This conversion and resize
-remain in NVMM and require no CPU frame readback. Other NVIDIA archive modes use
-CUDA.
+On the Jetson VIC, the board's hardware converter, converts and resizes every
+archive this limit applies to: the stitched archive and the 4K and mobile
+Program copies, 8-bit and Main10 alike. This conversion and resize remain in
+NVMM and require no CPU frame readback. x86-64 and ARM64/SBSA use CUDA.
+
+VIC does it there for two reasons. CUDA conversion does not support packed
+10-bit RGB/BGR surface-array input. And on Jetson Linux 39.2.2 the SDK's
+`NvBufSurfTransform` on the GPU faulted the GPU every time it was asked for the
+baseline's `algo2` filter with a change of both size and format in one request
+(RGBA 5792x3258 to I420 3840x2160, the 4K copy of a 5792x3258 Program): by a
+program that makes only that SDK call, by master and by v0.1.17. It did so
+too for `cubic` from 4096x2304 to 3840x2160. The kernel logs `sm machine check
+err` and an MMU fault, `invalid pde`, `virt write`, and the process's later
+CUDA calls fail. The same `algo2` request on VIC did not fault, nor did the
+GPU with bilinear or the default filter, nor with `algo2` and the change of
+size alone. `algo2` with a change of format alone was not tried.
+
+So `video_out.program_4k_interpolation` and
+`video_out.program_mobile.interpolation` have their VIC meanings on the Jetson:
+`algo2` is VIC's 10-tap filter there, and GPU super-sampling on x86-64. The
+10-tap filter is not an average of the footprint: reducing 5792x3258 to
+3840x2160 it lets through about half the aliasing bilinear does, and it
+overshoots a hard edge by a few levels.
+
+VIC reduces by at most 16 to 1 on each axis, from a source of at most 16384 on
+a side (measured with VIC alone: 6400x3200 to 400x200 is converted, 398 wide or
+198 high refused; a source 16385 on a side refused). Past either, the SDK
+refuses every frame, and in the application that is no error on the bus but a
+run that makes no frame. So on the Jetson such an archive fails the launch by
+name: before the graph is built where the Program's size is known (a mobile
+ceiling of 320x180 from a 5792x3258 Program), otherwise at the first CAPS of
+the archive's converter, as an error on the bus. x86-64 and ARM64/SBSA have no
+such check.
 
 The limit is queried for the selected codec and GPU at startup:
 
@@ -51,10 +81,16 @@ Validation tools:
 
 ```
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_test
+bazelisk run --config=opt //src/apps/apps-common:archive_converter_compute_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- h264
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- main10
 ```
+
+`archive_converter_compute_test` needs no GPU: it holds which converter an
+archive gets on each platform, that the limit's installer sets it for both
+bit depths, VIC's bounds on each side of each, and the error the Jetson's
+build puts on the bus at the CAPS.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM

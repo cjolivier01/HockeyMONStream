@@ -52,6 +52,16 @@ resolve their named executables/configuration per attempt instead, so deployment
 updates take effect without copying an installation or rebuilding the registry.
 An `architecture: native` profile uses the native worker on the Slurm-selected
 computer; the request still restricts eligible nodes and pins all job inputs.
+The web service's ordinary jobs have no profile and send no qualified hashes,
+node or architecture: each session lists the installed paths in `resolve_files`,
+Slurm places the job, and the worker pins what is installed on the computer it
+starts on. The request's `files` then hold only pins the service made itself:
+the calibration baseline digest it admitted, which stays an exact pin on that
+computer; an executable it generated inside the job's directory, when the
+request names one; and, for a source tree, which ships no contract, its control
+sources as the service host reads them. Before it launches any of the job's
+work, the controller reads the contract that computer's package ships, where it
+ships one, and asks its exporter, finalizer and adapter for their protocols.
 Artifact inspection still rejects leaf symlinks. Executables still run through
 their verified descriptors and are checked again before each launch.
 

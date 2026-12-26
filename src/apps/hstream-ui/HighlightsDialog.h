@@ -100,7 +100,7 @@ class HighlightsDialog : public QDialog {
   void appendLog(const QString& line);
   bool embeddedPreviewAvailable() const;
   void setPreviewFocused(bool focused);
-  QString finalOutputPath(const QString& route) const;
+  QString finalOutputPath() const;
 
   QString game_id_;
   QString game_dir_;
@@ -109,7 +109,6 @@ class HighlightsDialog : public QDialog {
   QString plan_path_;
   QString plan_load_error_;
   HighlightPlan plan_;
-  HighlightPlan frozen_plan_;
   QVector<Clip> queue_;
 
   int archive_index_{-1};
@@ -122,7 +121,7 @@ class HighlightsDialog : public QDialog {
   QString work_dir_;
   QString final_partial_path_;
 
-  QString current_route_;
+  QString export_prefix_;
   QString published_path_;
 
   QString process_error_buffer_;

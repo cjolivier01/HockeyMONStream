@@ -898,6 +898,15 @@ void CheckSettings() {
 int main() {
   try {
     CheckFields();
+    const auto adjusted = hm::scoreboard::AlignedReadingProfile(kLayout, {3, 4, 36, 22});
+    Check(adjusted.ok(), "Could not scale game layout");
+    const auto aligned = ReadingLayout::Parse(*adjusted);
+    Check(aligned.ok() && aligned->cells.size() == 6, "Shared pixels split across formats");
+    const auto& digit = aligned->cells[aligned->fields.at("home_score")[0].digits[0]];
+    Check(digit.x == 3 && digit.y == 4 && digit.w == 7 && digit.h == 22, "Wrong fitted digit");
+    const auto& dot = aligned->cells[aligned->fields.at("away_penalty_2_clock")[0].dots[0]];
+    Check(dot.x == 20 && dot.y == 6 && dot.w == 1 && dot.h == 4, "Wrong fitted separator");
+    Check(!hm::scoreboard::AlignedReadingProfile(kLayout, {0, 0, 2, 2}).ok(), "Accepted collapsed digit boxes");
     CheckDimDigits();
     CheckDeadSegmentsOfALayout();
     CheckDeadSegmentsBesideOtherLayoutRules();
