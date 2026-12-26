@@ -217,23 +217,53 @@ expected_writes="$(
 # WriteUninstaller, Delete and RMDir commands of an NSIS script, a line each
 # as scripts/nsis_installer_strings.py --files prints the compiled ones: the
 # command, then its path as the script writes it without the quotes; a File
-# by the name it is written under; "uninstaller:" before the uninstall
-# section's.  A File has the file it takes after a tab.  A command written in
-# another form than this script's own (a flag, another spelling of the
-# command) stays as it is behind "?", which no expectation matches, and so
-# does one inside a function: a function runs where it is called, and this
-# reads the commands in the order they are written.
+# by the name it is written under; "uninstaller:" before the commands of the
+# section named "Uninstall".  A File has the file it takes after a tab.
+#
+# This reads the script a line at a time, in the order the lines are written,
+# and takes a command for a line's first word.  What it cannot read that way
+# stays behind a mark that no expectation matches.  Behind "?": one of the six
+# in another form than this script's own (a flag, another spelling of the
+# command), and one inside a function or a macro, which runs where it is
+# called or inserted.  Behind "!": a line of a section that begins with none
+# of the six and with no word of the list below.  The list is what the two
+# sections hold besides the six, and no line that begins so carries a file
+# command.  A label in front of a command, a command in quotes or behind a
+# symbol or ${IfThen}, !insertmacro and !if do not begin so.
 file_commands() {
   awk '
-    /^Section "Uninstall"$/ { print "uninstaller:" }
-    tolower($1) == "function" { in_function = 1 }
-    tolower($1) == "functionend" { in_function = 0 }
-    tolower($1) ~ /^(setoutpath|createdirectory|file|writeuninstaller|delete|rmdir)$/ {
-      line = $0; sub(/^[ \t]+/, "", line)
+    BEGIN {
+      count = split("DetailPrint Call StrCpy Pop ClearErrors SetRebootFlag SetErrorLevel Abort MessageBox" \
+        " ExecShellWait nsExec::ExecToLog WriteRegStr WriteRegDWORD DeleteRegKey" \
+        " ${If} ${ElseIf} ${Else} ${EndIf} ${DisableX64FSRedirection} ${EnableX64FSRedirection}", words, " ")
+      for (number = 1; number <= count; number++) harmless[words[number]] = 1
+    }
+    # Whether a line of a section that is none of the six is known all the
+    # same: empty, a comment, a word of the list, a shortcut in the Start
+    # menu, or a label and nothing else.
+    function known(line) {
+      if (line == "" || line ~ /^;/ || ($1 in harmless)) return 1
+      if (line ~ /^CreateShortcut "\$SMPROGRAMS\\/) return 1
+      return NF == 1 && $1 ~ /^[A-Za-z0-9_.]+:$/
+    }
+    { line = $0; sub(/^[ \t]+/, "", line); word = tolower($1) }
+    word == "function" { in_function = 1 }
+    word == "functionend" { in_function = 0 }
+    word == "!macro" { in_macro = 1 }
+    word == "!macroend" { in_macro = 0 }
+    word == "section" {
+      if ($2 == "\"Uninstall\"") print "uninstaller:"
+      in_section = 1
+      next
+    }
+    word == "sectionend" { in_section = 0; next }
+    word ~ /^(setoutpath|createdirectory|file|writeuninstaller|delete|rmdir)$/ {
       command = $1
       rest = substr(line, length(command) + 2)
       if (in_function) {
         print "? in a function: " line
+      } else if (in_macro) {
+        print "? in a macro: " line
       } else if (command !~ /^(SetOutPath|CreateDirectory|File|WriteUninstaller|Delete|RMDir)$/) {
         print "? " line
       } else if (command == "File" && rest ~ /^"[^"]*\/[^"\/]+"$/) {
@@ -248,7 +278,9 @@ file_commands() {
       } else {
         print "? " line
       }
+      next
     }
+    in_section && !known(line) { print "! " line }
   ' "$1"
 }
 
@@ -302,6 +334,11 @@ file_list_problem() {
   if found="$(grep '^? ' <<<"${commands}")"; then
     found="${found//$'\n'\? /, }"
     echo "a command that writes or removes a file is not written as this test reads them: ${found#\? }"
+    return
+  fi
+  if found="$(grep '^! ' <<<"${commands}")"; then
+    found="${found//$'\n'! /, }"
+    echo "a line in a section that this test does not know: ${found#! }"
     return
   fi
   # NSIS takes a / out of the name of a directory before it makes it, so a
@@ -377,6 +414,40 @@ expect_problem "a licence written under a name with a directory in it" \
 expect_problem "a Delete of the licence in a function" \
   'a command that writes or removes a file is not written as this test reads them: in a function: Delete "$INSTDIR\third_party\deepstream\LICENSE"' \
   -e '/^Function RunHStreamProvisioning$/a\  Delete "$INSTDIR\\third_party\\deepstream\\LICENSE"'
+# A macro runs where it is inserted: a SetOutPath in one, inserted in front of
+# the licence's File line, would send the licence elsewhere.
+expect_problem "a SetOutPath in a macro" \
+  'a command that writes or removes a file is not written as this test reads them: in a macro: SetOutPath "$TEMP"' \
+  -e '/^Section "HStream WSL environment" SEC_MAIN$/i\!macro Elsewhere\n  SetOutPath "$TEMP"\n!macroend\n' \
+  -e '/^[[:space:]]*File "${PROJECT_ROOT}\/third_party\/deepstream\/LICENSE"$/i\  !insertmacro Elsewhere'
+# A command that is not its line's first word: NSIS runs each of these as a
+# Delete of the licence.
+expect_problem "a Delete behind a label" \
+  'a line in a section that this test does not know: Tidy: Delete "$OUTDIR\LICENSE"' \
+  -e '/^[[:space:]]*File "${PROJECT_ROOT}\/third_party\/deepstream\/LICENSE"$/a\  Tidy: Delete "$OUTDIR\\LICENSE"'
+expect_problem "a Delete written in quotes" \
+  'a line in a section that this test does not know: "Delete" "$OUTDIR\LICENSE"' \
+  -e '/^[[:space:]]*File "${PROJECT_ROOT}\/third_party\/deepstream\/LICENSE"$/a\  "Delete" "$OUTDIR\\LICENSE"'
+# A shortcut is a file the model does not know: one in the install directory
+# would stay behind.
+expect_problem "a shortcut written into the install directory" \
+  'a line in a section that this test does not know: CreateShortcut "$INSTDIR\HStream UI.lnk"' \
+  -e 's|^\([[:space:]]*CreateShortcut \)"$SMPROGRAMS\\${START_MENU_FOLDER}\\HStream UI.lnk"|\1"$INSTDIR\\HStream UI.lnk"|'
+# expect_sound WHAT SED-ARGUMENT...: the script with that edit has no problem.
+expect_sound() {
+  local what="$1" text
+  shift
+  text="$(edited "${what}" "$@")"
+  problem="$(file_list_problem <(printf '%s\n' "${text}"))"
+  [[ -z "${problem}" ]] || fail "${what} is refused, and it is sound: ${problem}"
+}
+# The uninstall section is known by its name, whatever follows the name.
+expect_sound "an uninstall section with an index behind its name" \
+  -e 's|^Section "Uninstall".*$|Section "Uninstall" SEC_OF_THIS_CASE|'
+# A macro that holds no file command and is inserted nowhere changes nothing,
+# and what follows it is read as before.
+expect_sound "a macro without a file command" \
+  -e '/^Section "HStream WSL environment" SEC_MAIN$/i\!macro Greeting\n  DetailPrint "Welcome"\n!macroend\n'
 # An RMDir removes a directory that is empty and no other: with a notice
 # deleted after its directory, the directory and the one that holds it stay.
 expect_problem "a notice deleted after the directory it is in" \
@@ -384,27 +455,38 @@ expect_problem "a notice deleted after the directory it is in" \
   -e '/^[[:space:]]*Delete "$INSTDIR\\third_party\\DeepStream-samples-MIT.txt"$/d' \
   -e '/^[[:space:]]*RMDir "$INSTDIR\\third_party"$/a\  Delete "$INSTDIR\\third_party\\DeepStream-samples-MIT.txt"'
 
-# compiled_differences LISTING: where the file commands a compiled installer
-# holds (scripts/nsis_installer_strings.py --files, in the file LISTING) are
-# not the script's: the commands under the install directory, the
-# uninstaller's among them, line for line and in order.  The Start menu's
-# commands are on neither side: the compiler stores their paths otherwise
-# than the script writes them.
+# compiled_differences COMMANDS LISTING: where the file commands of a script
+# (COMMANDS, as file_commands prints them, without the tab and what follows
+# it) and those a compiled installer holds (the file LISTING, as
+# scripts/nsis_installer_strings.py --files prints them) differ.  It compares
+# the lines that name $INSTDIR, the File lines with a bare name and the
+# separator, line for line and in order.  Every other line is on neither
+# side: the compiler stores the Start menu's paths otherwise than the script
+# writes them, and its listing has the plug-ins' commands as well.
 under_install_directory() { grep -E '^(uninstaller:$|File [^$]|.*\$INSTDIR)' || true; }
 compiled_differences() {
-  diff <(file_commands "${NSIS_SCRIPT}" | cut -f1 | under_install_directory) <(under_install_directory <"$1") \
-    | grep '^[<>]' | paste -sd, - || true
+  diff <(under_install_directory <<<"$1") <(under_install_directory <"$2") | grep '^[<>]' | paste -sd, - || true
 }
-# The comparison's own cases, on listings made from the script's: its own is
-# the same, one with two lines the other way round is not, and neither is one
-# that lacks the uninstaller's last line.
-script_listing="$(file_commands "${NSIS_SCRIPT}" | cut -f1)"
-[[ -z "$(compiled_differences <(printf '%s\n' "${script_listing}"))" ]] \
-  || fail "the script's own file commands compare as different from themselves"
-[[ -n "$(compiled_differences <(sed -e '/^RMDir \$INSTDIR\\third_party\\deepstream$/{h;d}' -e '/^RMDir \$INSTDIR\\third_party$/G' <<<"${script_listing}"))" ]] \
+# The comparison's own cases, on a listing of their own.  The listing ends
+# with a line that is not compared, as a script's may.  It compares as the
+# same as itself and as itself without the lines that are not compared; with
+# two compared lines the other way round it does not, and neither without
+# the last line that is compared.
+own_listing='SetOutPath $INSTDIR
+File LICENSE.md
+uninstaller:
+Delete $SMPROGRAMS\HStream\HStream UI.lnk
+Delete $INSTDIR\LICENSE.md
+RMDir $INSTDIR
+RMDir $LOCALAPPDATA\HStream'
+[[ -z "$(compiled_differences "${own_listing}" <(printf '%s\n' "${own_listing}"))" ]] \
+  || fail "file commands compare as different from themselves"
+[[ -z "$(compiled_differences "${own_listing}" <(grep -v -e SMPROGRAMS -e LOCALAPPDATA <<<"${own_listing}"))" ]] \
+  || fail "file commands compare as different without the lines that are not compared"
+[[ -n "$(compiled_differences "${own_listing}" <(sed -e '/^Delete \$INSTDIR/{h;d}' -e '/^RMDir \$INSTDIR$/G' <<<"${own_listing}"))" ]] \
   || fail "file commands in another order compare as the same"
-[[ -n "$(compiled_differences <(sed '$d' <<<"${script_listing}"))" ]] \
-  || fail "file commands that lack the uninstaller's last line compare as the same"
+[[ -n "$(compiled_differences "${own_listing}" <(grep -v '^RMDir \$INSTDIR$' <<<"${own_listing}"))" ]] \
+  || fail "file commands that lack the uninstaller's last compared line compare as the same"
 
 if ! command -v dpkg-deb >/dev/null; then
   echo "make_windows_installer_test: SKIPPING the builds (dpkg-deb unavailable)" >&2
@@ -672,14 +754,16 @@ else
       fail "the compiled installer for ${release} also names: ${other}"
     fi
   done
-  # What the compiler stored is what the script says: the commands that write
-  # or remove a file under the install directory, the uninstaller's among
-  # them, line for line.  So what holds for the script's text above holds for
-  # the installer as far as the compiler goes.  A command that a jump skips
-  # when the installer runs is compiled all the same.
+  # What the compiler stored is compared with what the script says: the
+  # commands that name $INSTDIR and the File lines with a bare name, the
+  # uninstaller's among them, line for line.  So a line the compiler left out
+  # shows, and one the text above did not see, when it is one of those.  A
+  # command with another path ($OUTDIR, $TEMP, the Start menu's) is on
+  # neither side, and one that is skipped when the installer runs is
+  # compiled all the same.
   python3 "${SCRIPT_DIR}/nsis_installer_strings.py" --files "${work}/real/for-9.2/${installer_name}" \
     >"${work}/real/for-9.2.files" || fail "the compiled installer's file commands could not be read"
-  differences="$(compiled_differences "${work}/real/for-9.2.files")"
+  differences="$(compiled_differences "$(file_commands "${NSIS_SCRIPT}" | cut -f1)" "${work}/real/for-9.2.files")"
   [[ -z "${differences}" ]] \
     || fail "the compiled installer's file commands are not the script's (< the script's, > the compiled): ${differences}"
   compiled_texts without-package
