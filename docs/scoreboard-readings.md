@@ -380,8 +380,12 @@ calibration. If the game has no such frame, the **Start** playback time selects
 the frame from the original recordings. A calibrated pair uses its camera
 offsets, including when the selected instant is in a later chapter. For a
 board that spans the two cameras, the source with the most scoreboard pixels
-supplies the overlap. The other camera fills the uncovered area. Editing
-leaves the game's calibration files intact. A stopped independent camera
+supplies the overlap. The other camera fills the uncovered area. Program
+reads the stitched picture, which blends the two cameras where they overlap:
+there the digits of the stopped frame can stand several pixels from where
+Program has them (5 to 7 on a Dublin Iceland game), so check a layout made on
+a stopped game during playback.
+Editing leaves the game's calibration files intact. A stopped independent camera
 uses its saved preview time for recordings or captures its current live frame.
 Import upright board images to check other scores, lit penalties, or tenths.
 
@@ -786,6 +790,12 @@ Eagles and City National read home and away scores and shots, period, game clock
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
+
+`skills/hstream/scoreboard-layout-from-video/SKILL.md` is the same work written
+for an agent, from a recording to a bundled layout. Its scripts survey a game's
+boards on the CPU, save the boards a Program run's own reader samples on a
+private copy of the game, measure a display on them, count what every digit box
+showed, say why one board reads as it does, and check a stretch's readings.
 
 1. Run `--inspect board.png` with the geometry and **without** a layout to
    save a clean rectified reference. Inspection uses the first video frame or
