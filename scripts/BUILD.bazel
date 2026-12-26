@@ -480,6 +480,22 @@ sh_test(
     ],
 )
 
+# deploy_test, make_windows_installer_test and hstream_wsl_test each make a
+# directory with mktemp and remove it when they end.  This starts them where
+# mktemp can make none, with a readlink that answers an empty name as uutils
+# coreutils does, and holds that they fail there and remove nothing.
+sh_test(
+    name = "test_scratch_directory_test",
+    size = "small",
+    srcs = ["test_scratch_directory_test.sh"],
+    data = [
+        # The three tests, each with what it reads.
+        ":deploy_test",
+        ":make_windows_installer_test",
+        "//packaging/windows:hstream_wsl_test",
+    ],
+)
+
 sh_test(
     name = "stitching_match_editor_e2e_script_test",
     size = "small",

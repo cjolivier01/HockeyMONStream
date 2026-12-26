@@ -28,6 +28,32 @@ expect_equal() {
   [[ "${actual}" == "${expected}" ]] || fail "${label}: expected '${expected}', got '${actual}'"
 }
 
+# scratch_directory: makes a directory with mktemp -d and prints it resolved,
+# as readlink -f gives it.  It prints nothing unless mktemp made a directory:
+# with uutils coreutils readlink -f of an empty name is the current directory,
+# and the test removes what this prints when it ends.
+scratch_directory() {
+  local made resolved
+  made="$(mktemp -d)" || return 1
+  [[ -n "${made}" && -d "${made}" && ! -L "${made}" ]] || return 1
+  resolved="$(readlink -f "${made}")" || return 1
+  [[ "${resolved}" == /* && "${resolved}" -ef "${made}" ]] || return 1
+  printf '%s\n' "${resolved}"
+}
+
+# remove_scratch_directory DIRECTORY: removes a directory scratch_directory
+# made, and nothing else.  The directory has to be named as mktemp names its
+# directories and to lie in the directory mktemp makes them in.  It is never
+# /, and never the current directory or one that holds it.
+remove_scratch_directory() {
+  local directory="${1:-}" here
+  [[ "${directory}" == /*/* && "${directory##*/}" == tmp.?* ]] || return 0
+  [[ -d "${directory}" && ! -L "${directory}" && "${directory%/*}" -ef "${TMPDIR:-/tmp}" ]] || return 0
+  here="$(pwd -P)" || return 0
+  [[ -n "${here}" && "${here}/" != "${directory}/"* && ! "${directory}" -ef / ]] || return 0
+  rm -rf -- "${directory}"
+}
+
 # Nothing here may sign.  The builder signs whenever these name a certificate,
 # and a release host's account can carry the release's own.
 unset WINDOWS_SIGNING_PKCS12 WINDOWS_SIGNING_PASSWORD_FILE WINDOWS_SIGNING_CA_FILE \
@@ -158,8 +184,9 @@ if ! command -v dpkg-deb >/dev/null; then
 fi
 
 # Resolved: the helper prints the paths it was given as readlink -f gives them.
-work="$(readlink -f "$(mktemp -d)")"
-trap 'rm -rf "${work}"' EXIT
+work="$(scratch_directory)" \
+  || fail "no directory to work in: mktemp -d made none in ${TMPDIR:-/tmp}, or readlink -f did not give it back"
+trap 'remove_scratch_directory "${work}"' EXIT
 
 # A tree of this test's own, laid out as the repository is, because the
 # builder finds everything from where it is.  The two Windows files, the

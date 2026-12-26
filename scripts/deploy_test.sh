@@ -17,6 +17,32 @@ expect_equal() {
   [[ "${actual}" == "${expected}" ]] || fail "${label}: expected '${expected}', got '${actual}'"
 }
 
+# scratch_directory: makes a directory with mktemp -d and prints it resolved,
+# as readlink -f gives it.  It prints nothing unless mktemp made a directory:
+# with uutils coreutils readlink -f of an empty name is the current directory,
+# and the test removes what this prints when it ends.
+scratch_directory() {
+  local made resolved
+  made="$(mktemp -d)" || return 1
+  [[ -n "${made}" && -d "${made}" && ! -L "${made}" ]] || return 1
+  resolved="$(readlink -f "${made}")" || return 1
+  [[ "${resolved}" == /* && "${resolved}" -ef "${made}" ]] || return 1
+  printf '%s\n' "${resolved}"
+}
+
+# remove_scratch_directory DIRECTORY: removes a directory scratch_directory
+# made, and nothing else.  The directory has to be named as mktemp names its
+# directories and to lie in the directory mktemp makes them in.  It is never
+# /, and never the current directory or one that holds it.
+remove_scratch_directory() {
+  local directory="${1:-}" here
+  [[ "${directory}" == /*/* && "${directory##*/}" == tmp.?* ]] || return 0
+  [[ -d "${directory}" && ! -L "${directory}" && "${directory%/*}" -ef "${TMPDIR:-/tmp}" ]] || return 0
+  here="$(pwd -P)" || return 0
+  [[ -n "${here}" && "${here}/" != "${directory}/"* && ! "${directory}" -ef / ]] || return 0
+  rm -rf -- "${directory}"
+}
+
 expect_equal "$(classify_target ubuntu 24.04 x86_64 desktop)" "desktop-ubuntu24.04-amd64" \
   "Ubuntu 24 desktop classification"
 expect_equal "$(classify_target ubuntu 26.04 x86_64 desktop)" "desktop-ubuntu26.04-amd64" \
@@ -881,8 +907,9 @@ if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
 else
   # Resolved: the installer prints the paths it was given as readlink -f gives
   # them, and the cases below compare whole messages.
-  request_root="$(readlink -f "$(mktemp -d)")"
-  trap 'rm -rf "${request_root}"' EXIT
+  request_root="$(scratch_directory)" \
+    || fail "no directory to work in: mktemp -d made none in ${TMPDIR:-/tmp}, or readlink -f did not give it back"
+  trap 'remove_scratch_directory "${request_root}"' EXIT
   request_arch="$(dpkg --print-architecture)"
   # The release the installer will take this host for, or nothing where it
   # would refuse the host itself: the cases that pass a host check need one.
@@ -1140,7 +1167,7 @@ else
       "an installation that keeps DeepStream, given an empty --deepstream-deb= as well" \
       --no-deepstream --deepstream-deb= --hstream-deb="${request_root}/hstream-92.deb"
   fi
-  rm -rf "${request_root}"
+  remove_scratch_directory "${request_root}"
 fi
 
 # Installing deepstream-9.2 over deepstream-9.1 means taking paths dpkg still
