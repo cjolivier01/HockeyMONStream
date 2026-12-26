@@ -3,12 +3,12 @@
 // program route encodes, is closed, the target goes to READY, is reset, comes
 // back and encodes again.
 //
-// What it guards: libcuvidv4l2.so (DeepStream 9.2.0) keeps one NVENC context
-// for an open nvv4l2h264enc device. From the first frame of every start that
-// context's encodeConfig points into the stack of the library's per-stream
-// thread, which ends when the stream is turned off. Starting the same device
-// again writes through that pointer. The target's reset has to close the
-// device, so that the next start gets a context of its own.
+// What it guards: while an nvv4l2h264enc's device stays open, libcuvidv4l2.so
+// (DeepStream 9.2.0) goes on with the same NVENC context for it. After every
+// start the library's per-stream thread calls cuvidv4l2_reconfig_enc() once,
+// and from then on that context's encodeConfig points into that thread's
+// stack. The thread ends with the stream, and the next start of the device
+// writes through the pointer. The target's reset has to close the device.
 //
 // Without that, the write lands wherever the ended thread's stack was. glibc
 // keeps such stacks mapped in a cache, which hides the write. The test's rule
