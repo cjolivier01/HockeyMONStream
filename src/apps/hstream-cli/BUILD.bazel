@@ -8,6 +8,14 @@ exports_files([
   "configurator.cpp",
 ])
 
+# Built on NVIDIA's file: third_party/deepstream/MANIFEST records its base at the
+# pinned commit with a `rebuilt` line. The pin's file group names it so that its
+# check can read it.
+exports_files(
+    ["deepstream_app.h"],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)
+
 HSTREAM_CLI_SRCS = glob(
     [
         "*.cpp",
