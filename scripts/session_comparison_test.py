@@ -2411,9 +2411,10 @@ class Canned(unittest.TestCase):
     builds with one edit each, kept with the tool's own `keep`: the application's output and the recording as
     they were made, with the directories, the account, the host and the GPU's identifier replaced.
 
-    `rtx-4090` and `jetson` hold recordings of the sessions as the repository has them. A directory named
-    `-earlier` holds recordings of sessions as they were before a step was added to them: they are kept for
-    what they show of the application, which a later session file does not change.
+    `rtx-4090` and `jetson` hold recordings of the sessions as the repository has them, by the recorder as it
+    is. `rtx-4090-round-1` and `jetson-round-1` hold those of the first review round, by the recorder as it was
+    then, the three desktop sessions under a window among them: they are kept for what they show of the
+    application, which a later session file does not change. `rtx-4090-NAME` is a scratch build with one edit.
     """
 
     maxDiff = None
