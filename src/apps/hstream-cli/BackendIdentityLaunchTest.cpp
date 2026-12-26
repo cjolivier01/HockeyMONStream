@@ -18,6 +18,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -50,6 +53,34 @@ std::string read_file(const fs::path& path) {
   std::stringstream text;
   text << file.rdbuf();
   return text.str();
+}
+
+std::string shown(const std::vector<std::string>& arguments, const Answer& answer);
+
+// The longest one launch may take. All the launches of this test together take a fraction of it, on the Jetson
+// too. A launch that has not ended by then is taken for one that hangs: the test stops there, with what the
+// launch had printed.
+const int kLaunchSeconds = 60;
+
+enum class Wait { kEnded, kLimit, kLost };
+
+// Waits for `child`, `seconds` at most. kEnded with how it ended in `status`; kLimit when it had not ended by
+// then, and it is killed and reaped; kLost when the system has no such child to wait for.
+Wait wait_for(pid_t child, int seconds, int* status) {
+  const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  for (;;) {
+    const pid_t waited = waitpid(child, status, WNOHANG);
+    if (waited == child)
+      return Wait::kEnded;
+    if (waited < 0 && errno != EINTR)
+      return Wait::kLost;
+    if (std::chrono::steady_clock::now() > limit) {
+      kill(child, SIGKILL);
+      waitpid(child, status, 0);
+      return Wait::kLimit;
+    }
+    usleep(2000);
+  }
 }
 
 // One launch of the application with private directories for everything it writes. A variable given with no
@@ -94,10 +125,17 @@ Answer launch(
   }
   int status = 0;
   Answer answer;
-  if (child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) < 125)
+  const Wait waited = child > 0 ? wait_for(child, kLaunchSeconds, &status) : Wait::kLost;
+  if (waited == Wait::kEnded && WIFEXITED(status) && WEXITSTATUS(status) < 125)
     answer.status = WEXITSTATUS(status);
   answer.out = read_file(out);
   answer.err = read_file(err);
+  if (waited == Wait::kLimit) {
+    // Every launch after this one would wait as long: the test ends here.
+    std::cerr << "FAILED: a launch ends within " << kLaunchSeconds << " s\n" << shown(arguments, answer) << '\n';
+    std::cout << "FAILED: " << launches << " launches, the last of which did not end\n";
+    std::exit(1);
+  }
   return answer;
 }
 

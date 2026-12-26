@@ -27,6 +27,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -198,6 +201,31 @@ struct Child {
 const char* const kInferenceRuntime = "--inference-runtime";
 const char* const kDeviceIntegrated = "--device-integrated";
 
+// The longest one child may take. The whole test takes a fraction of it, on the Jetson too. A child that has
+// not ended by then is taken for one that hangs: the test stops there, with what the child had printed.
+const int kChildSeconds = 30;
+
+enum class Wait { kEnded, kLimit, kLost };
+
+// Waits for `child`, `seconds` at most. kEnded with how it ended in `status`; kLimit when it had not ended by
+// then, and it is killed and reaped; kLost when the system has no such child to wait for.
+Wait wait_for(pid_t child, int seconds, int* status) {
+  const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  for (;;) {
+    const pid_t waited = waitpid(child, status, WNOHANG);
+    if (waited == child)
+      return Wait::kEnded;
+    if (waited < 0 && errno != EINTR)
+      return Wait::kLost;
+    if (std::chrono::steady_clock::now() > limit) {
+      kill(child, SIGKILL);
+      waitpid(child, status, 0);
+      return Wait::kLimit;
+    }
+    usleep(2000);
+  }
+}
+
 // One question in a child of this program, as a launch asks it: once, in a process that then ends. `question`
 // is kInferenceRuntime for PrintInferenceRuntime or kDeviceIntegrated for DeviceIsIntegrated. With
 // `libraries`, that directory is searched for libraries before every other; with `no_devices`, CUDA is told
@@ -227,11 +255,20 @@ Child asked_in_a_child(
   }
   Child answer;
   int status = 0;
-  answer.ended = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) < 125;
+  const Wait waited = child > 0 ? wait_for(child, kChildSeconds, &status) : Wait::kLost;
+  answer.ended = waited == Wait::kEnded && WIFEXITED(status) && WEXITSTATUS(status) < 125;
   if (answer.ended)
     answer.status = WEXITSTATUS(status);
   answer.output.out = read_file(out);
   answer.output.err = read_file(err);
+  if (waited == Wait::kLimit) {
+    // Every child after this one would wait as long: the test ends here.
+    std::cerr << "FAILED: the child asked " << question << " ends within " << kChildSeconds << " s\n"
+              << "--- its standard output\n"
+              << answer.output.out << "--- its standard error\n"
+              << answer.output.err << "---\n";
+    std::exit(1);
+  }
   return answer;
 }
 
