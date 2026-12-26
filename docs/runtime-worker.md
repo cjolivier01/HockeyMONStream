@@ -109,8 +109,41 @@ other tasks' pipe ends and the outer lock. Guard completion requires root status
 and kernel `ECHILD`, so new sessions and detached descendants do not escape
 ownership. Missing task evidence triggers outer containment and fails the session.
 Task deadline expiry remains distinguishable from ordinary process exit.
-Hashing, loopback HTTP and storage accounting continue task supervision. Storage
-traversal pins directory descriptors and tolerates concurrent native cleanup.
+Hashing and loopback HTTP continue task supervision between their steps.
+
+Storage accounting (`max_bytes`) reads every directory of the workspace, and on
+shared storage each of those reads can wait on the file server. A pass is
+therefore taken in slices. Each iteration of the session loop gives it one
+polling interval (`poll_ms`) of work, at least one entry, and between two slices
+the loop does everything it does between two passes: the deadlines, the lease
+and the cancellation watches, task supervision, the look for a command, the
+state document. The pass keeps its directories open from one slice to the next,
+each opened beneath its parent without following a symlink, and tolerates
+concurrent native cleanup. It counts every regular file beneath the workspace
+and ends the session when the count passes `max_bytes`. The next pass begins
+one second after the last one ended.
+
+What that bounds, in polling intervals. Two deadline checks, and two looks for a
+command, are at most two polling intervals and one read of the pass apart (the
+loop's wait and one slice), plus what a command itself takes. A lease that runs
+out during a pass is noticed by the loop's own check within that time: the pass
+makes none. A session over its bound is ended by the first pass that reaches
+the file, the one under way or the next, so within one second and two passes.
+
+Until this change a pass ran to its end in one call and made the deadline
+check, with its read of the lease, at every directory entry. A local disk
+answers those in microseconds. On NFS each read of the lease is an open and a
+close that ask the server. A pass over the 170 entries of a Program run made
+310 of them: it took 1.1 s on a compute host with no pipeline, a median 2.4 to
+3.6 s and up to 16 s beside a running pipeline, and no command was looked for
+until it ended, which was 72 to 81 % of two traced runs. The walk itself was a
+tenth of a pass. In slices the same workspace takes a median 0.23 s a pass
+(0.7 s at the longest seen) and the looks for a command stay a median 32 ms
+apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
+with looks a median 50 ms apart. These are the worker's own calls under
+`strace`, with a controller made as HockeyMONWeb's is and a task that sleeps;
+`WorkerStorageTest.py` checks each bound above with a directory that a
+preloaded shim makes slow to read.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
