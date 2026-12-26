@@ -1,4 +1,5 @@
 #include "hstream/src/libs/scoreboard/Reading.h"
+#include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 #include <glib.h>
 #include <charconv>
@@ -132,6 +133,15 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
     } catch (const YAML::Exception&) {
       return absl::InvalidArgumentError("rink.scoreboard.readings.log must be a boolean");
     }
+    try {
+      result.record_timeline = readings["record"].as<bool>();
+    } catch (const YAML::Exception&) {
+      return absl::InvalidArgumentError("rink.scoreboard.readings.record must be a boolean");
+    }
+    const auto bytes = ResolveTimelineBytes(config);
+    if (!bytes.ok())
+      return bytes.status();
+    result.record_max_bytes = *bytes;
     // The interval's former key is not an alias. A run that reads a board would have published by it.
     const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
       if (readings["sample_ms"].IsDefined())
@@ -240,6 +250,7 @@ struct Reader::Impl {
   std::optional<uint64_t> next, previous;
   std::optional<Observation> observation;
   uint64_t reads{0};
+  uint64_t published{0};
   Quad polygon{};
   Orientation flip{};
   std::optional<Plan> plan;
@@ -332,6 +343,9 @@ const Observation* Reader::latest() const {
 uint64_t Reader::reads() const {
   return impl_->reads;
 }
+uint64_t Reader::published() const {
+  return impl_->published;
+}
 absl::Status Reader::Observe(
     const gpu::Image& image,
     const Quad& polygon,
@@ -372,6 +386,7 @@ absl::Status Reader::Observe(
   const auto scheduled = p.next.value_or(time);
   p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
   p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
+  ++p.published;
   if (p.log_readings)
     WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();

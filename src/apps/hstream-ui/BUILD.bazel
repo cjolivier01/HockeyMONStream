@@ -78,6 +78,8 @@ filegroup(
         "SourceCameraPlayer.h",
         "SourceCameraTrack.cpp",
         "SourceCameraTrack.h",
+        "HighlightEvents.cpp",
+        "HighlightEvents.h",
         "HighlightPlan.cpp",
         "HighlightPlan.h",
         "HighlightsDialog.cpp",
@@ -885,6 +887,39 @@ cc_library(
     deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
 )
 
+# The goals of a run's scoreboard timeline as highlight clips. No GPU and no widgets.
+cc_library(
+    name = "highlight_events",
+    srcs = ["HighlightEvents.cpp"],
+    hdrs = ["HighlightEvents.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":archive_catalog",
+        ":highlight_plan",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:game_storage",
+        "//src/libs/scoreboard:game_timeline",
+        "@qt//:qt_core",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "highlight_events_test",
+    srcs = ["HighlightEventsTest.cpp"],
+    copts = COMMON_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":archive_catalog",
+        ":highlight_events",
+        ":highlight_plan",
+        "//src/libs/common:game_storage",
+        "@qt//:qt_core",
+    ],
+)
+
 cc_test(
     name = "archive_catalog_test",
     srcs = ["ArchiveCatalogTest.cpp"],
@@ -1005,6 +1040,7 @@ cc_library(
         ":archive_catalog",
         ":preview_dialog_window",
         ":ansi_log_format",
+        ":highlight_events",
         ":highlight_plan",
         ":highlight_reel_pipeline",
         ":highlight_item_editor",
@@ -1888,6 +1924,7 @@ cc_binary(
         ":web_job_spec",
         "//src/libs/common:baseline_config",
         ":calibration_image",
+        ":highlight_events",
         ":highlight_plan",
         ":highlight_reel_pipeline",
         ":highlight_scene",

@@ -256,6 +256,10 @@ struct _AppCtx {
   // only once every picture it delivered is counted here.
   std::atomic<guint64> completed_output_pictures{0};
   element_message_callback element_message_cb{nullptr};
+  // Called on the posting thread for each element message, before the bus queues it. True: the application has
+  // taken the message and the bus drops it. For a message that must not wait for the main loop: a stop drains the
+  // bus without running it.
+  element_message_callback sync_element_message_cb{nullptr};
   // Selection receipts outlive their bus so reconstruction cannot discard an
   // accepted operator change before the main context records its replay state.
   std::mutex scoreboard_selection_mu;
@@ -411,6 +415,8 @@ gboolean stop_sources_for_seek(AppCtx* appCtx);
 gboolean attach_pipeline_bus_watch(AppCtx* appCtx);
 void detach_pipeline_bus_watch(AppCtx* appCtx);
 gboolean dispatch_pending_pipeline_bus_messages(AppCtx* appCtx);
+// The pipeline bus's synchronous handler, as a created pipeline has it: called on the thread that posts.
+GstBusSyncReply pipeline_bus_sync_handler(GstBus* bus, GstMessage* message, gpointer app_ctx);
 gboolean stop_pipeline_gracefully(AppCtx* appCtx, GstClockTime timeout);
 void restart_pipeline(AppCtx* appCtx);
 

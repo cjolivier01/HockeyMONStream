@@ -80,6 +80,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/scoreboard:paused_layout_frame",
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/scoreboard:source_segment_clock",
+    "//src/libs/scoreboard:game_timeline",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
     "//src/libs/media:clip_frames",
@@ -624,6 +625,18 @@ cc_test(
     name = "pipeline_scoreboard_corners_test",
     tags = ["nvidia-only"],
     srcs = ["PipelineScoreboardCornersTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The scoreboard timeline the application keeps for a run: the readings taken off the bus on the contexts it
+# makes, the file a run that ended well writes and its registration for publication. Stand-in elements, no GPU.
+cc_test(
+    name = "pipeline_scoreboard_timeline_test",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineScoreboardTimelineTest.cpp"],
     data = ["//configs:baseline.yaml"],
     copts = HSTREAM_CLI_COPTS,
     target_compatible_with = NVIDIA_ONLY,
@@ -1363,7 +1376,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["ConfiguratorScoreboardTest.cpp", "configurator.cpp"] + glob(["*.h"]),
     copts = HSTREAM_CLI_COPTS,
-    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    data = ["//configs:baseline.yaml", "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = cuda_dependencies("configurator_scoreboard_test", HSTREAM_CLI_DEPS + [
         "//src/gst-plugins/testutils:gst_plugin_test_harness",

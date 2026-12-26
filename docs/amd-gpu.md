@@ -3721,6 +3721,18 @@ Both scoreboard reviews found no necessary fixes. ARM/Jetson validation was not
 available for that change: no local sysroot or native ARM64 host, and `stubby`
 was unreachable.
 
+### The scoreboard timeline on AMD
+
+`rink.scoreboard.readings.record` is read on AMD and nothing is kept. In the
+streaming runner's graph the shared cropper posts each reading as it does on
+NVIDIA, and no AMD application collects them; the default runner's own reader
+posts nothing. A Program launch on either runner prints one line when the key
+is set with a reading layout, and the run goes on. Collecting the readings and publishing the file
+is the NVIDIA application's code, so its AMD half is the one application's:
+unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
+at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
+`hstream-game-events`, builds for both backends.
+
 ### Scoreboard selection on AMD
 
 The scoreboard's corners are chosen on AMD by the code that chooses them on

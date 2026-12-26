@@ -21,6 +21,11 @@ struct ReadingSettings {
   uint64_t per_second;
   bool log_readings; // Opt-in HSTREAM_SCOREBOARD_READING records on stdout.
   std::optional<Teams> teams; // Generated and Both displays only.
+  // rink.scoreboard.readings.record: the run keeps its readings as a timeline beside its archives, at most
+  // record_max_bytes of them. The cropper is told only whether, so a decoded property has no bound. Last, so
+  // that a list of the members above still initializes them.
+  bool record_timeline{false};
+  uint64_t record_max_bytes{0};
 };
 absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams);
 // Refuses, by name, a rate that is not a whole number in that range, and, where a layout is in use, a
@@ -54,6 +59,8 @@ class Reader {
   const Observation* latest() const;
   // Frames read since the reader was made, for tests and measurements.
   uint64_t reads() const;
+  // Observations made since the reader was made. A caller that keeps each one compares this around Observe.
+  uint64_t published() const;
   // The source belongs to the caller. A frame that was read leaves nothing pending on the stream.
   absl::Status Observe(
       const gpu::Image& image,

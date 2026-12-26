@@ -23,6 +23,7 @@
 #include "src/apps/hstream-ui/CameraExperimentWebPreview.h"
 #include "src/apps/hstream-ui/DetectorOptions.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
+#include "src/apps/hstream-ui/HighlightEvents.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
 #include "src/apps/hstream-ui/HighlightReelPipeline.h"
 #include "src/apps/hstream-ui/HighlightScene.h"
@@ -267,6 +268,44 @@ hm::ui::HighlightPlan load_plan(const Request& request, const PinnedArchive* arc
 }
 
 QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
+  if (request.operation == "highlight-scoreboard-goals") {
+    // The desktop's clips for the goals of a run's scoreboard timeline, for the browser's Highlights to merge.
+    // The service stages the run's published timeline inside the request's own workspace and names the archive
+    // the clips are for; the game's saved scoreboard gives the team names. It reads that file and no video.
+    for (const auto& key : request.payload.keys())
+      require(
+          key == "timeline" || key == "game_id" || key == "start_time_ms" || key == "earliest_ms",
+          "Unknown scoreboard goals field");
+    const auto integer = [&](const char* key) {
+      const auto value = request.payload.value(key);
+      const double number = value.toDouble(-1);
+      require(
+          value.isDouble() && number >= 0 && number <= 9007199254740991.0 && number == std::floor(number),
+          std::string(key) + " must be a nonnegative whole number of milliseconds");
+      return static_cast<qint64>(number);
+    };
+    hm::ui::ArchiveEntry archive;
+    archive.game_id = RequiredString(request.payload, "game_id", 255);
+    // An archive whose start the service does not know takes the timeline its number names.
+    archive.start_time_known = request.payload.contains("start_time_ms");
+    if (archive.start_time_known)
+      archive.start_time_ms = integer("start_time_ms");
+    const auto timeline = Contained(request.root, RequiredString(request.payload, "timeline"));
+    const auto goals = hm::ui::LoadScoreboardGoalClips(qs(timeline), qs(request.game), archive, integer("earliest_ms"));
+    require(goals.error.isEmpty(), goals.error.toStdString());
+    QJsonArray clips;
+    for (const auto& clip : goals.clips)
+      clips.append(
+          QJsonObject{
+              {"event_id", clip.event_id},
+              {"label", clip.label},
+              {"event_mode", clip.event_mode},
+              {"event_ms", clip.event_ms},
+              {"duration_ms", clip.duration_ms},
+              {"start_ms", clip.start_ms},
+              {"end_ms", clip.end_ms}});
+    return {{"clips", clips}};
+  }
   if (request.operation == "highlight-archive-info") {
     require(request.payload.isEmpty(), "Archive inspection accepts only its frozen probe");
     const auto media = card_archive(request);

@@ -778,7 +778,228 @@ without its upper right stroke 8 shows like 6 and 9 like 5, and 1:27, 1:28,
 1:29 is published as 1:27, 1:26, 1:25.
 
 The reader reports what the board showed and does not infer goal or penalty
-events. A wrong value that two reads agree on is published.
+events. A wrong value that two reads agree on is published. What happened in
+the game is read afterwards, from all of a run's readings: see the next
+section.
+
+## Keep the readings: the scoreboard timeline
+
+Check **Keep timeline** in the Program scoreboard row, or set
+`rink.scoreboard.readings.record: true`, and the next playback keeps the
+readings it publishes. The control is enabled where the layout choice is. A run
+that ends well writes the readings as one file: a header line, then one line
+for each reading, as above.
+
+```json
+{"schema":"hstream-scoreboard-timeline-v1","game_id":"game-42","start_time_ms":372000}
+```
+
+`start_time_ms` is the run's playback start, the same number its archives'
+sidecars carry. A reading's `time_ns` is game time, the position in the
+synchronized recording, whatever the playback start was.
+
+A managed run publishes the file with its archives as
+`<game-id>_scoreboard-N.jsonl`, under their number. An exported job is a
+managed run, and so is a desktop Play that writes an archive or records
+telemetry. The desktop asks no other Play for a timeline, whatever the
+checkbox says: nothing would publish the file. A direct `hstream-cli` run
+leaves it in its working output under the first free number. A run that is
+interrupted or fails writes none, as it publishes no archive. The desktop's
+Stop ends a playing run well, so its timeline is written; a Stop during a
+start, a calibration or a seek's rebuild interrupts the run. A run in which
+the reader published nothing writes none either. A timeline that was asked
+for and cannot be written, or cannot be registered for publication, is the
+run's failure, as a telemetry database that cannot be written is: the run
+ends with the reason and publishes nothing, like any run that fails
+(`LIFECYCLE.md`).
+
+The play cropper posts each reading on the pipeline's bus. The application
+takes it there, on the thread that posts it, and keeps it in memory: no frame
+waits for a disk, a reading posted while the run stops is kept, and a seek
+that rebuilds the graph loses none. At one reading a second, an hour and a
+half of game is 5,640 lines and 1.8 MB.
+`rink.scoreboard.readings.record_max_bytes` bounds the file a run writes, its
+header included; readings past it are dropped, and the run says how many when
+it ends. The baseline's 64 MiB is the most the key can be, and the most a
+reader reads, so a reader takes any file a run wrote. A line is at most
+65,536 bytes, for a run and for a reader alike.
+
+The AMD launcher keeps no timeline, on either of its runners, and says so
+when the key is set with a reading layout. That half is the one
+application's; `docs/gpu-backend-one-application-plan.md` has its row.
+
+### What the timeline says happened
+
+`hstream-game-events GAME_scoreboard-N.jsonl` prints one JSON line for each
+goal and each penalty and two for each period, its start and its end, in the
+order of the game, and then one for each stretch of play. It reads the file
+and the baseline and no video, so it runs in milliseconds and can be run again
+when a rule changes. It is a tool of the source tree, which the packages do
+not install; Highlights reads the same events in an installed desktop. From a
+checkout:
+
+```sh
+bazelisk run //src/libs/scoreboard:hstream-game-events -- "$PWD/game-42_scoreboard-1.jsonl"
+```
+
+An event has an `id`, a `kind`, a `side`, the time to anchor a clip at
+(`time_ns`), when the board first showed it (`seen_ns`), the board's period and
+game clock, and a `label`. It also reads the offline reader's output, which has
+no header.
+
+Nothing is decided while the game is encoded. The board changes seconds after
+the play, a scorer takes a goal back, and one wrong value can be published. So
+each rule asks for a value to hold, and looks both ways from where it changed.
+Every time below is a key of `rink.scoreboard.events` in the baseline, shown
+with the baseline's value in seconds.
+
+- **Goal.** A score one above the last that holds for `confirm_seconds` (5).
+  Any other change of a score holds for `correction_seconds` (20) before it
+  counts. A goal is anchored where the game clock stopped, if it stood when the
+  board changed or came to stand within `clock_standing_seconds` (2.5) after:
+  that is the whistle. A clock that is set while it stands, as when time is
+  put back after the whistle, stands on in the same stoppage: the whistle is
+  where it first stopped, and the goal's clock is the one the board has when
+  it shows the goal. A clock that shows one value on both sides of readings
+  that went unread stood through them: one that ran would show less. A
+  stoppage that had begun more than
+  `clock_stop_age_seconds` (90) before did not begin for the goal, as in a
+  shootout. Such a goal, and one the clock ran through, as in a running-clock
+  game, is taken to be `running_clock_lead_seconds` (5) before the board
+  changed, and `at_clock_stop` is false.
+- **A timeout.** A board can count a timeout down on its game clock. A clock
+  that leaves the value it stood at by a jump, counts something else, and
+  within `timeout_seconds` (180) is set back to the value it left, or to at
+  most `clock_slack_seconds` less where play began before the next reading,
+  stood all the while: the countdown is no play, its 0:00 ends no period, and
+  a goal or a penalty in it has the game clock that stood and the whistle
+  before the timeout for its stoppage.
+- **A goal taken back.** A score that falls takes the goals above it away, and
+  of a step of several goals the part above it. A score that is back within
+  `misread_seconds` (120) at the value it fell from was read wrong meanwhile,
+  and nothing changes. A fall below the score the timeline opened with lowers
+  that score: the scores of later goals count from it.
+- **Another game.** Both scores set to nothing within `board_reset_seconds`
+  (120) of each other are a board set for another game, and so is one score
+  set to nothing while the period goes back within that time of it. The goals
+  before stand, and the next game's scores count from nothing. A score that
+  is back at what it showed before such a board is the next game's goal: a
+  team that ended one game with a goal scores the first of the next. Only
+  where both scores fell and both are back within `misread_seconds` was the
+  board read wrong, or cleared and put back, and no other game began.
+- **Penalty.** A penalty row that lights and stays lit for `confirm_seconds`.
+  A lit row is the penalty the board already showed when its clock fell as
+  the game clock did, to within `penalty_slack_seconds` (3), in the row it
+  was in or in another: a row that went unread for a while, or moved up when
+  the row above ran out. A clock that stays lit at its length while the game
+  clock runs, waiting for another penalty to end, is one penalty. Each
+  penalty the board showed explains one lit row, so two penalties of one
+  length at one whistle are two. The game clock a row is held against is the
+  one of the same reading. Where a reading has none, or the game clock was
+  set back since the row was last read, as between two periods, a row is the
+  penalty it showed if it fell no faster than time went and was unread for at
+  most `penalty_unread_seconds` (60). A row last seen more than
+  `penalty_memory_seconds` (600) ago says nothing about one that lights now.
+  A penalty on the board when the timeline opens did not start in it. A
+  penalty's `penalty_ms` is the clock its row first showed, and its `player`
+  the number the row showed last by the time it had stayed lit that long: a
+  row can light with a digit half drawn.
+- **Period.** Play that begins from a clock set to a whole minute, of at least
+  `shortest_period_seconds` (60), for which the board names a period within
+  `period_named_seconds` (30). It ends where the clock shows nothing left. A
+  board counts other things down: the warm-up, a minute between two periods.
+  Its clock runs through those too, and the board names no period for them, so
+  they are neither periods nor play. That holds in the middle of a period as
+  well: after the clock is set to another value, play of at least
+  `confirm_seconds` during which the board names no period is such a
+  countdown, and its 0:00 ends nothing. A clock put right to a whole minute in
+  a period goes on with that period where the board names it at any time in
+  the play that follows. A reset of the clock that went unread,
+  with more than `gap_seconds` between the two readings around it, starts a
+  period all the same where the clock is then seen standing at its whole
+  minute. Where the readings come back with the clock already running,
+  that play has no `period-start`. With the clock higher than it was, it
+  counts for the period the board names then, and not at all where it names
+  none. With the clock no higher than it was, nothing says that the clock
+  was set: the play counts for the period the board names then, or for the
+  one in hand where it names none.
+- **Play.** Where the game clock ran inside a period, from the last reading
+  that showed it standing to the first that shows it standing again. A clock
+  in whole seconds, read at times that are not the board's, can show
+  `clock_slack_seconds` (1.5) more or less than the time between two readings
+  accounts for, and still runs.
+- **An event's period** is the one the board showed within
+  `period_named_seconds` of the event, before it or else after.
+- **A gap.** A change between two readings more than `gap_seconds` (10) apart
+  is marked `uncertain`: its time is not known.
+
+A goal's id is its side and the score it left, `goal:home:2-1`, so two runs
+that read the same game give it the same id. A penalty's is its side, period
+and game clock in seconds, `penalty:home:2:463`: two runs that read at other
+times can catch that clock a second apart, and then name the penalty
+differently. A period's is `period-start:2` or `period-end:2`. Where a
+timeline has one id more than once, the later ones end in `#2`, `#3`: the
+goals of a second game on one board, two penalties at one whistle. The
+numbering is the timeline's own, so a timeline that begins after the first
+game names the second game's goals without `#2`.
+
+Events are derived from at most 4,096 values the two scores settle on, the
+ones a timeline opens with among them: a day of games has a few hundred, and
+a timeline with more is refused.
+
+Limits. The rules take a clock that counts down and a board that shows the
+period it plays.
+
+- A goal entered late, at a later stoppage, is placed at that stoppage and not
+  at the goal.
+- A goal waved off and scored again within `misread_seconds` is one goal, at
+  the first one's time.
+- A wrong score that holds longer than the confirmation is a goal until the
+  board takes it back.
+- A board set for another game from a score of N to nothing looks like N goals
+  taken back unless the period goes back with it. Where the period is not
+  read, or was still the first, the earlier game's goals are lost.
+- A timeline that opens with the clock standing at a whole minute starts a
+  period there, in the middle of one or not. One that opens in play counts
+  that play for the period the board names, and has no start for it.
+- A penalty that starts while every row of its side is lit is seen only when
+  a row frees, and is reported there, as a penalty that began in play.
+- A penalty row that goes unread while the game clock runs on, and is read
+  again at the length it showed, is counted again: a row that waits and a new
+  penalty of the same length look the same. So is a penalty whose row goes
+  unread for more than `penalty_unread_seconds` between two periods.
+- A penalty clock the scorer changes is another penalty: one entered at the
+  wrong length and put right, or a double minor cut to two minutes by a goal.
+- Scores shown before a game and cleared together, a scorer's trial or a lamp
+  test, are an earlier game's goals.
+- Two teams that each score, within `misread_seconds` of a board set for
+  another game, exactly what they ended the game before with look like a
+  board cleared and put back: no other game begins there, and those are no
+  goals.
+- A countdown that the board names a period for is play: a timeline that opens
+  in the last seconds before a period the board already names, and a timeout
+  that takes longer than `timeout_seconds` on a board that keeps its period
+  lit. A timeline that opens inside a timeout does not find the period that
+  goes on after it.
+- A recording of two games that repeat a score: a timeline that begins after
+  the first game gives the second game's goals the first game's ids.
+  Highlights knows a goal by its id, so with both timelines it takes the two
+  for one goal.
+- Shots are not read into events.
+
+On the readings of `blackhawks-e1` at Vallco, the first 5,640 s of the
+recording read at one reading a second and at ten: all eight goals of the 5-3
+game, each at the clock stop 1 to 8 seconds before the score changed; the
+eleven penalties the board's penalty rows show, with the same ids at both
+rates; and three periods. The game's periods are 16 minutes, 960 s. At one
+reading a second their play is 961, 962 and 964 s, 2,887 s in all. At ten it
+is 940, 937 and 944 s, 2,821 s: a clock in whole seconds, read ten times a
+second, is seen to start up to a second after it did and to stop up to a
+second before, about 0.8 s at each of the 72 stretches. The warm-up, the two
+one-minute countdowns between periods and a one-minute timeout in the third
+period, which the board counts down on its game clock with the period digit
+dark, count as neither period nor play; the penalty entered in that timeout
+is at its whistle, with 0:40 on the game clock.
 
 ## Set up another board
 

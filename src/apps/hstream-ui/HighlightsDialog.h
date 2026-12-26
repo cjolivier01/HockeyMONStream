@@ -75,6 +75,9 @@ class HighlightsDialog : public QDialog {
   qint64 archiveDurationMs() const;
   void refreshArchiveChoices();
   void applyArchiveSelection();
+  // Adds a clip for each goal of the scoreboard timeline published with the selected archive, where the plan
+  // neither has the goal nor had it removed. The clips are saved with the plan's next change.
+  void addScoreboardGoals();
   void commitArchiveOffset();
   void commitPlaybackStart();
   // Maps a planned interval onto the archive. Returns an explanation when the
@@ -108,6 +111,8 @@ class HighlightsDialog : public QDialog {
   QVector<ArchiveEntry> archives_;
   QString plan_path_;
   QString plan_load_error_;
+  // What the scoreboard timeline added to the plan, for the status the archive's inspection ends with.
+  QString scoreboard_goals_note_;
   HighlightPlan plan_;
   HighlightPlan frozen_plan_;
   QVector<Clip> queue_;
