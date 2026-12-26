@@ -61,8 +61,9 @@ each of them downloads requires 9.2. They finish with neither package: a 9.1
 package is refused by the Debian installer once Ubuntu has been prepared, and
 with a 9.2 package everything installs and the last check then fails for want
 of `deepstream-9.1`. An installer built from this source for one of those
-releases asks for 9.2, checks for the package the installed HStream declares,
-and downloads the packages that release published, by version:
+releases, with that release's Ubuntu 24.04 package as below, asks for 9.2,
+checks for the package the installed HStream declares, and downloads the
+package that release published:
 
 ```bash
 make windows-installer WINDOWS_INSTALLER_VERSION=v0.1.17 \
@@ -125,35 +126,12 @@ make windows-installer WINDOWS_INSTALLER_VERSION=v0.2.0 \
 `scripts/nsis_installer_strings.py INSTALLER.exe` prints the texts compiled
 into an installer.
 
-## Tests
-
-No build host has Windows or PowerShell, so nothing below runs the installer.
-
-- `//scripts:make_windows_installer_test` runs the builder with stand-ins for
-  its tools, both ways of writing each option and the release's own `make`
-  invocation, and reads the texts of both branches of the NSIS block. Where
-  `makensis`, `rsvg-convert` and `icotool` are installed it also compiles the
-  installer and reads its texts back.
-- `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
-  `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
-  real Debian installer's two read-only requests. It needs a `pwsh`, named by
-  `HSTREAM_TEST_PWSH` or found on `PATH`:
-
-  ```bash
-  bazelisk test //packaging/windows:hstream_wsl_test \
-    --test_env=HSTREAM_TEST_PWSH=/path/to/pwsh --test_output=all
-  ```
-
-  Without one it compares the script's statements with the ones those cases
-  ran, prints `SKIPPING` and passes. PowerShell 7 on Linux is not Windows
-  PowerShell 5.1: the run shows the order of the calls and what the script
-  makes of the helper's answers, not how 5.1 passes arguments to `wsl.exe` or
-  what it does with the helper's stderr.
-
-The output is written under `dist/windows/`. A build is unsigned unless
-`WINDOWS_SIGNING_PKCS12` and `WINDOWS_SIGNING_PASSWORD_FILE` are set, and it
-takes them from the environment too: an account that exports them signs and
-timestamps every build. Empty them for one command to build unsigned:
+The output is written under `dist/windows/`. A build signs and timestamps the
+installer when `WINDOWS_SIGNING_PKCS12` and `WINDOWS_SIGNING_PASSWORD_FILE` are
+set, and leaves it unsigned without them. It takes them from the environment
+too, so an account that exports them signs every build. Empty them for one
+command to build unsigned, and `WINDOWS_SIGNING_CA_FILE` with them, which is
+refused without a certificate:
 
 ```bash
 WINDOWS_SIGNING_PKCS12= WINDOWS_SIGNING_PASSWORD_FILE= WINDOWS_SIGNING_CA_FILE= \
@@ -192,6 +170,32 @@ is separately installed into the target machine's Trusted Root Certification
 Authorities store and, where publisher policy requires it, Trusted Publishers.
 Private-signing releases also prepend a prominent warning to the generated
 GitHub release notes.
+
+## Tests
+
+No build host has Windows or PowerShell, so nothing below runs the installer.
+
+- `//scripts:make_windows_installer_test` runs the builder with stand-ins for
+  its tools, both ways of writing each option and the release's own `make`
+  invocation, and reads the texts of both branches of the NSIS block. Where
+  `makensis`, `rsvg-convert` and `icotool` are installed it also compiles the
+  installer and reads its texts back.
+- `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
+  `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
+  Debian installer's own `--check-artifacts` and
+  `--print-deepstream-requirement` and emulates the installation. It needs a
+  `pwsh`, named by `HSTREAM_TEST_PWSH` or found on `PATH`:
+
+  ```bash
+  bazelisk test //packaging/windows:hstream_wsl_test \
+    --test_env=HSTREAM_TEST_PWSH=/path/to/pwsh --test_output=all
+  ```
+
+  Without one it compares the script's statements with the ones those cases
+  ran, prints `SKIPPING` and passes. PowerShell 7 on Linux is not Windows
+  PowerShell 5.1: the run shows the order of the calls and what the script
+  makes of the helper's answers, not how 5.1 passes arguments to `wsl.exe` or
+  what it does with the helper's stderr.
 
 ## Releasing without every platform
 
