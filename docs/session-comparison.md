@@ -693,7 +693,7 @@ of times in recordings of one build:
   record;
 - one complaint of GStreamer's in the application's process,
   `gst_segment_clip: assertion 'segment->format == format' failed`, which
-  came in 45 of the 1,508 recordings made, each counted once, in eight of
+  came in 45 of the 1,517 recordings made, each counted once, in eight of
   the sixteen sessions and one trial session. It comes and goes within one
   build's recordings: in four of round 2's ten of `seek` and none of round
   3's ten, in none of round 2's ten of `mute` and one of round 3's. **It
@@ -1306,7 +1306,10 @@ their session's end, and each is equal to its session's first. They are the
 first recordings of the three desktop sessions by the recorder as it is,
 and the Jetson's first of `keys` with its seek to five minutes in. Their
 normal forms are round 2's in five of the six sessions, and in `keys` but
-for the one step whose number changed. The other seven sessions the Jetson
+for the one step whose number changed. Their 24 progress records came 0.28
+to 0.65 s past the landing where the run had no speed yet and 1.08 to 1.20 s
+where it had one, inside what the table's two rules say of the records they
+count, which were counted before these. The other seven sessions the Jetson
 runs were not recorded there in round 3: the recorder writes them the bytes
 it wrote in round 2.
 
