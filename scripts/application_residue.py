@@ -104,7 +104,11 @@ earlier release has, in two units.
   the file whose code is all of such statements is listed for its statement,
   however the lines were broken since the first version, and though the line
   by itself is text a release has. Where a later commit made such a
-  statement a comment, the comment's lines are listed.
+  statement a comment, the comment's lines are listed. Where a later commit
+  changed such a statement, it no longer stands in the file token for token:
+  its lines that the commit left alone are listed where they stand as the
+  first version had them, by the alignment the whole-line count uses, if no
+  release has the statement as it is now either.
 
 No line of the first-commit lists is listed again. A code line is given
 with its text and with what the lists above counted it as: a line they count
@@ -121,16 +125,17 @@ configuration file of a release.
 
 What the second list cannot tell. It holds text to the file's own first
 version, and to the releases' files of the same kind: sources to sources. A
-statement of the first version that a later commit changed is found only by
-the lines of it that still stand in the first version and in no release by
-themselves. A statement, here, ends at a `;` or at a brace that no
-parenthesis holds, and a line that begins with `#` is one with the lines
-that continue it: that is not the language's grammar. An initializer in
-braces is cut at its braces, a `#` line inside a statement cuts it, and a
-label is read with the statement after it. And a statement is a release's
-where a release has its tokens next to each other, whether or not as a
-statement of its own. For a file that began outside the history a
-statement is whose its code is, and a line is whose its text with its
+statement of the first version that a later commit changed is followed only
+by its lines that the commit left where they were: a line of it that was
+also moved, or laid out otherwise, is found only if it stands in the first
+version and in no release by itself. A statement, here, ends at a `;` or at
+a brace that no parenthesis holds, and a line that begins with `#` is one
+with the lines that continue it: that is not the language's grammar. An
+initializer in braces is cut at its braces, a `#` line inside a statement
+cuts it, and a label is read with the statement after it. And a statement
+is a release's where a release has its tokens next to each other, whether
+or not as a statement of its own. For a file that began outside the history
+a statement is whose its code is, and a line is whose its text with its
 comments is. And a comment is its words: one that a later commit reworded is
 not in it, and a short comment line is a release's where a release's
 comments have its words next to each other, though no release has the line.
@@ -344,7 +349,7 @@ def whole_lines(tokens):
 
 
 def kept_lines(first, mine):
-    """The lines of a file that an alignment with its first version pairs with an equal line: taken for the lines that stand where that version had them.
+    """The lines of a file that an alignment with its first version pairs with an equal line: taken for the lines that stand where that version had them, each with the place in `first` of the line it is paired with.
 
     `first` is the first version's code lines in order, each as its hash,
     and `mine` the file's, each as (number, hash). The alignment is
@@ -358,7 +363,7 @@ def kept_lines(first, mine):
     that differ only inside a string are equal here.
     """
     matcher = difflib.SequenceMatcher(None, first, [whole for _, whole in mine], autojunk=False)
-    return {mine[block.b + offset][0] for block in matcher.get_matching_blocks() for offset in range(block.size)}
+    return {mine[block.b + offset][0]: block.a + offset for block in matcher.get_matching_blocks() for offset in range(block.size)}
 
 
 def files_at(repository, commit):
@@ -711,7 +716,7 @@ def measure(name, kind, text, pinned, earlier, own, holders, whole, recorded=Non
         best = chosen or (recorded, shared.get(recorded, 0), kind == CONFIG)
     others = Others(holders, name)
     places = (release["runs"][best[0]] if best else (), release["owners"], set().union(*(one[kind]["owners"] for one in earlier)), own["units"], others)
-    kinds, held, of_first, bounded, brought = {}, {}, set(), set(), set()
+    kinds, held, of_first, bounded, brought, kept = {}, {}, set(), set(), set(), {}
     for index, (_, line) in enumerate(tokens):
         # The units that hold this token: for a source, the runs that begin on it and on the nine before it.
         holding = units[max(0, index - span + 1) : index + 1]
@@ -786,6 +791,7 @@ def measure(name, kind, text, pinned, earlier, own, holders, whole, recorded=Non
         "found": found,
         "of_first": sum(1 for line in of_first if kinds[line] == EARLIER),
         "told": told,
+        "paired": {line: own["numbers"][place] for line, place in kept.items()},
         "bound": sorted(line for line in bounded if kinds[line] == LATER),
         "carried": sorted(line for line in brought if kinds[line] == LATER),
     }
@@ -912,7 +918,11 @@ class Reading:
         return found
 
     def statements(self):
-        """The statements of the code, each as its KEPT string: its code and its literals, without its comments.
+        """The statements of the code, each as its KEPT string: its code and its literals, without its comments."""
+        return [self.strings[KEPT][first:stop] for first, stop in self.bounds()]
+
+    def bounds(self):
+        """Where each statement of the code begins and ends in the KEPT string.
 
         A statement ends with a `;` or a brace that is in no parentheses,
         and a line that begins with `#` is one, with the lines it is
@@ -937,7 +947,7 @@ class Reading:
             if depth == 0 and word in (";", "{", "}"):
                 bounds.append((start, at))
                 start = at
-        return [self.strings[KEPT][first:stop] for first, stop in bounds if first != stop]
+        return [(first, stop) for first, stop in bounds if first != stop]
 
 
 class Texts:
@@ -993,7 +1003,12 @@ def second_list(printed, results, now, firsts, before, givers, releases):
     the file today, however their lines were broken since, so a line of
     such a statement is listed though the line by itself is text a release
     has; and a comment's lines are listed when such a statement stands in
-    them, read as code: code that a later commit made a comment. And the
+    them, read as code: code that a later commit made a comment. A
+    statement that a later commit changed is followed by its lines that
+    were left alone: one that stands where the first version had it, as the
+    measure's alignment pairs the two files' lines, with the same code, is
+    listed where no release has the statement it was of, nor the statement
+    it is of now. And the
     file's lines as they are: a line is listed when it stands in the first
     version and in no release, which finds the lines of a statement that a
     later commit changed elsewhere, the comments, and a comment on a
@@ -1091,13 +1106,21 @@ def second_list(printed, results, now, firsts, before, givers, releases):
             begins[at] = Reading(tokens, release[SOURCE]["texts"][holder]).lines[EMPTIED]
         return STRING, (release, holder, begins[at][texts.strings[at][EMPTIED].find(strings[EMPTIED])])
 
+    looked = {}
+
+    def absent(code):
+        """Whether no release has a statement's code."""
+        if code not in looked:
+            looked[code] = texts.find(KEPT, code) is None
+        return looked[code]
+
     for name in sources:
         counted, kept = results[name]["kinds"], head[name].strings[KEPT]
         # Each token of the file's code that is of a statement of the first version whose code no release has, with whose first version that is.
         of_statement, was_code = {}, {}
         for code, other in statements[name]:
             # A statement whose code a release has is the release's wherever it stands: a comment of its own is found on the line that has it.
-            if other is False or texts.find(KEPT, code) is not None:
+            if other is False or not absent(code):
                 continue
             at = kept.find(code)
             while at >= 0:
@@ -1124,6 +1147,28 @@ def second_list(printed, results, now, firsts, before, givers, releases):
         for line, indexes in whole_lines.items():
             if line not in listed and all(index in of_statement for index in indexes):
                 listed[line] = (WITHIN, None, of_statement[indexes[0]])
+        # A statement of the first version that a later commit changed no longer stands in the file token for
+        # token. A line of it that the commit left alone does: it stands where the first version had it, as the
+        # measure's alignment pairs the two files' lines, with the same code. Such a line is listed where no
+        # release has the first version's statement it was of, nor the statement it is of now.
+        paired, was = results[name]["paired"], first[name]
+        if any(line not in listed for line in paired):
+            origins, then_of, now_gone, lines_then = dict(statements[name]), {}, set(), collections.defaultdict(list)
+            for start, stop in was.bounds():
+                code = was.strings[KEPT][start:stop]
+                if origins[code] is not False and absent(code):
+                    then_of.update((index, origins[code]) for index in range(start, stop))
+            for start, stop in head[name].bounds():
+                if absent(kept[start:stop]):
+                    now_gone.update(range(start, stop))
+            for index, line in enumerate(was.lines[KEPT]):
+                lines_then[line].append(index)
+            for line, indexes in whole_lines.items():
+                then = lines_then.get(paired.get(line), ())
+                if line in listed or not then or "".join(kept[index] for index in indexes) != "".join(was.strings[KEPT][index] for index in then):
+                    continue
+                if all(index in now_gone for index in indexes) and all(index in then_of for index in then):
+                    listed[line] = (WITHIN, None, then_of[then[0]])
         # A line whose comment holds code of the first version is listed once: with its code where it is listed
         # for that, among the first commit's lines or here, and otherwise with the comments that hold code.
         for line, (kind, where, other) in sorted(listed.items()):
@@ -1267,7 +1312,8 @@ def main():
         data = history.text(commit, path) if path else b""
         first_texts[name] = data.decode("utf-8", "replace")
         tokens, units, _ = read(kind, first_texts[name])
-        firsts[name] = {"units": set(units), "lines": [line for _, line in whole_lines(tokens)] if kind == SOURCE else [], "carried": set(), "carried_lines": set()}
+        code_lines = whole_lines(tokens) if kind == SOURCE else []
+        firsts[name] = {"units": set(units), "lines": [line for _, line in code_lines], "numbers": [number for number, _ in code_lines], "carried": set(), "carried_lines": set()}
         same = [version for version in versions if version in digests.get(hashlib.sha256(data).hexdigest(), ())] if path else []
         if apart:
             outside[name] = commit
@@ -1368,7 +1414,9 @@ def main():
         "The second list: text that stands in a first version with its strings and comments, that no file of "
         f"{what} or of an earlier release has as that text, and that is not among the first commit's lines above. "
         "A source is read by its tokens, wherever lines are broken: a line is listed when all its code is of statements of the first version "
-        "that no release has, or when the line itself stands in the first version and in no release. A configuration file's comment line is held by the line. "
+        "that no release has, or when the line itself stands in the first version and in no release. Such a statement is found where it stands "
+        "in the file token for token, and where a later commit changed it, by its lines that stand as the first version had them. "
+        "A configuration file's comment line is held by the line. "
         "A code line is given with its text and with what the lists above counted it as, and a comment line by its number. "
         f"A line whose comment holds code of the first version is listed once: where it is listed for its code, here or among the first commit's lines above, it says `{HOLDS_CODE}` there."
     )

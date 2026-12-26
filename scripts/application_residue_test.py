@@ -233,13 +233,34 @@ WORDS_KEPT_OUT = "kept_out = read(node);\n// kept_out = read(node);\n"
 # out: no run of the first version then reaches from these lines into the ones before them.
 WORDS_HELD_NOW = "kept_call(first, second, first, second, first); // dropped_call(second);\nvalue = read_as<gint>(node); // kept_out = read(node);\n"
 WORDS_HELD_FIRST = "if (first) { gone_gap(first); }\n" + WORDS_HELD_NOW.replace("; // dropped_call", "; dropped_call")
-WORDS_FIRST = WORDS_HEAD + WORDS_CAPS_FIRST + WORDS_LOOP + WORDS_TAIL + WORDS_DEFINES + WORDS_OURS + WORDS_KEPT_OUT + WORDS_HELD_FIRST
+# Three statements of the first version on several lines, each of which a later commit changes in one line and
+# leaves alone in the others: the statement no longer stands in the file token for token, and the lines left
+# alone stand where the first version had them. The first is no release's before and after: its lines that
+# were left alone are the release's text by themselves, and one line has another string since. The second was
+# no release's and is the release's statement since. The third was the release's statement and is none since.
+# A fourth statement is the release's line 10 with another string, on one line, and gets a third string.
+WORDS_CHANGED_FIRST = (
+    "ours_show(node,\n"
+    "    first, second, first, second, first,\n"
+    "    second, first, second, first, second,\n"
+    '    "ours_format",\n'
+    "    NULL);\n"
+    'set_property(element, "ours",\n'
+    "    NULL);\n"
+    'set_property(element, "name",\n'
+    "    NULL);\n"
+    'caps = new_caps("ours_format", G_TYPE_INT, theirs->width, NULL);\n'
+)
+WORDS_CHANGED_NOW = WORDS_CHANGED_FIRST.replace("ours_show(node,", "ours_show(later,").replace('"ours_format"', '"later_format"').replace('"name"', '"later"').replace('"ours",', '"name",')
+WORDS_FIRST = WORDS_HEAD + WORDS_CAPS_FIRST + WORDS_LOOP + WORDS_TAIL + WORDS_DEFINES + WORDS_OURS + WORDS_KEPT_OUT + WORDS_HELD_FIRST + WORDS_CHANGED_FIRST
 # A later commit of the branch breaks the first statement's lines otherwise, makes the last two lines comments,
 # and writes two lines: line 23, which is the release's line 2 with yet another string, and line 25, which is the
 # release's line 8 without its comment, and so the code of line 6. It also writes code of its own on line 27,
 # after the end of a statement of the first version that begins on line 26. Lines 28 and 29 are as they were.
 # It takes the line before line 30 out, makes the second of that line's two statements a comment, and leaves
-# line 31 as it was.
+# line 31 as it was. And it changes lines 32, 35, 37 and 39, one or two in each of three statements, and no
+# other line of those: lines 33, 34, 36, 38 and 40 stand as the first version had them. Line 41 gets another
+# string.
 WORDS_EDITED = (
     WORDS_HEAD
     + WORDS_CAPS_NOW
@@ -252,6 +273,7 @@ WORDS_EDITED = (
     + WORDS_OURS.replace(";\n", "; later_call(node);\n")
     + WORDS_KEPT_OUT
     + WORDS_HELD_NOW
+    + WORDS_CHANGED_NOW
 )
 # A file master makes after the history, of three such lines: one the file above had in its first version, one a
 # later commit wrote there, and one of its own. Then two statements that follow each other in the file above,
@@ -646,12 +668,12 @@ def main():
             row("src/app/mid.cpp", MID_CPP, release, "0 | 0 | 0 | 4 | 0"),
             row("src/app/joined.cpp", NOW["src/app/joined.cpp"], release, "0 | 0 | 0 | 1 | 1"),
             # Every code line of these two is a release's to the runs, which read no string: the second list has the rest.
-            row("src/app/words.cpp", WORDS_EDITED, release, "17 | 0 | 1 | 5 | 1"),
+            row("src/app/words.cpp", WORDS_EDITED, release, "24 | 0 | 1 | 8 | 1"),
             row("src/app/wordslate.cpp", WORDSLATE, release, "4 | 0 | 0 | 0 | 2", f"`src/apps/words/words.c`, {thin}"),
             # The repeated line is the first commit's a hundred times, each by the whole line.
             row("src/app/repeat.cpp", REPEAT_NOW, release, "0 | 0 | 0 | 100 | 100"),
             row(QUOTED, NOW[QUOTED], release, "0 | 0 | 0 | 2 | 1"),
-            "| **24 files** | **395** | | | | **35** | **8** | **14** | **179** | **149** |",
+            "| **24 files** | **405** | | | | **42** | **8** | **14** | **182** | **149** |",
             # The configuration files, by the line: the base is the one of the pinned commit that has the most of the
             # file's lines, three of its nine and of the base's six. A comment line and a blank one are not counted.
             "Configuration files, by the line: comment lines and blank lines are left out, and white space is collapsed.",
@@ -881,15 +903,17 @@ def main():
             # Its last lines have two statements that no release has and that a later commit wrote code between:
             # no run of theirs is the first version's, and their lines are, where that version had them. Line 30
             # is the first commit's by its runs, and its comment holds a statement of the first version: it is
-            # marked here, where it is listed for its code, and the second list does not list it again.
+            # marked here, where it is listed for its code, and the second list does not list it again. Lines 32,
+            # 35 and 36 are of a statement that a later commit changed: a run that reaches into each is the first
+            # version's and no release's, the changed first line's and the changed string's among them.
             "src/app/words.cpp": [
                 f"- `src/app/words.cpp`: first committed by {taken[:9]} as `src/app/words.cpp`",
                 "  - elsewhere in 4.0, 0 lines: none",
                 "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 20 (1.0.0, 2.0.0)",
-                f"{first} 5 lines: 11, 14, 26, 28, 30 (its comment holds code of the first version)",
+                f"{first} 8 lines: 11, 14, 26, 28, 30 (its comment holds code of the first version), 32, 35-36",
                 f"{other} 0 lines: none",
                 f"{whole_line} 2 lines: 26 (first commit), 28 (first commit)",
-                f"{bound} 0 lines, which makes it 5: none",
+                f"{bound} 0 lines, which makes it 8: none",
             ],
             # Its last two lines are a statement the file above had just before, after the statement of line 4:
             # that file's first version has it after another line, so the runs make it a later commit's there.
@@ -987,8 +1011,14 @@ def main():
             # Two lines have code and a comment that holds code of the first version, and each is listed once.
             # Line 30 is the first commit's above and is marked there: not listed here. Line 31 is the
             # release's code with a comment of its own, listed for that and marked: not with the comments.
+            # Lines 33 and 34 stand where the first version had them, in a statement that a later commit
+            # changed on its first line: no release has that statement as it was or as it is, and each of
+            # the two lines is the release's text by itself. Not listed: line 38, which stands as it did in a
+            # statement that was no release's and is the release's since; line 40, in a statement that was
+            # the release's and is none since; and line 41, the release's with another string than the
+            # first version's.
             "src/app/words.cpp": [
-                "- `src/app/words.cpp`: 11 code lines and 2 comment lines, and 2 comment lines that hold code of the first version",
+                "- `src/app/words.cpp`: 13 code lines and 2 comment lines, and 2 comment lines that hold code of the first version",
                 f'  - 1, {counted_base}; {in_string} `src/apps/words/words.c:2` of the pinned commit: `element = make_element("queue", "our_queue");`',
                 f"  - 3, {counted_base}; {in_string} `src/apps/words/words.c:4` of the pinned commit: `report(\"Failed to create 'our_queue'\"); // ours`",
                 f"  - 6, {counted_base}; its code is a release's and its comment is not: `value = read_as<gint>(node); // why we read it`",
@@ -1000,6 +1030,8 @@ def main():
                 f"  - 19, {counted_base}; other: `level = lowest(first, second) + 1; count = total(first, second) + 2;`",
                 f'  - 20, counted earlier only; {in_string} `apps/legacy.c:1` of DeepStream 2.0.0: `legacy = old_call("ours", first, second);`',
                 f"  - 31, {counted_base}; its code is a release's and its comment is not, and its comment holds code of the first version: `value = read_as<gint>(node); // kept_out = read(node);`",
+                f"  - 33, {counted_base}; of a statement that no release has: `first, second, first, second, first,`",
+                f"  - 34, {counted_base}; of a statement that no release has: `second, first, second, first, second,`",
                 "  - comment lines that hold code of the first version, 2: 21, 29",
                 "  - comment lines, 2: 16, 18",
             ],
@@ -1028,7 +1060,7 @@ def main():
                 failures.append(f"of `{name}` the second list did not say what it should:\n" + "\n".join(said) + "\nand not:\n" + "\n".join(seconds.get(name, [])))
         tally = (
             "Second list, 26 files printed: 5 code lines in 2 files differ from a release's only in a string, 2 in 1 have a release's code and a comment "
-            "that is not one's, 5 in 4 are other, 6 in 2 are listed for their statement alone; 13 of those code lines are counted above as a release's. "
+            "that is not one's, 5 in 4 are other, 8 in 2 are listed for their statement alone; 15 of those code lines are counted above as a release's. "
             "4 comment lines in 3 files, and 2 in 1 that hold code of a first version. "
             "2 lines more hold such code in their comment and are listed for their code, 1 here and 1 among the first commit's lines above, each marked."
         )
