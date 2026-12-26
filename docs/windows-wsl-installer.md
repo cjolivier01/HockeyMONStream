@@ -31,15 +31,24 @@ time it:
    shell, games, and output folders. This is separate from WSLg's generated
    `HStream` app folder, which WSL periodically reconciles.
 
-The install directory (`%LOCALAPPDATA%\Programs\HStream`, unless the
-installer's directory page was given another) holds the two scripts, the icon,
-the uninstaller and the licence texts: `LICENSE.md`, `LICENSING.md`, and three
-texts `LICENSING.md` names, each at the path it names it by under that
-directory: `third_party\DeepStream-Yolo-LICENSE.txt`,
-`third_party\DeepStream-samples-MIT.txt` and `third_party\deepstream\LICENSE`,
-the Apache-2.0 text for the DeepStream files the application is built on. The
+The install directory is `%LOCALAPPDATA%\Programs\HStream` on a first
+installation. The installer's directory page starts from the directory an
+earlier installation that did not fail recorded, and takes another. The
+directory holds the two scripts, the icon, the uninstaller and the licence
+texts: `LICENSE.md`, `LICENSING.md`, and three texts `LICENSING.md` names, each
+at the path it names it by under that directory:
+`third_party\DeepStream-Yolo-LICENSE.txt`,
+`third_party\DeepStream-samples-MIT.txt` and `third_party\deepstream\LICENSE`.
+The last is NVIDIA's licence file for its DeepStream repository and has no
+extension. It opens with NVIDIA's copyright line and a sentence that the
+repository is under two licences, then the Creative Commons Attribution 4.0
+text; the Apache License 2.0, under which NVIDIA publishes the DeepStream
+files the application is built on, starts at its line 404. The
 Debian package carries the same three beside its copyright file. The
-uninstaller removes each, then `third_party\deepstream` and `third_party`.
+uninstaller deletes every file the installer wrote: the three under
+`third_party` before it removes `third_party\deepstream` and then
+`third_party`, and all of them before it removes the install directory, which
+goes only when nothing else is in it.
 
 ## Which DeepStream release
 
@@ -134,7 +143,9 @@ make windows-installer WINDOWS_INSTALLER_VERSION=v0.2.0 \
 ```
 
 `scripts/nsis_installer_strings.py INSTALLER.exe` prints the texts compiled
-into an installer.
+into an installer. With `--files` it prints the commands that write or remove
+a file instead, as the compiler stored them, for the installer and for the
+uninstaller it carries.
 
 The output is written under `dist/windows/`. A build signs and timestamps the
 installer when `WINDOWS_SIGNING_PKCS12` and `WINDOWS_SIGNING_PASSWORD_FILE` are
@@ -187,16 +198,21 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
 
 - `//scripts:make_windows_installer_test` runs the builder with stand-ins for
   its tools, both ways of writing each option and the release's own `make`
-  invocation, and reads the texts of both branches of the NSIS block. It reads
-  the script's file list too: each of the five licence texts is installed
-  under its path in the repository, nothing else is taken from the repository
-  as it is, and the uninstaller removes each text and then the two
-  directories, the inner one first. Where `makensis`, `rsvg-convert` and
-  `icotool` are installed it also compiles the installer and reads its texts
-  back, the directory and the name of DeepStream's licence among them. The
-  file list is read as text: a line disabled in place shows only in a compiled
-  installer, and a line of the uninstaller's not at all, because the texts
-  read back are the installer's.
+  invocation, and reads the texts of both branches of the NSIS block. It also
+  runs the script's file commands over an empty directory, as text. The
+  installer has to write its nine files and no other, each from its own
+  source, the five licence texts each under its path in the repository. The
+  uninstaller's `Delete` and `RMDir` lines, run over that, have to leave
+  nothing, the install directory included. A path written with a `/` is
+  refused, because NSIS takes the `/` out of a directory's name, and so is a
+  command written with a flag. Where `makensis`, `rsvg-convert` and `icotool`
+  are installed the test also compiles the installer, reads its texts back,
+  and compares the file commands the compiler stored, the uninstaller's too,
+  with the script's. So a line the compiler leaves out (inside `!if 0` or a
+  comment, or in a function nothing calls) fails only where the test
+  compiles. A line that a jump skips when the installer runs (`Goto`, an
+  `${If}` that is false) passes everywhere: only running the installer shows
+  it.
 - `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
   `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
   Debian installer's own `--check-artifacts` and
