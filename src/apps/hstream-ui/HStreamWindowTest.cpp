@@ -28,6 +28,7 @@
 #include "src/apps/hstream-ui/RinkMaskPaintDialog.h"
 #include "src/apps/hstream-ui/SavedViewEditE2E.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
+#include "src/apps/hstream-ui/ScrollAreaReveal.h"
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
@@ -23377,16 +23378,28 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         return field && drawer->isChecked() && control_tabs->currentIndex() == players_index && field->isVisible() &&
             field->isEnabled() && QRegion(field->rect()).subtracted(field->visibleRegion()).isEmpty();
       };
+      // While it renders, the window gives this pane less height than its
+      // Drawing group has, so the page scrolls like the other setup pages and
+      // no position shows all five boxes. An operator brings each one into
+      // view; so does this, a line at a time with the scroll bar's own keys.
+      int drawing_scroll_steps = 0;
+      const auto drawing_reachable = [&](QCheckBox* field) {
+        return reveal_in_scroll_area(players_scroll, field, &drawing_scroll_steps) && drawing_visible(field);
+      };
       for (const auto* id : drawing_ids)
         if (!expect(
-                drawing_visible(require_child<QCheckBox>(window, id)),
-                "All five Drawing fields are visible and enabled"))
+                drawing_reachable(require_child<QCheckBox>(window, id)),
+                "All five Drawing fields can be brought into view and are enabled"))
           return false;
+      report += QString("drawing-pane viewport-height=%1 page-height=%2 scroll-steps=%3\n")
+                    .arg(players_scroll->viewport()->height())
+                    .arg(players_scroll->widget()->height())
+                    .arg(drawing_scroll_steps);
       if (!layout_capture("players-open", true))
         return false;
       const auto click_drawing = [&](const char* id, bool checked) {
         auto* field = require_child<QCheckBox>(window, id);
-        if (!expect(drawing_visible(field), "Drawing mouse input requires a fully visible enabled checkbox"))
+        if (!expect(drawing_reachable(field), "Drawing mouse input requires a fully visible enabled checkbox"))
           return false;
         if (field->isChecked() != checked) {
           QStyleOptionButton option;
@@ -23411,7 +23424,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         unsigned layers = 0;
         for (unsigned i = 0; i < drawing_ids.size(); ++i) {
           auto* field = require_child<QCheckBox>(window, drawing_ids[i]);
-          if (!drawing_visible(field))
+          if (!drawing_reachable(field))
             return false;
           layers |= field->isChecked() ? 1U << i : 0;
           report += QString("drawing-dom label=%1 control=%2 checked=%3 enabled=%4 visible=1 in-view=1\n")

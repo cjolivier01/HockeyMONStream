@@ -207,7 +207,16 @@ For the focused Drawing/source-seek regression, use
 framing, mini-map and diagnostic overlays, opens the visible Players controls,
 records the five Drawing controls and their acknowledged request generations,
 applies masks 0 then 31, and verifies that a paused Pose edit remains a draft
-until Resume applies mask 29. It returns from a source-only seek to Stitched
+until Resume applies mask 29. While Program renders, the window leaves the
+Players page a pane shorter than its Drawing group: 126 px for five boxes that
+span 162 px, at the bottom of a page of about 1,800 px. The page scrolls, as
+Runtime and Detection do, and no position shows all five boxes, which this
+mode used to require before its first click. It now brings each box into view
+with the page's own scroll bar, a line at a time (`ScrollAreaReveal.h`),
+requires it to be fully visible and enabled then, and reports the pane's
+height and the key presses it took as `drawing-pane`.
+`player_analytics_controls_test` reaches the same five boxes in a pane of that
+height without a GPU. It returns from a source-only seek to Stitched
 and requires two advancing, different images, then ordinary Stop and process
 retirement. It rejects synthetic fixture preparation and the unrelated live
 camera-tuning/Reset mode. It does not qualify tone effects by itself.
