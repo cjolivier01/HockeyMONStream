@@ -30,9 +30,10 @@ struct SampleFeatureHooks {
   // the context's tables are. The hook forgets what it kept in the context for a generation.
   void (*reset_generation)(AppCtx* appCtx);
 
-  // From create_pipeline(), for a configuration that asks for nvmultiurisrcbin: after
-  // create_nvmultiurisrcbin_bin() has made the source, before it is added to the pipeline. The
-  // hook gives the source element the configuration's values.
+  // From create_pipeline(), for a configuration that asks for nvmultiurisrcbin, whether it lists
+  // its sources or has the one group for all of them: after create_nvmultiurisrcbin_bin() has
+  // made the source and, with the one group, the count of sources is set to one, before the
+  // source is added to the pipeline. The hook gives the source element the configuration's values.
   void (*configure_multi_uri_source)(NvDsConfig* config, NvDsPipeline* pipeline);
 
   // From create_common_elements(), where at least one common element was made: after the
@@ -46,13 +47,19 @@ struct SampleFeatureHooks {
   // input from the analytics tee. FALSE ends the pipeline's creation.
   gboolean (*add_and_link_broker_sink)(AppCtx* appCtx);
 
-  // From create_pipeline(), as its last step that can fail, after performance measurement is
-  // enabled. FALSE ends the pipeline's creation, and destroy_pipeline() then stops what was
-  // started.
+  // From create_pipeline(), as its last step that can fail: after performance measurement is
+  // enabled, and before the pipeline's synchronous bus handler is installed, so that a start
+  // which fails leaves the bus without one. FALSE ends the pipeline's creation, and
+  // destroy_pipeline() then stops what was started.
   gboolean (*start_cloud_messages)(AppCtx* appCtx);
 
-  // From destroy_pipeline(), under the application's lock and the teardown's watchdog: after the
-  // graceful stop, before the pipeline is taken to NULL.
+  // From destroy_pipeline(), under the application's lock and the teardown's watchdog, which ends
+  // the process when the hook stalls: after the graceful stop and before destroy_pipeline()'s own
+  // request for NULL. The graceful stop has asked a pipeline that ran for NULL by then, so the
+  // hook finds the pipeline in NULL unless that change did not complete; a pipeline that never
+  // ran has not left NULL. NVIDIA's hook also sets the source bin's count of sources to zero, in
+  // every teardown, with smart record or without: for this one hook of the eight, a build that
+  // registers nothing does not do what an NVIDIA launch without the feature does.
   void (*destroy_smart_record)(AppCtx* appCtx);
 
   // From destroy_pipeline(), after the pipeline is gone and before the generation's state is
