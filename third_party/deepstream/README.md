@@ -715,7 +715,7 @@ figures are of the 73 listed files, measured with `--upstream`.
   A statement of the first version that a later commit changed no longer
   stands in the file token for token, and is found only by the lines of it
   that stand in the first version and in no release by themselves. A line
-  of it that is, by itself, text a release has is not listed. On the 72
+  of it that is, by itself, text a release has is not listed. On the 73
   files 25 such lines are known. 22 are lines of unit 6's list
   (https://github.com/cjolivier01/HockeyMONStream/pull/728), which pairs
   statements by their likeness, all in `deepstream_dsfieldmask.cpp`: 13 of
@@ -752,7 +752,7 @@ figures are of the 73 listed files, measured with `--upstream`.
   not as a statement of its own: `compute(a, b);` is, where a release has
   `x = compute(a, b);`. A `#` line inside a statement cuts it, so the end of
   a function header after an `#endif` in its parameter list, `gpointer
-  user_data) {`, is a statement by itself, and every release's. On the 72
+  user_data) {`, is a statement by itself, and every release's. On the 73
   files seven lines whose statement no release has by itself are passed
   over this way, and each is a release's text or a later commit's: one is a
   release's statement that follows a `case` label there, three are the body
