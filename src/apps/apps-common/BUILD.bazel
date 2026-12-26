@@ -1082,8 +1082,9 @@ APPS_COMMON_NVIDIA_HEADERS = [
 # The model: the configuration structs the parsers fill and the bin structs
 # the builders fill, with the declarations of both. Headers only. Its
 # dependencies, and the two parts', are named in the order the library met them
-# in, so that a moved source finds the directories it keeps in the order it had
-# them.
+# in. A moved source then names its -iquote and -isystem directories in the
+# order it had them. Its -I directories it does not: a part reaches some of
+# them through the model, ahead of its other dependencies.
 cc_library(
     name = "deepstream_apps_model",
     hdrs = [header for header in APPS_COMMON_HEADERS if header not in APPS_COMMON_NVIDIA_HEADERS],
