@@ -335,12 +335,15 @@ class QtSource:
         """The one text the control shows on hover.
 
         Help set by object name, in the help table, is set last when the
-        window is built; such a control is given help nowhere else. Any
-        other control must be given exactly one text: where it is built,
-        or, for a member, in the one statement of the file that sets its
-        help at all. A control whose help changes with its state has no
-        single text to share. `built` asks for the text such a control is
-        built with, the first of its states.
+        window is built. A control of the table that a statement of the
+        file gives help anywhere else, a text that a later state sets
+        included, is refused; one that a function builds and names is taken
+        from the table as it stands. Any other control must be given
+        exactly one text: where it is built, or, for a member, in the one
+        statement of the file that sets its help at all. A control whose
+        help changes with its state has no single text to share. `built`
+        asks for the text such a control is built with, the first of its
+        states.
         """
         if name in self.table:
             # Set by object name when the window is built, after everything
