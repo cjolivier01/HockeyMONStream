@@ -4626,10 +4626,10 @@ that the reference run, the sessions and the feature launches ran. Of what
 is below, the hashes are of `e993b64b9` and `363f37d73`. The compile
 command lines are of `e993b64b9` against `d01b09eb5` and against
 `b65141e84` on x86-64, and against `363f37d73` under ROCm. The target
-kinds are of `9abdec612` and `363f37d73`. The commits after `363f37d73`
-change the two function-level tests' sources, comments of the build file
-and one test's link, and the unit's tests pass at the last of them,
-`b65141e84`, on both architectures.
+kinds are of `e993b64b9` and `363f37d73`, in both configurations. The
+commits after `363f37d73` change the two function-level tests' sources,
+comments of the build file and one test's link, and the unit's tests pass
+at the last of them, `b65141e84`, on both architectures.
 
 Two merges came after those measures. Unit 11's head moved to `8c8d15ddc`,
 with more cases of its tests and master's changes of the desktop. Master
@@ -4644,11 +4644,14 @@ merged base and at the merged head alike. Measured again there:
   9,068 are the same bytes at the merged head, and the 29 that differ and
   the 52 only the head has are the files they were; the 1,894 compile
   command lines both have are identical; under ROCm 8,449 of 8,459 are the
-  same bytes, and the ten that differ are the ten below;
+  same bytes, the ten that differ are the ten below, and the 1,554 compile
+  command lines are identical;
 - the tests: the CUDA suite, 436 pass, 8 are skipped and none fails; the
-  ROCm test set, 374 pass, 70 are skipped and none fails, with 1,037 of the
-  rules in a ROCm build at the merged base and head alike; the unit's
-  three tests and `pipeline_graceful_stop_test` natively on the Jetson;
+  ROCm test set, 374 pass, 70 are skipped and none fails; the target
+  kinds, with 1,037 of the rules in a ROCm build at the merged base and
+  head alike, and 1,187 and 1,193 in a CUDA build, the six more; the
+  unit's three tests and `pipeline_graceful_stop_test` natively on the
+  Jetson;
 - the reference run, with the merged base and head launched in turn, six
   rounds, beside other jobs on the host and on the device: the median of a
   side's six runs is 77.24 fps at the base and 77.30 at the head in the
@@ -4762,9 +4765,10 @@ again: master's changes are in base and head alike there.
   Under ROCm, at `363f37d73` and again at `b65141e84`, 374 pass, 68 are
   skipped, the three new tests among them, and none fails, and the target
   kinds hold in both configurations: a ROCm build has 1,036 of the rules
-  at `9abdec612` and at `363f37d73` alike, and leaves out eight more at the
-  second as NVIDIA's, which are this unit's three tests, two rules of CUDA
-  dependencies and stand-in library, and unit 11's two tests. Every
+  at `e993b64b9` and at `363f37d73` alike, and leaves out six more at the
+  second as NVIDIA's, which are the three tests, two rules of CUDA
+  dependencies and the stand-in library; a CUDA build has those six more,
+  1,187 rules where it had 1,181. Every
   output of the ROCm build at `b65141e84` is the same bytes as at
   `299443ea3`.
 - *The reference run*, RTX 4090, three runs a side back to back. Standard
