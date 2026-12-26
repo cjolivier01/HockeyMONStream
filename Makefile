@@ -47,6 +47,9 @@ export JETSON_QT ?= 0
 JETSON_DEB_OUTPUT_DIR ?= $(TOPDIR)/dist/jetson
 WINDOWS_INSTALLER_OUTPUT_DIR ?= $(TOPDIR)/dist/windows
 WINDOWS_INSTALLER_VERSION ?=
+# The Ubuntu 24.04 amd64 HStream package of WINDOWS_INSTALLER_VERSION. The
+# installer's dialog then names the DeepStream release that package declares.
+WINDOWS_INSTALLER_HSTREAM_DEB ?=
 WINDOWS_INSTALLER_REPOSITORY ?= cjolivier01/HockeyMONStream
 WINDOWS_SIGNING_PKCS12 ?=
 WINDOWS_SIGNING_PASSWORD_FILE ?=
@@ -337,7 +340,8 @@ windows-installer:
 	scripts/make_windows_installer.sh \
 		--output-dir="$(WINDOWS_INSTALLER_OUTPUT_DIR)" \
 		--repository="$(WINDOWS_INSTALLER_REPOSITORY)" \
-		$(if $(WINDOWS_INSTALLER_VERSION),--version="$(WINDOWS_INSTALLER_VERSION)",)
+		$(if $(WINDOWS_INSTALLER_VERSION),--version="$(WINDOWS_INSTALLER_VERSION)",) \
+		$(if $(WINDOWS_INSTALLER_HSTREAM_DEB),--hstream-deb="$(WINDOWS_INSTALLER_HSTREAM_DEB)",)
 
 clean:
 	$(BAZEL) clean
@@ -410,6 +414,7 @@ print_targets:
 		'undeploy       Remove HStream from comma-separated NODES without removing DeepStream.' \
 		'wsl-deb        Alias for the Ubuntu .deb used by the Windows WSL bootstrapper.' \
 		'windows-installer Build the small native Windows/WSL setup .exe on Ubuntu (requires NSIS).' \
+		'               WINDOWS_INSTALLER_HSTREAM_DEB=<the 24.04 package> makes its dialog name the DeepStream release.' \
 		'publish        Build the selected packages, increment the vMAJOR.MINOR.PATCH tag, tag, and publish a GitHub release.' \
 		'               Platforms: ubuntu24, ubuntu26, jetson, windows.' \
 		'               EXCLUDE=jetson omits one (comma- or space-separated for several).' \
