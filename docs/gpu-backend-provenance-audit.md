@@ -53,8 +53,7 @@ header among them
 ([unit 2 of the plan](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
 Sixteen more, all headers, no longer carry the tag since
 [unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
-fifteen are built on their files of that commit and open with those files'
-notice, and one is this repository's own.
+each is built on a file of that commit and opens with that file's notice.
 The counts below are of the 62 that were tagged before. What the files
 showed by themselves:
 
@@ -245,15 +244,25 @@ every untagged file it lists: each has all of its runs in its counterpart in
 all four releases, which was proprietary in 7.1 and 8.0 and is Apache-2.0 in
 9.1.1 and 9.2. The text here is 9.2's, not a descendant of the earlier one.
 The fourteenth, the version header, is too short to make a row.
-Unit 3 changed seventeen headers the same day. Sixteen are built on their
-files of the pinned 9.2 commit: each opens with that file's Apache-2.0
-notice, unchanged, and then says that it was changed here and from which
-file, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists
-them. Fifteen of the sixteen were tagged and one, `deepstream_sources.h`,
-carried no notice. Their text is what it was: the report's shares for them
-do not move, and it follows the ones that were tagged through the releases
-now. The seventeenth, `deepstream_dsfieldmask.h`, has no file in any release
-to be built on. It lost the tag and carries no notice of its own. What the
+Unit 3 changed seventeen headers the same day. Each is built on a file of
+the pinned 9.2 commit: it opens with that file's Apache-2.0 notice,
+unchanged, and then says that it was changed here and from which file, and
+[LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them. Sixteen
+of the seventeen were tagged and one, `deepstream_sources.h`, carried no
+notice. Their text is what it was: the report's shares for them do not
+move, and it follows the ones that were tagged through the releases now.
+The report gives Apache-2.0 as such a file's own notice, which is the notice
+it opens with. The file as a whole is `Apache-2.0 AND GPL-3.0-or-later`, and
+`LICENSING.md` is where that is stated.
+Sixteen of the seventeen are built on the file this audit's measure finds
+closest. The seventeenth, `deepstream_dsfieldmask.h`, is not. The closest
+file of the pinned commit shares 2% of its runs, so the measure, and the
+plan after it, took it to have no upstream file. Unit 3's review read it
+beside DeepStream 7.1's `deepstream_dsexample.h`: its first version opens
+with that header's notice, has its five comment lines word for word, and
+declares its structures and its function under other names. A changed name
+ends every run of ten tokens, so the measure could not see it. It is built
+on that file, as the plan's own choice and the owner's to overrule. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
 Unit 4 changed nineteen configuration parsers the same day: the sixteen

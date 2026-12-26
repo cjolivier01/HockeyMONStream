@@ -1178,7 +1178,7 @@ On December 24, 2026 the owner chose one application for both backends
 [the plan](gpu-backend-one-application-plan.md)). Of the plan units 1 to 3
 are built: the manifest's two kinds of line and the tools, fourteen files of
 the NVIDIA application that are now the pinned DeepStream commit's own, and
-sixteen of its headers that are built on that commit's files and say so.
+seventeen of its headers that are built on that commit's files and say so.
 Unit 4 is built as well: nineteen of its configuration parsers are built on
 that commit's files in the same way.
 None of them changes anything an AMD build compiles or runs. This document
