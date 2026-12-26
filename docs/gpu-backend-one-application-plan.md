@@ -686,12 +686,14 @@ not given ([unit 1](#unit-1-the-manifest-and-the-tools), item 3).
 
 A line's file has to be the one of its name under the root that the
 manifest's own path ends in, both followed through every link. So
-`--check`, `--compare`, `--installed` and `--upstream` refuse a file that
-is a link and a file under a directory that is one, and pass a tree that is
-reached through links as a whole, as a build's tree is. An upstream path
-has to be a regular file of the commit. Unit 1, items 4 and 5, says what
-the rule lets through, and what `--upstream` leaves behind when a rename
-fails.
+`--check`, `--compare` and `--installed` refuse a file that is a link and
+a file under a directory that is one, and pass a tree that is reached
+through links as a whole, as a build's tree is. Since
+[unit 1b](#unit-1b-the-two-scripts-hardened) `--upstream`, which writes,
+refuses any link below the repository's root, a build's tree too. An
+upstream path has to be a regular file of the commit. Unit 1, items 4 and
+5, says what the rule lets through, and what `--upstream` leaves behind
+when a rename fails.
 
 An installed 9.2.0 SDK has the pinned commit's text or the text the tag
 names now, by what it was built from
@@ -1595,7 +1597,7 @@ figures. In short:
   versions, strings and comments kept, that no release has as text across
   line breaks and the script's list lacks. The script did not make the
   second when this unit was merged: unit 1b adds it to the script, whose
-  list has one such line more, `C/deepstream_app.cpp:2224`, a statement
+  list has one such line more, `C/deepstream_app.cpp:2248`, a statement
   that the first version breaks over two lines.
 - **The whole line** is counted where the first version had it, by an
   alignment that can pair a later commit's equal line; it compares with
@@ -1656,9 +1658,10 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
    repository's: a directory below is refused. Git is run with replace refs
    and a grafts file left out, and without the variables that name another
    repository; a git command that fails stops the script and is named,
-   with its status and git's own words; a shallow clone of this repository
-   is refused. The pin's reader runs git the same way for a checkout. It
-   does not refuse a shallow checkout: it reads the pinned commit alone.
+   with its status and git's own words, and so does a git that cannot be
+   started; a shallow clone of this repository is refused. The pin's
+   reader runs git the same way for a checkout. It does not refuse a
+   shallow checkout: it reads the pinned commit alone.
 6. A name in the list or on the command line is one file however it is
    spelled, and the list names every file the manifest holds: the script
    stops where it lacks one, and its test holds the real list to the real
@@ -1668,12 +1671,15 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
 8. The second list: the lines that stand in a first version and in no
    release with their strings and comments kept, the lines of statements
    of the first version whose code no release has, and the comment lines
-   that hold such a statement. A statement that a later commit changed is
-   followed by its lines that stand where the first version had them. A
-   code line is given with its class, its text and what the first lists
-   counted it as, and a comment line by its number. A line that has code
-   and a comment that holds such a statement is listed once, where it is
-   listed for its code, and marked there.
+   that hold such a statement. A statement is found where it stands in
+   the file token for token: of one that a later commit changed, only the
+   lines that are no release's by themselves are listed. A following of
+   such a statement by position was tried and taken out, because it listed
+   two lines that master wrote in 2026 as first-version text. A code line
+   is given with its class, its text and what the first lists counted it
+   as, and a comment line by its number. A line that has code and a comment
+   that holds such a statement is listed once, where it is listed for its
+   code, and marked there.
    [The README](../third_party/deepstream/README.md#measuring-a-file-before-it-gets-a-line)
    has the rule and its limits.
 9. The tests have a case for each of these, and for each of the five single
@@ -1682,17 +1688,17 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
     README's list of what nothing holds is shorter by what this unit holds.
 
 Gate: both scripts' tests and the pin's under CUDA, ROCm and the Jetson
-configuration; the real pin's four modes at master and with these scripts
-over the trees of units 2 to 4; the mux's patched copies identical with
-master's script and this one's, and every NVIDIA output of `//...`
-identical to master's but the tests' own file lists, on x86 and in the
-Jetson configuration; the residue numbers of the 72 files equal to
-master's but for the two rows whose base the manifest records and the runs
-do not choose: `A/deepstream_dsfieldmask.h`, whose five counts stay 6, 16,
-0, 119 and 71 while five lines enter its base and five leave it, and
-`A/deepstream_dsfieldmask.cpp`, which has 241 lines in its base and 240
-elsewhere in 9.2 for 235 and 246; single edits of this unit's code, each
-failing its case.
+configuration; the real pin's four modes on the unit's own tree, which
+holds units 2 to 7, and with these scripts over unit 8's tree; the mux's
+patched copies identical with master's script and this one's, and every
+NVIDIA output of `//...` identical to master's but the tests' own file
+lists, on x86 and in the Jetson configuration; the residue numbers of the
+72 files equal to master's but for the two rows whose base the manifest
+records and the runs do not choose: `A/deepstream_dsfieldmask.h`, whose
+five counts stay 6, 16, 0, 119 and 71 while five lines enter its base and
+five leave it, and `A/deepstream_dsfieldmask.cpp`, which has 241 lines in
+its base and 240 elsewhere in 9.2 for 235 and 246; single edits of this
+unit's code, each failing its case.
 
 ### Unit 2: replace the thirteen, and the version header
 
@@ -2813,11 +2819,14 @@ planned, and no line took 9.2's text. What building it showed:
   release has as written and that the script therefore counted as a
   release's or as a later commit's. [Unit 1b](#unit-1b-the-two-scripts-hardened)
   makes such a list the script's. Of `deepstream_dsfieldmask.cpp` it prints
-  58 of the 60 code lines below, the 30 comment lines with line 1200 among
-  them, and one line more, 999, which it counts as a later commit's. The
-  two it lacks are lines 100 and 660, which the second pass below paired by
-  likeness: the script follows a changed statement only by lines that stand
-  where the first version had them. It prints line 2248 of
+  37 of the 60 code lines below, the 30 comment lines with line 1200 among
+  them, and one line more, 999, which it counts as a later commit's. The 23
+  it lacks stand in first-version statements that a later commit changed:
+  13 lines of a caps call whose last argument was renamed, 8 of a
+  `gst_bin_add_many` call in which two were, and lines 100 and 660. Each is
+  by itself text a release has, and the script finds a statement only where
+  it stands in the file token for token; the second pass below paired
+  statements by their likeness. It prints line 2248 of
   `deepstream_app.cpp`, and nothing of `PipelineApp.cpp`. The list below
   was made in two passes. The first takes whole lines of the head that
   stand whole in the file's first version and in no file of the pinned

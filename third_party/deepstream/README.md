@@ -56,6 +56,8 @@ repository to git are not handed on, and a git command that fails there
 stops the script and is named, with its status and git's own words. Where
 the script has more to say of a failure, as that a checkout may lack the
 commit, it says that as a guess beside git's words and not in their place.
+A git that cannot be started, as where `PATH` has none, stops the script
+with the command and why.
 A checkout is named by the top of its work
 tree: git reads a path from the directory it is started in, so a directory
 below the top is refused, and so is a directory that is no checkout. The
@@ -346,7 +348,8 @@ What the script holds of them, mode by mode:
   beside its target, and each directory it had made that is still there,
   with what the directory holds: a file it could not remove, a file that
   was put in place, another such directory, or nothing, and then why it
-  could not be removed. Those stay until they are removed by hand. One
+  could not be removed. A directory that is gone when the script comes to
+  remove it is not named. Those stay until they are removed by hand. One
   beside the manifest is, to the check, a file the manifest does not list:
   `--check` and a second `--upstream` exit 1 until it is gone. The same
   holds where the write bit goes while the files are still being written
@@ -501,14 +504,9 @@ release has, in two units:
   `deepstream_primary_gie_bin.cpp` is such a statement, and its lines
   `G_TYPE_INT,` and `0,` are listed for it. Where a later commit made such
   a statement a comment, the comment's lines are listed, as the two
-  commented-out definitions in `deepstream_config.h` are. Where a later
-  commit changed such a statement, it no longer stands in the file token
-  for token, and it is followed by the lines the commit left where they
-  were: a line that the alignment of the whole-line count pairs with a line
-  of the first version, with the same code and strings, is listed when no
-  release has the statement that line was of, nor the statement it is of
-  now. So the thirteen lines of a caps call in `deepstream_dsfieldmask.cpp`
-  are listed, where a later commit renamed the call's last argument.
+  commented-out definitions in `deepstream_config.h` are. A statement is
+  found where it stands in the file token for token: one that a later
+  commit changed is not, and what the list then lacks is said below.
 
 No line of the first-commit list is listed again. A code line is given with
 its text and with what the other lists counted it as, and a comment line by
@@ -599,9 +597,10 @@ made for `git blame`, would otherwise put every file's first commit
 elsewhere, in silence. The variables that name another repository to git
 are not handed on. A git command that fails stops the script and is named,
 with its status and git's own words, and none is read as an empty answer.
-A shallow clone of this repository is refused, because git shows every file
-as added where a history is cut. A shallow checkout of NVIDIA's repository
-is not: only the pinned commit is read there.
+So does a git that cannot be started. A shallow clone of this repository
+is refused, because git shows every file as added where a history is cut.
+A shallow checkout of NVIDIA's repository is not: only the pinned commit is
+read there.
 
 The history is pull request 2,
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2):
@@ -679,17 +678,15 @@ figures are of the 72 listed files, measured with `--upstream`.
   in no release: six that the other lists count as a release's, each a
   statement that begins as one release statement and ends as another, as
   a value read as `guint` where the release reads `gint`, and eight that
-  they count as a later commit's. 55 more lines in 3 files are listed for
-  their statement alone, each by itself text a release has: 24 in
-  `deepstream_dsfieldmask.cpp`, 22 in `gstdsfieldmask.cpp` and 9 in
-  `deepstream_primary_gie_bin.cpp`, where the caps filter's call has them.
-  29 of the 55 are of statements that stand in the file token for token,
-  and 26 are lines of statements that a later commit changed. Of those 117
-  code lines the other lists count 108 as a release's. 183 comment lines in
-  12 files stand in a first version and in no release, 48 of them in
-  `deepstream_dsfieldmask.h` and 76 in the two configuration files, and 5
-  comment lines in 3 files hold code of a first version, as lines 86 and 88
-  of `deepstream_config.h` do. No line of the 72 files is marked for a
+  they count as a later commit's. 29 more lines in 3 files are listed for
+  their statement alone, each by itself text a release has: 17 in
+  `gstdsfieldmask.cpp`, 9 in `deepstream_primary_gie_bin.cpp`, where the
+  caps filter's call has them, and 3 in `deepstream_dsfieldmask.cpp`. Of
+  those 91 code lines the other lists count 82 as a release's. 183 comment
+  lines in 12 files stand in a first version and in no release, 48 of them
+  in `deepstream_dsfieldmask.h` and 76 in the two configuration files, and
+  5 comment lines in 3 files hold code of a first version, as lines 86 and
+  88 of `deepstream_config.h` do. No line of the 72 files is marked for a
   comment that holds such code beside code that is listed.
 
   What the second list is not. It holds text to the file's own first
@@ -705,13 +702,28 @@ figures are of the 72 listed files, measured with `--upstream`.
   list of `ds_hockey_configure_stitching.yaml` has six rows of `#` that
   are not here, and sets aside six lines of the second kind that are here.
 
-  A statement of the first version that a later commit changed is followed
-  only by the lines the commit left where they were. A line of it that was
-  also moved, or laid out otherwise, is found only if it stands in the
-  first version and in no release by itself: `GST_ELEMENT_NAME(elem2),` at
-  `deepstream_dsfieldmask.cpp:100` is not, in a call that a later commit
-  changed and moved to the head of the file, and a list that pairs
-  statements by their likeness has it.
+  A statement of the first version that a later commit changed no longer
+  stands in the file token for token, and is found only by the lines of it
+  that stand in the first version and in no release by themselves. A line
+  of it that is, by itself, text a release has is not listed. On the 72
+  files 26 such lines are known. 23 are lines of unit 6's list
+  (https://github.com/cjolivier01/HockeyMONStream/pull/728), which pairs
+  statements by their likeness, all in `deepstream_dsfieldmask.cpp`: 13 of
+  a caps call whose last argument a later commit renamed (1353 to 1365), 8
+  of a `gst_bin_add_many` call in which it renamed two (1369 to 1375 and
+  1378), and lines 100 and 660. Three are the first lines of the property
+  enum of `gstdsfieldmask.cpp` (47 to 49), in which later commits took
+  names out and put others in. A following by position was tried for this
+  unit and taken out again. It listed a line that the whole-line alignment
+  pairs with a first-version line of the same code where no release has the
+  statement either line is of, and nothing tied those two statements to
+  each other. It listed 24 of the 26, and with them
+  `gstdsfieldmask.cpp:218` and `:219`, which open a call that master wrote
+  on August 19, 2026, paired with the first two lines of a call the history
+  removed on December 21, 2024. A list that names such lines as
+  first-version text is worse for its purpose than one with this gap. A
+  better following needs to know which commit wrote a line, and belongs
+  with a reading of the earlier history.
 
   A statement, to the list, ends at a `;` or at a brace that no parenthesis
   holds, and a line that begins with `#` is one with the lines that
@@ -770,7 +782,7 @@ figures are of the 72 listed files, measured with `--upstream`.
   the history. `configs/ds_hockey_configure_stitching.yaml` has 15 such
   lines, 16 against the tag's `src/`. All but one were in the first file
   before the copy, where later commits had written them and its first
-  commit none, and line 215 came with the copy. The plan's table followed
+  commit none, and line 226 came with the copy. The plan's table followed
   the file through its copy and has none. Unit 7 gives both.
 - **What nothing holds.** `scripts/application_files.txt` is held to the
   manifest and not to the plan: nothing holds that it is the plan's 70
