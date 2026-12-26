@@ -197,54 +197,96 @@ cc_test(
     deps = [":force_pipeline_eos"],
 )
 
+# Built for both backends, with each source compiled once for a backend.
+# NVIDIA compiles the four sources here over the SDK. Its branch of each
+# select below is what its deliverables are held hash-equal through: keep the
+# lists and their order. A ROCm build compiles pipeline_utils.cpp here and
+# depends on the three AMD-only libraries of this file for the payload, the
+# plot context and the render set, so the five headers come with :utils on
+# either backend. Its other dependencies there are NVIDIA's list, with the
+# pinned batch library for the SDK and without the CUDA kernels and runtime,
+# which no source here names.
 cc_library(
     name = "utils",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-        "ApplicationPayload.cpp",
-        "PlotContext.cpp",
-        "RenderSet.cpp",
-        "pipeline_utils.cpp",
-    ],
-    hdrs = [
-        "ApplicationPayload.h",
-        "PlotContext.h",
-        "RenderSet.h",
-        "TempFile.h",
-        "pipeline_utils.h",
-    ],
+    srcs = select({
+        "//:use_hip": ["pipeline_utils.cpp"],
+        "//conditions:default": [
+            "ApplicationPayload.cpp",
+            "PlotContext.cpp",
+            "RenderSet.cpp",
+            "pipeline_utils.cpp",
+        ],
+    }),
+    hdrs = select({
+        "//:use_hip": [
+            "TempFile.h",
+            "pipeline_utils.h",
+        ],
+        "//conditions:default": [
+            "ApplicationPayload.h",
+            "PlotContext.h",
+            "RenderSet.h",
+            "TempFile.h",
+            "pipeline_utils.h",
+        ],
+    }),
     copts = [
         "-fPIC",
         "-std=c++17",
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("utils", [
-        ":force_pipeline_eos",
-        ":video_bitrate",
-        ":config_yaml",
-        ":config_path",
-        ":pinned_file",
-        ":process",
-        ":utils_base",
-        ":status",
-        ":managed_object",
-        ":surface",
-        "@com_google_absl//absl/status:statusor",
-        "@com_google_absl//absl/strings",
-        "@com_google_absl//absl/cleanup",
-        "@deepstream//:deepstream_lib",
-        "@gstreamer",
-        "@hm-cupano//src/cuda:cuda_blend_cuda_lib",
-        "@hm//hockeymon/csrc/play_tracker",
-        "@jetson-utils//cuda:cuda_lib",
-        "@jetson-utils//display",
-        "@local_cuda//:cuda",
-        "//toolchains/jetson:cuda_runtime",
-        "@opencv_linux//:opencv",
-        "@yaml-cpp",
-    ]),
+    deps = select({
+        "//:use_hip": [
+            ":application_payload_hip",
+            ":plot_context_hip",
+            ":render_set_hip",
+            ":force_pipeline_eos",
+            ":video_bitrate",
+            ":config_yaml",
+            ":config_path",
+            ":pinned_file",
+            ":process",
+            ":utils_base",
+            ":status",
+            ":managed_object",
+            ":surface",
+            "@com_google_absl//absl/status:statusor",
+            "@com_google_absl//absl/strings",
+            "@com_google_absl//absl/cleanup",
+            "//src/libs/dsbase:deepstream",
+            "@gstreamer",
+            "@hm//hockeymon/csrc/play_tracker",
+            "@jetson-utils//display",
+            "@opencv_linux//:opencv",
+            "@yaml-cpp",
+        ],
+        "//conditions:default": cuda_dependencies("utils", [
+            ":force_pipeline_eos",
+            ":video_bitrate",
+            ":config_yaml",
+            ":config_path",
+            ":pinned_file",
+            ":process",
+            ":utils_base",
+            ":status",
+            ":managed_object",
+            ":surface",
+            "@com_google_absl//absl/status:statusor",
+            "@com_google_absl//absl/strings",
+            "@com_google_absl//absl/cleanup",
+            "@deepstream//:deepstream_lib",
+            "@gstreamer",
+            "@hm-cupano//src/cuda:cuda_blend_cuda_lib",
+            "@hm//hockeymon/csrc/play_tracker",
+            "@jetson-utils//cuda:cuda_lib",
+            "@jetson-utils//display",
+            "@local_cuda//:cuda",
+            "//toolchains/jetson:cuda_runtime",
+            "@opencv_linux//:opencv",
+            "@yaml-cpp",
+        ]),
+    }),
 )
 
 # On NVIDIA PlotContext remains in :utils. The AMD object reads and writes
@@ -494,31 +536,47 @@ cc_test(
     ],
 )
 
+# Each of the five headers of :utils, first in a source of its own, with
+# :utils as the one dependency: what a header needs comes with the library on
+# either backend, and what it declares links.
+cc_test(
+    name = "utils_headers_test",
+    size = "small",
+    srcs = [
+        "UtilsHeadersApplicationPayloadTest.cpp",
+        "UtilsHeadersPlotContextTest.cpp",
+        "UtilsHeadersRenderSetTest.cpp",
+        "UtilsHeadersTempFileTest.cpp",
+        "UtilsHeadersTest.cpp",
+    ],
+    deps = [":utils"],
+)
+
 cc_test(
     name = "video_bitrate_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["VideoBitrateTest.cpp"],
     deps = [":utils"],
 )
 
 cc_test(
     name = "watchdog_budget_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["WatchdogBudgetTest.cpp"],
     deps = [":utils"],
 )
 
 cc_test(
     name = "video_bit_depth_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["VideoBitDepthTest.cpp"],
-    deps = cuda_dependencies("video_bit_depth_test", [
-        ":utils",
-        "@gstreamer",
-    ], testonly = True),
+    deps = select({
+        "//:use_hip": [
+            ":utils",
+            "@gstreamer",
+        ],
+        "//conditions:default": cuda_dependencies("video_bit_depth_test", [
+            ":utils",
+            "@gstreamer",
+        ], testonly = True),
+    }),
 )
 
 cc_test(
