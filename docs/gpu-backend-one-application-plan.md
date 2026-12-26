@@ -3838,7 +3838,8 @@ Built. It is the first of the eleven cuts. Files: `ApplicationStartup.h`,
 beside `PipelineApp.cpp` in `src/apps/hstream-cli`; `PipelineApp.cpp` and
 `PipelineApp.h`; three tests with their targets,
 `ApplicationStartupTest.cpp`, `ApplicationLaunchTest.py` and
-`ApplicationLimitLengthTest.cpp`; and two comments in
+`ApplicationLimitLengthTest.cpp`, and a case in
+`PipelineSeekAdmissionTest.cpp`; and two comments in
 `src/libs/stitching/LoadSnapshotScratch.h` and `.cpp` that said where two of
 the moved functions were.
 
@@ -4130,12 +4131,14 @@ A line number this document gives for the file, which is of `a565d5625`, is
 `:5537-5541` and `:9669` stand at `:5229-5233` and `:9361`, and `main`'s
 answer at `:11062-11064` stands at `:10753-10755`.
 
-**The tests.** Three targets of `src/apps/hstream-cli`, NVIDIA-only, in the
-ordinary suite. None needs a GPU, a pipeline or a game. Where a host has an
-NVIDIA device, the first launch of `application_launch_test` that reaches
-GStreamer opens it for a moment, because the plugin scanner loads
-DeepStream's plugins: 386 MiB were seen on the RTX 4090 for a fraction of a
-second, which a memory peak measured beside it can show.
+**The tests.** Three targets of `src/apps/hstream-cli` are new, and a fourth
+that the application had, `pipeline_seek_admission_test`, has a new case.
+All four are NVIDIA-only and in the ordinary suite. None needs a GPU, a
+pipeline or a game. Where a host has an NVIDIA device, the first launch of
+`application_launch_test` that reaches GStreamer opens it for a moment,
+because the plugin scanner loads DeepStream's plugins: 386 MiB were seen on
+the RTX 4090 for a fraction of a second, which a memory peak measured beside
+it can show.
 
 - `application_startup_test` is NVIDIA's side and the helpers it calls,
   linked without the application. It copies itself into a made-up tree and
@@ -4169,8 +4172,17 @@ second, which a memory peak measured beside it can show.
   no plugin, which is what this code did before it moved; a rejected subtree
   that cannot be read does not end the walk; a name with a directory is
   executed as it is and not handed to a shell; a temporary directory in
-  which nothing can be made ends the launch. A launch that does not end in
-  30 s is a failed expectation and the test's end.
+  which nothing can be made ends the launch. Every launch has a temporary
+  directory of its own under its case's tree, so that a start-up whose
+  candidates for the cache all fail leaves nothing in the host's. And the
+  test holds: the cache of last resort is made under sixteen lengths of the
+  temporary directory in a row; an entry of a rejected name is passed over
+  before anything is asked about it, a link to itself among them; and a
+  start-up that is given no arguments at all, a count without a name or a
+  name without a count prepares, marks the environment and executes nothing,
+  which the test's copy asks of `StartUp` itself, since Linux 5.18 gives a
+  program that is started with no arguments an empty name. A launch that
+  does not end in 30 s is a failed expectation and the test's end.
 - `application_launch_test` launches the built `hstream-cli`, the two sides
   of the seam together, in trees it makes under its temporary directory: a
   hard link to one copy of the program where a Bazel output tree or an
@@ -4205,6 +4217,23 @@ second, which a memory peak measured beside it can show.
   program's own and are the ones called: after its five cases of whole
   seconds, which pass with either side, the test checks that its own side
   was asked five times and what it last gave, and fails there without.
+- `pipeline_seek_admission_test` is the application's object with a test's
+  access to it. Its new case asks the functions that keep a timed run's
+  books what the limit comes to there, with no pipeline that plays: when the
+  watchdog is armed, which is for a limited run that neither calibrates nor
+  is the detection benchmark before its first frame
+  (`reset_playback_timing_state`), and that progress is a position later
+  than the last, for a limited run alone (`record_timed_run_progress`); that
+  a minute without progress stops a limited run and no other, and that the
+  minute starts over while the cropper waits for an operator, with an
+  element of the test's own for the cropper (`check_for_interrupt`); that
+  the horizon of a limited run whose sources give no duration is the limit
+  (`playback_horizon_ns`); that a limited run and a playlist report the
+  position their outputs completed and any other run asks its pipeline
+  (`collect_progress_metrics`); and what the outputs' observer makes of a
+  picture: counted for a limited run or a playlist, with its batch; a
+  limited run's progress; and the stop asked for at the limit, or at a
+  clip's end before it (`observe_processed_output`).
 
 **What the tests hold: one sweep.** Two lists of single edits made by hand,
 162 by the tests' author and then 24 by another hand, each found branches
@@ -4223,32 +4252,54 @@ string literal changed; each `continue` and each `break` removed. In the
 moved file each integer and each character literal is changed too, because
 the second list found branches by changing a `1`. That is 544 mutants, 441
 of the moved file and 103 of the 40 places, listed on December 26 at 05:44
-PST, before the first was built. Each was built at the tests' commit
-`14ceb5ab9` on `ripper`, which builds NVIDIA's configuration and has no
-NVIDIA device, and run against the three tests, the cheapest first, four at
-a time, each test under a time limit of 300 s and a memory cap of 4 GB.
+PST, before the first was built. The script makes no edit of a declaration's
+initializer, of the value a function returns last, of an argument of a call,
+of the order of two statements or of arithmetic, so eight of the lines the
+unit touched in `PipelineApp.cpp` have no mutant: the two `#include` lines,
+the option table's entry, three arguments, the horizon's copy of the limit
+and what `read_stdin_char` returns (`:52`, `:60`, `:3893`, `:1357`, `:4089`,
+`:4236`, `:4711`, `:5232`). Each mutant was built at `ad28db09f`, which is
+the tests as they are with master `f62785010` merged in, and run four at a
+time, each test under a time limit of 300 s and a memory cap of 4 GB, in a
+process namespace of its own where it can write the sweep's directory, a
+`/tmp` of its own and nothing else; the unedited tests passed there first.
+The moved file's mutants were run against `application_startup_test`, and
+the 40 places' against `pipeline_seek_admission_test` and
+`application_limit_length_test`, on `monster`. Every mutant those tests left
+standing was then run again on `ripper`, which builds NVIDIA's configuration
+and has no NVIDIA device, against the same tests,
+`application_limit_length_test` and `application_launch_test`, which opens
+such a device for a moment where a host has one.
 
 | | The moved file | The 40 places |
 | --- | --- | --- |
 | Mutants | 441 | 103 |
 | Do not build | 0 | 0 |
-| Fail a test | 387, each at `application_startup_test` | 27: 10 at `application_limit_length_test` and 17 at `application_launch_test` |
+| Fail a test | 392, each at `application_startup_test` | 69: 42 at `pipeline_seek_admission_test`, 10 at `application_limit_length_test` and 17 at `application_launch_test` |
 | Pass every test, with the bytes of the unedited build: the same program | 3 | 0 |
-| Pass every test | 51 | 76 |
+| Pass every test | 46 | 34 |
 
-In all 414 fail a test, 130 pass every test and 0 do not build. A mutant
-that fails is one that some test tells from the code: the first test that
-fails ends it. One that passes every test is told from the unedited build by
-the bytes of the application, of the test that compiles the moved file and
-of the test library; where those are the same the mutant is the same
-program.
+In all 461 fail a test, 83 pass every test and 0 do not build. A mutant that
+fails is one that some test tells from the code: the first test that fails
+ends it. One that passes every test is told from the unedited build by the
+bytes of the application, of the test that compiles the moved file and of
+the test library; where those are the same the mutant is the same program.
 
-**What no check holds.** The sweep's 130 mutants that pass every test, by
-the lines they edit: lines of `DeepStreamApplicationStartup.cpp` where no
-file is named, and of `PipelineApp.cpp` as it stands since this unit. Each
-entry says what the lines are and what it would take to tell a mutant there
-from the code. None is called the same as the code, but the ones that have
-the unedited build's bytes.
+An outcome of a single edit can follow the length of a path, and the sweep
+met that at one place: with the terminator of the pattern that `mkdtemp` is
+given taken out (`:134`), what the call reads behind the pattern follows the
+pattern's length, and the mutant passed at 4 of every 16 lengths of the
+test's directory, until the case made the cache of last resort under sixteen
+lengths in a row, at one of which the allocator's block ends where the
+pattern does: at 32 lengths of that directory in a row the mutant now fails
+at each.
+
+**What no check holds.** The sweep's 83 mutants that pass every test, by the
+line each edit begins on: lines of `DeepStreamApplicationStartup.cpp` where
+no file is named, and of `PipelineApp.cpp` as it stands since this unit.
+Each entry says what the lines are and what it would take to tell a mutant
+there from the code. None is called the same as the code, but the ones that
+have the unedited build's bytes.
 
 - `:50`, `:52`, `:60`, 3 mutants, the same bytes: the other architecture's
   names (`aarch64`, `_solib_aarch64`) and the name of neither, which x86-64
@@ -4287,10 +4338,6 @@ the unedited build's bytes.
 - `:163`, 1 mutant: `!ec` in the walk's condition: a walk that fails is at
   its end by the library's rule. It would take an iterator that fails and is
   not at its end.
-- `:172`, 1 mutant: `continue` after a rejected subtree is not entered: the
-  entry itself is a directory, or has a rejected name, and neither is
-  staged. It would take an entry named `testutils`, `_objs` or
-  `_virtual_includes`, or ending in `.runfiles`, that is a library.
 - `:174`, 1 mutant: `ec ||` before the test for a regular file: the walk's
   condition has just found the code clear. It would take a statement between
   the two that sets it.
@@ -4313,9 +4360,10 @@ the unedited build's bytes.
 - `:300-301`, 3 mutants: the mux's choice fails, and its message: it fails
   only when the environment cannot be added to. It would take a process
   without memory for one more variable.
-- `:305`, `:381`, 7 mutants: the launch's own name as the program's path,
-  where the kernel does not name the program's file: the name, its absence,
-  and which argument it is. It would take a launch without `/proc`.
+- `:305`, `:381`, 6 mutants: the launch's own name as the program's path,
+  where the kernel does not name the program's file: its absence, and which
+  argument it is. A start-up that is given no name is held; these six need
+  the kernel's name gone. It would take a launch without `/proc`.
 - `:307`, 2 mutants: the working directory that cannot be read is given as
   none, and `select_runtime_paths` asks for it itself when it is given none.
   It would take a launch whose working directory is gone, in which both give
@@ -4323,29 +4371,40 @@ the unedited build's bytes.
 - `:321`, `:388`, 2 mutants: the overwrite flag of a `setenv` that is
   reached only when the variable is not set. It would take a variable that
   is set between the test and the call.
-- `:389`, 3 mutants: `argc > 0 && argv[0]` before the process is executed
-  again: a launch has a name, since Linux 5.18 gives one to a program
-  started with none. It would take a kernel before 5.18 and a launch with no
-  arguments at all.
-- `PipelineApp.cpp:1360-1361`, `:1621-1622`, `:1841`, `:2004`, 10 mutants:
-  the limit where a game's configuration is resolved and the pipelines are
-  made (`configureInstances`, `createPipelines`): the clip end's watchdog,
-  the end of a bounded source, the player scan's plan and its duration. It
-  would take a game with its calibration, and a GPU for the run:
-  `clip_length_test` and the sessions run these lines, and no mutant was run
-  under them.
-- `PipelineApp.cpp:4579-4580`, `:4592-4593`, `:4618-4619`, `:4632`, `:4710`,
-  `:4750`, `:5137`, `:5156-5157`, `:7533-7534`, `:8934-8935`, `:9250-9251`,
-  `:9666-9667`, `:9690`, `:9693`, 66 mutants: the limit in a running
-  pipeline: the timed run's progress and its watchdog, the frames a bounded
-  run holds, the horizon, the seek's clamp and the output's observer
-  (`reset_playback_timing_state`, `record_timed_run_progress`,
-  `bound_playback_frames`, `playback_horizon_ns`,
-  `collect_progress_metrics`, `check_for_interrupt`, `seek_runtime_impl`,
-  `handle_element_message`, `rewind_after_stitching_calibration`,
-  `observe_processed_output`). It would take a GPU and a game: the reference
-  run, the sessions and `clip_length_test` run these lines, and no mutant
+- `PipelineApp.cpp:1360`, `:1361`, `:1621`, `:1622`, `:1841`, `:2004`, 10
+  mutants: the limit where a game's configuration is resolved and the
+  pipelines are made (`configureInstances`, `createPipelines`): the clip
+  end's watchdog, the end of a bounded source, the player scan's plan and
+  its duration. It would take a game with its calibration, and a GPU for the
+  run: `clip_length_test` and the sessions run these lines, and no mutant
   was run under them.
+- `PipelineApp.cpp:4579`, `:9666`, 2 mutants: `!player_frame_scan_ &&`: a
+  player scan arms no watchdog before its first observation, and the
+  outputs' observer leaves a scan's pictures to the scan. It would take a
+  player scan's object, which is made for a calibrated game from its saved
+  mask.
+- `PipelineApp.cpp:4618`, `:4632`, 10 mutants: which frames a bounded run
+  holds (`bound_playback_frames`): the count of pairs its cameras are given,
+  of the clip's length or else the limit's. It would take an application
+  context with its configurator, which is made by resolving a game's
+  configuration, and paired sources: the function asks the configurator
+  whether the run calibrates. `clip_length_test` and the sessions run these
+  lines, and no mutant was run under them.
+- `PipelineApp.cpp:7533`, `:7534`, 4 mutants: the seek's target clamped to
+  the limit (`seek_runtime_impl`). The two mutants that take the clamp away
+  leave a target that the clamp to the horizon bounds a few lines on, and a
+  limited run's horizon is its limit or less; the two that clamp a run
+  without a limit put its target at zero. It would take a seek that is
+  admitted in a pipeline that plays: `pipeline_runtime_control_test`, a
+  manual GPU test, seeks, and no mutant was run under it.
+- `PipelineApp.cpp:8934`, `:8935`, 4 mutants: the watchdog armed again when
+  a calibration that needs no restart completes (`handle_element_message`).
+  It would take the stitcher's completion message for a calibration whose
+  saved artifacts validate: a calibrated game.
+- `PipelineApp.cpp:9250`, `:9251`, 4 mutants: the watchdog armed again when
+  playback restarts after a calibration
+  (`rewind_after_stitching_calibration`). It would take pipelines that
+  calibrated and are restarted: a game and a GPU.
 
 And beside the sweep, which only makes the edits of its kinds:
 
@@ -4363,14 +4422,15 @@ And beside the sweep, which only makes the edits of its kinds:
   ended with status 1 and a horizon of 8 ns.
 
 **Measure.** Master `6994a8a76` against the code commit `4b0095fbf`, and the
-tests of `f65e5f6e1` and then of `14ceb5ab9` on it. Three hosts built:
-`ripper` (x86-64, for the comparisons of outputs and objects, the probe, the
-single edits and the sweep), `monster` (x86-64, the RTX 4090: the suite, the
-reference run and the sessions ran its own build of the same commits) and
-`stubby` (the Jetson, natively); `rocky` built for ROCm. What shows that the
-application does the same is the unoptimised comparison, the suite, the
-sessions, the probe and the tests; what shows that it is as fast is the
-reference run and the start-up's times.
+tests of `f65e5f6e1`, of `14ceb5ab9` and then of `78b3eb9c3` on it. Three
+hosts built: `ripper` (x86-64, for the comparisons of outputs and objects,
+the probe, the single edits and the sweep), `monster` (x86-64, the RTX 4090:
+the suite, the reference run and the sessions ran its own build of the same
+commits, and the sweep's first pass ran there) and `stubby` (the Jetson,
+natively); `rocky` built for ROCm. What shows that the application does the
+same is the unoptimised comparison, the suite, the sessions, the probe and
+the tests; what shows that it is as fast is the reference run and the
+start-up's times.
 
 - *Built.* `//...` and one more target, at the base from nothing with no
   cache and then at the code commit, in one clone and one output root, every
@@ -4458,12 +4518,25 @@ reference run and the start-up's times.
   Jetson. The suite has the 439 ids of the run before it: 429 pass, 8 are
   skipped, and 2 fail in that run and pass alone five times of five,
   `dsfieldmask_load_existing_mask_test` and `runtime_worker_test`, neither a
-  test of this unit, in a run beside other tasks' builds. `hstream_ui_test`,
-  which holds the desktop's launch, passes at each. `clip_length_test`, the
-  manual GPU test of which frames a bounded run publishes, passes at base
-  and code commit, and its ten cases print the same counts. Under ROCm 374
-  pass and 63 are skipped at the code commit, and the target kinds hold in
-  both configurations.
+  test of this unit, in a run beside other tasks' builds. At `ad28db09f`,
+  the merge that holds the tests of `78b3eb9c3`, which adds cases to
+  `application_startup_test` and to `pipeline_seek_admission_test` and
+  changes no source of the application, the four tests pass ten times each
+  on `monster`, with 85 launches in `application_startup_test` and 58 in
+  `application_launch_test` by their own count each time, and three times
+  each natively on the Jetson, with the same counts. The suite at it on
+  `monster` has 443 ids: 435 pass and 8 are skipped. At master `f62785010`,
+  in the same place, it has the other 440: 431 pass, 8 are skipped, and one
+  fails in that run, `ui_diagnostics_test`, a test of the desktop that
+  passes at the merge and, alone, at master five times of five. The target
+  kinds hold at it in both configurations: of 1,352 rules a CUDA build has
+  1,194 and leaves out 157 as AMD-only and one by a constraint of its own,
+  and a ROCm build has 1,048 and leaves out 304 as NVIDIA-only.
+  `hstream_ui_test`, which holds the desktop's launch, passes at each.
+  `clip_length_test`, the manual GPU test of which frames a bounded run
+  publishes, passes at base and code commit, and its ten cases print the
+  same counts. Under ROCm 374 pass and 63 are skipped at the code commit,
+  and the target kinds hold in both configurations.
 - *The reference run*, `monster`, RTX 4090, three runs a side. Standard
   profile: 77.293 fps at the base and 77.318 at the head, with 7,347 MiB of
   device memory at both. Low profile: 69.007 and 69.111, with 5,007 MiB at
@@ -4491,29 +4564,31 @@ reference run and the start-up's times.
   from one launch to the next.
 - *Sessions*, `monster`, with the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
-  `f4101e257`, which was in review: the gate is recorded again with the tool
-  as merged. Ten recordings a side of `bounded-run`, `keys`, `clean`,
-  `version`, `backend`, `runtime-info`, `low-memory` and `archive`: the
-  base's ten are equal in every session and the head's ten are equal to
-  them, with no recording set aside. `version` is counted from a second set:
-  the first launch in a new scratch directory builds the GStreamer registry
-  and prints the plugin scanner's two warnings, at base and head alike, and
-  those two first recordings are equal to each other once the scanner's
-  process number and time are replaced. On the Jetson, three a side of the
-  seven without `archive`: the same. What the tool reads as any value was
-  read in the raw output: 300 pairs, 300 pictures and a horizon of 5 s in
-  each of the 40 recordings of `bounded-run` and `archive`, 180, 180 and 3 s
-  in the 20 of `low-memory`; in `keys`, 6 to 7 pictures between the last
-  progress record and the end that `q` makes, at base and head, and on the
-  Jetson 9 to 10 at the base and 10 at the head. The whole output of every
-  recording was compared too, by the lines only one side prints, with
-  numbers and paths replaced; that compares which lines are printed, not
-  their order or their count. On `monster` `backend`, `bounded-run`,
-  `clean`, `runtime-info` and `version` have no such line; `archive` has
-  three, `keys` two and `low-memory` four: a GStreamer complaint the tool's
-  page knows to come and go, and progress lines that differ in their bar or
-  their speed's second decimal. On the Jetson `bounded-run` has five and
-  `low-memory` one, all progress lines, and the five other sessions none.
+  `f4101e257`, which was in review. Once that tool is on master the sessions
+  are recorded once more with it, master at this unit's merge against the
+  commit before it, as a check after the merge. Ten recordings a side of
+  `bounded-run`, `keys`, `clean`, `version`, `backend`, `runtime-info`,
+  `low-memory` and `archive`: the base's ten are equal in every session and
+  the head's ten are equal to them, with no recording set aside. `version`
+  is counted from a second set: the first launch in a new scratch directory
+  builds the GStreamer registry and prints the plugin scanner's two
+  warnings, at base and head alike, and those two first recordings are equal
+  to each other once the scanner's process number and time are replaced. On
+  the Jetson, three a side of the seven without `archive`: the same. What
+  the tool reads as any value was read in the raw output: 300 pairs, 300
+  pictures and a horizon of 5 s in each of the 40 recordings of
+  `bounded-run` and `archive`, 180, 180 and 3 s in the 20 of `low-memory`;
+  in `keys`, 6 to 7 pictures between the last progress record and the end
+  that `q` makes, at base and head, and on the Jetson 9 to 10 at the base
+  and 10 at the head. The whole output of every recording was compared too,
+  by the lines only one side prints, with numbers and paths replaced; that
+  compares which lines are printed, not their order or their count. On
+  `monster` `backend`, `bounded-run`, `clean`, `runtime-info` and `version`
+  have no such line; `archive` has three, `keys` two and `low-memory` four:
+  a GStreamer complaint the tool's page knows to come and go, and progress
+  lines that differ in their bar or their speed's second decimal. On the
+  Jetson `bounded-run` has five and `low-memory` one, all progress lines,
+  and the five other sessions none.
 - *What no session does* was first shown by a probe of the built application
   at base and head, 58 launches a side with no pipeline started (9 answers
   and refusals, 15 forms of `-t`, 16 limits under the player scan, the
@@ -4526,22 +4601,26 @@ reference run and the start-up's times.
   field by field; and a launch under all the variables a desktop gives its
   runner at once, of which the tests hold the stale parent, the named cache
   and the named registry one at a time.
-- *The sweep*, `ripper`, at `14ceb5ab9`. 544 mutants made by a script and
-  listed before any was built: 414 fail a test, 0 do not build and 130 pass
-  every test, which are named by line under "What no check holds". Before it
-  there were two lists made by hand, and the cases they led to are in the
-  tests. The author's 162 edits ran at `37ab8a880`, a state of the tests
-  before `f65e5f6e1`, which adds one launch, the end for a launch that does
-  not end and the counts to it (22 lines added, 3 removed, tests only): 144
-  failed the test named for them, which stands since the tests only gained
-  checks; 17 passed the two tests of the start-up, the only ones they were
-  run against; one needs the GPU. The 24 by another hand ran at `e993b64b9`:
-  14 passed every test. With the cases of `14ceb5ab9` six of the 17 fail a
-  test, and so does each of the 14: the twelve of the moved file were run
-  again at that commit, and the two of `main`'s order at an earlier state of
-  its launch test, to which the commit only adds launches. The sweep's
-  counts take the place of both lists.
-- *After taking master.* Master was taken twice, each time by a merge
+- *The sweep*, at `ad28db09f`, on `monster` and then `ripper`, each test in
+  a process namespace of its own. 544 mutants made by a script and listed
+  before any was built: 461 fail a test, 0 do not build and 83 pass every
+  test, which are named by line under "What no check holds". The list was
+  run whole once before, on `ripper` at `14ceb5ab9`: 414 failed a test and
+  130 passed every test, and the cases of `78b3eb9c3` are for what a case
+  could reach of those. Before it there were two lists made by hand, and the
+  cases they led to are in the tests. The author's 162 edits ran at
+  `37ab8a880`, a state of the tests before `f65e5f6e1`, which adds one
+  launch, the end for a launch that does not end and the counts to it (22
+  lines added, 3 removed, tests only): 144 failed the test named for them,
+  which stands since the tests only gained checks; 17 passed the two tests
+  of the start-up, the only ones they were run against; one needs the GPU.
+  The 24 by another hand ran at `e993b64b9`: 14 passed every test. With the
+  cases of `14ceb5ab9` six of the 17 fail a test, and so does each of the
+  14: the twelve of the moved file were run again at that commit, and the
+  two of `main`'s order at an earlier state of its launch test, to which the
+  commit only adds launches. The sweep's counts take the place of both
+  lists.
+- *After taking master.* Master was taken three times, each time by a merge
   commit. The first is `a4b965551`, of master `b36954439`: documents, a
   skill and the pin's scripts. What a merge asks to be made again was made
   at `7ba2e52c5`, a state of that merge that differs from it in one
@@ -4560,7 +4639,33 @@ reference run and the start-up's times.
   configuration 10,917 of 11,193 have master's, 268 the tests' commit's, and
   8 are new, all of them of one test, `no_python_runtime_test`, whose list
   of runtime sources holds files of both sides; it was built and run at the
-  merge, and passes.
+  merge, and passes. The third is `ad28db09f`, of master `f62785010`: unit 9
+  of the one application and six other pull requests, 76 paths, with sources
+  and a build file of the application among them. Nothing conflicts: git
+  merges by itself the three files that both sides changed, the
+  application's build file, where master's `application_header_test` stands
+  beside the unit's tests, this document and `docs/game-storage.md`, and the
+  other 73 paths are master's files. At it the report is the committed
+  document, the rows are the same, and the same tests pass with the same
+  counts in both configurations. Under ROCm each of the merge's 10,997
+  outputs has master's action digest. Under the CUDA configuration 11,018 of
+  11,294 have master's and 48 that of the head before the merge; 228 are
+  new: outputs of the application's targets that are made of both sides'
+  files, and of `no_python_runtime_test`, which lists the runtime sources
+  and passes in the suite at the merge. The application's targets among them
+  were built at master, at the head before the merge and at the merge, in
+  one clone: each of their 78 objects at the merge is the bytes master has
+  for it or the bytes the head before has for it, the objects of
+  `PipelineApp.cpp`, of `DeepStreamApplicationStartup.cpp` and of the tests
+  among the latter, and `hstream-cli` and the application's test library,
+  which link both, are new. The command line of each of the 1,884 compile
+  actions that master has is master's at the merge, and those of the 18
+  compile actions of the unit's sources and tests are the head before's.
+  Compiled without optimisation, the objects of `PipelineApp.cpp` and of the
+  start-up are the same bytes at the merge as at the head before it, and
+  against master's they differ in the functions in which the code commit
+  differed from its base, the comparison's text line for line: 18 differ, 1
+  is only at master and 32 are only at the merge.
 
 Not done here: the desktop's own copy of the staging in `HStreamWindow.cpp`
 and the installed `run.sh` are as they were, and so is everything an AMD
