@@ -153,7 +153,8 @@ std::string http_request(
     unsigned port,
     const std::string& target,
     bool post,
-    const std::string& authority_host = "127.0.0.1") {
+    const std::string& authority_host = "127.0.0.1",
+    const std::string& body = "{}") {
   const int socket = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (socket < 0)
     return {};
@@ -172,11 +173,11 @@ std::string http_request(
   if (post) {
     request << "Origin: http://" << authority_host << ':' << port << "\r\n"
             << "Content-Type: application/json\r\n"
-            << "Content-Length: 2\r\n";
+            << "Content-Length: " << body.size() << "\r\n";
   }
   request << "\r\n";
   if (post)
-    request << "{}";
+    request << body;
   if (!write_all(socket, request.str())) {
     ::close(socket);
     return {};
@@ -202,7 +203,8 @@ bool exercise_http_selector(
     int cancel_mode = 0,
     bool invalid_proposal = false,
     const std::optional<hm::stitching::ScoreboardSelector::Polygon>& expected_saved = std::nullopt,
-    bool explicit_request = false) {
+    bool explicit_request = false,
+    const hm::stitching::ScoreboardLayoutSource* layout = nullptr) {
   const std::string authority_host = remote ? "scoreboard.test" : "127.0.0.1";
   cv::Mat image(32, 96, CV_8UC3, cv::Scalar(255, 255, 255));
   if (!cv::imwrite((saved_state(directory) / "s.png").string(), image))
@@ -247,7 +249,8 @@ bool exercise_http_selector(
           cancelled = cancelled || ::read(cancellation_pipe[0], &value, 1) == 1;
           return cancelled;
         },
-        explicit_request);
+        explicit_request,
+        layout);
     const bool expected_calls = proposal_calls == (expected_saved.has_value() ? 0 : 1);
     _exit((cancel_mode ? absl::IsCancelled(status) : status.ok()) && expected_calls ? 0 : 1);
   }
@@ -374,7 +377,28 @@ bool exercise_http_selector(
     ok &= expect(
         http_request(port, "/initial?token=wrong", false, authority_host).rfind("HTTP/1.1 403 ", 0) == 0,
         "Proposal metadata must require the selector token");
-    const auto post_response = http_request(port, "/none?token=" + token, true, authority_host);
+    auto save_path = "/none?token=" + token;
+    std::string save_body = "{}";
+    if (layout) {
+      const auto review = http_request(port, "/alignment?token=" + token, false, authority_host);
+      ok &= expect(
+          review.find("\"flipHorizontal\":true") != std::string::npos && review.find("Test Arena") != std::string::npos,
+          "Review must expose the playing profile and orientation");
+      save_path = "/save?token=" + token;
+      save_body = "{\"points\":[[10,5],[80,5],[80,25],[10,25]]";
+      const auto post = [&](const std::string& path, const std::string& end) {
+        return http_request(port, path, true, authority_host, save_body + end);
+      };
+      ok &= expect(
+          post("/review-frame?token=" + token, "}").find("image/png") != std::string::npos,
+          "Review must rectify the selected corners");
+      ok &= expect(post(save_path, "}").rfind("HTTP/1.1 400", 0) == 0, "A fitted board needs operator review");
+      ok &= expect(
+          post(save_path, R"(,"alignment":{"layout":"test","bounds":[500,2,8,10]}})").rfind("HTTP/1.1 400", 0) == 0,
+          "The server must validate the fit against the actual profile before saving corners");
+      save_body += ",\"alignment\":{}}";
+    }
+    const auto post_response = http_request(port, save_path, true, authority_host, save_body);
     if (!expect(post_response.rfind("HTTP/1.1 200 ", 0) == 0, "valid scoreboard selector POST must succeed")) {
       ok = false;
       std::cerr << "Scoreboard POST response: " << post_response << '\n';
@@ -574,6 +598,37 @@ int main() {
       exercise_http_selector(directory, false, 0, true),
       "Rejected automatic corners must keep the manual editor available and allow an operator choice");
   const Selector::Polygon saved_corners{{{10, 5}, {80, 5}, {80, 25}, {10, 25}}};
+  {
+    auto fitted = YAML::Clone(remote_fixture_config);
+    fitted["rink"]["scoreboard"]["layout_alignment"] = YAML::Load("{layout: test, bounds: [2, 2, 7, 11]}");
+    fitted["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[10,5],[80,5],[80,25],[10,25]]");
+    std::ofstream(saved_state(directory) / "config.yaml") << fitted;
+    const auto snap = Selector::OpenCanvas(directory);
+    fitted["rink"]["scoreboard"]["layout_alignment"]["bounds"][0] = 3;
+    std::ofstream(saved_state(directory) / "config.yaml") << fitted;
+    ok &= expect(
+        snap.ok() &&
+            absl::IsAborted(
+                Selector::Save(
+                    directory,
+                    saved_corners,
+                    snap->generation,
+                    {},
+                    {},
+                    YAML::Node(YAML::NodeType::Map),
+                    snap->selection_state)),
+        "A stale selector cannot reset a newer game fit");
+    const hm::stitching::ScoreboardLayoutSource layout{
+        "test",
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"Test Arena","size":[60,40],"fields":{"home_score":{"number":{"digits":[[1,1,7,11]]}}}})",
+        true,
+        false};
+    ok &= expect(
+        exercise_http_selector(directory, false, 0, false, saved_corners, true, &layout),
+        "A fitted board must allow review and reset before saving new corners");
+    const auto saved = YAML::LoadFile((saved_state(directory) / "config.yaml").string());
+    ok &= expect(!saved["rink"]["scoreboard"]["layout_alignment"], "Accepted reset must clear the saved fit");
+  }
   for (const char* bag : {"", "properties", "private-properties"}) {
     for (const char* key : {"scoreboard-perspective-polygon", "scoreboard_perspective_polygon"}) {
       for (bool no_scoreboard : {false, true}) {

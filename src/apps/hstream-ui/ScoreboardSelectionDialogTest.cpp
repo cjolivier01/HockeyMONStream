@@ -45,6 +45,7 @@ class SelectorServer {
       : response_status_(response_status), response_body_(std::move(response_body)) {
     QObject::connect(&server_, &QTcpServer::newConnection, &server_, [this]() {
       QTcpSocket* socket = server_.nextPendingConnection();
+      request_.clear();
       QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket]() {
         request_ += socket->readAll();
         const qsizetype header_end = request_.indexOf("\r\n\r\n");
@@ -60,7 +61,10 @@ class SelectorServer {
         if (response_status_ == 0)
           return;
         QByteArray body = response_body_;
-        if (body.isEmpty())
+        if (request_.startsWith("GET /alignment?token="))
+          body =
+              R"({"layout":"old-run","profile":{"name":"Run profile"},"alignment":{"layout":"old-run","bounds":[2,2,50,20]},"flipHorizontal":true,"flipVertical":false})";
+        else if (body.isEmpty())
           body = response_status_ == 200 ? "saved\n" : "invalid test selection\n";
         const QByteArray reason = response_status_ == 200 ? "OK" : "Bad Request";
         socket->write(
@@ -193,6 +197,15 @@ bool test_large_image_viewport_cache(const QString& image_path, const QSize& sou
           static_cast<qint64>(canvas.previewSize().width()) * canvas.previewSize().height() * 4 <=
               96LL * 1024LL * 1024LL,
       "large panorama preview must stay below its dimension and allocation bounds");
+  canvas.setPoints(
+      {{0, 0},
+       {source_size.width() - 1, 0},
+       {source_size.width() - 1, source_size.height() - 1},
+       {0, source_size.height() - 1}});
+  const auto review = canvas.rectifiedBoard(false, false);
+  ok &= expect(
+      !review.isNull() && review.width() <= 2048 && review.height() <= 2048,
+      "A full-panorama selection must fit in the layout review image");
   canvas.setPoints({QPoint(source_size.width() + 50, source_size.height() + 50)});
   ok &= expect(
       canvas.points() == QVector<QPoint>{QPoint(source_size.width() - 1, source_size.height() - 1)},
@@ -279,14 +292,24 @@ bool test_successful_submission(const QString& image_path) {
   }
   ok &= expect(save && save->isEnabled(), "Save Selection must enable when four points exist");
   bool confirm = false;
-  dialog->reviewAlignment = [&](const ScoreboardSelectionCanvas& canvas, QJsonObject& body) {
+  int reviews = 0;
+  dialog->reviewAlignment = [&](const ScoreboardSelectionCanvas& canvas,
+                                const QJsonObject& snapshot,
+                                QJsonObject& body) {
+    ++reviews;
+    ok &= expect(
+        snapshot["layout"] == "old-run" && snapshot["flipHorizontal"].toBool(),
+        "Review must use the running selector's layout and flips");
     ok &= expect(canvas.rectifiedBoard(false, false).size() == QSize(81, 61), "Review used the wrong scoreboard crop");
     body["alignment"] = QJsonObject{};
     return confirm;
   };
   if (save) {
     save->click();
-    ok &= expect(!server.complete() && dialog->isVisible(), "Cancelling review submitted the corners");
+    ok &= expect(
+        wait_until([&] { return reviews == 1 && save->isEnabled(); }) && dialog->isVisible() &&
+            server.request().startsWith("GET /alignment?token="),
+        "Cancelling review submitted the corners");
     confirm = true;
     save->click();
   }

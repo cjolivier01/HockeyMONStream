@@ -176,7 +176,11 @@ struct ScoreboardLayoutDialog::Editor {
   ScoreboardLayoutDialog* dialog;
   QString tool, installedDirectory, customPath, rink, game, result, key, draftRevision;
   YAML::Node scoreboard;
-  QJsonObject catalog, revisionReply, fields;
+  QJsonObject catalog, revisionReply, fields, selectedProfile, reviewProfile;
+  std::optional<QJsonObject> gameCatalog;
+  QJsonObject effectiveCatalog() const {
+    return gameCatalog.value_or(catalog);
+  }
   QMap<QString, QJsonObject> installedProfiles;
   QSize reference;
   QComboBox *profiles, *frames, *field, *format, *role, *cell, *illumination;
@@ -196,6 +200,7 @@ struct ScoreboardLayoutDialog::Editor {
   QWidget* individualControls;
   QString initialSelection;
   bool alignmentReview = false;
+  bool invalidFit = false;
   void setAlignmentMode(bool enabled);
   QJsonObject alignment() const;
   QSpinBox* coords[4];
@@ -219,7 +224,9 @@ struct ScoreboardLayoutDialog::Editor {
       QString gameDir,
       YAML::Node board,
       std::optional<qint64> startNs,
-      std::optional<PausedScoreboardFrame> pausedFrame)
+      std::optional<PausedScoreboardFrame> pausedFrame,
+      QJsonObject runProfile,
+      std::optional<QJsonObject> pinnedCatalog)
       : dialog(owner),
         tool(program),
         installedDirectory(dir),
@@ -227,10 +234,22 @@ struct ScoreboardLayoutDialog::Editor {
         rink(arena),
         game(gameDir),
         scoreboard(board),
+        reviewProfile(std::move(runProfile)),
+        gameCatalog(std::move(pinnedCatalog)),
         playbackStartNs(startNs) {
     initialSelection = selected;
     build();
-    reloadLibrary(selected);
+    alignmentReview = !reviewProfile.isEmpty();
+    if (alignmentReview) {
+      catalogueReady = true;
+      profiles->addItem(reviewProfile["name"].toString(), selected);
+      select(selected);
+      setAlignmentMode(true);
+      alignmentMode->setEnabled(false);
+      profiles->setEnabled(false);
+      dialog->findChild<QPushButton*>("layoutImportFrames")->hide();
+    } else
+      reloadLibrary(selected);
     if (pausedFrame) {
       const auto file = captured.filePath("paused.png");
       QFile output(file);
@@ -507,6 +526,7 @@ void ScoreboardLayoutDialog::Editor::build() {
     setAlignmentMode(enabled);
   });
   canvas->align = [this](QRect rect) {
+    invalidFit = false;
     canvas->gameBounds = rect;
     dirty = true;
     resetAlignment->setEnabled(rect != canvas->defaultBounds);
@@ -627,7 +647,7 @@ void ScoreboardLayoutDialog::Editor::reloadLibrary(const QString& selected) {
     }
     revisionReply = response;
     catalog = response["catalog"].toObject();
-    const auto requested = selected == "@rink" ? catalog["rinks"].toObject()[rink].toString() : selected;
+    const auto requested = selected == "@rink" ? effectiveCatalog()["rinks"].toObject()[rink].toString() : selected;
     dirty = false;
     reloadProfiles(requested);
     if (!requested.isEmpty() && profiles->findData(requested) < 0)
@@ -646,9 +666,14 @@ void ScoreboardLayoutDialog::Editor::fillProfiles() {
         installedScoreboardLayoutLabel(it.key(), it.value()) +
             (QDir::isAbsolutePath(it.key()) ? " (custom JSON)" : " (installed)"),
         it.key());
-  const auto owned = catalog["layouts"].toObject();
+  auto owned = catalog["layouts"].toObject();
+  const auto pinned = gameCatalog.value_or(QJsonObject{})["layouts"].toObject();
+  for (auto it = pinned.begin(); it != pinned.end(); ++it)
+    owned.insert(it.key(), it.value());
   for (auto it = owned.begin(); it != owned.end(); ++it)
-    profiles->addItem(it.value().toObject()["name"].toString(), "managed:" + it.key());
+    profiles->addItem(
+        it.value().toObject()["name"].toString() + (pinned.contains(it.key()) ? " (game catalog)" : ""),
+        "managed:" + it.key());
 }
 void ScoreboardLayoutDialog::Editor::reloadProfiles(const QString& selected) {
   fillProfiles();
@@ -683,7 +708,8 @@ void ScoreboardLayoutDialog::Editor::setAlignmentMode(bool enabled) {
   instructions->setText("Drag inside the outline to move every box. Drag an edge or corner to resize them together.");
   save->setText(alignmentReview ? "Use alignment and continue" : "Save game alignment");
   selectCell();
-  resetAlignment->setEnabled(!canvas->gameBounds.isEmpty() && canvas->gameBounds != canvas->defaultBounds);
+  resetAlignment->setEnabled(
+      invalidFit || (!canvas->gameBounds.isEmpty() && canvas->gameBounds != canvas->defaultBounds));
   schedulePreview();
 }
 
@@ -696,8 +722,14 @@ QJsonObject ScoreboardLayoutDialog::Editor::alignment() const {
 
 void ScoreboardLayoutDialog::Editor::select(const QString& selected) {
   key = selected;
-  frozen = !key.startsWith("managed:");
-  const auto value = frozen ? installedProfiles.value(key) : catalog["layouts"].toObject()[key.mid(8)].toObject();
+  const bool managed = key.startsWith("managed:");
+  const auto pinned = gameCatalog.value_or(QJsonObject{})["layouts"].toObject();
+  frozen = alignmentReview || !managed || pinned.contains(key.mid(8));
+  const auto value = alignmentReview ? reviewProfile
+      : !managed                     ? installedProfiles.value(key)
+      : pinned.contains(key.mid(8))  ? pinned[key.mid(8)].toObject()
+                                     : catalog["layouts"].toObject()[key.mid(8)].toObject();
+  selectedProfile = value;
   name->setText(value["name"].toString());
   const auto size = value["size"].toArray();
   reference = {size.at(0).toInt(), size.at(1).toInt()};
@@ -710,19 +742,27 @@ void ScoreboardLayoutDialog::Editor::select(const QString& selected) {
   illumination->setCurrentIndex(illumination->findData(value["illumination"].toString()));
   dirty = false;
   canvas->gameBounds = {};
-  if (!game.isEmpty() && scoreboard.IsMap()) {
-    const auto saved = scoreboard["layout_alignment"];
-    if (saved && saved.IsMap() && saved["layout"].as<std::string>("") == key.toStdString()) {
-      const auto b = saved["bounds"].as<hm::scoreboard::LayoutBox>();
-      if (b[0] < 0 || b[1] < 0 || b[2] < 1 || b[3] < 1 || b[0] > reference.width() - b[2] ||
-          b[1] > reference.height() - b[3])
-        throw std::runtime_error("The saved alignment is outside this layout's board.");
-      canvas->gameBounds = {b[0], b[1], b[2], b[3]};
+  invalidFit = false;
+  const auto saved = scoreboard.IsMap() ? scoreboard["layout_alignment"] : YAML::Node();
+  const bool hasFit = !game.isEmpty() && saved.IsMap() && saved["layout"].as<std::string>("") == key.toStdString();
+  if (hasFit) {
+    hm::scoreboard::LayoutBox b{};
+    try {
+      b = saved["bounds"].as<hm::scoreboard::LayoutBox>();
+    } catch (const YAML::Exception&) {
+      // A malformed or obsolete rectangle can still be reset or replaced in this editor.
     }
+    invalidFit = b[0] < 0 || b[1] < 0 || b[2] < 1 || b[3] < 1 || b[0] > reference.width() - b[2] ||
+        b[1] > reference.height() - b[3];
+    if (!invalidFit)
+      canvas->gameBounds = {b[0], b[1], b[2], b[3]};
   }
   display();
-  if (!canvas->gameBounds.isEmpty())
+  if (hasFit) {
     setAlignmentMode(true);
+    if (invalidFit)
+      status->setText("The saved alignment no longer fits this layout. Reset it or drag the outline to fit the board.");
+  }
 }
 void ScoreboardLayoutDialog::Editor::create(bool copy) {
   if (!copy && !discard())
@@ -752,7 +792,9 @@ void ScoreboardLayoutDialog::Editor::display() {
   newLayout->show();
   clone->show();
   reload->show();
-  alignmentMode->setVisible(!game.isEmpty() && !key.isEmpty());
+  alignmentMode->setVisible(
+      !game.isEmpty() && !key.isEmpty() &&
+      (!gameCatalog || !key.startsWith("managed:") || gameCatalog->value("layouts").toObject().contains(key.mid(8))));
   alignmentMode->setChecked(false);
   resetAlignment->hide();
   individualControls->show();
@@ -1234,6 +1276,10 @@ void ScoreboardLayoutDialog::Editor::publish() {
       status->setText("Load a scoreboard frame before saving the alignment.");
       return;
     }
+    if (invalidFit) {
+      status->setText("Reset the saved alignment or drag the outline before saving.");
+      return;
+    }
     const auto r = canvas->gameBounds.isEmpty() ? canvas->defaultBounds : canvas->gameBounds;
     const auto check = hm::scoreboard::AlignedReadingProfile(
         QJsonDocument(profile()).toJson(QJsonDocument::Compact).toStdString(), {r.x(), r.y(), r.width(), r.height()});
@@ -1241,9 +1287,29 @@ void ScoreboardLayoutDialog::Editor::publish() {
       showValidation(QString::fromStdString(std::string(check.status().message())));
       return;
     }
-    result =
-        initialSelection == "@rink" && catalog["rinks"].toObject()[rink].toString() == key ? initialSelection : key;
+    result = initialSelection == "@rink" && effectiveCatalog()["rinks"].toObject()[rink].toString() == key
+        ? initialSelection
+        : key;
     if (dialog->saveGameAlignment) {
+      QJsonObject current;
+      QJsonObject library;
+      if (!gameCatalog && (key.startsWith("managed:") || result == "@rink")) {
+        QString error;
+        library = scoreboardLayoutCatalog(tool, &error)["catalog"].toObject();
+        if (!error.isEmpty()) {
+          status->setText(error);
+          return;
+        }
+      } else if (gameCatalog)
+        library = *gameCatalog;
+      if (key.startsWith("managed:"))
+        current = library["layouts"].toObject()[key.mid(8)].toObject();
+      else
+        current = readLayoutProfile(QDir::isAbsolutePath(key) ? key : QDir(installedDirectory).filePath(key + ".json"));
+      if (current != selectedProfile || (result == "@rink" && library["rinks"].toObject()[rink].toString() != key)) {
+        status->setText("The scoreboard layout changed. Reopen the editor to review it.");
+        return;
+      }
       const auto error = dialog->saveGameAlignment(alignment(), result);
       if (!error.isEmpty()) {
         status->setText(error);
@@ -1315,7 +1381,9 @@ ScoreboardLayoutDialog::ScoreboardLayoutDialog(
     YAML::Node scoreboard,
     QWidget* parent,
     std::optional<qint64> playbackStartNs,
-    std::optional<PausedScoreboardFrame> pausedFrame)
+    std::optional<PausedScoreboardFrame> pausedFrame,
+    QJsonObject reviewProfile,
+    std::optional<QJsonObject> gameCatalog)
     : QDialog(parent, Qt::Window),
       editor_(
           std::make_unique<Editor>(
@@ -1327,30 +1395,12 @@ ScoreboardLayoutDialog::ScoreboardLayoutDialog(
               game,
               scoreboard,
               playbackStartNs,
-              std::move(pausedFrame))) {}
+              std::move(pausedFrame),
+              std::move(reviewProfile),
+              std::move(gameCatalog))) {}
 ScoreboardLayoutDialog::~ScoreboardLayoutDialog() = default;
 QString ScoreboardLayoutDialog::selection() const {
   return editor_->result;
-}
-bool ScoreboardLayoutDialog::reviewGameAlignment() {
-  const auto board = editor_->scoreboard;
-  if (editor_->initialSelection.startsWith("managed:") && board["readings"] &&
-      board["readings"]["catalog"].IsScalar()) {
-    const auto snapshot = QByteArray::fromStdString(board["readings"]["catalog"].as<std::string>());
-    editor_->catalog = QJsonDocument::fromJson(snapshot).object();
-    editor_->reloadProfiles(editor_->initialSelection);
-  }
-  if (!editor_->canvas->alignGame || editor_->key != editor_->initialSelection)
-    return false;
-  editor_->alignmentReview = true;
-  editor_->setAlignmentMode(true);
-  editor_->alignmentMode->setEnabled(false);
-  for (auto* widget : {editor_->newLayout, editor_->clone, editor_->reload})
-    widget->hide();
-  editor_->profiles->setEnabled(false);
-  editor_->dialog->findChild<QPushButton*>("layoutImportFrames")->hide();
-  editor_->save->setEnabled(!editor_->canvas->board.isNull());
-  return true;
 }
 QJsonObject ScoreboardLayoutDialog::gameAlignment() const {
   return editor_->alignment();

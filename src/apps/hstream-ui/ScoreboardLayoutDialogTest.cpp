@@ -732,12 +732,34 @@ int main(int argc, char** argv) {
       check(fit.result() == QDialog::Accepted && fit.selection() == "@rink", "Game alignment lost the rink selection");
       auto savedBoard = YAML::Clone(board);
       savedBoard["layout_alignment"] = YAML::Load(QJsonDocument(saved).toJson().toStdString());
-      ScoreboardLayoutDialog review(helper, installed, "managed:home-arena", {}, game, savedBoard);
+      auto runningProfile = owned["home-arena"].toObject();
+      runningProfile["name"] = "Frozen run profile";
+      ScoreboardLayoutDialog review(
+          helper, installed, "managed:home-arena", {}, game, savedBoard, nullptr, {}, {}, runningProfile);
       review.addBoardImages({lit});
       check(
-          review.reviewGameAlignment() && review.gameAlignment() == saved, "Saved alignment did not reopen for review");
+          review.gameAlignment() == saved && widget<QLineEdit>(review, "layoutName")->text() == "Frozen run profile" &&
+              !widget<QComboBox>(review, "layoutLibrary")->isEnabled(),
+          "Review must show the running layout from the selector");
       widget<QPushButton>(review, "layoutResetAlignment")->click();
       check(review.gameAlignment().isEmpty(), "Reset did not restore the catalog geometry");
+      QJsonObject pinned{
+          {"layouts", QJsonObject{{"home-arena", runningProfile}}},
+          {"rinks", QJsonObject{{"sharks-ice", "managed:home-arena"}}}};
+      savedBoard["layout_alignment"]["bounds"] = YAML::Load("[5000,0,20,80]");
+      ScoreboardLayoutDialog recovery(
+          helper, installed, "@rink", "sharks-ice", game, savedBoard, nullptr, {}, {}, {}, pinned);
+      recovery.addBoardImages({lit});
+      check(
+          widget<QPushButton>(recovery, "layoutResetAlignment")->isEnabled() &&
+              widget<QLineEdit>(recovery, "layoutName")->text() == "Frozen run profile",
+          "A stale fit must be resettable on the game catalog layout");
+      widget<QPushButton>(recovery, "layoutResetAlignment")->click();
+      widget<QPushButton>(recovery, "layoutSave")->click();
+      check(
+          recovery.result() == QDialog::Accepted && recovery.gameAlignment().isEmpty() &&
+              recovery.selection() == "@rink",
+          "Resetting a stale fit failed to retain the game catalog selection");
       check(scoreboardLayoutCatalog(helper, &error) == before, "Game alignment modified the layout library");
     }
     ScoreboardLayoutDialog importing(helper, installed, "@rink", "sharks-ice", game, board);

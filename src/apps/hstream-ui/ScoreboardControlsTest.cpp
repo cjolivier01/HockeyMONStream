@@ -4,6 +4,7 @@
 #include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "src/apps/hstream-ui/HStreamWindow.h"
+#include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
 #include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
@@ -349,9 +350,44 @@ void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
         job["rink"]["scoreboard"]["readings"]["layout"].Scalar() == "@rink",
         "Export substituted the account's Eagles assignment for an explicit game catalog");
     const auto graphic = hm::scoreboard::ResolveReadingSettings(job);
-    if (entry.IsScalar() && entry.Scalar() == game_catalog.Scalar())
+    if (entry.IsScalar() && entry.Scalar() == game_catalog.Scalar()) {
       Check(graphic.ok() && graphic->profile == vallco.toStdString(), "Export did not read Vallco from the game");
-    else
+      QImage frame(200, 90, QImage::Format_RGB32);
+      frame.fill(Qt::black);
+      const auto framePath = root.filePath("alignment-board.png");
+      Check(frame.save(framePath), "Could not create the alignment frame");
+      for (const bool changeDuringEdit : {false, true}) {
+        bool checked = false;
+        QTimer::singleShot(0, &window, [&] {
+          auto* editor = dynamic_cast<ScoreboardLayoutDialog*>(QApplication::activeModalWidget());
+          if (!editor)
+            return;
+          editor->addBoardImages({framePath});
+          auto* profiles = Find<QComboBox>(*editor, "layoutLibrary");
+          checked = profiles->currentData() == "vallco";
+          Find<QPushButton>(*editor, "layoutAlignGame")->click();
+          if (changeDuringEdit) {
+            auto concurrent = YAML::LoadFile(file.toStdString());
+            concurrent["rink"]["scoreboard"]["layout_alignment"] = YAML::Load("{layout: vallco, bounds: [5,5,100,60]}");
+            Write(file, QByteArray::fromStdString(YAML::Dump(concurrent)));
+          }
+          Find<QPushButton>(*editor, "layoutSave")->click();
+          if (changeDuringEdit) {
+            checked &= Find<QLabel>(*editor, "layoutStatus")->text().contains("changed") && editor->isVisible();
+            editor->reject();
+          } else {
+            checked &= editor->result() == QDialog::Accepted;
+            if (!checked)
+              editor->reject();
+          }
+        });
+        HStreamWindowTestAccess::openLayoutEditor(window);
+        const auto after = YAML::LoadFile(file.toStdString())["rink"]["scoreboard"];
+        Check(checked && after["readings"]["catalog"].Scalar() == game_catalog.Scalar() &&
+                  bool(after["layout_alignment"]) == changeDuringEdit,
+              "Saving the alignment replaced the game's pinned catalog or lost a newer alignment");
+      }
+    } else
       Check(!graphic.ok(), "A null or malformed game catalog fell back to the account's rink assignment");
   }
   // A concurrent writer removed the game catalog after the window loaded it.

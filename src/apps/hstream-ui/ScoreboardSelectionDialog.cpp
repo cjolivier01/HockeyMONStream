@@ -135,6 +135,11 @@ QImage ScoreboardSelectionCanvas::rectifiedBoard(bool horizontal, bool vertical)
   QSize size(qRound((edge(0, 1) + edge(2, 3)) / 2) + 1, qRound((edge(1, 2) + edge(3, 0)) / 2) + 1);
   if (size.width() < 2 || size.height() < 2)
     return {};
+  // The layout editor accepts a bounded PNG. Retain the board aspect ratio even on an 8K selector canvas.
+  if (size.width() > 2048 || size.height() > 2048) {
+    size.scale(2048, 2048, Qt::KeepAspectRatio);
+    size = size.expandedTo(QSize(2, 2));
+  }
   const double l = horizontal ? size.width() - 0.5 : 0.5, r = size.width() - l;
   const double t = vertical ? size.height() - 0.5 : 0.5, b = size.height() - t;
   QTransform transform;
@@ -855,12 +860,48 @@ void ScoreboardSelectionDialog::submit(Submission submission) {
       points.append(QJsonArray{point.x(), point.y()});
     body.insert("points", points);
     if (reviewAlignment) {
-      QPointer<ScoreboardSelectionDialog> alive(this);
-      const auto review = reviewAlignment;
-      if (!review(*canvas_, body) || !alive || backend_completed_)
-        return;
+      QUrl url = selector_url_;
+      url.setPath("/alignment");
+      QNetworkRequest request(url);
+      request.setTransferTimeout(request_timeout_ms_);
+      submitting_ = true;
+      refreshSelectionUi();
+      auto* reply = network_->get(request);
+      pending_reply_ = reply;
+      connect(reply, &QNetworkReply::finished, this, [this, reply, body]() mutable {
+        reply->deleteLater();
+        pending_reply_.clear();
+        if (backend_completed_)
+          return;
+        const auto response = QJsonDocument::fromJson(reply->readAll());
+        if (reply->error() != QNetworkReply::NoError || !response.isObject()) {
+          submitting_ = false;
+          status_title_->setText("Could not load the running layout");
+          status_message_->setText("Retry Save Selection to check the current scoreboard alignment.");
+          refreshSelectionUi();
+          return;
+        }
+        const auto snapshot = response.object();
+        QPointer<ScoreboardSelectionDialog> alive(this);
+        const auto review = reviewAlignment;
+        const bool accepted = snapshot.isEmpty() || review(*canvas_, snapshot, body);
+        if (!alive || backend_completed_)
+          return;
+        if (!accepted) {
+          submitting_ = false;
+          refreshSelectionUi();
+          return;
+        }
+        postSubmission(Submission::kSave, body);
+      });
+      return;
     }
   }
+  postSubmission(submission, body);
+}
+
+void ScoreboardSelectionDialog::postSubmission(Submission submission, const QJsonObject& body) {
+  const QUrl endpoint = endpointFor(submission);
   QNetworkRequest request(endpoint);
   request.setTransferTimeout(request_timeout_ms_);
   request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");

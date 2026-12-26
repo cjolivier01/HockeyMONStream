@@ -4127,13 +4127,6 @@ YAML::Node merge_yaml_maps(const YAML::Node& input_base, const YAML::Node& input
   return result;
 }
 
-YAML::Node scoreboard_layout_config(const QString& game, const YAML::Node& baseline) {
-  const auto path = QDir(game).filePath("_hockeymon/config.yaml");
-  if (!QFileInfo::exists(path))
-    return YAML::Clone(baseline["rink"]["scoreboard"]);
-  return merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString()))["rink"]["scoreboard"];
-}
-
 // One recording's frame rate, as its header states it. A header that was read is remembered by the file's
 // path, size and modification time: the check that asks is repeated when the window is raised and when the
 // playback start is edited, and then costs no more than the file's status. A file that changed is read again.
@@ -4374,6 +4367,26 @@ bool lookup_yaml_path_at(const YAML::Node& node, const QStringList& parts, int i
 bool lookup_yaml_path(YAML::Node root, const QString& dotted_path, YAML::Node* value) {
   const QStringList parts = dotted_path.split('.', Qt::SkipEmptyParts);
   return lookup_yaml_path_at(root, parts, 0, value);
+}
+
+// Limit the optimistic check to the game inputs which define the frame, layout and alignment being saved.
+std::string scoreboard_alignment_revision(const YAML::Node& config) {
+  YAML::Node snapshot(YAML::NodeType::Map);
+  for (const char* path :
+       {"rink.scoreboard.layout_alignment",
+        "rink.scoreboard.readings.layout",
+        "rink.scoreboard.readings.catalog",
+        "rink.scoreboard.perspective_polygon",
+        "rink.scoreboard.camera",
+        "rink.scoreboard.flip_horizontal",
+        "rink.scoreboard.flip_vertical",
+        "rink.stitched_output_generation",
+        "stitching.rink_config"}) {
+    YAML::Node value;
+    if (lookup_yaml_path(config, path, &value))
+      snapshot[path] = value;
+  }
+  return YAML::Dump(snapshot);
 }
 
 void remove_stitch_max_output_width_native_aliases(YAML::Node config) {
@@ -18505,7 +18518,16 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
       ? gameDirectory(game_id_edit_->text().trimmed())
       : QString();
   try {
-    auto board = scoreboard_layout_config(game, baseline_config_);
+    const auto path = fs::path(game.toStdString()) / "_hockeymon/config.yaml";
+    const auto savedConfig = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+    const auto revision = scoreboard_alignment_revision(savedConfig);
+    std::optional<QJsonObject> pinnedCatalog;
+    YAML::Node savedCatalog;
+    if (lookup_yaml_path(savedConfig, "rink.scoreboard.readings.catalog", &savedCatalog))
+      pinnedCatalog = savedCatalog.IsScalar()
+          ? QJsonDocument::fromJson(QByteArray::fromStdString(savedCatalog.Scalar())).object()
+          : QJsonObject{};
+    auto board = merge_yaml_maps(baseline_config_, savedConfig)["rink"]["scoreboard"];
     for (const auto& flip : scoreboard_flips_)
       board[flip.key] = flip.check->isChecked();
     const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
@@ -18520,26 +18542,29 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
         board,
         this,
         qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000,
-        std::move(paused));
+        std::move(paused),
+        {},
+        pinnedCatalog);
     dialog.saveGameAlignment = [&](const QJsonObject& fit, const QString& selection) -> QString {
       const fs::path directory(game.toStdString());
       auto lock = hm::stitching::GameConfigTransactionLock::TryAcquire(directory);
       if (!lock.ok())
         return QString::fromStdString(lock.status().ToString());
       try {
-        const auto path = directory / "_hockeymon/config.yaml";
         auto config = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+        if (scoreboard_alignment_revision(config) != revision)
+          return "The game's scoreboard changed. Reopen the layout editor to review it.";
         auto scoreboard = config["rink"]["scoreboard"];
         if (fit.isEmpty())
           scoreboard.remove("layout_alignment");
         else
           scoreboard["layout_alignment"] = YAML::Load(QJsonDocument(fit).toJson(QJsonDocument::Compact).toStdString());
         scoreboard["readings"]["layout"] = selection.toStdString();
-        if (selection == "@rink" || selection.startsWith("managed:"))
-          scoreboard["readings"]["catalog"] =
-              QJsonDocument(scoreboard_catalog_).toJson(QJsonDocument::Compact).toStdString();
         const auto status = publish_yaml_config(path, config);
-        return status.ok() ? QString{} : QString::fromStdString(status.ToString());
+        if (!status.ok())
+          return QString::fromStdString(status.ToString());
+        saved_scoreboard_layout_ = selection;
+        return {};
       } catch (const std::exception& e) {
         return QString::fromUtf8(e.what());
       }
@@ -19050,51 +19075,46 @@ void HStreamWindow::handleScoreboardSelectorOutput(const QString& line) {
     }
     auto* dialog = new ScoreboardSelectionDialog(QUrl(url_text), image_path, initial_points, this);
     if (!active_hockeymon_program_) {
-      dialog->reviewAlignment = [this, game_dir, dialog](const ScoreboardSelectionCanvas& canvas, QJsonObject& body) {
-        try {
-          const auto board = scoreboard_layout_config(game_dir, baseline_config_);
-          const auto fit = board["layout_alignment"];
-          if (!fit || !fit.IsMap())
-            return true;
-          const auto key = QString::fromStdString(fit["layout"].as<std::string>());
-          auto selected = resolvedScoreboardLayout(scoreboardLayout());
-          if (selected == "@rink" && board["readings"] && board["readings"]["catalog"].IsScalar()) {
-            const auto catalog =
-                QJsonDocument::fromJson(QByteArray::fromStdString(board["readings"]["catalog"].as<std::string>()))
-                    .object();
-            selected = catalog["rinks"].toObject()[rink_configuration_combo_->currentData().toString()].toString();
-          }
-          if (selected != key)
-            return true;
-          const auto image =
-              canvas.rectifiedBoard(scoreboard_flips_[0].check->isChecked(), scoreboard_flips_[1].check->isChecked());
-          QByteArray png;
-          QBuffer buffer(&png);
-          buffer.open(QIODevice::WriteOnly);
-          if (image.isNull() || !image.save(&buffer, "PNG"))
-            throw std::runtime_error("Choose four distinct corners around the scoreboard.");
-          ScoreboardLayoutDialog editor(
-              scoreboardLayoutTool(development_runtime_root_),
-              QDir(baseline_config_root_).filePath("scoreboard-layouts"),
-              key,
-              {},
-              game_dir,
-              board,
-              this,
-              {},
-              PausedScoreboardFrame{png, "New scoreboard selection"});
-          if (!editor.reviewGameAlignment())
-            throw std::runtime_error("The saved scoreboard layout is unavailable.");
-          connect(dialog, &QObject::destroyed, &editor, &QDialog::reject);
-          if (editor.exec() != QDialog::Accepted)
-            return false;
-          body["alignment"] = editor.gameAlignment();
-          return true;
-        } catch (const std::exception& error) {
-          QMessageBox::warning(this, "Scoreboard alignment", QString::fromUtf8(error.what()));
-          return false;
-        }
-      };
+      dialog->reviewAlignment =
+          [this, game_dir, dialog](
+              const ScoreboardSelectionCanvas& canvas, const QJsonObject& snapshot, QJsonObject& body) {
+            try {
+              const auto key = snapshot["layout"].toString();
+              const auto fit = snapshot["alignment"].toObject();
+              const auto profile = snapshot["profile"].toObject();
+              if (key.isEmpty() || fit["layout"].toString() != key || profile.isEmpty() ||
+                  !snapshot["flipHorizontal"].isBool() || !snapshot["flipVertical"].isBool())
+                throw std::runtime_error("The running scoreboard layout is unavailable.");
+              YAML::Node board;
+              board["layout_alignment"] = YAML::Load(QJsonDocument(fit).toJson(QJsonDocument::Compact).toStdString());
+              const auto image =
+                  canvas.rectifiedBoard(snapshot["flipHorizontal"].toBool(), snapshot["flipVertical"].toBool());
+              QByteArray png;
+              QBuffer buffer(&png);
+              buffer.open(QIODevice::WriteOnly);
+              if (image.isNull() || !image.save(&buffer, "PNG"))
+                throw std::runtime_error("Choose four distinct corners around the scoreboard.");
+              ScoreboardLayoutDialog editor(
+                  scoreboardLayoutTool(development_runtime_root_),
+                  QDir(baseline_config_root_).filePath("scoreboard-layouts"),
+                  key,
+                  {},
+                  game_dir,
+                  board,
+                  this,
+                  {},
+                  PausedScoreboardFrame{png, "New scoreboard selection"},
+                  profile);
+              connect(dialog, &QDialog::finished, &editor, [&editor] { editor.done(QDialog::Rejected); });
+              if (editor.exec() != QDialog::Accepted)
+                return false;
+              body["alignment"] = editor.gameAlignment();
+              return true;
+            } catch (const std::exception& error) {
+              QMessageBox::warning(this, "Scoreboard alignment", QString::fromUtf8(error.what()));
+              return false;
+            }
+          };
     }
     if (run_scoped)
       dialog->setRunScopedSelection();

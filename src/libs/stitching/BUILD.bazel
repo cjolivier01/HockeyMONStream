@@ -295,6 +295,7 @@ cc_library(
     "Orientation.cpp",
     "RinkMaskBrush.cpp",
     "ScoreboardSelector.cpp",
+    "ScoreboardAlignmentPage.h",
     "Synchronization.cpp",
   ],
   hdrs = [
@@ -326,6 +327,9 @@ cc_library(
     "//src/libs/common:step_timing",
     "//src/libs/common:runtime_control_config",
     "//src/libs/common:game_storage",
+    "//src/libs/runtime_worker:json",
+    "//src/libs/scoreboard:reading_fields",
+    "//src/libs/scoreboard:rectangle",
     ":orientation_internal",
     ":video_lens_metadata",
   ],

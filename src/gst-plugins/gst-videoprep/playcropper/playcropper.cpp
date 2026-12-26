@@ -1232,7 +1232,12 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
               gst_structure_new("hstream-operator-selection-phase", "active", G_TYPE_BOOLEAN, selecting, nullptr)));
     }
   } activity(scoreboard_selection_active_, GST_ELEMENT(m_element));
-  const auto selection = stitching::configure_scoreboard(game_dir.string(), is_cancelled, reselect);
+  const stitching::ScoreboardLayoutSource layout{
+      scoreboard_reading_settings_.layout_key,
+      scoreboard_reading_settings_.profile,
+      scoreboard_flip_.horizontal,
+      scoreboard_flip_.vertical};
+  const auto selection = stitching::configure_scoreboard(game_dir.string(), is_cancelled, reselect, &layout);
   if (absl::IsCancelled(selection) && !is_cancelled()) {
     // Cancelling an initial selection is also a valid choice: retain the
     // empty polygon and let playback continue. A worker error here strands

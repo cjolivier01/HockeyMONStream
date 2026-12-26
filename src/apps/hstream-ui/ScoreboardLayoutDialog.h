@@ -34,12 +34,13 @@ class ScoreboardLayoutDialog final : public QDialog {
       YAML::Node scoreboard,
       QWidget* parent = nullptr,
       std::optional<qint64> playbackStartNs = {},
-      std::optional<PausedScoreboardFrame> pausedFrame = {});
+      std::optional<PausedScoreboardFrame> pausedFrame = {},
+      QJsonObject reviewProfile = {},
+      std::optional<QJsonObject> gameCatalog = {});
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
   bool libraryChanged() const;
   // The selector reviews a new board image before it submits corners.
-  bool reviewGameAlignment();
   QJsonObject gameAlignment() const;
   std::function<QString(const QJsonObject&, const QString&)> saveGameAlignment;
   void addBoardImages(const QStringList& files);

@@ -395,7 +395,8 @@ or an edge to scale one. **Save game alignment** stores the outline with this ga
 The catalog still holds the original boxes. **Reset alignment** followed by Save restores them.
 When you next save four scoreboard corners with an alignment in use, the editor opens on that
 new crop. **Use alignment and continue** accepts the corners and alignment together. Cancel
-returns to the corners. A reset saved there also clears the automatic review for that layout.
+returns to the corners. The standalone browser corner picker offers the same review. A saved
+reset also clears the automatic review for that layout.
 
 Click a box on the preview to see its field, format, box type and number.
 The selectors follow your click. Selecting a field or box in the controls

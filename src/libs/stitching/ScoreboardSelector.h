@@ -17,6 +17,8 @@
 
 namespace hm::stitching {
 
+struct ScoreboardLayoutSource;
+
 struct ScoreboardPoint {
   int x{0};
   int y{0};
@@ -38,6 +40,8 @@ class ScoreboardSelector {
     std::string png_bytes;
     CanvasGeneration generation;
     std::optional<Polygon> configured_selection;
+    YAML::Node saved_alignment;
+    std::string selection_state;
   };
 
   struct CanvasInspection {
@@ -93,12 +97,14 @@ class ScoreboardSelector {
       const std::optional<CanvasGeneration>& expected_generation = std::nullopt,
       const std::filesystem::path& single_source_reference = {},
       const std::function<bool()>& is_cancelled = {},
-      const std::optional<YAML::Node>& alignment = {});
+      const std::optional<YAML::Node>& alignment = {},
+      const std::optional<std::string>& expected_selection_state = {});
   // Wait for the operator, but release the video worker promptly on pipeline stop.
   static absl::Status Run(
       const std::filesystem::path& game_dir,
       const std::function<bool()>& is_cancelled = {},
-      bool explicit_request = false);
+      bool explicit_request = false,
+      const ScoreboardLayoutSource* layout = nullptr);
 };
 
 } // namespace hm::stitching

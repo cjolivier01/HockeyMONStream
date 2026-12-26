@@ -113,7 +113,7 @@ class ScoreboardSelectionDialog : public QDialog {
   void closeAfterBackendCompletion();
 
   std::function<void(const QString&)> cancellationFailed;
-  std::function<bool(const ScoreboardSelectionCanvas&, QJsonObject&)> reviewAlignment;
+  std::function<bool(const ScoreboardSelectionCanvas&, const QJsonObject&, QJsonObject&)> reviewAlignment;
 
  protected:
   void reject() override;
@@ -130,6 +130,7 @@ class ScoreboardSelectionDialog : public QDialog {
   void refreshSelectionUi();
   void updateHover(const QPoint& point, bool valid);
   void submit(Submission submission);
+  void postSubmission(Submission submission, const QJsonObject& body);
   void finishSubmission(QNetworkReply* reply, Submission submission);
   void requestCancel();
   QUrl endpointFor(Submission submission) const;
