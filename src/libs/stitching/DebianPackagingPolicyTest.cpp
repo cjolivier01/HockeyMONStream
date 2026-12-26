@@ -81,8 +81,8 @@ int main(int argc, char** argv) {
       "package must carry platform provenance, enforce each platform's CUDA ABI, and stage verified native models "
       "with their notices");
   // LICENSING.md is the package's copyright file, and it names licence texts by their paths in the repository.
-  // Each has to be in the package under that path beside it. The DeepStream files the application is built on
-  // are Apache-2.0, which asks that whoever is given them is given its text: third_party/deepstream/LICENSE.
+  // Three of them have to be in the package under that path beside it: the two MIT notices, and the text that
+  // Apache-2.0 asks to be given with the DeepStream files the application is built on, the pin's LICENSE.
   ok &= expect(
       contains(packager, "install -m 0644 \"${TOPDIR}/LICENSING.md\" \"${package_doc}/copyright\"") &&
           contains(
