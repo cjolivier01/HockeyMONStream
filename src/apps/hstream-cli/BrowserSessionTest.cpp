@@ -23,9 +23,17 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace {
+
+// NVIDIA's session is the interface's and nothing derives from it: the class's own calls to its methods
+// stay calls of this class, and only the application's go through the table.
+static_assert(
+    std::is_base_of_v<hm::preview::BrowserSession, hm::preview::WebPreviewSession>,
+    "NVIDIA's session is a BrowserSession");
+static_assert(std::is_final_v<hm::preview::WebPreviewSession>, "NVIDIA's session is final");
 
 int failures = 0;
 int checks = 0;

@@ -17,6 +17,8 @@
 // No graph is built: what the application asks of a session around a graph (attaching it, a seek's four
 // steps, a rotation, a paused picture) takes a pipeline on the GPU.
 //
+// It also holds, where it is compiled, that PipelineApp.h defines none of NVIDIA's session's types.
+//
 // As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
@@ -29,10 +31,34 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+// PipelineApp.h holds the session through BrowserSession.h alone. NVIDIA's session class, the target it
+// renders into and the surface view that carries a CUDA stream are defined by headers the application's
+// header does not include. Each is declared here by its name only: one that is a complete type at this
+// point was defined by a header above.
+namespace hm::preview {
+class WebPreviewSession;
+class WebPreviewTarget;
+struct OwnedSurfaceView;
+} // namespace hm::preview
+
 namespace {
+template <typename T, typename = void>
+struct IsDefined : std::false_type {};
+template <typename T>
+struct IsDefined<T, std::void_t<decltype(sizeof(T))>> : std::true_type {};
+static_assert(!IsDefined<hm::preview::WebPreviewSession>::value, "PipelineApp.h defines NVIDIA's session class");
+static_assert(!IsDefined<hm::preview::WebPreviewTarget>::value, "PipelineApp.h defines the browser preview's target");
+static_assert(
+    !IsDefined<hm::preview::OwnedSurfaceView>::value,
+    "PipelineApp.h defines the preview's CUDA surface view");
+static_assert(
+    IsDefined<hm::preview::BrowserSession>::value,
+    "the check above tells a defined class from a declared one");
+
 namespace fs = std::filesystem;
 
 int failures = 0;
