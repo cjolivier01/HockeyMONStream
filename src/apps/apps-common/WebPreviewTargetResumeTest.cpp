@@ -15,13 +15,14 @@
 // - a pause that the owner brackets leaves the endpoint playing until the
 //   owner finishes it, and with a connected peer (GStreamer's webrtcbin on the
 //   other side of a loopback) the frame that was waiting in the transport is
-//   sent in the pause, and the pause is finished no sooner than its bound
-//   after that.
+//   sent in the pause, and the pause is finished its bound after it began,
+//   not as soon as that frame has left.
 //
 // Stand-ins take the names the target asks the registry for. The encoder's
-// takes a keyframe request as nvv4l2h264enc does on x86 DeepStream 9.1.1 and
-// 9.2: on its output thread, a little after an access unit has left, and then
-// its force-idr property reads back false and its next submission is keyed.
+// takes a keyframe request as nvv4l2h264enc was measured to on x86 DeepStream
+// 9.1.1 and 9.2: a little after an access unit has left it, here on its output
+// thread, and then its force-idr property reads back false and its next
+// submission is keyed.
 // How many access units have to leave first is the case: none (it keys the
 // submission the request is made with), one (the measured encoder), two (too
 // late for the frame) or never. Its access units leave on a thread of its own
@@ -899,8 +900,9 @@ void bracketed_pause() {
 
 // A pause with a connected peer. The transport holds a frame's packet until
 // the frame's time: the frame that is waiting there when the pipeline pauses
-// is sent in the pause, the pause is finished no sooner than its bound after
-// that, and a peer that was sent nothing lately makes it wait for nothing.
+// is sent in the pause, the pause is finished its bound after it began and
+// not when that frame has left, and a peer that was sent nothing lately makes
+// it wait for nothing.
 void connected_pause() {
   using hm::preview::kRtpGatePauseBound;
   const auto slack = std::chrono::milliseconds(2);
@@ -951,7 +953,7 @@ void connected_pause() {
       "peer would never get it");
   Check(
       finish + slack >= std::min(start, sent) + kRtpGatePauseBound,
-      "The pause was finished sooner than its bound after the peer was last sent a packet: a page would freeze its "
+      "The pause was finished sooner than its bound after it began, with a packet sent in it: a page would freeze its "
       "picture before the receiver has shown that packet's frame");
   Check(finish <= start + 2 * kRtpGatePauseBound, "The pause waited longer than its bound");
   Check(

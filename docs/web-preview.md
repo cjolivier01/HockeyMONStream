@@ -602,8 +602,9 @@ upstream key-unit event, which this encoder also drops, so recovery from
 packet loss still waits for the periodic IDR.
 
 The property does not key the submission it is set before. The encoder takes
-the request on its output thread when the next access unit leaves it, clears
-the property when it has, and keys what is submitted after that. With the
+the request when the next access unit leaves it, clears the property when it
+has, and keys what is submitted after that; this is read from the timing
+below and the property, not from the encoder's source. With the
 encoder alone on an RTX 5090, twelve requests a case on each version, with
 frames flowing and for the first frame after a pause: the property read back
 false 0.9 to 1.3 ms after a submission (2.6 ms once); a second submission of
@@ -637,7 +638,13 @@ unit) has a number, and a request is made for a number, not for a frame. While
 the endpoint is closed nothing asks, where every frame used to; the first
 frame after it opens does. A carrier whose access unit comes back kept after
 its frame was released, which takes an encoder slower than a frame interval,
-is sent ahead of the frame and reported to nobody (`carriers_unlisted`).
+is sent ahead of the frame and reported to nobody (`carriers_unlisted`). A
+frame the ledger still lists that comes back as a delta after its keyframe was
+asked for is a frame the request cost (`keyframe_misses`): one a request
+before the carrier, none with it, and the count an encoder that stopped
+answering in time would show. A frame that was in the encoder when its peer or
+route went is rejected as it always was and is not one of them, since a
+recovery clears the ledger.
 
 Readiness retires what was admitted before it, so a frame admitted while a new
 peer has not connected is lost when the peer does. At a page's Resume the new
@@ -667,13 +674,15 @@ pipeline's own sinks have stopped the frames before the target. `FinishPause`
 waits until no packet is being pushed and the ledger holds nothing that was
 admitted (`rtp_gate_drain`), at most `kRtpGatePauseBound`, 250 ms, holds
 whatever comes later through resume as before, and lets the endpoint follow
-its pipeline to PAUSED. It then returns no sooner than that bound after the
-peer was last sent a packet and no later than the bound after it began. The
-acknowledgment follows it, and what the peer was just sent is still in the
-receiver's playout delay; 250 ms is what the acknowledgment took before while
-frames flowed, when `rtp_gate_pause_presented` waited that long for a push
-that could not return. A peer that was sent nothing lately waits for nothing,
-as before. Measured once with the acknowledgment given as soon as the
+its pipeline to PAUSED. It then returns the bound after it began, or the bound
+after the peer was last sent a packet where that is sooner, so a peer that was
+sent nothing lately waits for nothing, as before. The acknowledgment follows
+it, and what the peer was just sent is still in the receiver's playout delay;
+250 ms after the pause is what the acknowledgment took before while frames
+flowed, when `rtp_gate_pause_presented` waited that long for a push that could
+not return. The last packet leaves within a frame interval of the pause, so
+the acknowledgment follows it by most of the bound: by 219 to 251 ms in the
+sessions below. Measured once with the acknowledgment given as soon as the
 transport had drained, 10 to 35 ms after the pause: the last picture was shown
 71 to 94 ms after the acknowledgment, and the page lost nothing, because it
 read the acknowledgment only 145 to 224 ms after it was given. The bound is
@@ -683,16 +692,19 @@ as the drain takes and is set back to the pipeline's when it follows. A peer
 that stays through the pause has then been sent a frame up to one interval
 ahead of the paused position, at that frame's own time, and its sender
 reports' relative clock repeats that interval when the pipeline plays again;
-the mapping between RTP time and that clock does not change. The page's next
-peer starts its own.
+the mapping between RTP time and that clock does not change. That is read from
+the endpoint's clock handling: the staying peer of
+`web_preview_target_resume_test` is sent its next frame, and no test reads a
+sender report across a pause. The page's next peer starts its own.
 
 Measured with Chrome on the sender's host, twelve Pause/Resume cycles a
 session of a Program preview (59.94 source frames a second, every second one
 previewed: a preview frame is 33.4 ms). Before, the first frame the new peer
 was sent was 100.1 ms of source after the last frame the old peer was sent in
-eleven cycles and 116.8 ms in one: three preview frames, of which 33.4 ms had
-been encoded and never packetized, and each Resume made two requests and two
-IDRs. After, it is 33.4 ms, the next preview frame, in every one of 37 cycles
+eleven cycles and 116.8 ms in one, where the next preview frame is 33.4 ms
+after it: two frames lost, one of them encoded before the Pause and never
+packetized, and each Resume made two requests and two IDRs. After, it is
+33.4 ms, the next preview frame, in every one of 37 cycles
 in four sessions: each pause's transport went on for 2 to 34 ms after the
 pipeline had paused and sent the last frame's packets, the acknowledgment came
 251 to 253 ms after the pause as it had before, and each Resume made one
@@ -711,8 +723,8 @@ event it fails, with at least 86 requests unanswered.
 
 `web_preview_target_resume_test` holds the rest without a GPU, on the target's
 own probes, ledger, gate and endpoint. Stand-ins take the names the target
-asks the registry for; the encoder's takes a request as the real one does, on
-its output thread a little after an access unit has left, and reads it back.
+asks the registry for; the encoder's takes a request as the real one was
+measured to, a little after an access unit has left it, and reads it back.
 Its cases are an encoder that keys the submission it is asked with, the
 measured one, one that takes the request an access unit too late and one that
 never does, each with what is submitted, sent, reported and counted; two
@@ -721,9 +733,10 @@ connected; a stop during that hold and during the wait for an encoder that
 does not answer; the endpoint left out of a bracketed pause; and a pause with
 a connected peer, GStreamer's `webrtcbin` on the other side of a loopback: the
 frame that is waiting in the transport is sent in the pause, the pause is
-finished no sooner than its bound after that, the same peer is sent the next
-frame when the pipeline plays again, and a peer that was sent nothing lately
-waits for nothing. `preview_rtp_gate_test` holds the drain, the two waits and,
+finished its bound after it began and not when that frame has left, the same
+peer is sent the next frame when the pipeline plays again, and a peer that was
+sent nothing lately waits for nothing. `preview_rtp_gate_test` holds the
+drain, the two waits and,
 with GStreamer's own `clocksync` as the transport, both pauses: taken along,
 it keeps the packet and the drain cannot finish; left out, it sends the packet
 at its time and then follows. `preview_transport_frames_test` and

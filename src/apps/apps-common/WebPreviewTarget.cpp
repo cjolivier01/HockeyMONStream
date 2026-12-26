@@ -465,9 +465,9 @@ void WebPreviewTarget::FinishPause(bool paused) {
   // The pause is acknowledged when this returns, and a page freezes its
   // picture when it learns of that. What the peer was sent last is still in
   // the receiver's playout delay: the acknowledgment comes the bound after
-  // it, and no later than the bound after this began, which is the time it
-  // had while frames flowed. A peer that was sent nothing lately waits for
-  // nothing.
+  // this began, which is the time it had while frames flowed, or the bound
+  // after the peer's last packet where that is sooner. A peer that was sent
+  // nothing lately waits for nothing.
   if (sending)
     std::this_thread::sleep_until(std::min(deadline, rtp_gate_handed_over(rtp_gate_) + kRtpGatePauseBound));
 }

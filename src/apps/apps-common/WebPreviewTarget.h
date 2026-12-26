@@ -86,8 +86,9 @@ class WebPreviewTarget {
   // new is admitted, because the pipeline's own sinks have stopped the frames
   // before this target. Finish waits for that, at most kRtpGatePauseBound,
   // holds whatever comes later through resume, and then lets the endpoint
-  // follow its parent. It returns the bound after the peer was last sent a
-  // packet, and no later than the bound after it was called: the owner's
+  // follow its parent. It returns the bound after it was called, or the bound
+  // after the peer was last sent a packet where that is sooner, so a peer
+  // that was sent nothing lately waits for nothing: the owner's
   // acknowledgment follows, and what that may be followed by has to wait for
   // the receiver to have shown what it was sent.
   void BeginPause();
