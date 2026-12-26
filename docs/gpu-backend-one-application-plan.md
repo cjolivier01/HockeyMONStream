@@ -390,9 +390,11 @@ At `a565d5625`, against the tag's `src/`, by runs alone:
   whole line counted too, 119 did
   ([unit 1](#unit-1-the-manifest-and-the-tools)). It loses the tag at unit
   3, whose description lists them (choice 1). This table, and the plan with
-  it, took the header to have no upstream file, and that was wrong. No file
-  of a release shares its runs of ten tokens, which is all the table
-  measures. But its first version is the sample header
+  it, took the header to have no upstream file, and that was wrong. Almost
+  no file of a release shares a run of ten tokens with it, which is all the
+  table measures: of its 864 runs the V4L2 source that shares the most has
+  17, `deepstream_dewarper.h` has 14 and `deepstream_dsexample.h` has 3. But
+  its first version is the sample header
   `deepstream_dsexample.h` with the names changed and this project's bins
   added, so it is not left without a base:
   [unit 3](#unit-3-rebuild-the-models-headers) rebuilds it on that file and
@@ -1592,8 +1594,9 @@ header holds code that prints a line, and that source is compared with
 
 **As built**, on December 25, 2026: one commit for the sixteen, one for
 `deepstream_dsfieldmask.h`, and one for the documents; then, after the
-unit's first review round, one that rebuilds `deepstream_dsfieldmask.h` too
-and one for the documents again. The measure came out as planned, and no
+unit's first review round, one that rebuilds `deepstream_dsfieldmask.h` too,
+and documents commits after that round and after the second. The measure
+came out as planned, and no
 line took 9.2's text. What building it showed:
 
 - **The two comments.** Each of the seventeen opens with its base's first
@@ -1615,8 +1618,9 @@ line took 9.2's text. What building it showed:
   `includes/deepstream_dsexample.h`. That is this plan's choice, and the
   owner's to overrule.** The plan took the header to have no upstream file:
   the file of the pinned commit that shares the most runs of ten tokens
-  with it, a V4L2 source, shares 17 of its 864, and the sample header
-  shares 3. The unit's second commit followed the plan, and the header
+  with it, a V4L2 source, shares 17 of its 864, `deepstream_dewarper.h`
+  shares 14 and the sample header shares 3. The unit's second commit
+  followed the plan, and the header
   opened with its include guard and no notice. The unit's first review
   round read the header line by line, and the premise was wrong. The
   header's first version, `c84a55097`, opens with the notice of DeepStream
@@ -1628,7 +1632,19 @@ line took 9.2's text. What building it showed:
   include guard is the sample's with another name in it. Below its notice
   the sample header is the same bytes at 7.1 and at the pinned commit, and
   a changed name ends every run of ten tokens, which is why the measure saw
-  none of this. By this plan's own rule a file that descends from a sample
+  none of this. The base rests on more than that reading. The first versions
+  named here arrived by a move: commit `c84a55097` of February 28, 2025 took
+  sixteen of the seventeen, byte for byte, out of the owner's earlier
+  repository, which this repository's history has as the submodule
+  `external/deepstream` and which is private, so a reader without it cannot
+  follow what is cited from it. There the header begins with commit
+  `640bfbc` of December 22, 2024, which git itself shows as a copy of
+  `deepstream_dsexample.h`: 46 lines, of which 39 are that header's with
+  `dsexample` renamed, and 28 later commits change its text before the
+  move. The other sixteen begin there as the 7.1 release's files, in the
+  import `4585900` of November 28, 2024, where no file under
+  `sources/apps/apps-common/` differs from the release. By this plan's own
+  rule a file that descends from a sample
   is rebuilt on its counterpart, so the header opens with that file's
   notice and the change comment and has a `rebuilt` line, as the sixteen
   have. Two files name one base, which the pin's script allows. This is not
@@ -1680,7 +1696,13 @@ line took 9.2's text. What building it showed:
   versions and with every file of the four releases finds one more code
   line, `#include "deepstream_dsfieldmask.h"` in `deepstream_config_yaml.h`,
   and 54 comment lines, five in `deepstream_sinks.h` and 49 in
-  `deepstream_dsfieldmask.h`. The description has that second list too.
+  `deepstream_dsfieldmask.h`. The description has that second list too. A
+  third kind is in neither list: code of a first version that a later
+  commit turned into a comment. The seventeen have two such lines, in
+  `deepstream_config.h`, and the description names them. And "first commit"
+  means the move for sixteen of these files: the earlier repository's
+  history shows who wrote a listed line that still stands as the first
+  version had it, and the description says what was read of it.
 - **Earlier only: eleven lines, and none is text that 9.2 lacks.** Eight are
   lines the base has as they are: `#endif` at the end of
   `deepstream_config_file_parser.h`, `link_to_demux` in
@@ -1714,7 +1736,9 @@ line took 9.2's text. What building it showed:
   tag is nowhere in the file. `--compare`, against a checkout that has the
   pinned commit, holds two more: the first comment is the base's first
   comment byte for byte, and the recorded hash is the base's. No test runs
-  `--compare`, so a notice cut down to its SPDX line passes every test.
+  `--compare` on the repository's files: the script's own test runs it on a
+  pin it makes for itself. So a notice cut down to its SPDX line in one of
+  these headers passes every test.
   Nothing holds the words of the second comment beyond the path: cut down
   to the path alone it passes both modes, so the sentence that says the
   file was changed here and the one about the changes' licence are kept by

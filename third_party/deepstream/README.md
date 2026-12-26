@@ -296,8 +296,10 @@ directory's `BUILD.bazel`, `MANIFEST` and `README.md` stay text.
 A file that gets a `replaces` line gets a line in each of the two.
 
 A `rebuilt` file is this repository's, and is edited and laid out as its
-other files are. What is held of it is its first two comments: the base's
-notice, byte for byte, and the comment that names the base. `clang-format`
+other files are. What is held of it is in its first two comments. `--check`
+holds that the first states the manifest's licence and that the second names
+the base's path, and no other word of the second. `--compare` alone holds
+that the first is the base's notice byte for byte. `clang-format`
 with this repository's style leaves both as they are in the seventeen listed,
 so a rebuilt file has no line in `.clang-format-ignore`. It has none in
 `.gitattributes` either: its line ends are not held. A checkout that
