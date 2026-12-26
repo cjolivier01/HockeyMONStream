@@ -352,21 +352,23 @@ struct WallSkew {
 // one period plus scheduler jitter; retain a half-period scheduling margin.
 constexpr double kWallSkewBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 1.5;
 // Before its sound a picture is not presented: its sink waits until the clock, which is the device's, has reached
-// the picture's target. The most in the runs measured, on four hosts and beside busy loops, was 0.02 ms.
+// the picture's target. In the runs that kept their PCM, on four hosts and beside busy loops, the most was 0.02 ms.
+// A run that loses PCM measures a picture against what is left of its packet, and fails for the loss.
 constexpr double kWallEarlyBoundMs = std::chrono::duration<double, std::milli>(kPeriod).count() * 0.1;
 
 // No picture is presented before its sound by the early bound or more, whatever else the host is running: nothing a
 // busy host does runs a thread early, and the time a device it left dry stood still is out of both sides. After its
 // sound a picture can be, by as long as the host kept the thread that presents it off its processor. That is a
 // stretch of late pictures, or a few scattered ones: beside sixteen or twenty-four busy loops and other work on
-// sixteen processors, the most among any fifty pictures at 100 a second were thirteen late and six runs of late
-// pictures; among any thirty, four runs; among any eight or twelve, two. A clock or a mapping that is wrong is in
-// every picture until the next pause or seek, and a fault that comes round is in every few pictures. So lateness
-// is judged over each half second of pictures, eight at least: fewer than half of them may be later than the
-// bound, in three runs at most or a quarter as many runs as pictures. Every third picture late fails that where a
-// half second has thirty pictures or more; every eighth passes, as it does on a busy host. Every single picture is
-// held to its target on the device's clock by the sample comparison; what is left to this check is that the clock
-// reaches that target when the device plays the sample.
+// sixteen processors, the most among any fifty pictures at 100 a second were thirteen late, in a run made before
+// runs were counted, and six runs of late pictures in the others; among any thirty, four runs; among any eight or
+// twelve, two. A clock or a mapping that is wrong is in every picture until the next pause or seek, and a fault
+// that comes round is in every few pictures. So lateness is judged over each half second of pictures, eight at
+// least: fewer than half of them may be later than the bound, in three runs at most or a quarter as many runs as
+// pictures. That is one and a half to two times what the busy host did. Every third picture late fails it where
+// a half second has thirty pictures or more; every fifth passes, and so do three in ten that come together. Every
+// single picture is held to its target on the device's clock by the sample comparison; what is left to this check
+// is that the clock reaches that target when the device plays the sample.
 bool WallAligned(const std::vector<WallSkew>& pictures, GstClockTime interval, int dry, Clock::duration dry_time) {
   const auto window = std::min<size_t>(
       pictures.size(), std::max<guint64>(8, gst_util_uint64_scale_ceil(500 * GST_MSECOND, 1, interval)));
