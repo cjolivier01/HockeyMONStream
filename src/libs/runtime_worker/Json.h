@@ -122,6 +122,9 @@ class Json {
   void Null(const char* key) {
     json_object_set_null_member(Object(), key);
   }
+  void Append(int64_t value) {
+    json_array_add_int_element(json_node_get_array(node_), value);
+  }
   void Append(const Json& value) {
     json_array_add_element(json_node_get_array(node_), json_node_copy(value.node_));
   }

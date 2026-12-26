@@ -21,7 +21,9 @@ class ScoreboardBoxCanvas final : public QWidget {
   ScoreboardBoxCanvas();
   QSize reference;
   QImage board;
-  bool editable = false;
+  bool editable = false, alignGame = false;
+  QRect defaultBounds, gameBounds;
+  std::function<void(QRect)> align;
   std::function<void(const ScoreboardBoxId&)> select;
   std::function<void(QRect, bool append)> commit;
   std::function<void()> remove;

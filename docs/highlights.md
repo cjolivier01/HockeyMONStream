@@ -15,6 +15,7 @@ together. Recorded-track cues must be removed and attached again at the new
 times before moving it. **Archive starts at** remains the selected file's
 independent game-time origin. Legacy plans retain their absolute clip moments;
 their initial playback reference is lowered if needed to avoid negative offsets.
+**Add** and **Apply changes** save a clip to the game immediately. **Close** keeps the saved reel. Use **Save** in the annotation or card editor to commit its edits.
 The table is the reel sequence: move, duplicate, or remove rows. **Add card**
 inserts a row after the selection, so titles and intermissions can appear anywhere.
 
@@ -63,7 +64,7 @@ Video and stereo 48 kHz PCM audio are placed on one output timeline. Audio is tr
 
 AAC uses GStreamer's `avenc_aac` element from `gstreamer1.0-libav`, included in the desktop package dependencies. The MP4 mux interleaves the earliest available packet, as AMD's `VaProgramSink` does, so an item's bounded audio producer never waits for a later item's video to complete a mux chunk. After mux EOS closes the file, `HighlightMp4Audio` updates the audio track's standard MP4 edit list to skip the 1024-sample priming interval and end at the authored reel duration. Encoded preroll remains intact for decoder overlap state, and the encoder drains its tail at EOS. This step reads bounded metadata headers and changes fixed fields without reading video payloads or moving media/chunk offsets. Unexpected metadata prevents publication.
 
-Completed files use `<game-id>-<base-name>-<route>-<number>.mp4`. Publication happens only after mux EOS, file synchronization and a non-overwriting hard link. Success and cancellation remove the private game-local `.highlights-export-*` directory. Failed exports retain nonempty work output for diagnosis. A cards-only reel uses the `cards` route when no archive is selected.
+Completed files use `<game-id>-<base-name>-<route>-<source-generation>-<reel-generation>.mp4`. For example, two exports from Program 7 end in `-program-7-1.mp4` and `-program-7-2.mp4`. An unnumbered archive or a reel with no archive omits the source generation. Publication happens only after mux EOS, file synchronization and a non-overwriting hard link. Success and cancellation remove the private game-local `.highlights-export-*` directory. Failed exports retain nonempty work output for diagnosis. A cards-only reel uses the `cards` route when no archive is selected.
 
 `HighlightPlan` saves schema 2 in game-local `highlights.json` and reads legacy schema 1 interval-only plans. The selected archive is retained; a missing saved archive cannot silently select a different generation. Cue times are stored in absolute source/game time: changing earlier card durations or row order cannot move an event. Trimming clips also preserves those times; only the portion inside the new clip is rendered. Extend or recapture moving cues when new footage needs additional positions. Unsaved authoring changes are committed only when the item dialog is saved.
 

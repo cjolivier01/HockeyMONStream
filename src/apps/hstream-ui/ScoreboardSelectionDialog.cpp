@@ -117,6 +117,43 @@ bool ScoreboardSelectionCanvas::setPreview(const QImage& image, const QSize& sou
   return true;
 }
 
+QImage ScoreboardSelectionCanvas::rectifiedBoard(bool horizontal, bool vertical) const {
+  if (points_.size() != 4 || image_.isNull())
+    return {};
+  // The native selector orders corners by the extrema of x+y and x-y.
+  const auto corner = [&](int x, int y) {
+    return *std::min_element(points_.begin(), points_.end(), [&](QPoint a, QPoint b) {
+      return x * a.x() + y * a.y() < x * b.x() + y * b.y();
+    });
+  };
+  QPolygonF source;
+  for (const auto point : {corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)})
+    source << QPointF(
+        (point.x() + 0.5) * image_.width() / image_size_.width(),
+        (point.y() + 0.5) * image_.height() / image_size_.height());
+  const auto edge = [&](int i, int j) { return QLineF(source[i], source[j]).length(); };
+  QSize size(qRound((edge(0, 1) + edge(2, 3)) / 2) + 1, qRound((edge(1, 2) + edge(3, 0)) / 2) + 1);
+  if (size.width() < 2 || size.height() < 2)
+    return {};
+  // The layout editor accepts a bounded PNG. Retain the board aspect ratio even on an 8K selector canvas.
+  if (size.width() > 2048 || size.height() > 2048) {
+    size.scale(2048, 2048, Qt::KeepAspectRatio);
+    size = size.expandedTo(QSize(2, 2));
+  }
+  const double l = horizontal ? size.width() - 0.5 : 0.5, r = size.width() - l;
+  const double t = vertical ? size.height() - 0.5 : 0.5, b = size.height() - t;
+  QTransform transform;
+  if (!QTransform::quadToQuad(source, QPolygonF{{l, t}, {r, t}, {r, b}, {l, b}}, transform))
+    return {};
+  QImage board(size, QImage::Format_RGB32);
+  board.fill(Qt::black);
+  QPainter p(&board);
+  p.setRenderHint(QPainter::SmoothPixmapTransform);
+  p.setTransform(transform);
+  p.drawImage(0, 0, image_);
+  return board;
+}
+
 void ScoreboardSelectionCanvas::setPoints(const QVector<QPoint>& points) {
   points_.clear();
   if (!image_.isNull()) {
@@ -822,7 +859,63 @@ void ScoreboardSelectionDialog::submit(Submission submission) {
     for (const QPoint& point : canvas_->points())
       points.append(QJsonArray{point.x(), point.y()});
     body.insert("points", points);
+    if (reviewAlignment) {
+      QUrl url = selector_url_;
+      url.setPath("/alignment");
+      QNetworkRequest request(url);
+      request.setTransferTimeout(request_timeout_ms_);
+      submitting_ = true;
+      refreshSelectionUi();
+      auto* reply = network_->get(request);
+      pending_reply_ = reply;
+      connect(reply, &QNetworkReply::finished, this, [this, reply, body]() mutable {
+        reply->deleteLater();
+        pending_reply_.clear();
+        if (backend_completed_)
+          return;
+        const auto bytes = reply->readAll();
+        const auto response = QJsonDocument::fromJson(bytes);
+        if (reply->error() != QNetworkReply::NoError || !response.isObject()) {
+          QString error = "Retry Save Selection to check the current scoreboard alignment.";
+          const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+          // Older selectors return this 403 for an unknown GET. Other errors must remain visible.
+          if (pointsOnlySaveError &&
+              (status == 404 || (status == 403 && bytes.trimmed() == "Invalid mutation origin"))) {
+            error = pointsOnlySaveError();
+            if (error.isEmpty()) {
+              postSubmission(Submission::kSave, body);
+              return;
+            }
+          }
+          submitting_ = false;
+          status_title_->setText("Could not load the running layout");
+          status_message_->setText(error);
+          refreshSelectionUi();
+          return;
+        }
+        const auto snapshot = response.object();
+        QPointer<ScoreboardSelectionDialog> alive(this);
+        const auto review = reviewAlignment;
+        const bool unfitted = !snapshot.contains("alignment") && snapshot["profile"].isObject() &&
+            !snapshot["layout"].toString().isEmpty();
+        const bool accepted = snapshot.isEmpty() || unfitted || review(*canvas_, snapshot, body);
+        if (!alive || backend_completed_)
+          return;
+        if (!accepted) {
+          submitting_ = false;
+          refreshSelectionUi();
+          return;
+        }
+        postSubmission(Submission::kSave, body);
+      });
+      return;
+    }
   }
+  postSubmission(submission, body);
+}
+
+void ScoreboardSelectionDialog::postSubmission(Submission submission, const QJsonObject& body) {
+  const QUrl endpoint = endpointFor(submission);
   QNetworkRequest request(endpoint);
   request.setTransferTimeout(request_timeout_ms_);
   request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");

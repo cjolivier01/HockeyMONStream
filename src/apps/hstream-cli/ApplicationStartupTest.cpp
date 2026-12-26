@@ -61,6 +61,9 @@ const char* const kSolib = "_solib_k8";
 const char* const kDeepStream = "/opt/nvidia/deepstream/deepstream";
 // Set for the copy of this program that a test starts: it is the launch, not the tests.
 const char* const kLaunch = "APPLICATION_STARTUP_TEST_LAUNCH";
+// Set for a launch whose copy hands the start-up other arguments than it was started with: "nothing" (no
+// arguments at all), "count" (a count of one and no name) or "name" (its own name and a count of none).
+const char* const kGiven = "APPLICATION_STARTUP_TEST_GIVEN";
 const char* const kParser = "libnvdsinfer_custom_impl_Yolo.so";
 // A launch takes some hundredths of a second. One that has not ended by then does not end.
 const int kLaunchSeconds = 30;
@@ -117,10 +120,10 @@ std::vector<std::string> deepstream_directories() {
 
 // A tree with this program in it, as select_runtime_paths knows the three: a Bazel output tree with a source
 // root, an installation (ROOT/bin and ROOT/configs), and a program in neither, whose root is the directory
-// the launch works in.
+// the launch works in. Beside it stand the launch's home and its temporary directory.
 struct Tree {
   enum class Kind { kBazel, kInstallation, kWorkspace };
-  fs::path root, bin, application, home, recorder, record;
+  fs::path root, bin, application, home, temporary, recorder, record;
   std::string configuration;
 
   static const std::vector<std::string>& Artifacts() {
@@ -141,9 +144,11 @@ struct Tree {
 
   explicit Tree(const fs::path& directory, Kind kind = Kind::kBazel) {
     home = directory / "home";
+    temporary = directory / "tmp";
     recorder = directory / "recorder.sh";
     record = directory / "record";
     fs::create_directories(home);
+    fs::create_directories(temporary);
     if (kind == Kind::kBazel) {
       root = directory / "workspace";
       bin = root / "bazel-out/k8-opt/bin";
@@ -230,6 +235,9 @@ Launch launch(const Tree& tree, const std::vector<std::string>& arguments, const
   std::map<std::string, std::string> environment = options.environment;
   environment.emplace("HOME", tree.home.string());
   environment.emplace("PATH", "/usr/bin:/bin");
+  // A start-up that finds no place for its cache makes one under the temporary directory. That is the tree's
+  // own unless the case names another: no launch leaves anything in the host's.
+  environment.emplace("TMPDIR", tree.temporary.string());
   environment.emplace(kLaunch, "1");
   for (const std::string& name : options.without)
     environment.erase(name);
@@ -757,17 +765,29 @@ void test_the_runtime_cache(const fs::path& scratch) {
     // No candidate can be made: a new directory under the temporary directory, and without one the launch ends.
     const Tree tree(scratch / "cache-nowhere");
     touch(tree.root / ".cache");
-    const fs::path temporary = scratch / "cache-nowhere/tmp";
-    fs::create_directories(temporary);
     Options options;
-    options.environment = {{"HOME", "/proc/1/no-home"}, {"TMPDIR", temporary.string()}};
-    Launch started = launch(tree, {tree.recorder.string()}, options);
-    expect_equal(started.status, 0, "A launch without a candidate makes a cache of its own: " + started.output);
-    expect(
-        cache_of(started).rfind((temporary / "hstream-runtime-").string(), 0) == 0 && fs::is_directory(cache_of(started)),
-        "The cache of last resort is a new directory under the temporary directory: " + cache_of(started));
+    options.environment = {{"HOME", "/proc/1/no-home"}};
+    // mkdtemp reads the directory's pattern as a C string, which the start-up ends itself. Behind a pattern
+    // that was not ended would stand whatever the allocator left there, and that follows the pattern's
+    // length. So the cache is made under sixteen lengths of the temporary directory in a row: at one of
+    // them glibc's block ends where the pattern does, and what follows is the allocator's own, never an end.
+    for (size_t longer = 0; longer < 16; ++longer) {
+      const fs::path temporary = tree.temporary.string() + std::string(longer, '+');
+      fs::create_directories(temporary);
+      options.environment["TMPDIR"] = temporary.string();
+      const Launch made = launch(tree, {tree.recorder.string()}, options);
+      expect_equal(
+          made.status,
+          0,
+          "A launch without a candidate makes a cache of its own under " + temporary.filename().string() + ": " +
+              made.output);
+      expect(
+          cache_of(made).rfind((temporary / "hstream-runtime-").string(), 0) == 0 && fs::is_directory(cache_of(made)),
+          "The cache of last resort is a new directory under the temporary directory " + temporary.string() + ": " +
+              cache_of(made));
+    }
     options.environment["TMPDIR"] = "/proc/1/no-directory";
-    started = launch(tree, {tree.recorder.string()}, options);
+    Launch started = launch(tree, {tree.recorder.string()}, options);
     expect_equal(started.status, 78, "A launch that can make no cache ends");
     expect_equal(
         started.output,
@@ -1097,6 +1117,47 @@ void test_a_tree_below_a_rejected_name(const fs::path& scratch) {
         "libnvdsgst_videoprep.so",
         "A rejected subtree is not entered: one that cannot be read does not end the walk");
   }
+  {
+    // Nor is anything asked about an entry of a rejected name: one that is a link to itself, of which no
+    // kind can be read, is passed over like the others. Each plugin's directory holds one of each name.
+    const Tree tree(scratch / "rejected-links");
+    for (const char* plugin :
+         {"gst-dsxvideoconvert", "gst-fieldmask", "gst-player-analytics", "gst-playtracker", "gst-videoprep"})
+      for (const char* name : {"testutils", "_objs", "_virtual_includes", "loop.runfiles"}) {
+        const fs::path link = tree.bin / "src/gst-plugins" / plugin / name;
+        fs::remove_all(link);
+        fs::create_symlink(name, link);
+      }
+    const Launch started = launch(tree, {tree.recorder.string()});
+    expect_equal(started.status, 0, "A tree with rejected names that link to themselves goes on: " + started.output);
+    expect_equal(
+        listed(names(tree.staged(tree.home / ".hstream", "gst-plugin-path", started.pid))),
+        "libgstdsxvideoconvert.so:libgsthmplayeranalytics.so:libgstplaytracker.so:libnvdsgst_dsfieldmask.so:"
+        "libnvdsgst_videoprep.so",
+        "A rejected name is not examined: one whose kind cannot be read does not end the walk");
+  }
+}
+
+// A start-up that is not given a launch's arguments. None at all is what a program started with an empty
+// argument list was given before Linux 5.18; a count without a name and a name without a count are what no
+// main is given, and the start-up asks for both before it executes anything. In each it prepares, marks the
+// environment, executes nothing and goes on in the process it has.
+void test_without_a_command_to_execute(const fs::path& scratch) {
+  const std::pair<const char*, const char*> cases[] = {
+      {"nothing", "no arguments at all"}, {"count", "a count and no name"}, {"name", "a name and no count"}};
+  for (const auto& [given, words] : cases) {
+    const Tree tree(scratch / "given" / given);
+    Options options;
+    options.environment = {{kGiven, given}};
+    const Launch started = launch(tree, {tree.recorder.string()}, options);
+    const std::string what = std::string("A start-up given ") + words;
+    expect_equal(started.status, 0, what + " goes on: " + started.output);
+    expect_equal(
+        started.output,
+        goes_on(started.pid, (tree.home / ".hstream").string()),
+        what + " prepares and marks the environment, in the process it has");
+    expect(!started.executed, what + " executes nothing");
+  }
 }
 
 void test_prepares_once(const fs::path& scratch) {
@@ -1198,8 +1259,9 @@ void test_what_is_executed(const fs::path& scratch) {
     expect(!fs::exists(ran), "... and no shell ran the file");
   }
   {
-    // A launch whose name for itself is empty cannot be executed again either. (A launch with no name at
-    // all is not tried: Linux 5.18 and later give such a program an empty one.)
+    // A launch whose name for itself is empty cannot be executed again either. (Linux 5.18 and later give a
+    // program that is started with no name at all an empty one: test_without_a_command_to_execute has the
+    // start-up that is given none.)
     const Launch started = launch(tree, {""});
     expect_equal(started.status, 0, "A launch with an empty name for itself goes on");
     expect_equal(
@@ -1290,6 +1352,14 @@ void test_command_byte() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+  if (const char* given = std::getenv(kGiven)) {
+    char* none[] = {nullptr};
+    if (std::strcmp(given, "nothing") == 0)
+      return application(0, none);
+    if (std::strcmp(given, "count") == 0)
+      return application(1, none);
+    return application(0, argv);
+  }
   if (std::getenv(kLaunch))
     return application(argc, argv);
 
@@ -1314,6 +1384,7 @@ int main(int argc, char* argv[]) {
   test_the_walk_for_onnxruntime(scratch);
   test_a_library_that_is_no_plugin(scratch);
   test_a_tree_below_a_rejected_name(scratch);
+  test_without_a_command_to_execute(scratch);
   test_prepares_once(scratch);
   test_what_is_executed(scratch);
   if (failures == 0)
