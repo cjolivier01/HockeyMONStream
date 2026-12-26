@@ -107,7 +107,8 @@ class Launches:
         solibs = sorted(self.bin.glob("_solib_*"))
         assert len(solibs) == 1, solibs
         self.solib = solibs[0]
-        self.configs = Path(baseline).resolve().parent
+        # The directory as the test was given it: under Bazel that is the files the targets declare.
+        self.configs = Path(baseline).absolute().parent
         self.work = work
         self.copy = work / "hstream-cli"
         shutil.copy2(self.cli, self.copy)
