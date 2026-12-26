@@ -392,6 +392,29 @@ void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
                   bool(after["layout_alignment"]) == changeDuringEdit,
               "Saving the alignment replaced the game's pinned catalog or lost a newer alignment");
       }
+      // A second Defaults window can change an inherited orientation without touching the game file.
+      auto inherited = YAML::LoadFile(file.toStdString());
+      inherited["rink"]["scoreboard"].remove("flip_horizontal");
+      inherited["rink"]["scoreboard"].remove("layout_alignment");
+      Write(file, QByteArray::fromStdString(YAML::Dump(inherited)));
+      const auto originalDefaults = Read(defaults);
+      QString conflict;
+      QTimer::singleShot(0, &window, [&] {
+        auto* editor = dynamic_cast<ScoreboardLayoutDialog*>(QApplication::activeModalWidget());
+        if (!editor)
+          return;
+        auto changed = YAML::Load(originalDefaults.toStdString());
+        changed["rink"]["scoreboard"]["flip_horizontal"] = !editor->savedGameFlips->at(0);
+        Write(defaults, QByteArray::fromStdString(YAML::Dump(changed)));
+        conflict = editor->saveGameAlignment({{"layout", "vallco"}, {"bounds", QJsonArray{5, 5, 100, 60}}}, "@rink");
+        editor->reject();
+      });
+      HStreamWindowTestAccess::openLayoutEditor(window);
+      Write(defaults, originalDefaults);
+      Check(
+          conflict.contains("flip settings changed") &&
+              !YAML::LoadFile(file.toStdString())["rink"]["scoreboard"]["layout_alignment"],
+          "A changed inherited orientation allowed the obsolete fit to be saved");
     } else
       Check(!graphic.ok(), "A null or malformed game catalog fell back to the account's rink assignment");
   }

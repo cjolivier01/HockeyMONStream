@@ -18545,7 +18545,12 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
         std::move(paused),
         {},
         pinnedCatalog);
-    dialog.savedGameFlips = savedScoreboardFlips(savedConfig);
+    if (!game.isEmpty()) {
+      const auto user = hm::user_config::load_snapshot();
+      if (!user.ok())
+        throw std::runtime_error(user.status().ToString());
+      dialog.savedGameFlips = savedScoreboardFlips(savedConfig, user->values);
+    }
     dialog.saveGameAlignment = [&](const QJsonObject& fit, const QString& selection) -> QString {
       const fs::path directory(game.toStdString());
       auto lock = hm::stitching::GameConfigTransactionLock::TryAcquire(directory);
@@ -18555,6 +18560,13 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
         auto config = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
         if (scoreboard_alignment_revision(config) != revision)
           return "The game's scoreboard changed. Reopen the layout editor to review it.";
+        if (!fit.isEmpty()) {
+          const auto user = hm::user_config::load_snapshot();
+          if (!user.ok())
+            return QString::fromStdString(user.status().ToString());
+          if (savedScoreboardFlips(config, user->values) != dialog.savedGameFlips)
+            return "The game's saved flip settings changed. Reopen the layout editor to review the frame.";
+        }
         auto scoreboard = config["rink"]["scoreboard"];
         if (fit.isEmpty())
           scoreboard.remove("layout_alignment");
@@ -18618,13 +18630,13 @@ QString HStreamWindow::scoreboardReadingError() const {
   return {};
 }
 
-std::array<bool, 2> HStreamWindow::savedScoreboardFlips(const YAML::Node& config) const {
+std::array<bool, 2> HStreamWindow::savedScoreboardFlips(const YAML::Node& config, const YAML::Node& user) const {
   std::array<bool, 2> flips;
   for (size_t i = 0; i < flips.size(); ++i) {
     const auto key = scoreboard_flips_[i].key;
     const bool baseline = baseline_layer_["rink"]["scoreboard"][key].as<bool>();
     flips[i] = baseline;
-    for (const auto& layer : {user_layer_, config}) {
+    for (const auto& layer : {user, config}) {
       YAML::Node value;
       if (lookup_yaml_path(layer, QStringLiteral("rink.scoreboard.") + key, &value))
         flips[i] = value.IsNull() ? baseline : value.as<bool>();
@@ -18690,7 +18702,7 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
   updateScoreboardReadingRateRange();
   scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
-  const auto flips = savedScoreboardFlips(config);
+  const auto flips = savedScoreboardFlips(config, user_layer_);
   for (size_t i = 0; i < flips.size(); ++i) {
     auto& flip = scoreboard_flips_[i];
     const QSignalBlocker blocker(flip.check);
@@ -19131,7 +19143,11 @@ void HStreamWindow::handleScoreboardSelectorOutput(const QString& line) {
               const auto config = load_desktop_game_config(config_path.toStdString());
               if (!config.ok())
                 throw std::runtime_error(config.status().ToString());
-              editor.savedGameFlips = savedScoreboardFlips(config->value_or(YAML::Node(YAML::NodeType::Map)));
+              const auto user = hm::user_config::load_snapshot();
+              if (!user.ok())
+                throw std::runtime_error(user.status().ToString());
+              editor.savedGameFlips =
+                  savedScoreboardFlips(config->value_or(YAML::Node(YAML::NodeType::Map)), user->values);
               connect(dialog, &QDialog::finished, &editor, [&editor] { editor.done(QDialog::Rejected); });
               if (editor.exec() != QDialog::Accepted)
                 return false;
