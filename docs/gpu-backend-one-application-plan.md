@@ -3362,15 +3362,25 @@ source of the application.
 
 1. `record` starts the build's own `hstream-cli` as its child on a private
    copy of the reference game and runs a session against it: waits, each
-   with a deadline, and what to send or signal after each. It names itself
-   in `HSTREAM_UI_PARENT_PID`, which is what makes the application speak the
-   desktop's protocol, and gives it private settings, state, cache and
-   output directories and an environment built from nothing. **The recorder
-   alone names the game, and a session file is held to a schema.** The
-   schema is every key a file may have and every value a key takes, each a
-   closed vocabulary; `scripts/session_comparison.py schema` prints it, the
-   test keeps its text, and a file with anything else is refused before
-   anything starts. A session's arguments are a list of options the tool
+   with a deadline, and what to send or signal after each. In the twelve
+   sessions with `desktop: true` it names itself in `HSTREAM_UI_PARENT_PID`,
+   which is what makes the application speak the desktop's protocol. It
+   gives the application a home of its own, new for every recording,
+   private settings, state, cache and output directories and an environment
+   built from nothing: nothing of the caller's home is named to it. What
+   the application needs from outside comes as seeds, each given by its
+   path, listed before and after every run and only read: the game's state,
+   the chapters, the models and an engine cache. **The recorder alone names
+   the game, and a session file is held to a schema.** The schema is every
+   key a file may have and every value a key takes, each a closed
+   vocabulary and as narrow as what the application takes;
+   `scripts/session_comparison.py schema` prints it, the test keeps its
+   text and reads the page's copy, and a file with anything else is refused
+   before anything starts. A file is written in a small part of YAML, which
+   the tool reads from the parser's events: an anchor, an alias, a merge
+   key, a tag or another spelling of a flag or a number is refused in one
+   line, with its line and column, before it is followed or built, and
+   everything in a file has a bound. A session's arguments are a list of options the tool
    holds by name, none of which takes a path, and three launch preferences;
    every spelling of the game's option and every other option is refused.
    What a session sends is one key of a list or one command of a list with
@@ -3389,10 +3399,13 @@ source of the application.
    stops the application, writes the recording with the steps it did not
    come to, and then ends. A recorder that is killed outright runs no code:
    the kernel ends the application with it, which the recorder asks for when
-   it starts it. What that can leave all the same, a helper in the
-   application's own group and in a desktop launch an application that
-   refuses SIGTERM or was stopped, the next recording names and refuses to
-   record beside.
+   it starts it, and each recording has a guard, a process of its own that
+   holds a pipe from the recorder and ends everything the recording started
+   when the pipe closes unannounced: a helper in the application's own
+   group or in a session of its own, and in a desktop launch an application
+   that refuses SIGTERM or was stopped. What a recorder killed together
+   with its guard can leave all the same, the next recording names and
+   refuses to record beside.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
@@ -3425,7 +3438,12 @@ source of the application.
    and `compare` lists, without a change of status, the lines that are not
    compared, those a rule drops among them, that every recording of one of
    its two sides prints and no recording of the other. A complaint of GLib's
-   or GStreamer's is kept only under the application's own process name.
+   or GStreamer's is kept by its form, under whatever name its process has,
+   and so is what CUDA, TensorRT, a crash or a sanitizer prints. A rule that
+   drops a line matches the whole line by an anchored pattern: the
+   terminal's progress display, one complaint that comes and goes, and the
+   plugin scanner's two lines. The test holds every rule that drops against
+   a list of lines a comparison has to see.
    The run's directories read by name, and the
    names of the files a run wrote are compared as they are. A record the
    table does not name, and a line that begins as a record and is not one,
@@ -3438,23 +3456,30 @@ source of the application.
    are equal; 3 when that holds but for recordings set aside, each a failure
    the table knows or one that ended as a base recording did; 1 when two
    differ, a head stopped in a way of its own, or a side has nothing that
-   ran to its end; and 2 for what the table does not classify and for a
-   session whose recordings were made under two session files: a recording
-   names its session file by the file's hash. It says
+   ran to its end; and 2 for what the table does not classify, for a
+   recording that names no session file, and for a session whose recordings
+   were made under two session files or by recorders of two formats: a
+   recording names its session file by the file's hash. It says
    where two recordings part: the section, the record before, and the lines
    of the two outputs. A recording that did not run to its end is never
    compared and never "equal": it is named with its end and the step it
    stopped at, and counted for its side.
 6. `keep` rewrites a recording for the repository, which is public: the
-   account, its home, the host, the scratch directories and the GPU's
-   identifier are replaced, and a recording in which one of the forms the
-   page lists is left is refused. The list is of forms, and the rest
-   passes: `output.log` is read before it is committed. The test's
-   recordings come through `keep` and are read against the same list.
+   account, the host, the scratch directories, the seeds, the application's
+   home and the GPU's identifier are replaced, and a recording in which one
+   of the forms the page lists is left is refused, as is one that names a
+   home other than the application's own. The list is of forms, and the
+   rest passes: `output.log` is read before it is committed. The test's
+   recordings come through `keep` and are read against the same list. They
+   are fixtures of the comparison, of master `de0d25c2f`, and not a
+   description of today's application.
 
 **How a unit uses it.** Build the base and the head each in a checkout of
-its own. On the RTX 4090, with one recorder, record every session ten times
-with each, and `browser-seek` twenty times. Compare the base's recordings
+its own. On the RTX 4090, with one recorder, which is the tool, the table
+and the sessions of one commit, the head's, record every session ten times
+with each, and `browser-seek` twenty times. Give the recorder its seeds: the
+models, and an engine cache that holds every engine the sessions use, the
+low-memory profile's among them, built with those models. Compare the base's recordings
 with each other first. Those that ran to their session's end have to be
 equal. A difference there is settled before the head is looked at: by a
 lane with its bounds or a value the rule names, with the two recordings
@@ -3471,8 +3496,9 @@ alone.
 counted and reported: base N of M, head N of M. For every session but one
 that is a failure to explain before the comparison counts: of the
 application or the host at the base, of the head at the head, and a head's
-that ended as no base recording did is status 1. `browser-seek` is the one:
-master crashes in about one such seek in ten. The table knows that crash by
+that ended as no base recording did is status 1. `browser-seek` is the one,
+for a base before commit `883f9d28d`: master crashed there in about one
+such seek in ten. The table knows that crash by
 its signature: SIGSEGV at the wait for the seek's completion, after the
 seek's publication and the `Pipeline running` that follows it, before any
 `HSTREAM_SEEK_TIMING`. A recording with that signature is set aside as that
@@ -3482,12 +3508,15 @@ base's, with one or more on each side, and every recording set aside is
 that failure or ended as a base recording did. What it does
 not hold is how often the crash comes: a head that crashes twice as often
 passes nine comparisons in ten that are held to five more crashes than the
-base in twenty, and the crashes come in runs. **Until that crash is fixed at master the
+base in twenty, and the crashes come in runs. **For a base before `883f9d28d` the
 comparison is no gate against more crashes of this kind in a browser's
-seek.** A separate change is being started to find and fix that crash; the
-exception goes when it lands. Units 14 and 19 change that path: until then
-each says so, reports its counts beside its base's, and shows the equal
-recordings and the signature of every crash.
+seek.** Master no longer has the crash from that commit on
+(https://github.com/cjolivier01/HockeyMONStream/pull/736), and a base that
+holds it has no known failure of `browser-seek`: the entry stays in the
+table for recordings of an earlier base, and a `known:` line of a later one
+is a crash that has come back. Units 14 and 19 change that path: one that
+records an earlier base says so, reports its counts beside its base's, and
+shows the equal recordings and the signature of every crash.
 
 **What the recordings found at master**, none of it this unit's to change,
 each as the recordings have it:
@@ -3498,7 +3527,8 @@ each as the recordings have it:
   thirteen in round 1 (9 of its 96 and 4 of its 32), each after
   the seek's `HSTREAM_SEEK_RECREATION status=published` and the `Pipeline
   running` that follows, before any `HSTREAM_SEEK_TIMING`. One crash report
-  with its core is kept, of a scratch build, and nobody has read it.
+  with its core is kept, of a scratch build. Master no longer has the crash
+  from commit `883f9d28d` on.
 - On the RTX 4090 host, under the recorder's own windows, every preview
   renderer after a launch's first failed to make its GLX context current,
   113 of 113. No run of the desktop is in the evidence, so it is not
@@ -3508,15 +3538,18 @@ each as the recordings have it:
   Program archive ended in CUDA errors from the detector 4 of 4 times, and
   the browser preview was refused 8 of 8 times because the H.264 encoder
   lacks a low-latency property. So the Jetson runs thirteen of the sixteen
-  sessions. It was shared with builds while it was recorded.
+  sessions. It was shared with builds while it was recorded. The archive's
+  failure is of a program before commit `afe29309b`
+  (https://github.com/cjolivier01/HockeyMONStream/pull/739); `archive` has
+  not been recorded there since.
 
 The page has each with its recordings, the list of what the comparison
 cannot see, each item with what a unit shows another way, and a table of
 units 11 to 21 with what a recording shows of each cut and what it does
 not. Among what it cannot see: what the configurator wrote into the game,
 what an archive holds, the playback horizon of a bounded run, a line no
-rule keeps, and what a run leaves in the caches that are kept from one run
-to the next.
+rule keeps, what a run leaves in the caches that are kept from one run to
+the next, and what the application does in a home that is not new.
 
 **What is not settled.** The RTX 4090 host has had no desktop session since
 noon of December 25, 2026: its recordings of the three desktop sessions are
@@ -3562,6 +3595,17 @@ sessions as they are. On the Jetson the thirteen sessions it runs: 81
 recordings in round 1, all equal, 21 in round 2, 20 equal and one that the
 batch's time limit told the recorder to end, and 9 in round 3 of six
 sessions as they are, the three desktop sessions among them, all equal.
+With the recorder as it is, which gives the application a home of its own
+and its models and engines as seeds, and a build of master `f2235f946`: two
+recordings of each of the thirteen sessions without a window in a scratch
+directory made new, equal in twelve sessions, the directory's first launch
+among them. The thirteenth, `low-memory`, built an engine its seed did not
+hold in its first recording; with that engine in the seed, two more in
+another new directory are equal. The refusal's changed reason and the lost
+picture were recorded again at that master and caught. On the Jetson, two
+recordings each of `keys`, `seek` and `desktop-play`: equal but for the
+first of `keys`, which built an engine in the same way, and two more of
+`keys` with the seed whole, equal.
 
 ### Unit 9: split `deepstream_apps_common`
 

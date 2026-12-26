@@ -66,22 +66,44 @@ value that a pattern matches whole. A key, a form or a value that is not in
 the schema is refused when the file is read, before anything is started. So
 "can a session do this" has one place to be answered: this text, which
 `scripts/session_comparison.py schema` prints from the lists the reader
-uses.
+uses. Its first part says how a file is written, its second what it may
+say.
 
 ```text
-A session file is one YAML mapping of the keys below. A key that is not below is refused, and so is a
-key given twice, a value of another form and a value that its pattern does not match whole. A pattern
-is read in ASCII: a digit is one of ten.
+A session file is text in a small language. The language is a part of YAML: a reader of YAML reads from a
+session file what this tool reads. What YAML can write beyond it is refused, with its line and column.
+
+  The file    at most 65536 bytes of ASCII: the characters from the blank to the tilde, and line ends.
+              No tab, no carriage return, no byte order mark. One document, with no `---`, no `...` and
+              no directive. A `#` begins a comment where YAML has one.
+  A mapping   in block style, a key a line: `key: value`. A key is a plain word of this schema, once in
+              its mapping. No mapping in braces, no `<<`, no `?`.
+  A list      in block style, an item a line: `- item`. The two lists of words, `windows` and
+              `arguments`, may also stand in brackets: `[a, b]`.
+  A string    plain, in single quotes or in double quotes, on one line. In single quotes a quote is
+              written twice. In double quotes `\\` and `\"` are the only escapes. Plain, it is one that
+              YAML reads as a string: what YAML would read as a number, a flag, a time or nothing is
+              written in quotes. The description may also be one folded paragraph, `>-`.
+  A flag      `true` or `false`, plain.
+  Seconds     plain decimal digits, and a point with one to three digits more for a fraction: no sign,
+              no exponent, no underscore, no other base, and no leading zero but a single `0`.
+  Nowhere     an anchor, an alias, a tag, a literal block, a value over more than one line, or a
+              mapping or a list inside a step's or a rule's.
+  At most     200 steps, 32 line rules, 32 arguments and 8 windows; a description of 2000 characters, a
+              pattern of 500 and a reason of 1000.
+
+It is one mapping of the keys below. A key that is not below is refused, and so is a value of another
+form and a value that its pattern does not match whole.
 
 description  text. It changes nothing.
 launch       a mapping:
-  desktop      true or false. True: launched as the desktop launches, with the recorder as the parent
-               the desktop's protocol names.
-  game         true or false. True: the recorder puts its private game, `-g session`, first on the
-               command line. No argument names a game.
-  port         true or false. True: the recorder chooses a free port for the `{port}` of an argument.
-  windows      a list of channel names ([a-z][a-z0-9]{0,31}), each once: the recorder makes a
-               window for each, for the `{windows}` of an argument.
+  desktop      a flag. True: launched as the desktop launches, with the recorder as the parent the
+               desktop's protocol names.
+  game         a flag. True: the recorder puts its private game, `-g session`, first on the command line.
+               No argument names a game.
+  port         a flag. True: the recorder chooses a free port for the `{port}` of an argument.
+  windows      a list of the channels that have a window (program|stitched|source(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])),
+               each once: the recorder makes a window for each, for the `{windows}` of an argument.
   arguments    a list of these options, each at most once:
                  --version-all
                  --tensorrt-runtime-info
@@ -89,21 +111,21 @@ launch       a mapping:
                  --clean
                  --show
                  --headless-render-video
-                 --enable-sources=VALUE                      the kind of source the sessions play, URI-MULTIPLE     URI-MULTIPLE
-                 --enable-sinks=VALUE                        sinks of FAKE, RENDER, WEBRTC, ENCODE_PROGRAM_4K_FILE  (?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE)(?:,(?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE))*
-                 --start-time=VALUE                          a time in seconds or as H:MM:SS                        [0-9]+(?:\.[0-9]+)?|[0-9]+:[0-5][0-9](?::[0-5][0-9])?(?:\.[0-9]+)?
-                 --ui-preview-windows=VALUE                  the recorder's windows, {windows}                      \{windows\}
-                 --ui-preview-active=VALUE                   a channel's name                                       [a-z][a-z0-9]{0,31}
-                 --web-preview-run-id=VALUE                  a run's identifier                                     [0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}
-                 -t VALUE                                    whole seconds, as the next argument                    [0-9]{1,9}
-                 --options=telemetry.enabled=VALUE           0 or 1                                                 [01]
-                 --options=pipeline.hmaudio.enable=VALUE     0 or 1                                                 [01]
-                 --options=runtime.gpu_memory_profile=VALUE  a memory profile                                       auto|low|standard
-                 --options=pipeline.sink4.webrtc-port=VALUE  the recorder's port, {port}                            \{port\}
+                 --enable-sources=VALUE                      the kind of source the sessions play, URI-MULTIPLE                    URI-MULTIPLE
+                 --enable-sinks=VALUE                        one to four sinks of FAKE, RENDER, WEBRTC, ENCODE_PROGRAM_4K_FILE     (?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE)(?:,(?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE)){0,3}
+                 --start-time=VALUE                          a time in seconds or as H:MM:SS, to the millisecond                   (?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?|(?:0|[1-9][0-9]{0,3}):[0-5][0-9](?::[0-5][0-9])?(?:\.[0-9]{1,3})?
+                 --ui-preview-windows=VALUE                  the recorder's windows, {windows}                                     \{windows\}
+                 --ui-preview-active=VALUE                   a channel: program, stitched, none, or source and a number below 128  program|stitched|none|source(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])
+                 --web-preview-run-id=VALUE                  a run's identifier, in small letters                                  [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}
+                 -t VALUE                                    whole seconds above 0, as the next argument                           [1-9][0-9]{0,5}
+                 --options=telemetry.enabled=VALUE           0 or 1                                                                [01]
+                 --options=pipeline.hmaudio.enable=VALUE     0 or 1                                                                [01]
+                 --options=runtime.gpu_memory_profile=VALUE  a memory profile                                                      auto|low|standard
+                 --options=pipeline.sink4.webrtc-port=VALUE  the recorder's port, {port}                                           \{port\}
   environment  a mapping of these names to strings:
-                 HSTREAM_RENDER_AUDIO_MUTED   0 or 1                   [01]
-                 HSTREAM_UI_PREVIEW_OVERLAYS  layer names, or nothing  (?:[a-z]+(?:,[a-z]+)*)?
-                 HSTREAM_UI_PREVIEW_RINK_MAP  0 or 1                   [01]
+                 HSTREAM_RENDER_AUDIO_MUTED   0 or 1                               [01]
+                 HSTREAM_UI_PREVIEW_OVERLAYS  up to eight layer names, or nothing  (?:[a-z]{1,16}(?:,[a-z]{1,16}){0,7})?
+                 HSTREAM_UI_PREVIEW_RINK_MAP  0 or 1                               [01]
 lines        a list of rules, each `match: PATTERN` and `why: TEXT` and no other key. A line of the
              output that no rule of the table matches and PATTERN is found in is kept, whole, where
              it came. PATTERN names no `{kind}`: nothing is taken out, nothing is dropped, nothing
@@ -131,41 +153,46 @@ steps        a list of steps. Each is a mapping of one of these keys:
                     @set-player-drawing GENERATION LAYERS
                     @inspect-pipeline REQUEST STAGE GENERATION
                     @set-property ELEMENT PROPERTY=VALUE
-                    @preview-seek {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"positionNs":DIGITS}    moves
+                    @preview-seek {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":DIGITS,"positionNs":POSITION}    moves
                     @preview-route {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"operation":DIGITS,"channel":CHANNEL}
                     @preview-overlays {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"generation":DIGITS,"players":BOOLEAN,"play":BOOLEAN,"rink":BOOLEAN}
                     @preview-overlays-query {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST}
                   The kinds of an argument:
-                    GENERATION, LAYERS, MUTED, PLAY, PLAYERS, POSITION-NS, REQUEST, RINK  a whole number                                [0-9]{1,19}
-                    DELTA-NS, STAGE                                                       a whole number, with a minus sign or without  -?[0-9]{1,19}
-                    CHANNEL                                                               a channel's name                              [a-z][a-z0-9]{0,31}
-                    ELEMENT                                                               an element's name                             [a-z][a-z0-9_]{0,63}
+                    POSITION-NS                 a whole number, 0 or above                                            0|[1-9][0-9]{0,17}
+                    DELTA-NS                    a whole number that is not 0, with a minus sign or without            -?[1-9][0-9]{0,17}
+                    GENERATION, REQUEST         a whole number above 0                                                [1-9][0-9]{0,17}
+                    MUTED, PLAY, PLAYERS, RINK  0 or 1                                                                [01]
+                    LAYERS                      a number from 0 to 31                                                 [0-9]|[12][0-9]|3[01]
+                    STAGE                       a whole number, with a minus sign or without                          0|-?[1-9][0-9]{0,8}
+                    CHANNEL                     a channel: program, stitched, none, or source and a number below 128  program|stitched|none|source(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])
+                    ELEMENT                     an element's name                                                     [a-z][a-z0-9_]{0,63}
                   PROPERTY=VALUE is one of:
-                    exposure=VALUE                         a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    shadow-lift=VALUE                      a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    shadow-lift-black-point=VALUE          a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    fixed-edge-rotation-angle=VALUE        a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    fixed-edge-rotation-angle-left=VALUE   a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    fixed-edge-rotation-angle-right=VALUE  a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    dynamic-acceleration-scaling=VALUE     a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    draw=VALUE                             a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    player-drawing-layers=VALUE            a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    show-player-tracking=VALUE             a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    show-play-tracking=VALUE               a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
-                    show-rink-mask=VALUE                   a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    exposure=VALUE                         a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    shadow-lift=VALUE                      a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    shadow-lift-black-point=VALUE          a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle=VALUE        a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle-left=VALUE   a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle-right=VALUE  a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    dynamic-acceleration-scaling=VALUE     a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    draw=VALUE                             a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    player-drawing-layers=VALUE            a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    show-player-tracking=VALUE             a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    show-play-tracking=VALUE               a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
+                    show-rink-mask=VALUE                   a decimal number                         -?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?
                     scoreboard-position=VALUE              upper-left, upper-center or upper-right  upper-(?:left|center|right)
                   A JSON object has exactly its fields, in their order, and no blank. The kinds of a field:
-                    VERSION  the number 1                           1
-                    STAGE    a whole number                         -?[0-9]{1,9}
-                    RUN      a run's identifier, in quotes          [0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}
-                    DIGITS   a whole number as a string, in quotes  [0-9]{1,19}
-                    REQUEST  a request's name, in quotes            [A-Za-z0-9-]{1,32}
-                    CHANNEL  a channel's name, in quotes            [a-z][a-z0-9]{0,31}
-                    BOOLEAN  true or false
+                    VERSION   the number 1                                        1
+                    STAGE     a whole number                                      0|-?[1-9][0-9]{0,8}
+                    RUN       a run's identifier, in small letters, in quotes     [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}
+                    DIGITS    a whole number above 0 as a string, in quotes       [1-9][0-9]{0,17}
+                    POSITION  a whole number, 0 or above, as a string, in quotes  0|[1-9][0-9]{0,17}
+                    REQUEST   a request's name, in quotes                         [A-Za-z0-9-]{1,32}
+                    CHANNEL   a channel, in quotes                                program|stitched|none|source(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])
+                    BOOLEAN   true or false
   signal: NAME    one of INT, TERM, STOP, CONT, to the application's process group.
   idle: SECONDS   above 0 and at most 60.
-  remove: NAME    the name of one of the game's chapters, with no `/` in it, which is then taken out of the
-                  private game. A chapter is removed once.
+  remove: NAME    the name of one of the game's chapters ([A-Za-z0-9_][A-Za-z0-9._-]{0,127}), which is then
+                  taken out of the private game. A chapter is removed once.
   close: stdin    closes the application's input. Once, and no send follows it.
   exit: SECONDS   above 0 and at most 3600: the application has that long to end. The last step,
                   and the only exit.
@@ -175,22 +202,76 @@ argument or field of that name where the braces are:
   @seek-relative  wait: '^HSTREAM_SEEK status=\w+ generation={generation} '
   @preview-seek   wait: '^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"{requestId}")(?=.*"status":"(completed|failed)")'
 and `wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'` follows before the next command that moves and before the exit.
+A command may be sent with one value its kind does not have, which the application refuses. The step
+after it is then the wait for the refusal, in this spelling:
+  @set-render-audio-muted with MUTED 2  wait: '^runtime command failed: set-render-audio-muted'
 ```
 
 `scripts/session_comparison_testdata/schema.txt` is the same text, and the
 test fails when the tool prints another: a change of what a session may say
-is a change of that file, and is seen. The test also holds each list by
-name, and each key with the forms it refuses.
+is a change of that file, and is seen. The block above is this page's copy.
+The test reads it too, with the two tables below that name options and
+commands: the page fails the test when a list has changed and the page has
+not. The test also holds each list by name, and each key with the forms it
+refuses.
 
-Three keys are free text, and each can do one thing only:
+**A session file is written in a small language, and what YAML can write
+beyond it is refused.** The language is a part of YAML, so a file reads the
+same to any YAML reader. The tool does not ask a YAML loader for the file's
+value. It takes the parser's events one by one, and refuses the first that
+the language has no word for, with its line and column, before the event is
+followed, obeyed or built into anything:
+
+- an anchor, an alias and a merge key (`<<`). An alias is what lets a file
+  of a few hundred bytes ask a loader for more memory than a machine has; a
+  merge key gives a mapping a key twice, with the loader choosing;
+- a tag (`!!int`, `!!python/...`), a directive, a second document, `---`
+  and `...`;
+- a flag in another spelling (`yes`, `on`, `True`), and a number in another
+  (`0300`, `0x12C`, `5:00`, `3_00`, `+300`, `.5`, `1e3`): a flag is `true`
+  or `false`, and seconds are decimal digits with an optional fraction;
+- a plain string that YAML would read as something else than a string: it
+  is written in quotes, where it is the string it looks like;
+- a mapping in braces, a list in brackets other than the two lists of
+  words, a literal block, a value over more than one line, an escape in
+  double quotes other than `\\` and `\"`;
+- a byte that is not printable ASCII or a line end: a tab, a carriage
+  return, a byte order mark, a control character, a letter or a digit of
+  another script.
+
+Everything has a bound: the file's length, how deep it nests, how many
+steps, rules, arguments and windows it has, how long a text is, and every
+number. A file is refused in one line, and no file ends the tool in a
+traceback. The hostile ones the test and the recordings below gave it, a
+megabyte, sixty thousand brackets, nine levels of aliases, four thousand
+steps, each took the reader under a quarter of a second and 33 MB. A
+generator of such files wrote 2,656, one for each place of a session file
+and each of these forms; the reader was given all of them
+([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds one
+case of each kind.
+
+Four places are free text, and each can do one thing only. Each takes
+printable ASCII within its length:
 
 - `description` changes nothing.
-- A `wait`'s pattern and a line rule's are regular expressions. A pattern
-  reads lines; it can make the recorder wait, or keep a line, and nothing
-  else. One that backtracks without end on a line holds the tool for as
-  long, a wait's deadline and a signal to the recorder included: such a
-  recorder is ended by SIGKILL, and the kernel then ends the application.
+- A `wait`'s pattern and a line rule's `match` are regular expressions. A
+  pattern reads lines; it can make the recorder wait, or keep a line, and
+  nothing else. One that backtracks without end on a line holds the tool
+  for as long, a wait's deadline and a signal to the recorder included:
+  such a recorder is ended by SIGKILL, and its guard then ends the
+  application.
 - `why` changes nothing.
+
+**A kind is as narrow as what the application takes for it.** A number has
+no leading zero and no sign it does not need. A generation is above 0, a
+flag is `0` or `1`, a channel is one of the application's own, and a run's
+identifier is in small letters, as the application takes one. The request
+of `@preview-seek` is a decimal number, which is what the application
+answers; a name there was read once and could never be answered. A value
+the application refuses is in a list only where a session sends it to be
+refused: `@set-render-audio-muted 2`, which `mute` sends. The step after it
+has to be the wait for that refusal, in the schema's spelling, so the
+session says what it means by the value.
 
 **What a session sends is one key or one command, parsed.** A `send` is
 never text that is written as it stands. The reader takes it for a key of
@@ -219,11 +300,12 @@ application's own tables have and the lists do not:
 | The keys `c`, `z` and the digits | They choose a tile of a tiled display, which the game's graph has none of |
 
 A unit whose session needs one of the last two rows adds it to the tool's
-lists with the kind of each argument, and the kept schema text and the
-test's lists change with it. A command or a property whose value is a path
-is not added as it is: the path would have to be the recorder's own, a
-place the recorder makes under its directories and names for the session,
-as it names the game.
+lists with the kind of each argument. The kept schema text, the test's
+lists, this page's copy of the schema and this table change with it: the
+test fails until each has. A command or a property whose value is a path is
+not added as it is: the path would have to be the recorder's own, a place
+the recorder makes under its directories and names for the session, as it
+names the game.
 
 **A command that changes where the run is, is followed by the wait for its
 answer and then by a wait for progress.** `@seek`, `@seek-relative` and
@@ -252,12 +334,12 @@ out of its recordings.
   | --- | --- |
   | `--version-all`, `--tensorrt-runtime-info`, `--benchmark-backend`, `--clean`, `--show`, `--headless-render-video` | none |
   | `--enable-sources=` | `URI-MULTIPLE` |
-  | `--enable-sinks=` | one or more of `FAKE`, `RENDER`, `WEBRTC`, `ENCODE_PROGRAM_4K_FILE` |
-  | `--start-time=` | seconds, or `H:MM:SS` |
-  | `-t` and the next argument | whole seconds |
+  | `--enable-sinks=` | one to four of `FAKE`, `RENDER`, `WEBRTC`, `ENCODE_PROGRAM_4K_FILE` |
+  | `--start-time=` | seconds, or `H:MM:SS`, to the millisecond |
+  | `-t` and the next argument | whole seconds above 0 |
   | `--ui-preview-windows=` | `{windows}`, the recorder's windows |
-  | `--ui-preview-active=` | a channel's name |
-  | `--web-preview-run-id=` | a run's identifier, in a UUID's form |
+  | `--ui-preview-active=` | a channel: `program`, `stitched`, `none`, or `source` and a number below 128 |
+  | `--web-preview-run-id=` | a run's identifier, in a UUID's form and in small letters |
   | `--options=telemetry.enabled=`, `--options=pipeline.hmaudio.enable=` | `0` or `1` |
   | `--options=runtime.gpu_memory_profile=` | `auto`, `low` or `standard` |
   | `--options=pipeline.sink4.webrtc-port=` | `{port}`, the recorder's port |
@@ -265,10 +347,10 @@ out of its recordings.
   None takes a path or a URI. Every other option is refused by name before
   anything is started: a configuration file, a settings overlay, an input
   URI, a setting that names a root. So is an option given twice, of which
-  the application would take the second. A value is told in ASCII: a digit
-  of another script is no digit. A unit whose session needs another option
-  adds it to the tool's list, with the kind of value it takes, and the test
-  holds the list by name.
+  the application would take the second. Every value has a longest length,
+  the start time among them. A unit whose session needs another option adds
+  it to the tool's list, with the kind of value it takes; the test holds
+  the list by name, and this table with it.
 - `desktop: true` starts it as the desktop and the web supervisor start it:
   `HSTREAM_UI_PARENT_PID` names the recorder, which is the application's
   parent. That is what makes the application print its startup stages and its
@@ -276,7 +358,10 @@ out of its recordings.
 - `windows` lists the desktop's preview channels. The recorder makes an X11
   window for each on the caller's display, never maps it, and gives the
   application their numbers. Such a session needs `DISPLAY`, and `XAUTHORITY`
-  where the display asks for it.
+  where the display asks for it. The application of such a session is given
+  the display's name and, as its `XAUTHORITY`, a copy in its own home of
+  the file that lets a program onto that display. No other session's
+  application gets either.
 - `port: true` picks a free port for the launch.
 - `environment` sets the launch preferences the desktop exports to its
   runner, and nothing else: `HSTREAM_RENDER_AUDIO_MUTED` (`0` or `1`),
@@ -291,10 +376,11 @@ It comes behind the table's rules: a line that a rule of the table matches
 is the table's, kept, dropped or with a value taken out as the table says.
 A line that no rule of the table matches and the session's pattern is found
 in is kept as it was printed and compared where it came; it is no bound of
-a lane. A session's rule that says `keep: false`, takes a `{kind}` out or
-names a lane is refused, in the file and in a recording: everything that
-drops, stars or lets a record move is in the table, where the test asks the
-kept recordings for its evidence.
+a lane. A session's rule that says `keep: false`, names a `{kind}`, one the
+table knows or any other word in braces of that form, or names a lane is
+refused when the file is read, and in a recording: everything that drops,
+stars or lets a record move is in the table, where the test asks the kept
+recordings for its evidence.
 
 ### What the recorder does about the game
 
@@ -307,13 +393,13 @@ recorder does not rest on that alone:
   whose game root does not lead to its private copy.
 - The private copy is `SCRATCH/games/session`. The recorder refuses a scratch
   directory in which that path leads out of the directory through a link.
-- It lists the fixture before and after the run: every entry of the state
-  directory by name, kind, size and modification time, and each chapter's
-  file by size and time. A change is recorded as `fixture`, the recording is
-  not one to compare, and `record` stops with status 2 and makes no further
-  recording. This sees a file that came, went, or has another size or time.
-  It does not see a file written back as it was, and it does not look
-  outside the fixture.
+- It lists what the recording is given and only reads, before and after the
+  run: every entry of the state directory and of the two seeds below by
+  name, kind, size and modification time, and each chapter's file by size
+  and time. A change is recorded as `fixture`, the recording is not one to
+  compare, and `record` says what changed, stops with status 2 and makes no
+  further recording. This sees a file that came, went, or has another size
+  or time. It does not see a file written back as it was.
 
 What every recorded application is given, whatever the session:
 
@@ -322,20 +408,87 @@ What every recorded application is given, whatever the session:
   opens the same game. Whatever else a run left in the game's directory, a
   file as a link, is removed before the next. Files of the state a run did
   not change stay in place. The fixture is never written.
-- Private settings, state, cache, runtime and temporary directories, new for
-  every run; a private runtime cache, engine cache and output directory; the
-  repository's empty user configuration
-  (`scripts/reference_run_user_config.yaml`); and
+- A home of its own, and private settings, state, cache, runtime and
+  temporary directories, all new for every run; a private runtime cache,
+  engine cache, cache of CUDA's compiled kernels and output directory; a
+  copy of the repository's empty user configuration
+  (`scripts/reference_run_user_config.yaml`); and a copy of
   `scripts/sessions/silent-sound.conf` as its ALSA configuration, so that it
   plays nothing on the host.
-- An environment built from nothing: `HOME`, `PATH`, `USER`, `LOGNAME`,
-  `LANG` and `LC_ALL` of the caller's, what the recorder sets and the three
-  preferences a session may set. No other variable of the caller's reaches
-  it.
+- An environment built from nothing. Of the caller's it has `USER`,
+  `LOGNAME`, `LANG` and `LC_ALL`: who runs it and in which language. A
+  session with windows also has the caller's `DISPLAY`, and as `XAUTHORITY`
+  a copy of the caller's authority file. Everything else is the recorder's,
+  `HOME` and `PATH` among it, or one of the three preferences a session may
+  set. No other variable of the caller's reaches it, and no path it is
+  given names the caller's home or where the tool lies.
 
 The recorder is not the desktop. It starts the application directly, so the
 application claims the game itself, as a command-line run does; the desktop
 holds the claim and starts its runner through the process guard.
+
+### The application's home, and what comes from outside
+
+**The application is given nothing of the caller's home.** A program that
+runs with a person's `HOME` reads and writes there whatever the recorder
+names for it. With the caller's home, the application made
+`~/.nv/ComputeCache` where an account had none and opened that cache for
+writing, read its models from the account's `~/.hstream/models`, where a
+declared asset that is missing is downloaded, and GStreamer looked for
+plugins under the home. So:
+
+| The application's | Is | Kept |
+| --- | --- | --- |
+| `HOME` | `SCRATCH/run/home`, with an empty `.hstream` in it | New for every recording |
+| `PATH` | The system's directories, `/usr/local/sbin` to `/bin`, and none of the caller's | |
+| `CUDA_CACHE_PATH` | `SCRATCH/cuda-cache` | For the scratch directory |
+| Settings, cache, state, runtime and temporary directories, the output | Under `SCRATCH/run` | New for every recording |
+| The runtime cache: staged libraries and GStreamer's registry | `SCRATCH/runtime-cache` | For the scratch directory |
+| The engine cache | `SCRATCH/tensorrt` | For the scratch directory |
+
+What the application needs from outside the scratch directory comes as
+**seeds**: directories and files the caller gives by path, which the
+recorder lists before and after every run and the run only reads.
+
+| Seed | Given with | How the application finds it |
+| --- | --- | --- |
+| The game's state | `--state` | Copied into the private game before every run |
+| The chapters | `--chapters` | Links in the private game |
+| The models | `--models` | `SCRATCH/run/home/.hstream/models` is a link to it: the alias the application takes for a private home's model store. Without the option the home has no models, and the application fetches what it declares into its own home |
+| An engine cache | `--tensorrt-cache` | The recorder copies into `SCRATCH/tensorrt` each file of the seed that is missing there or is another by size and time, and leaves what the application added there |
+
+A seed is a directory outside the scratch directory that holds ordinary
+files; a link in one is refused. A run that changes a seed has written where
+no run may: the application fetched the detector's labels into the models
+it was given, in the first launch of this arrangement, and the recorder
+said `the run changed what it was given and only reads: added
+models/...` and made no further recording. A seed has to be whole before a
+recording counts.
+
+**Every recording is a first launch in a new home**, so no recording
+differs from the next by what a first launch makes there. What a run adds to
+its home is listed in the recording two levels deep, `home` in the form's
+`left` section, and compared: on both hosts the sessions left nothing
+there. The recorder makes no launch of its own to prepare a home, and it
+does not set the marker of a managed runtime (`HSTREAM_JOB_MANAGED_RUNTIME`)
+to keep the application from making its first-run files: that marker also
+changes how the launcher forwards arguments and which preferences are read,
+and the sessions are of an ordinary launch.
+
+What a scratch directory keeps from one recording to the next is what an
+installation keeps: the registry of plugins, the staged libraries, CUDA's
+compiled kernels and the engines. The first launch in a new scratch
+directory builds the registry, and its recording is equal to the next all
+the same, as [Recording](#recording) says.
+
+Under `strace -f -e trace=file`, with the tool and the recordings outside
+the account's home, `version` and `bounded-run` on the RTX 4090 made,
+removed, renamed, changed or opened for writing no path under the account's
+home, the recorder and everything it started together. What they read there
+were the two seeds that lay there, the state and the chapters, and the
+directories on the way to them. The models and the engines came from seeds
+outside the home. The driver looked for its application profiles under the
+application's own home, and CUDA made its cache in `SCRATCH/cuda-cache`.
 
 ### How the application is ended
 
@@ -360,24 +513,42 @@ begins no further recording, and exits with 128 plus the signal's number. A
 signal the caller already ignores stays ignored: under `nohup` that is the
 hangup.
 
-A recorder that is killed outright runs no code. For that the application is
-started with the kernel's parent-death signal: the kernel kills it when the
-recorder dies. In a desktop launch the application asks for SIGTERM at its
-parent's death itself, which replaces the recorder's request, and it then
-ends by that if it takes the signal. What a killed recorder leaves:
+**A recorder that is killed outright leaves no program behind.** It runs no
+code, so two things act for it:
+
+- The kernel. The application is started with the kernel's parent-death
+  signal: the kernel kills it when the recorder dies. In a desktop launch
+  the application asks for SIGTERM at its parent's death itself, which
+  replaces the recorder's request, and it ends by that if it takes the
+  signal.
+- **The recording's guard.** That does not reach everything: an application
+  that refuses SIGTERM or was stopped, a helper in the application's
+  process group, a helper in a session of its own. So every recording has a
+  guard: a process in a session of its own, started before the application,
+  that holds the reading end of a pipe from the recorder and nothing else
+  of it. The recorder tells it the application's process group, and tells
+  it when the recording is over. A pipe that closes without that word is a
+  recorder that is gone, however it went. The guard then ends everything
+  the recording started: the application's process group, and every process
+  whose environment holds the recording's own mark, which the application
+  is given and everything it starts inherits. Each is let run, in case it
+  was stopped, and told to end; what is left after the grace, five seconds
+  at most, is killed. Then the guard goes.
+
+What a killed recorder leaves:
 
 - The recording has an `output.log` and no `recording.json`. `compare` reads
   it as a recording that its recorder did not finish, and sets it aside.
 - An application that is killed cannot give up its claim on the private
-  game. The claim stays in the private game.
-- A helper in the application's own process group stays: the signal at the
-  recorder's death goes to the application alone.
-- A helper in a session of its own that the application started is not the
-  recorder's child while the application lives, and nothing ends it when
-  both die at once.
-- In a desktop launch, an application that refuses SIGTERM stays, and so
-  does one that the session had stopped: it has the signal still to take,
-  and takes it when something lets it run. Each still holds its claim.
+  game. The claim's file stays in the private game, with no process behind
+  it.
+- No process. On the RTX 4090, with the real application in `keys`: half a
+  second after the recorder's SIGKILL no process ran on the private game
+  and none of the recorder's held the device.
+
+One case is left: a recorder that is killed together with its guard, as by
+a kill of everything a caller started. What the kernel's signal does not end
+then stays, and still holds its claim.
 
 **The next recording says what it found, and does not record beside it.**
 Before it touches the private game, the recorder looks for processes of an
@@ -388,6 +559,13 @@ is there, and names each by its number, its program and whether it is
 stopped; they are ended by their numbers. With none there, a claim that an
 earlier run left in the private game goes as the state is restored, and the
 recorder says on its standard error that it found one.
+
+The test holds itself to the same. A case that fails ends what it started
+before its directory goes, and every case has a guard of the tool's own on
+its private game, for a test that is itself killed and runs no cleanup. A
+test of an earlier round that was killed after it had killed a recorder
+left three stand-in applications running for hours; the test now kills
+itself at that moment, in a case, and finds nothing left.
 
 The signals that are noted are the seven a person, a shell, a terminal, a
 scheduler or a timer sends: TERM, HUP, INT, QUIT, USR1, USR2 and ALRM. Any
@@ -456,35 +634,50 @@ Two limits of the sessions as they are:
 scripts/session_comparison.py record \
     --session scripts/sessions/keys.yaml --session scripts/sessions/seek.yaml \
     --cli CLI --state GAME/_hockeymon --chapters GAME/GX*.MP4 \
-    --work SCRATCH --out RECORDINGS --runs 10 --tensorrt-cache ENGINES
+    --work SCRATCH --out RECORDINGS --runs 10 \
+    --models MODELS --tensorrt-cache ENGINES
 ```
 
 - `CLI` is the `hstream-cli` that was built. A base and a head are each built
-  in a checkout of their own, as for the reference run.
+  in a checkout of their own, as for the reference run. **One recorder
+  records both**: take the tool, the table and the sessions of one commit,
+  the head's, for the base's recordings and the head's. Recordings of two
+  session files or of two formats of the recorder are not compared.
 - `--state` and `--chapters` are the saved game: the recording and the
   calibration of [the reference run](reference-run.md#inputs). They are only
   read.
 - `SCRATCH` is a directory on a local disk that the tool makes, or one it
   made before. It refuses any other directory that is not empty.
-- `--tensorrt-cache` names an engine cache to use and add to. Without it the
-  engines go under `SCRATCH`. The first launch on a cache compiles the
-  detector for that GPU, which takes minutes, and that run is then stopped by
-  the application's own watchdog: record once before the recordings that
-  count. The low-memory profile has an engine of its own.
+- `--models` names the directory of models the application finds as its
+  home's `.hstream/models`, and `--tensorrt-cache` an engine cache to copy
+  the scratch directory's own from. Both are
+  [seeds](#the-applications-home-and-what-comes-from-outside): only read,
+  listed before and after every run.
+- **A seed that lacks an engine makes the recording that builds it differ
+  from the next.** A launch that finds no engine compiles the detector for
+  that GPU, which takes minutes; it says `TensorRT engine cache miss` where
+  the next says `hit`, the kept lines differ, and the run can meet the
+  application's own watchdog. So the engine seed holds every engine the
+  sessions use before the recordings that count: the standard profile's,
+  and the low-memory profile's, which runs the detector at another batch
+  and precision. The engine cache's key holds where the model lies, so an
+  engine built with the models of one directory is not found with those of
+  another: build the seed's engines with the models seed the recordings
+  use. The engines a first launch built are in `SCRATCH/tensorrt`, and
+  become a seed by a copy.
 - **The first recording in a new `SCRATCH` is equal to the ones after it**,
-  with an engine cache that has the engines. Its launch is the first to
-  build GStreamer's registry of plugins there, and the scanner that builds
-  it, a process of GStreamer's own, complains of the plugins of the host's
-  SDK that do not load: twice on the RTX 4090 host, `(gst-plugin-scanner:
-  ...): GStreamer-WARNING ...: Failed to load plugin
-  '...libnvdsgst_inferserver.so'`. The table drops what the scanner says by
-  name, and keeps a complaint only where the application's own process
-  makes it. So no recording has to be made first and thrown away for a new
-  directory; one has to be for a new engine cache. The recorder makes no
-  launch of its own to build the registry first: such a launch would be the
-  application's all the same, with nobody reading it, and GStreamer builds
-  the registry again whenever it finds its plugins changed, in a directory
-  that is not new too.
+  with seeds that are whole. Its launch is the first to build GStreamer's
+  registry of plugins there, and the scanner that builds it, a process of
+  GStreamer's own, says twice that the SDK's inference-server plugin does
+  not load: `(gst-plugin-scanner:...): GStreamer-WARNING ...: Failed to
+  load plugin '...libnvdsgst_inferserver.so': libgrpcclient.so: cannot open
+  shared object file ...`, once for each of the two places a host has the
+  plugin at. The table drops those two lines, whole, and nothing else the
+  scanner says. So no recording has to be made first and thrown away for a
+  new directory. The recorder makes no launch of its own to build the
+  registry first: such a launch would be the application's all the same,
+  with nobody reading it, and GStreamer builds the registry again whenever
+  it finds its plugins changed, in a directory that is not new too.
 
 Each recording is a directory `RECORDINGS/SESSION/N`:
 
@@ -492,13 +685,13 @@ Each recording is a directory `RECORDINGS/SESSION/N`:
 | --- | --- |
 | `output.log` | Everything the application wrote, standard output and standard error together as the desktop reads them, byte for byte |
 | `timeline.log` | The same lines with the time each arrived, and the recorder's own lines between them: what it sent, what each step came to, and how many processes it had to end after the application |
-| `recording.json` | The session and its file's hash, the application and its hash, the command line and environment, each step's outcome and the line a wait found, how the application ended, what told the recorder to end if anything did, what the run did to the game's state and beside it, what it left in the output directory and in its settings, cache and runtime directories, how many processes the recorder had to end, and what changed in the fixture |
+| `recording.json` | The session and its file's hash, the application and its hash, the command line and environment, the directories the recorder made and the seeds it was given, each step's outcome and the line a wait found, how the application ended, what told the recorder to end if anything did, what the run did to the game's state and beside it, what it left in the output directory and in its home, settings, cache and runtime directories, how many processes the recorder had to end, and what changed in what it was given |
 
 | `record` exits | When |
 | --- | --- |
 | 0 | Every session ran to its end |
 | 3 | A session did not run to its end. The line says so |
-| 2 | The tool refused: a session file, a scratch directory, a claimed fixture, a process that an earlier recording left running on the private game, a run that changed the fixture |
+| 2 | The tool refused: a session file, a scratch directory, a seed, a claimed fixture, a path that is not there, a program that cannot be started, a process that an earlier recording left running on the private game, a run that changed the fixture or a seed. What it says is one line |
 | 128 plus a signal's number | The recorder was told to end |
 
 ## The normal form
@@ -508,13 +701,13 @@ Each recording is a directory `RECORDINGS/SESSION/N`:
 | Section | Holds |
 | --- | --- |
 | `session` | The session by what it is: its name, whether it was launched as the desktop launches, each argument of the command line after the program, the channels it asked windows for, the preferences it set, and its own line rules. The session file itself is no part of the form: `compare` holds it by its hash, and does not compare recordings of two session files |
-| `steps` | Each step and what it came to: `matched`, `sent`, `done`, `ended`, or what stopped the session: `timed out`, `the application ended first`, `the recorder was told to end`, `not reached` |
+| `steps` | Each step and what it came to. A step that ran is `matched`, `sent`, `done` or `ended`. Any other outcome stopped the session: `timed out`, `the application ended first`, `the application had ended`, `the application had closed its input`, `the session had closed the application's input`, `the chapter was not there`, `the recorder was told to end`, `the recorder could not do this step: ...`; and each step after it is `not reached` |
 | `end` | The application's exit status, the signal that ended it, or that the recorder had to stop it; and how many processes the recorder had to end after an application that ended by itself |
 | `records` | The records and lines the table keeps, in the order they were printed. A [lane](#lanes-where-order-is-given-up-and-how-far)'s records are put at the end of their bounds |
 | `game` | What the run did to the game's `_hockeymon`, against the fixture: the names it `removed` and `added`, and the names whose size or time it `changed`. And what it did beside the state: a file it left in the game's directory, a chapter's link it removed |
 | `output` | The names of what the run left in its output directory |
-| `left` | The names of what the run left in its settings, cache and runtime directories, two levels deep |
-| `fixture` | What changed in the fixture. A run with this section is not compared |
+| `left` | The names of what the run left in its home and in its settings, cache and runtime directories, two levels deep |
+| `fixture` | What changed in the fixture or in a seed. A run with this section is not compared |
 
 `game`, `output` and `left` compare names, as they are, and not what a file
 holds. A name that the application makes from a hash of what it resolved is
@@ -542,11 +735,11 @@ among them, ends by itself.
 test holds each to it.**
 
 - **A kind of value that cannot be the same in two runs**, told by its form:
-  a duration, a time of day, a process's number, the name of the directory
-  the application makes for a run's diagnostics. `measured` names a field
-  and its kind; a line rule names the kind in its pattern, as `{duration}`,
-  `{time}`, `{pid}` or `{run}`. A value that has not the kind's form stays,
-  and is compared.
+  a duration, a time of day, a date with its time, a process's number, the
+  name of the directory the application makes for a run's diagnostics.
+  `measured` names a field and its kind; a line rule names the kind in its
+  pattern, as `{duration}`, `{time}`, `{date}`, `{pid}` or `{run}`. A value
+  that has not the kind's form stays, and is compared.
 - **Seen to differ.** For a field that `varies`, a count that is `counted`,
   a position, a lane, and neighbours whose order is left open, the test
   finds two kept recordings of one build and one session that are equal
@@ -671,7 +864,10 @@ the values its rule names by kind.
 | `** INFO: <*>: Pipeline ready`, `running`, `paused`, `stopped` | The pipeline's state as the application saw it, whatever function prints it. A `p` or an `r` key answers with nothing else |
 | `** ERROR: <*>: ...`, `** WARN: <*>: ...` | An error or a warning the application reports in its own words. The place in the source is what `__func__` gives: a function's name, a destructor's, or `operator()` for the body of a lambda |
 | `ERROR from ...`, `WARNING from ...`, `Source file error: ...` | What an element posted, as the application reports it |
-| `(hstream-cli:*): ...-CRITICAL **: *: ...` and `-WARNING` | What GLib and GStreamer complain of in the application's process, which they name `hstream-cli`: a programming error there, or a property an element does not have. The process's number and the time of day read `*`. A complaint under another process's name is not the application's, and no rule keeps it |
+| `(NAME:*): ...-CRITICAL **: *: ...`, `-WARNING` and `-ERROR`, with `** ` before it or without | What GLib and GStreamer complain of, in whatever process of the run: a programming error, a property an element does not have, a plugin that does not load. A line is this by its form, and the name in it is not asked: GLib calls the application `process` until the application has set its program's name, and a helper has its own. The process's number and the time of day read `*` |
+| `ERROR: ...`, `WARNING: ...` | What CUDA, TensorRT and the SDK's libraries report in their own words: an engine that does not deserialize, a CUDA call that failed |
+| `[ERROR] DATE ...`, `[WARN ] DATE ...` | The SDK's vision library, in its own form. The date reads `*` |
+| `terminate called ...`; `Segmentation fault`, `Aborted`, `Bus error` and their kind; `==N==ERROR: ...Sanitizer: ...` and its `SUMMARY:`; `Traceback (most recent call last):` | How a process of the run died or what a sanitizer found, as the C++ runtime, a shell, a sanitizer or a helper's interpreter says it |
 | `runtime ...` | What a command answers where it has no record: a property set, a command refused |
 | `Bounded run: the cameras deliver N pairs` | What a bounded run delivers |
 | `App run successful` or `failed`, a line that begins with a status code such as `CANCELLED:`, the watchdog's line | How the launch ended |
@@ -686,24 +882,44 @@ the values its rule names by kind.
 | `nvstreammux: Successfully handled EOS for source_id=N` | The end of the stream reaching the mux from a camera, with the camera's number. The two cameras' lines come one right after the other, in either order, so neighbours of this rule are compared in the order of their texts. The end of one camera twice is not the end of both |
 | ` *** HStream: WebRTC preview signaling on http://0.0.0.0:{port}/ ***` | The browser session's signalling server started, and where it listens |
 
-Three lines are dropped by name, each because it comes a different number
-of times in recordings of one build:
+**A rule that drops matches whole lines, and only the lines it was written
+for.** Three rules drop a line, each because the line comes a different
+number of times in recordings of one build. Each is a pattern from the
+line's first character to its last, and the tool applies it to the whole
+line; a rule that drops and is not written so is refused when the table is
+read. A line that begins as one of these and goes on otherwise is not
+dropped.
 
-- the terminal's `**PERF:` progress display, which comes with each progress
-  record;
-- one complaint of GStreamer's in the application's process,
-  `gst_segment_clip: assertion 'segment->format == format' failed`, which
-  came in 45 of the 1,517 recordings made, each counted once, in eight of
-  the sixteen sessions and one trial session. It comes and goes within one
+- The terminal's `**PERF:` progress display, in its two forms: the heading,
+  and a rate with its progress bar. It comes with each progress record.
+  `**PERF:` and any other text is no such line.
+- One complaint of GStreamer's in the application's process,
+  `(hstream-cli:N): GStreamer-CRITICAL **: TIME: gst_segment_clip:
+  assertion 'segment->format == format' failed`, which came in 45 of the
+  1,517 recordings of rounds 1 to 3, each counted once, in eight of the
+  sixteen sessions and one trial session. It comes and goes within one
   build's recordings: in four of round 2's ten of `seek` and none of round
   3's ten, in none of round 2's ten of `mute` and one of round 3's. **It
-  is dropped however often it comes**:
-  a head that prints it at every seek against a base that never does is
-  equal. Any other complaint of the application's process is kept;
-- what GStreamer's plugin scanner complains of, under its own name
-  `gst-plugin-scanner`. The scanner runs when GStreamer builds its registry
-  of plugins, which the first launch in a new scratch directory does: that
-  recording has the two lines and the next has none.
+  is dropped however often it comes**: a head that prints it at every seek
+  against a base that never does is equal. Any other complaint is kept, an
+  assertion of the same function with another text among them.
+- The plugin scanner's two lines, as [Recording](#recording) has them: the
+  SDK's inference-server plugin, at each of the two places a host has it,
+  does not load for want of the Triton client library. The scanner runs
+  when GStreamer builds its registry of plugins, which the first launch in
+  a new scratch directory does: that recording has the two lines and the
+  next has none. Anything else the scanner says is a complaint like any
+  other, and kept: a plugin of the build itself that does not load, or a
+  programming error. The first recording of a scratch directory then
+  differs from the second, and the comparison is status 1.
+
+The test holds a list of lines that a comparison has to see when only one
+side prints them, and holds every rule that drops against every line of it:
+a complaint of GLib's and of GStreamer's under each name a process of a run
+has, the application's own error lines, what an element posts, CUDA's and
+TensorRT's errors, a sanitizer's report, `Segmentation fault`, a Python
+traceback of a helper, and what else the scanner can say. No rule that
+drops takes one of them, and each is kept.
 
 What no rule keeps includes lines of the application's own that no record
 repeats: `Auto: using the saved experiment optics snapshot.`, `Scoreboard
@@ -798,19 +1014,24 @@ such recording of that session. The last line counts what was read:
 | 0 | Every recording ran to its session's end, and all of a session's are equal |
 | 3 | The recordings that ran to their end are equal, and one or more were set aside. With a base and a head, each of a head's is a known failure or ended as a base recording of the comparison did |
 | 1 | Different: two recordings that ran to their end differ; a head's recording stopped in a way of its own; a side has no recording of a session that ran to its end; or one side did not record a session |
-| 2 | A recording cannot be read, its two files do not agree, it holds what the table does not classify, or a session's recordings were made under more than one session file |
+| 2 | A recording cannot be read or is not a recording by its shape, its two files do not agree, it holds what the table does not classify, it names no session file, or a session's recordings were made under more than one session file or by recorders of two formats |
 
 Where two hold, the later in this list is the status: 2 before 1 before 3.
 So 3 says "equal but for the recordings set aside", and never "different".
 
-**One session file makes every recording that is compared.** Each recording
-names the session file that made it, by the file's hash. Where the
-recordings of a session name two files, on the two sides or on one, that
-session is not compared: `compare` says under which files how many
-recordings were made, and its status is 2. A file that says something else
-is another session under the same name; what it says of the launch and the
-steps would show in the form, what it says in other words would not, so the
-file itself is held. Record every side again under one file.
+**One session file and one recorder make every recording that is
+compared.** Each recording names the session file that made it, by the
+file's hash, and the format its recorder writes. Where the recordings of a
+session name two files, on the two sides or on one, that session is not
+compared: `compare` says under which files how many recordings were made,
+and its status is 2. A file that says something else is another session
+under the same name; what it says of the launch and the steps would show in
+the form, what it says in other words would not, so the file itself is
+held. A recording that names no session file is of no session that can be
+told, and is not compared either, with one that names a file or with
+another like it. Nor are recordings of two formats: a recorder before this
+one gave its application the caller's home. Record every side again under
+one file, with one recorder.
 
 **A recording that did not run to its end is not compared.** A wait timed
 out, the application ended before the session did, a signal ended it, the
@@ -826,7 +1047,7 @@ Each recording set aside is one of three things, and the line says which:
 
 ```text
 session browser-seek: set aside, did not run to the session's end: 1 of 20 base, 2 of 20 head
-  base/browser-seek/4: signal SIGSEGV; step 5 wait /^HSTREAM_PREVIEW_SEEK .../ within 120 s: the application ended first; known: the crash of a browser's seek at master (since 2026-12-25)
+  base/browser-seek/4: signal SIGSEGV; step 5 wait /^HSTREAM_PREVIEW_SEEK .../ within 120 s: the application ended first; known: the crash of a browser's seek, at master before 883f9d28d (since 2026-12-25)
     steps:
       5 wait /^HSTREAM_PREVIEW_SEEK .../ within 120 s: matched in base, the application ended first in other
       and 3 of the steps after it not reached on one side
@@ -869,10 +1090,11 @@ recording again.
 
 ### The failure the table knows: the crash of a browser's seek
 
-At master the application dies of SIGSEGV in about one seek of a browser
-preview in ten ([below](#what-master-does-that-the-recordings-found)).
-`browser-seek` sends that seek. The table names the failure under
-`known_failures`, with the day it was first recorded and its signature:
+At master before commit `883f9d28d` the application dies of SIGSEGV in
+about one seek of a browser preview in ten
+([below](#what-master-does-that-the-recordings-found)). `browser-seek`
+sends that seek. The table names the failure under `known_failures`, with
+the day it was first recorded and its signature:
 
 - the application ended by SIGSEGV;
 - the session stopped at its wait for the seek's completion, with `the
@@ -885,7 +1107,17 @@ A recording with that signature is set aside as that failure. A crash with
 another signal, at another step, before the publication or after the seek's
 timing is not that failure.
 
-What the comparison of `browser-seek` holds, with twenty recordings a side:
+**Master no longer has that crash from commit `883f9d28d` on**: the preview
+target's reset closes and reopens the encoder's device
+(https://github.com/cjolivier01/HockeyMONStream/pull/736). So the entry is
+for recordings of a base before that commit, and it says so in its name. It
+stays in the table, because a unit can still record such a base. **A base
+that holds the commit has no known failure of `browser-seek`**: the tool
+cannot tell a base's commit, so a unit whose base holds it reads a `known:`
+line there as a crash that has come back, and says so.
+
+What the comparison of `browser-seek` holds for a base before that commit,
+with twenty recordings a side:
 
 1. **The recordings that ran to their end are equal**, the head's to the
    base's. At one failure in ten, fewer than ten of twenty run to the end
@@ -893,27 +1125,26 @@ What the comparison of `browser-seek` holds, with twenty recordings a side:
 2. **Every recording set aside shows the known failure**, or ended as a base
    recording of the comparison did. Anything else is status 1.
 
-What it does not hold: **how often the known crash comes.** No count of
-twenty or forty recordings separates a head from its base there. A head
-that crashes twice as often as its base passes nine comparisons in ten that
-are held to five more crashes than the base; one that crashes three times as
+What it does not hold there: **how often the known crash comes.** No count
+of twenty or forty recordings separates a head from its base. A head that
+crashes twice as often as its base passes nine comparisons in ten that are
+held to five more crashes than the base; one that crashes three times as
 often passes six in ten; and the crashes come in runs, three in a row at the
-base once, so the counts are not independent draws. **Until the crash is
-fixed at master, the comparison is no gate against more crashes of this kind
-in a browser's seek, and against another crash that has the same
-signature.** A separate change is being started to find and fix that crash;
-the exception goes when it lands, and from then on any crash in the session
-is the head's.
+base once, so the counts are not independent draws. **For a base before
+`883f9d28d` the comparison is no gate against more crashes of this kind in
+a browser's seek, and against another crash that has the same signature.**
+From that commit on any crash in the session is the head's.
 
-Units 14 and 19 change that path. Until then each of them says so in its
-pull request, reports its counts beside its base's without a threshold, and
-shows what the comparison does hold: the equal recordings and the signature
-of every crash, each with the last records before it. A unit that has a
-crash report reads its stack beside the base's.
+Units 14 and 19 change that path. One of them that records a base before
+the commit says so in its pull request, reports its counts beside its
+base's without a threshold, and shows what the comparison does hold: the
+equal recordings and the signature of every crash, each with the last
+records before it.
 
 Any other session that starts to fail at its base, more than once, gets an
 entry of its own in the table, with its signature and its date, and this
-page names it here.
+page names it here. An entry stays while a base that has the failure can
+still be recorded, and says from which commit master no longer has it.
 
 ### What a difference says
 
@@ -968,11 +1199,14 @@ It holds, between two builds:
   the recorder writes a key as one byte and a command with its line end;
 - how the application ended, and whether the session ran to its end;
 - which files of the game a run removed, added or changed, what it left
-  beside the state, the names of what it wrote, what it left in its
-  settings, cache and runtime directories, and how many processes it left
-  for the recorder to end;
-- any complaint of GLib's or GStreamer's in the application's process, but
-  for the one that comes and goes.
+  beside the state, the names of what it wrote, what it left in its home
+  and in its settings, cache and runtime directories, and how many
+  processes it left for the recorder to end;
+- any complaint of GLib's or GStreamer's in any process of the run, under
+  whatever name, but for the one that comes and goes and the plugin
+  scanner's two lines; what CUDA, TensorRT and the SDK's libraries report
+  as an error or a warning; and what a crash, a sanitizer or a helper's
+  interpreter prints.
 
 It cannot see the things below. Where a unit can show one of them another
 way, the item says how.
@@ -1023,22 +1257,27 @@ way, the item says how.
   dropped by name, at every seek or at none. `compare` lists it when every
   recording of one side has it and none of the other; a unit that changes a
   seek counts it in its two sets of outputs.
-- **What another process complains of.** The plugin scanner's complaints are
-  dropped by name; a helper's are kept by no rule. Each is listed as above.
+- **The plugin scanner's two lines.** They are dropped whole, in the first
+  launch of a scratch directory or in every launch. What else the scanner
+  or a helper complains of is kept.
 - **What a run leaves in the places the recorder does not read**: the
-  runtime cache and the engine cache, which are kept from one run to the
-  next as an installation keeps them; the diagnostics directory and the
-  temporary directory, whose names are the run's own; anything deeper than
-  two levels in the settings, cache and runtime directories, where the names
-  are their owner's, as the driver's shader cache; and anything outside the
-  directories the recorder gave the application. What a file holds is never
-  read. A unit that adds a file the application writes names where, and
-  reads that place in its two runs.
-- **What a recorder that is killed outright leaves behind**: a helper in a
-  session of its own or in the application's process group, and in a desktop
-  launch an application that refuses SIGTERM or was stopped. The recorder
-  counts what it ends itself; the next recording names what an earlier one
-  left running on its game, and refuses to record beside it.
+  runtime cache, the engine cache and CUDA's cache, which are kept from one
+  run to the next as an installation keeps them; the diagnostics directory
+  and the temporary directory, whose names are the run's own; anything
+  deeper than two levels in the home and in the settings, cache and runtime
+  directories, where the names are their owner's, as the driver's shader
+  cache; and anything outside the directories the recorder gave the
+  application. What a file holds is never read. A unit that adds a file the
+  application writes names where, and reads that place in its two runs.
+- **What the application does in a home that is not new.** Every recording
+  is a first launch in a new home. What a launch does with preferences,
+  models or caches an account already has is no session's: the desktop's
+  and the web service's tests hold those.
+- **What a recorder that is killed together with its guard leaves behind**:
+  a helper in a session of its own or in the application's process group,
+  and in a desktop launch an application that refuses SIGTERM or was
+  stopped. The next recording names what an earlier one left running on its
+  game, and refuses to record beside it.
 - **A first picture after a switch of channels, on the RTX 4090.** There the
   renderer of the channel a command switches to fails every time under the
   recorder's windows, so a recording holds `activated`, the branch's caps
@@ -1053,11 +1292,13 @@ way, the item says how.
 - **A browser.** The browser sessions connect no peer: the signalling server
   starts, the routes and layers answer, and nothing is presented. The web
   repository's presentation tests hold a peer.
-- **More crashes of the kind the table knows**, as the section above says.
+- **More crashes of the kind the table knows, at a base before
+  `883f9d28d`**, as the section above says.
 - **AMD.** The sessions are the NVIDIA application's. The AMD launcher has
   its own lifecycle tests.
-- **What no session does.** Every session plays a saved, calibrated game
-  from its two cameras' files. None runs a calibration, a rotation during
+- **What no session does.** Twelve sessions play a saved, calibrated game
+  from its two cameras' files, and four start no pipeline. None runs a
+  calibration, a rotation during
   Play, the scoreboard's selector, a recording of telemetry or a managed
   job; none runs a sample feature that unit 13 moves (the broker, cloud
   messages, smart record), or the INT8 sampler of unit 16; none writes an
@@ -1077,8 +1318,9 @@ way, the item says how.
   there. `desktop-stitched` and `desktop-camera` compared equal under each
   of the four edits that were recorded with a window, so no edit has yet
   been caught by either of the two.
-- **The recorder as it is has run under a window on the Jetson only**: four
-  recordings, of the three desktop sessions as they are.
+- **The recorder as it is has run under a window on the Jetson only**: two
+  recordings of `desktop-play` in round 4. The recorder of round 3 made
+  four there, of the three desktop sessions.
 - **Units 13, 15, 17 and 18 record the desktop sessions.** Each of them
   records its base under a window first, on a host with a desktop session,
   with the recorder as it is, and compares base against base before it
@@ -1105,9 +1347,14 @@ way, the item says how.
 
 ## What was recorded
 
-All of it at master `de0d25c2f`, with the reference game, on December 25,
-2026. Every comparison here was computed again with the table and the tool
-as they are.
+All of it with the reference game. Rounds 1 to 3 are of master `de0d25c2f`
+on both hosts: rounds 1 and 2 were recorded on December 25, 2026, and
+round 3 on December 26, between 09:00 and 10:34 UTC. Round 4 was recorded
+on December 26 between 15:20 and 15:49 UTC: on the RTX 4090 of master
+`f2235f946`, and on the Jetson of the build of the earlier rounds. Every
+comparison here was computed again with the table and the tool as they
+are: the 59 of rounds 1 to 3 say what they said, but for one that the tool
+no longer makes, as below.
 
 ### The RTX 4090
 
@@ -1133,7 +1380,23 @@ recordings of each of `keys`, `seek` and `mute`, and two of each of the ten
 other sessions without a window. All 50 ran to their session's end, and
 each is equal to its session's first. Status 0.
 
-**A new scratch directory.** Two directories that the recorder made new,
+**Round 4.** The application has a home of its own, and what it needs
+from outside comes as seeds. With that recorder, the sessions as they are
+and a build of master `f2235f946`, in a scratch directory made new: two
+recordings of each of the thirteen sessions without a window. All 26 ran
+to their session's end. Twelve sessions are equal, `version` among them,
+whose first recording was the directory's first launch and has the
+scanner's two lines. `low-memory` differs, its first recording from its
+second: the engine seed held the standard profile's engine alone, so that
+launch found no engine for batch one in FP16, built it and says `cache
+miss` where the second says `hit`. With the engine it built added to the
+seed, `low-memory` was recorded twice more in another directory made new,
+where its first recording is the first launch: the two are equal, and equal
+to the second of the first directory. Status 1 for the 26, and 0 for
+`low-memory` with the seed whole. No recording of the round left anything
+in its home, and none changed what it was given.
+
+**A new scratch directory (round 3).** Two directories that the recorder made new,
 with the engine cache of the others: `seek` twice and then `keys` in the
 first, `seek` and then `keys` in the second. The first recording in each
 has the plugin scanner's two complaints, and no later one has them. The
@@ -1152,7 +1415,8 @@ unit means to make looks like: the unit states it and explains it. The
 other two are equal to the base's. The recordings kept beside the test are
 the base's.
 
-The recorder changed five times that day. Which recorder made what:
+The recorder changed seven times over the two days. Which recorder made
+what:
 
 | Recorder | What changed | What it recorded |
 | --- | --- | --- |
@@ -1162,20 +1426,27 @@ The recorder changed five times that day. Which recorder made what:
 | The fourth | A session may set three variables only; the recorder ends what the application left in a session of its own | 26 of the base, two of each of the thirteen sessions without a window, and 104 with the edits e to h below |
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
-| The seventh, as it is now | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and this round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, and what a refusal says, none of which is in a recording |
+| The seventh | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and that round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, what a refusal says, and three lines of the text `schema` prints, none of which is in a recording |
+| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
 second recorder's recordings of the thirteen sessions that ran to their end
 are equal to the fourth's and to the fifth's, and the third's to the
-second's. The fifth's and the sixth's are equal in the nine sessions whose
-steps did not change and that leave nothing in their cache directory.
-`browser-preview` differs between the two in one thing: the sixth reads the
-cache directory, where the driver leaves its shader cache, and the fifth did
-not read it. The sixth's and the seventh's are not compared by the tool,
-which does not compare recordings of two session files; their normal forms
-are the same text in the twelve sessions without a window other than
-`keys`, and in `keys` but for the one step whose number changed.
+second's. The fifth's and the sixth's are not compared by the tool as it
+is: they are of two formats of the recorder, and nine of the thirteen
+sessions are of two session files besides. Their normal forms, set side by
+side as text, are the same in nine sessions: the ones whose steps did not
+change and that leave nothing in their cache directory. `keys`, `seek` and
+`mute` differ by the waits for progress that round 2 added, and
+`browser-preview` in one thing: the sixth reads the cache directory, where
+the driver leaves its shader cache, and the fifth did not read it. Of the
+sixth's and the seventh's the tool compares the eight sessions whose files
+did not change, 32 recordings, all equal, and refuses the five whose files
+did, 68 recordings: status 2. Their normal forms as text are the same in
+twelve sessions, and in `keys` but for the one step whose number changed.
+The eighth's are of another format again, and of another master on the RTX
+4090: they are compared with each other.
 
 Of the first recorder's 390, 360 are of the fourteen sessions that were then
 as they stayed through round 1. 359 are equal to their session's first. One
@@ -1221,6 +1492,13 @@ lines above, and d sets both of its recordings aside as the head's own
 failure. All 21 recordings of the edited builds but d's two ran to their
 session's end. b needs a window, and its recordings are round 1's.
 
+**In round 4, c and e were recorded again** at master `f2235f946`, each as
+one edit of that master's `PipelineApp.cpp`, with the recorder as it is:
+two recordings of c in `keys` and two of e in `bounded-run`. Against the
+base's two of each session: c differs, the refused seek's reason `only
+base` and `only head` at the same line, and e differs, 300 pictures against
+299. Status 1 each.
+
 Every other session compared equal under each edit, with two things that
 are not the edits'. Recordings of the edited builds met the crash of a
 browser's seek, as the base's did: under b both recordings of
@@ -1252,21 +1530,69 @@ no recording was made, and the made-up game's listing of 53 entries was the
 same after each as before.
 
 **Sessions that send a path, or a seek in another spelling (round 3).** A
-reviewer's session sent `@set-property dsplaytracker0
+session was tried that sent `@set-property dsplaytracker0
 runtime-tuning-config-file=` with files of a made-up game outside the
 recorder's directories, and `@capture-preview-frame` with files there to
 write; the tool of round 2 read it, and the application read the files.
-Ten session files of that kind were given to the recorder as it is, with
+Ten session files of that kind were given to the recorder of round 3, with
 the kept base build and a made-up tree under this unit's scratch: the two
-commands as the reviewer sent them and in the one spelling a send has now,
-a seek after a blank, after a key, after another command in one send and
-in two sends, and a session with a line rule of its own that drops the
-errors. Each was refused when it was read, with status 2 and what in the
-file is no key, no command of the list or no rule a session may have.
-Nothing was started: no scratch directory was made, no recording, and the
-made-up tree's listing was the same after the ten as before. The
-reviewer's own file was refused in the same way, and the reviewer's
-made-up tree was not touched.
+commands as they were first sent and in the one spelling a send has now, a
+seek after a blank, after a key, after another command in one send and in
+two sends, and a session with a line rule of its own that drops the errors.
+Each was refused when it was read, with status 2 and what in the file is no
+key, no command of the list or no rule a session may have. Nothing was
+started: no scratch directory was made, no recording, and the made-up
+tree's listing was the same after the ten as before. The file as it was
+first tried was refused in the same way, and its made-up tree was not
+touched.
+
+**Session files outside the language (round 4).** A generator wrote 2,656
+session files: 92 that the schema of round 3 allowed, and 2,564 that it did
+not, one for each place of a file and each thing that does not belong
+there. The reader of round 3 read 214 of the 2,564: a merge key, aliases,
+other spellings of a flag and a number, tags, a byte order mark, and texts
+of a megabyte. The reader as it is was given all 2,656, and none took it a
+fiftieth of a second:
+
+| The generator expects | Files | Read | Refused |
+| --- | --- | --- | --- |
+| Read | 92 | 81 | 11 |
+| Refused | 2,564 | 76 | 2,488 |
+
+Every refusal is one line with a line and a column. The 11 are files that
+round 3's schema allowed and the language does not: an empty mapping in
+braces, an empty list in brackets, `---`, `...`, a megabyte of blank lines,
+flow style throughout, and five sends that the narrower kinds refuse, a
+generation of 0, a number of nineteen digits, a channel `a`, a name of 32
+letters and a run's identifier in capitals. Of the 76, 74 are printable
+text in one of the four free texts, which take it: 19 descriptions, 18
+line patterns, 19 reasons and 18 waits. The other two are the generator's
+own: a file that was to have a tab and has none, and one from which it took
+a seek where it meant to take the seek's answer, which leaves a wait that a
+session may have. Six more files are aliases inside aliases: one of 532
+bytes was read by the reader of round 3 after 6.4 seconds and 364 MB, and
+one of 662 bytes held it for 157 seconds and ended in a memory error. Each
+is refused at its first anchor now, in a tenth of a second.
+
+**What the application touches (round 4).** `version` and `bounded-run`,
+each under `strace -f -e trace=file` around the recorder and everything it
+started, with the tool, the scratch directory and the recordings outside
+the account's home. 34,305 and 23,553 calls on files. Under the account's
+home: none that makes, removes, renames, changes or opens for writing; 587
+and 512 that read, every one on the state seed, on the chapters or on a
+directory on the way to them. The application's own home held the driver's
+lookups for its profiles, and CUDA's cache was made in the scratch
+directory.
+
+**A recorder killed outright, with the real application (round 4).** The
+recorder of `keys`, a desktop launch, was killed by SIGKILL once the run
+played. Before: one process on the private game, holding 6,946 MiB of the
+device. Half a second after: no process on the private game, and no
+process of the recorder's on the device; the same at each look over ten
+seconds. The recording's directory held `output.log` and `timeline.log`.
+The claim's file was still in the private game. The next recording in that
+scratch directory said that it found the claim of an earlier run, and ran
+to its session's end.
 
 **A recorder told to end, with the real application.** A session whose last
 wait never comes. The recorder was signalled mid-session by SIGTERM, SIGHUP
@@ -1275,9 +1601,9 @@ SIGQUIT; and twice by SIGTERM during the stop. Every time: the recorder
 exited with 128 plus the signal's number, nothing was left in the
 application's session, no claim was left on the private game, and the
 recording was written with the signal's name and the steps it did not come
-to. Killed outright mid-session: the application was gone, there was no
-`recording.json`, and the application's claim stayed in the private game,
-as the limit above says.
+to. Killed outright mid-session, in round 2: the application was gone,
+there was no `recording.json`, and the application's claim stayed in the
+private game.
 
 ### The Jetson
 
@@ -1313,6 +1639,20 @@ count, which were counted before these. The other seven sessions the Jetson
 runs were not recorded there in round 3: the recorder writes them the bytes
 it wrote in round 2.
 
+**Round 4**, the recorder as it is, with the build of the earlier rounds:
+two recordings each of `keys`, `seek` and `desktop-play` in a scratch
+directory made new, `desktop-play` under the Jetson's own display with the
+copy of its authority file. All 6 ran to their session's end. `seek` and
+`desktop-play` are equal. `keys` differs, its first recording from its
+second: it was the directory's first launch, and found no engine. The
+engine cache's key holds where the model lies, the models now come from a
+seed of their own, and the engine seed had been built with the models of
+the account's store. With the engine that launch built added to the seed,
+`keys` was recorded twice more in another directory made new: the two are
+equal, and equal to the second of the first directory. The first has the
+scanner's two lines, the second of them at the place the Jetson has the
+plugin, which the table's rule now names; the two are kept with the test.
+
 The other three sessions do not run on that host, each for a reason in the
 list below: `archive`, and the two browser sessions, which the application
 refuses there before any step. A comparison of a directory that holds them
@@ -1337,14 +1677,22 @@ it, and no wider.
   `p2-base-monster/browser-seek/4`, `5` and `6`, three runs in a row. Every
   one of the thirteen printed `*** SIGSEGV received` after the seek's
   `HSTREAM_SEEK_RECREATION status=published` and the `Pipeline running` that
-  follows it, and before any `HSTREAM_SEEK_TIMING`: the signature the table
-  holds. All but one had printed the detector's recovery record first
+  follows it, and before any `HSTREAM_SEEK_TIMING`: the records of the
+  signature the table holds. `compare` calls eleven of the thirteen the
+  known failure: the first recorder wrote the end of the two others as
+  `stopped by the recorder`, which is not the signature's end. All but one
+  had printed the detector's recovery record first
   (`HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok`);
   `t1-monster/browser-preview/21` had not. The crash reports of the first
   twelve were removed from the host, so no core of them is kept. The
   thirteenth's is kept with this unit's recordings, with its core: a scratch
-  build whose one edit is a number in the progress record. Nobody has read
-  it. No other session died of a signal on that host.
+  build whose one edit is a number in the progress record. No other session
+  died of a signal on that host. **Master no longer has this crash from
+  commit `883f9d28d` on**
+  (https://github.com/cjolivier01/HockeyMONStream/pull/736): the preview
+  target's reset closes and reopens the encoder's device. Round 4's four
+  recordings of the browser sessions are of a master before that commit,
+  and none crashed.
 - **On the RTX 4090 host, under the recorder's windows, every preview
   renderer after a launch's first fails.** The channel a command switches to
   answers `activated` and then `failed`, `could not make GLX context current
@@ -1366,7 +1714,11 @@ it, and no wider.
   `archive` ended with CUDA errors from the detector
   (`NVDSINFER_CUDA_ERROR`), three times by SIGABRT and once with status 88,
   and with other errors each time. The same five seconds under the discard
-  sink, `bounded-run`, ran.
+  sink, `bounded-run`, ran. That holds for a program before commit
+  `afe29309b`, from which on master makes that copy on the Jetson without
+  faulting the GPU (https://github.com/cjolivier01/HockeyMONStream/pull/739).
+  The Jetson's build recorded here is before it, and `archive` has not been
+  recorded there since.
 - **On the Jetson the browser preview was refused** in 8 of 8 launches:
   `Could not construct selectable preview: GPU H.264 encoder lacks a
   required low-latency property`, status 9.
@@ -1393,9 +1745,18 @@ there came every time, and were not recorded on an idle host.
   session_comparison.py schema` prints both lists.
 - An option, a key, a command or a property that a session needs and that
   is not on the tool's lists is added there, with the kind of each value it
-  takes, and the kept schema text and the test's lists by name change with
-  it. One whose value is a path is not added as it is: the recorder gives
-  the application its directories.
+  takes. Four things change with it, and the test fails until each has: the
+  kept schema text, the test's lists by name, this page's copy of the
+  schema, and this page's tables of options and of what is not on the
+  lists. One whose value is a path is not added as it is: the recorder
+  gives the application its directories.
+- A new command is answered by the stand-in application before a session
+  that sends it can have its text kept: `stand_in_cli.py` prints what the
+  application prints for it, and the session's kept text is what came of
+  the session there.
+- A base and a head are recorded with the tool, the table and the sessions
+  of one commit, the head's. A session file that the head changed makes the
+  base's old recordings another session's.
 - A session that ends its run with the `q` key or a signal has counts that
   its recordings do not agree on. The table's rules for those counts hold
   for it without naming it.
@@ -1419,8 +1780,9 @@ there came every time, and were not recorded on an idle host.
 - A failure the application has at its base, more than once, gets an entry
   under `known_failures`: its end, the step and the outcome the session
   stops with, the records that come before it and the record that never
-  does, the day it was first recorded and why. The entry goes when the
-  failure is fixed.
+  does, the day it was first recorded and why. When the failure is fixed,
+  the entry's name says from which commit master no longer has it, and the
+  entry stays while a base before that commit can still be recorded.
 - `//scripts:session_comparison_test` holds every session file against a
   stand-in application: `scripts/session_comparison_testdata/sessions/NAME.txt`
   is the normal form of what came of the session there, its launch and its
@@ -1434,11 +1796,17 @@ there came every time, and were not recorded on an idle host.
 - Recordings of the application are kept under
   `scripts/session_comparison_testdata/recordings/`: one of every session,
   the pairs that show why each rule is there, and the builds with one edit
-  each. `rtx-4090` holds recordings of the sessions as they are, by the
-  recorder as it is, and the builds with one edit are recorded under the
-  same session files, but for b, which needs a window; `jetson` holds the
-  Jetson's recordings of six sessions as they are, the three desktop
-  sessions among them; `rtx-4090-round-1` and `jetson-round-1` hold round 1's, by the recorder
+  each. **They are fixtures of the comparison, not a description of today's
+  application**: all but two are of master `de0d25c2f`, which says
+  `deepstream-app version 7.1.0` where master now says 9.2.0, and what they
+  are for is what the table's rules, the lanes and the statuses are held
+  to. `rtx-4090` holds recordings of the sessions by the recorder of round
+  3, and the builds with one edit are recorded under the same session
+  files, but for b, which needs a window; `jetson` holds the Jetson's
+  recordings of six sessions by that recorder, the three desktop sessions
+  among them; `jetson-first-launch` holds two of `keys` by the recorder as
+  it is, the first launch in a new scratch directory and the next;
+  `rtx-4090-round-1` and `jetson-round-1` hold round 1's, by the recorder
   as it was then, the three desktop sessions among them. A directory holds
   the recordings of one build, by the hash of the binary each names: the
   test fails a directory with two, and takes the two recordings that show
@@ -1456,8 +1824,10 @@ there came every time, and were not recorded on an idle host.
 
   | Replaced | By |
   | --- | --- |
-  | The recorder's directories and the build's | `/work`, `/build`, `/tensorrt`, `/scripts` |
-  | The account's home, `USER` and `LOGNAME`, the host's name | `/home/user`, `user`, `host` |
+  | The scratch directory and the build's | `/work`, `/build` |
+  | The seeds: the state, the chapters' directory, the models, the engine cache | `/given/state`, `/given/chapters`, `/given/models`, `/given/engines` |
+  | The application's home, `USER` and `LOGNAME`, the host's name | `/home/user`, `user`, `host` |
+  | The recording's own mark, a process number and a time of the recorder's | `0.0` |
   | `gpu_uuid=...`, a `GPU-` identifier | values that name no device |
   | A hardware address, with colons or dashes | `02:00:00:00:00:00` |
   | A session's directory `/run/user/NUMBER` | `/run/user/0` |
@@ -1465,15 +1835,31 @@ there came every time, and were not recorded on an idle host.
   It then refuses a recording in which it still finds one of these forms,
   and names it: 32 hexadecimal digits; an identifier in a UUID's form, bare
   or as a GPU's or a MIG device's, that the session did not give itself; a
-  hardware address; an IPv4 address that is not loopback or the unspecified
-  one; an IPv6 address, in full or shortened with `::`; a PCI address with
-  its domain, of four digits or of NVML's eight; a
-  home under `/home`, `/Users` or `/root`; a path under `/var/tmp`; a
-  session's directory; a mail address; a password in a URL; the account's
-  or the host's name as a word. It also refuses a recording whose normal
-  form the rewriting would change. What a run left in its directories is
-  kept two levels deep, as it is compared. The test reads every kept file
-  against the same list.
+  hardware address; an IPv4 address that is not loopback, the unspecified
+  one or the documentation's `192.0.2.1`; an IPv6 address, in full or
+  shortened with `::`; a PCI address with its domain, of four digits or of
+  NVML's eight; a home under `/home`, `/Users` or `/root`; a path under
+  `/var/tmp`; a session's directory; a mail address; a password in a URL;
+  the account's or the host's name as a word. It also refuses a recording
+  whose normal form the rewriting would change, and a recording of this
+  recorder that names any home but the application's own, by a home's form
+  or as the home of the account that keeps it: the application was not
+  given one. What a run left in its directories is kept two levels deep, as
+  it is compared. The test reads every kept file against the same list.
+
+  A recording of a recorder before this one had its caller's home as the
+  application's, and the tool's two files where they lay: those read
+  `/home/user` and `/scripts` in a kept recording of such a recorder, and
+  its engine cache `/tensorrt`.
+
+  **What stays as it was**: the time a recording began, the name of the
+  run's diagnostics directory, which holds a time and a random word, and
+  the process numbers in the output and in the recording. None names a
+  machine or a person. They are what the table's rules take out by kind, so
+  the kept recordings are the evidence for those rules, which the test
+  asks for: two recordings that differ in a process number are why `{pid}`
+  is taken out. And the time a recording began is what this page's account
+  of the rounds is checked against.
 
   **The list is of forms, and the rest passes**: a serial number, a disk's
   name, a monitor's name, a kernel's or a driver's version string, a name
@@ -1492,4 +1878,5 @@ what it does about the game; every session file against that stand-in; and
 the kept recordings of the application itself: each one's normal form, the
 two recordings that show why for everything the table lets through, what
 the comparison says of the builds with one edit each, and what it says of a
-kept recording changed as a reviewer changed one. It starts no pipeline.
+kept recording changed by hand in ten ways. It also reads this page: its
+copy of the schema and its two tables. It starts no pipeline.
