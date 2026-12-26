@@ -102,21 +102,24 @@ paragraph that says "Not built". Two units' entries and sections merge
 without a conflict, in either order. The entry of a cut, units 11 to 21,
 names the header its seam is once the cut is built.
 
-So that two units do not meet anywhere else in this document, a unit from 8
-on leaves these as they are, and says what it has to say of them in its own
-section:
+So that two units do not meet anywhere else in this document, five parts
+of it are kept as the plan stood on December 25, 2026, with units 1 to 7
+and 10 built. Each says so where it stands. A unit built after that day,
+which is units 8, 9 and 11 to 34, leaves them as they are and says what it
+has to say of them in its own section, where the plan was wrong included:
 
-- this opening, the paragraph about the measured files included;
-- its row of the table under [the order](#the-order): from unit 8 on a row
-  is the plan as it was made, and the unit's section says what was built
-  and where the row was wrong;
-- the list of the seams' interfaces and the table of the seams;
+- the opening's paragraph about the measured files;
+- the table under [the order](#the-order), its own row included;
+- the table of the seams and the list of their interfaces;
 - the paragraph "What unit 22 needs";
-- the tables under [the ten choices](#the-ten-choices-and-how-they-were-made).
+- the table of the six differences, under choice 7 of
+  [the ten choices](#the-ten-choices-and-how-they-were-made).
 
-Outside its entry and its section a unit changes a sentence only where its
-change makes that sentence false and it cannot stand, by the smallest edit,
-and the unit's description names each such sentence; that holds for another
+A sentence in one of those five may be untrue of the code once a unit is
+built, and stays: it is the plan, and this list and the units' sections are
+the account of what was built. Everywhere else a unit changes a sentence
+only where its change makes that sentence false, by the smallest edit, and
+the unit's description names each such sentence; that holds for another
 unit's section too. `docs/gpu-backend-provenance.md` is a report a script
 writes: a unit that takes master makes it again and does not merge it by
 hand.
@@ -1007,6 +1010,11 @@ Not counted as places:
   `WebRotationTransaction` 17 times. Its target carries no NVIDIA-only tag
   and depends on portable libraries, so it builds for AMD as it is.
 
+The table is the plan as it stood on December 25, 2026, with units 1 to 7
+and 10 built. A later unit does not bring it up to date: "today" in it is
+that day, [What is built](#what-is-built) says which units are built since,
+and a built cut's section says what its seam became.
+
 | Seam | NVIDIA's side | Calls an AMD side answers | Places to cut, and the unit | On AMD today | Missing on AMD |
 | --- | --- | --- | --- | --- | --- |
 | 1. Sources: playlists, the pair barrier, pause accounting, seek, bounded runs | `deepstream_source_bin.cpp`, 5,694 lines | 56 calls to 25 of the 35 functions `deepstream_sources.h` declares | 121 fields: 40 in creation, bounds, progress and the configurator (18), 21 in the seek (19), 18 in the bus handlers and teardown (20), 26 in the preview's taps (17), 9 of `nvmultiurisrcbin` (13), 7 in the audio builder (21) | `VaStereoGraphSource`, `VaStereoSourceBin`, `VaStereoSourcePump`, `VaStereoVideo`, `VaVideoPlaylist`, `VaVideoReader`: 1,811 lines | A thread that drives the pump. Answers to the 25 functions: the three pause reasons, the frame limit's state, initial offsets. The six steps of the replacement at a seek |
@@ -1143,7 +1151,9 @@ windows, for `nvmultiurisrcbin` and for audio that is not the sources' own
 (`:10886-10896`). It is the application's destroy and create, and unit 29
 does not gate it.
 
-The interface of each seam:
+The interface of each seam, as the plan stood on December 25, 2026. A cut
+that is built says in its own section what its seam's interface became, and
+this list is not brought up to date:
 
 1. `create_multi_source_bin` and the functions of `deepstream_sources.h`,
    with `NvDsSrcParentBin` as a handle, and what units 18 to 20 add: a
@@ -1265,9 +1275,10 @@ What is new on AMD:
 34 units to the retirement of the AMD launcher. Each is one pull request and
 leaves both backends shipping what they ship. Eleven of them, 11 to 21,
 change NVIDIA's code and take the application gate. Eleven is a floor.
-From unit 8 on a row of the table is the plan as it was made:
-[What is built](#what-is-built) says which units are built, and a unit's
-own section below says what it did and where its row was wrong.
+The table is the plan as it stood on December 25, 2026, with units 1 to 7
+and 10 built, and a later unit does not bring its row up to date:
+[What is built](#what-is-built) says which units are built, and a built
+unit's own section below says what it did and where its row was wrong.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -1387,7 +1398,10 @@ before unit 22, and from then on a unit of AMD-only code may add no line to
 them. So a place the search could not see, met then, is a twelfth cut under
 the application gate before the AMD unit that met it can go on.
 
-**What unit 22 needs.** Units 1 to 14, all of them. The files, so that an
+**What unit 22 needs.** This paragraph is the plan as it stood on December
+25, 2026, with units 1 to 7 and 10 built: "done" and "not" in it are of that
+day, and [What is built](#what-is-built) says which of the units it names
+are built since. Units 1 to 14, all of them. The files, so that an
 AMD build may name them. The split and the three libraries, so that what
 the four files include builds for AMD. The libraries are done: until
 [unit 10](#unit-10-three-fenced-libraries), `configurator.h` included
@@ -3638,7 +3652,9 @@ overrule, and the first stays in front of him unit by unit.
    kept behind its seam: the port changes nothing that either backend does
    today. Making one of them the same is a change of its own, later, with
    its own reasons. Five of the six are decided in the shared code today,
-   so keeping them puts a place into a cut unit:
+   so keeping them puts a place into a cut unit. The table is the plan as it
+   stood on December 25, 2026; a cut that is built says in its own section
+   how it kept its difference, and the table is not brought up to date:
 
    | Difference | Where it is kept | Unit |
    | --- | --- | --- |

@@ -1223,9 +1223,12 @@ None of the five changes anything an AMD build compiles or runs. With unit
 `deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
 open with the notice of the sample file each came from and say that they
 were changed here. An AMD build still compiles none of them. The pin's file
-group names them, for the manifest's check, which reads them. Unit 7's two
-structural files are told under
-[Files a ROCm build may not have](#files-a-rocm-build-may-not-have). With unit
+group names them, for the manifest's check, which reads them. With unit 7
+the two structural configuration files the NVIDIA application parses are
+built on that commit's sample configuration, with no key or value of either
+changed, and the licence check of a ROCm build lost its last exception, as
+[Files a ROCm build may not have](#files-a-rocm-build-may-not-have) tells.
+With unit
 10 the three libraries the application's four
 shared files call build for both backends, as
 [Implemented paths](#implemented-paths) says of `common:utils`. None of the
