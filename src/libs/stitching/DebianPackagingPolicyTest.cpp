@@ -21,16 +21,32 @@ bool expect(bool condition, const char* message) {
   return condition;
 }
 
-// "DeepStream 9.1", "deepstream-9.2": the name, at most one separator, a digit.
+// Whether a text names a DeepStream release, in any spelling of the name. Two shapes, the ones
+// make_windows_installer_test looks for: the name, at most one separator, a digit ("DeepStream 9",
+// "deepstream-10"); and the name, at most 16 other characters on the same line, then N.M
+// ("DeepStream release 9.2", `$DeepStreamRelease = "9.1"`).
 bool names_deepstream_release(const std::string& text) {
-  for (const char* name : {"DeepStream", "deepstream"}) {
-    for (std::size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
-      std::size_t next = at + std::strlen(name);
-      if (next < text.size() && (text[next] == ' ' || text[next] == '-' || text[next] == '_'))
-        ++next;
-      if (next < text.size() && std::isdigit(static_cast<unsigned char>(text[next])))
-        return true;
-    }
+  const auto digit = [&text](std::size_t at) {
+    return at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) != 0;
+  };
+  std::string lowered = text;
+  for (char& character : lowered)
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  const std::size_t name_length = std::strlen("deepstream");
+  for (std::size_t at = lowered.find("deepstream"); at != std::string::npos; at = lowered.find("deepstream", at + 1)) {
+    const std::size_t after = at + name_length;
+    if (digit(after))
+      return true;
+    if (after < text.size() && (text[after] == ' ' || text[after] == '-' || text[after] == '_') && digit(after + 1))
+      return true;
+    std::size_t number = after;
+    while (number < text.size() && number - after < 16 && !digit(number) && text[number] != '\n')
+      ++number;
+    std::size_t dot = number;
+    while (digit(dot))
+      ++dot;
+    if (dot > number && dot < text.size() && text[dot] == '.' && digit(dot + 1))
+      return true;
   }
   return false;
 }
@@ -291,7 +307,8 @@ int main(int argc, char** argv) {
   // An HStream package depends on the DeepStream release it was built against. The Windows installer asks for a
   // DeepStream package before it has that HStream package, so its build is given the package and its texts follow;
   // what it installed is checked against the installed HStream's own dependency. make_windows_installer_test
-  // builds it both ways and deploy_test asks the helper both questions.
+  // builds it both ways, deploy_test asks the helper both questions, and //packaging/windows:hstream_wsl_test
+  // holds what the PowerShell script does with the answers.
   ok &= expect(
       !names_deepstream_release(windows_nsis) && !names_deepstream_release(windows_powershell) &&
           contains(windows_nsis, "!ifdef DEEPSTREAM_RELEASE") &&

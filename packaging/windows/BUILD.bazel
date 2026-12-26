@@ -1,4 +1,24 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
 exports_files([
     "HStreamWslInstaller.nsi",
     "hstream-wsl.ps1",
 ])
+
+# Runs hstream-wsl.ps1's functions under PowerShell 7 against a stand-in wsl
+# where a pwsh is found (HSTREAM_TEST_PWSH, else PATH), and compares the
+# script's statements everywhere.  No build host has PowerShell installed, so
+# an ordinary run is the comparison alone and prints SKIPPING:
+#   bazelisk test //packaging/windows:hstream_wsl_test \
+#     --test_env=HSTREAM_TEST_PWSH=/path/to/pwsh --test_output=all
+sh_test(
+    name = "hstream_wsl_test",
+    size = "medium",
+    srcs = ["hstream_wsl_test.sh"],
+    data = [
+        "hstream-wsl.ps1",
+        "hstream_wsl_test_harness.ps1",
+        "hstream_wsl_test_wsl.sh",
+        "//scripts:install_deb.sh",
+    ],
+)

@@ -4,12 +4,17 @@
 # downloaded the HStream package that states which one.  So its build is told:
 # make_windows_installer.sh --hstream-deb reads the release from the package
 # the installer will download, and the installer's texts name it.  This holds
-# that reading, the texts, and that neither Windows file names a release.
+# that reading, the texts, the way the release hands the package over, and
+# that nothing a user is shown names a release of its own.
+# //packaging/windows:hstream_wsl_test holds what the installer's PowerShell
+# script does with the package.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NSIS_SCRIPT="${SCRIPT_DIR}/../packaging/windows/HStreamWslInstaller.nsi"
 POWERSHELL_SCRIPT="${SCRIPT_DIR}/../packaging/windows/hstream-wsl.ps1"
+HELPER="${SCRIPT_DIR}/install_deb.sh"
+BUILDER="${SCRIPT_DIR}/make_windows_installer.sh"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -28,27 +33,43 @@ expect_equal() {
 unset WINDOWS_SIGNING_PKCS12 WINDOWS_SIGNING_PASSWORD_FILE WINDOWS_SIGNING_CA_FILE \
   WINDOWS_SIGNING_TIMESTAMP_URL
 
-# Neither file may name a DeepStream release, in a text or in a check: the
-# release an installation needs is the one its HStream package declares.
+# No text a user is shown and no check may name a DeepStream release: the
+# release an installation needs is the one its HStream package declares.  Two
+# shapes are looked for, in any spelling of the name:
+#   the name, at most one separator, a digit      DeepStream 9, deepstream-10
+#   the name, at most 16 other characters, N.M    DeepStream release 9.2,
+#                                                 $DeepStreamRelease = "9.1"
+# The two Windows files are read whole.  The helper and the builder give
+# releases as examples in their comments, so of those the lines that are not
+# comments are read, and what the helper prints as its usage.
+release_named() {
+  grep -iE 'deepstream[ _-]?[0-9]|deepstream[^0-9]{0,16}[0-9]+\.[0-9]+'
+}
 for windows_file in "${NSIS_SCRIPT}" "${POWERSHELL_SCRIPT}"; do
-  if named="$(grep -nE '[Dd]eep[Ss]tream[ _-]?[0-9]' "${windows_file}")"; then
+  if named="$(grep -n '' "${windows_file}" | release_named)"; then
     fail "$(basename "${windows_file}") names a DeepStream release: ${named}"
   fi
 done
-# The installed DeepStream is looked up under the name the helper reads out of
-# the installed HStream, and a wrong selection is refused by the helper before
-# Ubuntu is prepared.
-grep -qF 'bash $Helper --print-deepstream-requirement)' "${POWERSHELL_SCRIPT}" \
-  || fail "the PowerShell script does not ask the helper which DeepStream the installed HStream requires"
-grep -qF 'Get-WslPackageState -Name $DistroName -Package $deepStreamPackage' "${POWERSHELL_SCRIPT}" \
-  || fail "the PowerShell script does not check the DeepStream package the helper named"
-check_line="$(grep -nF '"--check-artifacts", "--deepstream-deb=$deepstreamLinux", "--hstream-deb=$hstreamLinux"' \
-  "${POWERSHELL_SCRIPT}" | cut -d: -f1)"
-[[ -n "${check_line}" ]] || fail "the PowerShell script does not ask the helper to check the selected artifacts"
-# Counted in Install-HStream only: the function is defined above it.
-prepare_line="$(grep -nE '^    Initialize-HStreamDistro$' "${POWERSHELL_SCRIPT}" | cut -d: -f1)"
-[[ -n "${prepare_line}" && "${check_line}" -lt "${prepare_line}" ]] \
-  || fail "the selected DeepStream package is checked on line ${check_line}, after Ubuntu is prepared on line ${prepare_line:-?}"
+for script in "${HELPER}" "${BUILDER}"; do
+  if named="$(grep -n '' "${script}" | grep -vE '^[0-9]+:[[:space:]]*#' | release_named)"; then
+    fail "$(basename "${script}") names a DeepStream release outside its comments: ${named}"
+  fi
+done
+if named="$(bash "${HELPER}" --help | release_named)"; then
+  fail "the helper's usage names a DeepStream release: ${named}"
+fi
+
+# The page's label holds its longest text, the one without a release.  Four
+# lines of the dialog font, 8 units each: that text takes three at this width
+# in the fonts it was measured with, and nobody has seen it in Windows' own.
+# The label also ends above the field under it.
+label_height="$(sed -n 's/^ *\${NSD_CreateLabel} 0 0 100% \([0-9]*\)u "\${DEEPSTREAM_SELECT_TEXT}"$/\1/p' "${NSIS_SCRIPT}")"
+field_top="$(sed -n 's/^ *\${NSD_CreateFileRequest} 0 \([0-9]*\)u .*$/\1/p' "${NSIS_SCRIPT}")"
+[[ "${label_height}" =~ ^[0-9]+$ && "${field_top}" =~ ^[0-9]+$ ]] \
+  || fail "the page's label or the field under it is no longer where this looks: '${label_height}', '${field_top}'"
+[[ "${label_height}" -ge 32 ]] || fail "the page's label is ${label_height} units high; four lines need 32"
+[[ "${label_height}" -le "${field_top}" ]] \
+  || fail "the page's label, ${label_height} units high, reaches into the field at ${field_top}"
 
 # What NSIS makes of one of the installer's texts, for a build given these
 # symbols.  It reads the two branches of the "!ifdef DEEPSTREAM_RELEASE" block
@@ -110,7 +131,8 @@ if ! command -v dpkg-deb >/dev/null; then
   exit 0
 fi
 
-work="$(mktemp -d)"
+# Resolved: the helper prints the paths it was given as readlink -f gives them.
+work="$(readlink -f "$(mktemp -d)")"
 trap 'rm -rf "${work}"' EXIT
 
 # A tree of this test's own, laid out as the repository is, because the
@@ -119,7 +141,7 @@ trap 'rm -rf "${work}"' EXIT
 # carries (licence texts, the icon's drawing) is a stand-in.
 tree="${work}/tree"
 mkdir -p "${tree}/scripts" "${tree}/packaging/windows" "${tree}/third_party" "${tree}/src/apps/hstream-ui"
-cp "${SCRIPT_DIR}/make_windows_installer.sh" "${SCRIPT_DIR}/install_deb.sh" "${tree}/scripts/"
+cp "${BUILDER}" "${HELPER}" "${tree}/scripts/"
 cp "${NSIS_SCRIPT}" "${POWERSHELL_SCRIPT}" "${tree}/packaging/windows/"
 for carried in LICENSE.md LICENSING.md third_party/DeepStream-Yolo-LICENSE.txt \
   third_party/DeepStream-samples-MIT.txt; do
@@ -227,6 +249,65 @@ expect_equal "$(tail -n 1 "${work}/out/for-9.2.makensis")" "${tree}/packaging/wi
   "the last thing NSIS is given"
 expect_equal "$(grep -c -- '^-DVERSION_TAG=v1.2.3$' "${work}/out/for-9.2.makensis")" 1 \
   "the version NSIS is given beside the release"
+
+# Each option is taken as two words, as above, or as OPTION=VALUE.  The
+# Makefile writes the second form, and the release goes through the Makefile.
+equals_status=0
+equals_output="$(PATH="${stand_ins}:${PATH}" MAKENSIS_RECORD="${work}/out/with-equals.makensis" \
+  bash "${builder}" --output-dir="${work}/out/with-equals" --repository=owner/repository --version=v1.2.3 \
+  --hstream-deb="${work}/hstream-92.deb" 2>&1)" || equals_status=$?
+expect_equal "${equals_status}" 0 "a build given OPTION=VALUE: ${equals_output}"
+[[ -f "${work}/out/with-equals/${installer_name}" ]] || fail "the build given OPTION=VALUE wrote no installer"
+expect_equal "$(grep -- '^-DDEEPSTREAM_' "${work}/out/with-equals.makensis" | sort)" \
+  "$(grep -- '^-DDEEPSTREAM_' "${work}/out/for-9.2.makensis" | sort)" \
+  "the symbols NSIS is given when the package is named as --hstream-deb=FILE"
+expect_equal "$(grep -c -- '^-DREPOSITORY=owner/repository$' "${work}/out/with-equals.makensis")" 1 \
+  "the repository NSIS is given when it is named as --repository=NAME"
+
+# The release builds the installer with a make invocation of its own.  Those
+# lines are taken from the release script and run here as they stand, with the
+# repository's Makefile, the release script's variables and nothing to sign
+# with: what reaches NSIS is what a release's installer is compiled from.
+if ! command -v make >/dev/null; then
+  echo "make_windows_installer_test: SKIPPING the release's make invocation (make unavailable)" >&2
+else
+  release_lines="$(awk '/^  make windows-installer \\$/ { inside = 1 } inside { print } inside && !/\\$/ { exit }' \
+    "${SCRIPT_DIR}/publish_release.sh")"
+  [[ "${release_lines}" == *WINDOWS_INSTALLER_VERSION=* ]] \
+    || fail "the release script's make invocation is no longer where this looks: ${release_lines}"
+  cp "${SCRIPT_DIR}/../Makefile" "${tree}/Makefile"
+  mkdir -p "${work}/release/ubuntu24.04"
+  cp "${work}/hstream-92.deb" "${work}/release/ubuntu24.04/hstream_1.2.3_amd64.deb"
+  release_status=0
+  # shellcheck disable=SC2034,SC2329 # The assignments and make() are used by the release script's lines, through eval.
+  release_output="$(
+    cd "${tree}"
+    # The make those lines call, with the stand-in tools first on its PATH.
+    make() {
+      PATH="${stand_ins}:${PATH}" MAKENSIS_RECORD="${work}/out/release.makensis" command make "$@"
+    }
+    # What the release script has set by the time it reaches those lines.
+    release_tag=v1.2.3
+    package_version=1.2.3
+    build_dir="${work}/release"
+    repository=owner/repository
+    WINDOWS_SIGNING_PKCS12=""
+    WINDOWS_SIGNING_PASSWORD_FILE=""
+    WINDOWS_SIGNING_CA_FILE=""
+    eval "${release_lines}" 2>&1
+  )" || release_status=$?
+  [[ ! -e "${work}/signed" ]] || fail "the release's make invocation started: $(cat "${work}/signed")"
+  expect_equal "${release_status}" 0 "the release's make invocation: ${release_output}"
+  [[ -f "${work}/release/windows/${installer_name}" ]] \
+    || fail "the release's make invocation wrote no installer: ${release_output}"
+  expect_equal "$(grep -- '^-DDEEPSTREAM_' "${work}/out/release.makensis" | sort)" \
+    "$(grep -- '^-DDEEPSTREAM_' "${work}/out/for-9.2.makensis" | sort)" \
+    "the symbols NSIS is given by the release's make invocation"
+  expect_equal "$(grep -c -- '^-DVERSION_TAG=v1.2.3$' "${work}/out/release.makensis")" 1 \
+    "the version NSIS is given by the release's make invocation"
+  expect_equal "$(grep -c -- '^-DREPOSITORY=owner/repository$' "${work}/out/release.makensis")" 1 \
+    "the repository NSIS is given by the release's make invocation"
+fi
 
 build without-package
 expect_equal "${build_status}" 0 "a build without the package: ${build_output}"

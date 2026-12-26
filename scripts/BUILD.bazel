@@ -471,6 +471,10 @@ sh_test(
         "make_windows_installer.sh",
         # Run where NSIS is installed, to read a compiled installer's texts.
         "nsis_installer_strings.py",
+        # Read directly: the release's make invocation is run as it stands,
+        # through the windows-installer target.
+        "publish_release.sh",
+        "//:Makefile",
         "//packaging/windows:HStreamWslInstaller.nsi",
         "//packaging/windows:hstream-wsl.ps1",
     ],
