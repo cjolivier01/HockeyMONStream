@@ -76,8 +76,9 @@ sample configuration since
 December 25, 2026: each opens with that file's Apache-2.0 notice and says
 that it was changed here, and no key or value changed. The licence check of
 a ROCm build has no exception left, so no ROCm target names a tagged file,
-and the sample's Makefile is gone. Nothing an NVIDIA build compiles or links
-changed with it, and the application resolves the same configuration.
+and the sample's Makefile is gone. No object, library or program an NVIDIA
+build ships changed with it, and the application resolves the same
+configuration.
 
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 

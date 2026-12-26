@@ -33,7 +33,7 @@ this document.
 configuration files the application parses are built on the pinned commit's
 sample configuration, the licence check of a ROCm build has no exception
 left, and the sample's Makefile is removed. No key or value changes, and
-nothing an NVIDIA build compiles or links changes with it.
+no object, library or program an NVIDIA build ships changes with it.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
@@ -1807,6 +1807,26 @@ changed, and the measures came out as planned. What building it showed:
   `//...` before and after says the same from the other side: 18 of 13,547
   outputs on x86-64, and 18 of 13,554 on the Jetson, are made by an action
   whose description changed, all of them the runfiles of those three tests.
+- **The packages.** The desktop package was built for Ubuntu 24.04 and for
+  26.04 at the unit's base and at its first documents commit, as a
+  deployment builds it, in build caches of the comparison's own: the base
+  from nothing, the head on top of it. The head's build ran one action
+  again in the sandbox, the step that patches the SDK's mux, and took every
+  compilation and link from the base's. Unpacked, a package has 429 files at
+  the base and 430 at the head. In each release 424 of them are the same
+  bytes at both commits, the 14 programs and 9 libraries among them. Five
+  differ and one is new, the same six in both releases: the two
+  configuration files, by comment lines alone and as the same documents; the
+  copyright file, which is `LICENSING.md`; the licence file this unit adds;
+  the control file's version, commit, epoch and installed size; and the
+  commit the installed web contract records. The package has no checksum
+  list of its files. So "the packaged trees are equal but for the two files'
+  comments" holds with those named additions. Staging rewrites one model
+  path in each of the two files, at the base and at the head alike. The
+  commit that adds this paragraph changes three documents, none of which a
+  package holds. No Jetson package was built: its builder keeps one build
+  root on the Jetson that every deployment shares, and the same script
+  stages the same files there.
 - **The browser service's contract does not move.** It was expected to: it
   carries checksums of installed configs. It fingerprints `baseline.yaml`
   and the sixteen detector inference files, and lists the seven scoreboard
