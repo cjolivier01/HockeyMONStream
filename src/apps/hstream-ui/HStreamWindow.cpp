@@ -539,6 +539,30 @@ void set_control_help(QWidget* control, const QString& description) {
   control->setAccessibleDescription(description);
 }
 
+// What the crop and rink-map editors say while they can be opened. Without a
+// completed calibration each says what to do first instead: see
+// HStreamWindow::updateCalibrationEditors().
+constexpr const char* kProjectionCropHelp =
+    "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.";
+constexpr const char* kRinkMapHelp =
+    "Use detected landmarks or manual marks to map the rink. Sparse evidence can be saved as a partial map.";
+
+// Runs a callback when the widget it filters is enabled or disabled.
+class EnabledChangeFilter : public QObject {
+ public:
+  EnabledChangeFilter(QObject* parent, std::function<void()> changed) : QObject(parent), changed_(std::move(changed)) {}
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::EnabledChange)
+      changed_();
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  std::function<void()> changed_;
+};
+
 class WheelPassthroughSlider : public QSlider {
  public:
   explicit WheelPassthroughSlider(Qt::Orientation orientation, QWidget* parent = nullptr)
@@ -5990,11 +6014,17 @@ void HStreamWindow::buildUi() {
     auto* action = menu->addAction(button->icon(), button->text());
     action->setObjectName("menuAction_" + name);
     connect(action, &QAction::triggered, button, &QPushButton::click);
-    connect(menu, &QMenu::aboutToShow, action, [action, button]() {
+    const auto follow = [action, button]() {
       action->setEnabled(button->isEnabled());
       action->setText(button->text());
       action->setIcon(button->icon());
-    });
+    };
+    connect(menu, &QMenu::aboutToShow, action, follow);
+    // The entry is its button under another name, and what reads it without
+    // opening the menu (an assistive tool does) must not find it enabled while
+    // the button is not: follow the button when it changes, too.
+    button->installEventFilter(new EnabledChangeFilter(action, follow));
+    follow();
   };
   button_action(file_menu, "savePresetButton");
   button_action(file_menu, "createGameButton");
@@ -6464,8 +6494,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   connect(projection_auto_crop_check_, &QCheckBox::toggled, this, [this]() { updatePresetDirtyState(); });
   projection_crop_button_ = new QPushButton(action_icon(ActionIcon::Crop), "Adjust crop…");
   projection_crop_button_->setObjectName("projectionCropButton");
-  set_control_help(
-      projection_crop_button_, "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.");
+  set_control_help(projection_crop_button_, kProjectionCropHelp);
   connect(projection_crop_button_, &QPushButton::clicked, this, [this]() { selectProjectionCrop(); });
   rink_configuration_combo_ = new QComboBox();
   rink_configuration_combo_->setObjectName("stitchRinkConfigurationCombo");
@@ -6511,8 +6540,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   rink_leveling_button_->setObjectName("selectRinkLevelingButton");
   rink_map_button_ = new QPushButton(action_icon(ActionIcon::Inspect), "Rink map and goals…");
   rink_map_button_->setObjectName("selectRinkMapButton");
-  rink_map_button_->setToolTip(
-      "Use detected landmarks or manual marks to map the rink. Sparse evidence can be saved as a partial map.");
+  set_control_help(rink_map_button_, kRinkMapHelp);
   connect(rink_map_button_, &QPushButton::clicked, this, [this] { selectRinkMap(); });
   rink_map_preview_check_ = new QCheckBox("Show rink mini-map during playback");
   rink_map_preview_check_->setObjectName("showRinkMiniMapCheck");
@@ -7387,21 +7415,28 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
         toggle->setObjectName(object_name);
         toggle->setCheckable(true);
         toggle->setChecked(true);
-        toggle->setArrowType(Qt::DownArrow);
+        // Every action button has an icon, and this one also says which way
+        // its drawer folds: the disclosure arrow and the artwork the browser's
+        // drawer buttons carry are one icon, wider than the default.
+        const int icon_extent = toggle->iconSize().height();
+        toggle->setIconSize(disclosure_icon_size(icon_extent));
+        toggle->setIcon(disclosure_icon(ActionIcon::Inspect, true, icon_extent));
         toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         toggle->setText(label);
+        // The folded button shows no text; it keeps its name.
+        toggle->setAccessibleName(label);
         toggle->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         set_control_help(
             toggle,
             "Show or hide the controls associated with this video stage to trade control space for a larger preview.");
-        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label](bool expanded) {
+        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label, icon_extent](bool expanded) {
           QWidget* controls_column = controls ? controls->parentWidget() : nullptr;
           auto* splitter = controls_column ? qobject_cast<QSplitter*>(controls_column->parentWidget()) : nullptr;
           const QList<int> previous_sizes = splitter ? splitter->sizes() : QList<int>();
           if (!expanded && controls_column && previous_sizes.size() >= 2 && previous_sizes.at(1) > 0)
             controls_column->setProperty("hstreamExpandedControlsWidth", previous_sizes.at(1));
 
-          toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+          toggle->setIcon(disclosure_icon(ActionIcon::Inspect, expanded, icon_extent));
           toggle->setToolButtonStyle(expanded ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
           toggle->setText(expanded ? label : QString());
           controls->setVisible(expanded);
@@ -9861,14 +9896,45 @@ void HStreamWindow::updateRinkLevelingControls() {
       spin->setEnabled(enabled);
   if (rink_default_button_)
     rink_default_button_->setEnabled(enabled && !loaded_projection_framing_.rotation_inherited);
-  if (rink_leveling_button_)
-    rink_leveling_button_->setEnabled(enabled && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
-  if (rink_map_button_)
-    rink_map_button_->setEnabled(enabled && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
+  updateCalibrationEditors();
   if (rink_map_preview_check_)
     rink_map_preview_check_->setEnabled(enabled);
   updateRinkMapControls();
   updateCropRotationControls();
+}
+
+// Adjust crop, Level rink and Rink map and goals edit the images of a completed
+// calibration. Until the selected game has one, each button is disabled and
+// says what to do first, in the words the browser uses for its own: one
+// sentence for a game that was never calibrated and for one whose saved change
+// waits for a Play, which the browser cannot tell apart as the settings file
+// does. The other conditions (NONA, nothing running or finalizing, a selected
+// game) are as they were, and keep the button's ordinary help. This runs with
+// every refresh of the preset's state, so a finished run, a saved preset, Clean
+// Stitching and another game are all seen.
+void HStreamWindow::updateCalibrationEditors() {
+  const bool idle =
+      !isArchiveFinalizing() && (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning);
+  const QString game = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
+  const bool available = mappingBackend() == "nona" && idle && !game.isEmpty();
+  const bool editable = available && saved_calibration_.complete(gameDirectory(game));
+  const auto update = [&](QPushButton* button, const QString& help, const QString& missing) {
+    if (!button)
+      return;
+    button->setEnabled(editable);
+    const QString description = !available || editable ? help : missing;
+    if (button->toolTip() != description)
+      set_control_help(button, description);
+  };
+  const QString geometry = QStringLiteral("Complete and save stitching calibration before adjusting its geometry.");
+  update(projection_crop_button_, kProjectionCropHelp, geometry);
+  update(rink_leveling_button_, QString(), geometry);
+  update(
+      rink_map_button_,
+      kRinkMapHelp,
+      QStringLiteral("Complete and save stitching calibration before mapping the rink."));
+  if (rink_framing_controls_)
+    rink_framing_controls_->refreshCheckAvailability();
 }
 
 void HStreamWindow::updateRinkMapControls() {
@@ -10433,9 +10499,8 @@ void HStreamWindow::updateProjectionFramingControls() {
     projection_auto_canvas_check_->setEnabled(nona && !running && !finalizing);
   if (projection_auto_crop_check_)
     projection_auto_crop_check_->setEnabled(nona && !running && !finalizing);
-  if (projection_crop_button_)
-    projection_crop_button_->setEnabled(
-        nona && !running && !finalizing && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
+  // The crop editor's button is set with the other editors of a completed
+  // calibration's images, which this reaches.
   updateRinkLevelingControls();
 }
 
@@ -22256,6 +22321,9 @@ void HStreamWindow::updatePresetDirtyState() {
   updateStitchingStillPreview();
   // Refresh after both interactive edits and signal-blocked preset loads.
   updateCameraControlDependencies();
+  // A save, a finished run and Clean Stitching change what the editors of a
+  // completed calibration can open; all of them end here.
+  updateCalibrationEditors();
   if (!save_preset_button_)
     return;
   const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();

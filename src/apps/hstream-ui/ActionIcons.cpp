@@ -420,6 +420,52 @@ QIcon action_icon(ActionIcon action) {
   return qApp->property("hstreamButtonIconStyle").toBool() ? icon : colored_icon(icon, standard_color(standard));
 }
 
+QSize disclosure_icon_size(int extent) {
+  // The arrow, a gap, the artwork, and the same gap before the button's text:
+  // the artwork fills its square, where the arrow leaves room around itself.
+  return QSize(2 * extent + 2 * (extent / 4), extent);
+}
+
+QIcon disclosure_icon(ActionIcon action, bool expanded, int extent) {
+  const QIcon artwork = action_icon(action);
+  const QSize size = disclosure_icon_size(extent);
+  const QRect arrow_area(0, 0, extent, extent);
+  const auto arrow = expanded ? QStyle::PE_IndicatorArrowDown : QStyle::PE_IndicatorArrowRight;
+  QStyleOption option;
+  option.rect = arrow_area;
+  option.palette = qApp->palette();
+  option.state = QStyle::State_Enabled;
+  QIcon icon;
+  // Paint each display scale at its own ratio, so the style draws the arrow it
+  // would draw on that display, and keep the results as plain pixmaps like the
+  // rest of the artwork: Qt picks one by its pixel size.
+  for (qreal ratio : {1.0, 1.5, 2.0, 3.0, 4.0}) {
+    QPixmap pixmap(size * ratio);
+    pixmap.setDevicePixelRatio(ratio);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    if (qApp->property("hstreamButtonIconStyle").toBool()) {
+      qApp->style()->drawPrimitive(arrow, &option, &painter);
+    } else {
+      // As in action_icon(): without the application-wide proxy the platform
+      // draws the arrow in its text color.
+      QPixmap glyph(arrow_area.size() * ratio);
+      glyph.setDevicePixelRatio(ratio);
+      glyph.fill(Qt::transparent);
+      QPainter native(&glyph);
+      qApp->style()->drawPrimitive(arrow, &option, &native);
+      native.end();
+      painter.drawPixmap(arrow_area.topLeft(), tinted_pixmap(glyph, QColor("#2d7dd2")));
+    }
+    artwork.paint(&painter, QRect(extent + extent / 4, 0, extent, extent));
+    painter.end();
+    pixmap.setDevicePixelRatio(1);
+    for (auto state : {QIcon::Off, QIcon::On})
+      add_colored_modes(icon, pixmap, state);
+  }
+  return icon;
+}
+
 QIcon tab_icon(const QString& label) {
   for (const auto& spec : kTabIconSpecs) {
     if (label == QLatin1String(spec.label))

@@ -15,14 +15,20 @@
 #include <optional>
 #include <utility>
 
-// The main runtime log is rich text. Qt scrolls a QTextEdit to its editing
-// cursor the first time it is shown, and a log's cursor has travelled with the
-// appended text to the end of the last line. Going down to the newest line is
-// wanted. Going sideways to the end of a line wider than the view is not: only
-// the reader moves a log sideways.
+// No log view wraps its lines: a line wider than the view gives the log a
+// sideways range, as in the main runtime log, and the two classes here turn
+// wrapping off themselves so that a dialog's log cannot forget to.
+//
+// The main runtime log and the Highlights log are rich text. Qt scrolls a
+// QTextEdit to its editing cursor the first time it is shown, and a log's
+// cursor has travelled with the appended text to the end of the last line.
+// Going down to the newest line is wanted. Going sideways to the end of a line
+// wider than the view is not: only the reader moves a log sideways.
 class RichLogTextEdit : public QTextEdit {
  public:
-  using QTextEdit::QTextEdit;
+  explicit RichLogTextEdit(QWidget* parent = nullptr) : QTextEdit(parent) {
+    setLineWrapMode(QTextEdit::NoWrap);
+  }
 
  protected:
   void showEvent(QShowEvent* event) override {
@@ -37,6 +43,7 @@ class RichLogTextEdit : public QTextEdit {
 class LogTextEdit : public QPlainTextEdit {
  public:
   explicit LogTextEdit(QWidget* parent = nullptr) : QPlainTextEdit(parent) {
+    setLineWrapMode(QPlainTextEdit::NoWrap);
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
       if (!updating_)
         follows_tail_ = value == verticalScrollBar()->maximum();

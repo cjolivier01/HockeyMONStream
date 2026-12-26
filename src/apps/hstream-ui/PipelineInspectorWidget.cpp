@@ -571,6 +571,7 @@ PipelineInspectorWidget::PipelineInspectorWidget(QWidget* parent) : QWidget(pare
   auto* toolbar = new QHBoxLayout();
   auto* refresh = new QPushButton(action_icon(ActionIcon::Refresh), "Refresh");
   refresh->setObjectName("pipelineInspectorRefreshButton");
+  refresh_button_ = refresh;
   auto* zoom_out = new QPushButton(action_icon(ActionIcon::ZoomOut), "−");
   zoom_out->setObjectName("pipelineInspectorZoomOutButton");
   auto* zoom_in = new QPushButton(action_icon(ActionIcon::ZoomIn), "+");
@@ -693,6 +694,7 @@ PipelineInspectorWidget::PipelineInspectorWidget(QWidget* parent) : QWidget(pare
   root->addWidget(status_label_);
 
   connect(refresh, &QPushButton::clicked, this, [this]() { requestRefresh(); });
+  updateRefreshAvailability();
   connect(zoom_out, &QPushButton::clicked, this, [this]() {
     static_cast<PipelineGraphView*>(graph_view_)->zoomBy(1.0 / 1.25);
   });
@@ -761,6 +763,18 @@ void PipelineInspectorWidget::setPipelineRunning(bool running) {
   } else if (!have_session_) {
     updateStatus("Waiting for the live pipeline inspector session…");
   }
+  updateRefreshAvailability();
+}
+
+// Refresh reads the graph of a running pipeline through its inspector session.
+// Until both exist there is nothing to read, and the button says which is missing.
+void PipelineInspectorWidget::updateRefreshAvailability() {
+  const bool available = pipeline_running_ && have_session_ && session_generation_ != 0;
+  refresh_button_->setEnabled(available);
+  refresh_button_->setToolTip(
+      available               ? QString()
+          : pipeline_running_ ? QStringLiteral("Waiting for the live pipeline inspector session…")
+                              : QStringLiteral("Start the pipeline to inspect its live graph."));
 }
 
 void PipelineInspectorWidget::clearInspectionState() {
@@ -860,6 +874,7 @@ bool PipelineInspectorWidget::handleBackendLine(const QString& line) {
     if (response.value("status").toString() != "ok" || stage == std::numeric_limits<qint64>::min() || generation <= 0) {
       clearInspectionState();
       have_session_ = false;
+      updateRefreshAvailability();
       updateStatus("Invalid live pipeline inspector session.", true);
       return true;
     }
@@ -868,6 +883,7 @@ bool PipelineInspectorWidget::handleBackendLine(const QString& line) {
     have_session_ = true;
     session_stage_ = stage;
     session_generation_ = next_generation;
+    updateRefreshAvailability();
     if (changed) {
       clearInspectionState();
       updateStatus(QString("Pipeline inspector session changed to stage %1, generation %2; refreshing…")

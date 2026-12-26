@@ -120,6 +120,7 @@ filegroup(
         "RuntimeOptions.h",
         "RinkFramingControls.cpp",
         "RinkFramingControls.h",
+        "SavedCalibrationState.h",
         "TelemetryReplayControls.cpp",
         "TelemetryReplayControls.h",
         "PreviewDialogWindow.h",
@@ -157,6 +158,14 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = ["@qt//:qt_widgets"],
+)
+
+cc_library(
+    name = "saved_calibration_state",
+    hdrs = ["SavedCalibrationState.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = ["//src/libs/stitching:transaction_state", "@qt//:qt_core", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1009,6 +1018,7 @@ cc_library(
         ":highlight_reel_pipeline",
         ":highlight_item_editor",
         ":highlights_encode_settings",
+        ":log_text_edit",
         "@qt//:qt_widgets",
     ],
 )
@@ -1137,6 +1147,7 @@ cc_library(
         ":highlight_plan",
         ":pipeline_inspector_widget",
         ":player_analytics_controls",
+        ":saved_calibration_state",
         ":projection_crop_dialog",
         ":rink_leveling_dialog",
         ":rink_mask_paint_dialog",
@@ -1209,7 +1220,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+    deps = [":action_icons", ":saved_calibration_state", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(

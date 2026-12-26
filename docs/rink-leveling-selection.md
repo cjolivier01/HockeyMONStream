@@ -57,7 +57,11 @@ is open, the selector closes without returning a stale Skip response.
 
 **Stitched → Rink → Level rink…** remains available for an already calibrated game. That version uses **Cancel**
 instead of **Skip leveling** and returns the accepted angles to the controls; choose **Save Preset** to apply them and
-trigger the normal stitching invalidation flow.
+trigger the normal stitching invalidation flow. Until the game's saved calibration is complete (or lacks only its rink
+mask) the button and its Tools menu entry are disabled, with the tooltip "Complete and save stitching calibration
+before adjusting its geometry.", for a game that was never calibrated and while a saved change waits for its
+calibration alike; the browser's button follows the same rule. Accepted angles that are saved are such a change: the
+button waits for the Play that applies them.
 
 **Use saved rink landmarks** reuses the map editor's saved manual or assigned
 automatic observations from both camera images. It validates their calibration,

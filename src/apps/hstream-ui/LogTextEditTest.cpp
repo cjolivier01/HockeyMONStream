@@ -31,7 +31,6 @@ QJsonObject window(const QByteArray& bytes, quint64 start = 0, const QString& so
 void streamWindows() {
   LogWindowTextEdit log(512 * 1024);
   log.setMaximumBlockCount(2300);
-  log.setLineWrapMode(QPlainTextEdit::NoWrap);
   log.resize(500, 180);
   log.show();
   const auto format = [](const QString& text, bool) { return text.toHtmlEscaped(); };
@@ -107,7 +106,6 @@ void streamWindows() {
   follows(log, "trimmed streaming buffer");
 
   LogWindowTextEdit bounded(256);
-  bounded.setLineWrapMode(QPlainTextEdit::NoWrap);
   const QByteArray giant(160, 'a');
   bounded.updateWindow("job", "one", window(giant), {}, format);
   selection = bounded.textCursor();
@@ -143,7 +141,6 @@ void sideways() {
   // view is made shorter before it appears, so only that scroll shows the last line.
   RichLogTextEdit rich;
   rich.setReadOnly(true);
-  rich.setLineWrapMode(QTextEdit::NoWrap);
   rich.document()->setMaximumBlockCount(60);
   rich.resize(500, 400);
   for (int line = 0; line < 80; ++line)
@@ -163,7 +160,6 @@ void sideways() {
 
   LogTextEdit log;
   log.setReadOnly(true);
-  log.setLineWrapMode(QPlainTextEdit::NoWrap);
   log.setMaximumBlockCount(100);
   log.resize(500, 180);
   for (int line = 0; line < 150; ++line)
@@ -194,7 +190,6 @@ void sideways() {
   at(log, 0, "a different source");
 
   LogWindowTextEdit stream(512 * 1024);
-  stream.setLineWrapMode(QPlainTextEdit::NoWrap);
   stream.resize(500, 180);
   stream.show();
   const auto format = [](const QString& text, bool) { return text.toHtmlEscaped(); };
@@ -237,7 +232,6 @@ void sideways() {
   };
   LogTextEdit mixed;
   mixed.setReadOnly(true);
-  mixed.setLineWrapMode(QPlainTextEdit::NoWrap);
   mixed.resize(500, 180);
   mixed.setLogText(mixed_text, "mixed");
   mixed.show();
@@ -284,7 +278,6 @@ void sideways() {
       "A replaced snapshot left the place the reader was at");
 
   LogWindowTextEdit mixed_stream(512 * 1024);
-  mixed_stream.setLineWrapMode(QPlainTextEdit::NoWrap);
   mixed_stream.resize(500, 180);
   mixed_stream.show();
   mixed_stream.updateWindow("job", "one", window(mixed_text.toUtf8()), "Waiting", format);
@@ -300,6 +293,13 @@ void sideways() {
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   try {
+    // No log view wraps its lines. Both classes turn wrapping off themselves:
+    // none of the logs below asks for it.
+    require(
+        LogTextEdit().lineWrapMode() == QPlainTextEdit::NoWrap &&
+            LogWindowTextEdit(1024).lineWrapMode() == QPlainTextEdit::NoWrap &&
+            RichLogTextEdit().lineWrapMode() == QTextEdit::NoWrap,
+        "A log view wraps its lines");
     streamWindows();
     sideways();
     LogTextEdit log;

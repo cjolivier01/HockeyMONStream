@@ -47,6 +47,14 @@ enum class ActionIcon {
 };
 
 QIcon action_icon(ActionIcon action);
+// A fold button says which way it folds and what it folds: the platform's
+// disclosure arrow, then the action's artwork, as one icon, because a tool
+// button draws either an arrow or an icon. `extent` is the height of both in
+// device-independent pixels; a button shows the pair unscaled at
+// disclosure_icon_size(extent), where the artwork starts a quarter of the
+// extent after the arrow's square and ends as far before the icon's edge.
+QIcon disclosure_icon(ActionIcon action, bool expanded, int extent = 16);
+QSize disclosure_icon_size(int extent = 16);
 // Color platform icons and navigation arrows, and show standard dialog icons.
 // Disabled icons retain their hue at reduced opacity.
 void install_button_icon_style();

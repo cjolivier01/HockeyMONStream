@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include "absl/status/status.h"
+#include "src/apps/hstream-ui/SavedCalibrationState.h"
 
 class QCheckBox;
 class QLabel;
@@ -24,6 +25,10 @@ class RinkFramingControls : public QWidget {
   void setGameDirectory(const QString& directory);
   void checkMap(bool force = false);
   void setCheckingSuspended(bool suspended);
+  // "Check map again" checks the saved map against the game's completed
+  // calibration. Reads again whether the game has one; the window asks when a
+  // run ends or a preset is saved, where no file change may reach the watcher.
+  void refreshCheckAvailability();
   QString validateForRun();
   bool isCheckingForRun();
   bool needsRecoveryForRun() const;
@@ -55,6 +60,7 @@ class RinkFramingControls : public QWidget {
   QString directory_;
   QByteArray signature_;
   QString map_error_{"Select a game with a saved, reviewed rink map."};
+  SavedCalibrationReader calibration_;
   QFileSystemWatcher watcher_;
   QTimer check_timer_;
   QThread* worker_{nullptr};
@@ -68,6 +74,7 @@ class RinkFramingControls : public QWidget {
   std::array<bool, 4> defaults_{};
   std::array<bool, 4> loaded_{};
   QLabel* status_{nullptr};
+  QPushButton* check_button_{nullptr};
   QPushButton* turn_off_{nullptr};
   std::function<void()> changed_;
   std::function<void()> readiness_changed_;

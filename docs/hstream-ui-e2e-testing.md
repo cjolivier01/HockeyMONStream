@@ -86,6 +86,18 @@ is wider than the runtime log has to open at the log's left edge with the
 newest line in view, stay there when more output arrives, keep a sideways
 position the reader chose, and be back at the left edge after Clear Log.
 
+`HSTREAM_UI_TEST_CALIBRATION_EDITORS_ONLY=1` runs
+`test_calibration_editors_follow_saved_calibration` alone. **Adjust crop…**,
+**Level rink…**, **Rink map and goals…** and **Check map again** are enabled
+only for a game whose saved calibration is complete or lacks only its rink
+mask; a game that was never calibrated, one that holds calibration settings
+alone and one whose calibration is pending each disable them with the tooltip
+that says what to do first; a status written to the game's settings is read at
+the next refresh without a reload; another mapping backend keeps the editors
+unavailable with their ordinary help. The **File** and **Tools** menu entries
+for **Save Preset**, **Level rink…** and **Adjust crop…** are enabled exactly
+when their buttons are, before any menu has been opened.
+
 For a genuinely fresh Calibration workflow, run the built `hstream_ui_test`
 directly with `HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY=1`,
 `HSTREAM_UI_E2E_FRESH_CALIBRATION=1` and
