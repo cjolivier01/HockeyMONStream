@@ -437,7 +437,7 @@ ticked = time.monotonic()
 longest_gap = 0.0  # the longest time this process did not run, since the desktop said it would pause it
 handed_off = False
 landed_ns = 0  # where the run last landed: its start, or a seek's position
-landed_frames = 0  # how many pictures the run had drawn when it landed there
+reported = 0  # how many progress records it has printed since it landed there
 speedless = "speed-at-once" not in behaviours  # the next progress record has no speed to give yet
 sought = False  # a seek has landed
 
@@ -497,7 +497,7 @@ def key(byte):
 
 def seek(target, number, answer=None):
     """A seek that the sinks allow: the sources are replaced, the pipeline runs again, the answer follows."""
-    global topology, landed_ns, landed_frames, speedless, sought
+    global topology, landed_ns, reported, speedless, sought
     said = str(int(number) + 100) if "seek-generation" in behaviours else number
     emit("HSTREAM_SEEK_PHASE phase=sources-stop")
     if random.random() < 0.3:
@@ -527,7 +527,7 @@ def seek(target, number, answer=None):
         # The detector's first answer after a flush is the one from before it, or it is not.
         emit("HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok")
     # The run goes on from where the seek landed, and has no speed to give until it has played from there.
-    landed_ns, landed_frames, speedless, sought = int(target), int((played + time.monotonic() - resumed) * RATE), True, True
+    landed_ns, reported, speedless, sought = int(target), 0, True, True
     timing = f"HSTREAM_SEEK_TIMING generation={said} elapsed_ms={random.randint(800, 1600)} source_pts_ns=0"
     done = f"HSTREAM_SEEK status=ok generation={said} position_ns={target}"
     for record in (done, timing) if "swap-seek-records" in behaviours else (timing, done):
@@ -692,8 +692,11 @@ while True:
         if desktop and now >= next_progress and frames:
             next_progress = now + random.uniform(0.01, 0.03)
             horizon = (limit * 1000000000 if limit else 5187457837505) + (1000000000 if "long-horizon" in behaviours else 0)
-            # Where the run is: where it landed and what it has played since.
-            at = landed_ns + int((frames - landed_frames) / 60 * 1e9)
+            # Where the run is: where it landed and what it has played since, a twentieth of a second for each
+            # progress record. That does not follow the host's clock, so a host that stalls this process does
+            # not move the run.
+            reported += 1
+            at = landed_ns + reported * 50000000
             if sought and "far-progress" in behaviours:
                 at += 100000000000
             fraction = 0.999999 if "wrong-fraction" in behaviours else at / horizon
