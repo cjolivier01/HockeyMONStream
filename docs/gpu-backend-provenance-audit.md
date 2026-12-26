@@ -197,6 +197,10 @@ with the 9.2 helper. Its message macro and three SDK-pattern functions
 have been removed. `common/ForcePipelineEos.cpp` implements the existing
 HStream bus message contract using GStreamer directly. Both backends
 can link that library independently of the remaining NVIDIA utilities.
+A ROCm build compiles `pipeline_utils.cpp` itself since unit 10 of
+[the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries),
+in `common:utils`. The report regenerated on December 25, 2026 does not
+list the file.
 
 **Not a descendant.** `cudaDrawText.cu` shares two lines with a kernel file
 in 7.1 and seven with another in 9.2, which the earlier releases do not have.
