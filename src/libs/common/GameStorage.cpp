@@ -514,4 +514,30 @@ absl::Status RegisterInput(const fs::path& game, const fs::path& path, const std
   input.producer = producer;
   return Update(game, producer, &input);
 }
+
+absl::StatusOr<std::optional<std::string>> RegisteredInputLinkProducer(const fs::path& game, const fs::path& path) {
+  if (NamesStateDirectory(game))
+    return absl::InvalidArgumentError("Expected a game root, not its own state directory: " + game.string());
+  if (!Relative(path))
+    return absl::InvalidArgumentError("Registered game input must be relative and confined");
+  Descriptor game_fd(::open(game.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  if (game_fd.fd < 0)
+    return Failure("Open game directory");
+  Descriptor state_fd(OpenState(game_fd.fd));
+  if (state_fd.fd < 0 && errno == ENOENT)
+    return std::nullopt; // A game nothing has written private state for registered nothing.
+  const auto checked = CheckDirectory(state_fd.fd);
+  if (!checked.ok())
+    return checked;
+  // A writer renames a complete inventory into place, so a reader sees one
+  // whole document without taking the writers' lock.
+  Entries entries;
+  const auto read = Read(state_fd.fd, &entries);
+  if (!read.ok())
+    return read;
+  const auto entry = entries.find(path.generic_string());
+  if (entry == entries.end() || entry->second.role != "input-reference" || entry->second.kind != "symlink")
+    return std::nullopt;
+  return entry->second.producer;
+}
 } // namespace hm::game_storage

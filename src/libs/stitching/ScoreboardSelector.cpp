@@ -1,5 +1,11 @@
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
+#include "ScoreboardAlignmentPage.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/runtime_worker/Json.h"
+#include "hstream/src/libs/scoreboard/ReadingFields.h"
+#include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -55,7 +61,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr size_t kMaximumHeaderBytes = 16 * 1024;
-constexpr size_t kMaximumBodyBytes = 4 * 1024;
+constexpr size_t kMaximumBodyBytes = 32 * 1024; // Four points plus a JSON-escaped custom layout path.
 constexpr size_t kMaximumSnapshotBytes = 256 * 1024 * 1024;
 constexpr auto kTokenLifetime = std::chrono::minutes(30);
 constexpr auto kDefaultClientLifetime = std::chrono::seconds(10);
@@ -484,7 +490,9 @@ std::string target_path(const std::string& target) {
   return target.substr(0, target.find('?'));
 }
 
-absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(const std::string& json) {
+absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(
+    const std::string& json,
+    std::optional<YAML::Node>& alignment) {
   try {
     const YAML::Node root = YAML::Load(json);
     const YAML::Node points = root["points"];
@@ -498,9 +506,134 @@ absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(const std::string& jso
       }
       polygon[index] = {points[index][0].as<int>(), points[index][1].as<int>()};
     }
+    if (const auto fit = root["alignment"]; fit.IsDefined()) {
+      if (!fit.IsMap() || fit.size() > 2 || fit.size() == 1)
+        return absl::InvalidArgumentError("Invalid game layout alignment");
+      if (fit.size()) {
+        const auto layout = fit["layout"].as<std::string>();
+        const auto box = fit["bounds"].as<std::array<int, 4>>();
+        if (layout.empty() || layout.size() > 4096 || box[0] < 0 || box[1] < 0 || box[2] < 1 || box[3] < 1 ||
+            box[0] > 4096 - box[2] || box[1] > 4096 - box[3])
+          return absl::InvalidArgumentError("Invalid game layout alignment bounds");
+      }
+      alignment = fit;
+    }
     return polygon;
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError("Invalid scoreboard JSON: " + std::string(exception.what()));
+  }
+}
+
+YAML::Node child(const YAML::Node& parent, const char* key) {
+  return parent.IsMap() && parent[key].IsDefined() ? parent[key] : YAML::Node{};
+}
+
+YAML::Node saved_board(const YAML::Node& config) {
+  return child(child(config, "rink"), "scoreboard");
+}
+
+// Bind an operator edit to the selection they opened, including native polygon aliases.
+std::string selection_state(const YAML::Node& config) {
+  YAML::Node state(YAML::NodeType::Sequence);
+  const auto board = saved_board(config);
+  for (const char* key : {"layout_alignment", "flip_horizontal", "flip_vertical"})
+    state.push_back(child(board, key));
+  const auto readings = child(board, "readings");
+  for (const char* key : {"layout", "catalog"})
+    state.push_back(child(readings, key));
+  if (const auto points = ScoreboardSelector::ReadConfiguredSelection(config)) {
+    for (const auto& point : *points) {
+      state.push_back(point.x);
+      state.push_back(point.y);
+    }
+  }
+  return YAML::Dump(state);
+}
+
+// The running reader can have command-line flip overrides. A game fit must describe
+// the orientation that will be used on the next ordinary launch.
+absl::Status check_saved_orientation(const YAML::Node& board, const ScoreboardLayoutSource& layout) {
+  try {
+    const char* keys[] = {"flip_horizontal", "flip_vertical"};
+    std::array<bool, 2> flips;
+    YAML::Node baseline, preferences;
+    for (size_t i = 0; i < flips.size(); ++i) {
+      const auto key = keys[i];
+      const auto game = board.IsMap() ? board[key] : YAML::Node(YAML::NodeType::Undefined);
+      if (game.IsDefined() && game.IsScalar()) {
+        flips[i] = game.as<bool>();
+        continue;
+      }
+      if (baseline.IsNull()) {
+        const auto base = baseline_config::load();
+        if (!base.ok())
+          return base.status();
+        baseline = saved_board(base->values);
+        const auto user = user_config::load_snapshot();
+        if (!user.ok())
+          return user.status();
+        preferences = saved_board(user->values);
+      }
+      const auto value = child(preferences, key);
+      flips[i] = (!game.IsDefined() && value.IsScalar() ? value : baseline[key]).as<bool>();
+    }
+    if (flips[0] != layout.flip_horizontal || flips[1] != layout.flip_vertical)
+      return absl::FailedPreconditionError(
+          "Save the game's flip settings and reopen the selector before saving this alignment. Reset is available.");
+    return absl::OkStatus();
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
+hm::runtime_worker::Json alignment_review(const ScoreboardLayoutSource* layout, const YAML::Node& saved) {
+  using hm::runtime_worker::Json;
+  Json review;
+  if (!layout || layout->profile.empty())
+    return review;
+  if (saved.IsMap() && saved["layout"].as<std::string>("") == layout->key) {
+    Json fit, bounds = Json::Array();
+    for (int n : saved["bounds"].as<scoreboard::LayoutBox>())
+      bounds.Append(n);
+    fit.Set("layout", layout->key);
+    fit.Set("bounds", bounds);
+    review.Set("alignment", fit);
+  }
+  review.Set("layout", layout->key);
+  review.Set("profile", Json::Parse(layout->profile));
+  review.Set("flipHorizontal", layout->flip_horizontal);
+  review.Set("flipVertical", layout->flip_vertical);
+  return review;
+}
+
+absl::StatusOr<std::string> review_image(
+    const cv::Mat& encoded,
+    cv::Size original,
+    const ScoreboardSelector::Polygon& polygon,
+    const ScoreboardLayoutSource& layout) {
+  try {
+    const auto profile = scoreboard::ReadingLayout::Parse(layout.profile);
+    if (!profile.ok())
+      return profile.status();
+    const auto preview = DecodeScoreboardPreview(encoded, original);
+    if (preview.empty())
+      return absl::FailedPreconditionError("Cannot decode the scoreboard preview");
+    std::array<cv::Point2f, 4> corners;
+    for (size_t i = 0; i < corners.size(); ++i)
+      corners[i] = {
+          float((polygon[i].x + 0.5) * preview.cols / original.width - 0.5),
+          float((polygon[i].y + 0.5) * preview.rows / original.height - 0.5)};
+    const auto rectangle =
+        scoreboard::RectangleCorners(profile->width, profile->height, {layout.flip_horizontal, layout.flip_vertical});
+    cv::Mat board;
+    cv::warpPerspective(
+        preview, board, cv::getPerspectiveTransform(corners, rectangle), {profile->width, profile->height});
+    std::vector<unsigned char> png;
+    if (!cv::imencode(".png", board, png))
+      return absl::InternalError("Cannot encode the scoreboard preview");
+    return std::string(png.begin(), png.end());
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
   }
 }
 
@@ -523,19 +656,14 @@ const token=new URLSearchParams(location.search).get('token');const image=docume
        << initial.str() << ";const nativeWidth=" << width << ",nativeHeight=" << height << R"HTML(;
 image.src='/image?token='+encodeURIComponent(token);image.onload=()=>{canvas.width=nativeWidth;canvas.height=nativeHeight;draw()};function draw(){ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#ff2d55';ctx.strokeStyle='#ff2d55';ctx.lineWidth=5;points.forEach((p,i)=>{ctx.beginPath();ctx.arc(p[0],p[1],12,0,Math.PI*2);ctx.fill();ctx.fillText(String(i+1),p[0]+15,p[1]-15)});if(points.length>1){ctx.beginPath();ctx.moveTo(...points[0]);points.slice(1).forEach(p=>ctx.lineTo(...p));ctx.stroke()}}canvas.onclick=e=>{if(points.length>=4)return;const r=canvas.getBoundingClientRect();points.push([Math.round((e.clientX-r.left)*nativeWidth/r.width),Math.round((e.clientY-r.top)*nativeHeight/r.height)]);draw()};
 fetch('/initial?token='+encodeURIComponent(token)).then(r=>r.json()).then(s=>{document.getElementById('status').textContent=s.message}).catch(()=>{document.getElementById('status').textContent='Could not load proposal status. Select corners manually.'});
-async function post(path,body='{}'){const r=await fetch(path+'?token='+encodeURIComponent(token),{method:'POST',headers:{'Content-Type':'application/json'},body});document.getElementById('status').textContent=await r.text();if(r.ok)document.querySelectorAll('button').forEach(b=>b.disabled=true)}document.getElementById('save').onclick=()=>post('/save',JSON.stringify({points}));document.getElementById('clear').onclick=()=>{points=[];draw()};document.getElementById('none').onclick=()=>post('/none');document.getElementById('cancel').onclick=()=>post('/cancel');</script></body></html>)HTML";
+async function post(path,body='{}'){const r=await fetch(path+'?token='+encodeURIComponent(token),{method:'POST',headers:{'Content-Type':'application/json'},body});document.getElementById('status').textContent=await r.text();if(r.ok)document.querySelectorAll('button').forEach(b=>b.disabled=true);return r.ok}document.getElementById('clear').onclick=()=>{points=[];draw()};document.getElementById('none').onclick=()=>post('/none');document.getElementById('cancel').onclick=()=>post('/cancel');</script>)HTML"
+       << kScoreboardAlignmentPage << "</body></html>";
   return html.str();
 }
 
 std::optional<ScoreboardSelector::Polygon> read_configured_selection(const YAML::Node& config) {
   try {
-    const auto child = [](const YAML::Node& parent, const char* key) {
-      if (!parent.IsMap())
-        return YAML::Node();
-      const YAML::Node value = parent[key];
-      return value.IsDefined() ? value : YAML::Node();
-    };
-    const YAML::Node polygon = child(child(child(config, "rink"), "scoreboard"), "perspective_polygon");
+    const YAML::Node polygon = child(saved_board(config), "perspective_polygon");
     if (polygon.IsSequence() && polygon.size() == 4) {
       ScoreboardSelector::Polygon result;
       for (size_t index = 0; index < result.size(); ++index) {
@@ -651,7 +779,9 @@ absl::Status ScoreboardSelector::Save(
     const Polygon& polygon,
     const std::optional<CanvasGeneration>& expected_generation,
     const fs::path& single_source_reference,
-    const std::function<bool()>& is_cancelled) {
+    const std::function<bool()>& is_cancelled,
+    const std::optional<YAML::Node>& alignment,
+    const std::optional<std::string>& expected_selection_state) {
   if (!single_source_reference.empty() &&
       (!expected_generation.has_value() || !expected_generation->hugin_generation.empty()))
     return absl::InvalidArgumentError("A private source reference requires an unstitched canvas generation");
@@ -691,6 +821,9 @@ absl::Status ScoreboardSelector::Save(
   try {
     if (fs::is_regular_file(config_path))
       config = YAML::LoadFile(config_path.string());
+    if (expected_selection_state && *expected_selection_state != selection_state(config))
+      return absl::AbortedError(
+          "The game scoreboard changed. Reopen the selector to review the current layout and corners.");
     if (expected_generation.has_value() && !expected_generation->hugin_generation.empty()) {
       auto current_output_generation = configured_stitched_output_generation(config);
       if (!current_output_generation.ok())
@@ -734,6 +867,12 @@ absl::Status ScoreboardSelector::Save(
       points.push_back(pair);
     }
     config["rink"]["scoreboard"]["perspective_polygon"] = points;
+    if (alignment) {
+      if (alignment->size())
+        config["rink"]["scoreboard"]["layout_alignment"] = *alignment;
+      else
+        config["rink"]["scoreboard"].remove("layout_alignment");
+    }
     // An accepted operator selection replaces saved native aliases too.
     // Otherwise they win over the canonical polygon on the next launch.
     auto pipeline = config["pipeline"];
@@ -982,7 +1121,9 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> capture_canvas(
       inspected.height,
       std::move(bytes),
       std::move(inspected.generation),
-      inspected.configured_selection};
+      inspected.configured_selection,
+      saved_board(inspected.config),
+      selection_state(inspected.config)};
 }
 
 } // namespace
@@ -1027,7 +1168,8 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanva
 absl::Status ScoreboardSelector::Run(
     const fs::path& game_dir,
     const std::function<bool()>& is_cancelled,
-    bool explicit_request) {
+    bool explicit_request,
+    const ScoreboardLayoutSource* layout) {
   const auto cancellation = [&]() -> absl::Status {
     return is_cancelled && is_cancelled() ? absl::CancelledError("Scoreboard selection cancelled by pipeline stop")
                                           : absl::OkStatus();
@@ -1107,12 +1249,13 @@ absl::Status ScoreboardSelector::Run(
   HM_RETURN_IF_ERROR(cancellation());
   // Saved selections (including the disabled sentinel) bypass model lookup,
   // download and inference. A generated polygon remains session-local until Save.
-  std::optional<Polygon> initial;
-  const auto saved_config = load_game_config_file(hm::game_storage::StateDirectory(game_dir) / "config.yaml");
-  if (saved_config.ok() && saved_config->has_value())
-    initial = ReadConfiguredSelection(**saved_config);
-  else if (!saved_config.ok())
-    std::cerr << "Unable to read saved scoreboard selection: " << saved_config.status() << '\n';
+  auto initial = canvas.configured_selection;
+  hm::runtime_worker::Json review;
+  try {
+    review = alignment_review(layout, child(canvas.scoreboard, "layout_alignment"));
+  } catch (const std::exception& e) {
+    return absl::InvalidArgumentError("Cannot open the game alignment: " + std::string(e.what()));
+  }
   std::string proposal_message = "Review the corners, then save the selection.";
   if (!initial.has_value()) {
     std::clog << "Finding scoreboard corners for operator review\n";
@@ -1226,6 +1369,10 @@ absl::Status ScoreboardSelector::Run(
       respond_to_client(client, 200, "OK", "image/png", snapshot_bytes, client_deadline);
       continue;
     }
+    if (request->method == "GET" && path == "/alignment") {
+      respond_to_client(client, 200, "OK", "application/json", review.Dump(), client_deadline);
+      continue;
+    }
     if (request->method == "GET" && path == "/initial") {
       respond_to_client(client, 200, "OK", "application/json", initial_json.str(), client_deadline);
       continue;
@@ -1243,8 +1390,9 @@ absl::Status ScoreboardSelector::Run(
       return absl::CancelledError("Scoreboard selection was cancelled");
     }
     Polygon polygon{};
-    if (path == "/save") {
-      auto parsed = parse_polygon(request->body);
+    std::optional<YAML::Node> alignment;
+    if (path == "/save" || path == "/review-frame") {
+      auto parsed = parse_polygon(request->body, alignment);
       if (!parsed.ok()) {
         respond_to_client(
             client,
@@ -1267,13 +1415,40 @@ absl::Status ScoreboardSelector::Run(
         continue;
       }
       polygon = *ordered;
+      if (path == "/review-frame") {
+        const auto frame = review.Has("alignment")
+            ? review_image(encoded, {canvas.width, canvas.height}, polygon, *layout)
+            : absl::StatusOr<std::string>(absl::InvalidArgumentError("No saved game alignment to review"));
+        if (frame.ok())
+          respond_to_client(client, 200, "OK", "image/png", *frame, client_deadline);
+        else
+          respond_to_client(
+              client, 400, "Bad Request", "text/plain", std::string(frame.status().message()), client_deadline);
+        continue;
+      }
+      absl::Status valid;
+      if (review.Has("alignment") && !alignment)
+        valid = absl::InvalidArgumentError("Review the game alignment before saving these corners.");
+      if (alignment && alignment->size()) {
+        if (!layout || layout->profile.empty() || (*alignment)["layout"].as<std::string>() != layout->key)
+          valid = absl::InvalidArgumentError("The reviewed layout differs from the playing scoreboard layout.");
+        else
+          valid = scoreboard::AlignedReadingProfile(layout->profile, (*alignment)["bounds"].as<scoreboard::LayoutBox>())
+                      .status();
+        if (valid.ok())
+          valid = check_saved_orientation(canvas.scoreboard, *layout);
+      }
+      if (!valid.ok()) {
+        respond_to_client(client, 400, "Bad Request", "text/plain", std::string(valid.message()), client_deadline);
+        continue;
+      }
     } else if (path != "/none") {
       respond_to_client(
           client, 404, "Not Found", "text/plain; charset=utf-8", "Unknown selector endpoint\n", client_deadline);
       continue;
     }
     HM_RETURN_IF_ERROR(cancellation());
-    auto saved = Save(game_dir, polygon, canvas_generation);
+    auto saved = Save(game_dir, polygon, canvas_generation, {}, {}, alignment, canvas.selection_state);
     if (!saved.ok()) {
       respond_to_client(
           client,

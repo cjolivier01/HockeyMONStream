@@ -110,6 +110,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   int layout_dimension_limit_ = 0;
   bool layout_camera_failed_ = false;
   void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
+  scoreboard::ReadingSettings scoreboard_reading_settings_{};
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
   // Whether this frame's pixels inside the corners in force are as the cameras gave them, by what its stitcher
   // says of it (`stitching::StitchedScoreboardTone`). True for a frame that says nothing: only a stitcher that
