@@ -828,6 +828,7 @@ cc_test(
     deps = [
         ":stitching_experiment_backend",
         ":stitching_experiment_store",
+        "//src/libs/common:game_storage",
         "//src/libs/stitching:calibration_matches",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",

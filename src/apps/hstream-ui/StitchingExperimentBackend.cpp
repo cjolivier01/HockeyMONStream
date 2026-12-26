@@ -53,6 +53,77 @@ bool is_video(const fs::path& path) {
   return kVideoExtensions.count(extension) != 0;
 }
 
+const std::regex kCameraDirectory(R"(^cam[0-9]+$)", std::regex::icase);
+// The name the main window registers its imports under (HStreamWindow::importVideoPath).
+constexpr char kImportProducer[] = "hstream-ui";
+
+bool inside_game(const fs::path& relative) {
+  return !relative.empty() && relative != "." && !relative.is_absolute() && *relative.begin() != "..";
+}
+
+// Canonical paths validate ownership and file type, but the local name is
+// part of camera playlists and sidecar lookup (notably left_calibration.json).
+// Preserve that name when linking an in-game alias into a private workspace.
+absl::StatusOr<fs::path> name_in_game(
+    const fs::path& source_game_directory,
+    const fs::path& canonical_game,
+    const fs::path& source,
+    const fs::path& configured,
+    const std::string& description) {
+  std::error_code error;
+  const fs::path absolute_game = fs::absolute(source_game_directory, error).lexically_normal();
+  if (error)
+    return absl::InvalidArgumentError("Unable to resolve the selected game's directory");
+  const fs::path absolute_source = fs::absolute(source, error).lexically_normal();
+  if (error)
+    return absl::InvalidArgumentError("Unable to resolve experiment input " + description);
+  fs::path relative = absolute_source.lexically_relative(absolute_game);
+  // Configured absolute paths can also name the physical root of a selected
+  // game-directory alias. Preserve their in-game spelling in that case too.
+  if (!inside_game(relative))
+    relative = absolute_source.lexically_relative(canonical_game);
+  if (!inside_game(relative))
+    return absl::InvalidArgumentError(
+        "Experiment input " + description + " must be named inside the selected game: " + configured.string());
+  return relative;
+}
+
+// The main window's Video Sets import leaves a recording where it is and puts
+// a link to it in the game, named for the file. Left, Center and Right go
+// under the game's private _hockeymon/hstream-ui/<role>/. Auto goes into a
+// camN directory of the game and is registered in its inventory as an input
+// reference. Those two are the only names here that may lead out of the
+// selected game, and only by their last component: the directories above it
+// have to be the game's own. A link anyone else put in the game is refused as
+// before, wherever it is, and so is a candidate's own link to its source's
+// recording, which the experiment registers. `relative` is the name inside
+// the game.
+absl::StatusOr<bool> imported_recording(const fs::path& canonical_game, const fs::path& relative) {
+  std::vector<std::string> names;
+  for (const auto& component : relative)
+    names.push_back(component.string());
+  const bool by_role = names.size() == 4 && names[0] == "_hockeymon" && names[1] == "hstream-ui" &&
+      (names[2] == "left" || names[2] == "center" || names[2] == "right");
+  const bool automatic = names.size() == 2 && std::regex_match(names[0], kCameraDirectory);
+  if (!by_role && !automatic)
+    return false;
+  std::error_code error;
+  fs::path directory = canonical_game;
+  for (size_t index = 0; index + 1 < names.size(); ++index) {
+    directory /= names[index];
+    if (fs::symlink_status(directory, error).type() != fs::file_type::directory || error)
+      return false;
+  }
+  if (fs::symlink_status(canonical_game / relative, error).type() != fs::file_type::symlink || error)
+    return false;
+  std::optional<std::string> registered;
+  HM_ASSIGN_OR_RETURN(registered, hm::game_storage::RegisteredInputLinkProducer(canonical_game, relative));
+  // A camN directory is the operator's, so there the import's own record has
+  // to name the link. The private directory is the application's to write:
+  // its link is the import's unless somebody else registered it as an input.
+  return automatic ? registered == kImportProducer : !registered || registered == kImportProducer;
+}
+
 absl::StatusOr<fs::path> normalized_source(
     const fs::path& source_game_directory,
     const fs::path& configured,
@@ -74,37 +145,26 @@ absl::StatusOr<fs::path> normalized_source(
   const fs::path canonical_game = fs::canonical(source_game_directory, error);
   if (error)
     return absl::NotFoundError("Experiment game directory is unavailable");
-  const fs::path canonical_relative = canonical_source.lexically_relative(canonical_game);
-  const auto inside_game = [](const fs::path& relative) {
-    return !relative.empty() && relative != "." && !relative.is_absolute() && *relative.begin() != "..";
-  };
-  if (!inside_game(canonical_relative))
-    return absl::InvalidArgumentError(
-        "Experiment input " + description + " must be inside the selected game: " + configured.string());
+  if (!inside_game(canonical_source.lexically_relative(canonical_game))) {
+    // A recording the main window imported is elsewhere by design. Its name in
+    // the game is judged here and that it ends at a video below; link_input
+    // then links the candidate to the file itself, as for any other alias.
+    bool imported = false;
+    if (!calibration_asset) {
+      const auto named = name_in_game(source_game_directory, canonical_game, source, configured, description);
+      if (named.ok())
+        HM_ASSIGN_OR_RETURN(imported, imported_recording(canonical_game, *named));
+    }
+    if (!imported)
+      return absl::InvalidArgumentError(
+          "Experiment input " + description + " must be inside the selected game: " + configured.string());
+  }
   const bool supported_target = calibration_asset
       ? std::regex_match(canonical_source.filename().string(), kCalibrationAsset)
       : is_video(canonical_source);
   if (!supported_target)
     return absl::InvalidArgumentError("Experiment input " + description + " resolves to an unsupported file");
-
-  // Canonical paths validate ownership and file type, but the local name is
-  // part of camera playlists and sidecar lookup (notably left_calibration.json).
-  // Preserve that name when linking an in-game alias into a private workspace.
-  const fs::path absolute_game = fs::absolute(source_game_directory, error).lexically_normal();
-  if (error)
-    return absl::InvalidArgumentError("Unable to resolve the selected game's directory");
-  const fs::path absolute_source = fs::absolute(source, error).lexically_normal();
-  if (error)
-    return absl::InvalidArgumentError("Unable to resolve experiment input " + description);
-  fs::path relative = absolute_source.lexically_relative(absolute_game);
-  // Configured absolute paths can also name the physical root of a selected
-  // game-directory alias. Preserve their in-game spelling in that case too.
-  if (!inside_game(relative))
-    relative = absolute_source.lexically_relative(canonical_game);
-  if (!inside_game(relative))
-    return absl::InvalidArgumentError(
-        "Experiment input " + description + " must be named inside the selected game: " + configured.string());
-  return relative;
+  return name_in_game(source_game_directory, canonical_game, source, configured, description);
 }
 
 // Only validated workspace clones may follow a final media/sidecar link outside
@@ -249,14 +309,13 @@ absl::Status link_auto_videos(
     const fs::path& candidate_game_directory,
     std::set<fs::path>* linked,
     bool allow_linked_inputs = false) {
-  const std::regex camera_directory(R"(^cam[0-9]+$)", std::regex::icase);
   std::vector<fs::path> directories{source_game_directory};
   std::error_code error;
   for (const auto& entry : fs::directory_iterator(source_game_directory, error)) {
     if (error)
       return absl::InternalError("Unable to inspect experiment game inputs: " + error.message());
     if (entry.is_directory() && !entry.is_symlink() &&
-        std::regex_match(entry.path().filename().string(), camera_directory)) {
+        std::regex_match(entry.path().filename().string(), kCameraDirectory)) {
       directories.push_back(entry.path());
     }
   }

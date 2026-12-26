@@ -83,6 +83,38 @@ void Run(const fs::path& root) {
           Find(inventory, "_hockeymon/hstream-ui/left/imported.mp4")["kind"].as<std::string>() == "symlink",
       "private imported references keep their role across refresh");
   Check(!RegisterPublished(game, "_hockeymon/config.yaml", "bad").ok(), "private state cannot be a public output");
+  // An imported alias is known by its path, by having been a link and by the
+  // producer that registered it. Nothing else in the inventory answers for
+  // one: not the directory it is in, not a link private state merely holds,
+  // and not a path nobody registered.
+  const auto registered_by = [&](const fs::path& where, const std::string& path) {
+    const auto producer = RegisteredInputLinkProducer(where, path);
+    Check(producer.ok(), "the inventory answers for a registered input");
+    return producer->value_or("");
+  };
+  Check(registered_by(game, "cam1/imported.mp4") == "source-import", "the import's alias names who registered it");
+  Check(
+      registered_by(game, "_hockeymon/hstream-ui/left/imported.mp4") == "source-import",
+      "a registered private alias does too");
+  Check(registered_by(game, "cam1").empty(), "a registered directory is not a link");
+  Check(registered_by(game, "_hockeymon/alias").empty(), "a link that private state holds is not an input");
+  Check(registered_by(game, "cam1/unregistered.mp4").empty(), "an unregistered path is not listed");
+  fs::create_symlink(root / "outside/secret", game / "cam1/dropped.mp4");
+  Check(RefreshManifest(game, "calibration").ok(), "refresh beside an unregistered link");
+  Check(registered_by(game, "cam1/dropped.mp4").empty(), "a refresh registers no link outside private state");
+  fs::remove(game / "cam1/dropped.mp4");
+  Check(RegisterInput(game, "cam1/imported.mp4", "another-import").ok(), "register the alias again");
+  Check(registered_by(game, "cam1/imported.mp4") == "another-import", "the last registration answers");
+  Check(RegisterInput(game, "cam1/imported.mp4", "source-import").ok(), "put the first registration back");
+  Check(!RegisteredInputLinkProducer(game, "../outside/secret").ok(), "an escaping path is not a question");
+  Check(!RegisteredInputLinkProducer(game, game / "cam1/imported.mp4").ok(), "nor is an absolute one");
+  Check(
+      !RegisteredInputLinkProducer(StateDirectory(game), "cam1/imported.mp4").ok(),
+      "the private directory is not a game");
+  const auto unwritten = root / "unwritten";
+  fs::create_directory(unwritten);
+  Check(registered_by(unwritten, "cam1/imported.mp4").empty(), "a game without private state lists nothing");
+  Check(!fs::exists(StateDirectory(unwritten)), "asking must not create private state");
   Check(!Find(inventory, "_hockeymon/manifest.json"), "manifest cannot inventory its own changing size");
   const std::string unusual = "quote\"-control\x01-name";
   std::ofstream(StatePath(game, unusual)) << "valid filename";
