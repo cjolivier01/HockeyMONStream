@@ -337,7 +337,10 @@ The checkbox is disabled until the selected game has a saved, reviewed map
 matching its calibration. An unavailable saved selection stays checked and shows
 why it cannot run; **Turn off rink-aware framing** explicitly clears it. The
 background readiness check follows map/calibration file changes and pauses during
-playback. **Check map again** retries after external repairs.
+playback. **Check map again** retries after external repairs. It is disabled
+until the game has a completed stitching calibration to check a map against,
+with the tooltip "Complete and save stitching calibration before checking its
+rink map."; the browser disables its button for the same reason.
 
 Play and Program job export reject an enabled option without a usable map.
 Stage restart retains readiness for unchanged files; if a check is pending, the

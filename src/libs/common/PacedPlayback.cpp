@@ -67,6 +67,8 @@ struct PacedPlayback::Impl {
   std::condition_variable changed;
   std::deque<Interval> history;
   guint64 epoch{1};
+  // Every Cancel, also one that keeps a reserved epoch.
+  guint64 cancellations{0};
   bool active{false}, ended{false}, cancelled{false};
   bool restart_pending{false};
   bool audio_attached{false}, audio_ended{false}, pause_pending{false};
@@ -131,6 +133,7 @@ struct PacedPlayback::Impl {
     restart_pending = true;
     active = retain_video_segment;
     cancelled = true;
+    ++cancellations;
     pause_pending = false;
     ended = false;
     history.clear();
@@ -335,6 +338,9 @@ struct PacedPlayback::Impl {
       return GST_FLOW_ERROR;
     auto deadline = Clock::now() + std::chrono::nanoseconds(settings.mapping_timeout_ns);
     std::unique_lock<std::mutex> lock(mutex);
+    // A cancellation that keeps its reserved epoch is over for `cancelled` at the next SEGMENT, which can arrive
+    // before this wait has run again. It was a cancellation of this wait all the same.
+    const auto cancellation = cancellations;
     GST_LOG(
         "lookup epoch=%" G_GUINT64_FORMAT " time=%" G_GUINT64_FORMAT " history=%zu last-end=%" G_GUINT64_FORMAT
         " audio-end=%" G_GUINT64_FORMAT,
@@ -344,7 +350,8 @@ struct PacedPlayback::Impl {
         history.empty() ? GST_CLOCK_TIME_NONE : history.back().end,
         audio_end);
     for (;;) {
-      if (epoch != expected_epoch || cancelled || (retired && retired->load(std::memory_order_acquire)))
+      if (epoch != expected_epoch || cancelled || cancellations != cancellation ||
+          (retired && retired->load(std::memory_order_acquire)))
         return GST_FLOW_FLUSHING;
       if (!history.empty()) {
         if (time < history.front().start)

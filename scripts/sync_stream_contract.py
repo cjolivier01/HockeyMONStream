@@ -514,9 +514,9 @@ def control_help(root, specs):
             cleanStitchingButton stitchCameraConfigurationCombo
             cameraAutoFovCheck cameraHorizontalFovSpin cameraVerticalFovSpin
             stitchProjectionCombo projectionAutoFovCheck
-            projectionAutoCanvasCheck projectionAutoCropCheck projectionCropButton
+            projectionAutoCanvasCheck projectionAutoCropCheck
             stitchMaxOutputWidthSpin showCropDialogCheck showLevelingDialogCheck
-            paintRinkMaskCheck selectRinkMapButton showRinkMiniMapCheck
+            paintRinkMaskCheck showRinkMiniMapCheck
             rinkMiniMapSizeCombo rinkMiniMapPositionCombo outputRinkMapCheck
             blendModeCombo blendFeatherFractionSpin
             """,
@@ -786,6 +786,38 @@ def state_help(root):
     for name in ("controlPointResolutionCombo", "stitchExperimentControlPointResolution"):
         before, after = re.fullmatch(r"(.*: )(\.)", result[name + ".fixed"]).groups()
         result[name + ".fixed"] = before + "{}" + after
+    # The editors of a completed calibration's images: the help each has
+    # while its game can be edited, and the one sentence it shows while the
+    # game has no completed calibration. Level rink has no help of the first
+    # kind; Check map again, in the rink framing controls, has the second.
+    crop, rink_map = qt_literals(
+        qt,
+        rf"constexpr const char\* kProjectionCropHelp =\s*({LITERALS});\s*"
+        rf"constexpr const char\* kRinkMapHelp =\s*({LITERALS});",
+        "calibration editor help",
+    )
+    geometry, mapping = qt_literals(
+        qt,
+        rf"const QString geometry = QStringLiteral\(({LITERAL})\);\s*"
+        r"update\(projection_crop_button_, kProjectionCropHelp, geometry\);\s*"
+        r"update\(rink_leveling_button_, QString\(\), geometry\);\s*"
+        rf"update\(\s*rink_map_button_,\s*kRinkMapHelp,\s*QStringLiteral\(({LITERAL})\)\);",
+        "calibration editor help",
+    )
+    result.update(
+        {
+            "projectionCropButton.available": crop,
+            "projectionCropButton.uncalibrated": geometry,
+            "selectRinkLevelingButton.uncalibrated": geometry,
+            "selectRinkMapButton.available": rink_map,
+            "selectRinkMapButton.uncalibrated": mapping,
+            "rinkFramingCheckMap.uncalibrated": qt_literal(
+                (root / (UI + "RinkFramingControls.cpp")).read_text(),
+                rf"calibrated \? QString\(\) : QStringLiteral\(({LITERAL})\);",
+                "rink map check help",
+            ),
+        }
+    )
     camera = root / (UI + "CameraExperimentDialog.cpp")
     result["experimentDrawRinkMask.unprepared"] = qt_source(camera).help(
         "experimentDrawRinkMask", built=True
@@ -1421,6 +1453,88 @@ def canvas_renderer_control(root):
     }
 
 
+def rink_leveling_controls(root, baseline):
+    """The Stitched controls' Rink angles, their reset and Ice mask frame as Qt builds them.
+
+    Labels, ranges, choices and the time field's hover text are read from the
+    Qt source and each venue's angles from the baseline, so the browser
+    restates none of them.
+    """
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    spin = re.search(
+        r'spin->setObjectName\(index == 0 \? "([^"\n]+)" : "([^"\n]+)"\);\s*'
+        r"spin->setRange\((-?[\d.]+), (-?[\d.]+)\);\s*"
+        r"spin->setDecimals\((\d+)\);\s*"
+        r"spin->setSingleStep\(([\d.]+)\);\s*"
+        r'spin->setSuffix\(QString::fromUtf8\("([^"\n]+)"\)\);',
+        qt,
+    )
+    labels = dict(
+        re.findall(r'auto\* (pitch|roll)_label = new QLabel\("([^"\n]+)"\);', qt)
+    )
+    reset = re.search(
+        r"rink_default_button_ = new QPushButton\(action_icon\(ActionIcon::(\w+)\), "
+        r'"([^"\n]+)"\);\s*rink_default_button_->setObjectName\("([^"\n]+)"\);',
+        qt,
+    )
+    source = re.search(
+        r'loaded_projection_framing_\.rotation_inherited \? "([^"\n]+)" : "([^"\n]+)"\);',
+        qt,
+    )
+    modes = {
+        value: label
+        for label, value in re.findall(
+            r'rink_mask_time_mode_->addItem\("([^"\n]+)", "([^"\n]+)"\);', qt
+        )
+    }
+    identifiers = [
+        re.search(rf'{widget}->setObjectName\("([^"\n]+)"\);', qt)
+        for widget in ("rink_mask_time_mode_", "rink_mask_time_edit_")
+    ]
+    mask_label = re.search(r'mask_time_label = new QLabel\("([^"\n]+)"\);', qt)
+    placeholder = re.search(
+        r'rink_mask_time_edit_->setPlaceholderText\("([^"\n]+)"\);', qt
+    )
+    description = re.search(
+        r"set_control_help\(\s*rink_mask_time_edit_,\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    if (
+        not all((spin, reset, source, mask_label, placeholder, description))
+        or not all(identifiers)
+        or set(labels) != {"pitch", "roll"}
+        or list(modes) != ["inherit", "auto", "custom"]
+    ):
+        raise ValueError("Qt rink leveling controls changed; review the shared controls")
+    return {
+        "angles": {
+            "pitch": {"id": spin[1], "label": labels["pitch"]},
+            "roll": {"id": spin[2], "label": labels["roll"]},
+            "minimum": float(spin[3]),
+            "maximum": float(spin[4]),
+            "decimals": int(spin[5]),
+            "step": float(spin[6]),
+            "suffix": spin[7],
+        },
+        "reset": {"id": reset[3], "icon": reset[1].lower(), "label": reset[2]},
+        "source": {"inherited": source[1], "override": source[2]},
+        # [yaw, pitch, roll] each venue gives a game that sets no angles of its own.
+        "rinks": {
+            key: rink["rotation_degrees"]
+            for key, rink in baseline["stitching"]["rink_configs"].items()
+        },
+        "mask_time": {
+            "mode_id": identifiers[0][1],
+            "time_id": identifiers[1][1],
+            "label": mask_label[1],
+            "choices": modes,
+            "placeholder": placeholder[1],
+            "description": cpp_string(description[1]),
+        },
+    }
+
+
 def scoreboard_team_editor(root, qt):
     """Read the desktop editor's shared presentation and catalog bounds."""
     team_header = (root / "src/libs/scoreboard/ScoreboardTeams.h").read_text()
@@ -1882,6 +1996,22 @@ def generate(root, *, native_revision=None, include_revision=True):
         "Stitching and cameras",
         "" if rink_config is None else rink_config,
         ["", *baseline["stitching"]["rink_configs"]],
+    )
+    # Qt's Ice mask frame: null inherits the selected rink's time, then the
+    # default; "auto" or a signed time is this game's own choice.
+    rink_leveling = rink_leveling_controls(root, baseline)
+    fields.append(
+        {
+            "key": "stitching.rink_mask_frame_time",
+            "group": "Stitching and cameras",
+            "label": rink_leveling["mask_time"]["label"],
+            "type": "mask_time",
+            "default": value("stitching.rink_mask_frame_time"),
+            "composite_control": True,
+            "qt_stage": "stitched",
+            "qt_tab": "Rink",
+            "qt_control_id": rink_leveling["mask_time"]["mode_id"],
+        }
     )
     add(
         "stitching.control_point_limit",
@@ -2524,6 +2654,7 @@ def generate(root, *, native_revision=None, include_revision=True):
             "limits": baseline["stitching"]["rink_mask_input"],
             "rink_selections": {key: rink["rink_mask_frame_time"] for key, rink in baseline["stitching"]["rink_configs"].items() if rink.get("rink_mask_frame_time") is not None},
         },
+        "rink_leveling": rink_leveling,
         "stitching_experiments": baseline["hstream_ui"]["stitching_experiments"],
         "workflow_defaults": {
             key: baseline["workflow"][key]

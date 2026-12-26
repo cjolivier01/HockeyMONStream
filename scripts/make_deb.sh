@@ -579,6 +579,11 @@ install -D -m 0644 "${TOPDIR}/third_party/DeepStream-Yolo-LICENSE.txt" \
   "${package_doc}/third_party/DeepStream-Yolo-LICENSE.txt"
 install -D -m 0644 "${TOPDIR}/third_party/DeepStream-samples-MIT.txt" \
   "${package_doc}/third_party/DeepStream-samples-MIT.txt"
+# The copyright file names this path for the Apache-2.0 text of the DeepStream
+# files the application is built on: the package ships such files, compiled
+# and as the two structural configs, so it carries their licence.
+install -D -m 0644 "${TOPDIR}/third_party/deepstream/LICENSE" \
+  "${package_doc}/third_party/deepstream/LICENSE"
 
 # ---------- HStream GStreamer plugins ----------
 echo "[make_deb] Staging GStreamer plugins..."

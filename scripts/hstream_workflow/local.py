@@ -46,9 +46,11 @@ class _SupervisorProcess(subprocess.Popen):
 
 
 def collect():
+    # Setup checks look their nodes up on a thread pool, and two of them can
+    # find the same child finished.
     for pid, child in list(_children.items()):
         if child.poll() is not None:
-            del _children[pid]
+            _children.pop(pid, None)
 
 
 def submit(root, supervisor_command):
