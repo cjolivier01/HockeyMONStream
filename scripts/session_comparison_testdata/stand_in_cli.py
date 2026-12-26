@@ -7,9 +7,10 @@ and the `@` commands at their line's end, a seek and its phases, the mute comman
 preview channels, a browser preview with its status timer, and a camera's chapter that is gone. It refuses a
 parent that is not its own, claims its game, prints other times on every start, and ends as the application
 ends. Every launch argument a session gives changes something it prints or leaves. The first launch on a game
-in a new runtime cache prints what GStreamer's plugin scanner complains of while the registry is built, as the
-application's first launch in a new work directory does, and a desktop launch asks the kernel for SIGTERM at
-its parent's death, as the application does.
+in a new runtime cache prints the two lines GStreamer's plugin scanner complains with while the registry is
+built, as the application's first launch in a new work directory does on the RTX 4090's host, and a desktop
+launch asks the kernel for SIGTERM at its parent's death, as the application does. It writes down what it finds
+in its home and in the engine cache it is given.
 
 `--stand-in=WHAT` makes it behave as an application that a change broke. A case of the test names it:
     key-at-line-end      a key is acted on only when its line ends
@@ -46,6 +47,13 @@ its parent's death, as the application does.
     leave-session-child  the same child, in a session and a process group of its own
     leave-stopped-child  a child in a session of its own that is stopped, and that says so when an interrupt ends it
     helper-complains     a helper process of its own complains as GLib does, under the helper's name
+    early-critical       GLib complains of a programming error before the program has its name: under `process`
+    scanner-plugin       the plugin scanner, in the launch that builds the registry, says that a plugin of the build
+                         itself does not load
+    scanner-critical     the plugin scanner, in that launch, complains of a programming error
+    write-home           it leaves a preferences file and a cache in its home, as a first launch in a new home does
+    write-model          it writes a lock beside the models it finds in its home
+    add-engine           it adds an engine to the engine cache it is given
     no-newline           its last line has no line end
     exit=N               it ends with status N as soon as it plays
     no-claim-release     it ends without giving up its claim on the game
@@ -127,8 +135,26 @@ if [argument for argument in arguments if not argument.startswith("--stand-in=")
 state_home = os.environ.get("XDG_STATE_HOME", "")
 if state_home:
     os.makedirs(state_home, exist_ok=True)
+    home = os.environ.get("HOME", "")
+    models = os.path.join(home, ".hstream", "models")
+    engines = os.environ.get("HSTREAM_TENSORRT_CACHE_DIR", "")
     with open(os.path.join(state_home, "stand-in-environment.json"), "w") as stream:
-        json.dump({"environment": dict(os.environ), "arguments": arguments, "directory": os.getcwd()}, stream)
+        json.dump({"environment": dict(os.environ), "arguments": arguments, "directory": os.getcwd(),
+                   # What it finds where the application looks for its models and its engines.
+                   "home": sorted(os.listdir(home)) if os.path.isdir(home) else None,
+                   "models": sorted(os.listdir(models)) if os.path.isdir(models) else None,
+                   "engines": sorted(os.listdir(engines)) if os.path.isdir(engines) else None}, stream)
+    if "write-home" in behaviours:
+        os.makedirs(os.path.join(home, ".nv", "ComputeCache"), exist_ok=True)
+        for name in (".hstream/hstream.yaml", ".nv/ComputeCache/index"):
+            with open(os.path.join(home, name), "w") as stream:
+                stream.write("first launch\n")
+    if "write-model" in behaviours:
+        with open(os.path.join(models, "detector.onnx.lock"), "w") as stream:
+            stream.write("lock\n")
+    if "add-engine" in behaviours:
+        with open(os.path.join(engines, f"built-by-{os.getpid()}.engine"), "w") as stream:
+            stream.write("engine\n")
     emit(f"HStream diagnostics: {state_home}/hstream/diagnostics/run-{time.time_ns()}-hstream-cli-"
          + "".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") for _ in range(6)))
     if "say-signals" in behaviours:
@@ -170,13 +196,23 @@ def release():
 registry = os.path.join(os.environ.get("HSTREAM_RUNTIME_CACHE_DIR", ""), "stand-in-registry.bin")
 if os.environ.get("HSTREAM_RUNTIME_CACHE_DIR") and not os.path.exists(registry):
     # The registry of plugins is built once in a runtime cache. The scanner that builds it is another process,
-    # and complains of the plugins of the host's SDK that do not load.
-    for plugin in ("/opt/sdk/lib/gst-plugins/libnvdsgst_inferserver.so", "/usr/lib/gstreamer-1.0/sdk/libnvdsgst_inferserver.so"):
+    # and complains of the two copies of the SDK's inference-server plugin, which do not load on the host.
+    for plugin in ("/opt/nvidia/deepstream/deepstream/lib/gst-plugins/libnvdsgst_inferserver.so",
+                   "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/deepstream/libnvdsgst_inferserver.so"):
         complaint("GStreamer", f"Failed to load plugin '{plugin}': libgrpcclient.so: cannot open shared object file: "
                   "No such file or directory", process=f"gst-plugin-scanner:{os.getpid() + 1}", level="WARNING")
+    if "scanner-plugin" in behaviours:
+        complaint("GStreamer", "Failed to load plugin '/build/bin/src/gst-plugins/gst-fieldmask/libnvdsgst_dsfieldmask.so': "
+                  "undefined symbol: _ZN2hm9fieldmask4LoadEv", process=f"gst-plugin-scanner:{os.getpid() + 1}", level="WARNING")
+    if "scanner-critical" in behaviours:
+        complaint("GLib-GObject", "g_object_class_install_property: assertion 'class->set_property != NULL' failed",
+                  process=f"gst-plugin-scanner:{os.getpid() + 1}")
     with open(registry, "w") as stream:
         stream.write("registry\n")
 
+if "early-critical" in behaviours:
+    # GLib names a process `process` until the program has set its name.
+    complaint("GLib-GObject", "g_object_unref: assertion 'G_IS_OBJECT (object)' failed", process=f"process:{os.getpid()}")
 emit(f"HSTREAM_TIMING scope=startup step=process ms={milliseconds()}")
 emit(f"HSTREAM_TIMING scope=startup step=runtime-init ms={milliseconds()}")
 

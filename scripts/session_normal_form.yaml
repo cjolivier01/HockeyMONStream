@@ -54,7 +54,8 @@
 #
 # `known_failures` are ways the application fails at master, each with a date. A recording that did not run
 # to its session's end and shows one is set aside as that failure, whatever the base of a comparison held.
-# An entry goes when its failure is fixed.
+# An entry says in its name from which commit master no longer has its failure, once it is fixed, and stays
+# while a base before that commit can still be recorded.
 
 records:
   # --- A start -------------------------------------------------------------------------------------------
@@ -294,12 +295,15 @@ lines:
     why: >-
       Where this run's diagnostics went: under the run's state directory, in a directory the application
       names for the time and a random word. That name is another in every run.
-  - match: '^\*\*PERF: '
+  - match: '^\*\*PERF:  (?:Output FPS \(Avg\)\tProgress\tRemaining\tETA\tSpeed\t|\d+\.\d\d \(\d+\.\d\d\)\t(?: \| Video \d+:\d\d:\d\d/(?:--:--:--|\d+:\d\d:\d\d) \| Left (?:--:--:--|\d+:\d\d:\d\d) \| ETA (?:--:--:--|\d+:\d\d:\d\d) \| (?:warming up|\d+\.\d\dx)(?: \| \[=*-*\] +\d+\.\d%)?)?)$'
     keep: false
     why: >-
-      The terminal's own progress display, one line with each progress record. How many of these come
-      follows how fast the host is, as with the progress records, which say the same and have rules of
-      their own: one of the two recordings of `bounded-run` of round 1 kept here has one and the other none.
+      The terminal's own progress display, one line with each progress record and a heading: the rate, and
+      where it has them the place in the video, what is left, the time to the end, the speed and a bar.
+      How many of these come follows how fast the host is, as with the progress records, which say the same
+      and have rules of their own: one of the two recordings of `bounded-run` of round 1 kept here has one
+      and the other none. The rule is for these lines whole: another line that begins `**PERF:` is not one
+      of them and is not dropped.
   - match: '^\*\* INFO: <{source}>: Pipeline (?:ready|running|paused|stopped)$'
     why: >-
       The pipeline's state as the application saw it, whatever function prints it. A `p` or an `r` key
@@ -324,22 +328,45 @@ lines:
     why: >-
       This one complaint of GStreamer's in the application's process comes and goes at one build: of the two
       recordings of `mute` kept here one has it and the other has not, and docs/session-comparison.md
-      counts it over every recording made. It is dropped however often it comes. Every other complaint of
-      the application's process is kept by the next rule.
-  - match: '^\(hstream-cli:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
-    why: >-
-      What GLib and GStreamer complain of in the application's process, which they name `hstream-cli`: a
-      programming error there, or a property an element does not have. The process's number and the time of
-      day are not the complaint. Another process's complaint is none of this rule's.
-  - match: '^\(gst-plugin-scanner:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
+      counts it over every recording made. It is dropped however often it comes. Every other complaint is
+      kept by the rule after the next.
+  - match: '^\(gst-plugin-scanner:{pid}\): GStreamer-WARNING \*\*: {time}: Failed to load plugin ''(?:/opt/nvidia/deepstream/deepstream/lib/gst-plugins|/usr/lib/(?:x86_64|aarch64)-linux-gnu/gstreamer-1\.0/deepstream)/libnvdsgst_inferserver\.so'': libgrpcclient\.so: cannot open shared object file: No such file or directory$'
     keep: false
     why: >-
-      What GStreamer's plugin scanner complains of. The scanner is a process of GStreamer's own, which runs
-      when GStreamer builds its registry of plugins or builds it again, and not otherwise: the first launch
-      in a new work directory has it, and names the plugins of the host's SDK that do not load there. Of the
-      recordings of `seek` kept here, the one made first in a new work directory has two such lines and the
-      others have none. What the scanner says is none of the application's: it is dropped, and `compare`
-      lists it when one side alone has it.
+      Two lines of GStreamer's plugin scanner, and no other: the SDK's inference-server plugin, at each of
+      the two places a host has it, does not load, because the host has no Triton client library. The
+      second place is named for the machine's kind, the RTX 4090 host's or the Jetson's. The scanner is a
+      process of GStreamer's own, which runs when GStreamer builds its registry of plugins and not
+      otherwise, so the first launch in a new work directory prints the two lines and no later one does:
+      of the recordings of `seek` kept here for the RTX 4090, the one made first in a new work directory
+      has them and the others have none, and so has the first of the two of `keys` kept as the Jetson's
+      first launch. Anything else the scanner says is kept by the next rule: a plugin of the build itself
+      that does not load, or a programming error.
+  - match: '^(?:\*\* )?\([^()]+:{pid}\): (?:[\w.-]+-)?(?:ERROR|CRITICAL|WARNING) \*\*: {time}: '
+    why: >-
+      What GLib and GStreamer complain of, in whatever process: a programming error, a property an element
+      does not have, a plugin that does not load. A line is this by its form. The name in it is not asked:
+      GLib names the application `process` until the application has set its program's name and
+      `hstream-cli` after that, and a helper and the plugin scanner have names of their own. The process's
+      number and the time of day are not the complaint.
+  - match: '^(?:ERROR|WARNING): '
+    why: >-
+      What the SDK's elements report as an error or a warning in their own words, TensorRT's and CUDA's
+      under the detector among them.
+  - match: '^\[(?:ERROR|WARN )\] {date} '
+    why: >-
+      A line of NVIDIA's vision library's log, which is how a CUDA error under the tracker reads. The day
+      and the time of day are not the error.
+  - match: '^terminate called '
+    why: The C++ runtime ended the process for an exception nothing caught.
+  - match: '^=={pid}==(?:ERROR|WARNING): [A-Za-z]+Sanitizer: '
+    why: The first line of a sanitizer's report. The process's number is not the report.
+  - match: '^SUMMARY: [A-Za-z]+Sanitizer: '
+    why: The last line of a sanitizer's report, which names the kind of error and where it is.
+  - match: '^(?:Segmentation fault|Aborted|Bus error|Illegal instruction|Floating point exception)(?: \(core dumped\))?$'
+    why: A process of the run that a signal of its own ended, as the shell that started it reports it.
+  - match: '^Traceback \(most recent call last\):$'
+    why: A helper written in Python ended in an error.
   - match: '^Source file error: '
     why: Which camera's file the error is about.
   - match: '^runtime '
@@ -393,7 +420,7 @@ lines:
       and reads by its name.
 
 known_failures:
-  - name: the crash of a browser's seek at master
+  - name: the crash of a browser's seek, at master before 883f9d28d
     since: '2026-12-25'
     end: signal SIGSEGV
     step: '^wait /\^HSTREAM_PREVIEW_SEEK '
@@ -407,4 +434,8 @@ known_failures:
       ten: at the wait for the seek's completion, after the seek's publication and the `Pipeline running`
       that follows it, and before any `HSTREAM_SEEK_TIMING`. 9 of 96 recordings of the base build had it
       on December 25, 2026, and 4 of 32 of builds with one unrelated edit. A recording that ends this way
-      is that failure, in a base and in a head alike. This entry goes when the crash is fixed.
+      is that failure, in a base and in a head alike. Master no longer has the crash from commit 883f9d28d
+      on, where a seek's reset of the preview target closes and reopens the encoder's device
+      (https://github.com/cjolivier01/HockeyMONStream/pull/736). The entry is for recordings of a base
+      before that commit and stays for them: the tool cannot tell a base's commit, so a `known:` line of a
+      base that holds it is a crash that has come back.

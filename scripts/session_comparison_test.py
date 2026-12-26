@@ -40,7 +40,7 @@ TABLE = sessions.load_table()
 def recording(printed="", name="made-up", steps=(("exit within 60 s", "ended"),), end="status 0", **more):
     """A recording as `record` leaves it, from what a case wants to say about it."""
     value = {
-        "format": 2,
+        "format": sessions.FORMATS[-1],
         "session": {"name": name, "sha256": "0" * 64, "description": ""},
         "lines": [],
         # A step is (what it is, what it came to), and for a wait that found its line, that line's number.
@@ -79,6 +79,61 @@ def lane(printed, **more):
 # --- What a session file and the table may say -----------------------------------------------------------------------
 
 
+class Raw:
+    """Text put into a session file as it is: what a case wants to say in a way the file's language has not."""
+
+    def __init__(self, text):
+        self.text = text
+
+
+def written(value, indent=0):
+    """A value as a session file writes it: a mapping and a list in block style, a string in single quotes.
+
+    A string with a sign that is not printable ASCII cannot be written in the file's language at all: it is
+    written in double quotes with JSON's escapes, which the reader refuses for the escape or for the byte.
+    """
+    pad = "  " * indent
+    if isinstance(value, Raw):
+        return value.text
+    if isinstance(value, dict):
+        lines = []
+        for key, member in value.items():
+            name = key.text if isinstance(key, Raw) else str(key)
+            if isinstance(member, (dict, list)) and member:
+                lines.append(f"{pad}{name}:\n{written(member, indent + 1)}")
+            else:
+                lines.append(f"{pad}{name}: {written(member, indent + 1)}")
+        return "\n".join(lines)
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        lines = []
+        for member in value:
+            if isinstance(member, dict) and member:
+                lines.append(f"{pad}- {written(member, indent + 1).lstrip()}")
+            elif isinstance(member, list) and member:
+                lines.append(f"{pad}-\n{written(member, indent + 1)}")
+            else:
+                lines.append(f"{pad}- {written(member, indent + 1)}")
+        return "\n".join(lines)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, dict):
+        return "{}"
+    if all(" " <= sign <= "~" for sign in value):
+        return "'" + value.replace("'", "''") + "'"
+    return json.dumps(value)
+
+
+def unwritable(text):
+    """Whether a string holds a sign the file's language has no way to write."""
+    return not all(" " <= sign <= "~" for sign in text)
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -87,13 +142,23 @@ class Files(unittest.TestCase):
 
     def session(self, text):
         path = self.directory / "case.yaml"
-        path.write_text(textwrap.dedent(text))
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(textwrap.dedent(text) if isinstance(text, str) else written(text) + "\n")
         return sessions.load_session(path)
 
     def refused(self, text, said):
         with self.assertRaises(sessions.Refused) as refusal:
             self.session(text)
         self.assertIn(said, str(refusal.exception))
+        # A refusal is one line, and it says where: the line and the column, or how long the file is.
+        self.assertNotIn("\n", str(refusal.exception))
+        self.assertRegex(str(refusal.exception), r"case\.yaml: (line \d+, column \d+: |a session file is at most )")
+        return str(refusal.exception)
+
+
+LAUNCH = "launch:\n  arguments: []\n"
 
 
 class SessionFile(Files):
@@ -103,7 +168,8 @@ class SessionFile(Files):
           desktop: true
           game: true
           arguments: ["--enable-sources=URI-MULTIPLE"]
-          environment: {HSTREAM_RENDER_AUDIO_MUTED: "1"}
+          environment:
+            HSTREAM_RENDER_AUDIO_MUTED: "1"
         steps:
           - wait: 'Pipeline running$'
             within: 5
@@ -124,11 +190,12 @@ class SessionFile(Files):
         self.assertTrue(session["desktop"])
         self.assertTrue(session["game"])
         self.assertEqual(session["arguments"], ["--enable-sources=URI-MULTIPLE"])
+        self.assertEqual(session["environment"], {"HSTREAM_RENDER_AUDIO_MUTED": "1"})
         self.assertEqual([step["kind"] for step in session["steps"]],
                          ["wait", "send", "signal", "idle", "remove", "close", "exit"])
         self.assertEqual(len(session["sha256"]), 64)
         self.assertFalse(self.session(self.launch([]))["game"])
-        self.refused("launch: {arguments: [], game: 1}\nsteps:\n  - exit: 1\n", "launch.game is true or false")
+        self.refused("launch:\n  arguments: []\n  game: 1\nsteps:\n  - exit: 1\n", "launch.game is true or false")
 
     def test_every_session_in_the_repository_is_read(self):
         found = sorted((HERE / "sessions").glob("*.yaml"))
@@ -149,59 +216,64 @@ class SessionFile(Files):
         self.assertEqual(without_a_game, {"version", "runtime-info", "backend"})
 
     def test_a_wait_has_a_deadline(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - wait: 'x'\n  - exit: 1\n", "a deadline")
+        self.refused(LAUNCH + "steps:\n  - wait: 'x'\n  - exit: 1\n", "a deadline")
 
     def test_a_wait_is_a_pattern_that_compiles(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - wait: '('\n    within: 1\n  - exit: 1\n", "step 1")
+        self.refused(LAUNCH + "steps:\n  - wait: '('\n    within: 1\n  - exit: 1\n", "step 1")
 
     def test_a_session_ends_with_its_one_exit(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - send: q\n", "ends with its one exit")
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\n  - exit: 1\n", "ends with its one exit")
+        self.refused(LAUNCH + "steps:\n  - send: q\n", "ends with its one exit")
+        self.refused(LAUNCH + "steps:\n  - exit: 1\n  - exit: 1\n", "ends with its one exit")
 
     def test_an_unknown_step_or_key_is_refused(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - sleep: 1\n  - exit: 1\n", "a step is one of")
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\ntimeout: 3\n", "unknown key timeout")
-        self.refused("launch: {arguments: [], shell: true}\nsteps:\n  - exit: 1\n", "unknown key shell")
-        self.refused("launch: {arguments: []}\nsteps:\n  - send: q\n    within: 3\n  - exit: 1\n", "unknown key within")
+        self.refused(LAUNCH + "steps:\n  - sleep: 1\n  - exit: 1\n", "a step is one of")
+        self.refused(LAUNCH + "steps:\n  - exit: 1\ntimeout: 3\n", "unknown key timeout")
+        self.refused("launch:\n  arguments: []\n  shell: true\nsteps:\n  - exit: 1\n", "unknown key shell")
+        self.refused(LAUNCH + "steps:\n  - send: q\n    within: 3\n  - exit: 1\n", "unknown key within")
+        # Many unknown keys are named by the first few of them.
+        said = self.refused(LAUNCH + "steps:\n  - exit: 1\n" + "".join(f"k{number}: v\n" for number in range(50)),
+                            "a session: unknown key k0, k1, k2, k3 and 46 more")
+        self.assertLess(len(said), 200)
 
     def test_a_signal_is_one_the_desktop_sends(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - signal: KILL\n  - exit: 1\n", "signal is one of")
+        self.refused(LAUNCH + "steps:\n  - signal: KILL\n  - exit: 1\n", "signal is one of")
 
     def test_remove_names_a_chapter_and_no_path(self):
-        self.refused("launch: {arguments: []}\nsteps:\n  - remove: ../state\n  - exit: 1\n", "name of a chapter")
+        self.refused(LAUNCH + "steps:\n  - remove: ../state\n  - exit: 1\n", "name of a chapter")
 
     def test_a_session_sets_only_the_environment_the_recorder_allows(self):
         # Where the game, the output, the settings, the caches and the home are is the recorder's to say: a
         # session that named one of these ran its application on a game outside the work directory.
         for name in ("HM_GAME_DIR", "HM_OUTPUT_WORK_DIR", "HM_CONFIG_ROOT", "HOME", "PATH", "USER", "LOGNAME", "LANG",
-                     "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+                     "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME",
                      "HSTREAM_USER_CONFIG_SNAPSHOT", "HSTREAM_RUNTIME_CACHE_DIR", "HSTREAM_TENSORRT_CACHE_DIR",
                      "HSTREAM_SCOREBOARD_BROWSER", "HSTREAM_UI_PARENT_PID", "ALSA_CONFIG_PATH", "DISPLAY", "XAUTHORITY",
                      "LD_LIBRARY_PATH", "LD_PRELOAD", "GST_PLUGIN_PATH", "GST_REGISTRY", "HSTREAM_GST_REGISTRY_DIR",
                      "HSTREAM_JOB_MANAGED_RUNTIME", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "HSTREAM_UI_PREVIEW_WINDOWS",
-                     "ANOTHER_NAME"):
+                     "CUDA_CACHE_PATH", "CUDA_VISIBLE_DEVICES", "HSTREAM_ASSET_ROOTS", sessions.MARK, "ANOTHER_NAME"):
             with self.subTest(name=name):
-                self.refused(self.launch([], f"  environment: {{{name}: '1'}}\n"), f"launch.environment sets {name}")
+                self.refused(self.launch([], f"  environment:\n    {name}: '1'\n"), f"launch.environment sets {name}")
 
     def test_the_environment_a_session_may_set_is_three_flags_by_name(self):
         # The list is held here by name: a fourth name is a change of what a session may do to its application.
         self.assertEqual(sorted(sessions.SESSION_ENVIRONMENT),
                          ["HSTREAM_RENDER_AUDIO_MUTED", "HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_UI_PREVIEW_RINK_MAP"])
-        for name, good, bad in (("HSTREAM_RENDER_AUDIO_MUTED", ("0", "1"), ("2", "", "/somewhere", "yes")),
-                                ("HSTREAM_UI_PREVIEW_OVERLAYS", ("", "players", "players,play,rink"),
-                                 ("/somewhere", "players,", "a b", "Players", "../x")),
-                                ("HSTREAM_UI_PREVIEW_RINK_MAP", ("0", "1"), ("2", "", "/somewhere"))):
+        for name, good, bad in (("HSTREAM_RENDER_AUDIO_MUTED", ("0", "1"), ("2", "", "/somewhere", "yes", "01", " 1", "$X", "~")),
+                                ("HSTREAM_UI_PREVIEW_OVERLAYS", ("", "players", "players,play,rink", ",".join(["rink"] * 8)),
+                                 ("/somewhere", "players,", ",players", "a b", "Players", "../x", "$HOME", "x1", "a" * 17,
+                                  ",".join(["rink"] * 9))),
+                                ("HSTREAM_UI_PREVIEW_RINK_MAP", ("0", "1"), ("2", "", "/somewhere", "-1", "1.0"))):
             for value in good:
                 with self.subTest(name=name, value=value):
-                    session = self.session(self.launch([], f"  environment: {{{name}: {json.dumps(value)}}}\n"))
+                    session = self.session(self.launch([], f"  environment:\n    {name}: {written(value)}\n"))
                     self.assertEqual(session["environment"], {name: value})
             for value in bad:
                 with self.subTest(name=name, value=value):
-                    self.refused(self.launch([], f"  environment: {{{name}: {json.dumps(value)}}}\n"),
+                    self.refused(self.launch([], f"  environment:\n    {name}: {written(value)}\n"),
                                  f"launch.environment gives {name} the value")
 
     def test_the_game_is_the_recorders_to_name_in_every_spelling(self):
-        # Every way the applications' option tables take the game, and the forms a reviewer ran: a relative
+        # Every way the applications' option tables take the game, and the forms that were tried: a relative
         # path out of the recorder's directory, an absolute one, and a clean of a game elsewhere.
         for arguments in (["-g", "../../Videos/real-game", "--clean"],
                           ["-g", "/somewhere/Videos/real-game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "-t", "1"],
@@ -233,13 +305,21 @@ class SessionFile(Files):
                 (["--stand-in=crash"], "is not an option a session may give"),
                 (["session"], "session is not an option a session may give"),
                 (["--enable-sources=URI"], "--enable-sources takes"),
-                (["--enable-sinks=FILE"], "--enable-sinks takes sinks of"),
-                (["--enable-sinks=FAKE,/somewhere"], "--enable-sinks takes sinks of"),
+                (["--enable-sinks=FILE"], "--enable-sinks takes one to four sinks of"),
+                (["--enable-sinks=FAKE,/somewhere"], "--enable-sinks takes one to four sinks of"),
+                (["--enable-sinks=FAKE,RENDER,WEBRTC,FAKE,RENDER"], "--enable-sinks takes one to four sinks of"),
                 (["--start-time=/somewhere"], "--start-time takes a time"),
+                (["--start-time=" + "1" * 8], "--start-time takes a time"),
+                (["--start-time=1.2345"], "--start-time takes a time"),
+                (["--start-time=007"], "--start-time takes a time"),
                 (["--ui-preview-windows=program:77"], "takes the recorder's windows, {windows}"),
-                (["--ui-preview-active=../x"], "--ui-preview-active takes a channel's name"),
+                (["--ui-preview-active=../x"], "--ui-preview-active takes a channel"),
+                (["--ui-preview-active=overview"], "--ui-preview-active takes a channel"),
+                (["--ui-preview-active=source128"], "--ui-preview-active takes a channel"),
                 (["--web-preview-run-id=/somewhere"], "--web-preview-run-id takes a run's identifier"),
-                (["-t", "soon"], "-t takes whole seconds"),
+                (["--web-preview-run-id=5D0F2E0C-6A41-4A52-9D3B-0C1F8E7A9B10"], "--web-preview-run-id takes a run's identifier, in small letters"),
+                (["-t", "soon"], "-t takes whole seconds"), (["-t", "0"], "-t takes whole seconds"),
+                (["-t", "05"], "-t takes whole seconds"), (["-t", "1234567"], "-t takes whole seconds"),
                 (["-t"], "nothing follows it"),
                 (["-t=5"], "is not an option a session may give"),
                 (["--clean=1"], "is not an option a session may give")):
@@ -252,7 +332,8 @@ class SessionFile(Files):
                 "--options=pipeline.hmaudio.enable=1", "--options=runtime.gpu_memory_profile=low",
                 "--options=pipeline.sink4.webrtc-port={port}"]
         self.assertEqual(self.session(self.launch(good, "  port: true\n  windows: [program]\n"))["arguments"], good)
-        for one in ("--enable-sinks=FAKE", "--enable-sinks=WEBRTC", "--start-time=60", "--start-time=60.25"):
+        for one in ("--enable-sinks=FAKE", "--enable-sinks=WEBRTC", "--start-time=60", "--start-time=60.25", "--start-time=0",
+                    "--start-time=1:02:03.5", "--ui-preview-active=none", "--ui-preview-active=source127"):
             self.assertEqual(self.session(self.launch([one]))["arguments"], [one])
 
     def test_an_option_is_given_once(self):
@@ -267,11 +348,18 @@ class SessionFile(Files):
         self.session(self.launch(["--options=telemetry.enabled=0", "--options=pipeline.hmaudio.enable=1"]))
 
     def test_a_value_is_told_in_ascii(self):
-        # A digit of another script is a digit to a pattern that is not held to ASCII, and no number to the application.
-        for arguments in (["-t", "\u0665"], ["--start-time=\u0666\u0660"], ["--options=telemetry.enabled=\u0661"]):
-            with self.subTest(arguments=arguments):
-                self.refused(self.launch(arguments), " takes ")
-        self.refused(self.launch([], "  environment: {HSTREAM_RENDER_AUDIO_MUTED: \"\u0661\"}\n"), "gives HSTREAM_RENDER_AUDIO_MUTED the value")
+        # A digit of another script is a digit to a pattern that is not held to ASCII, and no number to the
+        # application. A file cannot hold one at all, and the kinds are held to ASCII by themselves too.
+        for text in ("٥", "٦٠", "１", "é"):
+            with self.subTest(text=text):
+                self.refused(self.launch(["-t", "5"]).replace('"5"', f'"{text}"'), "a byte that is not ASCII")
+                self.refused(self.launch(["-t", text]), "an escape other than")
+                for _, pattern in list(sessions.VALUED.values()) + list(sessions.SEPARATE.values()) + list(sessions.SETTINGS.values()):
+                    self.assertFalse(sessions.of_kind(pattern, text))
+        self.assertTrue(sessions.of_kind(r"\d", "5"))
+        self.assertFalse(sessions.of_kind(r"\d", "٥"))
+        self.assertFalse(sessions.of_kind(r"\d", 5))
+        self.assertFalse(sessions.of_kind(r"\d", None))
 
     def test_the_options_a_session_may_give_are_these_by_name(self):
         # Held by name: one more option is one more thing a session may do to its application, and none of
@@ -284,9 +372,13 @@ class SessionFile(Files):
         self.assertEqual(sorted(sessions.SETTINGS), ["pipeline.hmaudio.enable", "pipeline.sink4.webrtc-port",
                                                      "runtime.gpu_memory_profile", "telemetry.enabled"])
         self.assertEqual(sessions.SINKS, ("FAKE", "RENDER", "WEBRTC", "ENCODE_PROGRAM_4K_FILE"))
-        for kind, pattern in list(sessions.VALUED.values()) + list(sessions.SEPARATE.values()) + list(sessions.SETTINGS.values()):
+        for kind, pattern in (list(sessions.VALUED.values()) + list(sessions.SEPARATE.values()) + list(sessions.SETTINGS.values())
+                              + list(sessions.SESSION_ENVIRONMENT.values())):
             for path in ("/somewhere", "../x", "file:///x", "a/b", "~"):
                 self.assertIsNone(re.fullmatch(pattern, path), f"{kind} takes {path}")
+            # Every value has a longest length: no argument can outgrow a command line.
+            for long in ("1" * 200, "a" * 200, "FAKE," * 60 + "FAKE", "1:" + "00:" * 60 + "00", "players," * 40 + "rink"):
+                self.assertIsNone(re.fullmatch(pattern, long), f"{kind} takes {len(long)} characters")
 
     RUN = "5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10"
     REQUEST = f'{{"version":1,"run":"{RUN}","stage":0,"topology":"1","requestId":"7"'
@@ -299,7 +391,7 @@ class SessionFile(Files):
 
     def steps(self, *steps, **more):
         """A session file of these steps and its exit."""
-        return yaml.safe_dump({"launch": {"arguments": []}, "steps": list(steps) + [{"exit": 1}]} | more)
+        return {"launch": {"arguments": []}, "steps": list(steps) + [{"exit": 1}]} | more
 
     def test_a_step_that_changes_where_the_run_is_is_followed_by_its_answer_and_a_wait_for_progress(self):
         progress, key = self.PROGRESS, {"send": "q"}
@@ -332,6 +424,29 @@ class SessionFile(Files):
         self.session(self.steps({"send": "p"}, send, answer, {"send": "r"}, progress, key))
         # Any other command changes nothing of where the run is.
         self.session(self.steps({"send": "@set-render-audio-muted 1"}, {"send": "@reset-progress-rate 3"}, key))
+
+    def test_a_value_sent_to_be_refused_is_followed_by_the_wait_for_the_refusal(self):
+        # The mute takes 0 or 1. A session may send it 2, which the application refuses, and then says so itself:
+        # the step after it is the wait for the refusal, in its one spelling.
+        send, refusal = {"send": "@set-render-audio-muted 2"}, {"wait": "^runtime command failed: set-render-audio-muted", "within": 5}
+        step = self.session(self.steps(send, refusal))["steps"][0]
+        self.assertEqual((step["text"], step["refusal"]), ("@set-render-audio-muted 2\n", refusal["wait"]))
+        said = "sends a value the application refuses, and the step after it is not the wait for the refusal"
+        for after in ([], [{"send": "q"}], [{"wait": "^runtime command failed", "within": 5}], [{"idle": 1}, refusal],
+                      [{"wait": refusal["wait"] + "|.", "within": 5}], [{"wait": " " + refusal["wait"], "within": 5}]):
+            with self.subTest(after=after):
+                self.refused(self.steps(send, *after), "step 1 " + said)
+        self.refused(self.steps({"send": "q"}, send), "step 2 " + said)
+        # The flag's own two values need no such wait, and no other value is one a session may send.
+        for value in ("0", "1"):
+            self.assertNotIn("refusal", self.session(self.steps({"send": "@set-render-audio-muted " + value}))["steps"][0])
+        for value in ("3", "02", "-1", "true", "22"):
+            self.refused(self.steps({"send": "@set-render-audio-muted " + value}, refusal), "muted is 0 or 1")
+        self.assertEqual({name: command["refused"] for name, command in sessions.COMMANDS.items() if "refused" in command},
+                         {"set-render-audio-muted": {"muted": ("2", "^runtime command failed: set-render-audio-muted")}})
+        # The session of the repository that does this says so.
+        mute = sessions.load_session(HERE / "sessions" / "mute.yaml")["steps"]
+        self.assertEqual([step["text"] for step in mute if step.get("refusal")], ["@set-render-audio-muted 2\n"])
 
     def test_every_session_in_the_repository_waits_for_progress_after_each_seek(self):
         # The rule is the tool's, held over the sessions there are: each seek of each session, the wait for its
@@ -368,43 +483,61 @@ class SessionFile(Files):
         # What drops a line, takes a value out of one or lets one move is the table's to say, where the kept
         # recordings are asked for its evidence. A session's rule has a pattern and a reason.
         def lines(*rules):
-            return yaml.safe_dump({"launch": {"arguments": []}, "lines": list(rules), "steps": [{"exit": 1}]})
+            return {"launch": {"arguments": []}, "lines": list(rules), "steps": [{"exit": 1}]}
 
         good = {"match": "^nvidia$", "why": "the answer"}
         self.assertEqual(self.session(lines(good))["lines"], [good])
+        self.assertEqual(self.session(lines(good, {"match": "^x{2,3}$", "why": "braces that are no kind"}))["lines"][1]["match"], "^x{2,3}$")
         for more in ({"keep": False}, {"keep": True}, {"lane": "x", "from": "a", "until": "b"}, {"from": "a"}, {"until": "a"},
-                     {"past": "a"}, {"adjacent_in_any_order": True}, {"when": "x"}, {"measured": {}}, {"anything": 1}):
+                     {"past": "a"}, {"adjacent_in_any_order": True}, {"when": "x"}, {"measured": "x"}, {"anything": 1}):
             with self.subTest(more=more):
-                self.refused(lines(good | more), "a session's line rule is a pattern, `match`, and why the line is kept")
-        for less in ({"match": "^nvidia$"}, {"why": "the answer"}, {"match": "", "why": "x"}, {"match": "x", "why": ""},
-                     {"match": 7, "why": "x"}, {"match": "x", "why": 7}):
+                self.refused(lines(good | more), "line rule 1: a session's line rule is a pattern, `match`, and why the line is kept")
+        for less in ({"match": "^nvidia$"}, {"why": "the answer"}, {"match": "", "why": "x"}, {"match": "x", "why": ""}):
             with self.subTest(less=less):
                 self.refused(lines(less), "a session's line rule is a pattern, `match`, and why the line is kept")
+        self.refused(lines({"match": 7, "why": "x"}), "line rule 1: match is a string, and '7' written plain is a number")
+        self.refused(lines({"match": "x", "why": 7}), "line rule 1: why is a string, and '7' written plain is a number")
+        self.refused(lines({"match": "x", "why": True}), "line rule 1: why is a string")
         for kind in sessions.KINDS:
-            self.refused(lines({"match": "^x {" + kind + "}$", "why": "x"}), "takes a value out of the line, which only the table")
+            self.refused(lines({"match": "^x {" + kind + "}$", "why": "x"}), "is taken out of the line, which only the table")
+        # A name in braces that is no kind is one the comparison could not apply: it is refused where it is read.
+        for name in ("port", "windows", "foo_bar", "game"):
+            self.refused(lines(good, {"match": "^listening on {" + name + "}$", "why": "x"}),
+                         f"line rule 2: {{{name}}} is not a kind of value a line rule may take out")
         self.refused(lines({"match": "(", "why": "x"}), "line rule 1")
-        self.refused(lines("^nvidia$"), "a rule is a mapping")
-        self.refused(yaml.safe_dump({"launch": {"arguments": []}, "lines": {"match": "x"}, "steps": [{"exit": 1}]}),
-                     "a list of line rules")
+        self.refused(lines("^nvidia$"), "line rule 1: a session's line rule is a pattern")
+        self.refused({"launch": {"arguments": []}, "lines": {"match": "x"}, "steps": [{"exit": 1}]}, "lines is a list in block style")
+        self.refused(LAUNCH + "lines: []\nsteps:\n  - exit: 1\n", "lines is a list in block style")
         # Every session of the repository that has rules of its own has them in this form.
         own = {path.stem: sessions.load_session(path)["lines"] for path in (HERE / "sessions").glob("*.yaml")}
         self.assertEqual(sorted(name for name, rules in own.items() if rules), ["backend", "runtime-info", "version"])
         for rules in own.values():
             for rule in rules:
                 self.assertEqual(sorted(rule), ["match", "why"])
+        # What a recording says of its session's rules is held to the same, when the recording is read.
+        with self.assertRaises(sessions.Refused) as refusal:
+            sessions.session_lines([good, {"match": "{port}", "why": "x"}], "a recording")
+        self.assertIn("a recording: line rule 2: {port} is not a kind", str(refusal.exception))
+        with self.assertRaises(sessions.Refused):
+            sessions.session_lines([good] * 33, "a recording")
+        self.assertEqual(sessions.session_lines([good] * 32, "a recording"), [good] * 32)
+        with self.assertRaises(sessions.Refused):
+            sessions.session_lines("x", "a recording")
 
     def test_a_send_is_one_key_or_one_command_of_the_list(self):
         for key in sessions.KEYS:
             self.assertEqual(self.session(self.steps({"send": key}))["steps"][0], {"kind": "send", "key": key, "text": key})
         # Each command of the list in its one spelling: what is written is that text and a line end.
         good = ["@process-pause 1", "@process-resume 1", "@reset-progress-rate 1",
-                "@set-render-audio-muted 2", "@set-preview-active stitched 3", "@set-preview-overlays 1 1 0 1",
-                "@set-player-drawing 1 0", "@inspect-pipeline 9 -1 2", "@set-property playcropper0 exposure=0.1",
+                "@set-render-audio-muted 1", "@set-preview-active stitched 3", "@set-preview-active none 5",
+                "@set-preview-active source0 4", "@set-preview-overlays 1 1 0 1",
+                "@set-player-drawing 1 0", "@set-player-drawing 2 31", "@inspect-pipeline 9 -1 2", "@inspect-pipeline 9 0 1",
+                "@set-property playcropper0 exposure=0.1",
                 "@set-property nosuch0 exposure=-1", "@set-property playcropper0 scoreboard-position=upper-center",
                 "@set-property dsplaytracker0 fixed-edge-rotation-angle=12.5",
-                "@preview-route " + self.REQUEST + ',"operation":"2","channel":"stitched"}',
-                "@preview-overlays " + self.REQUEST + ',"generation":"1","players":true,"play":false,"rink":true}',
-                "@preview-overlays-query " + self.REQUEST + "}"]
+                "@preview-route " + self.REQUEST.replace('"7"', '"route-1"') + ',"operation":"2","channel":"stitched"}',
+                "@preview-overlays " + self.REQUEST.replace('"7"', '"overlay-1"') + ',"generation":"1","players":true,"play":false,"rink":true}',
+                "@preview-overlays-query " + self.REQUEST.replace('"7"', '"query-1"') + "}"]
         for text in good:
             with self.subTest(send=text):
                 step = self.session(self.steps({"send": text}))["steps"][0]
@@ -412,27 +545,38 @@ class SessionFile(Files):
                 self.assertEqual(sessions.shown(step), "send " + json.dumps(text + "\n"))
         # The three that change where the run is are read with their waits, in the case above.
         self.assertEqual({text.split()[0][1:] for text in good} | {"seek", "seek-relative", "preview-seek"}, set(sessions.COMMANDS))
-        # Every spelling a reviewer sent a seek in, each read without a wait for progress before this: a blank
+        # Every spelling a seek was once sent in, each read then without a wait for progress: a blank
         # or a tab after the `@`, a key or a line end before it, a line end after it, another command before
-        # it in one send, and the command in two sends.
+        # it in one send, and the command in two sends. A line end, a tab or any other sign that is not
+        # printable ASCII cannot be written in a session file at all.
         seek = "@seek 20000000000 1"
-        for text in ("seek 20000000000 1", "p" + seek, "\n" + seek, "pq", "q\n", "x", " ", "\n", "P", " " + seek):
+        for text in ("seek 20000000000 1", "p" + seek, "\n" + seek, "pq", "q\n", "x", " ", "\n", "P", " " + seek, "c", "z", "0", "\x03"):
             with self.subTest(send=text):
-                self.refused(self.steps({"send": text}), f"`@NAME ARGUMENT...`, and {text!r} is neither")
+                self.refused(self.steps({"send": text}),
+                             "an escape other than" if unwritable(text) else f"`@NAME ARGUMENT...`, and {text!r} is neither")
         for text in ("@ seek 20000000000 1", "@\tseek 20000000000 1", "p" + seek, "\n" + seek, seek + "\n", seek + "\r",
                      "@set-render-audio-muted 1\n" + seek, "@seek 20000000000", " 1", "@seek", "@", seek + " ", " " + seek,
                      "@seek  20000000000 1", "@seek\t20000000000 1", "@seek 20000000000\t1", "@SEEK 20000000000 1",
                      "seek 20000000000 1", "@seek 20000000000 1 1", "@seek 2e10 1", "@seek +20000000000 1",
                      "@seek 20000000000 -1", "@seek ٢ 1", "@seek {port} 1", "@seek-relative 1.5 2", "pq", "q\n",
-                     "x", "", " ", "\n", "P"):
+                     "x", "", " ", "\n", "P", "@seek 020000000000 1", "@seek 20000000000 0", "@seek 20000000000 01",
+                     "@seek 1234567890123456789 1", "@seek-relative 0 2", "@seek-relative -0 2", "@seek-relative 05 2",
+                     "@process-pause 0", "@process-resume 00", "@reset-progress-rate 0", "@set-preview-active a 1",
+                     "@set-preview-active overview 1", "@set-preview-active source128 1", "@set-preview-active source01 1",
+                     "@set-preview-active stitched 0", "@set-preview-overlays 0 1 1 1", "@set-preview-overlays 1 2 0 0",
+                     "@set-preview-overlays 1 1 1 7", "@set-player-drawing 0 1", "@set-player-drawing 1 32",
+                     "@set-player-drawing 1 07", "@inspect-pipeline 0 0 1", "@inspect-pipeline 9 0 0", "@inspect-pipeline 9 -0 1",
+                     "@inspect-pipeline 9 00 1", "@inspect-pipeline 9 1234567890 1"):
             with self.subTest(send=text):
-                self.refused(self.steps({"send": text}), "step 1: ")
-        for other in (7, None, True, ["q"], {"key": "q"}):
+                self.refused(self.steps({"send": text}), "an escape other than" if unwritable(text) else "step 1: ")
+        for other, said in ((7, "step 1: send takes one key of"), (None, "step 1: send takes one key of"),
+                            (True, "step 1: send takes one key of"), (["q"], "a mapping or a list inside a step's"),
+                            ({"key": "q"}, "a mapping or a list inside a step's")):
             with self.subTest(send=other):
-                self.refused(self.steps({"send": other}), "step 1: send takes one key of")
+                self.refused(self.steps({"send": other}), said)
 
     def test_no_command_takes_a_path_or_free_text(self):
-        # The two commands of the application's that take a path, as a reviewer sent them, and the rest of its
+        # The two commands of the application's that take a path, as they were once sent, and the rest of its
         # table that is not on the list.
         for text, said in (
                 ("@set-property dsplaytracker0 runtime-tuning-config-file=/somewhere/Videos/owner-game/tuning.yaml",
@@ -447,12 +591,20 @@ class SessionFile(Files):
                 ("@set-property playcropper0 scoreboard-reselect=1", "is not PROPERTY=VALUE with a property"),
                 ("@set-property playcropper0 scoreboard-perspective-polygon=1,2,3,4,5,6,7,8", "is not PROPERTY=VALUE with a property"),
                 ("@web-scoreboard {}", "'@web-scoreboard' is not a command"),
+                ("@set-tone-controls 1 0.1 0.1 0.1", "'@set-tone-controls' is not a command"),
+                ("@query-tone-controls 1", "'@query-tone-controls' is not a command"),
+                ("@scoreboard-presented 1 2 3 4", "'@scoreboard-presented' is not a command"),
+                ("@shell id", "'@shell' is not a command"), ("@seekx 1 1", "'@seekx' is not a command"),
                 ("@quit", "'@quit' is not a command")):
             with self.subTest(send=text):
                 self.refused(self.steps({"send": text}), said)
-        # Each argument of each command, in turn, as something that is not of its kind.
-        samples = {"count": "1", "offset": "-1", "channel": "stitched", "element": "playcropper0", "assignment": "exposure=0.1"}
-        strays = ("/somewhere/x", "../x", "a/b", "~", "file:///x", "x.yaml", "", "a b", "{port}", "{windows}", "$HOME", "-", "1;2")
+        # Each argument of each command, in turn, as something that is not of its kind: a path, a home, a
+        # variable, a command of a shell, a blank, a quote.
+        samples = {"position": "1", "delta": "-1", "generation": "1", "flag": "1", "layers": "1", "stage": "0",
+                   "channel": "stitched", "element": "playcropper0", "assignment": "exposure=0.1"}
+        strays = ("/somewhere/x", "../x", "..", "a/b", "~", "~/x", "file:///x", "x.yaml", "", "a b", "{port}", "{windows}", "$HOME",
+                  "${HOME}", "$(id)", "`id`", "-", "1;2", "a|b", "a&b", "a>b", "a<b", "a'b", 'a"b', "a\\b")
+        self.assertEqual(set(samples), set(sessions.ARGUMENT_KINDS))
         for name, command in sessions.COMMANDS.items():
             for index, (argument, kind) in enumerate(command.get("arguments", ())):
                 for stray in strays:
@@ -461,13 +613,15 @@ class SessionFile(Files):
                     with self.subTest(command=name, argument=argument, stray=stray):
                         self.refused(self.steps({"send": " ".join(["@" + name] + words)}), f"step 1: @{name}")
         for name, (what, pattern) in sessions.PROPERTIES.items():
-            for stray in strays + ("true", "upper", "1e3", "0x10", ".5", "1."):
+            for stray in strays + ("true", "upper", "1e3", "0x10", ".5", "1.", "+1", "01", "1234567890", "1.1234567890", "nan", "inf", "--1"):
                 with self.subTest(property=name, stray=stray):
                     self.refused(self.steps({"send": f"@set-property playcropper0 {name}={stray}"}), "step 1: @set-property")
         # What is said names the argument and its kind in words.
         self.refused(self.steps({"send": "@set-property playcropper0 exposure=/x"}), "exposure takes a decimal number, and '/x' is not that")
-        self.refused(self.steps({"send": "@set-preview-active ../x 3"}), "channel is a channel's name, and '../x' is not that")
+        self.refused(self.steps({"send": "@set-preview-active ../x 3"}),
+                     "channel is a channel: program, stitched, none, or source and a number below 128, and '../x' is not that")
         self.refused(self.steps({"send": "@inspect-pipeline 9 x 1"}), "stage is a whole number, with a minus sign or without, and 'x' is not that")
+        self.refused(self.steps({"send": "@seek 5 0"}), "generation is a whole number above 0, and '0' is not that")
         self.refused(self.steps({"send": "@set-property playcropper0 exposure"}), "is not PROPERTY=VALUE")
         self.refused(self.steps({"send": "@set-property playcropper0 =1"}), "is not PROPERTY=VALUE")
         self.refused(self.steps({"send": "@set-property playcropper0 Exposure=1"}), "is not PROPERTY=VALUE")
@@ -494,22 +648,93 @@ class SessionFile(Files):
                 # A field more, a field less.
                 (request(path="/somewhere/x"), "with the fields"),
                 ("@preview-route " + json.dumps({k: v for k, v in fields.items() if k != "channel"}, separators=(",", ":")), "with the fields"),
-                # A value of another kind.
-                (request(channel="/somewhere/x"), "channel is a channel's name"), (request(channel="../x"), "channel is a channel's name"),
-                (request(channel=["stitched"]), "channel is a channel's name"), (request(channel={"a": 1}), "channel is a channel's name"),
+                # A value of another kind, each as the application would refuse it too.
+                (request(channel="/somewhere/x"), "channel is a channel"), (request(channel="../x"), "channel is a channel"),
+                (request(channel=["stitched"]), "channel is a channel"), (request(channel={"a": 1}), "channel is a channel"),
+                (request(channel="Program"), "channel is a channel"), (request(channel="source128"), "channel is a channel"),
                 (request(run="/somewhere/x"), "run is a run's identifier"), (request(run=7), "run is a run's identifier"),
+                (request(run=self.RUN.upper()), "run is a run's identifier, in small letters"),
                 (request(version=2), "version is the number 1"), (request(version="1"), "version is the number 1"),
                 (request(version=True), "version is the number 1"), (request(version=1.0), "version is the number 1"),
                 (request(stage="0"), "stage is a whole number"), (request(stage=0.5), "stage is a whole number"),
                 (request(stage=False), "stage is a whole number"), (request(stage=None), "stage is a whole number"),
-                (request(topology=1), "topology is a whole number as a string"), (request(topology="x"), "topology is a whole number as a string"),
+                (request(stage=1234567890), "stage is a whole number"),
+                (request(topology=1), "topology is a whole number above 0 as a string"),
+                (request(topology="x"), "topology is a whole number above 0 as a string"),
+                (request(topology="0"), "topology is a whole number above 0 as a string"),
+                (request(topology="01"), "topology is a whole number above 0 as a string"),
                 (request(requestId="a b"), "requestId is a request's name"), (request(requestId="../x"), "requestId is a request's name"),
-                (request(operation="-2"), "operation is a whole number as a string")):
+                (request(requestId="a" * 33), "requestId is a request's name"),
+                (request(operation="-2"), "operation is a whole number above 0 as a string"),
+                (request(operation="0"), "operation is a whole number above 0 as a string")):
             with self.subTest(send=text):
                 self.refused(self.steps({"send": text}), said)
         overlays = "@preview-overlays " + self.REQUEST + ',"generation":"1","players":true,"play":false,"rink":true}'
         for value in ("1", '"true"', "null", "0"):
             self.refused(self.steps({"send": overlays.replace('"players":true', '"players":' + value)}), "players is true or false")
+        # A seek's request is a number, as the application takes it, and its position may be 0: a name there
+        # would be read here and never answered.
+        seek, answer = self.SEEKS[2]
+        for change, said in ((('"requestId":"7"', '"requestId":"seek-A"'), "requestId is a whole number above 0 as a string"),
+                             (('"requestId":"7"', '"requestId":"07"'), "requestId is a whole number above 0 as a string"),
+                             (('"requestId":"7"', '"requestId":"0"'), "requestId is a whole number above 0 as a string"),
+                             (('"positionNs":"20000000000"', '"positionNs":"020"'), "positionNs is a whole number, 0 or above, as a string"),
+                             (('"positionNs":"20000000000"', '"positionNs":"-5"'), "positionNs is a whole number, 0 or above, as a string"),
+                             ((self.RUN, self.RUN.upper()), "run is a run's identifier, in small letters")):
+            with self.subTest(change=change):
+                self.refused(self.steps({"send": seek.replace(*change)}, {"wait": answer, "within": 5}, self.PROGRESS), said)
+        self.session(self.steps({"send": seek.replace('"positionNs":"20000000000"', '"positionNs":"0"')},
+                                {"wait": answer, "within": 5}, self.PROGRESS))
+
+    # What stands for a text that is not of a place's kind, in every place of a session file that holds one: a
+    # path, a way out of a directory, a home, a variable and a command of a shell, a blank, a line end, a tab, a
+    # control character, a digit that is not ASCII's, and nothing.
+    STRAYS = ("/somewhere/x", "../x", "..", "a/b", "~", "~/x", "$HOME", "${HOME}", "$(id)", "`id`", "a b", "a\nb", "a\rb", "a\tb",
+              "a\x00b", "\x1b[0m", "١", "７", "")
+
+    def test_no_place_of_a_session_file_takes_a_path_or_a_stray_text(self):
+        # Each field of each request of the browser's.
+        samples = {"version": 1, "stage": 0, "run": self.RUN, "digits": "1", "position": "0", "request": "a",
+                   "channel": "stitched", "boolean": True}
+        self.assertEqual(set(samples), set(sessions.FIELD_KINDS))
+        places = 0
+        for name, command in sessions.COMMANDS.items():
+            for field, _ in command.get("fields", ()):
+                values = {of: samples[kind] for of, kind in command["fields"]}
+                good = {"send": f"@{name} " + json.dumps(values, separators=(",", ":"))}
+                # The request with a value of each field's kind is read.
+                if "answer" in command:
+                    self.session(self.steps(good, {"wait": command["answer"].replace("{requestId}", "1"), "within": 5}, self.PROGRESS))
+                else:
+                    self.session(self.steps(good))
+                places += 1
+                for stray in self.STRAYS + (["x"], {"a": 1}, None, 1.5):
+                    send = f"@{name} " + json.dumps(values | {field: stray}, separators=(",", ":"), ensure_ascii=False)
+                    with self.subTest(command=name, field=field, stray=stray):
+                        self.refused(self.steps({"send": send}), "")
+        self.assertEqual(places, 27)
+        # Each value of the launch: an option's, a setting's, the time limit's, an environment variable's, a window's.
+        for option, (_, pattern) in sessions.VALUED.items():
+            for stray in self.STRAYS:
+                with self.subTest(option=option, stray=stray):
+                    self.refused({"launch": {"arguments": [f"{option}={stray}"]}, "steps": [{"exit": 1}]}, "")
+        for setting in sessions.SETTINGS:
+            for stray in self.STRAYS:
+                with self.subTest(setting=setting, stray=stray):
+                    self.refused({"launch": {"arguments": [f"--options={setting}={stray}"]}, "steps": [{"exit": 1}]}, "")
+        for stray in self.STRAYS:
+            with self.subTest(stray=stray):
+                self.refused({"launch": {"arguments": ["-t", stray]}, "steps": [{"exit": 1}]}, "")
+                self.refused({"launch": {"arguments": [stray]}, "steps": [{"exit": 1}]}, "")
+                self.refused({"launch": {"arguments": [], "windows": [stray]}, "steps": [{"exit": 1}]}, "")
+                self.refused({"launch": {"arguments": [], "environment": {stray or "X": "1"}}, "steps": [{"exit": 1}]}, "")
+                for variable in sessions.SESSION_ENVIRONMENT:
+                    if not (stray == "" and variable == "HSTREAM_UI_PREVIEW_OVERLAYS"):
+                        self.refused({"launch": {"arguments": [], "environment": {variable: stray}}, "steps": [{"exit": 1}]}, "")
+                # And each step that names something: a signal, a chapter, what is closed.
+                for kind in ("signal", "remove", "close"):
+                    if stray:
+                        self.refused({"launch": {"arguments": []}, "steps": [{kind: stray}, {"exit": 1}]}, "")
 
     def test_what_a_session_may_send_is_this_by_name(self):
         # Held by name: one more key, command, property or kind is one more thing a session may do to its
@@ -525,18 +750,37 @@ class SessionFile(Files):
             "draw", "dynamic-acceleration-scaling", "exposure", "fixed-edge-rotation-angle", "fixed-edge-rotation-angle-left",
             "fixed-edge-rotation-angle-right", "player-drawing-layers", "scoreboard-position", "shadow-lift",
             "shadow-lift-black-point", "show-play-tracking", "show-player-tracking", "show-rink-mask"])
-        self.assertEqual(sorted(sessions.ARGUMENT_KINDS), ["assignment", "channel", "count", "element", "offset"])
-        self.assertEqual(sorted(sessions.FIELD_KINDS), ["boolean", "channel", "digits", "request", "run", "stage", "version"])
+        self.assertEqual(sorted(sessions.ARGUMENT_KINDS), ["assignment", "channel", "delta", "element", "flag", "generation",
+                                                           "layers", "position", "stage"])
+        self.assertEqual(sorted(sessions.FIELD_KINDS), ["boolean", "channel", "digits", "position", "request", "run", "stage", "version"])
         self.assertEqual(sessions.ENDS_THE_RUN, ('send "q"', "signal INT", "signal TERM"))
         patterns = ([pattern for _, pattern in sessions.ARGUMENT_KINDS.values() if pattern]
                     + [pattern for _, pattern in sessions.PROPERTIES.values()]
                     + [pattern for _, _, pattern in sessions.FIELD_KINDS.values() if pattern])
-        self.assertEqual(len(patterns), 23)
+        self.assertEqual(len(patterns), 28)
         for pattern in patterns:
             for path in ("/somewhere", "../x", "file:///x", "a/b", "~", "x.yaml", "a b", "", "١"):
                 self.assertFalse(sessions.of_kind(pattern, path), f"{pattern} takes {path!r}")
-            # Whole, and to its end: a line end after a value is no part of it.
+            # Whole, and to its end: a line end after a value is no part of it. And none takes a value of any length.
             self.assertFalse(any(sessions.of_kind(pattern, good + "\n") for good in ("1", "x", "upper-left")))
+            self.assertFalse(any(sessions.of_kind(pattern, long) for long in ("1" * 70, "a" * 70, "-" + "1" * 70, "1." + "1" * 70)))
+        # A number is written in one way: no leading zero, and no sign it does not need.
+        for kind in ("position", "delta", "generation", "layers", "stage"):
+            for other in ("01", "+1", "1.0", " 1", "1 ", "0x1", "1e3", "1_0"):
+                self.assertFalse(sessions.of_kind(sessions.ARGUMENT_KINDS[kind][1], other), f"{kind} takes {other!r}")
+        # Each kind takes what the application takes for it and its sessions send, at the ends of its range.
+        for kind, good, bad in (("position", ("0", "1", "999999999999999999"), ("1" * 19, "-1")),
+                                ("delta", ("1", "-1", "-999999999999999999"), ("0", "-0", "1" * 19)),
+                                ("generation", ("1", "999999999999999999"), ("0", "1" * 19)),
+                                ("flag", ("0", "1"), ("2", "00", "true")), ("layers", ("0", "9", "10", "29", "31"), ("32", "00", "100")),
+                                ("stage", ("0", "-1", "999999999", "-999999999"), ("-0", "1234567890")),
+                                ("channel", ("program", "stitched", "none", "source0", "source9", "source10", "source99", "source127"),
+                                 ("source", "source128", "source00", "source1000", "Program", "nones")),
+                                ("element", ("a", "playcropper0", "program_gpu_preview_sink", "a" * 64), ("a" * 65, "0x", "_x", "A"))):
+            for value in good:
+                self.assertTrue(sessions.of_kind(sessions.ARGUMENT_KINDS[kind][1], value), f"{kind} does not take {value!r}")
+            for value in bad:
+                self.assertFalse(sessions.of_kind(sessions.ARGUMENT_KINDS[kind][1], value), f"{kind} takes {value!r}")
         # What a command that moves is answered with names the command's own generation or request.
         for name, command in sessions.COMMANDS.items():
             if "answer" in command:
@@ -549,94 +793,450 @@ class SessionFile(Files):
         self.assertEqual(sessions.schema(), (DATA / "schema.txt").read_text())
 
     def test_a_time_is_a_number_of_seconds_within_its_bound(self):
+        # Seconds are written in one way: decimal digits, and a point with up to three more. Whatever else YAML
+        # reads as a number is not that: an octal, a hexadecimal or a binary one, sixties, an underscore, a sign,
+        # an exponent, a point without digits on both sides.
+        other = [Raw(text) for text in ("0300", "0o300", "0x12C", "0b100101100", "5:00", "1:00:00", "3_00", "+300", "3e2", "3.0e2",
+                                        "300.", ".5", "1__0", "0_0", "00.5", "1.2345", "12345", ".inf", "-.inf", ".nan", "0.0", "-0.0",
+                                        "!!int 5", "!!float 5", "~", "yes")]
         for step, said in (("wait", "a deadline in seconds"), ("idle", "idle takes seconds, at most 60"),
                            ("exit", "exit takes the seconds")):
-            for value in (0, -1, True, False, "5", None, float("inf"), float("nan"), [5], 3601 if step != "idle" else 60.5):
-                with self.subTest(step=step, value=value):
+            for value in [0, -1, True, False, "5", None, float("inf"), float("nan"), 3601 if step != "idle" else 60.5] + other:
+                with self.subTest(step=step, value=value.text if isinstance(value, Raw) else value):
                     if step == "wait":
                         steps = [{"wait": "x", "within": value}, {"exit": 1}]
                     elif step == "idle":
                         steps = [{"idle": value}, {"exit": 1}]
                     else:
                         steps = [{"exit": value}]
-                    self.refused(yaml.safe_dump({"launch": {"arguments": []}, "steps": steps}), said)
-        self.session(yaml.safe_dump({"launch": {"arguments": []}, "steps": [{"wait": "x", "within": 3600}, {"idle": 60},
-                                                                         {"idle": 0.5}, {"exit": 3600}]}))
+                    self.refused({"launch": {"arguments": []}, "steps": steps},
+                                 "a tag" if isinstance(value, Raw) and value.text.startswith("!!") else said)
+        session = self.session({"launch": {"arguments": []}, "steps": [{"wait": "x", "within": 3600}, {"idle": 60}, {"idle": 0.5},
+                                                                     {"wait": "x", "within": 0.001}, {"idle": Raw("60.0")},
+                                                                     {"wait": "x", "within": Raw("59.5")}, {"exit": Raw("3600.000")}]})
+        self.assertEqual([step.get("within", step.get("seconds")) for step in session["steps"]], [3600, 60, 0.5, 0.001, 60, 59.5, 3600])
         self.refused(self.steps({"wait": "", "within": 5}), "a wait is a pattern")
         self.refused(self.steps({"wait": 7, "within": 5}), "a wait is a pattern")
+        self.refused(self.steps({"wait": "x" * 501, "within": 5}), "a wait is a pattern of at most 500 characters")
+        self.session(self.steps({"wait": "x" * 500, "within": 5}))
 
     def test_the_input_is_closed_once_and_a_chapter_removed_once(self):
         close, remove, key = {"close": "stdin"}, {"remove": "GX010106.MP4"}, {"send": "q"}
         self.session(self.steps(key, close, remove, {"remove": "GX020106.MP4"}))
         self.refused(self.steps(close, key), "step 2 sends to the application's input, which step 1 has closed")
-        self.refused(self.steps(close, {"idle": 1}, {"send": "@seek 1 1"}), "step 3 sends to the application's input")
+        self.refused(self.steps(close, {"idle": 1}, {"send": "@reset-progress-rate 1"}), "step 3 sends to the application's input")
         self.refused(self.steps(close, close), "step 2 closes the application's input, which step 1 has closed")
         self.refused(self.steps(remove, key, remove), "step 3 removes GX010106.MP4, which step 1 has removed")
-        self.refused(self.steps({"close": "stdout"}), "close takes stdin")
-        for name in ("../state", "a/b", "/somewhere/x", "", ".", "..", 7, None, ["x"]):
+        for other in ("stdout", "stderr", "STDIN", "stdin ", " stdin", "", "/dev/stdin", "0", True, None, 0):
+            with self.subTest(close=other):
+                self.refused(self.steps({"close": other}), "close takes stdin")
+        # A chapter is a file's name: letters, digits, a dot, a dash, an underscore. No path, no home, no variable.
+        for name in ("../state", "a/b", "/somewhere/x", "", ".", "..", ".hidden", "~", "$HOME", "${HOME}", "$(id)", "`id`", "a b",
+                     "a;b", "x" * 129, 7, None, True):
             with self.subTest(remove=name):
                 self.refused(self.steps({"remove": name}), "name of a chapter")
+        self.session(self.steps({"remove": "x" * 128}, {"remove": "GX010106.MP4"}, {"remove": "chapter_1-b.mp4"}))
 
     def test_a_key_given_twice_is_refused_and_so_is_what_is_no_session_file(self):
         # The second of two keys would win, unseen by a reader of the file.
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\nsteps:\n  - send: q\n  - exit: 1\n", "the key 'steps' is given twice")
-        self.refused("launch: {arguments: [], game: false, game: true}\nsteps:\n  - exit: 1\n", "the key 'game' is given twice")
-        self.refused("launch: {arguments: []}\nsteps:\n  - {send: q, send: p}\n  - exit: 1\n", "the key 'send' is given twice")
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\nlines:\n  - {match: a, why: b, match: c}\n", "the key 'match' is given twice")
-        self.refused("launch: {arguments: [], environment: {HSTREAM_RENDER_AUDIO_MUTED: '0', HSTREAM_RENDER_AUDIO_MUTED: '1'}}\n"
-                     "steps:\n  - exit: 1\n", "the key 'HSTREAM_RENDER_AUDIO_MUTED' is given twice")
+        self.refused(LAUNCH + "steps:\n  - exit: 1\nsteps:\n  - send: q\n  - exit: 1\n", "line 5, column 1: the key steps is given twice")
+        self.refused("launch:\n  arguments: []\n  game: false\n  game: true\nsteps:\n  - exit: 1\n", "the key game is given twice")
+        self.refused(LAUNCH + "steps:\n  - send: q\n    send: p\n  - exit: 1\n", "the key send is given twice")
+        self.refused(LAUNCH + "steps:\n  - wait: x\n    within: 1\n    within: 2\n  - exit: 1\n", "the key within is given twice")
+        self.refused(LAUNCH + "steps:\n  - exit: 1\nlines:\n  - match: a\n    why: b\n    match: c\n", "the key match is given twice")
+        self.refused("launch:\n  arguments: []\n  environment:\n    HSTREAM_RENDER_AUDIO_MUTED: '0'\n    HSTREAM_RENDER_AUDIO_MUTED: '1'\n"
+                     "steps:\n  - exit: 1\n", "the key HSTREAM_RENDER_AUDIO_MUTED is given twice")
         # A key thrice, and the same key in two mappings, which is each mapping's own.
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\ndescription: a\ndescription: b\ndescription: c\n", "the key 'description' is given twice")
-        self.session("launch: {arguments: []}\nsteps:\n  - {wait: x, within: 1}\n  - {wait: y, within: 1}\n  - exit: 1\n")
-        # An alias is the node it names, once: a file that names a mapping inside itself is read to its end, and
-        # refused for what it holds.
-        self.refused("launch: &launch {arguments: [], again: *launch}\nsteps:\n  - exit: 1\n", "unknown key again")
-        self.session("launch: {arguments: []}\nsteps:\n  - &wait {wait: x, within: 1}\n  - *wait\n  - exit: 1\n")
-        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\n---\nlaunch: {arguments: []}\nsteps:\n  - exit: 2\n", "is not a session file")
-        self.refused("launch: {arguments: [\n", "is not a session file")
+        self.refused(LAUNCH + "steps:\n  - exit: 1\ndescription: a\ndescription: b\ndescription: c\n", "the key description is given twice")
+        self.session(LAUNCH + "steps:\n  - wait: x\n    within: 1\n  - wait: y\n    within: 1\n  - exit: 1\n")
         self.refused("- exit: 1\n", "a session is a mapping")
-        self.refused("", "a session is a mapping")
-        (self.directory / "case.yaml").write_bytes(b"launch: {arguments: []}\nsteps:\n  - wait: '\xff'\n")
-        with self.assertRaises(sessions.Refused) as refusal:
-            sessions.load_session(self.directory / "case.yaml")
-        self.assertIn("is not a session file", str(refusal.exception))
+        self.refused("", "a session is a mapping, and the file holds none")
         with self.assertRaises(sessions.Refused) as refusal:
             sessions.load_session(self.directory / "none.yaml")
         self.assertIn("is not a session file", str(refusal.exception))
 
     def test_every_key_takes_a_value_of_its_form(self):
         good = {"description": "A case.", "launch": {"arguments": []}, "steps": [{"exit": 1}]}
-        self.session(yaml.safe_dump(good))
+        self.session(good)
+        windows = "--ui-preview-windows={windows}"
         for change, said in (
-                ({"description": 7}, "description is text"), ({"description": ["a"]}, "description is text"),
-                ({"launch": []}, "a session has a launch"), ({"launch": None}, "a session has a launch"),
-                ({"launch": {}}, "launch.arguments is a list of strings"),
+                ({"description": 7}, "description is a string, and '7' written plain is a number"),
+                ({"description": ["a"]}, "description is a string"), ({"description": True}, "description is a string"),
+                ({"description": "x" * 2001}, "description has at most 2000 characters"),
+                ({"launch": []}, "launch is a mapping"), ({"launch": None}, "launch is a mapping"),
+                ({"launch": {"desktop": True}}, "launch.arguments is a list of strings"),
                 ({"launch": {"arguments": "--clean"}}, "launch.arguments is a list of strings"),
-                ({"launch": {"arguments": [7]}}, "launch.arguments is a list of strings"),
+                ({"launch": {"arguments": [7]}}, "an argument is a string, and '7' written plain is a number"),
+                ({"launch": {"arguments": ["--clean"] * 33}}, "launch.arguments has at most 32 entries"),
                 ({"launch": {"arguments": [], "desktop": "yes"}}, "launch.desktop is true or false"),
+                ({"launch": {"arguments": [], "desktop": "true"}}, "launch.desktop is true or false"),
                 ({"launch": {"arguments": [], "port": 1}}, "launch.port is true or false"),
                 ({"launch": {"arguments": [], "game": None}}, "launch.game is true or false"),
                 ({"launch": {"arguments": [], "environment": []}}, "launch.environment maps names to strings"),
                 ({"launch": {"arguments": [], "environment": None}}, "launch.environment maps names to strings"),
-                ({"launch": {"arguments": [], "environment": {"HSTREAM_RENDER_AUDIO_MUTED": 1}}}, "launch.environment maps names to strings"),
-                ({"launch": {"arguments": [], "windows": "program"}}, "launch.windows is a list of channel names"),
-                ({"launch": {"arguments": [], "windows": None}}, "launch.windows is a list of channel names"),
-                ({"launch": {"arguments": ["--ui-preview-windows={windows}"], "windows": ["program", "program"]}}, "each once"),
-                ({"launch": {"arguments": ["--ui-preview-windows={windows}"], "windows": ["../x"]}}, "launch.windows is a list of channel names"),
-                ({"launch": {"arguments": ["--ui-preview-windows={windows}"], "windows": [1]}}, "launch.windows is a list of channel names"),
-                ({"launch": {"arguments": ["--ui-preview-windows={windows}"], "windows": ["Program"]}}, "launch.windows is a list of channel names"),
+                ({"launch": {"arguments": [], "environment": {"HSTREAM_RENDER_AUDIO_MUTED": 1}}},
+                 "launch.environment: HSTREAM_RENDER_AUDIO_MUTED is a string, and '1' written plain is a number"),
+                ({"launch": {"arguments": [], "windows": "program"}}, "launch.windows is a list of strings"),
+                ({"launch": {"arguments": [], "windows": None}}, "launch.windows is a list of strings"),
+                ({"launch": {"arguments": [windows], "windows": ["program", "program"]}}, "each once"),
+                ({"launch": {"arguments": [windows], "windows": ["../x"]}}, "launch.windows is a list of channels that have a window"),
+                ({"launch": {"arguments": [windows], "windows": [1]}}, "launch.windows is a list of channels that have a window"),
+                ({"launch": {"arguments": [windows], "windows": ["Program"]}}, "launch.windows is a list of channels that have a window"),
+                ({"launch": {"arguments": [windows], "windows": ["none"]}}, "launch.windows is a list of channels that have a window"),
+                ({"launch": {"arguments": [windows], "windows": ["overview"]}}, "launch.windows is a list of channels that have a window"),
+                ({"launch": {"arguments": [windows], "windows": [f"source{number}" for number in range(9)]}}, "launch.windows has at most 8 entries"),
                 ({"steps": []}, "a session has steps"), ({"steps": {"exit": 1}}, "a session has steps"),
                 ({"steps": ["exit"]}, "a step is a mapping"), ({"steps": [{"exit": 1, "idle": 1}]}, "a step is one of"),
-                ({"steps": [{}]}, "a step is one of"), ({"steps": [{"signal": ["INT"]}, {"exit": 1}]}, "signal is one of"),
+                ({"steps": [{"send": "h"}] * 200 + [{"exit": 1}]}, "steps has at most 200 entries"),
                 ({"steps": [{"signal": "int"}, {"exit": 1}]}, "signal is one of"),
-                ({"lines": "x"}, "a list of line rules"), ({1: "x"}, "unknown key 1"), ({None: "x"}, "unknown key None")):
-            with self.subTest(change=change):
-                self.refused(yaml.safe_dump(good | change), said)
+                ({"steps": [{"signal": 2}, {"exit": 1}]}, "signal is one of"),
+                ({"lines": "x"}, "lines is a list in block style"),
+                ({"lines": [{"match": "x", "why": "y"}] * 33}, "lines has at most 32 entries"),
+                ({"lines": [{"match": "x" * 501, "why": "y"}]}, "a pattern has at most 500 characters and a reason 1000"),
+                ({"lines": [{"match": "x", "why": "y" * 1001}]}, "a pattern has at most 500 characters and a reason 1000")):
+            with self.subTest(change=str(change)[:80]):
+                self.refused(good | change, said)
+        # At their bounds, each is read.
+        self.session(good | {"description": "x" * 2000, "steps": [{"send": "h"}] * 199 + [{"exit": 1}],
+                             "lines": [{"match": "x" * 500, "why": "y" * 1000}] * 32,
+                             "launch": {"arguments": [windows], "windows": [f"source{number}" for number in range(8)]}})
 
     def test_a_step_is_shown_as_the_session_wrote_it(self):
         shown = [sessions.shown(step) for step in self.session(self.GOOD)["steps"]]
         self.assertEqual(shown, ["wait /Pipeline running$/ within 5 s", 'send "p"', "signal INT", "idle 0.5 s",
                                  "remove GX010106.MP4", "close stdin", "exit within 10 s"])
+
+
+class Language(Files):
+    """The language a session file is written in: a small part of YAML, and nothing of YAML beyond it.
+
+    Each case here is a kind of file that a generator of such files wrote: what YAML can spell and a session
+    file cannot. The reader takes the parser's events one by one, so each is refused where it stands, with its line
+    and column, and none is followed, obeyed or built first.
+    """
+
+    BASE = textwrap.dedent("""\
+        description: A session of this case's.
+        launch:
+          desktop: true
+          game: true
+          arguments:
+            - --enable-sources=URI-MULTIPLE
+            - --enable-sinks=RENDER
+          environment:
+            HSTREAM_RENDER_AUDIO_MUTED: "0"
+        lines:
+          - match: "^Something kept: "
+            why: "A reason."
+        steps:
+          - wait: 'Pipeline running$'
+            within: 300
+          - send: "p"
+          - idle: 1
+          - exit: 120
+        """)
+
+    def changed(self, old, new):
+        self.assertEqual(self.BASE.count(old), 1, old)
+        return self.BASE.replace(old, new)
+
+    def test_the_base_of_these_cases_is_read(self):
+        session = self.session(self.BASE)
+        self.assertEqual((session["desktop"], session["game"], len(session["steps"]), len(session["lines"])), (True, True, 4, 1))
+        # A comment, an empty line and a blank at a line's end are YAML's, and change nothing.
+        commented = "# A comment.\n\n" + self.BASE.replace("launch:\n", "launch:  # the launch\n").replace("within: 300\n", "within: 300 # s\n")
+        self.assertEqual({key: value for key, value in self.session(commented).items() if key != "sha256"},
+                         {key: value for key, value in session.items() if key != "sha256"})
+
+    def test_a_file_is_one_mapping_and_one_document(self):
+        for text, said in (("", "a session is a mapping, and the file holds none"), ("# nothing\n", "the file holds none"),
+                           ("text\n", "a session is a mapping"), ("- a\n- b\n", "a session is a mapping"), ("null\n", "a session is a mapping"),
+                           ("[a, b]\n", "a session is a mapping"),
+                           (self.BASE + "---\n" + self.BASE, "a second document"), (self.BASE + "---\n", "a second document"),
+                           ("---\n" + self.BASE, "a directive or a `---`"), (self.BASE + "...\n", "a `...`"),
+                           (self.BASE + "...\n---\nx: 1\n", "a `...`"),
+                           ("%YAML 1.1\n---\n" + self.BASE, "a directive or a `---`"),
+                           ("%TAG !e! tag:example.com,2000:\n---\n" + self.BASE, "a directive or a `---`")):
+            with self.subTest(text=text[:40]):
+                self.refused(text, said)
+
+    def test_a_file_is_ascii_text_of_bounded_length(self):
+        for data, said in ((b"\xef\xbb\xbf" + self.BASE.encode(), "line 1, column 1: a byte that is not ASCII"),
+                           (self.BASE.replace("\n", "\r\n").encode(), "line 1, column 39: a carriage return"),
+                           (self.BASE.replace("  desktop", "\tdesktop").encode(), "line 3, column 1: a tab"),
+                           (self.BASE.encode().replace(b"A session", b"A \xff\xfe session"), "line 1, column 16: a byte that is not ASCII"),
+                           (self.BASE.encode("utf-16"), "a byte that is not ASCII"),
+                           (self.BASE.replace("A session", "A\x00session").encode(), "line 1, column 15: a NUL"),
+                           (self.BASE.replace("A session", "A\x01session").encode(), "line 1, column 15: a control character"),
+                           (self.BASE.replace("A session", "A\x7fsession").encode(), "line 1, column 15: a control character"),
+                           (self.BASE.replace("A session", "A\u2028session").encode(), "a byte that is not ASCII"),
+                           (self.BASE.replace("A session", "Une séance").encode(), "a byte that is not ASCII"),
+                           (self.BASE.replace('"0"', '"\u0660"').encode(), "a byte that is not ASCII")):
+            with self.subTest(said=said):
+                self.refused(data, said)
+        self.assertEqual(sessions.FILE_BYTES, 65536)
+        self.refused(self.BASE + "\n" * (sessions.FILE_BYTES + 1 - len(self.BASE)), "a session file is at most 65536 bytes, and this one has 65537")
+        self.session(self.BASE + "\n" * (sessions.FILE_BYTES - len(self.BASE)))
+        self.refused(self.BASE + "\n" * 1_000_000, "a session file is at most 65536 bytes")
+        self.refused(self.changed('description: A session', "description: " + "a" * 1_000_000), "a session file is at most 65536 bytes")
+
+    def test_an_anchor_an_alias_and_a_merge_key_are_refused_where_they_stand(self):
+        for text, said in (
+                (self.changed('  - send: "p"\n', '  - &pause\n    send: "p"\n  - *pause\n'), "line 16, column 5: an anchor, `&pause`"),
+                (self.changed("description: ", "description: &d "), "line 1, column 14: an anchor, `&d`"),
+                (self.changed('why: "A reason."', "why: *d"), "an alias, `*d`"),
+                (self.changed("launch:\n  desktop: true\n  game: true\n", "launch:\n  <<: {desktop: true, game: true}\n"), "line 3, column 3: a key that is not a plain word"),
+                (self.changed("launch:\n  desktop: true\n  game: true\n", "launch:\n  <<: {game: false}\n  desktop: true\n  game: true\n"), "a key that is not a plain word"),
+                (self.changed("launch:\n  desktop: true\n  game: true\n", "launch:\n  desktop: true\n  <<: {game: true}\n"), "a key that is not a plain word"),
+                (self.changed("launch:\n  desktop: true\n  game: true\n", "launch:\n  <<: [{desktop: true}, {game: true}, {game: false}]\n"), "a key that is not a plain word"),
+                (self.changed('  - send: "p"\n', '  - <<: {send: "p"}\n'), "a key that is not a plain word"),
+                ("<<: {description: x}\n" + self.BASE, "line 1, column 1: a key that is not a plain word"),
+                (self.changed('    HSTREAM_RENDER_AUDIO_MUTED: "0"\n', '    <<: {HSTREAM_RENDER_AUDIO_MUTED: "0"}\n'), "a key that is not a plain word"),
+                (self.changed('  - match: "^Something kept: "\n', '  - <<: {match: "^Something kept: "}\n'), "a key that is not a plain word"),
+                (self.changed("steps:\n", "steps: &s\n  - *s\n"), "an anchor, `&s`"),
+                (self.changed("launch:\n  desktop: true\n", "launch: &l\n  desktop: *l\n"), "an anchor, `&l`")):
+            with self.subTest(said=said, text=text[:60]):
+                self.refused(text, said)
+        # Aliases that multiply: a file of a few hundred bytes that a loader makes hundreds of megabytes of. Here
+        # the first anchor ends the reading.
+        laughs = LAUNCH + "steps:\n  - exit: 1\nlines:\n  - &l0 {match: a, why: b}\n" + "".join(
+            f"  - &l{level} {{<<: [{', '.join(['*l' + str(level - 1)] * 10)}]}}\n" for level in range(1, 10))
+        self.assertLess(len(laughs), 800)
+        began = time.monotonic()
+        self.refused(laughs, "line 6, column 5: an anchor, `&l0`")
+        self.assertLess(time.monotonic() - began, 1.0)
+
+    def test_a_tag_is_refused(self):
+        for tag in ("!!python/object/apply:os.system [id]", "!!python/object/new:os.system [id]", "!!python/name:os.system",
+                    "!!python/module:os", "!!python/tuple [a, b]", "!!python/str x", "!!python/object:pathlib.Path {}", "!custom x",
+                    "!!binary aGVsbG8=", "!!timestamp 2026-12-26", "!!set {a, b}", "!!omap [a: 1]", "!!pairs [a: 1]", "!!map {a: b}",
+                    "!!seq [a]", "!!null x", "!!int 5", "!!float 5", '!!str "A session"'):
+            with self.subTest(tag=tag):
+                self.refused(self.changed("description: A session of this case's.", "description: " + tag), "line 1, column 14: a tag, `")
+        for text in (self.changed('- send: "p"', "- send: !!str p"), self.changed("game: true", 'game: !!bool "true"'),
+                     self.changed("game: true", 'game: !!bool "yes"'), self.changed("within: 300", 'within: !!float "300"'),
+                     self.changed("within: 300", 'within: !!int "300"'), self.changed('- send: "p"', '- send: !!python/object/apply:os.system ["id"]'),
+                     "!!map\n" + self.BASE, self.changed("launch:\n", "launch: !launch\n"), self.changed("steps:\n", "steps: !!seq\n")):
+            with self.subTest(text=text[:50]):
+                self.refused(text, "a tag, `")
+
+    def test_a_flag_is_true_or_false_in_one_spelling(self):
+        # YAML 1.1 has twenty-two words for the two.
+        for word in ("yes", "no", "on", "off", "Yes", "NO", "On", "OFF", "y", "n", "True", "TRUE", "False", "FALSE", "~", "Null", "null",
+                     "1", "0", "'true'", '"true"', "!!bool true"):
+            for flag in ("game", "desktop"):
+                with self.subTest(flag=flag, word=word):
+                    self.refused(self.changed(f"{flag}: true", f"{flag}: {word}"),
+                                 "a tag" if word.startswith("!!") else f"launch.{flag} is true or false, written plain and in small letters")
+        self.refused(self.changed("game: true", "game:"), "launch.game is true or false")
+        self.assertFalse(self.session(self.changed("game: true", "game: false"))["game"])
+
+    def test_a_key_is_a_plain_word_written_once(self):
+        for text, said in ((self.BASE + 'description: "another"\n', "the key description is given twice"),
+                           (self.BASE + "steps:\n  - exit: 5\n", "the key steps is given twice"),
+                           (self.changed("game: true\n", "game: true\n  game: false\n"), "line 5, column 3: the key game is given twice"),
+                           (self.changed("game: true\n", 'game: true\n  "game": false\n'), "line 5, column 3: a key that is not a plain word"),
+                           (self.changed("game: true\n", "'game': true\n"), "a key that is not a plain word"),
+                           (self.changed('- send: "p"\n', '- {send: "p", send: "q"}\n'), "a mapping in braces"),
+                           (self.changed("launch:\n", "? [a, b]\n: c\nlaunch:\n"), "line 2, column 3: a key that is not a plain word"),
+                           (self.changed("launch:\n", "? a\n: c\nlaunch:\n"), "unknown key a"),
+                           (self.changed("launch:\n", "~: c\nlaunch:\n"), "a key that is not a plain word"),
+                           (self.changed("launch:\n", "1: c\nlaunch:\n"), "a key that is not a plain word"),
+                           (self.changed("launch:\n", "true: c\nlaunch:\n"), "a key that is not a plain word"),
+                           (self.changed("launch:\n", "2026-12-26: c\nlaunch:\n"), "a key that is not a plain word"),
+                           (self.changed("launch:\n", "=: c\nlaunch:\n"), "a key that is not a plain word"),
+                           (self.changed("launch:\n", ">-\n  folded\n: c\nlaunch:\n"), "line 2, column 1: expected <block end>")):
+            with self.subTest(said=said, text=text[:60]):
+                self.refused(text, said)
+
+    def test_a_mapping_and_a_list_are_written_in_block_style(self):
+        flow = json.dumps({"launch": {"arguments": []}, "steps": [{"exit": 1}]})
+        for text, said in ((flow + "\n", "line 1, column 1: a mapping in braces"),
+                           (self.changed('environment:\n    HSTREAM_RENDER_AUDIO_MUTED: "0"\n', "environment: {}\n"), "a mapping in braces"),
+                           (self.changed("launch:\n", "launch: {}\n"), "a mapping in braces"),
+                           (self.changed('  - send: "p"\n', '  - {send: "p"}\n'), "a mapping in braces"),
+                           (self.changed('  - send: "p"\n', "  - {}\n"), "a mapping in braces"),
+                           ("launch:\n  arguments: []\nsteps: [exit]\n", "steps is a list in block style"),
+                           ("launch:\n  arguments: []\nsteps: []\n", "a session has steps"),
+                           ("launch:\n  arguments: [[--clean]]\nsteps:\n  - exit: 1\n", "a mapping or a list in brackets. Brackets hold words"),
+                           ("launch:\n  arguments:\n    - - --clean\nsteps:\n  - exit: 1\n", "a list in a list"),
+                           ("launch:\n  arguments:\n    - --clean:\n        x\nsteps:\n  - exit: 1\n", "a mapping or a list inside a step's or a rule's"),
+                           (self.changed('  - send: "p"\n', "  - send:\n      key: p\n"), "a mapping or a list inside a step's or a rule's"),
+                           (self.changed('  - send: "p"\n', "  - send:\n      - p\n"), "a mapping or a list inside a step's or a rule's"),
+                           (self.changed("description: A session", "description:\n  text: A session"), "description is a string"),
+                           (self.changed("  desktop: true\n", "  desktop:\n"), "launch.desktop is true or false")):
+            with self.subTest(said=said, text=text[:60]):
+                self.refused(text, said)
+        # The two lists of words may stand in brackets, plain or in quotes.
+        session = self.session("launch:\n  arguments: [--show, \"--enable-sinks=RENDER\", '--ui-preview-windows={windows}']\n"
+                               "  windows: [program, 'stitched', \"source0\"]\nsteps:\n  - exit: 1\n")
+        self.assertEqual((session["arguments"], session["windows"]),
+                         (["--show", "--enable-sinks=RENDER", "--ui-preview-windows={windows}"], ["program", "stitched", "source0"]))
+        self.assertEqual(sessions.DEPTH, 3)
+
+    def test_a_string_is_written_on_one_line_in_one_of_three_ways(self):
+        # Plain, in single quotes with a quote written twice, in double quotes with `\\` and `\"` and no other escape.
+        session = self.session("launch:\n  arguments: []\nlines:\n  - match: 'it''s \\d'\n    why: \"a \\\"reason\\\" with \\\\d\"\n"
+                               "  - match: plain text\n    why: a reason\nsteps:\n  - exit: 1\n")
+        self.assertEqual(session["lines"], [{"match": "it's \\d", "why": 'a "reason" with \\d'}, {"match": "plain text", "why": "a reason"}])
+        for text, said in (
+                (self.changed("description: A session", "description: A session\n  of two lines,"), "line 1, column 14: a value over more than one line"),
+                (self.changed("description: A session of this case's.", "description: 'A session\n  of two lines'"), "a string in single quotes over more than one line"),
+                (self.changed("description: A session of this case's.", 'description: "A session\n  of two lines"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "A\\nsession"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "A\\u0001session"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "A\\tsession"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "\\x41 session"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "A\\/session"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", 'description: "A\\\n  session"'), "a string in double quotes with an escape other than"),
+                (self.changed('- send: "p"', '- send: "\\x70"'), "a string in double quotes with an escape other than"),
+                (self.changed("description: A session of this case's.", "description: |\n  A session"), "a literal block, `|`"),
+                (self.changed("description: A session of this case's.", "description: |-\n  A session"), "a literal block, `|`"),
+                (self.changed("description: A session of this case's.", "description: >\n  A session"), "a folded block that is not written `>-`"),
+                (self.changed("description: A session of this case's.", "description: >+\n  A session"), "a folded block that is not written `>-`"),
+                (self.changed("description: A session of this case's.", "description: >2-\n   A session"), "a folded block that is not written `>-`"),
+                (self.changed("description: A session of this case's.", "description: >-\n  A session\n\n  of two paragraphs."), "description is one paragraph"),
+                (self.changed("description: A session of this case's.", "description: >-\n  A session\n    indented more"), "description is one paragraph"),
+                (self.changed('- send: "p"', "- send: >-\n      p"), "send takes one key of"),
+                (self.changed("why: \"A reason.\"", "why: >-\n      A reason."), "why is plain or in quotes, on one line: only the description may be a folded block"),
+                (self.changed("- --enable-sinks=RENDER", "- >-\n      --enable-sinks=RENDER"), "only the description may be a folded block"),
+                (self.changed("description: A session of this case's.", "description: 'unclosed"), "line "),
+                (self.changed("description: A session of this case's.", 'description: "unclosed'), "line ")):
+            with self.subTest(said=said, text=text[:70]):
+                self.refused(text, said)
+        folded = self.session(self.changed("description: A session of this case's.", "description: >-\n  A session\n  over two lines."))
+        self.assertEqual(folded["description"], "A session over two lines.")
+        # What YAML reads as something other than a string is written in quotes where a string is meant.
+        for word in ("5", "5.0", "yes", "true", "null", "~", "2026-12-26", "0x10", "1:30", ""):
+            with self.subTest(word=word):
+                self.refused(self.changed("- --enable-sinks=RENDER", f"- {word}"), "an argument is a string, and ")
+                self.refused(self.changed("description: A session of this case's.", f"description: {word}"), "description is a string, and ")
+        self.assertEqual(self.session(self.changed("description: A session of this case's.", "description: '5'"))["description"], "5")
+
+    def test_the_four_free_texts_take_printable_text_and_no_more(self):
+        # The description, a wait's pattern, a line rule's pattern and its reason are text that reaches nothing
+        # but the recorder's own reading of the output: a path there names no file to anything.
+        texts = ("/etc/passwd", "../x", "..", "~", "~/x", "$HOME", "${HOME}", "`id`", "a b", "a;b", "a|b", "a&b", "a>b", "a<b",
+                 "a'b", 'a"b', "file:///etc/passwd")
+        for text in texts:
+            with self.subTest(text=text):
+                pattern = "x" + re.escape(text)
+                session = self.session({"description": text, "launch": {"arguments": []},
+                                        "lines": [{"match": pattern, "why": text}], "steps": [{"wait": pattern, "within": 5}, {"exit": 1}]})
+                self.assertEqual((session["description"], session["lines"][0], session["steps"][0]["pattern"]),
+                                 (" ".join(text.split()), {"match": pattern, "why": text}, pattern))
+        for text in ("a\nb", "a\rb", "a\tb", "a\x00b", "a\x01b", "a\x1bb", "１", "é"):
+            for where in ("description", "wait", "match", "why"):
+                with self.subTest(text=text, where=where):
+                    document = {"description": "x", "launch": {"arguments": []}, "lines": [{"match": "x", "why": "y"}],
+                                "steps": [{"wait": "x", "within": 5}, {"exit": 1}]}
+                    if where == "description":
+                        document["description"] = text
+                    elif where == "wait":
+                        document["steps"][0]["wait"] = "x" + text
+                    else:
+                        document["lines"][0][where] = "x" + text
+                    self.refused(document, "an escape other than")
+
+    def test_what_is_refused_is_refused_without_being_followed_or_built(self):
+        # Nothing here takes more than a moment or more memory than the file: the reader stops at the first
+        # thing that is not of the language. Each is run as the command line runs it, under a limit on its memory.
+        files = {
+            "brackets": b"launch:\n  arguments: " + b"[" * 3000 + b"\n",
+            "braces": b"launch: " + b"{a: " * 3000 + b"\n",
+            "dashes": b"steps:\n  " + b"- " * 3000 + b"x\n",
+            "nested": b"".join(b" " * level + b"a:\n" for level in range(300)),
+            "steps": LAUNCH.encode() + b"steps:\n" + b"  - send: h\n" * 4000 + b"  - exit: 1\n",
+            "keys": b"".join(b"k%d: v\n" % number for number in range(4000)),
+            "arguments": b"launch:\n  arguments: [" + b"--show, " * 4000 + b"--show]\nsteps:\n  - exit: 1\n",
+            "start-time": b"launch:\n  arguments:\n    - --start-time=" + b"1" * 60000 + b"\nsteps:\n  - exit: 1\n",
+            "megabyte": LAUNCH.encode() + b"steps:\n  - exit: 1\n" + b"\n" * 1_000_000,
+            "pattern": LAUNCH.encode() + b"steps:\n  - wait: '" + b"(" * 90 + b"a{60000}" + b"){60000}" * 90 + b"'\n    within: 5\n  - exit: 1\n",
+            "quote": b"description: '" + b"x" * 60000 + b"\n",
+            "laughs": (LAUNCH + "steps:\n  - exit: 1\nlines:\n  - &l0 {match: a, why: b}\n" + "".join(
+                f"  - &l{level} {{<<: [{', '.join(['*l' + str(level - 1)] * 10)}]}}\n" for level in range(1, 10))).encode(),
+        }
+        for name, data in files.items():
+            with self.subTest(file=name):
+                path = self.directory / f"{name}.yaml"
+                path.write_bytes(data)
+                began = time.monotonic()
+                done = subprocess.run(["prlimit", "--as=536870912", "--", sys.executable, "-B", str(HERE / "session_comparison.py"), "record",
+                                       "--session", str(path), "--cli", "/bin/true", "--state", str(self.directory),
+                                       "--chapters", str(path), "--work", str(self.directory / "work"), "--out", str(self.directory / "out")],
+                                      capture_output=True, text=True, timeout=60, check=False)
+                self.assertEqual(done.returncode, 2, done.stderr[:300])
+                self.assertEqual(done.stdout, "")
+                self.assertRegex(done.stderr, r"\Asession_comparison: \S+\.yaml: (line \d+, column \d+: |a session file is at most )[^\n]*\n\Z")
+                self.assertLess(len(done.stderr), 400)
+                self.assertLess(time.monotonic() - began, 10.0)
+                self.assertFalse((self.directory / "work").exists())
+                self.assertFalse((self.directory / "out").exists())
+
+
+PAGE = HERE.parent / "docs" / "session-comparison.md"
+
+
+class Page(unittest.TestCase):
+    """What docs/session-comparison.md copies from the tool's lists: the page fails here when a list has changed
+    and the page has not."""
+
+    maxDiff = None
+
+    def setUp(self):
+        self.text = PAGE.read_text()
+
+    def table(self, heading):
+        """The rows of the page's table whose heading row is `heading`, each a list of its cells."""
+        lines = self.text.splitlines()
+        start = lines.index(heading)
+        rows = []
+        for line in lines[start + 2:]:
+            if not line.strip().startswith("|"):
+                break
+            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+        return rows
+
+    def test_the_pages_copy_of_the_schema_is_the_schema(self):
+        heading = "### The schema: everything a session file may hold\n"
+        start = self.text.index("```text\n", self.text.index(heading)) + len("```text\n")
+        self.assertEqual(self.text[start:self.text.index("```\n", start)], sessions.schema())
+        self.assertEqual(self.text.count(sessions.schema()), 1)
+
+    def test_the_pages_table_of_options_names_every_option_and_no_other(self):
+        rows = self.table("  | Option | Value |")
+        named = []
+        for option, _ in rows:
+            named += [name.rstrip("=") for name in re.findall(r"`([^`]+)`", option)]
+        settings = ["--options=" + name for name in sessions.SETTINGS]
+        self.assertEqual(sorted(named), sorted([*sessions.FLAGS, *sessions.VALUED, *sessions.SEPARATE, *settings]))
+        # Each row's value says the option's own: the words the schema has for it are a list of the same things.
+        said = {name.rstrip("="): value for option, value in rows for name in re.findall(r"`([^`]+)`", option)}
+        self.assertEqual(said["--enable-sinks"], "one to four of " + ", ".join(f"`{sink}`" for sink in sessions.SINKS))
+        self.assertIn("{windows}", said["--ui-preview-windows"])
+        self.assertIn("{port}", said["--options=pipeline.sink4.webrtc-port"])
+        self.assertEqual(said["--options=runtime.gpu_memory_profile"], "`auto`, `low` or `standard`")
+        self.assertEqual(sessions.SETTINGS["runtime.gpu_memory_profile"][1], "auto|low|standard")
+
+    def test_what_the_page_says_is_not_on_the_lists_is_not(self):
+        rows = self.table("| Not on the lists | Why |")
+        self.assertEqual(len(rows), 8)
+        commands = [name for what, _ in rows for name in re.findall(r"`@([a-z-]+)", what)]
+        properties = [name for what, _ in rows if what.startswith("The propert") for name in re.findall(r"`([a-z-]+)`", what)]
+        keys = [name for what, _ in rows if what.startswith("The keys") for name in re.findall(r"`([a-z0-9])`", what)]
+        self.assertEqual(len(commands), 12)
+        self.assertEqual(sorted(properties), ["runtime-tuning-config-file", "scoreboard-perspective-polygon", "scoreboard-reselect",
+                                              "stitched-output-epoch"])
+        self.assertEqual(keys, ["c", "z"])
+        for name in commands:
+            self.assertNotIn(name, sessions.COMMANDS)
+        for name in properties:
+            self.assertNotIn(name, sessions.PROPERTIES)
+        for name in keys + list("0123456789"):
+            self.assertNotIn(name, sessions.KEYS)
+        # And what the page's own examples of a refused value name is what the tool has.
+        self.assertIn("`@set-render-audio-muted 2`, which `mute` sends", " ".join(self.text.split()))
+        self.assertEqual(sessions.COMMANDS["set-render-audio-muted"]["refused"]["muted"][0], "2")
 
 
 class TableFile(unittest.TestCase):
@@ -645,12 +1245,85 @@ class TableFile(unittest.TestCase):
             sessions.Table(yaml.safe_load(textwrap.dedent(document)))
         self.assertIn(said, str(refusal.exception))
 
+    def test_a_file_that_is_no_table_is_refused_in_one_line(self):
+        # The table is the repository's, and `--table` names any file. Whatever the file holds, what is said of
+        # it is one line, and nothing of it is built first: no alias, no nesting beyond a table's, no megabyte.
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory)
+            ring = directory / "ring"
+            ring.symlink_to(ring)
+            (directory / "a-directory").mkdir()
+            laugh = "a: &a [x, x, x, x, x, x, x, x, x]\n" + "".join(
+                f"{chr(98 + n)}: &{chr(98 + n)} [{', '.join(['*' + chr(97 + n)] * 9)}]\n" for n in range(9))
+            for name, content, said in (
+                    ("not there", None, "the table cannot be read: "),
+                    ("a ring", ring, "the table cannot be read: "),
+                    ("a directory", directory / "a-directory", "the table cannot be read: "),
+                    ("bytes", bytes(range(256)), "the table is not YAML: "),
+                    ("half", b"{", "the table is not YAML: "),
+                    ("a tab", b"records:\n\t- x\n", "the table is not YAML: "),
+                    ("an alias", laugh.encode(), "line 1: a table uses no anchor and no alias"),
+                    ("an anchor", b"records: &all {}\nlines: []\n", "line 1: a table uses no anchor and no alias"),
+                    ("deep", b"[" * 100000, f"a table nests at most {sessions.TABLE_DEPTH} deep"),
+                    ("deep in blocks", "".join("  " * n + "a:\n" for n in range(40)).encode(), "line 13: a table nests at most 12 deep"),
+                    ("long", b"# " + b"x" * sessions.TABLE_BYTES + b"\n", f"a table is at most {sessions.TABLE_BYTES} bytes, and this is "),
+                    ("a list", b"[]\n", "a table is a mapping"), ("a number", b"5\n", "a table is a mapping"),
+                    ("nothing", b"", "a table is a mapping"), ("null", b"null\n", "a table is a mapping"),
+                    ("records a number", b"records: 5\n", ""), ("lines a number", b"records: {}\nlines: 7\n", ""),
+                    ("a rule a number", b"records:\n  HSTREAM_X: 5\n", ""), ("a line a number", b"records: {}\nlines:\n  - 5\n", ""),
+                    ("a pattern that does not compile", b"records:\n  HSTREAM_X:\n    - {when: '(', keep: true}\n", "")):
+                with self.subTest(table=name):
+                    where = content if isinstance(content, pathlib.Path) else directory / "table.yaml"
+                    if isinstance(content, bytes):
+                        where.write_bytes(content)
+                    elif content is None:
+                        where = directory / "none.yaml"
+                    began = time.monotonic()
+                    with self.assertRaises(sessions.Refused) as refusal:
+                        sessions.load_table(where)
+                    self.assertLess(time.monotonic() - began, 2.0)
+                    self.assertIn(said, str(refusal.exception))
+                    self.assertNotIn("\n", str(refusal.exception))
+                    self.assertTrue(str(refusal.exception).startswith(str(where) + ": "), str(refusal.exception))
+                    self.assertLess(len(str(refusal.exception)), 600)
+        # The repository's own is well inside the two bounds.
+        self.assertLess(len(sessions.TABLE.read_bytes()) * 7, sessions.TABLE_BYTES)
+        self.assertEqual((sessions.TABLE_BYTES, sessions.TABLE_DEPTH), (1 << 18, 12))
+        self.assertIsInstance(sessions.load_table(), sessions.Table)
+
     def test_a_dropped_record_says_why_and_which_form_it_drops(self):
-        self.refused("records:\n  HSTREAM_X: {keep: false, when: ' a='}\n", "says why")
+        self.refused("records:\n  HSTREAM_X: {keep: false, when: '^HSTREAM_X a=1$'}\n", "says why")
         # Another form of the record is not dropped with it.
         self.refused("records:\n  HSTREAM_X: {keep: false, why: noise}\n", "says in `when` which form of the record it drops")
-        table = sessions.Table(yaml.safe_load("records:\n  HSTREAM_X:\n    - {keep: false, when: ' a=', why: noise}\n"))
+        table = sessions.Table(yaml.safe_load("records:\n  HSTREAM_X:\n    - {keep: false, when: '^HSTREAM_X a=1$', why: noise}\n"))
         self.assertFalse(table.records["HSTREAM_X"][0]["keep"])
+
+    def test_a_rule_that_drops_says_the_whole_line_it_drops(self):
+        # A rule that drops is for the lines it was written for. One that says how such a line begins, or what
+        # is found in it, drops whatever else begins so: it is refused when the table is read.
+        for when in (" a=", "^HSTREAM_X a=", "HSTREAM_X a=1$", r"^HSTREAM_X a=1\$", "a=1"):
+            with self.subTest(when=when):
+                self.refused(yaml.safe_dump({"records": {"HSTREAM_X": [{"keep": False, "when": when, "why": "noise"}]}}),
+                             "a rule that drops says the whole record it drops, from `^` to `$`")
+        for match in ("^noise", "noise$", "noise", r"^noise \$", r"^noise \\\$", "$noise^"):
+            with self.subTest(match=match):
+                self.refused(yaml.safe_dump({"lines": [{"match": match, "keep": False, "why": "noise"}]}),
+                             "a rule that drops says the whole line it drops, from `^` to `$`")
+        # A rule that keeps may say how a line begins: what it lets through is compared.
+        sessions.Table(yaml.safe_load("lines:\n  - {match: '^kept', why: because}\nrecords:\n  HSTREAM_X: {keep: true, when: ' a='}\n"))
+        for pattern, whole in (("^a$", True), (r"^a\\$", True), ("^$", True), ("^a", False), ("a$", False), ("a", False), ("", False),
+                               (r"^a\$", False), (r"^a\\\$", False), ("$a^", False)):
+            self.assertEqual(sessions.whole_line(pattern), whole, pattern)
+        # And it is applied to the whole line, whatever its pattern would find in a part of one.
+        table = sessions.Table(yaml.safe_load(
+            "lines:\n  - {match: '^noise$|^hum$', keep: false, why: noise}\n"
+            "records:\n  HSTREAM_X:\n    - {keep: false, when: '^HSTREAM_X a=1$|^HSTREAM_X a=2$', why: noise}\n    - {keep: true}\n"))
+        kept = sessions.normal_form(*recording("noise\nhum\nnoise and more\nHSTREAM_X a=1\nHSTREAM_X a=2\nHSTREAM_X a=12\nHSTREAM_X a=1 b=2\n"), table)
+        self.assertEqual(kept.sections[sessions.RECORDS], ["HSTREAM_X a=12", "HSTREAM_X a=1 b=2"])
+        self.assertEqual(kept.dropped, {"noise", "hum", "noise and more", "HSTREAM_X a=#"})
+        self.assertEqual(kept.times, {"line ^noise$|^hum$": 2, "HSTREAM_X when ^HSTREAM_X a=1$|^HSTREAM_X a=2$": 2, "HSTREAM_X": 2})
+        for rule in [rule for rules in TABLE.records.values() for rule in rules] + TABLE.lines:
+            self.assertEqual(rule["whole"], not rule["keep"], rule["id"])
 
     def test_a_value_taken_out_says_why(self):
         self.refused("records:\n  HSTREAM_X: {keep: true, measured: {ms: duration}}\n", "says why")
@@ -664,9 +1337,11 @@ class TableFile(unittest.TestCase):
         self.refused("records:\n  HSTREAM_X: {keep: true, measured: [ms], why: time}\n", "measured maps a field to its kind")
         self.refused("records:\n  HSTREAM_X: {keep: true, measured: {ms: speed}, why: time}\n", "measured maps a field to its kind")
         # The kinds are these, each told by its form.
-        self.assertEqual(sorted(sessions.KINDS), ["duration", "pid", "run", "source", "time"])
+        self.assertEqual(sorted(sessions.KINDS), ["date", "duration", "pid", "run", "source", "time"])
         for kind, good, bad in (("duration", ("7", "12.5"), ("fast", "1e3", "-1", "")),
                                 ("time", ("20:14:51.123",), ("20:14:51", "8:14:51.123", "noon")),
+                                ("date", ("2026-12-25 22:10:11",), ("2026-12-25", "22:10:11", "2026-12-25T22:10:11", "26-12-25 22:10:11",
+                                                                    "2026-12-25 22:10", "2026-12-25 22:10:11.5", "today")),
                                 ("pid", ("4711",), ("x", "-1", "")),
                                 # What `__func__` gives: a name, a destructor's, an operator's, which a lambda's body is.
                                 ("source", ("bus_callback:509", "handle_intr:4850", "operator():77", "~Pipeline:12", "operator==:3",
@@ -759,7 +1434,7 @@ class TableFile(unittest.TestCase):
         self.refused("records:\n  Pipeline: {keep: true}\n", "not a record's name")
 
     def test_only_the_last_rule_goes_without_a_condition(self):
-        self.refused("records:\n  HSTREAM_X:\n    - {keep: true}\n    - {keep: false, when: ' a=', why: noise}\n", "only the last rule")
+        self.refused("records:\n  HSTREAM_X:\n    - {keep: true}\n    - {keep: false, when: '^HSTREAM_X a=1$', why: noise}\n", "only the last rule")
         # A list whose every rule has a condition leaves the record's other forms unclassified.
         sessions.Table(yaml.safe_load("records:\n  HSTREAM_X:\n    - {keep: true, when: ' a='}\n"))
 
@@ -1881,12 +2556,22 @@ same(rule_of("HSTREAM_PREVIEW_TRANSPORT", 1), TRANSPORT)
 
 # The lines the application prints outside a record: a rule's pattern as the table has it, a line, what is kept.
 CLIP = r"^\(hstream-cli:{pid}\): GStreamer-CRITICAL \*\*: {time}: gst_segment_clip: assertion 'segment->format == format' failed$"
-COMPLAINT = r"^\(hstream-cli:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: "
-SCANNER = r"^\(gst-plugin-scanner:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: "
+COMPLAINT = r"^(?:\*\* )?\([^()]+:{pid}\): (?:[\w.-]+-)?(?:ERROR|CRITICAL|WARNING) \*\*: {time}: "
+SCANNER = (r"^\(gst-plugin-scanner:{pid}\): GStreamer-WARNING \*\*: {time}: Failed to load plugin "
+           r"'(?:/opt/nvidia/deepstream/deepstream/lib/gst-plugins|/usr/lib/(?:x86_64|aarch64)-linux-gnu/gstreamer-1\.0/deepstream)/libnvdsgst_inferserver\.so': "
+           r"libgrpcclient\.so: cannot open shared object file: No such file or directory$")
+PERF = (r"^\*\*PERF:  (?:Output FPS \(Avg\)\tProgress\tRemaining\tETA\tSpeed\t|\d+\.\d\d \(\d+\.\d\d\)\t(?: \| Video \d+:\d\d:\d\d/(?:--:--:--|\d+:\d\d:\d\d) "
+        r"\| Left (?:--:--:--|\d+:\d\d:\d\d) \| ETA (?:--:--:--|\d+:\d\d:\d\d) \| (?:warming up|\d+\.\d\dx)(?: \| \[=*-*\] +\d+\.\d%)?)?)$")
+# The lines of the plugin scanner that the table drops, as a first launch in a new work directory prints them:
+# the first two on the RTX 4090's host, the first and the third on the Jetson.
+SCANNED = [f"(gst-plugin-scanner:975831): GStreamer-WARNING **: 23:59:13.103: Failed to load plugin '{where}/libnvdsgst_inferserver.so': "
+           "libgrpcclient.so: cannot open shared object file: No such file or directory"
+           for where in ("/opt/nvidia/deepstream/deepstream/lib/gst-plugins", "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/deepstream",
+                         "/usr/lib/aarch64-linux-gnu/gstreamer-1.0/deepstream")]
 LINES = [
     (r"^HStream diagnostics: \S*/{run}$", "HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798218692118477-hstream-cli-dgUu2p",
      "HStream diagnostics: /work/run/state/hstream/diagnostics/*"),
-    (r"^\*\*PERF: ", "**PERF:  7.76 (7.66)\t | Video 00:00:00/00:00:05 | Left 00:00:04 | ETA --:--:-- | warming up | [===---] 11.3%", None),
+    (PERF, "**PERF:  7.76 (7.66)\t | Video 00:00:00/00:00:05 | Left 00:00:04 | ETA --:--:-- | warming up | [===---] 11.3%", None),
     (r"^\*\* INFO: <{source}>: Pipeline (?:ready|running|paused|stopped)$",
      "** INFO: <bus_callback:515>: Pipeline paused", "** INFO: <*>: Pipeline paused"),
     (r"^\*\* ERROR: <{source}>: ", "** ERROR: <handle_intr:4850>: User Interrupted.. ", "** ERROR: <*>: User Interrupted.."),
@@ -1899,8 +2584,19 @@ LINES = [
     (COMPLAINT,
      "(hstream-cli:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed",
      "(hstream-cli:*): GLib-GObject-CRITICAL **: *: g_object_unref: assertion 'G_IS_OBJECT (object)' failed"),
-    (SCANNER, "(gst-plugin-scanner:975831): GStreamer-WARNING **: 23:59:13.103: Failed to load plugin "
-     "'/opt/sdk/lib/gst-plugins/libnvdsgst_inferserver.so': libgrpcclient.so: cannot open shared object file: No such file or directory", None),
+    (SCANNER, SCANNED[0], None),
+    (r"^(?:ERROR|WARNING): ", "ERROR: [TRT]: [scopedCudaResources.cpp::~ScopedCudaEvent::24] Error Code 1: Cuda Runtime (In ~ScopedCudaEvent)",
+     "ERROR: [TRT]: [scopedCudaResources.cpp::~ScopedCudaEvent::24] Error Code 1: Cuda Runtime (In ~ScopedCudaEvent)"),
+    (r"^\[(?:ERROR|WARN )\] {date} ", "[WARN ] 2026-12-25 22:10:11 (:cudaErrorLaunchTimeout)", "[WARN ] * (:cudaErrorLaunchTimeout)"),
+    (r"^terminate called ", "terminate called after throwing an instance of 'nv::cuda::RuntimeException'",
+     "terminate called after throwing an instance of 'nv::cuda::RuntimeException'"),
+    (r"^=={pid}==(?:ERROR|WARNING): [A-Za-z]+Sanitizer: ", "==4711==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000010",
+     "==*==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000010"),
+    (r"^SUMMARY: [A-Za-z]+Sanitizer: ", "SUMMARY: AddressSanitizer: heap-use-after-free PipelineApp.cpp:77 in main",
+     "SUMMARY: AddressSanitizer: heap-use-after-free PipelineApp.cpp:77 in main"),
+    (r"^(?:Segmentation fault|Aborted|Bus error|Illegal instruction|Floating point exception)(?: \(core dumped\))?$",
+     "Segmentation fault (core dumped)", "Segmentation fault (core dumped)"),
+    (r"^Traceback \(most recent call last\):$", "Traceback (most recent call last):", "Traceback (most recent call last):"),
     (r"^Source file error: ", "Source file error: source=1 path=/x/GX020106.MP4 gst-domain=gst-resource-error-quark gst-code=3",
      "Source file error: source=1 path=/x/GX020106.MP4 gst-domain=gst-resource-error-quark gst-code=3"),
     (r"^runtime ", "runtime command failed: set-render-audio-muted requires 0 or 1",
@@ -1977,8 +2673,64 @@ TAKEN_OUT_OF_LINES = {
     CLIP: ["pid", "time"],
     COMPLAINT: ["pid", "time"],
     SCANNER: ["pid", "time"],
+    r"^\[(?:ERROR|WARN )\] {date} ": ["date"],
+    r"^=={pid}==(?:ERROR|WARNING): [A-Za-z]+Sanitizer: ": ["pid"],
 }
-DROPPED = [rule_of("HSTREAM_PROGRESS", 3), rule_of("HSTREAM_SEEK_INFERENCE", 0), "line " + CLIP, "line " + SCANNER, r"line ^\*\*PERF: "]
+DROPPED = [rule_of("HSTREAM_PROGRESS", 3), rule_of("HSTREAM_SEEK_INFERENCE", 0), "line " + CLIP, "line " + SCANNER, "line " + PERF]
+# What a comparison has to see when only one side prints it: no rule that drops may take one of these lines, and
+# each is kept. A complaint of GLib's or GStreamer's is one under every name a process has: `process` is what
+# GLib calls the application until the application has set its program's name.
+MUST_KEEP = [
+    "(hstream-cli:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed",
+    "(process:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed",
+    "(player-model-builder:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed",
+    "(hstream-cli:4711): GLib-WARNING **: 20:14:51.123: something is not right",
+    "(process:4711): GLib-GObject-WARNING **: 20:14:51.123: invalid cast from 'GstElement' to 'GstBin'",
+    "(hstream-process-guard:4711): GLib-CRITICAL **: 20:14:51.123: g_main_loop_run: assertion 'loop != NULL' failed",
+    "** (process:4711): CRITICAL **: 20:14:51.123: a complaint under no library's name",
+    "(hstream-cli:4711): GLib-ERROR **: 20:14:51.123: failed to allocate 8 bytes",
+    "(hstream-cli:4711): GStreamer-CRITICAL **: 20:14:51.123: gst_element_set_state: assertion 'GST_IS_ELEMENT (element)' failed",
+    "(hstream-cli:4711): GStreamer-WARNING **: 20:14:51.123: Element 'src' already has parent",
+    "(hstream-cli:4711): GStreamer-CRITICAL **: 20:14:51.123: gst_segment_clip: assertion 'segment->format == GST_FORMAT_TIME' failed",
+    # What the plugin scanner says beyond its two lines: a plugin of the build itself that does not load, and a
+    # programming error.
+    "(gst-plugin-scanner:4711): GStreamer-WARNING **: 20:14:51.123: Failed to load plugin '/build/execroot/_main/bazel-out/k8-opt/bin/"
+    "src/gst-plugins/gst-fieldmask/libnvdsgst_dsfieldmask.so': undefined symbol: _ZN2hm9fieldmask4LoadEv",
+    "(gst-plugin-scanner:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_class_install_property: assertion "
+    "'class->set_property != NULL' failed",
+    "(gst-plugin-scanner:4711): GStreamer-WARNING **: 20:14:51.123: Failed to load plugin "
+    "'/opt/nvidia/deepstream/deepstream/lib/gst-plugins/libnvdsgst_infer.so': libnvinfer.so.10: cannot open shared object file: "
+    "No such file or directory",
+    "ERROR from src_elem: Resource not found.",
+    "WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.",
+    "** ERROR: <handle_intr:4850>: User Interrupted.. ",
+    "** ERROR: <operator():77>: Failed to set pipeline to PAUSED",
+    "** WARN: <parse_tiled_display:1851>: Unknown key 'rows' for group [tiled-display] ",
+    "ERROR: [TRT]: [scopedCudaResources.cpp::~ScopedCudaEvent::24] Error Code 1: Cuda Runtime (In ~ScopedCudaEvent)",
+    "ERROR: [TRT]: 1: [cudaDriverHelpers.cpp::operator()::110] Error Code 1: Cuda Driver (In operator())",
+    "WARNING: [TRT]: Using an engine plan file across different models of devices is not recommended",
+    "ERROR: cudaEventDestroy failed, cuda err_no:702, err_str:cudaErrorLaunchTimeout",
+    "ERROR: Failed to synchronize on cuda copy-coplete-event, cuda err_no:702, err_str:cudaErrorLaunchTimeout",
+    "[WARN ] 2026-12-25 22:10:11 (:cudaErrorLaunchTimeout)",
+    "[ERROR] 2026-12-25 22:10:11 Error destroying cuda device: VPI_ERROR_INTERNAL: (:cudaErrorLaunchTimeout)",
+    "terminate called after throwing an instance of 'nv::cuda::RuntimeException'",
+    "==4711==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000010 at pc 0x55d5 bp 0x7ffd sp 0x7ffd",
+    "==4711==WARNING: MemorySanitizer: use-of-uninitialized-value",
+    "==4711==ERROR: LeakSanitizer: detected memory leaks",
+    "SUMMARY: AddressSanitizer: heap-use-after-free PipelineApp.cpp:77 in main",
+    "SUMMARY: ThreadSanitizer: data race PipelineApp.cpp:77 in run",
+    "Segmentation fault", "Segmentation fault (core dumped)", "Aborted (core dumped)", "Bus error",
+    "Traceback (most recent call last):",
+]
+# A line that begins as one the table drops, and is another: no rule drops it. No rule keeps it either, so it is
+# not compared, and a comparison lists it when one side alone has it.
+BEGINS_AS_DROPPED = [
+    "**PERF:  the application is out of memory",
+    "**PERF: ",
+    "**PERF:  7.76 (7.66)\t | Video 00:00:00/00:00:05 | Left 00:00:04 | ETA --:--:-- | warming up | [===---] 11.3% and an error",
+    "**PERF:  7.76 (7.66)\t | Video 00:00:00/00:00:05 | Left 00:00:04 | ETA --:--:-- | on fire | [===---] 11.3%",
+    "**PERF:  Output FPS (Avg)\tProgress\tRemaining\tETA\tSpeed\tErrors\t",
+]
 CONDITIONAL = {
     rule_of("HSTREAM_PROGRESS", 1): "found_by_a_wait", rule_of("HSTREAM_PROGRESS", 2): "found_by_a_wait",
     rule_of("HSTREAM_PLAYER_OVERLAY", 0): "ended_by_the_session", rule_of("HSTREAM_PLAYER_PREVIEW", 0): "ended_by_the_session",
@@ -2056,6 +2808,43 @@ class EveryRule(unittest.TestCase):
 
     def test_what_is_dropped_is_this_and_nothing_else(self):
         self.assertEqual(sorted(rule["id"] for rule in self.rules() if not rule["keep"]), sorted(DROPPED))
+        # Each rule that drops is written for whole lines, and its case is such a line.
+        for rule in self.rules():
+            if not rule["keep"]:
+                self.assertTrue(sessions.whole_line(rule["when"].pattern if "when" in rule else rule["id"][len("line "):]), rule["id"])
+        # The plugin scanner's rule is for two lines, and both are here.
+        for line in SCANNED:
+            form = exactly(line)
+            self.assertEqual((form.sections.get(sessions.RECORDS, []), form.times), ([], {"line " + SCANNER: 1}))
+
+    def test_no_rule_that_drops_takes_a_line_a_comparison_has_to_see(self):
+        drops = [rule for rule in self.rules() if not rule["keep"]]
+        self.assertEqual(len(drops), 5)
+        for line in MUST_KEEP:
+            with self.subTest(line=line[:70]):
+                for rule in drops:
+                    expression = rule["when"] if "when" in rule else rule["match"]
+                    self.assertIsNone(sessions.found_in(rule, expression, line), rule["id"])
+                # And a rule keeps it: a recording that has the line differs from one that has not.
+                form = exactly(line)
+                self.assertEqual(len(form.sections.get(sessions.RECORDS, [])), 1)
+                self.assertEqual(form.dropped, set())
+                self.assertNotEqual(form.text(), exactly("").text())
+        for line in BEGINS_AS_DROPPED:
+            with self.subTest(line=line[:70]):
+                form = exactly(line)
+                self.assertEqual((form.sections.get(sessions.RECORDS, []), form.times, len(form.dropped)), ([], {}, 1))
+        # A complaint is kept by what it is, under any name its process has, and reads the same under each
+        # but for the name.
+        forms = {name: exactly(f"({name}:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion failed").sections[sessions.RECORDS]
+                 for name in ("hstream-cli", "process", "gst-plugin-scanner", "player-model-builder", "exe", "a.out", "python3.12")}
+        self.assertEqual(forms["process"], ["(process:*): GLib-GObject-CRITICAL **: *: g_object_unref: assertion failed"])
+        self.assertEqual(len({str(form) for form in forms.values()}), len(forms))
+        # The one complaint that comes and goes is dropped as it is printed, and in no other form.
+        clip = "(hstream-cli:4711): GStreamer-CRITICAL **: 20:14:51.123: gst_segment_clip: assertion 'segment->format == format' failed"
+        self.assertEqual(exactly(clip).sections.get(sessions.RECORDS, []), [])
+        for other in (clip + " ", clip.replace("hstream-cli", "process"), clip.replace("CRITICAL", "WARNING"), clip + " again"):
+            self.assertEqual(len(exactly(other).sections.get(sessions.RECORDS, [])), 1, other)
 
     def test_the_rules_that_hold_for_some_recordings_only_are_these(self):
         found = {rule["id"]: condition for rule in self.rules() for condition in ("found_by_a_wait", "ended_by_the_session")
@@ -2431,14 +3220,14 @@ class Comparison(unittest.TestCase):
     WHOLE = ((SEEKING, "matched"), ('send "q"', "sent"), ("exit within 120 s", "ended"))
     DONE = CRASH.replace("        *** SIGSEGV received\n", "        HSTREAM_SEEK_TIMING generation=7 elapsed_ms=900 source_pts_ns=0\n"
                          '        HSTREAM_PREVIEW_SEEK {"requestId":"7","status":"completed"}\n')
-    KNOWN = "known: the crash of a browser's seek at master (since 2026-12-25)"
+    KNOWN = "known: the crash of a browser's seek, at master before 883f9d28d (since 2026-12-25)"
 
     def known(self, printed=None, steps=None, end="signal SIGSEGV"):
         value, text = recording(self.CRASH if printed is None else printed, steps=self.CRASHED if steps is None else steps, end=end)
         return TABLE.known_failure(value, sessions.normal_form(value, text, TABLE))
 
     def test_masters_crash_in_a_browsers_seek_is_known_by_its_signature(self):
-        self.assertEqual(self.known(), "the crash of a browser's seek at master (since 2026-12-25)")
+        self.assertEqual(self.known(), "the crash of a browser's seek, at master before 883f9d28d (since 2026-12-25)")
         # Another signal, another step, another outcome of the step.
         self.assertIsNone(self.known(end="signal SIGABRT"))
         self.assertIsNone(self.known(end="status 1"))
@@ -2634,6 +3423,58 @@ class Comparison(unittest.TestCase):
         found = [path.name for path in sessions.recordings_under(self.directory / "base")]
         self.assertEqual(found, ["1", "2", "9", "10"])
 
+    # What a hand can make of a recording.json: (what is changed, the value), each refused as no recording.
+    MISSHAPEN = (
+        ("session", 5), ("session", []), ("session", {}), ("session", {"name": 5}), ("session", {"name": "../x"}), ("session", {"name": ""}),
+        ("session", {"name": "made-up", "description": 5}), ("lines", 5), ("lines", [5]), ("lines", [{"match": 5, "why": "x"}]),
+        ("lines", [{"match": "x"}]), ("steps", 5), ("steps", "x"), ("steps", [5]), ("steps", [{}]), ("steps", [{"step": 5, "outcome": "x"}]),
+        ("steps", [{"step": "x", "outcome": 5}]), ("steps", [{"step": "wait /x/ within 5 s", "outcome": "matched", "line": "x"}]),
+        ("steps", [{"step": "wait /x/ within 5 s", "outcome": "matched", "line": True}]), ("end", 5), ("end", None), ("end", []),
+        ("arguments", 5), ("arguments", [5]), ("arguments", "x"), ("environment", 5), ("environment", []), ("environment", {"a": 5}),
+        ("environment", {"HOME": None}), ("roots", 5), ("roots", {"work": 5}), ("cli", 5), ("cli", {}), ("cli", {"path": 5, "sha256": "x"}),
+        ("cli", {"path": "x"}), ("per_run", 5), ("per_run", {"port": 5}), ("window_ids", 5), ("window_ids", {"a": 5}), ("left", 5),
+        ("left", {"home": 5.5}), ("left", {"home": [5]}), ("left", {"home": "x"}), ("left", {"processes": "x"}), ("left", {"processes": True}),
+        ("game", 5), ("game", [5]), ("beside", 5), ("beside", [5]), ("output", 5), ("output", [5]), ("fixture", 5), ("fixture", [5]),
+        ("seeds", 5), ("seeds", {"state": 5}), ("seeds", {"chapters": 5}), ("seeds", {"chapters": [5]}), ("host", 5), ("started", 5),
+    )
+
+    def test_a_recording_a_hand_has_changed_into_another_shape_is_no_recording(self):
+        # The recorder writes recording.json, and a hand can edit it. What the comparison reads of it is held to
+        # its kind: a file of another shape is said to be no recording, in one line, and nothing of it is read half.
+        wrote = self.write("good/made-up/1")
+        good = json.loads((wrote / sessions.RECORDING).read_text())
+        self.assertIsNone(sessions.misshapen(good))
+        for number, (key, value) in enumerate(self.MISSHAPEN + (("session", None), ("steps", None), ("end", None))):
+            with self.subTest(key=key, value=value):
+                changed = self.write(f"shape{number}/made-up/1")
+                shape = {name: given for name, given in good.items() if name != key} if value is None and number >= len(self.MISSHAPEN) \
+                    else good | {key: value}
+                (changed / sessions.RECORDING).write_text(json.dumps(shape))
+                for command in (lambda: self.compare(f"shape{number}"), lambda: self.compare("good", f"shape{number}"),
+                                lambda: sessions.read_recording(changed)):
+                    with self.assertRaises(sessions.Refused) as refusal:
+                        command()
+                    self.assertIn(f"{changed} is not a recording: ", str(refusal.exception))
+                    self.assertNotIn("\n", str(refusal.exception))
+        for number, whole in enumerate(([], 5, "x", None, {})):
+            changed = self.write(f"whole{number}/made-up/1")
+            (changed / sessions.RECORDING).write_text(json.dumps(whole))
+            with self.assertRaises(sessions.Refused) as refusal:
+                self.compare(f"whole{number}")
+            self.assertRegex(str(refusal.exception), r"is not a recording: it (holds no mapping|has no session)")
+        # Nesting no parser follows is no recording either.
+        (changed / sessions.RECORDING).write_text("[" * 100000)
+        with self.assertRaises(sessions.Refused) as refusal:
+            self.compare(f"whole{number}")
+        self.assertIn("is not a recording: ", str(refusal.exception))
+        self.assertLess(len(str(refusal.exception)), 600)
+        # What an earlier recorder did not write may be missing, and a key this tool does not read may be anything.
+        for name, shape in (("less", {key: value for key, value in good.items() if key in ("format", "session", "steps", "end", "lines")}),
+                            ("more", good | {"told": 5, "process": "x", "something": [5]})):
+            changed = self.write(f"{name}/made-up/1")
+            (changed / sessions.RECORDING).write_text(json.dumps(shape))
+            self.assertEqual(self.compare("good", name)[0], 0)
+
     def test_what_is_not_a_recording_is_refused(self):
         (self.directory / "empty").mkdir()
         with self.assertRaises(sessions.Refused):
@@ -2677,32 +3518,61 @@ class Comparison(unittest.TestCase):
     CLIP_LINE = "(hstream-cli:4711): GStreamer-CRITICAL **: 20:14:51.123: gst_segment_clip: assertion 'segment->format == format' failed\n"
 
     def test_a_line_a_rule_drops_is_listed_when_only_one_side_has_it(self):
-        # The one complaint that comes and goes is dropped by name, however often it comes. A head that prints it
-        # in every recording, against a base that never does, is equal, and is told.
+        # The one complaint that comes and goes and the plugin scanner's two lines are dropped whole, however often
+        # they come. A head that prints them in every recording, against a base that never does, is equal, and is told.
         seek = textwrap.dedent(SEEK)
-        scanner = ("(gst-plugin-scanner:975831): GStreamer-WARNING **: 23:59:13.103: Failed to load plugin '/opt/sdk/lib/x.so': "
-                   "libgrpcclient.so: cannot open shared object file\n")
-        other = "(stand-in-helper:4713): GLib-CRITICAL **: 20:14:51.123: g_strdup: assertion 'str != NULL' failed\n"
+        scanned = "".join(line + "\n" for line in SCANNED)
         for number in (1, 2):
             self.write(f"base/made-up/{number}", seek)
-            self.write(f"head/made-up/{number}", self.CLIP_LINE * (4 * number) + scanner + other + seek)
+            self.write(f"head/made-up/{number}", self.CLIP_LINE * (4 * number) + scanned + seek)
         status, said = self.compare("base", "head")
         self.assertEqual(status, 0)
+        failed = ("(gst-plugin-scanner:#): GStreamer-WARNING **: #:#:#.#: Failed to load plugin '{}/libnvdsgst_inferserver.so': "
+                  "libgrpcclient.so: cannot open shared object file: No such file or directory")
         self.assertEqual(said.splitlines(), [
             "session made-up: 4 recordings equal (2 base, 2 head)",
             "session made-up: lines that no rule keeps and only one side prints, which are not compared",
-            "  only head: (gst-plugin-scanner:#): GStreamer-WARNING **: #:#:#.#: Failed to load plugin '/opt/sdk/lib/x.so': "
-            "libgrpcclient.so: cannot open shared object file",
+            "  only head: " + failed.format("/opt/nvidia/deepstream/deepstream/lib/gst-plugins"),
+            "  only head: " + failed.format("/usr/lib/aarch#-linux-gnu/gstreamer-#.#/deepstream"),
+            "  only head: " + failed.format("/usr/lib/x#_#-linux-gnu/gstreamer-#.#/deepstream"),
             "  only head: (hstream-cli:#): GStreamer-CRITICAL **: #:#:#.#: gst_segment_clip: assertion 'segment->format == format' failed",
-            "  only head: (stand-in-helper:#): GLib-CRITICAL **: #:#:#.#: g_strdup: assertion 'str != NULL' failed",
             summary(4, 4),
         ])
-        # In some recordings of the base it comes and goes there too, and nothing is listed.
-        self.write("base/made-up/3", self.CLIP_LINE + scanner + other + seek)
+        # In some recordings of the base they come and go there too, and nothing is listed.
+        self.write("base/made-up/3", self.CLIP_LINE + scanned + seek)
         self.assertEqual(self.compare("base", "head"), (0, "session made-up: 5 recordings equal (3 base, 2 head)\n" + summary(5, 5)))
-        # Any other complaint of the application's own process is kept, and differs.
-        self.write("head/made-up/4", self.CLIP_LINE.replace("gst_segment_clip", "gst_segment_do_seek") + seek)
-        self.assertEqual(self.compare("base", "head")[0], 1)
+
+    def test_what_else_a_process_complains_of_is_kept_whatever_the_process_is_called(self):
+        # A rule drops the lines it was written for and no other. The application's own complaint under the name
+        # GLib gives a process before the program has set its own, a helper's, and what else the plugin scanner
+        # says, in one recording of the head: each is a difference, and is shown.
+        seek = textwrap.dedent(SEEK)
+        self.write("base/made-up/1", seek)
+        self.write("base/made-up/2", self.CLIP_LINE + "".join(line + "\n" for line in SCANNED) + seek)
+        self.assertEqual(self.compare("base")[0], 0)
+        for name, line, kept in (
+                ("another", self.CLIP_LINE.replace("gst_segment_clip", "gst_segment_do_seek"),
+                 "(hstream-cli:*): GStreamer-CRITICAL **: *: gst_segment_do_seek: assertion 'segment->format == format' failed"),
+                ("early", "(process:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed\n",
+                 "(process:*): GLib-GObject-CRITICAL **: *: g_object_unref: assertion 'G_IS_OBJECT (object)' failed"),
+                ("helper", "(stand-in-helper:4713): GLib-CRITICAL **: 20:14:51.123: g_strdup: assertion 'str != NULL' failed\n",
+                 "(stand-in-helper:*): GLib-CRITICAL **: *: g_strdup: assertion 'str != NULL' failed"),
+                ("plugin", "(gst-plugin-scanner:975831): GStreamer-WARNING **: 23:59:13.103: Failed to load plugin '/build/libnvdsgst_dsfieldmask.so': "
+                 "undefined symbol: _ZN2hm9fieldmask4LoadEv\n",
+                 "(gst-plugin-scanner:*): GStreamer-WARNING **: *: Failed to load plugin '/build/libnvdsgst_dsfieldmask.so': "
+                 "undefined symbol: _ZN2hm9fieldmask4LoadEv"),
+                ("scanner", "(gst-plugin-scanner:975831): GLib-GObject-CRITICAL **: 23:59:13.103: g_object_class_install_property: assertion "
+                 "'class->set_property != NULL' failed\n",
+                 "(gst-plugin-scanner:*): GLib-GObject-CRITICAL **: *: g_object_class_install_property: assertion 'class->set_property != NULL' failed"),
+                ("longer", SCANNED[0] + " and more\n", SCANNED[0].replace("975831", "*").replace("23:59:13.103", "*") + " and more")):
+            with self.subTest(complaint=name):
+                self.write(f"{name}/made-up/1", seek)
+                # In a work directory's first recording alone, as the scanner's lines are.
+                self.write(f"{name}/made-up/2", line + seek)
+                status, said = self.compare("base", name)
+                self.assertEqual(status, 1)
+                self.assertIn(f"        only head: {kept} (output.log line 1)", said.splitlines())
+                self.assertEqual(self.compare(name)[0], 1)
 
     def test_recordings_of_two_session_files_are_not_compared(self):
         # A session file that says something else is another session under the same name. What it says of the
@@ -2715,8 +3585,9 @@ class Comparison(unittest.TestCase):
         status, said = self.compare("base", "head")
         self.assertEqual(status, 2)
         self.assertEqual(said.splitlines(), [
-            "session made-up: not compared: its recordings were made under 2 session files (000000000000 made 2 base; "
-            "111111111111 made 1 head). Record every side under one session file",
+            "session made-up: not compared: its recordings were made under 2 session files or formats of the recorder "
+            "(000000000000, format 3 made 2 base; 111111111111, format 3 made 1 head). Record every side under one session "
+            "file, with one recorder",
             "session other: 2 recordings equal (1 base, 1 head)",
             "5 recordings of 2 sessions: 2 ran to their end and are equal, 0 differ, 0 set aside, 3 not compared",
         ])
@@ -2725,12 +3596,62 @@ class Comparison(unittest.TestCase):
         self.write("mixed/made-up/2", session={"name": "made-up", "sha256": "1" * 64, "description": ""})
         status, said = self.compare("mixed")
         self.assertEqual(status, 2)
-        self.assertIn("not compared: its recordings were made under 2 session files (000000000000 made 1 first; 111111111111 made 1 first)", said)
+        self.assertIn("not compared: its recordings were made under 2 session files or formats of the recorder "
+                      "(000000000000, format 3 made 1 first; 111111111111, format 3 made 1 first)", said)
         # A recording its recorder did not finish names no file, and is set aside as it was.
         (self.write("base/other/2", name="other") / sessions.RECORDING).unlink()
         status, said = self.compare("base/other", "head/other")
         self.assertEqual(status, 3)
         self.assertNotIn("not compared", said)
+
+    def test_recordings_of_two_recorders_are_not_compared(self):
+        # A recorder of an earlier format gave its application the caller's home, and other directories: what the
+        # application then prints and leaves is another session's, under one session file too.
+        self.write("base/made-up/1", format=2)
+        self.write("head/made-up/1")
+        status, said = self.compare("base", "head")
+        self.assertEqual(status, 2)
+        self.assertEqual(said.splitlines(), [
+            "session made-up: not compared: its recordings were made under 2 session files or formats of the recorder "
+            "(000000000000, format 2 made 1 base; 000000000000, format 3 made 1 head). Record every side under one session "
+            "file, with one recorder",
+            "2 recordings of 1 sessions: 0 ran to their end and are equal, 0 differ, 0 set aside, 2 not compared",
+        ])
+        # Recordings of one earlier recorder are compared as they were.
+        for format_ in (1, 2):
+            self.write(f"old{format_}-base/made-up/1", format=format_)
+            self.write(f"old{format_}-head/made-up/1", format=format_)
+            self.assertEqual(self.compare(f"old{format_}-base", f"old{format_}-head")[0], 0)
+
+    def test_a_recording_that_names_no_session_file_is_not_compared(self):
+        # Every recorder wrote its session file's hash. A recording without one cannot be told to be of the session
+        # its directory is named for: it is not taken for one of the other side's file.
+        for name, session in (("none", {"name": "made-up", "description": ""}),
+                              ("empty", {"name": "made-up", "sha256": "", "description": ""}),
+                              ("null", {"name": "made-up", "sha256": None, "description": ""}),
+                              ("short", {"name": "made-up", "sha256": "0" * 63, "description": ""}),
+                              ("capitals", {"name": "made-up", "sha256": "A" * 64, "description": ""}),
+                              ("a number", {"name": "made-up", "sha256": 0, "description": ""})):
+            with self.subTest(named=name):
+                self.write(f"{name}-base/made-up/1")
+                self.write(f"{name}-head/made-up/1", session=session)
+                status, said = self.compare(f"{name}-base", f"{name}-head")
+                self.assertEqual(status, 2)
+                self.assertEqual(said.splitlines(), [
+                    "session made-up: not compared: its recordings were made under 2 session files or formats of the recorder "
+                    "(no session file named, format 3 made 1 head; 000000000000, format 3 made 1 base). Record every side "
+                    "under one session file, with one recorder",
+                    "2 recordings of 1 sessions: 0 ran to their end and are equal, 0 differ, 0 set aside, 2 not compared",
+                ])
+                # Both sides without one: nothing says that they are one session.
+                self.write(f"{name}-other/made-up/1", session=session)
+                status, said = self.compare(f"{name}-other", f"{name}-head")
+                self.assertEqual(status, 2)
+                self.assertEqual(said.splitlines()[0], "session made-up: not compared: its recordings name no session file "
+                                 "(no session file named, format 3 made 1 base, 1 head). A recording names the session file it "
+                                 "was made under by the file's hash")
+                # And one directory of such recordings.
+                self.assertEqual(self.compare(f"{name}-head")[0], 2)
 
     def test_the_list_of_such_lines_is_cut_and_one_directory_has_none(self):
         seek = textwrap.dedent(SEEK)
@@ -2862,26 +3783,35 @@ class Canned(unittest.TestCase):
     builds with one edit each, kept with the tool's own `keep`: the application's output and the recording as
     they were made, with the directories, the account, the host and the GPU's identifier replaced.
 
-    `rtx-4090` and `jetson` hold recordings of the sessions as the repository has them, by the recorder as it
-    is: on the RTX 4090 the thirteen sessions without a window, on the Jetson three of those and the three
-    desktop sessions under the Jetson's own display. `rtx-4090/seek/11` is the first recording that was made in
-    a new work directory: its launch built GStreamer's registry of plugins. `rtx-4090-round-1` and
-    `jetson-round-1` hold recordings of the first review round, by the recorder as it was then, the three
+    They are fixtures of the comparison: what the table's rules, the lanes and the statuses are held to. They
+    are not a description of today's application, which has moved on from that master.
+
+    `rtx-4090` and `jetson` hold recordings of the sessions by the recorder of round 3, whose
+    application had its caller's home: on the RTX 4090 the thirteen sessions without a window, on the Jetson
+    three of those and the three desktop sessions under the Jetson's own display. `rtx-4090/seek/11` is the
+    first recording that was made in a new work directory: its launch built GStreamer's registry of plugins.
+    `jetson-first-launch` holds two recordings of `keys` by the recorder as it is, whose application has a home
+    of its own: the first launch in a new work directory on the Jetson, and the next. `rtx-4090-round-1` and
+    `jetson-round-1` hold recordings of round 1, by the recorder as it was then, the three
     desktop sessions under a window among them: they are kept for what they show of the application, which a
     later session file does not change. `rtx-4090-NAME` is a scratch build with one edit, recorded under the
-    sessions as they are; `b-drop` needs a window and is of the first round. Each directory holds the
-    recordings of one build, by the hash of the binary they name.
+    sessions as they were in the third round; `b-drop` needs a window and is of the first round. Each directory
+    holds the recordings of one build, by the hash of the binary they name.
     """
 
     maxDiff = None
     CURRENT = ("rtx-4090", "jetson")
     # What the table lets through with no two recordings to show for it: the place in the source that prints
     # a line of the application's own. Recordings of one build cannot differ in it. A cut moves it, and the
-    # plan's cuts are what the comparison is for.
+    # plan's cuts are what the comparison is for. And a sanitizer's process number and the date before a line
+    # of the SDK's vision library: no kept recording has either line, and each value is one of a kind that is
+    # told by its form alone.
     NOT_SEEN_TO_VARY = [
         (r"line ^\*\* ERROR: <{source}>: ", "the source taken out"),
         (r"line ^\*\* INFO: <{source}>: Pipeline (?:ready|running|paused|stopped)$", "the source taken out"),
         (r"line ^\*\* WARN: <{source}>: ", "the source taken out"),
+        (r"line ^=={pid}==(?:ERROR|WARNING): [A-Za-z]+Sanitizer: ", "the pid taken out"),
+        (r"line ^\[(?:ERROR|WARN )\] {date} ", "the date taken out"),
     ]
     PROGRESS_AT = ("HSTREAM_PROGRESS processed_ns=* total_ns={total} remaining_ns={remaining} {speed} fps=* fps_avg=* fraction={fraction} "
                    "stage=0 instance=aggregate instances=1 generation=0 topology={topology}")
@@ -3039,6 +3969,35 @@ class Canned(unittest.TestCase):
                 self.assertEqual(form.unclassified, [])
                 self.assertEqual(form.text(), path.read_text())
 
+    def test_the_first_launch_in_a_new_work_directory_equals_the_next_on_the_jetson_too(self):
+        # The plugin scanner runs in the launch that builds GStreamer's registry, and says its two lines there.
+        # The second names the place the Jetson has the plugin at. With the rule as it stood before that place
+        # was in it, the line is a complaint like any other, and the two recordings differ.
+        where = RECORDINGS / "jetson-first-launch/keys"
+        first, second = kept(where / "1"), kept(where / "2")
+        self.assertEqual(first.text(), second.text())
+        said = [(where / number / sessions.OUTPUT).read_text() for number in "12"]
+        self.assertEqual([text.count("(gst-plugin-scanner:") for text in said], [2, 0])
+        self.assertIn("'/usr/lib/aarch64-linux-gnu/gstreamer-1.0/deepstream/libnvdsgst_inferserver.so'", said[0])
+        document = yaml.safe_load(sessions.TABLE.read_text())
+        rule = [line for line in document["lines"] if "gst-plugin-scanner" in line["match"]]
+        self.assertEqual(len(rule), 1)
+        self.assertIn("(?:x86_64|aarch64)", rule[0]["match"])
+        rule[0]["match"] = rule[0]["match"].replace("(?:x86_64|aarch64)", "x86_64")
+        narrower = sessions.Table(document)
+        self.assertNotEqual(kept(where / "1", narrower).text(), kept(where / "2", narrower).text())
+        self.assertEqual(kept(RECORDINGS / "rtx-4090/seek/11", narrower).text(), kept(RECORDINGS / "rtx-4090/seek/11").text())
+        # The two are of the recorder as it is: the application's home is its own, and it left nothing there.
+        for number in "12":
+            value = json.loads((where / number / sessions.RECORDING).read_text())
+            self.assertEqual((value["format"], value["environment"]["HOME"], value["roots"]["home"], value["left"]["home"], value["fixture"]),
+                             (3, "/home/user", "/home/user", [], []))
+            self.assertEqual({name: given for name, given in value["seeds"].items() if name != "chapters"},
+                             {"state": "/given/state", "models": "/given/models", "engines": "/given/engines"})
+        # The kept recordings of the earlier rounds are of the recorders before.
+        formats = {path.parent.parent.parent.name: json.loads(path.read_text())["format"] for path in RECORDINGS.rglob(sessions.RECORDING)}
+        self.assertEqual({name for name, format_ in formats.items() if format_ == 3}, {"jetson-first-launch"})
+
     def test_every_rule_but_a_few_is_used_by_a_recording(self):
         # What the table says of a record no recording holds rests on the made-up line of `EveryRule` alone.
         used = set()
@@ -3058,6 +4017,16 @@ class Canned(unittest.TestCase):
         # that ends by itself have no recording.
         rule_of("HSTREAM_PREVIEW_TRANSPORT", 1),
         rule_of("HSTREAM_PLAYER_PREVIEW", 1),
+        # What a crash, a sanitizer and a helper's interpreter print, and the errors and warnings of CUDA, of
+        # TensorRT and of the SDK's vision library in their own words: no kept recording is of a run that
+        # printed one. Each is kept so that a head that prints one differs from a base that does not.
+        r"line ^(?:ERROR|WARNING): ",
+        r"line ^\[(?:ERROR|WARN )\] {date} ",
+        r"line ^terminate called ",
+        r"line ^=={pid}==(?:ERROR|WARNING): [A-Za-z]+Sanitizer: ",
+        r"line ^SUMMARY: [A-Za-z]+Sanitizer: ",
+        r"line ^(?:Segmentation fault|Aborted|Bus error|Illegal instruction|Floating point exception)(?: \(core dumped\))?$",
+        r"line ^Traceback \(most recent call last\):$",
     ]
 
     def test_everything_the_table_lets_through_has_two_recordings_that_show_why(self):
@@ -3089,7 +4058,7 @@ class Canned(unittest.TestCase):
         self.assertEqual(len(set.union(*every)), len([one for one in every if one != builds(BASE)]) + 1)
 
     def test_a_recording_of_another_build_beside_them_shows_nothing_of_this_one(self):
-        # A reviewer's: the recording of the scratch build whose refused seek gives another reason, copied
+        # Tried once: the recording of the scratch build whose refused seek gives another reason, copied
         # beside the base's recordings of `keys`, and a table that lets the reason vary. The directory then holds
         # two recordings that are equal with that star and differ without it, and they are of two builds.
         directory = tempfile.TemporaryDirectory()
@@ -3158,7 +4127,7 @@ class Canned(unittest.TestCase):
         told = "\n".join(said).replace(str(RECORDINGS) + "/", "")
         self.assertIn('  rtx-4090-round-1/browser-seek/4: signal SIGSEGV; step 5 wait /^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"7")'
                       '(?=.*"status":"(completed|failed)")/ within 120 s: the application ended first; known: the crash of a '
-                      "browser's seek at master (since 2026-12-25)", told.splitlines())
+                      "browser's seek, at master before 883f9d28d (since 2026-12-25)", told.splitlines())
         self.assertEqual(told.splitlines()[-2:], ["session browser-seek: 2 recordings equal (2 first)",
                                                   summary(3, 2, aside=1, known=1)])
 
@@ -3299,28 +4268,68 @@ class Keeping(unittest.TestCase):
     DEVICE = "9f8e7d6c" * 4
     GPU = "GPU-9f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
     RUN = "5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10"
-    PRINTED = f"""\
+    # What the recording was given from outside its work directory: in the account's home and beside the work directory.
+    STATE = HOME + "/games/golden/_hockeymon"
+    CHAPTERS = HOME + "/Videos/seed"
+    MODELS = "/var/tmp/somebodys-work/models"
+    ENGINES = HOME + "/.hstream/tensorrt"
+    COMMON = f"""\
         HStream diagnostics: {WORK}/run/state/hstream/diagnostics/run-1-hstream-cli-2
         HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid={DEVICE} gpu_name=NVIDIA_GeForce_RTX_4090
-        TensorRT engine cache hit: "/var/tmp/somebodys-work/trt/0940-93ca-RTX/roles.onnx_b2_gpu0_fp32.engine"
+        TensorRT engine cache hit: "{{engines}}/0940-93ca-RTX/roles.onnx_b2_gpu0_fp32.engine"
         HSTREAM_OUTPUT type=archive sink=6 kind=program-4k existed=0 size=-1 mtime-ms=-1 codec=hevc path={WORK}/run/output/session/program.mkv
         Removed 15 control-point-dependent stitch artifact file(s) from "{WORK}/games/session"
         runtime plugins of {BUILD}/execroot/_main/bazel-out/k8-opt/bin/src/gst-plugins read by somebody on tower
         runtime device {GPU} at 0a:1b:2c:3d:4e:5f and 0A-1B-2C-3D-4E-5F for run {RUN}
-        runtime settings of {HOME}/.config/hstream-ui and /run/user/1000/bus
+        runtime settings of {{home}}/.config/hstream-ui and /run/user/1000/bus
         """
+    PRINTED = COMMON.format(engines=WORK + "/tensorrt", home=WORK + "/run/home") + f"""\
+        runtime model {MODELS}/roles.onnx, the state of {STATE} and the chapter {CHAPTERS}/GX010106.MP4
+        """
+    # As an application of the recorders before the third printed it: its home was the caller's.
+    PRINTED_BEFORE = COMMON.format(engines="/var/tmp/somebodys-work/trt", home=HOME)
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory = pathlib.Path(directory.name)
 
-    def recorded(self, printed=PRINTED, name="source", **more):
+    def written(self, value, output, name):
+        source = self.directory / name
+        source.mkdir()
+        (source / sessions.RECORDING).write_text(json.dumps(value))
+        (source / sessions.OUTPUT).write_text(output)
+        return source
+
+    def recorded(self, printed=PRINTED, name="source", seeds=None, **more):
         """A recording as the recorder leaves it on somebody's machine."""
+        cli = self.BUILD + "/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli"
+        work = self.WORK
+        seeds = seeds or {"state": self.STATE, "chapters": [self.CHAPTERS + "/GX010106.MP4", self.CHAPTERS + "/GX010107.MP4"],
+                          "models": self.MODELS, "engines": self.ENGINES}
+        said = {
+            "host": "tower", "cli": {"path": cli, "sha256": "1" * 64},
+            "arguments": [cli, "-g", "session", "--web-preview-run-id=" + self.RUN],
+            "environment": {"HOME": work + "/run/home", "USER": "somebody", "LOGNAME": "somebody", "TMPDIR": work + "/run/tmp",
+                            "DISPLAY": ":1", "XAUTHORITY": work + "/run/home/.Xauthority", "CUDA_CACHE_PATH": work + "/cuda-cache",
+                            "HSTREAM_USER_CONFIG_SNAPSHOT": work + "/run/given/reference_run_user_config.yaml",
+                            "ALSA_CONFIG_PATH": work + "/run/given/silent-sound.conf",
+                            "HSTREAM_TENSORRT_CACHE_DIR": work + "/tensorrt", sessions.MARK: "4711.1798218692118477123"},
+            "roots": {"game": work + "/games/session", "home": work + "/run/home", "output": work + "/run/output",
+                      "state": work + "/run/state", "tmp": work + "/run/tmp", "given": work + "/run/given",
+                      "cuda-cache": work + "/cuda-cache", "tensorrt": work + "/tensorrt", "work": work},
+            "seeds": seeds,
+        }
+        value, output = recording(printed, **(said | more))
+        return self.written(value, output, name)
+
+    def recorded_before(self, format_, name="source", printed=PRINTED_BEFORE):
+        """A recording as a recorder before the third left it: the application had the caller's home, the tool's
+        two files where they lay, and the engine cache it was given itself."""
         cli = self.BUILD + "/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli"
         scripts = self.HOME + "/src/hstream/scripts"
         value, output = recording(
-            printed, host="tower", cli={"path": cli, "sha256": "1" * 64},
+            printed, host="tower", cli={"path": cli, "sha256": "1" * 64}, format=format_,
             arguments=[cli, "-g", "session", "--web-preview-run-id=" + self.RUN],
             environment={"HOME": self.HOME, "USER": "somebody", "LOGNAME": "somebody", "TMPDIR": self.WORK + "/run/tmp",
                          "XAUTHORITY": "/run/user/1000/gdm/Xauthority",
@@ -3328,43 +4337,28 @@ class Keeping(unittest.TestCase):
                          "ALSA_CONFIG_PATH": scripts + "/sessions/silent-sound.conf",
                          "HSTREAM_TENSORRT_CACHE_DIR": "/var/tmp/somebodys-work/trt"},
             roots={"game": self.WORK + "/games/session", "output": self.WORK + "/run/output", "state": self.WORK + "/run/state",
-                   "tmp": self.WORK + "/run/tmp", "tensorrt": "/var/tmp/somebodys-work/trt", "work": self.WORK, "home": self.HOME},
-            **more)
-        source = self.directory / name
-        source.mkdir()
-        (source / sessions.RECORDING).write_text(json.dumps(value))
-        (source / sessions.OUTPUT).write_text(output)
-        return source
+                   "tmp": self.WORK + "/run/tmp", "tensorrt": "/var/tmp/somebodys-work/trt", "work": self.WORK, "home": self.HOME})
+        return self.written(value, output, name)
 
-    def test_what_names_the_machine_and_the_person_is_replaced(self):
-        source = self.recorded()
-        form = sessions.keep_recording(source, self.directory / "kept", TABLE)
-        output = (self.directory / "kept" / sessions.OUTPUT).read_text()
-        self.assertEqual(output, textwrap.dedent(f"""\
-            HStream diagnostics: /work/run/state/hstream/diagnostics/run-1-hstream-cli-2
-            HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid={sessions.NO_DEVICE} gpu_name=NVIDIA_GeForce_RTX_4090
-            TensorRT engine cache hit: "/tensorrt/0940-93ca-RTX/roles.onnx_b2_gpu0_fp32.engine"
-            HSTREAM_OUTPUT type=archive sink=6 kind=program-4k existed=0 size=-1 mtime-ms=-1 codec=hevc path=/work/run/output/session/program.mkv
-            Removed 15 control-point-dependent stitch artifact file(s) from "/work/games/session"
-            runtime plugins of /build/execroot/_main/bazel-out/k8-opt/bin/src/gst-plugins read by user on host
-            runtime device {sessions.NO_GPU} at {sessions.NO_HARDWARE_ADDRESS} and 02-00-00-00-00-00 for run {self.RUN}
-            runtime settings of /home/user/.config/hstream-ui and /run/user/0/bus
-            """))
-        value = json.loads((self.directory / "kept" / sessions.RECORDING).read_text())
-        self.assertEqual(value["host"], "host")
-        self.assertEqual(value["cli"]["path"], "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli")
-        self.assertEqual(value["environment"], {
-            "HOME": "/home/user", "USER": "user", "LOGNAME": "user", "TMPDIR": "/work/run/tmp",
-            "XAUTHORITY": "/run/user/0/gdm/Xauthority",
-            "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
-            "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf", "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt"})
-        self.assertEqual(value["roots"], {"game": "/work/games/session", "output": "/work/run/output", "state": "/work/run/state",
-                                          "tmp": "/work/run/tmp", "tensorrt": "/tensorrt", "work": "/work", "home": "/home/user"})
+    KEPT = f"""\
+        HStream diagnostics: /work/run/state/hstream/diagnostics/run-1-hstream-cli-2
+        HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid={sessions.NO_DEVICE} gpu_name=NVIDIA_GeForce_RTX_4090
+        TensorRT engine cache hit: "{{engines}}/0940-93ca-RTX/roles.onnx_b2_gpu0_fp32.engine"
+        HSTREAM_OUTPUT type=archive sink=6 kind=program-4k existed=0 size=-1 mtime-ms=-1 codec=hevc path=/work/run/output/session/program.mkv
+        Removed 15 control-point-dependent stitch artifact file(s) from "/work/games/session"
+        runtime plugins of /build/execroot/_main/bazel-out/k8-opt/bin/src/gst-plugins read by user on host
+        runtime device {sessions.NO_GPU} at {sessions.NO_HARDWARE_ADDRESS} and 02-00-00-00-00-00 for run {RUN}
+        runtime settings of {{home}}/.config/hstream-ui and /run/user/0/bus
+        """
+
+    def held(self, source, form):
+        """What holds of every kept recording: nothing names the machine or the person, and what is compared of
+        the copy is what was compared of the original."""
         for name in (sessions.OUTPUT, sessions.RECORDING, sessions.KEPT_FORM):
             left = (self.directory / "kept" / name).read_text()
             self.assertEqual(sessions.identifying(left, ["somebody", "tower"], [self.RUN]), [], name)
             self.assertNotIn("somebodys-work", left)
-        # The normal form beside it is the copy's, and what is compared of the copy is what was compared of the original.
+            self.assertNotIn(self.HOME, left)
         self.assertEqual((self.directory / "kept" / sessions.KEPT_FORM).read_text(), form.text())
         self.assertEqual(form.text(), kept(self.directory / "kept").text())
         original = kept(source).sections[sessions.RECORDS]
@@ -3372,6 +4366,111 @@ class Keeping(unittest.TestCase):
         self.assertEqual(original[2], 'HSTREAM_OUTPUT type=archive sink=6 kind=program-4k existed=0 size=-1 mtime-ms=-1 codec=hevc '
                                       'path={output}/session/program.mkv')
         self.assertEqual(original[3], 'Removed 15 control-point-dependent stitch artifact file(s) from "{game}"')
+
+    def test_what_names_the_machine_and_the_person_is_replaced(self):
+        source = self.recorded()
+        form = sessions.keep_recording(source, self.directory / "kept", TABLE)
+        output = (self.directory / "kept" / sessions.OUTPUT).read_text()
+        # The copies of the tool's two files and the engine cache are the work directory's, and the application's
+        # home there is nobody's. What it was given from outside is named for what it is, wherever it lay.
+        self.assertEqual(output, textwrap.dedent(self.KEPT.format(engines="/work/tensorrt", home="/home/user")
+                                                 + "        runtime model /given/models/roles.onnx, the state of /given/state "
+                                                 "and the chapter /given/chapters/GX010106.MP4\n"))
+        value = json.loads((self.directory / "kept" / sessions.RECORDING).read_text())
+        self.assertEqual(value["host"], "host")
+        self.assertEqual(value["cli"]["path"], "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli")
+        self.assertEqual(value["environment"], {
+            "HOME": "/home/user", "USER": "user", "LOGNAME": "user", "TMPDIR": "/work/run/tmp",
+            "DISPLAY": ":1", "XAUTHORITY": "/home/user/.Xauthority", "CUDA_CACHE_PATH": "/work/cuda-cache",
+            "HSTREAM_USER_CONFIG_SNAPSHOT": "/work/run/given/reference_run_user_config.yaml",
+            "ALSA_CONFIG_PATH": "/work/run/given/silent-sound.conf", "HSTREAM_TENSORRT_CACHE_DIR": "/work/tensorrt",
+            # The recording's own mark is a process number and a time of the recorder's.
+            sessions.MARK: "0.0"})
+        self.assertEqual(value["roots"], {"game": "/work/games/session", "home": "/home/user", "output": "/work/run/output",
+                                          "state": "/work/run/state", "tmp": "/work/run/tmp", "given": "/work/run/given",
+                                          "cuda-cache": "/work/cuda-cache", "tensorrt": "/work/tensorrt", "work": "/work"})
+        self.assertEqual(value["seeds"], {"state": "/given/state", "chapters": ["/given/chapters/GX010106.MP4", "/given/chapters/GX010107.MP4"],
+                                          "models": "/given/models", "engines": "/given/engines"})
+        self.held(source, form)
+
+    def test_a_recording_without_seeds_and_one_whose_seeds_lie_inside_each_other_are_kept(self):
+        # A recording that was given no models and no engine cache names none. Seeds that lie inside each other
+        # are each named whole: the longest directory is replaced first.
+        source = self.recorded(seeds={"state": self.STATE, "chapters": [self.CHAPTERS + "/GX010106.MP4"], "models": None, "engines": None},
+                               printed=self.COMMON.format(engines=self.WORK + "/tensorrt", home=self.WORK + "/run/home"))
+        sessions.keep_recording(source, self.directory / "kept-none", TABLE)
+        value = json.loads((self.directory / "kept-none" / sessions.RECORDING).read_text())
+        self.assertEqual(value["seeds"], {"state": "/given/state", "chapters": ["/given/chapters/GX010106.MP4"], "models": None, "engines": None})
+        inside = self.recorded(name="inside", seeds={"state": self.HOME + "/seeds/state", "chapters": [self.HOME + "/seeds/GX010106.MP4"],
+                                                     "models": self.HOME + "/seeds/state/models", "engines": self.HOME + "/seeds/engines"},
+                               printed=f"runtime model {self.HOME}/seeds/state/models/roles.onnx beside {self.HOME}/seeds/state/config.yaml, "
+                                       f"{self.HOME}/seeds/GX010106.MP4 and {self.HOME}/seeds/engines/roles.engine\n")
+        sessions.keep_recording(inside, self.directory / "kept-inside", TABLE)
+        self.assertEqual((self.directory / "kept-inside" / sessions.OUTPUT).read_text(),
+                         "runtime model /given/models/roles.onnx beside /given/state/config.yaml, /given/chapters/GX010106.MP4 and "
+                         "/given/engines/roles.engine\n")
+
+    def test_a_recording_that_names_another_home_than_the_applications_is_refused(self):
+        # The application's home is the work directory's. A recording whose output names the account's home all
+        # the same was given something of it: the recording is not kept, where a recording of an earlier recorder
+        # had its caller's home rewritten. A home under /home is found by its form, the account's name in it or
+        # another. One that lies elsewhere is found as the home of the account that keeps the recording, which
+        # is as a rule the account that made it.
+        why = "names a home that is not the application's own: {}. The recorder gives the application a home in the work directory"
+        for number, (home, line) in enumerate((("/home/somebody", "runtime cache of /home/somebody/.nv/ComputeCache"),
+                                               ("/home/another", "runtime reads /home/another/.config"),
+                                               ("/root", "runtime reads /root/.cache"),
+                                               ("/Users/somebody", "runtime reads /Users/somebody/Library"))):
+            with self.subTest(home=home):
+                source = self.recorded(textwrap.dedent(self.PRINTED) + line + "\n", name=f"named-{number}")
+                with self.assertRaises(sessions.Refused) as refusal:
+                    sessions.keep_recording(source, self.directory / "kept", TABLE)
+                self.assertIn(why.format(home), str(refusal.exception))
+                self.assertFalse((self.directory / "kept").exists())
+        # In what the recording says of itself too: an environment the session gave, an argument.
+        source = self.recorded(name="argument", arguments=["/x/hstream-cli", "--config=/home/somebody/x.yaml"])
+        with self.assertRaises(sessions.Refused) as refusal:
+            sessions.keep_recording(source, self.directory / "kept", TABLE)
+        self.assertIn(why.format("/home/somebody"), str(refusal.exception))
+        elsewhere = self.recorded(textwrap.dedent(self.PRINTED) + f"runtime cache of {self.HOME}/.nv/ComputeCache\n", name="elsewhere")
+        for home, refused in ((self.HOME, True), (self.HOME + "/", True), ("/srv/people/s", False), ("/srv/people/sbx", False),
+                              ("/", False), ("/home/user", False)):
+            with self.subTest(home=home), unittest.mock.patch.object(pathlib.Path, "home", return_value=pathlib.Path(home)):
+                if (self.directory / "kept").exists():
+                    sessions.remove(self.directory / "kept")
+                if refused:
+                    with self.assertRaises(sessions.Refused) as refusal:
+                        sessions.keep_recording(elsewhere, self.directory / "kept", TABLE)
+                    self.assertIn(why.format(self.HOME), str(refusal.exception))
+                    self.assertFalse((self.directory / "kept").exists())
+                else:
+                    sessions.keep_recording(elsewhere, self.directory / "kept", TABLE)
+        # A seed, the build and the work directory in that home are named for what they are, and are no reason to refuse.
+        with unittest.mock.patch.object(pathlib.Path, "home", return_value=pathlib.Path(self.HOME)):
+            sessions.keep_recording(self.recorded(name="seeded"), self.directory / "kept-seeded", TABLE)
+        # The home of nobody is the application's own in a kept recording, and one that is kept again is kept.
+        sessions.keep_recording(self.directory / "kept-seeded", self.directory / "kept-again", TABLE)
+        self.assertEqual((self.directory / "kept-again" / sessions.OUTPUT).read_text(), (self.directory / "kept-seeded" / sessions.OUTPUT).read_text())
+
+    def test_a_recording_of_an_earlier_recorder_is_kept_as_it_was(self):
+        for format_ in (1, 2):
+            with self.subTest(format=format_):
+                if (self.directory / "kept").exists():
+                    sessions.remove(self.directory / "kept")
+                source = self.recorded_before(format_, name=f"source-{format_}")
+                form = sessions.keep_recording(source, self.directory / "kept", TABLE)
+                output = (self.directory / "kept" / sessions.OUTPUT).read_text()
+                self.assertEqual(output, textwrap.dedent(self.KEPT.format(engines="/tensorrt", home="/home/user")))
+                value = json.loads((self.directory / "kept" / sessions.RECORDING).read_text())
+                self.assertEqual(value["environment"], {
+                    "HOME": "/home/user", "USER": "user", "LOGNAME": "user", "TMPDIR": "/work/run/tmp",
+                    "XAUTHORITY": "/run/user/0/gdm/Xauthority",
+                    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+                    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf", "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt"})
+                self.assertEqual(value["roots"], {"game": "/work/games/session", "output": "/work/run/output", "state": "/work/run/state",
+                                                  "tmp": "/work/run/tmp", "tensorrt": "/tensorrt", "work": "/work", "home": "/home/user"})
+                self.assertEqual(value["format"], format_)
+                self.held(source, form)
 
     def test_what_a_run_left_is_kept_two_levels_deep(self):
         # The names further down are their owner's: the driver's shader cache names its files by digests.
@@ -3410,6 +4509,7 @@ class Keeping(unittest.TestCase):
         ("runtime device MIG-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f", "a GPU's identifier, MIG-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f"),
         ("runtime peer fe80::1ff:fe23:4567:890a connected", "a network address, fe80::1ff:fe23:4567:890a"),
         ("runtime card at 0000:01:00.0", "a PCI address, 0000:01:00.0"),
+        ("runtime card at 00000000:01:00.0", "a PCI address, 00000000:01:00.0"),
         ("runtime reads /root/.config", "a home directory, /root"),
         ("runtime reads /Users/another/Library", "a home directory, /Users/another"),
         ("runtime scratch /var/tmp/anothers-scratch/x", "a path under /var/tmp, /var/tmp/anothers-scratch"),
@@ -3420,11 +4520,23 @@ class Keeping(unittest.TestCase):
     def test_what_the_rewriting_cannot_replace_is_refused_and_named(self):
         for number, (line, expected) in enumerate(self.LEFT):
             with self.subTest(line=line):
-                source = self.recorded(textwrap.dedent(self.PRINTED) + line + "\n", name=f"source-{number}")
+                # A recording of an earlier recorder, whose application had the caller's home: another home is
+                # one more thing the rewriting cannot replace.
+                source = self.recorded_before(2, f"source-{number}", textwrap.dedent(self.PRINTED_BEFORE) + line + "\n")
                 with self.assertRaises(sessions.Refused) as refusal:
                     sessions.keep_recording(source, self.directory / f"kept-{number}", TABLE)
                 self.assertIn("still names a machine or a person after the rewriting: ", str(refusal.exception))
                 self.assertIn(expected, str(refusal.exception))
+                self.assertFalse((self.directory / f"kept-{number}").exists())
+                # A recording of this recorder: a home is refused as one the application was not given.
+                source = self.recorded(textwrap.dedent(self.PRINTED) + line + "\n", name=f"now-{number}")
+                with self.assertRaises(sessions.Refused) as refusal:
+                    sessions.keep_recording(source, self.directory / f"kept-{number}", TABLE)
+                if expected.startswith("a home directory, "):
+                    self.assertIn("names a home that is not the application's own: " + expected.split(", ")[1], str(refusal.exception))
+                else:
+                    self.assertIn("still names a machine or a person after the rewriting: ", str(refusal.exception))
+                    self.assertIn(expected, str(refusal.exception))
                 self.assertFalse((self.directory / f"kept-{number}").exists())
 
     def test_a_record_the_table_does_not_classify_is_refused(self):
@@ -3461,6 +4573,11 @@ class Keeping(unittest.TestCase):
         # The loopback, a scope of C++ and a time are no address.
         ("::1 std::string hm::Status abc::def 20:27:03.123 0:00:01.500000000", []),
         ("0000:01:00.0", ["a PCI address, 0000:01:00.0"]),
+        # The domain as NVML prints it, of eight digits, and in capitals.
+        ("00000000:01:00.0", ["a PCI address, 00000000:01:00.0"]),
+        ("pci.bus_id 00000000:0A:00.0 and 0001:0a:00.1", ["a PCI address, 00000000:0A:00.0", "a PCI address, 0001:0a:00.1"]),
+        # Twelve digits are no domain, and a time with a fraction is no address.
+        ("000000000000:01:00.0 at 0000:01:00.123 and 1:00:00.0", []),
         ("/root/.cache and /Users/another/x", ["a home directory, /Users/another", "a home directory, /root"]),
         ("/rootfs and /usr/home", []),
         ("/var/tmp/anothers-work/x", ["a path under /var/tmp, /var/tmp/anothers-work"]),
@@ -3507,6 +4624,42 @@ def left_of(directory):
     return found
 
 
+def of_the_games_under(directory):
+    """The processes whose environment names a game root under a directory: what a recording there started."""
+    wanted = b"HM_GAME_DIR=" + os.fsencode(str(directory))
+    found = []
+    for entry in os.listdir("/proc"):
+        try:
+            if entry.isdigit() and int(entry) != os.getpid() and any(
+                    one.startswith(wanted) for one in pathlib.Path("/proc", entry, "environ").read_bytes().split(b"\0")):
+                if pathlib.Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                    found.append(int(entry))
+        except OSError:
+            continue
+    return found
+
+
+def guards(recorder):
+    """The guards of one recorder's recordings that run now, by their numbers: each runs the tool's `watch`.
+
+    A guard is told its recording's mark, which begins with its recorder's process number. Guards of other
+    recorders, of another test that runs on this machine among them, are none of the caller's.
+    """
+    found = []
+    wanted = f"{sessions.MARK}={recorder}.".encode()
+    for entry in os.listdir("/proc"):
+        try:
+            if not entry.isdigit():
+                continue
+            arguments = pathlib.Path("/proc", entry, "cmdline").read_bytes().split(b"\0")
+            if any(b"watch(int(sys.argv[1])" in argument for argument in arguments) and any(
+                    argument.startswith(wanted) for argument in arguments):
+                found.append(int(entry))
+        except OSError:
+            continue
+    return found
+
+
 class StandIn(unittest.TestCase):
     """A fixture, a stand-in to start and sessions of it: quick ones, with the application's own protocol."""
 
@@ -3534,7 +4687,25 @@ class StandIn(unittest.TestCase):
         # one and stop its recording.
         self.addCleanup(setattr, sessions.Told, "signal", None)
         self.addCleanup(signal.signal, signal.SIGVTALRM, signal.signal(signal.SIGVTALRM, self.hung))
+        # Whatever a case started and left, when it fails as when it passes, is stopped before its directory goes.
+        self.addCleanup(self.stop_what_is_left)
+        # And when the test itself is killed, which runs no cleanup: a guard of the tool's own holds a pipe from
+        # this process, and ends what runs on this case's game when the pipe closes without a word.
+        watch = sessions.Guard(f"HM_GAME_DIR={self.work.resolve() / 'games'}", 1.0)
+        self.addCleanup(watch.done)
         self.guard(120)
+
+    def stop_what_is_left(self):
+        """Ends every process that still runs in this case's directory or on one of its games."""
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            left = set(left_of(self.directory)) | set(of_the_games_under(self.directory))
+            if not left:
+                return
+            for process in left:
+                with contextlib.suppress(OSError):
+                    os.kill(process, signal.SIGKILL)
+            time.sleep(0.02)
 
     def guard(self, seconds):
         """Fails the case that is still running after this many seconds."""
@@ -3568,7 +4739,7 @@ class StandIn(unittest.TestCase):
                     "launch": dict({"desktop": desktop, "game": True, "arguments": [*start, *given]}, **launch),
                     "steps": steps}
         path = self.directory / f"{name}.yaml"
-        path.write_text(yaml.safe_dump(document))
+        path.write_text(written(document) + "\n")
         session = sessions.load_session(path)
         session["application"] = self.application(*behaviours)
         return session
@@ -3655,28 +4826,192 @@ class Recorder(StandIn):
         self.addCleanup(os.environ.pop, "HM_CONFIG_ROOT")
         self.addCleanup(os.environ.pop, "HSTREAM_CALIBRATION_PENDING")
         session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], environment={"HSTREAM_RENDER_AUDIO_MUTED": "0"})
-        self.record(session)
+        value, _ = self.record(session)
         seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
         environment = seen["environment"]
         work = str(self.work.resolve())
-        # PWD is the shell's that starts the stand-in here; the recorder sets no such thing.
         # PWD is the shell's that starts the stand-in, and LC_CTYPE its interpreter's, which says so in its own
-        # environment when it is started without a locale.
-        self.assertEqual(set(environment) - {"HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "PWD", "LC_CTYPE"}, {
-            "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HM_GAME_DIR",
-            "HM_OUTPUT_WORK_DIR", "HSTREAM_USER_CONFIG_SNAPSHOT", "HSTREAM_RUNTIME_CACHE_DIR", "HSTREAM_TENSORRT_CACHE_DIR",
-            "HSTREAM_SCOREBOARD_BROWSER", "ALSA_CONFIG_PATH", "HSTREAM_UI_PARENT_PID", "HSTREAM_RENDER_AUDIO_MUTED"})
-        for name in ("TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HM_GAME_DIR",
-                     "HM_OUTPUT_WORK_DIR", "HSTREAM_RUNTIME_CACHE_DIR", "HSTREAM_TENSORRT_CACHE_DIR"):
+        # environment when it is started without a locale. Who runs it and in which language are the caller's.
+        self.assertEqual(sessions.INHERITED, ("USER", "LOGNAME", "LANG", "LC_ALL"))
+        self.assertEqual(set(environment) - {"USER", "LOGNAME", "LANG", "LC_ALL", "PWD", "LC_CTYPE"}, {
+            "HOME", "PATH", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "CUDA_CACHE_PATH",
+            "HM_GAME_DIR", "HM_OUTPUT_WORK_DIR", "HSTREAM_USER_CONFIG_SNAPSHOT", "HSTREAM_RUNTIME_CACHE_DIR", "HSTREAM_TENSORRT_CACHE_DIR",
+            "HSTREAM_SCOREBOARD_BROWSER", "ALSA_CONFIG_PATH", "HSTREAM_UI_PARENT_PID", "HSTREAM_RENDER_AUDIO_MUTED",
+            "SESSION_COMPARISON_RECORDING"})
+        for name in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "CUDA_CACHE_PATH",
+                     "HM_GAME_DIR", "HM_OUTPUT_WORK_DIR", "HSTREAM_RUNTIME_CACHE_DIR", "HSTREAM_TENSORRT_CACHE_DIR"):
             self.assertTrue(environment[name].startswith(work + "/"), name)
             self.assertTrue(os.path.isdir(environment[name]), name)
         self.assertEqual(stat.S_IMODE(os.stat(environment["XDG_RUNTIME_DIR"]).st_mode), 0o700)
-        # The user configuration is the repository's empty one, and the sound device plays nothing.
+        # The search path is the system's, whatever the caller's holds.
+        self.assertEqual(environment["PATH"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        self.assertEqual(sessions.SEARCH_PATH, environment["PATH"])
+        # The user configuration is the repository's empty one, and the sound device plays nothing: each is
+        # given as a copy in the work directory, so that where the tool lies is named to nothing.
+        for name, original in (("HSTREAM_USER_CONFIG_SNAPSHOT", sessions.USER_CONFIGURATION), ("ALSA_CONFIG_PATH", sessions.SILENT_SOUND)):
+            self.assertEqual(pathlib.Path(environment[name]).parent, self.work.resolve() / "run/given")
+            self.assertEqual(pathlib.Path(environment[name]).read_bytes(), original.read_bytes())
+            self.assertFalse(pathlib.Path(environment[name]).is_symlink())
         self.assertEqual(yaml.safe_load(pathlib.Path(environment["HSTREAM_USER_CONFIG_SNAPSHOT"]).read_text())["values"], {})
         self.assertIn("type null", pathlib.Path(environment["ALSA_CONFIG_PATH"]).read_text())
         self.assertEqual(seen["arguments"], ["-g", "session", "--enable-sources=URI-MULTIPLE", "--options=telemetry.enabled=0",
                                              "--enable-sinks=FAKE"])
         self.assertEqual(seen["directory"], work)
+        # Nothing the application is given names the caller's home or where the tool lies: every path is the
+        # work directory's, but the program that is recorded and the two programs the recorder names itself.
+        home, tool = os.path.expanduser("~"), str(HERE)
+        for name, given in environment.items():
+            if name not in ("PWD",):
+                self.assertNotIn(home + "/", given + "/", name)
+                self.assertNotIn(tool, given, name)
+        self.assertEqual(value["environment"], {name: given for name, given in environment.items() if name not in ("PWD", "LC_CTYPE")})
+
+    def test_the_application_has_a_home_of_its_own_that_is_new_for_every_recording(self):
+        session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", "--stand-in=write-home"))
+        first, target = self.record(session)
+        home = self.work.resolve() / "run/home"
+        seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
+        self.assertEqual((seen["environment"]["HOME"], first["roots"]["home"]), (str(home), str(home)))
+        # It finds the directory its storage goes into and nothing else: no preferences, no cache, no models.
+        self.assertEqual((seen["home"], seen["models"]), ([".hstream"], None))
+        # What a first launch in a new home makes there is in the recording, two levels deep, and is compared.
+        self.assertEqual(first["left"]["home"], [".hstream/hstream.yaml", ".nv", ".nv/ComputeCache"])
+        self.assertEqual(self.form((first, target)).sections["left"],
+                         ["home .hstream/hstream.yaml", "home .nv", "home .nv/ComputeCache"])
+        # Every recording is a first launch in a new home: the second finds what the first found, and they are equal.
+        (home / "left-by-hand.txt").write_text("left\n")
+        second = self.record(session)
+        seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
+        self.assertEqual(seen["home"], [".hstream"])
+        self.assertEqual(self.form((first, target)).text(), self.form(second).text())
+        # An application that leaves nothing there has nothing listed.
+        plain, target = self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}]))
+        self.assertEqual(plain["left"]["home"], [])
+        self.assertNotIn("left", self.form((plain, target)).sections)
+        self.assertNotEqual(self.form((plain, target)).text(), self.form(second).text())
+        # CUDA's cache of compiled kernels is the work directory's and is kept from one recording to the next.
+        self.assertEqual(seen["environment"]["CUDA_CACHE_PATH"], str(self.work.resolve() / "cuda-cache"))
+        self.assertEqual(first["roots"]["cuda-cache"], str(self.work.resolve() / "cuda-cache"))
+        self.assertEqual(first["format"], 3)
+
+    def seeds(self):
+        models, engines = self.directory / "models", self.directory / "engines"
+        (models / "labels").mkdir(parents=True)
+        (engines / "0940-4d97-GPU").mkdir(parents=True)
+        (models / "detector.onnx").write_text("a model\n")
+        (models / "labels/roles.txt").write_text("player\n")
+        (engines / "0940-4d97-GPU/detector.engine").write_text("an engine\n")
+        return models, engines
+
+    def record_with(self, session, models=None, engines=None):
+        self.count += 1
+        target = self.directory / "recordings" / session["name"] / str(self.count)
+        self.prepare()
+        return sessions.record_once(session, session.get("application", self.cli), self.work.resolve(), target, self.state,
+                                    self.chapters, tensorrt_cache=engines, grace=2.0, models=models), target
+
+    def test_what_the_application_needs_from_outside_is_given_as_seeds_and_only_read(self):
+        models, engines = self.seeds()
+        before = sessions.fixture_listing(self.state, self.chapters, models, engines)
+        self.assertEqual(sorted(name for name in before if not name.startswith(("state/", "chapter/"))),
+                         ["engines/0940-4d97-GPU", "engines/0940-4d97-GPU/detector.engine", "models/detector.onnx", "models/labels",
+                          "models/labels/roles.txt"])
+        session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
+        value, _ = self.record_with(session, models, engines)
+        seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
+        # The models are where the application looks for them in its home, by the alias it takes for a private
+        # home, and the engine cache is the work directory's own, with the seed's engines in it.
+        self.assertEqual((seen["models"], seen["engines"]), (["detector.onnx", "labels"], ["0940-4d97-GPU"]))
+        alias = self.work / "run/home/.hstream/models"
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(alias.resolve(), models.resolve())
+        self.assertEqual(seen["environment"]["HSTREAM_TENSORRT_CACHE_DIR"], str(self.work.resolve() / "tensorrt"))
+        copy = self.work / "tensorrt/0940-4d97-GPU/detector.engine"
+        self.assertFalse(copy.is_symlink())
+        self.assertEqual((copy.read_text(), copy.stat().st_mtime_ns), ("an engine\n", (engines / "0940-4d97-GPU/detector.engine").stat().st_mtime_ns))
+        self.assertEqual(value["seeds"], {"state": str(self.state), "chapters": [str(chapter) for chapter in self.chapters],
+                                          "models": str(models), "engines": str(engines)})
+        self.assertEqual((value["fixture"], value["left"]["home"]), ([], []))
+        self.assertTrue(sessions.complete(value))
+        self.assertEqual(sessions.fixture_listing(self.state, self.chapters, models, engines), before)
+        # What the application adds to its engine cache stays in the work directory for the next recording, and
+        # the seed is as it was. A file of the seed that changed is copied again; one the copy has more is left.
+        adds = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", "--stand-in=add-engine"))
+        added, _ = self.record_with(adds, models, engines)
+        self.assertEqual(added["fixture"], [])
+        built = sorted(path.name for path in (self.work / "tensorrt").iterdir())
+        self.assertEqual(len(built), 2)
+        self.assertEqual(sorted(path.name for path in engines.iterdir()), ["0940-4d97-GPU"])
+        copy.write_text("spoiled by a run\n")
+        (engines / "another.engine").write_text("another\n")
+        self.record_with(session, models, engines)
+        seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
+        self.assertEqual(seen["engines"], sorted(built + ["another.engine"]))
+        self.assertEqual(copy.read_text(), "an engine\n")
+        # Without seeds the application finds no models in its home and an engine cache of the work directory's.
+        plain, _ = self.record(session)
+        seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
+        self.assertEqual((seen["models"], plain["seeds"]["models"], plain["seeds"]["engines"]), (None, None, None))
+
+    def test_a_run_that_writes_into_a_seed_is_said_so_and_is_not_one_to_compare(self):
+        models, engines = self.seeds()
+        writes = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", "--stand-in=write-model"))
+        value, target = self.record_with(writes, models, engines)
+        self.assertEqual(value["fixture"], ["added models/detector.onnx.lock"])
+        self.assertEqual(value["end"], "status 0")
+        self.assertFalse(sessions.complete(value))
+        self.assertEqual(self.form((value, target)).sections["fixture"], ["added models/detector.onnx.lock"])
+        # A seed that a recording finds changed by someone else while it runs is said the same way.
+        (models / "detector.onnx.lock").unlink()
+        session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
+        session["application"] = self.writer("touches-the-engine-seed", f'echo more >> "{engines}/0940-4d97-GPU/detector.engine"')
+        changed, _ = self.record_with(session, models, engines)
+        self.assertEqual(changed["fixture"], ["changed engines/0940-4d97-GPU/detector.engine"])
+
+    def writer(self, name, script):
+        cli = self.directory / name
+        cli.write_text(f'#!/bin/sh\n{script}\nexec "{self.cli}" "$@"\n')
+        cli.chmod(0o755)
+        return cli
+
+    def test_a_seed_is_a_directory_outside_the_work_directory_that_holds_ordinary_files(self):
+        models, engines = self.seeds()
+        session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
+        self.prepare()
+        inside = self.work / "seed-inside"
+        inside.mkdir()
+        for given, said in ((dict(models=inside), "the models given"), (dict(models=self.work), "the models given"),
+                            (dict(engines=inside), "the engine cache given"), (dict(models=models / "detector.onnx"), "the models given"),
+                            (dict(engines=self.directory / "none"), "the engine cache given")):
+            with self.subTest(given=str(given)[:60]):
+                with self.assertRaises(sessions.Refused) as refusal:
+                    self.record_with(session, **given)
+                self.assertIn(said, str(refusal.exception))
+                self.assertIn("is a directory outside the work directory", str(refusal.exception))
+        (engines / "linked.engine").symlink_to(engines / "0940-4d97-GPU/detector.engine")
+        with self.assertRaises(sessions.Refused) as refusal:
+            self.record_with(session, models, engines)
+        self.assertIn("the seed holds something that is not an ordinary file", str(refusal.exception))
+        (engines / "linked.engine").unlink()
+        (engines / "linked").symlink_to(engines / "0940-4d97-GPU")
+        with self.assertRaises(sessions.Refused) as refusal:
+            self.record_with(session, models, engines)
+        self.assertIn("the seed holds a link", str(refusal.exception))
+
+    def test_a_program_that_cannot_be_started_starts_nothing_and_records_nothing(self):
+        session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
+        for name, make in (("not-there", lambda cli: None), ("no-program", lambda cli: (cli.write_text("not a program\n"), cli.chmod(0o755))),
+                           ("not-executable", lambda cli: cli.write_text("#!/bin/sh\n"))):
+            with self.subTest(cli=name):
+                session["application"] = self.directory / name
+                make(session["application"])
+                before = guards(os.getpid())
+                with self.assertRaises(sessions.Refused) as refusal:
+                    self.record(session)
+                self.assertIn(f"{name} could not be started: ", str(refusal.exception))
+                self.assertNotIn("\n", str(refusal.exception))
+                self.assertFalse((self.directory / "recordings" / "case" / str(self.count)).exists())
+                self.assertEqual(guards(os.getpid()), before)
 
     def test_the_game_is_a_private_copy_and_the_fixture_is_not_written(self):
         before = {path.name: path.read_bytes() for path in self.state.rglob("*") if path.is_file()}
@@ -3740,22 +5075,46 @@ class Recorder(StandIn):
 
     def test_the_first_recording_in_a_new_work_directory_equals_the_next(self):
         # The first launch builds GStreamer's registry of plugins, and the scanner that does it complains of the
-        # host's plugins that do not load. The scanner is another process: what it says is none of the application's.
+        # two copies of the SDK's inference-server plugin, which do not load on the host. The table drops those
+        # two lines, whole, and nothing else the scanner says.
         session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
         first, second = self.record(session, new=True), self.record(session, new=True)
         self.assertEqual(self.said(first[1]).count("(gst-plugin-scanner:"), 2)
         self.assertNotIn("gst-plugin-scanner", self.said(second[1]))
         self.assertEqual(self.form(first).text(), self.form(second).text())
         self.assertEqual(self.form(first).times["line " + SCANNER], 2)
-        # With a rule that takes any process's complaint for the application's, the first differs from the rest.
+        # Without that rule the two lines are complaints as any other, and the first differs from the rest.
         document = yaml.safe_load(sessions.TABLE.read_text())
-        document["lines"] = [dict(rule, match=rule["match"].replace(r"^\(hstream-cli:", r"^\([\w.-]+:")) for rule in document["lines"]
-                             if "gst-plugin-scanner" not in rule["match"]]
+        document["lines"] = [rule for rule in document["lines"] if "gst-plugin-scanner" not in rule["match"]]
         self.assertEqual(len(document["lines"]), len(TABLE.lines) - 1)
-        any_process = sessions.Table(document)
-        forms = [sessions.normal_form(value, self.said(target), any_process) for value, target in (first, second)]
+        without = sessions.Table(document)
+        forms = [sessions.normal_form(value, self.said(target), without) for value, target in (first, second)]
         self.assertNotEqual(forms[0].text(), forms[1].text())
         self.assertEqual(len(forms[0].sections[sessions.RECORDS]) - len(forms[1].sections[sessions.RECORDS]), 2)
+
+    def test_what_else_the_plugin_scanner_says_makes_the_first_recording_differ(self):
+        # A plugin of the build itself that does not load, and a programming error in the scanner: each is one
+        # line more in the launch that builds the registry, and that line is compared.
+        for behaviour, said in (("scanner-plugin", "(gst-plugin-scanner:*): GStreamer-WARNING **: *: Failed to load plugin "
+                                 "'/build/bin/src/gst-plugins/gst-fieldmask/libnvdsgst_dsfieldmask.so': undefined symbol: _ZN2hm9fieldmask4LoadEv"),
+                                ("scanner-critical", "(gst-plugin-scanner:*): GLib-GObject-CRITICAL **: *: g_object_class_install_property: "
+                                 "assertion 'class->set_property != NULL' failed")):
+            with self.subTest(behaviour=behaviour):
+                sessions.remove(self.work) if self.work.exists() else None
+                session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", f"--stand-in={behaviour}"))
+                first, second = self.record(session, new=True), self.record(session, new=True)
+                self.assertEqual(self.said(first[1]).count("(gst-plugin-scanner:"), 3)
+                records = [self.form(one).sections[sessions.RECORDS] for one in (first, second)]
+                self.assertEqual([line for line in records[0] if line not in records[1]], [said])
+                self.assertEqual(len(records[0]), len(records[1]) + 1)
+
+    def test_a_complaint_before_the_program_has_its_name_is_kept(self):
+        # GLib calls a process `process` until the program has set its name: a complaint that early is one all the same.
+        plain = self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}]))
+        early = self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", "--stand-in=early-critical")))
+        records = [self.form(one).sections[sessions.RECORDS] for one in (plain, early)]
+        self.assertEqual([line for line in records[1] if line not in records[0]],
+                         ["(process:*): GLib-GObject-CRITICAL **: *: g_object_unref: assertion 'G_IS_OBJECT (object)' failed"])
 
     def test_a_stopped_helper_is_let_run_to_take_its_interrupt(self):
         # A helper in a session of its own that was left stopped comes to the recorder when the application ends.
@@ -4051,6 +5410,59 @@ class Recorder(StandIn):
             self.record(session)
         self.assertIn("a session with preview windows needs ", str(refusal.exception))
 
+    def test_a_session_with_windows_gets_the_callers_display_and_a_copy_of_what_lets_it_on(self):
+        # The two things of the caller's session a recording with windows is given: the display's name, and the
+        # file that lets a program onto it, as a copy in the application's own home. No other session gets either.
+        class Made:
+            def __init__(self, names):
+                self.ids = {name: 71303169 + index for index, name in enumerate(names)}
+
+            def argument(self):
+                return ",".join(f"{name}:{number}" for name, number in self.ids.items())
+
+            def close(self):
+                pass
+
+        authority = self.directory / "the-callers-authority"
+        authority.write_bytes(b"\x01\x00\x00\x04host a cookie\n")
+        authority.chmod(0o644)
+        windows = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], windows=["program", "stitched"], name="windows",
+                               arguments=("--enable-sinks=FAKE", "--ui-preview-windows={windows}"))
+        plain = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}])
+        home = self.work.resolve() / "run/home"
+        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":77", "XAUTHORITY": str(authority)}), \
+                unittest.mock.patch.object(sessions, "Windows", Made):
+            value, _ = self.record(windows)
+            seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())["environment"]
+            self.assertEqual((seen["DISPLAY"], seen["XAUTHORITY"]), (":77", str(home / ".Xauthority")))
+            copy = home / ".Xauthority"
+            self.assertEqual((copy.read_bytes(), copy.is_symlink(), stat.S_IMODE(copy.stat().st_mode)), (authority.read_bytes(), False, 0o600))
+            self.assertEqual(value["environment"]["XAUTHORITY"], str(copy))
+            self.assertEqual(value["window_ids"], {"program": "71303169", "stitched": "71303170"})
+            # The copy is the recorder's, and is not listed as something the run left in its home.
+            self.assertEqual(value["left"]["home"], [])
+            # Nothing the application is given names where the caller's file lies.
+            self.assertNotIn(str(authority), json.dumps(value["environment"]) + json.dumps(value["arguments"]))
+            other, _ = self.record(plain)
+            seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())["environment"]
+            self.assertFalse({"DISPLAY", "XAUTHORITY"} & set(seen))
+            self.assertFalse((home / ".Xauthority").exists())
+            self.assertFalse({"DISPLAY", "XAUTHORITY"} & set(other["environment"]))
+        # A caller that names no such file has the one in its home, and one without either gives none.
+        callers = self.directory / "callers-home"
+        callers.mkdir()
+        without = {name: given for name, given in os.environ.items() if name != "XAUTHORITY"} | {"DISPLAY": ":77"}
+        with unittest.mock.patch.dict(os.environ, without, clear=True), unittest.mock.patch.object(sessions, "Windows", Made), \
+                unittest.mock.patch.object(pathlib.Path, "home", return_value=callers):
+            self.record(windows)
+            seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())["environment"]
+            self.assertEqual(seen["DISPLAY"], ":77")
+            self.assertNotIn("XAUTHORITY", seen)
+            (callers / ".Xauthority").write_bytes(b"the home's own\n")
+            self.record(windows)
+            seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())["environment"]
+            self.assertEqual((seen["XAUTHORITY"], (home / ".Xauthority").read_bytes()), (str(home / ".Xauthority"), b"the home's own\n"))
+
     def test_recordings_of_one_session_are_equal(self):
         seek = self.PLAY + [{"send": "@seek 20000000000 1"}, {"wait": r"^HSTREAM_SEEK status=\w+ generation=1 ", "within": 20},
                             {"wait": "^HSTREAM_PROGRESS processed_ns=[1-9]", "within": 20},
@@ -4143,7 +5555,9 @@ class TheGame(StandIn):
         real = os.write
 
         def told(descriptor, data):
-            sessions.Told.signal = "SIGTERM"
+            # The recorder writes to its guard too: the key is the write that tells it here.
+            if data == b"p":
+                sessions.Told.signal = "SIGTERM"
             return real(descriptor, data)
 
         steps = self.PLAY + [{"send": "p"}, {"send": "r"}, {"signal": "STOP"}, {"remove": "GX010107.MP4"}, {"exit": 20}]
@@ -4205,7 +5619,7 @@ class TheGame(StandIn):
                     self.record(self.session(self.QUICK, arguments=("--enable-sinks=FAKE", "--stand-in=write-beside"))),
                     self.record(self.session(self.QUICK, arguments=("--enable-sinks=FAKE", "--stand-in=remove-chapter")))]
         usual, wrote, removed = (value for value, _ in recorded)
-        self.assertEqual((usual["beside"], usual["left"]), ([], {"settings": [], "cache": [], "runtime": [], "processes": 0}))
+        self.assertEqual((usual["beside"], usual["left"]), ([], {"home": [], "settings": [], "cache": [], "runtime": [], "processes": 0}))
         self.assertEqual(wrote["beside"], ["added left-in-the-game.txt"])
         self.assertEqual(removed["beside"], ["removed GX010106.MP4"])
         self.assertTrue(self.chapters[0].exists())
@@ -4229,7 +5643,7 @@ class TheGame(StandIn):
 
     def test_what_a_run_left_in_its_own_directories_is_in_the_recording(self):
         wrote, target = self.record(self.session(self.QUICK, arguments=("--enable-sinks=FAKE", "--stand-in=write-settings")))
-        self.assertEqual(wrote["left"], {"settings": ["hstream-ui", "hstream-ui/defaults.yaml"], "cache": [], "runtime": [],
+        self.assertEqual(wrote["left"], {"home": [], "settings": ["hstream-ui", "hstream-ui/defaults.yaml"], "cache": [], "runtime": [],
                                          "processes": 0})
         self.assertEqual(self.form((wrote, target)).sections["left"], ["settings hstream-ui", "settings hstream-ui/defaults.yaml"])
         # Two levels deep: what a directory holds further down is its owner's naming.
@@ -4444,14 +5858,27 @@ class ToldToEnd(StandIn):
         self.assertEqual(self.left(), [])
         self.assertIn(" orphans-ended=1 ", self.timeline())
 
-    def killed(self, steps, *behaviours, desktop=True, said="step 2 ", settle=3.0):
-        """A recorder that is killed outright once its timeline says `said`. Returns what is left running after `settle` seconds."""
-        recorder = self.recorder(steps, *behaviours, desktop=desktop)
+    def killed(self, steps, *behaviours, desktop=True, said="step 2 ", settle=8.0, grace="1", with_its_guard=False):
+        """A recorder that is killed outright once its timeline says `said`. Returns what is left running after `settle` seconds.
+
+        `with_its_guard` kills the recording's guard first, as a kill of everything the caller started would.
+        """
+        recorder = self.recorder(steps, *behaviours, desktop=desktop, grace=grace)
         self.until(said)
+        guard = guards(recorder.pid)
+        self.assertEqual(len(guard), 1, "a recording has one guard")
+        if with_its_guard:
+            os.kill(guard[0], signal.SIGKILL)
+        began = time.monotonic()
         recorder.send_signal(signal.SIGKILL)
         self.assertEqual(recorder.wait(30), -int(signal.SIGKILL))
         left = self.gone(settle)
-        self.addCleanup(lambda: [os.kill(process, signal.SIGKILL) for process in left_of(self.directory)])
+        self.took = time.monotonic() - began
+        # The guard is gone too: it ends what the recording started and ends.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and guards(recorder.pid):
+            time.sleep(0.02)
+        self.assertEqual(guards(recorder.pid), [])
         return left
 
     def next_recording(self):
@@ -4489,12 +5916,36 @@ class ToldToEnd(StandIn):
         self.assertEqual(value["end"], "status 0")
         self.assertIn("holds the claim of an earlier run", told)
 
-    def test_what_a_killed_recorder_leaves_running_stops_the_next_recording(self):
-        # Three things outlive a recorder that is killed outright, and each still runs on the private game: an
-        # application of a desktop launch that refuses SIGTERM, one that the session had stopped and that has
-        # the signal still to take, and a helper in the application's own process group, which the signal at
-        # the recorder's death does not reach. The next recording restores the game's state under them: it is
-        # refused, and names them.
+    def test_whatever_its_application_is_doing_a_killed_recorder_leaves_no_program_behind(self):
+        # The kernel's signal at the recorder's death is not enough for these: an application of a desktop launch
+        # that refuses the SIGTERM it asked for, one that the session had stopped and that takes no signal until
+        # it runs, a helper in the application's own process group or in a session of its own, which no signal
+        # reaches, and such a helper that is stopped. The recording's guard ends each: within the second it is
+        # given, and a few more, no program the recorder started is left, and the next recording is made.
+        stopped = self.PLAY + [{"signal": "STOP"}] + self.NEVER
+        for name, steps, behaviours, said in (("hung", self.PLAY + self.NEVER, ("hang",), "step 2 "),
+                                              ("stopped", stopped, (), "step 3 "),
+                                              ("stopped and hung", stopped, ("hang",), "step 3 "),
+                                              ("a helper in its group", self.PLAY + self.NEVER, ("leave-child",), "step 2 "),
+                                              ("a helper in a session of its own", self.PLAY + self.NEVER, ("leave-session-child",), "step 2 "),
+                                              ("a stopped helper", self.PLAY + self.NEVER, ("leave-stopped-child",), "step 2 "),
+                                              ("hung, with a helper", self.PLAY + self.NEVER, ("hang", "leave-session-child"), "step 2 ")):
+            with self.subTest(left=name):
+                for path in (self.directory / "out", self.directory / "told.yaml"):
+                    if path.exists():
+                        sessions.remove(path)
+                self.assertEqual(self.killed(steps, *behaviours, said=said), [], "something outlived the recorder")
+                self.assertLess(self.took, 8.0)
+                self.assertEqual(sessions.left_running(self.work.resolve()), {})
+                self.assertEqual(of_the_games_under(self.directory), [])
+                value, _, _ = self.next_recording()
+                self.assertEqual(value["end"], "status 0")
+
+    def test_a_process_that_was_left_on_the_game_all_the_same_stops_the_next_recording(self):
+        # A recorder that is killed together with its guard, as by a kill of everything a caller started, can
+        # leave what the kernel's signal does not end: an application of a desktop launch that refuses SIGTERM,
+        # one that was stopped, a helper in the application's group. Each still runs on the private game. The
+        # next recording restores the game's state under them: it is refused, and names them.
         stopped = self.PLAY + [{"signal": "STOP"}] + self.NEVER
         for name, steps, behaviours, said, what in (("hung", self.PLAY + self.NEVER, ("hang",), "step 2 ", r"\d+ \([^)]*\)"),
                                                     ("stopped", stopped, (), "step 3 ", r"\d+ \([^)]*, stopped\)"),
@@ -4503,14 +5954,14 @@ class ToldToEnd(StandIn):
                 for path in (self.directory / "out", self.directory / "told.yaml"):
                     if path.exists():
                         sessions.remove(path)
-                left = self.killed(steps, *behaviours, said=said, settle=1.0)
-                self.assertEqual(len(left), 1, "what was to outlive the recorder did not")
+                left = self.killed(steps, *behaviours, said=said, settle=1.0, with_its_guard=True)
+                self.assertEqual(len(left), 1, "what was to outlive the recorder and its guard did not")
                 self.assertEqual(sorted(sessions.left_running(self.work.resolve())), left)
                 made = sorted((self.directory / "recordings").rglob("*")) if (self.directory / "recordings").exists() else []
                 with self.assertRaises(sessions.Refused) as refusal:
                     self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}]))
                 self.assertRegex(str(refusal.exception), r"an earlier recording left 1 of its processes running on this directory's "
-                                 r"game, as a recorder that was killed can: " + what + r"\. End them by their numbers")
+                                 r"game, as a recorder that was killed with its guard can: " + what + r"\. End them by their numbers")
                 self.assertIn(str(left[0]), str(refusal.exception))
                 self.assertEqual(sorted((self.directory / "recordings").rglob("*")) if (self.directory / "recordings").exists() else [],
                                  made, "a recording was begun beside what was left")
@@ -4523,6 +5974,222 @@ class ToldToEnd(StandIn):
                 self.assertIn("holds the claim of an earlier run", told)
         # A process of another work directory, and the recorder itself, are none of this one's.
         self.assertEqual(sessions.left_running(self.directory / "another-work"), {})
+
+    def test_a_recording_that_ends_leaves_no_guard(self):
+        value, _ = self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}]))
+        self.assertEqual((value["end"], guards(os.getpid())), ("status 0", []))
+        # Told to end, the recorder ends what it started itself and tells its guard so: the guard sweeps nothing.
+        recorder = self.recorder(self.PLAY + self.NEVER, "leave-session-child")
+        self.until("step 2 ")
+        guard = guards(recorder.pid)
+        self.assertEqual(len(guard), 1)
+        self.assertNotIn(sessions.MARK.encode(), pathlib.Path(f"/proc/{guard[0]}/environ").read_bytes())
+        self.assertNotEqual(os.getsid(guard[0]), os.getsid(recorder.pid))
+        recorder.send_signal(signal.SIGTERM)
+        self.assertEqual(recorder.wait(30), 128 + int(signal.SIGTERM))
+        self.assertEqual(guards(recorder.pid), [])
+        self.assertIn(" orphans-ended=1 ", self.timeline())
+
+
+def naming(directory):
+    """The processes whose command line or environment names a directory, by their numbers, but for this one."""
+    wanted = os.fsencode(str(directory))
+    found = []
+    for entry in os.listdir("/proc"):
+        try:
+            if entry.isdigit() and int(entry) != os.getpid() and (
+                    wanted in pathlib.Path("/proc", entry, "cmdline").read_bytes()
+                    or wanted in pathlib.Path("/proc", entry, "environ").read_bytes()):
+                if pathlib.Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                    found.append(int(entry))
+        except OSError:
+            continue
+    return found
+
+
+class Killed(unittest.TestCase):
+    """What this test leaves when it is itself killed in the middle of a case, which runs no cleanup: nothing."""
+
+    def killed_at(self, case, moment):
+        """Runs one case of this file in a process of its own and kills it outright once `moment` holds of the
+        case's directory. Returns the seconds until nothing of the case was left."""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory).resolve()
+            test = subprocess.Popen([sys.executable, "-B", __file__, case], env=os.environ | {"TMPDIR": str(directory)},
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self.addCleanup(lambda: test.poll() is None and test.kill())
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and test.poll() is None and not moment(directory):
+                time.sleep(0.005)
+            self.assertIsNone(test.poll(), "the case ended before its moment came")
+            self.assertTrue(moment(directory), "the moment did not come")
+            began = time.monotonic()
+            test.send_signal(signal.SIGKILL)
+            test.wait(10)
+            deadline = began + 30
+            while time.monotonic() < deadline and naming(directory):
+                time.sleep(0.05)
+            left = naming(directory)
+            for process in left:
+                with contextlib.suppress(OSError):
+                    os.kill(process, signal.SIGKILL)
+            self.assertEqual(left, [], "something of the case outlived the test")
+            return time.monotonic() - began
+
+    def running(self, directory):
+        """Something runs on the case's game."""
+        return bool(of_the_games_under(directory))
+
+    def without_its_recorder(self, directory):
+        """Something runs on the case's game, and no recorder of the case's does: the recorder was killed."""
+        if not of_the_games_under(directory):
+            return False
+        for process in naming(directory):
+            with contextlib.suppress(OSError):
+                if b"\0record\0" in pathlib.Path(f"/proc/{process}/cmdline").read_bytes():
+                    return False
+        return True
+
+    def test_a_test_that_is_killed_while_a_recording_runs_in_it_leaves_no_program(self):
+        # The recording runs in the test's own process, against an application that refuses the interrupt: the
+        # recording's guard and the case's own end it.
+        took = self.killed_at("Recorder.test_an_application_that_ignores_the_interrupt_is_killed", self.running)
+        self.assertLess(took, 20)
+
+    def test_a_test_that_is_killed_beside_a_recorder_of_its_own_leaves_no_program(self):
+        # The recorder is a process the case started. It ends when its application is gone, which the case's
+        # guard sees to.
+        took = self.killed_at("ToldToEnd.test_a_helper_in_a_session_of_its_own_goes_with_a_recorder_that_is_told_to_end", self.running)
+        self.assertLess(took, 25)
+
+    def test_a_test_that_is_killed_after_it_killed_a_recorder_with_its_guard_leaves_no_program(self):
+        # The one moment at which a hung application has neither its recorder nor its recording's guard: the
+        # case killed both to see the next recording refused. A test that died there left that application
+        # running for hours. The case's own guard ends it.
+        took = self.killed_at("ToldToEnd.test_a_process_that_was_left_on_the_game_all_the_same_stops_the_next_recording",
+                              self.without_its_recorder)
+        self.assertLess(took, 20)
+
+
+class Guarding(unittest.TestCase):
+    """What a recording's guard does, on processes of this case's own: `marked`, `sweep` and `watch`."""
+
+    def setUp(self):
+        self.mark = f"{sessions.MARK}={os.getpid()}.{time.time_ns()}"
+        self.started = []
+        self.addCleanup(lambda: [(process.poll() is None and process.kill(), process.wait()) for process in self.started])
+
+    def start(self, script="exec sleep 60", mark=True, **more):
+        name, _, value = self.mark.partition("=")
+        process = subprocess.Popen(["/bin/sh", "-c", script], env={"PATH": "/usr/bin:/bin"} | ({name: value} if mark else {}),
+                                   start_new_session=True, **more)
+        self.started.append(process)
+        return process
+
+    def state(self, process):
+        return sessions.stat_of(pathlib.Path(f"/proc/{process.pid}/stat").read_text())[1][0]
+
+    def settle(self):
+        time.sleep(0.2)
+
+    def test_a_recordings_processes_are_those_that_hold_its_mark_whole(self):
+        ours, other = self.start(), self.start(mark=False)
+        name, _, value = self.mark.partition("=")
+        longer = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], env={"PATH": "/usr/bin:/bin", name: value + "0"})
+        prefixed = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], env={"PATH": "/usr/bin:/bin", "X" + name: value})
+        self.started += [longer, prefixed]
+        self.settle()
+        self.assertEqual(sessions.marked(self.mark), {ours.pid})
+        self.assertNotIn(other.pid, sessions.marked(self.mark))
+        # One that has ended and is not yet reaped is no process to end.
+        ours.kill()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and self.state(ours) != "Z":
+            time.sleep(0.01)
+        self.assertEqual((self.state(ours), sessions.marked(self.mark)), ("Z", set()))
+
+    def test_a_sweep_lets_run_tells_to_end_and_then_kills(self):
+        taking = self.start()
+        # What a shell ignores stays ignored in the program it becomes.
+        refusing = self.start("trap '' TERM INT HUP; exec sleep 60")
+        stopped = self.start()
+        unmarked = self.start(mark=False)
+        self.settle()
+        os.kill(stopped.pid, signal.SIGSTOP)
+        began = time.monotonic()
+        self.assertEqual(sessions.sweep(self.mark, None, 1.0), 3)
+        took = time.monotonic() - began
+        # One that takes the signal ends by it, at once, and a stopped one is let run to take it. One that refuses
+        # is killed when the grace is over, and not before.
+        self.assertEqual((taking.wait(5), stopped.wait(5), refusing.wait(5)), (-signal.SIGTERM, -signal.SIGTERM, -signal.SIGKILL))
+        self.assertGreaterEqual(took, 1.0)
+        self.assertLess(took, 4.0)
+        self.assertIsNone(unmarked.poll())
+        self.assertEqual(sessions.sweep(self.mark, None, 1.0), 0)
+
+    def test_a_sweep_ends_the_applications_process_group_whatever_its_environment(self):
+        leader = self.start("sleep 60 & sleep 60 & wait", mark=False)
+        self.settle()
+        self.assertEqual(len(sessions.group_processes(leader.pid)), 3)
+        self.assertEqual(sessions.sweep(self.mark, leader.pid, 1.0), 3)
+        self.assertEqual(leader.wait(5), -signal.SIGTERM)
+        self.assertEqual(sessions.group_processes(leader.pid), [])
+        # No group is given before the application is started: then the mark alone says what there is to end.
+        self.assertEqual(sessions.sweep(self.mark, None, 0.1), 0)
+
+    def test_a_guard_that_is_told_done_sweeps_nothing_and_one_whose_pipe_closes_sweeps(self):
+        kept = self.start()
+        self.settle()
+        for said, swept in ((b"done\n", 0), (f"{kept.pid}\ndone\n".encode(), 0), (b"", 1)):
+            with self.subTest(said=said):
+                read, write = os.pipe()
+                os.write(write, said)
+                os.close(write)
+                self.assertEqual(sessions.watch(read, self.mark, 0.5), swept)
+                os.close(read)
+                self.assertEqual(kept.poll() is None, swept == 0)
+        # A pipe that closes after the application's group was told: the group is swept, mark or none.
+        leader = self.start(mark=False)
+        self.settle()
+        read, write = os.pipe()
+        os.write(write, f"{leader.pid}\n".encode())
+        os.close(write)
+        self.assertEqual(sessions.watch(read, self.mark, 0.5), 1)
+        os.close(read)
+        self.assertEqual(leader.wait(5), -signal.SIGTERM)
+        # A word that only begins like `done` is not that word.
+        ours = self.start()
+        self.settle()
+        read, write = os.pipe()
+        os.write(write, b"done and more\n")
+        os.close(write)
+        self.assertEqual(sessions.watch(read, self.mark, 0.5), 1)
+        os.close(read)
+
+    def test_the_guard_is_a_process_of_its_own_that_goes_when_it_is_told_or_its_recorder_does(self):
+        self.assertEqual(guards(os.getpid()), [])
+        guard = sessions.Guard(self.mark, 0.5)
+        self.settle()
+        process = guard.process
+        self.assertEqual(guards(os.getpid()), [process])
+        self.assertNotEqual(os.getsid(process), os.getsid(0))
+        # It holds nothing of the recorder's but the pipe: no descriptor above the three, and an environment of nothing.
+        self.assertEqual(pathlib.Path(f"/proc/{process}/environ").read_bytes(), b"")
+        self.assertEqual(len(os.listdir(f"/proc/{process}/fd")), 4)
+        ours = self.start()
+        self.settle()
+        guard.application(ours.pid)
+        guard.done()
+        self.assertEqual(guards(os.getpid()), [])
+        self.assertIsNone(ours.poll())
+        # One whose recorder is gone, with the pipe: here the pipe is closed, as the kernel closes a dead recorder's.
+        guard = sessions.Guard(self.mark, 0.5)
+        self.settle()
+        process = guard.process
+        os.close(guard._write)  # pylint: disable=protected-access
+        self.assertEqual(ours.wait(10), -signal.SIGTERM)
+        guard._process.wait(10)  # pylint: disable=protected-access
+        self.assertEqual(guards(os.getpid()), [])
 
 
 class BrokenApplication(StandIn):
@@ -4659,14 +6326,17 @@ class BrokenApplication(StandIn):
                                     "'G_IS_OBJECT (object)' failed"), 2)
         self.assertIn("records: ", said)
 
-    def test_a_complaint_of_another_process_is_listed_and_is_not_a_difference(self):
+    def test_a_complaint_of_a_helper_of_the_applications_is_a_difference(self):
+        # A complaint is kept by what it is, whatever its process is called.
         status, said = self.versus("helper-complains")
-        self.assertEqual(status, 0)
-        self.assertEqual(said.splitlines(), [
-            "session seek: 2 recordings equal (1 base, 1 head)",
-            "session seek: lines that no rule keeps and only one side prints, which are not compared",
-            "  only head: (stand-in-helper:#): GLib-CRITICAL **: #:#:#.#: g_strdup: assertion 'str != NULL' failed",
-            summary(2, 2)])
+        self.assertEqual(status, 1)
+        self.assertIn("only head: (stand-in-helper:*): GLib-CRITICAL **: *: g_strdup: assertion 'str != NULL' failed", said)
+        self.assertEqual(said.splitlines()[-1], summary(2, 1, differ=1))
+
+    def test_a_complaint_before_the_program_has_its_name_is_a_difference(self):
+        status, said = self.versus("early-critical")
+        self.assertEqual(status, 1)
+        self.assertIn("only head: (process:*): GLib-GObject-CRITICAL **: *: g_object_unref: assertion 'G_IS_OBJECT (object)' failed", said)
 
     def test_the_state_printed_by_another_function_is_the_same_state(self):
         self.assertEqual(self.versus("other-handler"), (0, "session seek: 2 recordings equal (1 base, 1 head)\n" + summary(2, 2)))
@@ -4710,6 +6380,59 @@ class CommandLine(StandIn):
         return ["record", "--session", self.directory / f"{session}.yaml", "--cli", self.cli, "--state", self.state,
                 "--chapters", *self.chapters, "--work", self.work, "--out", self.directory / "out", "--grace-seconds", "1"]
 
+    def test_what_a_recording_is_given_has_to_be_there_and_what_is_not_is_said_in_one_line(self):
+        self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], name="given")
+        common = self.common("given")
+
+        def with_(option, value):
+            changed = list(common)
+            index = changed.index(option)
+            changed[index + 1:index + 2] = [value]
+            return changed
+
+        missing = self.directory / "not-there"
+        a_file = self.directory / "a-file"
+        a_file.write_text("a file\n")
+        for name, arguments, said in (
+                ("cli", with_("--cli", missing), "what a recording is given is not there: "),
+                ("state", with_("--state", missing), "what a recording is given is not there: "),
+                ("models", common + ["--models", missing], "what a recording is given is not there: "),
+                ("engines", common + ["--tensorrt-cache", missing], "what a recording is given is not there: "),
+                ("a link in a ring", with_("--state", self.ring()), "what a recording is given is not there: "),
+                ("work under a file", with_("--work", a_file / "work"), "the work directory cannot be made: "),
+                ("models that are a file", common + ["--models", a_file], "the models given, "),
+                ("engines that are a file", common + ["--tensorrt-cache", a_file], "the engine cache given, "),
+                ("runs", common + ["--runs", "0"], "--runs is at least 1")):
+            with self.subTest(given=name):
+                status, out, err = self.run_tool(*arguments)
+                self.assertEqual((status, out), (2, ""))
+                self.assertEqual(len(err.splitlines()), 1)
+                self.assertTrue(err.startswith("session_comparison: "))
+                self.assertIn(said, err)
+                self.assertFalse((self.directory / "out").exists() and any((self.directory / "out").rglob("*.log")))
+        # A chapter that is not there.
+        changed = list(common)
+        changed[changed.index("--chapters") + 1] = missing
+        status, _, err = self.run_tool(*changed)
+        self.assertEqual(status, 2)
+        self.assertIn("what a recording is given is not there: ", err)
+        # A link in the work directory that leads to itself, where the private game is to be.
+        sessions.prepare_work(self.work)
+        (self.work / "games").symlink_to(self.work / "games")
+        status, _, err = self.run_tool(*common)
+        self.assertEqual((status, len(err.splitlines())), (2, 1))
+        self.assertRegex(err, r"holds a link that leads to itself|Too many levels of symbolic links")
+        (self.work / "games").unlink()
+        # A refusal of any length, and of more lines than one, is said in one line of a thousand characters.
+        with unittest.mock.patch.object(sessions, "load_session", side_effect=sessions.Refused("a long\n  refusal " + "x" * 5000)):
+            status, _, err = self.run_tool(*common)
+        self.assertEqual((status, err), (2, "session_comparison: " + ("a long refusal " + "x" * 5000)[:1000] + "...\n"))
+
+    def ring(self):
+        ring = self.directory / "ring"
+        ring.symlink_to(ring)
+        return ring
+
     def test_record_then_compare_then_normal(self):
         self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], name="keys")
         status, said, _ = self.run_tool(*self.common("keys"), "--runs", "2")
@@ -4748,7 +6471,7 @@ class CommandLine(StandIn):
                  "is not a setting a session may give"),
                 ("config", {"arguments": ["--clean", "-c", str(outside / "app.yaml")], "game": True}, "-c is not an option")):
             with self.subTest(session=name):
-                (self.directory / f"astray-{name}.yaml").write_text(yaml.safe_dump({"launch": launch, "steps": steps}))
+                (self.directory / f"astray-{name}.yaml").write_text(written({"launch": launch, "steps": steps}) + "\n")
                 status, told, err = self.run_tool(*self.common(f"astray-{name}"))
                 self.assertEqual((status, told), (2, ""))
                 self.assertIn(said, err)
@@ -4758,8 +6481,8 @@ class CommandLine(StandIn):
                          {"hm_project.pto": "theirs\n"})
 
     def test_a_session_that_sends_a_path_or_drops_a_line_is_refused_before_anything_starts(self):
-        # A reviewer's two: commands that name files of a game outside the recorder's directories, which the
-        # application read and would have written, and a rule of the session's own that drops the errors.
+        # Two that were tried: commands that name files of a game outside the recorder's directories, which
+        # the application read and would have written, and a rule of the session's own that drops the errors.
         outside = self.directory / "somebodys-games/owner-game"
         (outside / "_hockeymon").mkdir(parents=True)
         (outside / "tuning.yaml").write_text("theirs\n")
@@ -4775,12 +6498,12 @@ class CommandLine(StandIn):
                  "'@capture-preview-frame' is not a command a session may send"),
                 ("as-it-was", {"steps": play + [{"send": f"@capture-preview-frame main {outside}/_hockeymon/rink_mask_0.png\n"},
                                                 {"send": "q"}, {"exit": 20}]},
-                 "'@capture-preview-frame' is not a command a session may send"),
+                 "a string in double quotes with an escape other than"),
                 ("own-rule", {"lines": [{"match": r"^\*\* ERROR: ", "keep": False, "why": "this session does not want them"}],
                               "steps": play + [{"send": "q"}, {"exit": 20}]},
                  "a session's line rule is a pattern, `match`, and why the line is kept")):
             with self.subTest(session=name):
-                (self.directory / f"astray-{name}.yaml").write_text(yaml.safe_dump({"launch": launch} | document))
+                (self.directory / f"astray-{name}.yaml").write_text(written({"launch": launch} | document) + "\n")
                 status, told, err = self.run_tool(*self.common(f"astray-{name}"))
                 self.assertEqual((status, told), (2, ""))
                 self.assertIn(said, err)
@@ -4813,7 +6536,7 @@ class CommandLine(StandIn):
         status, said, err = self.run_tool(*arguments, "--runs", "3")
         self.assertEqual(status, 2)
         self.assertEqual(said.splitlines(), [f"{self.directory}/out/play/1: status 0; the session did not run to its end"])
-        self.assertIn("the run changed the fixture it was given: changed state/config.yaml. No further recording is made", err)
+        self.assertIn("the run changed what it was given and only reads: changed state/config.yaml. No further recording is made", err)
         self.assertEqual(sorted(path.name for path in (self.directory / "out/play").iterdir()), ["1"])
 
     def test_compare_says_by_its_status_whether_recordings_are_equal_set_aside_or_different(self):

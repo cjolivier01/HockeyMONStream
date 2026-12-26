@@ -11,21 +11,28 @@ docs/session-comparison.md says what a session is, what the normal form keeps an
     scripts/session_comparison.py normal RECORDINGS/keys/1
     scripts/session_comparison.py keep RECORDINGS/keys/1 scripts/session_comparison_testdata/recordings/NAME/keys/1
 
-`schema` prints what a session file may hold: every key and every value a key takes. A file that holds
-anything else is refused when it is read, before anything is started. What a session sends is one key or one
-command of a list, with arguments of kinds none of which is a path, and the recorder writes it in one spelling.
+`schema` prints what a session file may hold: the part of YAML it is written in, every key and every value
+a key takes. A file that holds anything else is refused when it is read, in one line that names the line and
+the column, before anything is started and before anything of the file is built. What a session sends is one
+key or one command of a list, with arguments of kinds none of which is a path, and the recorder writes it in
+one spelling.
 
 `record` starts CLI on a private copy of a saved game, feeds it the session's steps and keeps everything it
 printed. The copy is SCRATCH/games/session: links to the chapters and the state directory restored from
---state before every run, so each run opens the same game. The application gets private settings, state,
-cache, runtime and temporary directories under SCRATCH, the repository's empty user configuration and a
-sound device that plays nothing. Its environment is built from nothing: `HOME`, `PATH`, `USER`, `LOGNAME`,
-`LANG` and `LC_ALL` of the caller's, what the recorder sets, and the three launch preferences a session may
-set. A session that asks for the desktop's protocol is given the recorder's process number as
+--state before every run, so each run opens the same game. The application gets a home of its own under
+SCRATCH, new for every recording, private settings, state, cache, runtime and temporary directories, a cache
+of CUDA's compiled kernels there, the repository's empty user configuration and a sound device that plays
+nothing. Its environment is built from nothing: `USER`, `LOGNAME`, `LANG` and `LC_ALL` of the caller's, what
+the recorder sets, `HOME` and `PATH` among it, and the three launch preferences a session may set. Nothing
+of the caller's home is named to it. What it needs from outside SCRATCH comes as seeds, each given by its
+path, listed before and after the run and only read: the state, the chapters, the models (--models, which
+the application finds as `~/.hstream/models`) and an engine cache (--tensorrt-cache, of which SCRATCH gets a
+copy). A session that asks for the desktop's protocol is given the recorder's process number as
 `HSTREAM_UI_PARENT_PID`, and one that asks for preview windows gets X11 windows the recorder makes on the
-caller's display and never maps. When a session ends, the recorder ends the application's process group and
-what the application left in a session of its own. It refuses to record while a process of an earlier
-recording still runs on the private game, which a recorder that was killed outright can leave.
+caller's display and never maps, with `DISPLAY` and, as `XAUTHORITY`, a copy in its home of the file that
+lets a program onto that display. When a session ends, the recorder ends the application's process group and
+what the application left in a session of its own. A recorder that is killed outright leaves a guard, a
+process of its own that outlives it for a moment and ends everything the recording started.
 
 `compare` reads recordings, one directory or two, and compares every recording of a session with that
 session's first, in the normal form: the session as it was launched; what each step came to; how the
@@ -34,13 +41,15 @@ out replaced by `*`; what the run did to the game, what it wrote and what it lef
 run to its session's end is named and set aside, and is never equal to anything. It exits 0 when every
 recording ran to its end and all of a session's are equal; 3 when that holds but for recordings set aside;
 1 when two differ, a head failed in a way of its own or a side has nothing that ran to its end, and says
-where; 2 when a recording cannot be read, holds what the table does not classify, or a session's recordings
-were made under more than one session file. With two directories it also lists, without a change of status,
-the lines that are not compared and that only one side prints: those no rule matches and those a rule drops.
+where; 2 when a recording cannot be read, holds what the table does not classify, names no session file, or
+a session's recordings were made under more than one session file or by recorders of two formats. With two
+directories it also lists, without a change of status, the lines that are not compared and that only one
+side prints: those no rule matches and those a rule drops.
 
 `keep` copies a recording for the repository, which is public, with what names its machine and its person
-replaced: the account and its home, the host, the directories of the run and the GPU's identifier. It refuses
-a recording in which something of its list is left.
+replaced: the account, the host, the directories of the run, the seeds' and the application's home, and the
+GPU's identifier. It refuses a recording in which something of its list is left, and one of this recorder
+that names a home other than the application's own.
 
 Offline tooling. Nothing here enters playback or calibration.
 """
@@ -52,6 +61,7 @@ import ctypes.util
 import datetime
 import difflib
 import hashlib
+import inspect
 import json
 import os
 import pwd
@@ -79,35 +89,56 @@ MARKER = ".session-comparison-work"
 GAME = "session"
 # The file in a game's state that says a run owns the game.
 CLAIM = "game-operation.yaml"
-# What the application's environment takes from the caller's. Everything else is the recorder's or the session's.
-INHERITED = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL")
-# A session with preview windows also needs the caller's display.
-DISPLAY = ("DISPLAY", "XAUTHORITY")
+# What the application's environment takes from the caller's: who runs it and in which language. Everything
+# else is the recorder's or the session's: the home, the search path and every directory among them.
+INHERITED = ("USER", "LOGNAME", "LANG", "LC_ALL")
+# Where the application looks for the programs it starts: the system's directories, and none of the caller's.
+SEARCH_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# A session with preview windows also needs the caller's display, and the display's authority file, which the
+# recorder copies into the application's home.
+DISPLAY = "DISPLAY"
+AUTHORITY = "XAUTHORITY"
+# The variable by which a recording's own processes are told: the application gets it, with a value of this
+# recording alone, and everything the application starts inherits it.
+MARK = "SESSION_COMPARISON_RECORDING"
 # What a session may set in the application's environment: the launch preferences the desktop exports to its
 # runner, each a flag or a list of layer names. Where the game, the output, the settings, the caches and the
 # home are is the recorder's to say, so a session that names anything else is refused before anything starts.
 SESSION_ENVIRONMENT = {
     "HSTREAM_RENDER_AUDIO_MUTED": ("0 or 1", r"[01]"),
-    "HSTREAM_UI_PREVIEW_OVERLAYS": ("layer names, or nothing", r"(?:[a-z]+(?:,[a-z]+)*)?"),
+    "HSTREAM_UI_PREVIEW_OVERLAYS": ("up to eight layer names, or nothing", r"(?:[a-z]{1,16}(?:,[a-z]{1,16}){0,7})?"),
     "HSTREAM_UI_PREVIEW_RINK_MAP": ("0 or 1", r"[01]"),
 }
 # What a session may put on the application's command line: these options, each with a value of the kind it
 # names, and none of them a path or a URI. The game is not among them: the recorder names it, for a session
 # that says `game: true`, and a session that spells the game's option in any way is refused. So is every option
 # that is not here, before anything is started.
+#
+# A kind is as narrow as what the application takes for it, and every value has a longest length: a number has
+# no leading zero and no sign it does not need, a run's identifier is in small letters, a channel is one of the
+# application's own.
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+# A run's identifier as the application takes one (`ValidWebPreviewRun`): small letters only.
+RUN = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+# A whole number above nothing, of eighteen digits at most: it fits the application's signed 64 bits.
+POSITIVE = r"[1-9][0-9]{0,17}"
+# A window's channel and a channel (`Channel` in WebPreviewOptions.cpp): a camera's has a number below 128.
+SOURCE_CHANNEL = r"source(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])"
+WINDOW = rf"program|stitched|{SOURCE_CHANNEL}"
+CHANNEL = rf"program|stitched|none|{SOURCE_CHANNEL}"
 SINKS = ("FAKE", "RENDER", "WEBRTC", "ENCODE_PROGRAM_4K_FILE")
 FLAGS = ("--version-all", "--tensorrt-runtime-info", "--benchmark-backend", "--clean", "--show", "--headless-render-video")
+SECONDS_OF_DAY = r"(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?|(?:0|[1-9][0-9]{0,3}):[0-5][0-9](?::[0-5][0-9])?(?:\.[0-9]{1,3})?"
 VALUED = {
     "--enable-sources": ("the kind of source the sessions play, URI-MULTIPLE", r"URI-MULTIPLE"),
-    "--enable-sinks": ("sinks of " + ", ".join(SINKS), rf"(?:{'|'.join(SINKS)})(?:,(?:{'|'.join(SINKS)}))*"),
-    "--start-time": ("a time in seconds or as H:MM:SS", r"[0-9]+(?:\.[0-9]+)?|[0-9]+:[0-5][0-9](?::[0-5][0-9])?(?:\.[0-9]+)?"),
+    "--enable-sinks": ("one to four sinks of " + ", ".join(SINKS), rf"(?:{'|'.join(SINKS)})(?:,(?:{'|'.join(SINKS)})){{0,3}}"),
+    "--start-time": ("a time in seconds or as H:MM:SS, to the millisecond", SECONDS_OF_DAY),
     "--ui-preview-windows": ("the recorder's windows, {windows}", r"\{windows\}"),
-    "--ui-preview-active": ("a channel's name", r"[a-z][a-z0-9]{0,31}"),
-    "--web-preview-run-id": ("a run's identifier", UUID),
+    "--ui-preview-active": ("a channel: program, stitched, none, or source and a number below 128", CHANNEL),
+    "--web-preview-run-id": ("a run's identifier, in small letters", RUN),
 }
 # An option whose value is the next argument.
-SEPARATE = {"-t": ("whole seconds", r"[0-9]{1,9}")}
+SEPARATE = {"-t": ("whole seconds above 0", r"[1-9][0-9]{0,5}")}
 # `--options=KEY=VALUE`: the settings a session may give.
 SETTINGS = {
     "telemetry.enabled": ("0 or 1", r"[01]"),
@@ -158,11 +189,16 @@ KEYS = {
     "q": "ends the run",
     "h": "prints the keys",
 }
-# The kinds of value a command's argument may be. None is a path, and none is free text.
+# The kinds of value a command's argument may be, each as narrow as the application's own reading of it
+# (`handle_runtime_command_line` and the parsers it calls). None is a path, and none is free text.
 ARGUMENT_KINDS = {
-    "count": ("a whole number", r"[0-9]{1,19}"),
-    "offset": ("a whole number, with a minus sign or without", r"-?[0-9]{1,19}"),
-    "channel": ("a channel's name", r"[a-z][a-z0-9]{0,31}"),
+    "position": ("a whole number, 0 or above", rf"0|{POSITIVE}"),
+    "delta": ("a whole number that is not 0, with a minus sign or without", rf"-?{POSITIVE}"),
+    "generation": ("a whole number above 0", POSITIVE),
+    "flag": ("0 or 1", r"[01]"),
+    "layers": ("a number from 0 to 31", r"[0-9]|[12][0-9]|3[01]"),
+    "stage": ("a whole number, with a minus sign or without", r"0|-?[1-9][0-9]{0,8}"),
+    "channel": ("a channel: program, stitched, none, or source and a number below 128", CHANNEL),
     "element": ("an element's name", r"[a-z][a-z0-9_]{0,63}"),
     "assignment": ("PROPERTY=VALUE, a property of the list with a value of its kind", None),
 }
@@ -170,7 +206,7 @@ ARGUMENT_KINDS = {
 # its kind of value. Not here: `runtime-tuning-config-file`, whose value is a path; `stitched-output-epoch`, an
 # authorization's text; `scoreboard-perspective-polygon`, a list of corners; `scoreboard-reselect`, which
 # starts the scoreboard's selector, a server and a browser.
-NUMBER = ("a decimal number", r"-?[0-9]{1,9}(?:\.[0-9]{1,9})?")
+NUMBER = ("a decimal number", r"-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,9})?")
 PROPERTIES = {
     "exposure": NUMBER,
     "shadow-lift": NUMBER,
@@ -187,16 +223,20 @@ PROPERTIES = {
     "scoreboard-position": ("upper-left, upper-center or upper-right", r"upper-(?:left|center|right)"),
 }
 # The kinds of value a field of a browser's request may be: (what it is, the JSON type, the pattern of a string).
+# Each is as the application reads it (WebPreviewOptions.cpp): a number as a string has no leading zero, a
+# seek's request is such a number and the other requests' a name, and a run's identifier is in small letters.
 FIELD_KINDS = {
     "version": ("the number 1", int, r"1"),
-    "stage": ("a whole number", int, r"-?[0-9]{1,9}"),
-    "run": ("a run's identifier", str, UUID),
-    "digits": ("a whole number as a string", str, r"[0-9]{1,19}"),
+    "stage": ("a whole number", int, r"0|-?[1-9][0-9]{0,8}"),
+    "run": ("a run's identifier, in small letters", str, RUN),
+    "digits": ("a whole number above 0 as a string", str, POSITIVE),
+    "position": ("a whole number, 0 or above, as a string", str, rf"0|{POSITIVE}"),
     "request": ("a request's name", str, r"[A-Za-z0-9-]{1,32}"),
-    "channel": ("a channel's name", str, r"[a-z][a-z0-9]{0,31}"),
+    "channel": ("a channel", str, CHANNEL),
     "boolean": ("true or false", bool, None),
 }
-REQUEST = (("version", "version"), ("run", "run"), ("stage", "stage"), ("topology", "digits"), ("requestId", "request"))
+IDENTITY = (("version", "version"), ("run", "run"), ("stage", "stage"), ("topology", "digits"))
+REQUEST = IDENTITY + (("requestId", "request"),)
 # The commands, of the application's own (PipelineApp.cpp, `handle_runtime_command_line`), each with its
 # arguments in their order: (name, kind). A command with `fields` takes one JSON object of exactly those fields,
 # in that order. A command with `answer` changes where the run is: `answer` is the wait for its answer, in the
@@ -208,21 +248,26 @@ REQUEST = (("version", "version"), ("run", "run"), ("stage", "stage"), ("topolog
 # them yet: `set-properties`, `set-tone-controls`, `query-tone-controls`, `scoreboard-presented` and the
 # browser's `web-rotation-controls`, `web-camera-controls`, `web-scoreboard` and `web-player-drawing`, each
 # with its query. A command is added here with the kinds of its arguments, and to the schema's kept text.
+#
+# A command with `refused` may be sent with a value the application refuses, on purpose: {argument: (the value,
+# the wait for the refusal)}. The step after such a send is that wait, in that spelling, so that the session
+# itself says that the value is one the application turns down.
 COMMANDS = {
-    "seek": {"arguments": (("position-ns", "count"), ("generation", "count")),
+    "seek": {"arguments": (("position-ns", "position"), ("generation", "generation")),
              "answer": r"^HSTREAM_SEEK status=\w+ generation={generation} "},
-    "seek-relative": {"arguments": (("delta-ns", "offset"), ("generation", "count")),
+    "seek-relative": {"arguments": (("delta-ns", "delta"), ("generation", "generation")),
                       "answer": r"^HSTREAM_SEEK status=\w+ generation={generation} "},
-    "process-pause": {"arguments": (("generation", "count"),)},
-    "process-resume": {"arguments": (("generation", "count"),)},
-    "reset-progress-rate": {"arguments": (("generation", "count"),)},
-    "set-render-audio-muted": {"arguments": (("muted", "count"),)},
-    "set-preview-active": {"arguments": (("channel", "channel"), ("generation", "count"))},
-    "set-preview-overlays": {"arguments": (("generation", "count"), ("players", "count"), ("play", "count"), ("rink", "count"))},
-    "set-player-drawing": {"arguments": (("generation", "count"), ("layers", "count"))},
-    "inspect-pipeline": {"arguments": (("request", "count"), ("stage", "offset"), ("generation", "count"))},
+    "process-pause": {"arguments": (("generation", "generation"),)},
+    "process-resume": {"arguments": (("generation", "generation"),)},
+    "reset-progress-rate": {"arguments": (("generation", "generation"),)},
+    "set-render-audio-muted": {"arguments": (("muted", "flag"),),
+                               "refused": {"muted": ("2", r"^runtime command failed: set-render-audio-muted")}},
+    "set-preview-active": {"arguments": (("channel", "channel"), ("generation", "generation"))},
+    "set-preview-overlays": {"arguments": (("generation", "generation"), ("players", "flag"), ("play", "flag"), ("rink", "flag"))},
+    "set-player-drawing": {"arguments": (("generation", "generation"), ("layers", "layers"))},
+    "inspect-pipeline": {"arguments": (("request", "generation"), ("stage", "stage"), ("generation", "generation"))},
     "set-property": {"arguments": (("element", "element"), ("assignment", "assignment"))},
-    "preview-seek": {"fields": REQUEST + (("positionNs", "digits"),),
+    "preview-seek": {"fields": IDENTITY + (("requestId", "digits"), ("positionNs", "position")),
                      "answer": r'^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"{requestId}")(?=.*"status":"(completed|failed)")'},
     "preview-route": {"fields": REQUEST + (("operation", "digits"), ("channel", "channel"))},
     "preview-overlays": {"fields": REQUEST + (("generation", "digits"), ("players", "boolean"), ("play", "boolean"),
@@ -233,6 +278,12 @@ COMMANDS = {
 ENDS_THE_RUN = ('send "q"', "signal INT", "signal TERM")
 
 
+def clipped(value, most=60):
+    """A value as a refusal shows it: whole when it is short, and its beginning when it is not."""
+    shown = repr(value)
+    return shown if len(shown) <= most else shown[:most] + "..."
+
+
 def of_kind(pattern, value):
     """Whether a value is of a kind, whole and in ASCII: a digit is one of the ten, a letter one of the fifty-two."""
     return isinstance(value, str) and re.fullmatch(pattern, value, re.ASCII) is not None
@@ -241,10 +292,11 @@ def of_kind(pattern, value):
 def read_send(text, where):
     """A session's `send`, read: what it is, and the text the recorder writes for it.
 
-    Returns {"key": K, "text": K} or {"command": NAME, "values": {argument: value}, "text": SPELLING + line end}.
-    A send is refused unless it is one key of `KEYS`, or one command of `COMMANDS` with each argument of its
-    kind, written exactly as the recorder spells it: the name, then the arguments with one blank between them,
-    or one JSON object without blanks and with its fields in their order.
+    Returns {"key": K, "text": K} or {"command": NAME, "values": {argument: value}, "text": SPELLING + line end},
+    the latter with `refusal`, the wait that has to follow, when an argument is the value its command lists as
+    one the application refuses. A send is refused unless it is one key of `KEYS`, or one command of `COMMANDS`
+    with each argument of its kind, written exactly as the recorder spells it: the name, then the arguments
+    with one blank between them, or one JSON object without blanks and with its fields in their order.
     """
     listed = ", ".join(f"`{key}`" for key in KEYS)
     if not isinstance(text, str) or not text:
@@ -253,13 +305,14 @@ def read_send(text, where):
         return {"key": text, "text": text}
     if not text.startswith("@"):
         raise Refused(f"{where}: send takes one key of {listed}, or one command, `@NAME ARGUMENT...`, and "
-                      f"{text!r} is neither")
+                      f"{clipped(text)} is neither")
     name, _, rest = text[1:].partition(" ")
     if name not in COMMANDS:
-        raise Refused(f"{where}: {'@' + name!r} is not a command a session may send. It may send "
+        raise Refused(f"{where}: {clipped('@' + name)} is not a command a session may send. It may send "
                       f"{', '.join('@' + known for known in COMMANDS)}")
     command = COMMANDS[name]
     values = {}
+    refusal = None
     if "fields" in command:
         def object_of(pairs):
             if len({key for key, _ in pairs}) != len(pairs):
@@ -278,7 +331,7 @@ def read_send(text, where):
             given = value[field]
             # `True` is an integer to Python, and is no number here.
             if type(given) is not expected or (pattern is not None and not of_kind(pattern, str(given))):
-                raise Refused(f"{where}: @{name}: {field} is {what}, and {json.dumps(given)} is not that")
+                raise Refused(f"{where}: @{name}: {field} is {what}, and {clipped(json.dumps(given))[1:-1]} is not that")
             values[field] = given
         spelled = f"@{name} " + json.dumps({field: value[field] for field, _ in command["fields"]}, separators=(",", ":"))
     else:
@@ -291,17 +344,20 @@ def read_send(text, where):
             if kind == "assignment":
                 assigned, equals, to = given.partition("=")
                 if not equals or assigned not in PROPERTIES:
-                    raise Refused(f"{where}: @{name}: {given!r} is not PROPERTY=VALUE with a property a session may "
+                    raise Refused(f"{where}: @{name}: {clipped(given)} is not PROPERTY=VALUE with a property a session may "
                                   f"set. It may set {', '.join(PROPERTIES)}")
                 if not of_kind(PROPERTIES[assigned][1], to):
-                    raise Refused(f"{where}: @{name}: {assigned} takes {PROPERTIES[assigned][0]}, and {to!r} is not that")
+                    raise Refused(f"{where}: @{name}: {assigned} takes {PROPERTIES[assigned][0]}, and {clipped(to)} is not that")
+            elif given == command.get("refused", {}).get(argument, (None, None))[0]:
+                # A value the application refuses, sent on purpose: the step after it is the wait for the refusal.
+                refusal = command["refused"][argument][1]
             elif not of_kind(ARGUMENT_KINDS[kind][1], given):
-                raise Refused(f"{where}: @{name}: {argument} is {ARGUMENT_KINDS[kind][0]}, and {given!r} is not that")
+                raise Refused(f"{where}: @{name}: {argument} is {ARGUMENT_KINDS[kind][0]}, and {clipped(given)} is not that")
             values[argument] = given
         spelled = " ".join(["@" + name] + arguments)
     if spelled != text:
-        raise Refused(f"{where}: a command is written in one spelling, and the recorder adds the line end: {spelled!r}")
-    return {"command": name, "values": values, "text": spelled + "\n"}
+        raise Refused(f"{where}: a command is written in one spelling, and the recorder adds the line end: {clipped(spelled, 400)}")
+    return {"command": name, "values": values, "text": spelled + "\n"} | ({"refusal": refusal} if refusal else {})
 
 
 def answer_of(step):
@@ -318,7 +374,7 @@ def allowed_arguments(arguments, where):
     """Refuses a command line that holds anything but the options a session may give, each once and with its kind of value."""
     def takes(option, value, kind, pattern):
         if not of_kind(pattern, value):
-            raise Refused(f"{where}: {option} takes {kind}, and {value!r} is not that")
+            raise Refused(f"{where}: {option} takes {kind}, and {clipped(value)} is not that")
 
     given = set()
 
@@ -335,10 +391,10 @@ def allowed_arguments(arguments, where):
         # Every spelling the applications' option tables have for the game: `-g` and `--game-id`, with the
         # value in the next argument or behind `=`, and a short option followed by its value.
         if name in ("--game-id", "--game") or (argument.startswith("-g") and not argument.startswith("--")):
-            raise Refused(f"{where}: {argument} names the game. The recorder names it, and it alone: a session that "
+            raise Refused(f"{where}: {clipped(argument)[1:-1]} names the game. The recorder names it, and it alone: a session that "
                           "plays a game says `game: true`")
         if "{game}" in argument:
-            raise Refused(f"{where}: {argument} holds {{game}}. The recorder names the game: say `game: true`")
+            raise Refused(f"{where}: {clipped(argument)[1:-1]} holds {{game}}. The recorder names the game: say `game: true`")
         if argument in FLAGS:
             once(argument)
             continue
@@ -351,7 +407,7 @@ def allowed_arguments(arguments, where):
         elif separator and name == "--options":
             key, equals, setting = value.partition("=")
             if not equals or key not in SETTINGS:
-                raise Refused(f"{where}: {argument} is not a setting a session may give. It may give "
+                raise Refused(f"{where}: {clipped(argument)[1:-1]} is not a setting a session may give. It may give "
                               f"{', '.join(SETTINGS)}, one in each --options")
             once(f"--options={key}")
             takes(f"--options={key}", setting, *SETTINGS[key])
@@ -359,37 +415,209 @@ def allowed_arguments(arguments, where):
             once(name)
             takes(name, value, *VALUED[name])
         else:
-            raise Refused(f"{where}: {argument} is not an option a session may give. It may give "
+            raise Refused(f"{where}: {clipped(argument)[1:-1]} is not an option a session may give. It may give "
                           f"{', '.join(FLAGS + tuple(SEPARATE) + tuple(name + '=' for name in VALUED))} and --options=")
 
 
-def a_key_twice(text):
-    """The first key that a mapping of a YAML text gives twice, or None.
+# --- A session file's text --------------------------------------------------------------------------------------------
+#
+# A session file is text in a small language. The language is a part of YAML, so a reader of YAML reads from a
+# session file what this tool reads; but the tool reads it from the parser's events, one by one, and never has a
+# loader build the document: what YAML can spell beyond the forms below is refused where it stands, with its
+# line and column, before any value is made of it. An alias cannot be followed, so nothing multiplies; a tag
+# and a merge key are never obeyed; and reading stops at the first thing that is not of the language, so no
+# file takes longer to refuse than its 64 KiB take to scan.
 
-    The loader takes the second of two and says nothing, so a reader of the file would see a value that is not
-    the one in force. Keys are told by their text, in every mapping of the document however deep.
+# The longest a session file may be, in bytes: twenty times the longest of the sessions kept here.
+FILE_BYTES = 64 * 1024
+# How deep a file nests: the session's mapping, the launch or a list in it, a step's or a rule's mapping.
+DEPTH = 3
+# The most there may be of each list, and the longest each free text may be, in characters.
+MOST = {"steps": 200, "lines": 32, "arguments": 32, "windows": 8}
+LONGEST = {"description": 2000, "pattern": 500, "why": 1000}
+# A chapter's file name: letters, digits, dot, dash and underscore, and no dot first.
+CHAPTER = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}"
+# A number of seconds as a session file writes it: decimal digits, and a point with up to three more.
+SECONDS = r"(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?"
+STRING_TAG = "tag:yaml.org,2002:str"
+RESOLVER = yaml.resolver.Resolver()
+
+
+class Node:
+    """A value as a session file writes it: a mapping, a list or a scalar, and where in the file it begins.
+
+    A mapping's value is a list of (key, value) pairs of nodes, a list's a list of nodes, a scalar's its text.
+    `style` says how it is written: `block` or `flow` for the first two; `plain`, `single`, `double` or
+    `folded` for a scalar.
     """
-    pending, seen = [yaml.compose(text, Loader=yaml.SafeLoader)], set()
-    while pending:
-        node = pending.pop()
-        # An alias brings a node here again, and one that names its own parent would do so without end.
-        if id(node) in seen:
+
+    __slots__ = ("kind", "value", "style", "line", "column")
+
+    def __init__(self, kind, value, style, mark):
+        self.kind, self.value, self.style = kind, value, style
+        self.line, self.column = mark.line + 1, mark.column + 1
+
+    def at(self):
+        return f"line {self.line}, column {self.column}"
+
+    def get(self, name):
+        """The value a mapping gives a key, or None."""
+        return next((value for key, value in self.value if key.value == name), None)
+
+
+def read_text(content, where):
+    """The bytes of a session file as a tree of nodes, or a refusal that names the line and the column.
+
+    Read here is the form alone: which characters, which of YAML's styles, how deep, each key once. What a
+    key may be and what its value is, `load_session` says.
+    """
+    if len(content) > FILE_BYTES:
+        raise Refused(f"{where}: a session file is at most {FILE_BYTES} bytes, and this one has {len(content)}")
+    line, column = 1, 1
+    for byte in content:
+        if byte == 10:
+            line, column = line + 1, 1
             continue
-        seen.add(id(node))
-        if isinstance(node, yaml.MappingNode):
-            keys = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
-            for key in keys:
-                if keys.count(key) > 1:
-                    return key
-            pending.extend(member for pair in node.value for member in pair)
-        elif isinstance(node, yaml.SequenceNode):
-            pending.extend(node.value)
-    return None
+        if not 32 <= byte <= 126:
+            what = {9: "a tab", 13: "a carriage return", 0: "a NUL"}.get(
+                byte, "a control character" if byte < 32 or byte == 127 else "a byte that is not ASCII")
+            raise Refused(f"{where}: line {line}, column {column}: {what}. A session file is ASCII text: the "
+                          "characters from the blank to the tilde, and line ends")
+        column += 1
+    text = content.decode("ascii")
+
+    def no(mark, what):
+        return Refused(f"{where}: line {mark.line + 1}, column {mark.column + 1}: {what}")
+
+    root = None
+    # The collections that are open: [node, the key that waits for its value or None, the keys seen].
+    open_ = []
+    documents = 0
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            mark = event.start_mark
+            if isinstance(event, (yaml.StreamStartEvent, yaml.StreamEndEvent)):
+                continue
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents > 1:
+                    raise no(mark, "a second document. A session file is one document")
+                if event.explicit or event.version or event.tags:
+                    raise no(mark, "a directive or a `---`. A session file is one document without either")
+                continue
+            if isinstance(event, yaml.DocumentEndEvent):
+                if event.explicit:
+                    raise no(mark, "a `...`. A session file is one document, which ends where the file does")
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                node, pending, _ = open_.pop()
+                if pending is not None:
+                    raise no(mark, f"the key {pending.value[:60]} has no value")
+                continue
+            if isinstance(event, yaml.AliasEvent):
+                raise no(mark, f"an alias, `*{event.anchor}`. A session file writes every value where it is used")
+            if event.anchor is not None:
+                raise no(mark, f"an anchor, `&{event.anchor}`. A session file writes every value where it is used")
+            if event.tag is not None:
+                raise no(mark, f"a tag, `{event.tag}`. A value's kind is its key's, and a session file names none")
+            if isinstance(event, yaml.ScalarEvent):
+                style = {None: "plain", "'": "single", '"': "double", ">": "folded"}.get(event.style)
+                if style is None:
+                    raise no(mark, "a literal block, `|`. A string is plain or in quotes, on one line")
+                raw = text[mark.index:event.end_mark.index]
+                if style == "plain" and raw != event.value:
+                    raise no(mark, "a value over more than one line. A string is plain or in quotes, on one line")
+                if style == "single" and raw != "'" + event.value.replace("'", "''") + "'":
+                    raise no(mark, "a string in single quotes over more than one line. It is written on one line, "
+                                   "with a quote in it written twice")
+                if style == "double" and raw != '"' + event.value.replace("\\", "\\\\").replace('"', '\\"') + '"':
+                    raise no(mark, "a string in double quotes with an escape other than `\\\\` and `\\\"`, or over "
+                                   "more than one line")
+                if style == "folded" and not raw.startswith(">-\n"):
+                    raise no(mark, "a folded block that is not written `>-`")
+                node = Node("scalar", event.value, style, mark)
+            else:
+                mapping = isinstance(event, yaml.MappingStartEvent)
+                if mapping and event.flow_style:
+                    raise no(mark, "a mapping in braces. A mapping is written in block style, a key a line")
+                if open_ and open_[-1][0].kind == "list":
+                    if open_[-1][0].style == "flow":
+                        raise no(mark, "a mapping or a list in brackets. Brackets hold words")
+                    if not mapping:
+                        raise no(mark, "a list in a list")
+                if len(open_) >= DEPTH:
+                    raise no(mark, "a mapping or a list inside a step's or a rule's. A session file does not nest "
+                                   "deeper than that")
+                node = Node("mapping" if mapping else "list", [], "flow" if event.flow_style else "block", mark)
+            if not open_:
+                if node.kind != "mapping":
+                    raise no(mark, "a session is a mapping")
+                root = node
+            else:
+                above = open_[-1]
+                if above[0].kind == "list":
+                    above[0].value.append(node)
+                elif above[1] is None:
+                    # A key: a plain word, once in its mapping.
+                    if node.kind != "scalar" or node.style != "plain" \
+                            or RESOLVER.resolve(yaml.ScalarNode, node.value, (True, False)) != STRING_TAG:
+                        raise no(mark, "a key that is not a plain word. A key is a word of the schema, written plain: "
+                                       "no quotes, no `<<`, no `?`, and nothing YAML reads as a number or a flag")
+                    if node.value in above[2]:
+                        raise no(mark, f"the key {node.value[:60]} is given twice")
+                    above[2].add(node.value)
+                    above[1] = node
+                else:
+                    above[0].value.append((above[1], node))
+                    above[1] = None
+            if node.kind != "scalar":
+                open_.append([node, None, set()])
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
+        said = " ".join(str(getattr(error, "problem", None) or error).split())
+        raise (no(mark, said) if mark is not None else Refused(f"{where}: {said}")) from None
+    if root is None:
+        raise Refused(f"{where}: line 1, column 1: a session is a mapping, and the file holds none")
+    return root
 
 
-def seconds(value, most):
-    """Whether a value is a time a step may take: a number of seconds above nothing and no more than `most`."""
-    return type(value) in (int, float) and 0 < value <= most
+def line_pattern(match, where):
+    """A line rule's pattern, compiled: (the expression, the names of the values it takes out).
+
+    `{kind}` in a pattern is a value of that kind, which is taken out of the line. Nothing else is, and a name
+    in braces that is no kind is refused: a rule that cannot be applied is not read.
+    """
+    taken = []
+
+    def group(found):
+        taken.append(f"taken{len(taken)}")
+        return f"(?P<{taken[-1]}>{KINDS[found.group(1)]})"
+
+    pattern = re.sub(r"\{(" + "|".join(KINDS) + r")\}", group, match)
+    unknown = re.search(r"\{([a-z_]+)\}", pattern)
+    if unknown:
+        raise Refused(f"{where}: {{{unknown.group(1)}}} is not a kind of value a line rule may take out: "
+                      f"{', '.join(KINDS)}")
+    try:
+        return re.compile(pattern), taken
+    except re.error as error:
+        raise Refused(f"{where}: {error}") from None
+
+
+def session_line(entry, here):
+    """One line rule of a session's own, held to what a session may say: a line that is kept whole, and why."""
+    if not isinstance(entry, dict):
+        raise Refused(f"{here}: a rule is a mapping")
+    if set(entry) != {"match", "why"} or not isinstance(entry["match"], str) or not isinstance(entry["why"], str) \
+            or not entry["match"] or not entry["why"]:
+        raise Refused(f"{here}: a session's line rule is a pattern, `match`, and why the line is kept, `why`, and "
+                      "nothing else: what is dropped, taken out of a line or let move is the table's to say")
+    if len(entry["match"]) > LONGEST["pattern"] or len(entry["why"]) > LONGEST["why"]:
+        raise Refused(f"{here}: a pattern has at most {LONGEST['pattern']} characters and a reason {LONGEST['why']}")
+    _, taken = line_pattern(entry["match"], here)
+    if taken:
+        raise Refused(f"{here}: a value of a kind in braces is taken out of the line, which only the table's rules do")
+    return entry
 
 
 def session_lines(entries, where):
@@ -397,164 +625,235 @@ def session_lines(entries, where):
 
     A rule is a pattern and why. It keeps a line that no rule of the table matches, whole. Whatever drops a
     line, takes a value out of one or lets one move is the table's to say, where the test asks for its evidence.
+    A pattern the comparison could not apply is refused here, where the session is read.
     """
-    if not isinstance(entries, list):
-        raise Refused(f"{where}: lines is a list of line rules")
-    for number, entry in enumerate(entries, 1):
-        here = f"{where}: line rule {number}"
-        if not isinstance(entry, dict):
-            raise Refused(f"{here}: a rule is a mapping")
-        if set(entry) != {"match", "why"} or not isinstance(entry["match"], str) or not isinstance(entry["why"], str) \
-                or not entry["match"] or not entry["why"]:
-            raise Refused(f"{here}: a session's line rule is a pattern, `match`, and why the line is kept, `why`, and "
-                          "nothing else: what is dropped, taken out of a line or let move is the table's to say")
-        taken = re.search(r"\{(" + "|".join(KINDS) + r")\}", entry["match"])
-        if taken:
-            raise Refused(f"{here}: {{{taken.group(1)}}} takes a value out of the line, which only the table's rules do")
-        try:
-            re.compile(entry["match"])
-        except re.error as error:
-            raise Refused(f"{here}: {error}") from None
-    return entries
+    if not isinstance(entries, list) or len(entries) > MOST["lines"]:
+        raise Refused(f"{where}: lines is a list of at most {MOST['lines']} line rules")
+    return [session_line(entry, f"{where}: line rule {number}") for number, entry in enumerate(entries, 1)]
 
 
 def load_session(path):
     """A session file as a dictionary: `name`, `sha256`, `description`, the launch's keys, `steps` and `lines`.
 
-    The file is held to the schema that `schema()` prints, key by key: a key, a form or a value the schema does
-    not have is refused here, before anything is started.
+    The file is held to the schema that `schema()` prints: first its text, to the small language `read_text`
+    reads, then key by key. A key, a form or a value the schema does not have is refused here, with the line
+    and the column where it stands, before anything is started.
     """
     path = Path(path)
     try:
         content = path.read_bytes()
-        twice = a_key_twice(content.decode("utf-8"))
-        if twice is not None:
-            raise yaml.YAMLError(f"the key {twice!r} is given twice")
-        document = yaml.safe_load(content.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+    except OSError as error:
         raise Refused(f"{path} is not a session file: {' '.join(str(error).split())}") from None
-    if not isinstance(document, dict):
-        raise Refused(f"{path}: a session is a mapping")
-    only(document, ("description", "launch", "steps", "lines"), str(path))
-    if not isinstance(document.get("description", ""), str):
-        raise Refused(f"{path}: description is text")
-    launch = document.get("launch")
-    if not isinstance(launch, dict):
-        raise Refused(f"{path}: a session has a launch")
-    only(launch, ("desktop", "game", "windows", "arguments", "environment", "port"), f"{path}: launch")
-    for flag in ("desktop", "game", "port"):
-        if flag in launch and type(launch[flag]) is not bool:
-            raise Refused(f"{path}: launch.{flag} is true or false")
-    arguments = launch.get("arguments")
-    if not isinstance(arguments, list) or not all(isinstance(argument, str) for argument in arguments):
-        raise Refused(f"{path}: launch.arguments is a list of strings")
-    allowed_arguments(arguments, f"{path}: launch.arguments")
-    environment = launch.get("environment", {})
-    if not isinstance(environment, dict) or not all(isinstance(value, str) for value in environment.values()):
-        raise Refused(f"{path}: launch.environment maps names to strings")
-    for name, value in environment.items():
-        if name not in SESSION_ENVIRONMENT:
-            raise Refused(f"{path}: launch.environment sets {name}: a session may set only "
-                          f"{', '.join(SESSION_ENVIRONMENT)}, and the rest of the environment is the recorder's")
-        kind, pattern = SESSION_ENVIRONMENT[name]
-        if not of_kind(pattern, value):
-            raise Refused(f"{path}: launch.environment gives {name} the value {value!r}: it takes {kind}")
-    windows = launch.get("windows", [])
-    if not isinstance(windows, list) or not all(of_kind(ARGUMENT_KINDS["channel"][1], name) for name in windows) \
-            or len(set(windows)) != len(windows):
-        raise Refused(f"{path}: launch.windows is a list of channel names, each once")
+    document = read_text(content, str(path))
+
+    def no(node, what):
+        return Refused(f"{path}: {node.at()}: {what}")
+
+    def keys_of(node, allowed, what):
+        """A mapping's (key, value) pairs, each key one of `allowed`."""
+        if node.kind != "mapping":
+            raise no(node, f"{what} is a mapping")
+        unknown = [key for key, _ in node.value if key.value not in allowed]
+        if unknown:
+            raise no(unknown[0], f"{what}: unknown key {', '.join(key.value[:40] for key in unknown[:4])}"
+                                 + (f" and {len(unknown) - 4} more" if len(unknown) > 4 else ""))
+        return node.value
+
+    def string(node, what, folded=False):
+        """The text of a scalar that stands for a string: plain, in quotes, or folded where that is allowed."""
+        if node.kind != "scalar":
+            raise no(node, f"{what} is a string")
+        if node.style == "folded" and not folded:
+            raise no(node, f"{what} is plain or in quotes, on one line: only the description may be a folded block")
+        if node.style == "plain" and RESOLVER.resolve(yaml.ScalarNode, node.value, (True, False)) != STRING_TAG:
+            raise no(node, f"{what} is a string, and {clipped(node.value)} written plain is a number, a flag, a time or "
+                           "nothing to YAML: write it in quotes")
+        if "\n" in node.value:
+            raise no(node, f"{what} is one paragraph, without an empty line in it")
+        return node.value
+
+    def word(node):
+        """The text of a scalar that is a string, or None: for a value that is one word of a short list."""
+        try:
+            return string(node, "a word")
+        except Refused:
+            return None
+
+    def flag(node, what):
+        if node.kind != "scalar" or node.style != "plain" or node.value not in ("true", "false"):
+            raise no(node, f"{what} is true or false, written plain and in small letters")
+        return node.value == "true"
+
+    def seconds(node, most):
+        """A number of seconds above nothing and no more than `most`, or None for anything else."""
+        if node is None or node.kind != "scalar" or node.style != "plain" or not of_kind(SECONDS, node.value):
+            return None
+        value = float(node.value)
+        return value if 0 < value <= most else None
+
+    def words(node, what, most):
+        """A list of scalars, in block style or in brackets, of at most `most`."""
+        if node.kind != "list":
+            raise no(node, f"{what} is a list of strings")
+        if len(node.value) > most:
+            raise no(node.value[most], f"{what} has at most {most} entries")
+        return node.value
+
+    def block_list(node, what, most):
+        if node.kind != "list" or node.style != "block":
+            raise no(node, f"{what} is a list in block style, an entry a line")
+        if len(node.value) > most:
+            raise no(node.value[most], f"{what} has at most {most} entries")
+        return node.value
+
+    top = dict((key.value, value) for key, value in keys_of(document, ("description", "launch", "steps", "lines"), "a session"))
+    description = ""
+    if "description" in top:
+        description = string(top["description"], "description", folded=True)
+        if len(description) > LONGEST["description"]:
+            raise no(top["description"], f"description has at most {LONGEST['description']} characters")
+    if "launch" not in top:
+        raise no(document, "a session has a launch")
+    launch = dict((key.value, value) for key, value in keys_of(
+        top["launch"], ("desktop", "game", "windows", "arguments", "environment", "port"), "launch"))
+    flags = {name: flag(launch[name], f"launch.{name}") if name in launch else False for name in ("desktop", "game", "port")}
+    if "arguments" not in launch:
+        raise no(top["launch"], "launch.arguments is a list of strings")
+    arguments = [string(node, "launch.arguments: an argument")
+                 for node in words(launch["arguments"], "launch.arguments", MOST["arguments"])]
+    allowed_arguments(arguments, f"{path}: {launch['arguments'].at()}: launch.arguments")
+    environment = {}
+    if "environment" in launch:
+        if launch["environment"].kind != "mapping":
+            raise no(launch["environment"], "launch.environment maps names to strings")
+        for key, value in launch["environment"].value:
+            if key.value not in SESSION_ENVIRONMENT:
+                raise no(key, f"launch.environment sets {key.value[:60]}: a session may set only "
+                              f"{', '.join(SESSION_ENVIRONMENT)}, and the rest of the environment is the recorder's")
+            kind, pattern = SESSION_ENVIRONMENT[key.value]
+            given = string(value, f"launch.environment: {key.value}")
+            if not of_kind(pattern, given):
+                raise no(value, f"launch.environment gives {key.value} the value {clipped(given)}: it takes {kind}")
+            environment[key.value] = given
+    windows = []
+    if "windows" in launch:
+        windows = [word(node) for node in words(launch["windows"], "launch.windows", MOST["windows"])]
+        if not all(of_kind(WINDOW, name) for name in windows) or len(set(windows)) != len(windows):
+            raise no(launch["windows"], "launch.windows is a list of channels that have a window, each once: program, "
+                                        "stitched, or source and a number below 128")
     # What the recorder makes for a launch is asked for and used together: windows and the argument that takes
     # them, a port and the argument that takes it.
-    for name, asked in (("windows", bool(windows)), ("port", bool(launch.get("port")))):
+    for name, asked in (("windows", bool(windows)), ("port", flags["port"])):
         if asked != any("{" + name + "}" in argument for argument in arguments):
-            raise Refused(f"{path}: launch.{name} and {{{name}}} in an argument go together: the recorder makes "
-                          f"{'windows' if name == 'windows' else 'a port'} for the argument that takes them")
-    steps = document.get("steps")
-    if not isinstance(steps, list) or not steps:
-        raise Refused(f"{path}: a session has steps")
+            raise no(top["launch"], f"launch.{name} and {{{name}}} in an argument go together: the recorder makes "
+                                    f"{'windows' if name == 'windows' else 'a port'} for the argument that takes them")
+    if "steps" not in top or top["steps"].kind != "list" or not top["steps"].value:
+        raise no(top.get("steps", document), "a session has steps")
     read = []
-    for number, step in enumerate(steps, 1):
-        where = f"{path}: step {number}"
-        if not isinstance(step, dict):
-            raise Refused(f"{where}: a step is a mapping")
-        kinds = [kind for kind in STEP_KINDS if kind in step]
+    places = []
+    for number, step in enumerate(block_list(top["steps"], "steps", MOST["steps"]), 1):
+        where = f"step {number}"
+        if step.kind != "mapping":
+            raise no(step, f"{where}: a step is a mapping")
+        given = dict((key.value, value) for key, value in step.value)
+        kinds = [kind for kind in STEP_KINDS if kind in given]
         if len(kinds) != 1:
-            raise Refused(f"{where}: a step is one of {', '.join(STEP_KINDS)}")
+            raise no(step, f"{where}: a step is one of {', '.join(STEP_KINDS)}")
         kind = kinds[0]
-        only(step, (kind, "within") if kind == "wait" else (kind,), where)
-        value = step[kind]
+        keys_of(step, (kind, "within") if kind == "wait" else (kind,), where)
+        value = given[kind]
+        places.append(step)
         if kind == "wait":
-            if not isinstance(value, str) or not value or not seconds(step.get("within"), LONGEST_WAIT):
-                raise Refused(f"{where}: a wait is a pattern and a deadline in seconds, `within`, of at most {LONGEST_WAIT}")
+            within = seconds(given.get("within"), LONGEST_WAIT)
+            pattern = word(value)
+            if not pattern or within is None or len(pattern) > LONGEST["pattern"]:
+                raise no(step, f"{where}: a wait is a pattern of at most {LONGEST['pattern']} characters and a deadline "
+                               f"in seconds, `within`, of at most {LONGEST_WAIT}")
             try:
-                re.compile(value)
+                re.compile(pattern)
             except re.error as error:
-                raise Refused(f"{where}: {error}") from None
-            read.append({"kind": kind, "pattern": value, "within": float(step["within"])})
+                raise no(value, f"{where}: {error}") from None
+            read.append({"kind": kind, "pattern": pattern, "within": within})
         elif kind == "send":
-            read.append({"kind": kind} | read_send(value, where))
+            read.append({"kind": kind} | read_send(word(value), f"{path}: {value.at()}: {where}"))
         elif kind == "signal":
-            if not isinstance(value, str) or value not in SIGNALS:
-                raise Refused(f"{where}: signal is one of {', '.join(SIGNALS)}")
-            read.append({"kind": kind, "signal": value})
+            if word(value) not in SIGNALS:
+                raise no(value, f"{where}: signal is one of {', '.join(SIGNALS)}")
+            read.append({"kind": kind, "signal": value.value})
         elif kind == "idle":
-            if not seconds(value, LONGEST_IDLE):
-                raise Refused(f"{where}: idle takes seconds, at most {LONGEST_IDLE}")
-            read.append({"kind": kind, "seconds": float(value)})
+            idle = seconds(value, LONGEST_IDLE)
+            if idle is None:
+                raise no(value, f"{where}: idle takes seconds, at most {LONGEST_IDLE}")
+            read.append({"kind": kind, "seconds": idle})
         elif kind == "remove":
-            if not isinstance(value, str) or "/" in value or "\0" in value or value in ("", ".", ".."):
-                raise Refused(f"{where}: remove takes the name of a chapter in the game")
-            read.append({"kind": kind, "name": value})
+            if not of_kind(CHAPTER, word(value)):
+                raise no(value, f"{where}: remove takes the name of a chapter in the game")
+            read.append({"kind": kind, "name": value.value})
         elif kind == "close":
-            if value != "stdin":
-                raise Refused(f"{where}: close takes stdin")
+            if word(value) != "stdin":
+                raise no(value, f"{where}: close takes stdin")
             read.append({"kind": kind})
         else:
-            if not seconds(value, LONGEST_WAIT):
-                raise Refused(f"{where}: exit takes the seconds the application has to end in, at most {LONGEST_WAIT}")
-            read.append({"kind": kind, "within": float(value)})
+            within = seconds(value, LONGEST_WAIT)
+            if within is None:
+                raise no(value, f"{where}: exit takes the seconds the application has to end in, at most {LONGEST_WAIT}")
+            read.append({"kind": kind, "within": within})
     if read[-1]["kind"] != "exit" or any(step["kind"] == "exit" for step in read[:-1]):
-        raise Refused(f"{path}: a session ends with its one exit step")
+        raise no(top["steps"], "a session ends with its one exit step")
     closed = None
     removed = {}
     # A step that changes where the run is, is followed at once by the wait for its answer, and then by a wait
     # for the next progress record, before the next such step and before the session's end: where the run says
-    # it is after the step is then in every recording, and is compared.
+    # it is after the step is then in every recording, and is compared. A value sent to be refused is followed
+    # at once by the wait for the refusal.
     moved = None
-    for number, step in enumerate(read, 1):
+    for number, (step, place) in enumerate(zip(read, places), 1):
         if step["kind"] == "close":
             if closed is not None:
-                raise Refused(f"{path}: step {number} closes the application's input, which step {closed} has closed")
+                raise no(place, f"step {number} closes the application's input, which step {closed} has closed")
             closed = number
         elif step["kind"] == "send" and closed is not None:
-            raise Refused(f"{path}: step {number} sends to the application's input, which step {closed} has closed")
+            raise no(place, f"step {number} sends to the application's input, which step {closed} has closed")
         elif step["kind"] == "remove":
             if step["name"] in removed:
-                raise Refused(f"{path}: step {number} removes {step['name']}, which step {removed[step['name']]} has removed")
+                raise no(place, f"step {number} removes {step['name']}, which step {removed[step['name']]} has removed")
             removed[step["name"]] = number
         answer = answer_of(step)
         if step["kind"] == "wait" and step["pattern"] == PROGRESS_WAIT:
             moved = None
         elif step["kind"] == "exit" or answer is not None:
             if moved is not None:
-                raise Refused(f"{path}: step {moved} changes where the run is, and no wait for the next progress "
-                              f"record, {PROGRESS_WAIT}, follows it before step {number}: where the run says it is "
-                              "after the step would be in no recording")
+                raise no(places[moved - 1], f"step {moved} changes where the run is, and no wait for the next progress "
+                                            f"record, {PROGRESS_WAIT}, follows it before step {number}: where the run "
+                                            "says it is after the step would be in no recording")
             if answer is not None:
                 after = read[number]
                 if after["kind"] != "wait" or after["pattern"] != answer:
-                    raise Refused(f"{path}: step {number} changes where the run is, and the step after it is not the "
-                                  f"wait for its answer, {answer}")
+                    raise no(place, f"step {number} changes where the run is, and the step after it is not the "
+                                    f"wait for its answer, {answer}")
                 moved = number
-    lines = session_lines(document.get("lines", []), str(path))
+        if step.get("refusal") is not None:
+            after = read[number]
+            if after["kind"] != "wait" or after["pattern"] != step["refusal"]:
+                raise no(place, f"step {number} sends a value the application refuses, and the step after it is not "
+                                f"the wait for the refusal, {step['refusal']}")
+    lines = []
+    if "lines" in top:
+        for number, rule in enumerate(block_list(top["lines"], "lines", MOST["lines"]), 1):
+            here = f"line rule {number}"
+            if rule.kind != "mapping" or sorted(key.value for key, _ in rule.value) != ["match", "why"]:
+                raise no(rule, f"{here}: a session's line rule is a pattern, `match`, and why the line is kept, `why`, and "
+                               "nothing else: what is dropped, taken out of a line or let move is the table's to say")
+            lines.append(session_line({key.value: string(value, f"{here}: {key.value}") for key, value in rule.value},
+                                      f"{path}: {rule.at()}: {here}"))
     return {
         "name": path.stem,
         "sha256": hashlib.sha256(content).hexdigest(),
-        "description": " ".join(document.get("description", "").split()),
-        "desktop": bool(launch.get("desktop")),
-        "game": bool(launch.get("game")),
-        "windows": list(windows),
-        "port": bool(launch.get("port")),
+        "description": " ".join(description.split()),
+        "desktop": flags["desktop"],
+        "game": flags["game"],
+        "windows": windows,
+        "port": flags["port"],
         "arguments": arguments,
         "environment": environment,
         "steps": read,
@@ -563,7 +862,7 @@ def load_session(path):
 
 
 def schema():
-    """What a session file may hold, as text: every key, and every value a key takes.
+    """What a session file may hold, as text: how it is written, every key, and every value a key takes.
 
     This is made from the lists `load_session` reads a file by, so it says what the tool does. The test keeps a
     copy, `session_comparison_testdata/schema.txt`, and fails when the two differ: a change of what a session
@@ -586,19 +885,41 @@ def schema():
                                  for argument, of in command.get("arguments", ()) if of == kind}))
 
     lines = [
-        "A session file is one YAML mapping of the keys below. A key that is not below is refused, and so is a",
-        "key given twice, a value of another form and a value that its pattern does not match whole. A pattern",
-        "is read in ASCII: a digit is one of ten.",
+        "A session file is text in a small language. The language is a part of YAML: a reader of YAML reads from a",
+        "session file what this tool reads. What YAML can write beyond it is refused, with its line and column.",
+        "",
+        f"  The file    at most {FILE_BYTES} bytes of ASCII: the characters from the blank to the tilde, and line ends.",
+        "              No tab, no carriage return, no byte order mark. One document, with no `---`, no `...` and",
+        "              no directive. A `#` begins a comment where YAML has one.",
+        "  A mapping   in block style, a key a line: `key: value`. A key is a plain word of this schema, once in",
+        "              its mapping. No mapping in braces, no `<<`, no `?`.",
+        "  A list      in block style, an item a line: `- item`. The two lists of words, `windows` and",
+        "              `arguments`, may also stand in brackets: `[a, b]`.",
+        "  A string    plain, in single quotes or in double quotes, on one line. In single quotes a quote is",
+        "              written twice. In double quotes `\\\\` and `\\\"` are the only escapes. Plain, it is one that",
+        "              YAML reads as a string: what YAML would read as a number, a flag, a time or nothing is",
+        "              written in quotes. The description may also be one folded paragraph, `>-`.",
+        "  A flag      `true` or `false`, plain.",
+        "  Seconds     plain decimal digits, and a point with one to three digits more for a fraction: no sign,",
+        "              no exponent, no underscore, no other base, and no leading zero but a single `0`.",
+        "  Nowhere     an anchor, an alias, a tag, a literal block, a value over more than one line, or a",
+        "              mapping or a list inside a step's or a rule's.",
+        f"  At most     {MOST['steps']} steps, {MOST['lines']} line rules, {MOST['arguments']} arguments and {MOST['windows']} windows; "
+        f"a description of {LONGEST['description']} characters, a",
+        f"              pattern of {LONGEST['pattern']} and a reason of {LONGEST['why']}.",
+        "",
+        "It is one mapping of the keys below. A key that is not below is refused, and so is a value of another",
+        "form and a value that its pattern does not match whole.",
         "",
         "description  text. It changes nothing.",
         "launch       a mapping:",
-        "  desktop      true or false. True: launched as the desktop launches, with the recorder as the parent",
-        "               the desktop's protocol names.",
-        "  game         true or false. True: the recorder puts its private game, `-g " + GAME + "`, first on the",
-        "               command line. No argument names a game.",
-        "  port         true or false. True: the recorder chooses a free port for the `{port}` of an argument.",
-        "  windows      a list of channel names (" + ARGUMENT_KINDS["channel"][1] + "), each once: the recorder makes a",
-        "               window for each, for the `{windows}` of an argument.",
+        "  desktop      a flag. True: launched as the desktop launches, with the recorder as the parent the",
+        "               desktop's protocol names.",
+        "  game         a flag. True: the recorder puts its private game, `-g " + GAME + "`, first on the command line.",
+        "               No argument names a game.",
+        "  port         a flag. True: the recorder chooses a free port for the `{port}` of an argument.",
+        "  windows      a list of the channels that have a window (" + WINDOW + "),",
+        "               each once: the recorder makes a window for each, for the `{windows}` of an argument.",
         "  arguments    a list of these options, each at most once:",
     ]
     lines += table([(flag, "", None) for flag in FLAGS]
@@ -633,8 +954,8 @@ def schema():
     lines += [
         f"  signal: NAME    one of {', '.join(SIGNALS)}, to the application's process group.",
         f"  idle: SECONDS   above 0 and at most {LONGEST_IDLE}.",
-        "  remove: NAME    the name of one of the game's chapters, with no `/` in it, which is then taken out of the",
-        "                  private game. A chapter is removed once.",
+        "  remove: NAME    the name of one of the game's chapters (" + CHAPTER + "), which is then",
+        "                  taken out of the private game. A chapter is removed once.",
         "  close: stdin    closes the application's input. Once, and no send follows it.",
         f"  exit: SECONDS   above 0 and at most {LONGEST_WAIT}: the application has that long to end. The last step,",
         "                  and the only exit.",
@@ -643,7 +964,12 @@ def schema():
     ]
     lines += table([("@" + name, "wait: " + repr(command["answer"])[1:-1].join("''").replace("\\\\", "\\"), None)
                     for name, command in COMMANDS.items() if "answer" in command], 2)
-    lines += [f"and `wait: '{PROGRESS_WAIT}'` follows before the next command that moves and before the exit."]
+    lines += [f"and `wait: '{PROGRESS_WAIT}'` follows before the next command that moves and before the exit.",
+              "A command may be sent with one value its kind does not have, which the application refuses. The step",
+              "after it is then the wait for the refusal, in this spelling:"]
+    lines += table([(f"@{name} with {argument.upper()} {value}", "wait: " + repr(refusal)[1:-1].join("''").replace("\\\\", "\\"), None)
+                    for name, command in COMMANDS.items()
+                    for argument, (value, refusal) in command.get("refused", {}).items()], 2)
     return "\n".join(lines) + "\n"
 
 
@@ -1044,7 +1370,8 @@ def before_the_application(recorder):
     with both ignored, what is ignored stays ignored across an exec, and the desktop starts its runner with
     neither. And the kernel is asked to kill the process when the recorder dies, however it dies, so that a
     recorder that is killed outright does not leave its application. An application that asks the kernel for
-    another signal at its parent's death, as the NVIDIA application does in a desktop launch, gets that one.
+    another signal at its parent's death, as the NVIDIA application does in a desktop launch, gets that one,
+    and may ignore it or be stopped when it comes: what is left then is the guard's to end (`Guard`).
     """
     def run():
         signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -1054,6 +1381,154 @@ def before_the_application(recorder):
             # The recorder died before the kernel was asked.
             os._exit(127)
     return run
+
+
+def marked(mark):
+    """The processes whose environment holds `mark`, a `NAME=value`, whole: what one recording started."""
+    wanted = mark.encode()
+    found = set()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            if wanted not in Path("/proc", entry, "environ").read_bytes().split(b"\0"):
+                continue
+            _, fields = stat_of(Path("/proc", entry, "stat").read_text())
+        except (OSError, ValueError):
+            continue
+        if fields[0] != "Z":
+            found.add(int(entry))
+    return found
+
+
+def sweep(mark, group, grace):
+    """Ends what a recording started: every process that holds its mark, and the application's process group.
+
+    Each is let run, in case it was stopped, and told to end; what is still there after `grace` seconds is
+    killed. This goes on until nothing is left, for ten seconds past the grace at most. Returns how many
+    processes it found.
+    """
+    found, asked = set(), set()
+    began = time.monotonic()
+    while True:
+        left = marked(mark) | (set(group_processes(group)) if group else set())
+        left.discard(os.getpid())
+        waited = time.monotonic() - began
+        if not left or waited > grace + 10.0:
+            return len(found)
+        found |= left
+        for process in left:
+            try:
+                if process not in asked:
+                    asked.add(process)
+                    os.kill(process, signal.SIGCONT)
+                    os.kill(process, signal.SIGTERM)
+                elif waited >= grace:
+                    os.kill(process, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.05)
+
+
+def watch(descriptor, mark, grace):
+    """What a recording's guard does: it reads what the recorder writes until the recorder is done or gone.
+
+    The recorder writes its application's process group, a line, once it has started it, and `done`, a line,
+    when the recording is over and it has ended everything itself. Then the pipe closes. A pipe that closes
+    without `done` is a recorder that is gone, however it went: what its recording started is swept. Returns
+    how many processes the sweep found.
+    """
+    said = b""
+    while True:
+        try:
+            block = os.read(descriptor, 256)
+        except InterruptedError:
+            continue
+        if not block:
+            break
+        said += block
+    lines = said.decode("ascii", "replace").split("\n")
+    if "done" in lines:
+        return 0
+    group = next((int(line) for line in lines if line.isdigit()), None)
+    return sweep(mark, group, grace)
+
+
+class Guard:
+    """A process beside the recorder that outlives it for a moment, so that nothing a recording started does.
+
+    The kernel kills the application when its recorder dies, unless the application has asked for another
+    signal, as the NVIDIA application does in a desktop launch: that one it may ignore, and a process that is
+    stopped takes none. A helper in a session of its own gets no signal at all. So every recording has a guard:
+    a process in a session of its own that holds the read end of a pipe from the recorder and runs `watch`.
+    Whatever ends the recorder closes the pipe, and the guard then ends what the recording started and goes.
+    It runs this file's own functions in an interpreter of its own, so that it shares nothing with a recorder
+    that may be dying, and it is given none of the recording's environment.
+    """
+
+    def __init__(self, mark, grace):
+        source = "import os, signal, sys, time\nfrom pathlib import Path\n\n\n" + "\n\n".join(
+            inspect.getsource(function) for function in (stat_of, group_processes, marked, sweep, watch))
+        source += "\n\nsys.exit(0 if watch(int(sys.argv[1]), sys.argv[2], float(sys.argv[3])) >= 0 else 1)\n"
+        read, self._write = os.pipe()
+        try:
+            self._process = subprocess.Popen(
+                [sys.executable, "-S", "-E", "-c", source, str(read), mark, str(grace)], pass_fds=(read,), env={},
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        finally:
+            os.close(read)
+
+    @property
+    def process(self):
+        """The guard's own process number: a child of the recorder's that is no orphan of the application's."""
+        return self._process.pid
+
+    def application(self, group):
+        """Tells the guard the application's process group."""
+        os.write(self._write, f"{group}\n".encode())
+
+    def done(self):
+        """The recording is over and the recorder has ended what it started: the guard goes without a sweep."""
+        try:
+            os.write(self._write, b"done\n")
+        finally:
+            os.close(self._write)
+        try:
+            self._process.wait(10.0)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
+
+
+def supply(seed, destination):
+    """Makes `destination` hold what the seed `seed` holds, and leaves what else is there.
+
+    A seed is what a recording is given from outside its work directory and only reads. An engine cache is
+    one: the application adds launch files beside the engines, and builds an engine the cache has not. So the
+    application is given a copy in the work directory, to which a file of the seed is copied when it is missing
+    there or is another, by its size and its time, and what the application added stays for the next recording.
+    """
+    seed, destination = Path(seed), Path(destination)
+    for directory, names, files in os.walk(seed):
+        relative = Path(directory).relative_to(seed)
+        (destination / relative).mkdir(parents=True, exist_ok=True)
+        for name in names:
+            if (Path(directory) / name).is_symlink():
+                raise Refused(f"the seed holds a link: {Path(directory) / name}")
+        for name in files:
+            origin = Path(directory) / name
+            if origin.is_symlink() or not origin.is_file():
+                raise Refused(f"the seed holds something that is not an ordinary file: {origin}")
+            copy = destination / relative / name
+            before = origin.stat()
+            if copy.is_symlink() or copy.is_dir():
+                remove(copy)
+            if copy.exists():
+                now = copy.stat()
+                if now.st_size == before.st_size and now.st_mtime_ns == before.st_mtime_ns:
+                    continue
+                copy.unlink()
+            shutil.copy2(origin, copy)
 
 
 def games_named(arguments):
@@ -1070,12 +1545,19 @@ def games_named(arguments):
     return values
 
 
-def fixture_listing(state, chapters):
-    """The fixture as the recorder reads it: every entry of the state directory, and each chapter's file."""
+def fixture_listing(state, chapters, models=None, engines=None):
+    """What a recording is given and only reads, as the recorder lists it before and after: names, sizes, times.
+
+    Every entry of the state directory, each chapter's file, and every entry of the two seeds the application
+    is given from outside the work directory: the models and the engine cache.
+    """
     listing = {"state/" + name: value for name, value in tree(state).items()}
     for chapter in chapters:
         status = Path(chapter).stat()
         listing["chapter/" + Path(chapter).name] = ["file", status.st_size, status.st_mtime_ns]
+    for name, seed in (("models", models), ("engines", engines)):
+        if seed is not None:
+            listing.update({f"{name}/{entry}": value for entry, value in tree(seed).items()})
     return listing
 
 
@@ -1125,20 +1607,22 @@ def left_in(directory):
     return two_levels(tree(directory))
 
 
-def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=None, grace=20.0):
+def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=None, grace=20.0, models=None):
     """One recording of `session` into `directory`. Returns its recording.json as a dictionary.
 
     The recorder names the game: its own private copy under `work`, and nothing else. It refuses to start an
-    application whose command line names another, and it reads the fixture's listing before and after the run.
-    A recorder that is told to end stops the application and writes the recording, with the steps it did not
-    come to as not reached.
+    application whose command line names another, and it lists what the recording is given and only reads,
+    the state, the chapters and the two seeds, before and after the run. The application gets a home of its
+    own, new for every recording. A recorder that is told to end stops the application and writes the
+    recording, with the steps it did not come to as not reached; one that is killed leaves its guard to end
+    what it had started.
     """
     with listening():
         return _record_once(session, Path(cli), Path(work), Path(directory), Path(state), [Path(chapter) for chapter in chapters],
-                            tensorrt_cache, grace)
+                            Path(tensorrt_cache) if tensorrt_cache else None, grace, Path(models) if models else None)
 
 
-def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache, grace):
+def _record_once(session, cli, work, directory, state, chapters, engines, grace, models):
     game = work / "games" / GAME
     run = work / "run"
     # The private game is inside the work directory, whatever a link there says.
@@ -1148,32 +1632,41 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
     for step in session["steps"]:
         if step["kind"] == "remove" and step["name"] not in links:
             raise Refused(f"remove names something that is not one of the game's chapters: {step['name']}")
+    for name, seed in (("models", models), ("engine cache", engines)):
+        if seed is not None and (not seed.is_dir() or work.resolve() in (seed.resolve(), *seed.resolve().parents)):
+            raise Refused(f"the {name} given, {seed}, is a directory outside the work directory")
     # Nothing of an earlier recording runs on this game: the state is about to be restored under it.
     running = left_running(work)
     if running:
         raise Refused(f"{work}: an earlier recording left {len(running)} of its processes running on this directory's "
-                      f"game, as a recorder that was killed can: "
+                      f"game, as a recorder that was killed with its guard can: "
                       f"{', '.join(f'{process} ({what})' for process, what in sorted(running.items()))}. "
                       "End them by their numbers before another recording is made")
     directory.mkdir(parents=True)
     if run.exists():
         shutil.rmtree(run)
+    # What is new for every recording is under `run`; what a work directory keeps from one recording to the
+    # next is beside it: the game, the launch's staged libraries and plugin registry, CUDA's cache of compiled
+    # kernels and the engine cache.
     roots = {
         "game": game,
+        "home": run / "home",
         "output": run / "output",
         "config": run / "config",
         "cache": run / "cache",
         "state": run / "state",
         "runtime": run / "runtime",
         "tmp": run / "tmp",
+        "given": run / "given",
         "runtime-cache": work / "runtime-cache",
-        "tensorrt": Path(tensorrt_cache) if tensorrt_cache else work / "tensorrt",
+        "cuda-cache": work / "cuda-cache",
+        "tensorrt": work / "tensorrt",
     }
-    for name, path in roots.items():
+    for name, where in roots.items():
         if name != "game":
-            path.mkdir(parents=True, exist_ok=True)
+            where.mkdir(parents=True, exist_ok=True)
     roots["runtime"].chmod(0o700)
-    fixture = fixture_listing(state, chapters)
+    fixture = fixture_listing(state, chapters, models, engines)
     # The game is made again for every run: its links, and its state as the fixture holds it. Whatever else a
     # run left there goes, a file as a link does.
     game.mkdir(parents=True, exist_ok=True)
@@ -1187,24 +1680,41 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
     for chapter in chapters:
         (game / chapter.name).symlink_to(chapter.resolve(strict=True))
     restore(state, game / "_hockeymon")
+    # The home is the application's own and new: where it looks for its models there is the seed, by the alias
+    # the application takes for a private home, and nothing else of any home is there.
+    (roots["home"] / ".hstream").mkdir()
+    if models is not None:
+        (roots["home"] / ".hstream" / "models").symlink_to(models.resolve(strict=True), target_is_directory=True)
+    if engines is not None:
+        supply(engines, roots["tensorrt"])
+    # The two files of the tool's that the application reads are given as copies: where the tool lies is not named.
+    for given in (USER_CONFIGURATION, SILENT_SOUND):
+        shutil.copyfile(given, roots["given"] / given.name)
     before = tree(game)
     adopt_orphans()
     known = set(children())
+    mark = f"{os.getpid()}.{time.time_ns()}"
+    # What the recorder itself put into the home: the run did not leave that.
+    given_home = None
     environment = {name: os.environ[name] for name in INHERITED if name in os.environ}
     environment.update({
+        "HOME": str(roots["home"]),
+        "PATH": SEARCH_PATH,
         "TMPDIR": str(roots["tmp"]),
         "XDG_CONFIG_HOME": str(roots["config"]),
         "XDG_CACHE_HOME": str(roots["cache"]),
         "XDG_STATE_HOME": str(roots["state"]),
         "XDG_RUNTIME_DIR": str(roots["runtime"]),
+        "CUDA_CACHE_PATH": str(roots["cuda-cache"]),
         "HM_GAME_DIR": str(game.parent),
         "HM_OUTPUT_WORK_DIR": str(roots["output"]),
-        "HSTREAM_USER_CONFIG_SNAPSHOT": str(USER_CONFIGURATION),
+        "HSTREAM_USER_CONFIG_SNAPSHOT": str(roots["given"] / USER_CONFIGURATION.name),
         "HSTREAM_RUNTIME_CACHE_DIR": str(roots["runtime-cache"]),
         "HSTREAM_TENSORRT_CACHE_DIR": str(roots["tensorrt"]),
         # A selector that opens must not start a browser on the host.
         "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
-        "ALSA_CONFIG_PATH": str(SILENT_SOUND),
+        "ALSA_CONFIG_PATH": str(roots["given"] / SILENT_SOUND.name),
+        MARK: mark,
     })
     windows = Windows(session["windows"])
     outcomes = []
@@ -1214,10 +1724,18 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
     orphans = 0
     process = None
     output = None
+    guard = None
     started = datetime.datetime.now(datetime.timezone.utc)
     try:
         if session["windows"]:
-            environment.update({name: os.environ[name] for name in DISPLAY if name in os.environ})
+            # The caller's display, and a copy of what lets a program onto it.
+            if DISPLAY in os.environ:
+                environment[DISPLAY] = os.environ[DISPLAY]
+            authority = Path(os.environ.get(AUTHORITY) or Path.home() / ".Xauthority")
+            if authority.is_file():
+                shutil.copyfile(authority, roots["home"] / ".Xauthority")
+                (roots["home"] / ".Xauthority").chmod(0o600)
+                environment[AUTHORITY] = str(roots["home"] / ".Xauthority")
         if session["desktop"]:
             environment["HSTREAM_UI_PARENT_PID"] = str(os.getpid())
         values = {
@@ -1229,6 +1747,7 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
             return re.sub(r"\{(windows|port)\}", lambda match: values[match.group(1)], text)
 
         environment.update(session["environment"])
+        given_home = set(tree(roots["home"]))
         # The game's option is the recorder's, and it comes first on the command line.
         arguments = [str(cli)] + (["-g", GAME] if session["game"] else []) + [filled(argument) for argument in session["arguments"]]
         named = games_named(arguments)
@@ -1238,9 +1757,18 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
             raise Refused(f"the application's game root does not lead to {game}")
         aborted = "the recorder was told to end" if Told.signal else None
         if not aborted:
-            process = subprocess.Popen(arguments, cwd=work, env=environment, stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-                                       preexec_fn=before_the_application(os.getpid()))
+            try:
+                # The guard is there before the application is: no moment has an application without one.
+                guard = Guard(f"{MARK}={mark}", min(grace, 5.0))
+                process = subprocess.Popen(arguments, cwd=work, env=environment, stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                                           preexec_fn=before_the_application(os.getpid()))
+            except OSError as error:
+                # Nothing was started, and nothing is recorded.
+                with contextlib.suppress(OSError):
+                    directory.rmdir()
+                raise Refused(f"{cli} could not be started: {error}") from None
+            guard.application(process.pid)
             output = Output(process.stdout.fileno(), directory)
             output.note("start " + json.dumps(arguments))
         cursor = 0
@@ -1348,7 +1876,7 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
             except subprocess.TimeoutExpired:
                 status = None
             # What it started in a session or a group of its own is the recorder's child now.
-            orphans = end_orphans(known | {process.pid}, min(grace, 5.0))
+            orphans = end_orphans(known | {process.pid} | ({guard.process} if guard else set()), min(grace, 5.0))
             finished = output.finish(10.0)
             output.note(f"ended status={status} stopped={int(killed)} orphans-ended={orphans} "
                         f"output-complete={int(finished)}")
@@ -1356,6 +1884,8 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
             if not process.stdin.closed:
                 process.stdin.close()
             process.stdout.close()
+        if guard is not None:
+            guard.done()
         windows.close()
     # An application that dies of a signal the recorder does not send died by itself, whenever that was: one
     # that is writing its core when the recorder comes to stop it still ends by the signal that began it.
@@ -1382,7 +1912,7 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
                 if name != "_hockeymon" and not name.startswith(prefix) and name not in removed_by_the_session}
 
     recording = {
-        "format": 2,
+        "format": 3,
         "session": {key: session[key] for key in ("name", "sha256", "description")},
         "lines": session["lines"],
         "host": socket.gethostname().split(".")[0],
@@ -1390,7 +1920,10 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
         "cli": {"path": str(cli), "sha256": digest(cli)},
         "arguments": arguments if process is not None else [str(cli)],
         "environment": environment,
-        "roots": {name: str(path) for name, path in roots.items()} | {"work": str(work), "home": os.environ.get("HOME", "")},
+        "roots": {name: str(where) for name, where in roots.items()} | {"work": str(work)},
+        # What the recording was given from outside the work directory, which it only reads.
+        "seeds": {"state": str(state), "chapters": [str(chapter) for chapter in chapters],
+                  "models": str(models) if models else None, "engines": str(engines) if engines else None},
         "per_run": {name: values[name] for name in ("windows", "port") if values[name]},
         "window_ids": {name: str(number) for name, number in windows.ids.items()},
         "process": process.pid if process is not None else None,
@@ -1403,12 +1936,13 @@ def _record_once(session, cli, work, directory, state, chapters, tensorrt_cache,
         # but for the links the session itself removed.
         "beside": changes(inside(before, False), inside(after, False)),
         "output": sorted(tree(roots["output"])),
-        # What it left where nothing is expected: in its settings, cache and runtime directories, and processes
-        # that the recorder had to end after an application that ended by itself.
-        "left": {"settings": left_in(roots["config"]), "cache": left_in(roots["cache"]),
+        # What it left where nothing is expected: in its home, its settings, cache and runtime directories, and
+        # processes that the recorder had to end after an application that ended by itself.
+        "left": {"home": two_levels(name for name in tree(roots["home"]) if given_home is None or name not in given_home),
+                 "settings": left_in(roots["config"]), "cache": left_in(roots["cache"]),
                  "runtime": left_in(roots["runtime"]), "processes": left + orphans},
-        # What changed in the fixture, which a run only reads.
-        "fixture": changes(fixture, fixture_listing(state, chapters)),
+        # What changed in what the run was given, which a run only reads.
+        "fixture": changes(fixture, fixture_listing(state, chapters, models, engines)),
     }
     (directory / RECORDING).write_text(json.dumps(recording, indent=2) + "\n")
     return recording
@@ -1460,6 +1994,8 @@ KINDS = {
     "duration": r"\d+(?:\.\d+)?",
     # The time of day.
     "time": r"\d\d:\d\d:\d\d\.\d{3}",
+    # A day and the time of day, to the second.
+    "date": r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d",
     # A process's number.
     "pid": r"\d+",
     # A place in the source: the function and the line that print. A cut moves them, and a comparison that
@@ -1471,12 +2007,22 @@ KINDS = {
 }
 
 
+def whole_line(pattern):
+    """Whether a pattern is written for a whole line: it begins with `^` and ends with a `$` that is no escaped one."""
+    return pattern.startswith("^") and re.search(r"(?<!\\)(?:\\\\)*\$$", pattern) is not None
+
+
+def found_in(rule, expression, line):
+    """What a rule's expression finds in a line: anywhere for a rule that keeps, the whole line for one that drops."""
+    return expression.fullmatch(line) if rule.get("whole") else expression.search(line)
+
+
 class Table:
     """The table: which records and plain lines are kept, what is taken out of each and why, and which lane it is in."""
 
     def __init__(self, document, where="the table"):
         if not isinstance(document, dict):
-            raise Refused(f"{where} is a mapping")
+            raise Refused(f"{where}: a table is a mapping of records, lines and known failures")
         only(document, ("records", "lines", "known_failures"), where)
         self.records = {}
         for name, entry in (document.get("records") or {}).items():
@@ -1573,6 +2119,11 @@ class Table:
             if "when" not in rule:
                 # Another form of the record is not dropped with it: a form no rule is for is not classified.
                 raise Refused(f"{where}: a rule that drops says in `when` which form of the record it drops")
+            if not whole_line(rule["when"]):
+                raise Refused(f"{where}: a rule that drops says the whole record it drops, from `^` to `$`")
+        # A rule that drops is for the lines it was written for: it has to match a line from its first sign to
+        # its last, and a line that only begins or ends like them is not dropped.
+        read["whole"] = not rule["keep"]
         read["id"] = (name + (f" when {rule['when']}" if "when" in rule else "")
                       + (" found by a wait" if read["found_by_a_wait"] else "")
                       + (" ended by the session" if read["ended_by_the_session"] else ""))
@@ -1587,27 +2138,16 @@ class Table:
         if not isinstance(entry.get("keep", True), bool):
             raise Refused(f"{where}: keep is true or false")
         # `{kind}` in a pattern is a value of that kind, which is taken out of the line. Nothing else is.
-        taken = []
-
-        def group(found):
-            taken.append(f"taken{len(taken)}")
-            return f"(?P<{taken[-1]}>{KINDS[found.group(1)]})"
-
-        pattern = re.sub(r"\{(" + "|".join(KINDS) + r")\}", group, entry["match"])
-        unknown = re.search(r"\{([a-z_]+)\}", pattern)
-        if unknown:
-            raise Refused(f"{where}: {{{unknown.group(1)}}} is not a kind of value a line rule may take out: "
-                          f"{', '.join(KINDS)}")
-        try:
-            compiled = re.compile(pattern)
-        except re.error as error:
-            raise Refused(f"{where}: {error}") from None
+        compiled, taken = line_pattern(entry["match"], where)
         read = {"match": compiled, "takes_out": taken, "measured": {}, "varies": [], "counted": [], "position": None,
                 "derived": {}, "lands": None, "keep": entry.get("keep", True), "json": False, "graph": False,
                 "found_by_a_wait": False, "ended_by_the_session": False, "id": "line " + entry["match"]}
         self._bounds(entry, read, where)
         if not read["keep"] and (read["lane"] is not None or read["adjacent"]):
             raise Refused(f"{where}: a dropped line has nothing else to say")
+        if not read["keep"] and not whole_line(entry["match"]):
+            raise Refused(f"{where}: a rule that drops says the whole line it drops, from `^` to `$`")
+        read["whole"] = not read["keep"]
         return read
 
     def _failure(self, entry, where):
@@ -1676,8 +2216,45 @@ class Table:
         return None
 
 
+# The longest table this tool reads, seven times the repository's, and how deep one nests at most, twice the
+# repository's.
+TABLE_BYTES = 1 << 18
+TABLE_DEPTH = 12
+
+
 def load_table(path=TABLE):
-    return Table(yaml.safe_load(Path(path).read_text()), str(path))
+    """The table a file holds. A file that cannot be read, is not YAML or is not a table is refused in one line.
+
+    The table is the repository's, and is read with YAML's safe loader. It uses no anchor and no alias, which
+    is what lets a short file ask a loader for more memory than a machine has, and it has a longest length and
+    a deepest nesting, which is what bounds the time a parser takes over it.
+    """
+    try:
+        content = Path(path).read_bytes()
+    except OSError as error:
+        raise Refused(f"{path}: the table cannot be read: {error}") from None
+    if len(content) > TABLE_BYTES:
+        raise Refused(f"{path}: a table is at most {TABLE_BYTES} bytes, and this is {len(content)}")
+    try:
+        content = content.decode("utf-8")
+        depth = 0
+        for event in yaml.parse(content, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                raise Refused(f"{path}: line {event.start_mark.line + 1}: a table uses no anchor and no alias")
+            if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+                depth += 1
+                if depth > TABLE_DEPTH:
+                    raise Refused(f"{path}: line {event.start_mark.line + 1}: a table nests at most {TABLE_DEPTH} deep")
+            elif isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+                depth -= 1
+        document = yaml.safe_load(content)
+    except (UnicodeDecodeError, yaml.YAMLError, RecursionError) as error:
+        raise Refused(f"{path}: the table is not YAML: {clipped(' '.join(str(error).split()), 300)}") from None
+    try:
+        return Table(document, str(path))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, re.error) as error:
+        # What `Table` checks it refuses in words. A file of another shape altogether fails where it is read.
+        raise Refused(f"{path}: this is not a table: {type(error).__name__}: {clipped(' '.join(str(error).split()), 300)}") from None
 
 
 def field_values(text):
@@ -1967,7 +2544,7 @@ def normal_form(recording, output, table):
         entries.append((None, None, [named(placed(line))], number))
 
     def applies(rule, line, number):
-        return (("when" not in rule or rule["when"].search(line))
+        return (("when" not in rule or found_in(rule, rule["when"], line))
                 and (not rule["found_by_a_wait"] or number in waited)
                 and (not rule["ended_by_the_session"] or by_the_session))
 
@@ -1990,7 +2567,7 @@ def normal_form(recording, output, table):
             unclassified(like.group(1), line, number)
             continue
         for rule in table.lines:
-            found = rule["match"].search(line)
+            found = found_in(rule, rule["match"], line)
             if found:
                 if rule["keep"]:
                     # Of a kept line only the values of the kinds its pattern names are taken out.
@@ -2017,7 +2594,7 @@ def normal_form(recording, output, table):
         form.add("game", line + " beside the state")
     for name in recording.get("output", []):
         form.add("output", name)
-    for where in ("settings", "cache", "runtime"):
+    for where in ("home", "settings", "cache", "runtime"):
         for name in two_levels(left.get(where, [])):
             form.add("left", f"{where} {name}")
     for line in recording.get("fixture", []):
@@ -2026,6 +2603,66 @@ def normal_form(recording, output, table):
 
 
 UNFINISHED = "the recorder did not finish this recording"
+# The formats of a recording this tool reads. The third is the recorder's as it is: the application has a home
+# of its own, and what it left there, the seeds it was given and what changed in them are recorded.
+FORMATS = (1, 2, 3)
+
+
+# What a recording.json holds, as far as this tool reads it: each key with the kind of its value. A key that is
+# not here is not read; one that a recorder of an earlier format did not write may be missing.
+SHAPE = {
+    "session": dict, "lines": list, "steps": list, "end": str, "arguments": list, "environment": dict, "roots": dict,
+    "cli": dict, "per_run": dict, "window_ids": dict, "left": dict, "game": list, "beside": list, "output": list,
+    "fixture": list, "seeds": dict, "host": str, "started": str,
+}
+
+
+def misshapen(recording):
+    """What is wrong with the shape of what a recording.json holds, in words; nothing when it has a recording's.
+
+    A recording is the recorder's own file, and a hand can edit it. What is read of it is held to its kind
+    here, so that a file of another shape is said to be no recording, and is not read half.
+    """
+    def texts(values):
+        return all(isinstance(value, str) for value in values)
+
+    if not isinstance(recording, dict):
+        return "it holds no mapping"
+    for key, kind in SHAPE.items():
+        if key in recording and not isinstance(recording[key], kind):
+            return f"its {key} is not a {'mapping' if kind is dict else 'list' if kind is list else 'text'}"
+    for key in ("session", "steps", "end"):
+        if key not in recording:
+            return f"it has no {key}"
+    session = recording["session"]
+    if not isinstance(session.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session["name"]):
+        return "its session has no name of a session"
+    if not isinstance(session.get("description", ""), str):
+        return "its session's description is not a text"
+    for step in recording["steps"]:
+        if not isinstance(step, dict) or not isinstance(step.get("step"), str) or not isinstance(step.get("outcome"), str) \
+                or not isinstance(step.get("line", 0), int) or isinstance(step.get("line", 0), bool):
+            return "a step of it is not a step with its outcome"
+    for line in recording.get("lines", []):
+        if not isinstance(line, dict) or not isinstance(line.get("match"), str) or not isinstance(line.get("why"), str):
+            return "a line rule of it is not a pattern with its reason"
+    for key in ("arguments", "game", "beside", "output", "fixture"):
+        if not texts(recording.get(key, [])):
+            return f"its {key} holds something that is not a text"
+    for key in ("environment", "roots", "per_run", "window_ids"):
+        if not texts(recording.get(key, {})) or not texts(recording.get(key, {}).values()):
+            return f"its {key} holds something that is not a text"
+    cli = recording.get("cli", {})
+    if not texts(cli.values()) or ("cli" in recording and not {"path", "sha256"} <= set(cli)):
+        return "its cli is not a path and a hash"
+    for where, left in recording.get("left", {}).items():
+        if not (isinstance(left, int) and not isinstance(left, bool)) and not (isinstance(left, list) and texts(left)):
+            return f"what it says the run left in {clipped(str(where))} is not a list of names or a count"
+    seeds = recording.get("seeds", {})
+    if not all(value is None or isinstance(value, str) for name, value in seeds.items() if name != "chapters") \
+            or not isinstance(seeds.get("chapters", []), list) or not texts(seeds.get("chapters", [])):
+        return "its seeds are not paths"
+    return None
 
 
 def read_recording(directory):
@@ -2039,12 +2676,15 @@ def read_recording(directory):
     try:
         output = (directory / OUTPUT).read_bytes().decode("utf-8", "replace")
         if not (directory / RECORDING).exists():
-            return {"format": 2, "session": {"name": directory.parent.name, "sha256": "", "description": ""},
+            return {"format": FORMATS[-1], "session": {"name": directory.parent.name, "sha256": "", "description": ""},
                     "lines": [], "steps": [], "end": UNFINISHED, "arguments": [], "environment": {}}, output
         recording = json.loads((directory / RECORDING).read_text())
-    except (OSError, ValueError) as error:
-        raise Refused(f"{directory} is not a recording: {error}") from None
-    if recording.get("format") not in (1, 2):
+    except (OSError, ValueError, RecursionError) as error:
+        raise Refused(f"{directory} is not a recording: {clipped(' '.join(str(error).split()), 300)}") from None
+    wrong = misshapen(recording)
+    if wrong:
+        raise Refused(f"{directory} is not a recording: {wrong}")
+    if recording.get("format") not in FORMATS:
         raise Refused(f"{directory} is a recording of another format")
     return recording, output
 
@@ -2205,19 +2845,29 @@ def compare(directories, table, write=print):
     total = {"recordings": 0, "equal": 0, "different": 0, "aside": 0, "known": 0, "refused": 0}
     for name, members in sessions.items():
         total["recordings"] += len(members)
-        # One session file made every recording that is compared: a file that says something else is another
-        # session, whatever it is named. A recording its recorder did not finish names no file.
+        # One session file and one recorder made every recording that is compared: a file that says something
+        # else is another session, whatever it is named, and a recorder of another format gave its application
+        # another home. A recording says which file by the file's hash; one that names none cannot be told to
+        # be of this session at all. Only a recording its recorder did not finish has no file to name, and
+        # that one is set aside.
         files = {}
         for label, _, recording, _ in members:
-            if recording["session"].get("sha256"):
-                files.setdefault(recording["session"]["sha256"], []).append(label)
-        if len(files) > 1:
+            if recording["end"] != UNFINISHED:
+                named = recording["session"].get("sha256")
+                named = named if isinstance(named, str) and re.fullmatch(r"[0-9a-f]{64}", named) else ""
+                files.setdefault((named, recording.get("format")), []).append(label)
+        if len(files) > 1 or any(not named for named, _ in files):
             status = worse(status, 2)
             total["refused"] += len(members)
-            made = "; ".join(f"{digest_[:12]} made " + ", ".join(f"{labels_.count(label)} {label}" for label in labels if label in labels_)
-                             for digest_, labels_ in sorted(files.items()))
-            write(f"session {name}: not compared: its recordings were made under {len(files)} session files ({made}). "
-                  "Record every side under one session file")
+            made = "; ".join((named[:12] if named else "no session file named") + f", format {format_} made "
+                             + ", ".join(f"{labels_.count(label)} {label}" for label in labels if label in labels_)
+                             for (named, format_), labels_ in sorted(files.items(), key=str))
+            if len(files) > 1:
+                write(f"session {name}: not compared: its recordings were made under {len(files)} session files or formats "
+                      f"of the recorder ({made}). Record every side under one session file, with one recorder")
+            else:
+                write(f"session {name}: not compared: its recordings name no session file ({made}). A recording names the "
+                      "session file it was made under by the file's hash")
             continue
         unclassified = sorted({record for member in members for record in member[3].unclassified})
         if unclassified:
@@ -2319,6 +2969,10 @@ HARDWARE_ADDRESSES = {
 }
 
 
+# A home directory by its form.
+HOMES = r"/(?:home|Users)/[A-Za-z0-9_.-]+|/root(?![A-Za-z0-9_.-])"
+
+
 def identifying(text, names=(), given=()):
     """What in a text names a machine or a person, as lines for a reader; empty when nothing does.
 
@@ -2363,7 +3017,7 @@ def identifying(text, names=(), given=()):
             found.add(f"a network address, {value}")
     for value in re.findall(r"(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{4}){1,2}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-7](?![0-9A-Fa-f])", text):
         found.add(f"a PCI address, {value}")
-    for value in re.findall(r"/(?:home|Users)/[A-Za-z0-9_.-]+|/root(?![A-Za-z0-9_.-])", text):
+    for value in re.findall(HOMES, text):
         if value != "/home/user":
             found.add(f"a home directory, {value}")
     for value in re.findall(r"/var/tmp/[A-Za-z0-9_.-]+", text):
@@ -2381,14 +3035,14 @@ def identifying(text, names=(), given=()):
     return sorted(found)
 
 
-def neutralizer(recording):
+def neutralizer(recording, names=True):
     """What takes the names of a recording's machine and person out of a text: a function of the text.
 
-    The directories the recorder made and the build's own are replaced by short names, the same wherever they
-    stand, so that the directories a recording names are still the ones its output names. The account's home
-    and name, the host's name, the session's directory, the GPU's identifier and a hardware address are
-    replaced by values that name nobody. What else `identifying` finds is not replaced: such a recording is
-    refused, and whoever keeps it decides what the value is.
+    The directories the recorder made, the build's own and the seeds' are replaced by short names, the same
+    wherever they stand, so that the directories a recording names are still the ones its output names. The
+    application's home and, with `names`, the account's name, the host's name, the session's directory, the
+    GPU's identifier and a hardware address are replaced by values that name nobody. What else `identifying`
+    finds is not replaced: such a recording is refused, and whoever keeps it decides what the value is.
     """
     environment = recording.get("environment", {})
     roots = recording.get("roots", {})
@@ -2400,12 +3054,23 @@ def neutralizer(recording):
     for name, where in roots.items():
         if name not in ("work", "home") and where and not where.startswith(roots.get("work", "\0") + "/"):
             paths[where] = "/" + name
-    for name in ("HSTREAM_USER_CONFIG_SNAPSHOT", "ALSA_CONFIG_PATH"):
-        if environment.get(name):
-            paths.setdefault(str(Path(environment[name]).parent), "/scripts" + ("/sessions" if name == "ALSA_CONFIG_PATH" else ""))
+    if recording.get("format", 1) < 3:
+        # The recorders before the third named the tool's own two files where they lay. The third gives the
+        # application copies of them inside the work directory.
+        for name in ("HSTREAM_USER_CONFIG_SNAPSHOT", "ALSA_CONFIG_PATH"):
+            if environment.get(name):
+                paths.setdefault(str(Path(environment[name]).parent), "/scripts" + ("/sessions" if name == "ALSA_CONFIG_PATH" else ""))
+    # The application's home: the caller's with the recorders before the third, one of its own since. Either is
+    # the home of nobody in a kept recording.
     home = environment.get("HOME") or roots.get("home")
     if home:
         paths[home] = "/home/user"
+    seeds = recording.get("seeds") or {}
+    for name in ("state", "models", "engines"):
+        if seeds.get(name):
+            paths.setdefault(seeds[name], "/given/" + name)
+    for chapter in seeds.get("chapters") or []:
+        paths.setdefault(str(Path(chapter).parent), "/given/chapters")
     words = {name: "user" for name in (environment.get("USER"), environment.get("LOGNAME")) if name and name != "user"}
     if recording.get("host") and recording["host"] != "host":
         words[recording["host"]] = "host"
@@ -2414,6 +3079,8 @@ def neutralizer(recording):
         # The longest directory first, so that a directory inside another is replaced whole.
         for where in sorted(paths, key=len, reverse=True):
             text = text.replace(where, paths[where])
+        if not names:
+            return text
         for name, instead in words.items():
             text = re.sub(rf"(?<![A-Za-z0-9-]){re.escape(name)}(?![A-Za-z0-9-])", instead, text)
         text = re.sub(r"\bgpu_uuid=[0-9a-fA-F]+", "gpu_uuid=" + NO_DEVICE, text)
@@ -2430,6 +3097,9 @@ def for_the_repository(recording, output):
     """A recording with what names its machine and its person replaced: (recording, output as text)."""
     neutral = neutralizer(recording)
     kept = json.loads(neutral(json.dumps(recording)))
+    if MARK in kept.get("environment", {}):
+        # The recording's own mark is a process number and a time, and tells nothing of the application.
+        kept["environment"][MARK] = "0.0"
     # What a run left is kept as it is compared, two levels deep: the names further down are their owner's.
     for where, names in kept.get("left", {}).items():
         if isinstance(names, list):
@@ -2448,16 +3118,40 @@ def named_here():
     return [name for name in found if name and name not in ("user", "host", "localhost", "root", "nobody", "ubuntu", "build")]
 
 
+def home_here():
+    """The home directory of the account this runs as, where it is one of its own: a path with a name in it."""
+    try:
+        home = str(Path.home())
+    except (KeyError, RuntimeError):
+        return None
+    return home if home.count("/") >= 2 and home != "/home/user" else None
+
+
 def keep_recording(source, destination, table):
     """Keeps a recording for the repository: its two files rewritten, and its normal form beside them.
 
     A recording is kept only if nothing of `identifying` is left in it, and only if what is compared of it is
-    what was compared of the original, with the same values replaced.
+    what was compared of the original, with the same values replaced. A recording of this recorder that names
+    a home other than the application's own is not kept at all: a home by its form, and the home of the account
+    that keeps the recording by its path, wherever it lies.
     """
     source, destination = Path(source), Path(destination)
     if destination.exists():
         raise Refused(f"{destination} exists")
     recording, output = read_recording(source)
+    if "cli" not in recording:
+        raise Refused(f"{source} does not say which program it is a recording of, and is not kept")
+    if recording.get("format", 1) >= 3:
+        # The application had a home of its own, and what it was given of another is a seed, named by its path.
+        # A home that is still named once the recording's own directories are, is one it was not given.
+        placed = neutralizer(recording, names=False)(output + json.dumps(recording))
+        homes = {value for value in re.findall(HOMES, placed) if value != "/home/user"}
+        if home_here() and re.search(rf"{re.escape(home_here())}(?![A-Za-z0-9_.-])", placed):
+            homes.add(home_here())
+        if homes:
+            raise Refused(f"{source} names a home that is not the application's own: {', '.join(sorted(homes))}. The recorder "
+                          "gives the application a home in the work directory, and what the application reads of another "
+                          "comes as a seed. A recording that names another home is not kept")
     kept, text = for_the_repository(recording, output)
     names = {name for name in (recording.get("host"), recording.get("environment", {}).get("USER"),
                                recording.get("environment", {}).get("LOGNAME")) if name not in (None, "user", "host")}
@@ -2494,7 +3188,10 @@ def main(arguments=None):
     record.add_argument("--work", required=True, type=Path, help="a directory for the private game and directories")
     record.add_argument("--out", required=True, type=Path, help="where the recordings go: OUT/SESSION/N")
     record.add_argument("--runs", type=int, default=1, help="recordings of each session (default 1)")
-    record.add_argument("--tensorrt-cache", type=Path, help="a TensorRT engine cache to use and add to")
+    record.add_argument("--tensorrt-cache", type=Path,
+                        help="a TensorRT engine cache to seed the work directory's own from; it is only read")
+    record.add_argument("--models", type=Path,
+                        help="the directory of models the application finds as ~/.hstream/models; it is only read")
     record.add_argument("--grace-seconds", type=float, default=20.0,
                         help="what an application that has to be stopped is given after its interrupt")
     for name in ("normal", "compare"):
@@ -2516,11 +3213,21 @@ def main(arguments=None):
             if args.runs < 1:
                 raise Refused("--runs is at least 1")
             sessions = [load_session(path) for path in args.session]
-            cli = args.cli.resolve(strict=True)
-            state = args.state.resolve(strict=True)
+            try:
+                cli = args.cli.resolve(strict=True)
+                state = args.state.resolve(strict=True)
+                chapters = [Path(os.path.abspath(chapter)) for chapter in args.chapters if chapter.resolve(strict=True)]
+                seeds = [seed.resolve(strict=True) if seed else None for seed in (args.tensorrt_cache, args.models)]
+            except (OSError, RuntimeError) as error:
+                # A link that leads to itself is a path that is not there; Python before 3.13 says so with an
+                # error of another kind.
+                raise Refused(f"what a recording is given is not there: {error}") from None
             if (state / CLAIM).exists():
                 raise Refused(f"{state} is claimed by a run")
-            work = prepare_work(args.work)
+            try:
+                work = prepare_work(args.work)
+            except (OSError, RuntimeError) as error:
+                raise Refused(f"the work directory cannot be made: {error}") from None
             status = 0
             # A signal that tells the recorder to end is noted from here on: the recording that is running is
             # stopped and written, no other is begun, and the exit status names the signal.
@@ -2531,15 +3238,20 @@ def main(arguments=None):
                             break
                         taken = [int(path.name) for path in (args.out / session["name"]).glob("*") if path.name.isdigit()]
                         directory = args.out / session["name"] / str(max(taken, default=0) + 1)
-                        recording = record_once(session, cli, work, directory, state, args.chapters,
-                                                args.tensorrt_cache, args.grace_seconds)
+                        try:
+                            recording = record_once(session, cli, work, directory, state, chapters,
+                                                    seeds[0], args.grace_seconds, seeds[1])
+                        except RuntimeError as error:
+                            if "Symlink loop" not in str(error):
+                                raise
+                            raise Refused(f"{work} holds a link that leads to itself: {error}") from None
                         ran = complete(recording)
                         status = status if ran else 3
                         print(f"{directory}: {recording['end']}" + ("" if ran else "; the session did not run to its end"),
                               flush=True)
                         if recording["fixture"]:
-                            # The fixture is only read. A run that changed it wrote where no run may.
-                            raise Refused(f"{directory}: the run changed the fixture it was given: "
+                            # What a recording is given is only read. A run that changed it wrote where no run may.
+                            raise Refused(f"{directory}: the run changed what it was given and only reads: "
                                           f"{', '.join(recording['fixture'])}. No further recording is made")
             if Told.signal:
                 print(f"session_comparison: told to end by {Told.signal}", file=sys.stderr)
@@ -2561,8 +3273,11 @@ def main(arguments=None):
         if len(args.recordings) > 2:
             raise Refused("compare takes one directory of recordings or two")
         return compare(args.recordings, table)
-    except Refused as refusal:
-        print(f"session_comparison: {refusal}", file=sys.stderr)
+    except (Refused, OSError) as refusal:
+        # A file or a directory that cannot be read, made or written is said as a refusal is, wherever it is
+        # met: no path a command line can name ends this tool in a traceback.
+        said = " ".join(str(refusal).split())
+        print("session_comparison: " + (said if len(said) <= 1000 else said[:1000] + "..."), file=sys.stderr)
         return 2
 
 
