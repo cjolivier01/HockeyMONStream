@@ -14,9 +14,12 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation: nothing here is
-built. Everything merged up to December 24 was built as two applications, and
-[what the ROCm build does](amd-gpu.md) is unchanged by this document.
+under "Route 1, if chosen". It is ahead of implementation. Of its units only
+[the eighth](#unit-8-the-session-comparison) is built: a tool that records a
+session of the NVIDIA application and compares two, which changes no file of
+the application. Everything merged up to December 24 was built as two
+applications, and [what the ROCm build does](amd-gpu.md) is unchanged by this
+document.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
@@ -68,8 +71,8 @@ into the repository.
   is not needed for the nine headers. It needs the manifest to know
   application files, which it does not today.
 - **The session comparison** that the design makes the gate for every move
-  of orchestration does not exist. No script in the repository records or
-  compares a session. Unit 8 writes it.
+  of orchestration did not exist. No script in the repository recorded or
+  compared a session. [Unit 8](#unit-8-the-session-comparison) wrote it.
 - **The two applications are not two builds of one model.** The NVIDIA
   application is a GLib main loop over an asynchronous pipeline:
   `PipelineApp.cpp` names the main loop, its timeouts, its idle sources or
@@ -897,7 +900,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 5. Rebuild the helpers and small bins | `deepstream_common.cpp`, `deepstream_perf.cpp`, `deepstream_streammux.cpp`, eight sample bins, the detector's and tracker's bins; `WebRtcSignaling.cpp` loses the tag: 14 files. The description lists 42 residue lines in six files and the 108 of `WebRtcSignaling.cpp` | The same | The ROCm set | 9 |
 | 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records. The description lists 296 residue lines, 290 of them in `deepstream_dsfieldmask.cpp` | The same | The ROCm set | 22 |
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the 4 residue lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
-| 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
+| 8. [The session comparison](#unit-8-the-session-comparison) | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
@@ -1185,6 +1188,89 @@ header's notice and its line numbers reach no object. If one differs, the
 header holds code that prints a line, and that source is compared with
 `__LINE__` fixed. The ROCm set.
 
+### Unit 8: the session comparison
+
+Built, and described on [its own page](session-comparison.md). This is what
+the eleven units that take the application gate have from it.
+
+Files: `scripts/session_comparison.py`, the table
+`scripts/session_normal_form.yaml`, the sixteen sessions of
+`scripts/sessions/`, `scripts/session_comparison_test.py` with its stand-in
+application and the recordings kept under
+`scripts/session_comparison_testdata/`, `scripts/BUILD.bazel`, the page. No
+source of the application.
+
+1. `record` starts the build's own `hstream-cli` as its child on a private
+   copy of the reference game and runs a session against it: waits, each
+   with a deadline, and what to send or signal after each. It names itself
+   in `HSTREAM_UI_PARENT_PID`, which is what makes the application speak the
+   desktop's protocol, and gives it private settings, state, cache and
+   output directories and an environment built from nothing. It keeps the
+   whole output, what the run did to the game's state and what it left. The
+   game's state is restored from its fixture before every run, and no
+   process of the application outlives a session.
+2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
+   and `r`, each at its byte), `clean`, `backend`, `version`,
+   `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
+   `browser-preview`, `browser-seek`, and the desktop's `desktop-play`,
+   `desktop-stitched` and `desktop-camera`, which switch among the preview
+   channels. The page's table says which unit's row asks for which. Units
+   13, 15 and 18 name no scenario and record them all.
+3. The normal form is what two recordings are held to, and
+   `scripts/session_normal_form.yaml` is its table. Every `HSTREAM_` record
+   is kept whole but for the fields that are times or counts of work, which
+   read `*`. Progress is dropped and a reset acknowledgement kept. A JSON
+   record is compared by value and the pipeline's graph element by element.
+   The lines the application prints outside a record are kept where no
+   record says the same. The run's directories read by name. A record the
+   table does not name fails the comparison until it is classified.
+4. Where two threads print, order is compared inside a lane and never
+   between two. There are six lanes. Four were found by recording one
+   session many times at master, and two are there by which thread or
+   timer prints their records.
+5. `compare` exits 0, 1 or 2 and says where two recordings part: the
+   section, the record before, and the lines of the two outputs.
+
+**How a unit uses it.** Build the base and the head each in a checkout of
+its own. On the RTX 4090 record every session ten times with each. Compare
+the base's recordings with each other first. A difference there is settled
+before the head is looked at: by a lane, with the recordings that show it;
+by a wait in the session; or, where the application itself failed, by
+recording again and saying so. Then compare the base with the head. A unit
+that touches a Jetson path also records on the Jetson the sessions that host
+runs.
+
+**What the recordings found at master**, none of it this unit's to change:
+
+- The application died of SIGSEGV in a seek of a browser preview, right
+  after the detector's recovery record, in 9 of 85 recordings of such a
+  seek on the RTX 4090. Units 14 and 19 work in that code and will meet it in
+  `browser-seek`: a recording that ends by a signal is the application's,
+  at base and at head alike.
+- On the RTX 4090 host every preview renderer after a launch's first fails
+  to make its GLX context current. Unit 17 moves that code.
+- On the Jetson the Stitched preview fails, the 3840x2160 Program archive
+  ends in CUDA errors from the detector, and the browser preview is refused
+  because the H.264 encoder lacks a low-latency property. So the Jetson
+  runs thirteen of the sixteen sessions.
+
+The page has each with its recordings.
+
+Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
+natively on the Jetson, where the Jetson configuration's tests run. Each
+rule of the table and each behaviour of the recorder has a case, and 244
+single-edit mutants of the tool and of the table each fail one.
+
+Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
+in the Jetson configuration.
+Base against base on the RTX 4090, ten recordings of each of the sixteen
+sessions: 157 of 160 equal to their session's first, and the three others
+are `browser-seek` runs in which master crashed. Four edits of the
+application, each in a scratch build, each caught and named: two
+acknowledgements swapped, one dropped, a refusal's reason changed, and a key
+that waits for its line. On the Jetson the thirteen sessions it runs, 81
+recordings, all equal.
+
 ## What ships on AMD meanwhile
 
 The ROCm build's `hstream-cli` is the AMD launcher, with its default runner
@@ -1311,9 +1397,10 @@ the end, and about 10,700 kept as AMD sides.
   a file's commit and a pause that reaches the output's own pipeline. The
   behaviours that cost most on AMD sit across exactly this line: the pause
   protocol, the paced picture and its sound, the capture behind a seek.
-- **Eleven cuts in shared NVIDIA code, with a gate that is half built.** The
-  budget and the configurator comparison exist. The session comparison does
-  not. The largest moves are `configure_source_preview_sinks`, 630 lines,
+- **Eleven cuts in shared NVIDIA code.** Their gate is built: the budget,
+  the configurator comparison and, since unit 8, the session comparison,
+  which holds what the application prints and leaves behind and no picture.
+  The largest moves are `configure_source_preview_sinks`, 630 lines,
   the start-up, 298, and the surgery of the seek, 125 lines that leave in
   six pieces while the 101 around them stay. Eleven is a floor.
 - **Three AMD code paths for 31 units.** The default runner, the shared
