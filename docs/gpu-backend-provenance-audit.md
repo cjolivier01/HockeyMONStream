@@ -54,6 +54,14 @@ header among them
 Sixteen more, all headers, no longer carry the tag since
 [unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
 each is built on a file of that commit and opens with that file's notice.
+Fifteen more, all configuration parsers, no longer carry it since
+[unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers),
+in the same way.
+Fourteen more, all sources, no longer carry it since
+[unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins):
+thirteen are built on their files of that commit, and `WebRtcSignaling.cpp`
+carries no notice, because it was found to share with NVIDIA's sample only
+lines any C file can have.
 The counts below are of the 62 that were tagged before. What the files
 showed by themselves:
 
@@ -270,6 +278,49 @@ on that file. That is the plan's own choice: it is not one of the ten and
 rests on no word of the owner's, and it is his to overrule. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
+Unit 4 changed nineteen configuration parsers the same day: the sixteen
+YAML parsers of `src/apps/apps-common/deepstream-yaml`, the key-file parser
+beside them and the application's two. Each is built on its file of the
+pinned 9.2 commit in the same way, and
+[LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them. Fifteen
+were tagged and four carried no notice. Two lines of them took the pinned
+commit's text, and the report's shares move for those two files alone;
+nothing else below a notice changed. That unit's description lists what
+the history cannot show being written in the nineteen, and beside it the
+first-version lines that the report's measure cannot tell from a release's.
+There are five. One differs from a release's line only inside a string and
+two by one token. Two are a test and an assignment that no release has as
+a line; with string contents emptied, each of their tokens stands in a run
+of ten that some file of the pinned commit has.
+Unit 5 changed fourteen sources the same day. Thirteen are built on their
+files of the pinned 9.2 commit, `src/apps/common/src/NAME.c`, in the way the
+headers are, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias)
+lists them. All thirteen were tagged. Each came into this repository as
+7.1.0's file of that name, eight of them byte for byte and five with the
+owner's first changes, so each is built on the file it came from, which is
+also the file this audit's measure finds closest. The commit that brought
+them, `c84a55097` of February 28, 2025, is a move out of the owner's earlier
+repository, which is private. Its history shows each of the thirteen
+arriving with its import of the 7.1 SDK on November 28, 2024, byte for byte
+the release's file, and nine commits of his changing the five before the
+move. The fourteenth,
+`WebRtcSignaling.cpp`, was split out of the sink bin on master and took the
+sink bin's notice with it. After what unit 3's review found in
+`deepstream_dsfieldmask.h`, it was read beside the sample's sink bin in all
+four releases, by whole lines with strings and comments kept and with every
+name replaced by one placeholder. Besides the notice it had been given, it
+shares with that file only lines any C file can have: `}`, `} else {`,
+`else`, `#endif`, `#else`, `return TRUE;`, `return FALSE;`, `NULL);` and
+`break;`, with one `(void)user_data;` in its first version and one
+`#include <unistd.h>` now. Two passages follow a sample's shape without its
+lines, the end of `Start` and a JSON-GLib parse; the plan's unit 5 says how.
+The earlier repository has no file of that name in any commit, and its tree
+mentions WebRTC nowhere, at the move or at its tip. The file lost the tag
+and carries no notice of its own, as the plan's own choice and the owner's
+to overrule. What
+the history cannot show being written in those fourteen is listed, line by
+line, in that unit's description, with the lines the measure cannot see
+because it empties strings and reads no comment.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

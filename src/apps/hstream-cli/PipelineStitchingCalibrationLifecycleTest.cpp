@@ -121,6 +121,15 @@ class PipelineProcess {
       bool inject_calibration_error = false,
       bool inject_replacement_eos = false,
       bool inject_calibration_eos = false) {
+    // The launch has the caller's HOME, for its model caches, and none of the caller's preferences: an account
+    // whose Defaults name another control-point budget has the configurator refuse this calibration's.
+    const fs::path user_config = pipeline_config.parent_path() / "user-config.yaml";
+    if (!std::getenv("HSTREAM_USER_CONFIG_SNAPSHOT")) {
+      std::ofstream snapshot(user_config);
+      snapshot << "schema: 1\nsource_path: \"\"\nvalues: {}\n";
+      if (!snapshot.flush())
+        return false;
+    }
     int input_pipe[2];
     int output_pipe[2];
     if (::pipe(input_pipe) != 0 || ::pipe(output_pipe) != 0) {
@@ -136,6 +145,7 @@ class PipelineProcess {
       ::close(output_pipe[0]);
       ::close(output_pipe[1]);
       ::setenv("HM_GAME_DIR", game_root.c_str(), 1);
+      ::setenv("HSTREAM_USER_CONFIG_SNAPSHOT", user_config.c_str(), 0);
       const std::string home = user_home();
       if (!home.empty()) {
         ::setenv("HOME", home.c_str(), 1);

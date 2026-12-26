@@ -49,6 +49,11 @@ cc_library(
 cc_test(
     name = "paced_playback_test",
     srcs = ["PacedPlaybackTest.cpp"],
+    # A real audio ring feeds a device model on the wall clock, with 40 ms of device buffer in most cases. A host
+    # that keeps the audio thread off its processor for longer loses PCM, as a sound card would. Beside a busy loop
+    # on every processor, or three for every two, the test lost PCM in none to three runs of twelve, depending on
+    # what else the host was doing; the rest of the suite is more than that. It runs after the suite, by itself.
+    tags = ["exclusive"],
     deps = [":paced_playback", "@gstreamer"],
 )
 
@@ -70,6 +75,10 @@ cc_library(
 cc_test(
     name = "paced_audio_latency_test",
     srcs = ["PacedAudioLatencyTest.cpp"],
+    # The same device model on the wall clock as paced_playback_test: it lost whole packets beside the suite and
+    # sixteen busy loops, and beside the loops alone one run of ten had a picture 54.7 ms from its sound, past
+    # the 50 ms it allows. It runs after the suite too.
+    tags = ["exclusive"],
     deps = [":paced_audio_latency", "@gstreamer"],
 )
 
