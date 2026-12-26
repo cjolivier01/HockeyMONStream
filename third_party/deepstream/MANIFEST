@@ -137,6 +137,22 @@ replaces 9deb8d8e0d06e452da8517baf1fd9449f7bfd6bc556a5f8f2474f7dacc98e86e  src/a
 replaces 879bf66a0b2a0f018effddc7a98831446305aefe92f4dca16e7560ee8d26ae69  src/apps/apps-common/deepstream_segvisual.h  src/apps/common/includes/deepstream_segvisual.h
 replaces a1d237f93813156c8bfc6177931bbe3fabd75ccbaee4c2299de832b7133e452d  src/apps/apps-common/deepstream_segvisual_bin.cpp  src/apps/common/src/deepstream_segvisual_bin.c
 replaces 6d3989e9f3db1bd6853ba62fc4e41014cfbe760762977a34e39a02ae6a372a62  src/apps/apps-common/deepstream_tiled_display.h  src/apps/common/includes/deepstream_tiled_display.h
+rebuilt ea40107b67c874a79957d65833a8f1c8aab8fc7c7b6f9a36a0f88dcf38fdc0a2  src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp
+rebuilt 67a9962cda2a65f28bf26ef9ffa3080df5b740ba3f95ba6904326353c0d62328  src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp
+rebuilt 1bce230174fb91eae2e7a617ca235f2c49d640b2b9bbab6ee0bbfd00f6773bc2  src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp
+rebuilt 08b651cab67bf86af3a462625b546dde5fb95553048655d8425c1d44eaf97f85  src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp
+rebuilt b4a5247f8dce1414d74cf22f4e23e0f14c30bf4e359101dabbeb99ecf179bc6e  src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp
+rebuilt 9702ed97fa7eb6761ece7576190e1bc4aca94d54e0fa87935e966658cb59e30c  src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp
+rebuilt de7e983fd4a5984de51f2edd4d5dc9ff057094ad675453cfe70a3d2c0bd4e288  src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp
+rebuilt b10a9cbc8a364bc18a299bcfbae0651702441b36c084c53d2b453406ca41fd3f  src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp
+rebuilt 08cacab91dadb5efe179e800c5060cc9c0f76cc44565ecaf455468e68cf2023c  src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp
+rebuilt d956c3917286d960c8fc80ac50b99cee174943c87468e269cb5f5f3abefdfff8  src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp
+rebuilt b1ae53b91a071d2e63be327b80230119fa373db2906f1af20e3d935e7c05d234  src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp
+rebuilt 055dea2fc7bc153ab20c94b738b2ccd9b7581ae9c6baf3bb8a0a8b8d4e358d97  src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp
+rebuilt 19025deb100938e19deb8b92d87cbd204cc3ad32853e93eede6d846f89338414  src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp
+rebuilt 38d13b54206f291d3dc14803b988e77efce2cb86a45d1aa901aa084b47d633f9  src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp
+rebuilt d5c935c7cdfa8ae30c2ef1a6c3803089435e2e3fe613de48560d0e10aa42c77e  src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp
+rebuilt 719eb79e72374ccb3a80f515dd1228c6e8d4b5bc154aaf05b4b2d37b9f1af704  src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp  src/apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp
 rebuilt 6e66a3fac1cc9ba3736543c11ab140fe82cc33d313a5670e072ced4ba1e708cb  src/apps/apps-common/deepstream_audio_classifier.h  src/apps/common/includes/deepstream_audio_classifier.h
 rebuilt be4feefad97def2e0c442a52992cb332d621d0b00fd940001e8059eaddd0ba73  src/apps/apps-common/deepstream_audio_classifier_bin.cpp  src/apps/common/src/deepstream_audio_classifier_bin.c
 rebuilt e4450cb373a7dc231d2b051c088832702ccd84aa8e9e2ea868251b2c6aeb22df  src/apps/apps-common/deepstream_c2d_msg.cpp  src/apps/common/src/deepstream_c2d_msg.c
@@ -144,6 +160,7 @@ rebuilt c3041f3cceaba8b54a574d2c5c03c01488cdf2ffd09d2bd43db100995b1f9afa  src/ap
 rebuilt 59522c070ee984290f64a786f651e72ade677fed350e7ab91e78c3320fddc14b  src/apps/apps-common/deepstream_common.cpp  src/apps/common/src/deepstream_common.c
 rebuilt 7c99e1a329f6935f780428126691ac15305f56a409ee28ed5ad9e42ece13918b  src/apps/apps-common/deepstream_common.h  src/apps/common/includes/deepstream_common.h
 rebuilt 0ce82033c53d3de6548a88952bfc7a6b0200541c6de251603cedf167e198196e  src/apps/apps-common/deepstream_config.h  src/apps/common/includes/deepstream_config.h
+rebuilt aaec323050510c23656b6e0cbdf7b86a723e344cdb9e27fd5c262a613a953f07  src/apps/apps-common/deepstream_config_file_parser.cpp  src/apps/common/src/deepstream_config_file_parser.c
 rebuilt 9d144352e20184f5499e155d0ae95fb36af51a698b0f7be91cefa5e0ac42f4e1  src/apps/apps-common/deepstream_config_file_parser.h  src/apps/common/includes/deepstream_config_file_parser.h
 rebuilt 2dd24754d718dc568e804507e827617c1fd31dda0011290c44388973958069ff  src/apps/apps-common/deepstream_config_yaml.h  src/apps/common/includes/deepstream_config_yaml.h
 rebuilt 4c097c25c8e76981779c2f0f8935a29fdfd7f6f9eaef14c105570438d55ba76f  src/apps/apps-common/deepstream_dsexample.cpp  src/apps/common/src/deepstream_dsexample.c
@@ -167,3 +184,5 @@ rebuilt e8cdfc93de29a84f592e40a5f49a2cf01cb227f095d7b46d3c31926aff3c0550  src/ap
 rebuilt 404c25b1e50cfbc50ebe5116d9a40747c096bee6e91125fe977d520bdb5c695f  src/apps/apps-common/deepstream_tracker.h  src/apps/common/includes/deepstream_tracker.h
 rebuilt 9ad823602c69356610f93b9f81f0ff945c32e604abd80513797d670112e38e5a  src/apps/apps-common/deepstream_tracker_bin.cpp  src/apps/common/src/deepstream_tracker_bin.c
 rebuilt a05a97fffa24776fb946f85c177d4251b6f7620c36a4a86e6ca9b5ce88f4867b  src/apps/hstream-cli/deepstream_app.h  src/apps/sample_apps/deepstream-app/deepstream_app.h
+rebuilt 7ef8355f5e757ac1de2541124546fdcbe3a3da2d70453d7069429b2979447520  src/apps/hstream-cli/deepstream_app_config_parser.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c
+rebuilt 91fde78805b9b21e413cd8449f03f013ff1d60d2a7f07050bdb313655b7c382d  src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp

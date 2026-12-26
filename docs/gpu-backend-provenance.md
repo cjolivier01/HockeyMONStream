@@ -54,57 +54,57 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | Apache-2.0 | 112 | `apps/common/src/deepstream_osd_bin.c` | 97% | 98% | 97% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_secondary_preprocess.cpp` | Apache-2.0 | 301 | `apps/common/src/deepstream_secondary_preprocess.c` | 96% | 99% | 96% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | Apache-2.0 | 92 | `apps/common/src/deepstream_tiled_display_bin.c` | 96% | 95% | 99% | Apache-2.0 |
-| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | LicenseRef-NvidiaProprietary | 710 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 96% | 88% | 97% | Apache-2.0 |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | Apache-2.0 | 722 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 96% | 88% | 97% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_c2d_msg_util.cpp` | Apache-2.0 | 284 | `apps/common/src/deepstream_c2d_msg_util.c` | 96% | 95% | 97% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_dsexample.cpp` | Apache-2.0 | 119 | `apps/common/src/deepstream_dsexample.c` | 94% | 97% | 95% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_secondary_gie_bin.cpp` | Apache-2.0 | 453 | `apps/common/src/deepstream_secondary_gie_bin.c` | 93% | 88% | 94% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | MIT | 969 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 93% | 94% | 96% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | LicenseRef-NvidiaProprietary | 77 | `apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | 93% | 98% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_config_file_parser.cpp` | LicenseRef-NvidiaProprietary | 1,943 | `apps/common/src/deepstream_config_file_parser.c` | 93% | 78% | 93% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | LicenseRef-NvidiaProprietary | 90 | `apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | 93% | 98% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | Apache-2.0 | 89 | `apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | 93% | 98% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | Apache-2.0 | 1,955 | `apps/common/src/deepstream_config_file_parser.c` | 93% | 78% | 93% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | Apache-2.0 | 102 | `apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | 93% | 98% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | Apache-2.0 | 86 | `apps/common/includes/deepstream_secondary_preprocess.h` | 91% | 93% | 91% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | LicenseRef-NvidiaProprietary | 130 | `apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | 88% | 94% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | LicenseRef-NvidiaProprietary | 97 | `apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | 89% | 96% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | Apache-2.0 | 142 | `apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | 88% | 94% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | Apache-2.0 | 109 | `apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | 89% | 96% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_secondary_gie.h` | Apache-2.0 | 86 | `apps/common/includes/deepstream_secondary_gie.h` | 91% | 93% | 91% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | none recognised | 42 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | 91% | 94% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | Apache-2.0 | 66 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | 91% | 94% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_audio_classifier_bin.cpp` | Apache-2.0 | 177 | `apps/common/src/deepstream_audio_classifier_bin.c` | 90% | 95% | 91% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_streammux.cpp` | Apache-2.0 | 96 | `apps/common/src/deepstream_streammux.c` | 90% | 67% | 93% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | Apache-2.0 | 102 | `apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 89% | 89% | 98% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_common.h` | Apache-2.0 | 173 | `apps/common/includes/deepstream_common.h` | 89% | 71% | 90% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | LicenseRef-NvidiaProprietary | 62 | `apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | 89% | 97% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | Apache-2.0 | 74 | `apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | 89% | 97% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_tracker.h` | Apache-2.0 | 82 | `apps/common/includes/deepstream_tracker.h` | 88% | 90% | 88% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_streammux.h` | Apache-2.0 | 69 | `apps/common/includes/deepstream_streammux.h` | 86% | 70% | 86% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | LicenseRef-NvidiaProprietary | 90 | `apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 86% | 86% | 96% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_primary_gie.h` | Apache-2.0 | 60 | `apps/common/includes/deepstream_primary_gie.h` | 82% | 88% | 82% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | none recognised | 51 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_factory.hpp` | 80% | 72% | 81% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_config_file_parser.h` | Apache-2.0 | 312 | `apps/common/includes/deepstream_config_file_parser.h` | 79% | 63% | 81% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_common.cpp` | Apache-2.0 | 247 | `apps/common/src/deepstream_common.c` | 78% | 97% | 79% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | LicenseRef-NvidiaProprietary | 63 | `apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | 75% | 83% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | Apache-2.0 | 75 | `apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | 75% | 83% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_gie.h` | Apache-2.0 | 108 | `apps/common/includes/deepstream_gie.h` | 75% | 67% | 76% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | LicenseRef-NvidiaProprietary | 58 | `apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | 74% | 82% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | LicenseRef-NvidiaProprietary | 51 | `apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | 70% | 78% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | Apache-2.0 | 70 | `apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | 74% | 82% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | Apache-2.0 | 63 | `apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | 70% | 78% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_perf.h` | Apache-2.0 | 108 | `apps/common/includes/deepstream_perf.h` | 71% | 74% | 71% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | LicenseRef-NvidiaProprietary | 233 | `apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | 70% | 76% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | Apache-2.0 | 245 | `apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | 70% | 76% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_config.h` | Apache-2.0 | 125 | `apps/common/includes/deepstream_config.h` | 70% | 88% | 72% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_dsexample.h` | Apache-2.0 | 60 | `apps/common/includes/deepstream_dsexample.h` | 66% | 66% | 72% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | LicenseRef-NvidiaProprietary | 201 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 65% | 85% | 69% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | LicenseRef-NvidiaProprietary | 130 | `apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 63% | 74% | 69% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | Apache-2.0 | 213 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 65% | 85% | 69% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | Apache-2.0 | 142 | `apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 64% | 75% | 70% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_perf.cpp` | Apache-2.0 | 307 | `apps/common/src/deepstream_perf.c` | 58% | 71% | 60% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | LicenseRef-NvidiaProprietary | 61 | `apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | 71% | 70% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | Apache-2.0 | 73 | `apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | 71% | 70% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | none recognised | 264 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 58% | 69% | 59% | Apache-2.0 |
 | `src/apps/hstream-cli/deepstream_app.cpp` | none recognised | 3,055 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 53% | 67% | 54% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | Apache-2.0 | 281 | `apps/common/src/deepstream_primary_gie_bin.c` | 52% | 79% | 62% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | none recognised | 184 | `apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | 90% | 49% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | Apache-2.0 | 208 | `apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | 90% | 49% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | none recognised | 1,370 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 45% | 68% | 47% | Apache-2.0 |
 | `src/libs/nvdstracker_bytetrack/Tracker.h` | none recognised | 59 | `libs/nvmultiobjecttracker/include/modules/NvMultiObjectTracker/context.hpp` | 45% | 43% | 50% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | Apache-2.0 | 127 | `apps/common/src/deepstream_tracker_bin.c` | 42% | 79% | 45% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | none recognised | 352 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | 87% | 43% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | Apache-2.0 | 376 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | 87% | 43% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_sinks.h` | Apache-2.0 | 271 | `apps/common/includes/deepstream_sinks.h` | 40% | 68% | 42% | Apache-2.0 |
 | `src/libs/common/ApplicationPayload.cpp` | none recognised | 64 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | 3% | 36% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | none recognised | 65 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 35% | 56% | 39% | Apache-2.0 |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | none recognised | 82 | `libs/nvmultiobjecttracker/src/modules/NvMultiObjectTracker/nvtracker2.cpp` | 33% | 19% | 37% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_config_yaml.h` | Apache-2.0 | 97 | `apps/common/includes/deepstream_config_yaml.h` | 30% | 33% | 33% | Apache-2.0 |
 | `src/gst-plugins/gst-fieldmask/gstdsfieldmask.cpp` | LicenseRef-NvidiaProprietary | 499 | `gst-plugins/gst-dsexample/gstdsexample.cpp` | 30% | 13% | 34% | Apache-2.0 |
-| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | none recognised | 994 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 29% | 68% | 32% | Apache-2.0 |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | Apache-2.0 | 1,018 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 29% | 68% | 32% | Apache-2.0 |
 | `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | none recognised | 81 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | 25% | 35% | Apache-2.0 |
 | `src/gst-plugins/gst-playtracker/gstplaytracker.h` | none recognised | 130 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | 21% | 35% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_sink_bin.cpp` | LicenseRef-NvidiaProprietary | 2,446 | `apps/common/src/deepstream_sink_bin.c` | 27% | 80% | 30% | Apache-2.0 |
@@ -131,10 +131,10 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | none recognised | 1,774 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 10% | Apache-2.0 |
 | `src/apps/hstream-cli/PipelineApp.cpp` | none recognised | 11,209 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
 
-93 files are listed; 18 of them carry `LicenseRef-NvidiaProprietary` and 75 do not.
+93 files are listed; 3 of them carry `LicenseRef-NvidiaProprietary` and 90 do not.
 
-Of the 18 tagged files outside tests: 0 have at least 99.5% of their runs in one SDK
-file, 15 have more than half, and 47% of all their distinct runs occur somewhere
+Of the 3 tagged files outside tests: 0 have at least 99.5% of their runs in one SDK
+file, 0 have more than half, and 26% of all their distinct runs occur somewhere
 in the SDK sources. These are shares of distinct runs, not of lines or of
 tokens, and the measure says nothing about the rest of a file.
 
@@ -244,6 +244,10 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_c2d_msg_util.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_c2d_msg_util.c` | 97% | LicenseRef-NvidiaProprietary | `libs/nvmsgconv_audio/nvmsgconv.cpp` | 8% | none recognised |
 | `src/apps/apps-common/deepstream_c2d_msg_util.cpp` | 9.1.1 | `apps/common/src/deepstream_c2d_msg_util.c` | 96% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_c2d_msg_util.cpp` | 9.2.0 | `apps/common/src/deepstream_c2d_msg_util.c` | 96% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | 7.1.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 97% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | 8.0.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 97% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 97% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` | 96% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_osd_bin.c` | 97% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_osd_bin.c` | 97% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | 9.1.1 | `apps/common/src/deepstream_osd_bin.c` | 97% | Apache-2.0 | the same | | |
@@ -264,6 +268,22 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_dsexample.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_dsexample.c` | 94% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_dsexample.cpp` | 9.1.1 | `apps/common/src/deepstream_dsexample.c` | 94% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_dsexample.cpp` | 9.2.0 | `apps/common/src/deepstream_dsexample.c` | 94% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_config_file_parser.c` | 94% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_config_file_parser.c` | 93% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | 9.1.1 | `apps/common/src/deepstream_config_file_parser.c` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | 9.2.0 | `apps/common/src/deepstream_config_file_parser.c` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 21% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 21% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 17% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 17% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 92% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 16% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 92% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 16% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 89% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | 89% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_streammux.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_streammux.c` | 92% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_streammux.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_streammux.c` | 91% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_streammux.cpp` | 9.1.1 | `apps/common/src/deepstream_streammux.c` | 91% | Apache-2.0 | the same | | |
@@ -272,10 +292,18 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_common.h` | 8.0.0 | `apps/apps-common/includes/deepstream_common.h` | 92% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_common.h` | 9.1.1 | `apps/common/includes/deepstream_common.h` | 89% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_common.h` | 9.2.0 | `apps/common/includes/deepstream_common.h` | 89% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 18% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 18% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` | 91% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | 7.1.0 | `apps/apps-common/includes/deepstream_secondary_preprocess.h` | 91% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | 8.0.0 | `apps/apps-common/includes/deepstream_secondary_preprocess.h` | 91% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | 9.1.1 | `apps/common/includes/deepstream_secondary_preprocess.h` | 91% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | 9.2.0 | `apps/common/includes/deepstream_secondary_preprocess.h` | 91% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 13% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 13% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` | 91% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_secondary_gie.h` | 7.1.0 | `apps/apps-common/includes/deepstream_secondary_gie.h` | 91% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_secondary_gie.h` | 8.0.0 | `apps/apps-common/includes/deepstream_secondary_gie.h` | 91% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_secondary_gie.h` | 9.1.1 | `apps/common/includes/deepstream_secondary_gie.h` | 91% | Apache-2.0 | the same | | |
@@ -288,6 +316,10 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 32% | MIT |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 26% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 26% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` | 89% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_tracker.h` | 7.1.0 | `apps/apps-common/includes/deepstream_tracker.h` | 88% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_tracker.h` | 8.0.0 | `apps/apps-common/includes/deepstream_tracker.h` | 88% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_tracker.h` | 9.1.1 | `apps/common/includes/deepstream_tracker.h` | 88% | Apache-2.0 | the same | | |
@@ -312,6 +344,22 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_common.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_common.c` | 78% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_common.cpp` | 9.1.1 | `apps/common/src/deepstream_common.c` | 78% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_common.cpp` | 9.2.0 | `apps/common/src/deepstream_common.c` | 78% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 18% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 18% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` | 77% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdsanalytics/nvdsanalytics_property_yaml_parser.cpp` | 15% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdsanalytics/nvdsanalytics_property_yaml_parser.cpp` | 15% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | 75% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 71% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 8% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 8% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 22% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 22% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_perf.h` | 7.1.0 | `apps/apps-common/includes/deepstream_perf.h` | 71% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_perf.h` | 8.0.0 | `apps/apps-common/includes/deepstream_perf.h` | 71% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_perf.h` | 9.1.1 | `apps/common/includes/deepstream_perf.h` | 71% | Apache-2.0 | the same | | |
@@ -324,6 +372,14 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_dsexample.h` | 8.0.0 | `apps/apps-common/includes/deepstream_dsexample.h` | 66% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_dsexample.h` | 9.1.1 | `apps/common/includes/deepstream_dsexample.h` | 66% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_dsexample.h` | 9.2.0 | `apps/common/includes/deepstream_dsexample.h` | 66% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 66% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 7% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 66% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 7% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 65% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 65% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 63% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 10% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 63% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 10% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 64% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 64% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_primary_gie_bin.c` | 61% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_primary_gie_bin.c` | 52% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | 9.1.1 | `apps/common/src/deepstream_primary_gie_bin.c` | 52% | Apache-2.0 | the same | | |
@@ -332,6 +388,10 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream_perf.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_perf.c` | 58% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream_perf.cpp` | 9.1.1 | `apps/common/src/deepstream_perf.c` | 58% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream_perf.cpp` | 9.2.0 | `apps/common/src/deepstream_perf.c` | 58% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 19% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 19% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | Apache-2.0 | the same | | |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | MIT | the same | | |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | MIT | the same | | |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 58% | Apache-2.0 | the same | | |
@@ -477,4 +537,4 @@ releases, and each release is searched whole.
 | `src/apps/hstream-cli/PipelineApp.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
 | `src/apps/hstream-cli/PipelineApp.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
 
-75 files are followed through 4 releases.
+90 files are followed through 4 releases.
