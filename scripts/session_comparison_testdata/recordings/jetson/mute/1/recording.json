@@ -2,12 +2,12 @@
   "format": 2,
   "session": {
     "name": "mute",
-    "sha256": "58d84e765d6b20b9c966226c443e9128009a5149a6eccffcc9baaef759ffb37f",
+    "sha256": "43811a921df675f6825b543833ee4009dc8de48557f97cda5837b8fd42cbe656",
     "description": "The mute command under a render sink without a window: mute, a seek, and the sound back on; then a value the command does not take, and the pipeline's graph as the seek left it."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-26T05:14:51Z",
+  "started": "2026-12-26T10:23:33Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
@@ -41,7 +41,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "1217169",
+    "HSTREAM_UI_PARENT_PID": "1634479",
     "HSTREAM_RENDER_AUDIO_MUTED": "0"
   },
   "roots": {
@@ -59,90 +59,90 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 1217172,
+  "process": 1634490,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
-      "line": 280,
-      "seconds": 10.741
+      "line": 278,
+      "seconds": 11.576
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
-      "line": 291,
-      "seconds": 18.415
+      "line": 289,
+      "seconds": 19.487
     },
     {
       "step": "send \"@set-render-audio-muted 1\\n\"",
       "outcome": "sent",
-      "seconds": 18.416
+      "seconds": 19.487
     },
     {
       "step": "wait /^HSTREAM_RENDER_AUDIO muted=1 / within 30 s",
       "outcome": "matched",
-      "line": 295,
-      "seconds": 18.42
+      "line": 293,
+      "seconds": 19.52
     },
     {
       "step": "send \"@seek 10000000000 1\\n\"",
       "outcome": "sent",
-      "seconds": 18.421
+      "seconds": 19.52
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
       "outcome": "matched",
-      "line": 345,
-      "seconds": 22.167
+      "line": 343,
+      "seconds": 23.395
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
-      "line": 347,
-      "seconds": 24.521
+      "line": 345,
+      "seconds": 25.67
     },
     {
       "step": "send \"@set-render-audio-muted 0\\n\"",
       "outcome": "sent",
-      "seconds": 24.521
+      "seconds": 25.67
     },
     {
       "step": "wait /^HSTREAM_RENDER_AUDIO muted=0 / within 30 s",
       "outcome": "matched",
-      "line": 351,
-      "seconds": 24.565
+      "line": 349,
+      "seconds": 25.674
     },
     {
       "step": "send \"@set-render-audio-muted 2\\n\"",
       "outcome": "sent",
-      "seconds": 24.565
+      "seconds": 25.674
     },
     {
       "step": "wait /^runtime command failed: set-render-audio-muted/ within 30 s",
       "outcome": "matched",
-      "line": 353,
-      "seconds": 24.601
+      "line": 351,
+      "seconds": 25.71
     },
     {
       "step": "send \"@inspect-pipeline 9 0 2\\n\"",
       "outcome": "sent",
-      "seconds": 24.602
+      "seconds": 25.71
     },
     {
       "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":9[,}]/ within 30 s",
       "outcome": "matched",
-      "line": 356,
-      "seconds": 24.644
+      "line": 354,
+      "seconds": 25.752
     },
     {
       "step": "send \"q\"",
       "outcome": "sent",
-      "seconds": 24.644
+      "seconds": 25.752
     },
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 26.831
+      "seconds": 27.907
     }
   ],
   "end": "status 0",

@@ -1,99 +1,99 @@
-HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798261940809100225-hstream-cli-LHVVBw
+HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798280042986195679-hstream-cli-t6WQix
 
-HSTREAM_TIMING scope=startup step=process ms=327.9
+HSTREAM_TIMING scope=startup step=process ms=335.2
 
-HSTREAM_TIMING scope=startup step=runtime-init ms=434.9
+HSTREAM_TIMING scope=startup step=runtime-init ms=340.6
 
 HSTREAM_STARTUP stage=assets message=Checking pretrained assets
 
-HSTREAM_TIMING scope=startup step=assets ms=340.1
+HSTREAM_TIMING scope=startup step=assets ms=343.5
 
 HSTREAM_STARTUP stage=configuration message=Loading game configuration and saved Left/Right video assignments
 
-HSTREAM_TIMING scope=startup step=configuration ms=82.7
+HSTREAM_TIMING scope=startup step=configuration ms=83.6
 
 HSTREAM_STARTUP stage=stitching message=Discovering source chapters and validating saved stitching artifacts
 Auto: using the saved experiment optics snapshot.
 
-HSTREAM_TIMING scope=startup step=optics ms=1.4
+HSTREAM_TIMING scope=startup step=optics ms=2.1
 
-HSTREAM_TIMING scope=startup step=artifacts ms=1909.9
+HSTREAM_TIMING scope=startup step=artifacts ms=1849.9
 
-HSTREAM_TIMING scope=startup step=roles ms=45.2 detail=reused
+HSTREAM_TIMING scope=startup step=roles ms=42.7 detail=reused
 
 HSTREAM_TIMING scope=startup step=sync ms=0.1 detail=reused
-[hevc_cuvid @ 0xaaaae70a0050] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae70a0050] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae70a0050] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae70a0050] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7608a60] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7608a60] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7608a60] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7608a60] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7d4b070] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7d4b070] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7d4b070] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7d4b070] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae6de8690] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6de8690] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae6de8690] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6de8690] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7a88a20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7a88a20] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7a88a20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7a88a20] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7c257f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7c257f0] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7c257f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7c257f0] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae71df8f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae71df8f0] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae71df8f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae71df8f0] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae70a0050] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae70a0050] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae70a0050] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae70a0050] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7608a60] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7608a60] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7608a60] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7608a60] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7d4b070] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7d4b070] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7d4b070] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7d4b070] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae6de8690] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6de8690] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae6de8690] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6de8690] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae7a88a20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7a88a20] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7a88a20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7a88a20] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaaae7c5fc70] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab0008c050] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab0008c050] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab0008c050] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab0008c050] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00c328f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00c328f0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00c328f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00c328f0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00aa0e20] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00aa0e20] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00aa0e20] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00aa0e20] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaaaffdd4690] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffdd4690] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaaaffdd4690] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffdd4690] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00691240] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00691240] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00691240] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00691240] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00de02a0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00de02a0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00de02a0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00de02a0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00be54f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00be54f0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00be54f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00be54f0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab0008c050] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab0008c050] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab0008c050] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab0008c050] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00c328f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00c328f0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00c328f0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00c328f0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00aa0e20] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00aa0e20] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00aa0e20] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00aa0e20] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaaaffdd4690] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffdd4690] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaaaffdd4690] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffdd4690] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00691240] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00691240] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00691240] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00691240] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xaaab00626850] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
 
-HSTREAM_TIMING scope=startup step=source-format ms=180.7
+HSTREAM_TIMING scope=startup step=source-format ms=183.0
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
 NvMMLiteOpen : Block : BlockType = 279 
@@ -139,7 +139,7 @@ Opening in BLOCKING MODE
 
 HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
 
-HSTREAM_TIMING scope=startup step=bit-depth ms=4321.3 detail=probed 14
+HSTREAM_TIMING scope=startup step=bit-depth ms=4705.1 detail=probed 14
 Enabled bins: 
   ds-fieldmask
   ds-playtracker
@@ -152,7 +152,7 @@ Enabled bins:
   source1
   tracker
 
-HSTREAM_TIMING scope=startup step=stitching ms=6890.8
+HSTREAM_TIMING scope=startup step=stitching ms=7249.5
 
 HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
 TensorRT engine cache hit: "/tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine"
@@ -160,7 +160,7 @@ Warning: Unrecognized key in YAML: subtle_event_drawing
 Warning: Unrecognized key in YAML: complete_configuration
 Warning: Unrecognized key in YAML: plugin_type
 
-HSTREAM_TIMING scope=startup step=models ms=305.5
+HSTREAM_TIMING scope=startup step=models ms=317.0
 
 HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
@@ -176,26 +176,26 @@ Successfully linked pad "hmaudio_uri_src_sub_bin1_0" to pad "hmaudio_uri_src_sub
 plugin_type: playcropper
 plugin_type: vpplaytracker
 plugin_type: hmstitcher
-[hevc_cuvid @ 0xaaaae7c257f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7c257f0] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xffff24004050] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae7c257f0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae7c257f0] Failed loading nvcuvid.
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xffff24004050] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xaaaae6e4f940] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xaaaae6e4f940] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaab00de02a0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00de02a0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xffff2c095cb0] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaab00de02a0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaab00de02a0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xffff2c095cb0] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xaaaaffe3b940] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xaaaaffe3b940] Failed loading nvcuvid.
 
-HSTREAM_TIMING scope=startup step=pipeline ms=323.9
+HSTREAM_TIMING scope=startup step=pipeline ms=309.1
 
 HSTREAM_STARTUP stage=video message=Opening video sources and preparing output branches
 
-HSTREAM_TIMING scope=stitcher step=load-source-check ms=317.6
+HSTREAM_TIMING scope=stitcher step=load-source-check ms=319.1
 
-HSTREAM_TIMING scope=stitcher step=load-snapshot ms=47.5 detail=pinned files
+HSTREAM_TIMING scope=stitcher step=load-snapshot ms=40.0 detail=pinned files
 
-HSTREAM_TIMING scope=stitcher step=load-masks ms=354.6
+HSTREAM_TIMING scope=stitcher step=load-masks ms=412.3
 
 HSTREAM_TIMING scope=stitcher step=load-verify ms=0.2
 hmstitcher: using RGB10A2 input with fp16 stitch compute (fused unpack/remap)
@@ -203,20 +203,20 @@ Stitched canvas size: 12348 x 3258
 
 HSTREAM_STITCHER class=CudaStitchPano cameras=2
 
-HSTREAM_TIMING scope=stitcher step=load-gpu ms=370.4
+HSTREAM_TIMING scope=stitcher step=load-gpu ms=545.8
 Stitched canvas size: 12348 x 3258
 gstnvtracker: Loading low-level lib at /opt/nvidia/deepstream/deepstream-9.2/lib/libnvds_nvmultiobjecttracker.so
 [NvMultiObjectTracker] Initialized
 Setting min object dimensions as 16x16 instead of 1x1 to support VIC compute mode.
-0:00:10.163621123 [34m1208913[00m 0xaaaae742f130 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine
-0:00:10.163724196 [34m1208913[00m 0xaaaae742f130 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine
-0:00:10.173071680 [34m1208913[00m 0xaaaae742f130 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/config_infer_yolov8m_hockey_roles.e01ee3345208303cb6f0092cfcb6b0e27d17d1260d5d208d29277194fa3a8420.runtime.yaml sucessfully
-NvMMLiteOpen : Block : BlockType = 279 
+0:00:10.610152473 [33m1624400[00m 0xaaab00e9ec00 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine
+0:00:10.610254586 [33m1624400[00m 0xaaab00e9ec00 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine
+0:00:10.618649851 [33m1624400[00m 0xaaab00e9ec00 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/tensorrt/094091b5e6568e39-468cc9a7003a933a-Orin/config_infer_yolov8m_hockey_roles.70e43ec7da9ff47497c74bb2ed9fccc2edeca6aba1e70bdc97c6d5c7a7d8e739.runtime.yaml sucessfully
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
+NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:10.226147069 [34m1208913[00m 0xffff28005e50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:10.226174749 [34m1208913[00m 0xffff28005e50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.668822435 [33m1624400[00m 0xffff30001c50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.668846499 [33m1624400[00m 0xffff30001c50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 INFO: [FullDims Engine Info]: layers num: 2
 0   INPUT  kFLOAT input           3x736x1984      min: 1x3x736x1984    opt: 2x3x736x1984    Max: 2x3x736x1984    
 1   OUTPUT kFLOAT output          29946x6         min: 0               opt: 0               Max: 0               
@@ -229,13 +229,13 @@ URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:10.361623931 [34m1208913[00m 0xffff28004f20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:10.361665403 [34m1208913[00m 0xffff28004f20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.800368957 [33m1624400[00m 0xffff30001b30 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.800395453 [33m1624400[00m 0xffff30001b30 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
 
-HSTREAM_TIMING scope=startup step=video ms=2087.2
+HSTREAM_TIMING scope=startup step=video ms=2263.5
 
 HSTREAM_STARTUP stage=decoding message=Starting decoders and waiting for the first frame
 
@@ -269,26 +269,26 @@ Runtime commands:
 	@set-property <element> <property=value>: Set an allowlisted runtime GStreamer property
 	@set-properties <element property=value;...>: Atomically set allowlisted runtime properties
 
-NvMMLiteBlockCreate : Block : BlockType = 279 
 ** INFO: <bus_callback:522>: Pipeline ready
 
+NvMMLiteBlockCreate : Block : BlockType = 279 
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
 ** INFO: <bus_callback:509>: Pipeline running
 
-0:00:10.488798283 [34m1208913[00m 0xffff28005e50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:10.488829387 [34m1208913[00m 0xffff28005e50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.931280335 [33m1624400[00m 0xffff30001c50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:10.931306703 [33m1624400[00m 0xffff30001c50 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
-HSTREAM_TIMING scope=startup step=first-batch ms=1525.6
+HSTREAM_TIMING scope=startup step=first-batch ms=1486.3
 
 **PERF:  Output FPS (Avg)	Progress	Remaining	ETA	Speed	
 **PERF:  0.00 (0.00)	
 Scoreboard overlay disabled by config reload
 
-HSTREAM_PROGRESS processed_ns=667333334 total_ns=5187457837505 remaining_ns=5186790504171 eta_ns=unknown speed_x=0.000000 fps=8.966483 fps_avg=8.820213 fraction=0.000129 stage=0 instance=aggregate instances=1 generation=0 topology=1
-**PERF:  8.97 (8.82)	 | Video 00:00:00/01:26:27 | Left 01:26:26 | ETA --:--:-- | warming up | [------------------------] 0.0%
+HSTREAM_PROGRESS processed_ns=567233334 total_ns=5187457837505 remaining_ns=5186890604171 eta_ns=unknown speed_x=0.000000 fps=8.112586 fps_avg=8.032633 fraction=0.000109 stage=0 instance=aggregate instances=1 generation=0 topology=1
+**PERF:  8.11 (8.03)	 | Video 00:00:00/01:26:27 | Left 01:26:26 | ETA --:--:-- | warming up | [------------------------] 0.0%
 
 
 HSTREAM_SEEK_PHASE phase=sources-stop
@@ -302,17 +302,17 @@ gstnvtracker: Successfully removed stream 1.
 HSTREAM_SEEK_TRACKER source=last-position
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 
-HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=432
+HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=473
 
 HSTREAM_SEEK_RECREATION status=published generation=1
 
 HSTREAM_PIPELINE_INSPECTOR {"version":1,"kind":"session","requestId":0,"status":"ok","stage":0,"generation":2,"toneControlsVersion":1}
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteOpen : Block : BlockType = 279 
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
 Opening in BLOCKING MODE 
@@ -322,8 +322,8 @@ URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:20.017729161
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:19.540141334 [34m1208913[00m 0xffff28008bf0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:19.540173111 [34m1208913[00m 0xffff28008bf0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:19.922119610 [33m1624400[00m 0xffff300091f0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:19.922152442 [33m1624400[00m 0xffff300091f0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
@@ -331,17 +331,17 @@ URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
 
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:19.730852653 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:19.730895054 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:20.097660978 [33m1624400[00m 0xffff30000e40 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:20.097698098 [33m1624400[00m 0xffff30000e40 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
 HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok
 
-HSTREAM_SEEK_TIMING generation=1 elapsed_ms=3243 source_pts_ns=0
+HSTREAM_SEEK_TIMING generation=1 elapsed_ms=3470 source_pts_ns=0
 
 HSTREAM_SEEK status=ok generation=1 position_ns=20000000000
 
-HSTREAM_PROGRESS processed_ns=20383716667 total_ns=5187457837505 remaining_ns=5167074120838 eta_ns=unknown speed_x=0.000000 fps=3.902232 fps_avg=8.563451 fraction=0.003929 stage=0 instance=aggregate instances=1 generation=0 topology=2
-**PERF:  3.90 (8.56)	 | Video 00:00:20/01:26:27 | Left 01:26:07 | ETA --:--:-- | warming up | [------------------------] 0.4%
+HSTREAM_PROGRESS processed_ns=20316983333 total_ns=5187457837505 remaining_ns=5167140854172 eta_ns=unknown speed_x=0.000000 fps=3.214272 fps_avg=7.567441 fraction=0.003917 stage=0 instance=aggregate instances=1 generation=0 topology=2
+**PERF:  3.21 (7.57)	 | Video 00:00:20/01:26:27 | Left 01:26:07 | ETA --:--:-- | warming up | [------------------------] 0.4%
 
 
 HSTREAM_SEEK_PHASE phase=sources-stop
@@ -355,7 +355,13 @@ gstnvtracker: Successfully removed stream 1.
 HSTREAM_SEEK_TRACKER source=last-position
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 
-HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=389
+HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=459
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+Opening in BLOCKING MODE 
+Opening in BLOCKING MODE 
 
 HSTREAM_SEEK_RECREATION status=published generation=2
 
@@ -364,19 +370,15 @@ WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-Opening in BLOCKING MODE 
-Opening in BLOCKING MODE 
+0:00:25.730429155 [33m1624400[00m 0xffff30000f00 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:25.730603525 [33m1624400[00m 0xffff30000f00 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:25.510954022 [34m1208913[00m 0xffff28001520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:25.510989350 [34m1208913[00m 0xffff28001520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:26.143930312 [33m1624400[00m 0xffff30001520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:26.143961608 [33m1624400[00m 0xffff30001520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
@@ -384,17 +386,17 @@ URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
 
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:25.659522800 [34m1208913[00m 0xffff28006d80 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:25.659560656 [34m1208913[00m 0xffff28006d80 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:26.286812772 [33m1624400[00m 0xffff30000f00 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:26.286861028 [33m1624400[00m 0xffff30000f00 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
 HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok
 
-HSTREAM_SEEK_TIMING generation=2 elapsed_ms=3228 source_pts_ns=0
+HSTREAM_SEEK_TIMING generation=2 elapsed_ms=3464 source_pts_ns=0
 
 HSTREAM_SEEK status=ok generation=2 position_ns=0
 
-HSTREAM_PROGRESS processed_ns=333666667 total_ns=5187457837505 remaining_ns=5187124170838 eta_ns=unknown speed_x=0.000000 fps=3.481269 fps_avg=8.017627 fraction=0.000064 stage=0 instance=aggregate instances=1 generation=0 topology=3
-**PERF:  3.48 (8.02)	 | Video 00:00:00/01:26:27 | Left 01:26:27 | ETA --:--:-- | warming up | [------------------------] 0.0%
+HSTREAM_PROGRESS processed_ns=283616667 total_ns=5187457837505 remaining_ns=5187174220838 eta_ns=unknown speed_x=0.000000 fps=2.757446 fps_avg=6.990857 fraction=0.000055 stage=0 instance=aggregate instances=1 generation=0 topology=3
+**PERF:  2.76 (6.99)	 | Video 00:00:00/01:26:27 | Left 01:26:27 | ETA --:--:-- | warming up | [------------------------] 0.0%
 
 
 HSTREAM_SEEK_PHASE phase=sources-stop
@@ -408,7 +410,13 @@ gstnvtracker: Successfully removed stream 1.
 HSTREAM_SEEK_TRACKER source=last-position
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 
-HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=438
+HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=441
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+Opening in BLOCKING MODE 
+Opening in BLOCKING MODE 
 
 HSTREAM_SEEK_RECREATION status=published generation=3
 
@@ -417,21 +425,13 @@ WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:31.215516113 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:31.215550034 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
-Opening in BLOCKING MODE 
-Opening in BLOCKING MODE 
 Opening in BLOCKING MODE 
 URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:30.017729161
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:31.448061305 [34m1208913[00m 0xffff280086d0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:31.448107322 [34m1208913[00m 0xffff280086d0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:32.163589170 [33m1624400[00m 0xffff30001080 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:32.163638738 [33m1624400[00m 0xffff30001080 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:30.000000000
@@ -439,32 +439,32 @@ URI-playlist source 1 selected chapter 0 at local position 0:01:30.000000000
 
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:31.581756384 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:31.581799553 [34m1208913[00m 0xffff28005430 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:32.297373092 [33m1624400[00m 0xffff30002520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:32.297408420 [33m1624400[00m 0xffff30002520 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
 HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok
 
-HSTREAM_SEEK_TIMING generation=3 elapsed_ms=3181 source_pts_ns=0
+HSTREAM_SEEK_TIMING generation=3 elapsed_ms=3312 source_pts_ns=0
 
 HSTREAM_SEEK status=ok generation=3 position_ns=30000000000
 
-HSTREAM_PROGRESS processed_ns=30417083333 total_ns=5187457837505 remaining_ns=5157040754172 eta_ns=unknown speed_x=0.000000 fps=4.046007 fps_avg=8.036322 fraction=0.005864 stage=0 instance=aggregate instances=1 generation=0 topology=4
-**PERF:  4.05 (8.04)	 | Video 00:00:30/01:26:27 | Left 01:25:57 | ETA --:--:-- | warming up | [------------------------] 0.6%
+HSTREAM_PROGRESS processed_ns=30333666666 total_ns=5187457837505 remaining_ns=5157124170839 eta_ns=unknown speed_x=0.000000 fps=3.249488 fps_avg=6.796949 fraction=0.005848 stage=0 instance=aggregate instances=1 generation=0 topology=4
+**PERF:  3.25 (6.80)	 | Video 00:00:30/01:26:27 | Left 01:25:57 | ETA --:--:-- | warming up | [------------------------] 0.6%
 
 
 HSTREAM_SEEK_PHASE phase=sources-stop
 
 HSTREAM_SEEK_PHASE phase=sources-create
-[hevc_cuvid @ 0xfffde001fc20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xfffde001fc20] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xfffe249a06e0] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xfffde001fc20] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xfffde001fc20] Failed loading nvcuvid.
-[hevc_cuvid @ 0xfffde000aeb0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xfffde000aeb0] Failed loading nvcuvid.
-[mov,mp4,m4a,3gp,3g2,mj2 @ 0xfffe249a06e0] Failed to open codec in avformat_find_stream_info
-[hevc_cuvid @ 0xfffde000aeb0] Cannot load cuvidCreateDecoder
-[hevc_cuvid @ 0xfffde000aeb0] Failed loading nvcuvid.
+[hevc_cuvid @ 0xfffdec008900] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xfffdec008900] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xfffdfc9acf00] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xfffdec008900] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xfffdec008900] Failed loading nvcuvid.
+[hevc_cuvid @ 0xfffdec008ce0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xfffdec008ce0] Failed loading nvcuvid.
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0xfffdfc9acf00] Failed to open codec in avformat_find_stream_info
+[hevc_cuvid @ 0xfffdec008ce0] Cannot load cuvidCreateDecoder
+[hevc_cuvid @ 0xfffdec008ce0] Failed loading nvcuvid.
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 gstnvtracker: Successfully removed stream from low level tracker with Id 0.
 gstnvtracker: Successfully removed stream 0.
@@ -473,13 +473,7 @@ gstnvtracker: Successfully removed stream 1.
 HSTREAM_SEEK_TRACKER source=last-position
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 
-HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=370
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteOpen : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-NvMMLiteBlockCreate : Block : BlockType = 279 
-Opening in BLOCKING MODE 
-Opening in BLOCKING MODE 
+HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=512
 
 HSTREAM_SEEK_RECREATION status=published generation=4
 
@@ -488,13 +482,21 @@ WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteOpen : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+NvMMLiteBlockCreate : Block : BlockType = 279 
+0:00:38.125710537 [33m1624400[00m 0xffff30001b90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:38.125758442 [33m1624400[00m 0xffff30001b90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+Opening in BLOCKING MODE 
+Opening in BLOCKING MODE 
 Opening in BLOCKING MODE 
 URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 1 at local position 0:00:11.249729161
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:37.318699593 [34m1208913[00m 0xffff28004f20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:37.318732137 [34m1208913[00m 0xffff28004f20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:38.465054990 [33m1624400[00m 0xffff30000f60 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:38.465112366 [33m1624400[00m 0xffff30000f60 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 1 at local position 0:00:11.232000000
@@ -502,17 +504,17 @@ URI-playlist source 1 selected chapter 1 at local position 0:00:11.232000000
 
 NvMMLiteOpen : Block : BlockType = 279 
 NvMMLiteBlockCreate : Block : BlockType = 279 
-0:00:37.466069741 [34m1208913[00m 0xffff28005940 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:37.466103053 [34m1208913[00m 0xffff28005940 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:38.631028693 [33m1624400[00m 0xffff30001b90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:38.631086101 [33m1624400[00m 0xffff30001b90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
 HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok
 
-HSTREAM_SEEK_TIMING generation=4 elapsed_ms=1733 source_pts_ns=0
+HSTREAM_SEEK_TIMING generation=4 elapsed_ms=2244 source_pts_ns=0
 
 HSTREAM_SEEK status=ok generation=4 position_ns=720000000000
 
-HSTREAM_PROGRESS processed_ns=720583916667 total_ns=5187457837505 remaining_ns=4466873920838 eta_ns=unknown speed_x=0.000000 fps=5.910974 fps_avg=8.026951 fraction=0.138909 stage=0 instance=aggregate instances=1 generation=0 topology=5
-**PERF:  5.91 (8.03)	 | Video 00:12:00/01:26:27 | Left 01:14:26 | ETA --:--:-- | warming up | [===---------------------] 13.9%
+HSTREAM_PROGRESS processed_ns=720433766667 total_ns=5187457837505 remaining_ns=4467024070838 eta_ns=unknown speed_x=0.000000 fps=4.190807 fps_avg=6.657384 fraction=0.138880 stage=0 instance=aggregate instances=1 generation=0 topology=5
+**PERF:  4.19 (6.66)	 | Video 00:12:00/01:26:27 | Left 01:14:27 | ETA --:--:-- | warming up | [===---------------------] 13.9%
 
 ** INFO: <bus_callback:515>: Pipeline paused
 
@@ -523,10 +525,11 @@ HSTREAM_SEEK status=rejected generation=5 reason=pipeline-not-playing
 ** INFO: <bus_callback:509>: Pipeline running
 
 
-HSTREAM_PROGRESS processed_ns=721451450000 total_ns=5187457837505 remaining_ns=4466006387505 eta_ns=26373473268837 speed_x=0.169337 fps=8.700209 fps_avg=8.239382 fraction=0.139076 stage=0 instance=aggregate instances=1 generation=0 topology=5
-**PERF:  8.70 (8.24)	 | Video 00:12:01/01:26:27 | Left 01:14:26 | ETA 07:19:33 | 0.17x | [===---------------------] 13.9%
+HSTREAM_PROGRESS processed_ns=721167833333 total_ns=5187457837505 remaining_ns=4466290004172 eta_ns=31177439366219 speed_x=0.143254 fps=7.425775 fps_avg=6.871319 fraction=0.139021 stage=0 instance=aggregate instances=1 generation=0 topology=5
+**PERF:  7.43 (6.87)	 | Video 00:12:01/01:26:27 | Left 01:14:26 | ETA 08:39:37 | 0.14x | [===---------------------] 13.9%
 
+NVMMLITE_NVVIDEODEC, <cbAllocPictureBuffer, 5194> ErrorInfo = VideoErrorInfo_OutputBufferUnavailable cctx = 0x2c15ecf0
 nvstreammux: Successfully handled EOS for source_id=0
 nvstreammux: Successfully handled EOS for source_id=1
-HSTREAM_PLAYER_OVERLAY renders=227 launches=227 upload-bytes=1159328 device-bytes=6586368 suppressed=0 rejected-commands=0
+HSTREAM_PLAYER_OVERLAY renders=198 launches=198 upload-bytes=1048896 device-bytes=6586368 suppressed=0 rejected-commands=0
 App run successful

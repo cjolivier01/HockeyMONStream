@@ -1,5 +1,5 @@
 session
-  desktop-play
+  desktop-camera
   launched as the desktop launches
   argument -g
   argument session
@@ -8,7 +8,7 @@ session
   argument --show
   argument --start-time=60
   argument --ui-preview-windows={windows}
-  argument --ui-preview-active=program
+  argument --ui-preview-active=source1
   argument --options=pipeline.hmaudio.enable=1
   argument --options=telemetry.enabled=0
   windows program stitched source0 source1
@@ -16,42 +16,12 @@ session
   environment HSTREAM_UI_PREVIEW_OVERLAYS=
   environment HSTREAM_UI_PREVIEW_RINK_MAP=0
 steps
-  1 wait /^HSTREAM_PREVIEW channel=program status=ready generation=2 / within 300 s: matched
+  1 wait /^HSTREAM_PREVIEW channel=source1 status=(ready|failed) generation=2 / within 300 s: matched
   2 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
-  3 send "@process-pause 1\n": sent
-  4 wait /^HSTREAM_PROCESS_PAUSE status=prepared generation=1$/ within 30 s: matched
-  5 signal STOP: sent
-  6 idle 1 s: done
-  7 signal CONT: sent
-  8 send "@process-resume 1\n": sent
-  9 wait /^HSTREAM_PROCESS_PAUSE status=resumed generation=1$/ within 30 s: matched
-  10 send "@reset-progress-rate 1\n": sent
-  11 wait /^HSTREAM_PROGRESS status=reset generation=1 / within 30 s: matched
-  12 send "@seek 20000000000 1\n": sent
-  13 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 120 s: matched
-  14 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
-  15 send "@set-preview-active stitched 3\n": sent
-  16 wait /^HSTREAM_PREVIEW channel=stitched status=activated generation=3 / within 30 s: matched
-  17 wait /^HSTREAM_PREVIEW channel=stitched status=(ready|failed) generation=3 / within 60 s: matched
-  18 send "@set-preview-active source0 4\n": sent
-  19 wait /^HSTREAM_PREVIEW channel=source0 status=activated generation=4 / within 30 s: matched
-  20 wait /^HSTREAM_PREVIEW channel=source0 status=(ready|failed) generation=4 / within 60 s: matched
-  21 send "@set-preview-overlays 1 1 1 1\n": sent
-  22 wait /^HSTREAM_PREVIEW_OVERLAYS status=\w+ generation=1 / within 30 s: matched
-  23 send "@set-player-drawing 1 0\n": sent
-  24 wait /^HSTREAM_PLAYER_DRAWING status=\w+ generation=1 / within 30 s: matched
-  25 send "@set-property playcropper0 exposure=0.1\n": sent
-  26 wait /^runtime property playcropper0 exposure=/ within 30 s: matched
-  27 send "@set-property nosuch0 exposure=0.1\n": sent
-  28 wait /^runtime command failed: .*nosuch0/ within 30 s: matched
-  29 send "@set-preview-active none 5\n": sent
-  30 wait /^HSTREAM_PREVIEW channel=none status=deactivated generation=5 / within 30 s: matched
-  31 send "@set-preview-active program 6\n": sent
-  32 wait /^HSTREAM_PREVIEW channel=program status=(ready|failed) generation=6 / within 60 s: matched
-  33 send "@inspect-pipeline 7 0 2\n": sent
-  34 wait /^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]/ within 30 s: matched
-  35 send "q": sent
-  36 exit within 120 s: ended
+  3 send "@inspect-pipeline 7 0 1\n": sent
+  4 wait /^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]/ within 30 s: matched
+  5 send "q": sent
+  6 exit within 120 s: ended
 end
   status 0
 records
@@ -114,59 +84,17 @@ records
   HSTREAM_TIMING scope=startup step=decoding ms=*
   HSTREAM_STARTUP stage=frames message=Pipeline is running; waiting for the first processed frame
   HSTREAM_PIPELINE_INSPECTOR {"generation":1,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
-  HSTREAM_PREVIEW_RUNTIME status=ready channel=program generation=2
-  HSTREAM_PREVIEW channel=program status=activated generation=2 message=GPU preview branch re-armed
+  HSTREAM_PREVIEW_RUNTIME status=ready channel=source1 generation=2
+  HSTREAM_PREVIEW channel=source1 status=activated generation=2 message=GPU preview branch re-armed
   ** INFO: <*>: Pipeline ready
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   ** INFO: <*>: Pipeline running
   HSTREAM_TIMING scope=startup step=first-batch ms=*
-  HSTREAM_PREVIEW channel=program status=initialized generation=2 message=GPU-resident renderer ready
-  HSTREAM_PREVIEW channel=program status=ready generation=2 message=first GPU frame presented resolution=5792x3258
+  HSTREAM_PREVIEW channel=source1 status=initialized generation=2 message=GPU-resident renderer ready
+  HSTREAM_PREVIEW channel=source1 status=ready generation=2 message=first GPU frame presented resolution=7680x4320
   HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
-  HSTREAM_PROCESS_PAUSE status=prepared generation=1
-  HSTREAM_PROCESS_PAUSE status=resumed generation=1
-  HSTREAM_PROGRESS status=reset generation=1 stage=0 instance=aggregate instances=1
-  HSTREAM_SEEK_PHASE phase=sources-stop
-  HSTREAM_SEEK_PHASE phase=sources-create
-  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
-  gstnvtracker: Successfully removed stream 0.
-  gstnvtracker: Successfully removed stream 1.
-  HSTREAM_SEEK_TRACKER source=last-position
-  HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=536870912 routes=4
-  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
-  HSTREAM_SEEK_RECREATION status=published generation=1
-  HSTREAM_PIPELINE_INSPECTOR {"generation":2,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
-  URI-playlist source 0 reset NVIDIA decoder after preroll seek
-  URI-playlist source 0 selected chapter 0 at local position 0:01:20.017729161
-  URI-playlist source 1 reset NVIDIA decoder after preroll seek
-  URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
-  HSTREAM_PREVIEW_RESOLUTION name=source0_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
-  HSTREAM_PREVIEW_RESOLUTION name=source1_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
-  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  ** INFO: <*>: Pipeline running
-  HSTREAM_SEEK_TIMING generation=1 elapsed_ms=* source_pts_ns=0
-  HSTREAM_SEEK status=ok generation=1 position_ns=20000000000
-  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=1 topology=2
-  HSTREAM_PREVIEW channel=program status=deactivated generation=3 message=GPU renderer released and quiesced
-  HSTREAM_PREVIEW channel=stitched status=activated generation=3 message=GPU preview branch activated
-  HSTREAM_PREVIEW channel=stitched status=failed generation=3 message=downstream preview flow failed: error
-  HSTREAM_PREVIEW channel=stitched status=deactivated generation=4 message=GPU renderer released and quiesced
-  HSTREAM_PREVIEW channel=source0 status=activated generation=4 message=GPU preview branch activated
-  HSTREAM_PREVIEW channel=source0 status=initialized generation=4 message=GPU-resident renderer ready
-  HSTREAM_PREVIEW channel=source0 status=ready generation=4 message=first GPU frame presented resolution=7680x4320
-  HSTREAM_PREVIEW_OVERLAYS status=applied generation=1 players=1 play=1 rink=1
-  HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=0
-  runtime property playcropper0 exposure=0.1
-  runtime command failed: property is not live-mutable here: nosuch0.exposure
-  HSTREAM_PREVIEW channel=source0 status=deactivated generation=5 message=GPU renderer released and quiesced
-  HSTREAM_PREVIEW channel=none status=deactivated generation=5 message=all GPU preview branches are inactive
-  HSTREAM_PREVIEW channel=program status=activated generation=6 message=GPU preview branch activated
-  HSTREAM_PREVIEW channel=program status=initialized generation=6 message=GPU-resident renderer ready
-  HSTREAM_PREVIEW_OVERLAY channel=program rink-mask={game}/_hockeymon/rink_mask_0.png status=loaded
-  HSTREAM_PREVIEW channel=program status=ready generation=6 message=first GPU frame presented resolution=5792x3258
-  HSTREAM_PIPELINE_INSPECTOR {"elements":109,"generation":2,"kind":"graph","links":91,"requestId":7,"stage":0,"status":"ok","version":1}
+  HSTREAM_PIPELINE_INSPECTOR {"elements":109,"generation":1,"kind":"graph","links":91,"requestId":7,"stage":0,"status":"ok","version":1}
     element pipeline appIndex=0 bin=true factory=pipeline state=PLAYING type=GstPipeline
     element pipeline/common_analytics_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/demuxer appIndex=0 bin=false factory=hstreambatchdemux state=PLAYING type=GstHStreamBatchDemux
@@ -206,7 +134,7 @@ records
     element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux# appIndex=0 bin=false factory=qtdemux state=PLAYING type=GstQTDemux
     element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/typefind appIndex=0 bin=false factory=typefind state=PLAYING type=GstTypeFindElement
     element pipeline/multi_src_bin/src_sub_bin0/src_elem/source appIndex=0 bin=false factory=filesrc state=PLAYING type=GstFileSrc
-    element pipeline/multi_src_bin/src_sub_bin0/tee2 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/multi_src_bin/src_sub_bin0/tee0 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/multi_src_bin/src_sub_bin0/uri_audio_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/multi_src_bin/src_sub_bin1 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
     element pipeline/multi_src_bin/src_sub_bin1/fakequeue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
@@ -229,7 +157,7 @@ records
     element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux# appIndex=0 bin=false factory=qtdemux state=PLAYING type=GstQTDemux
     element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/typefind appIndex=0 bin=false factory=typefind state=PLAYING type=GstTypeFindElement
     element pipeline/multi_src_bin/src_sub_bin1/src_elem/source appIndex=0 bin=false factory=filesrc state=PLAYING type=GstFileSrc
-    element pipeline/multi_src_bin/src_sub_bin1/tee3 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/multi_src_bin/src_sub_bin1/tee1 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/multi_src_bin/src_sub_bin1/uri_audio_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/playcropper_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
     element pipeline/playcropper_bin/playcropper0 appIndex=0 bin=false factory=hmstitcher state=PLAYING type=GstVideoPrep
@@ -304,10 +232,10 @@ records
     link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux#:video_0 -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue#:sink_0
     link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/typefind:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux#:sink
     link pipeline/multi_src_bin/src_sub_bin0/src_elem/source:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#:sink
-    link pipeline/multi_src_bin/src_sub_bin0/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin0/tee2:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin0/tee0:sink
     link pipeline/multi_src_bin/src_sub_bin0/src_elem:src_1 -> pipeline/multi_src_bin/src_sub_bin0/uri_audio_tee:sink
-    link pipeline/multi_src_bin/src_sub_bin0/tee2:src_0 -> pipeline/multi_src_bin/src_sub_bin0/queue:sink
-    link pipeline/multi_src_bin/src_sub_bin0/tee2:src_1 -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_ingress_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin0/tee0:src_0 -> pipeline/multi_src_bin/src_sub_bin0/queue:sink
+    link pipeline/multi_src_bin/src_sub_bin0/tee0:src_1 -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_ingress_isolation:sink
     link pipeline/multi_src_bin/src_sub_bin0:src -> pipeline/multi_src_bin/src_bin_muxer:sink_0
     link pipeline/multi_src_bin/src_sub_bin1/fakequeue:src -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_isolation:sink
     link pipeline/multi_src_bin/src_sub_bin1/nvvidconv_elem:src -> pipeline/multi_src_bin/src_sub_bin1/src_cap_filter_nvvidconv:sink
@@ -325,10 +253,10 @@ records
     link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux#:video_0 -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue#:sink_0
     link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/typefind:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux#:sink
     link pipeline/multi_src_bin/src_sub_bin1/src_elem/source:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#:sink
-    link pipeline/multi_src_bin/src_sub_bin1/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin1/tee3:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin1/tee1:sink
     link pipeline/multi_src_bin/src_sub_bin1/src_elem:src_1 -> pipeline/multi_src_bin/src_sub_bin1/uri_audio_tee:sink
-    link pipeline/multi_src_bin/src_sub_bin1/tee3:src_0 -> pipeline/multi_src_bin/src_sub_bin1/queue:sink
-    link pipeline/multi_src_bin/src_sub_bin1/tee3:src_1 -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_ingress_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin1/tee1:src_0 -> pipeline/multi_src_bin/src_sub_bin1/queue:sink
+    link pipeline/multi_src_bin/src_sub_bin1/tee1:src_1 -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_ingress_isolation:sink
     link pipeline/multi_src_bin/src_sub_bin1:src -> pipeline/multi_src_bin/src_bin_muxer:sink_1
     link pipeline/multi_src_bin:hmaudio_uri_src_sub_bin1_0 -> pipeline/processing_bin_0:hmaudio_uri_src_sub_bin1_0_peer_sink
     link pipeline/multi_src_bin:src -> pipeline/hmstitcher_bin:sink
@@ -370,7 +298,6 @@ records
   nvstreammux: Successfully handled EOS for source_id=0
   nvstreammux: Successfully handled EOS for source_id=1
   HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0
-  HSTREAM_PLAYER_PREVIEW draws=* uploads=* upload-bytes=* suppressed=0
   App run successful
 game
   changed .hstream-rink-journal-v1

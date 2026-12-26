@@ -2862,15 +2862,15 @@ class Canned(unittest.TestCase):
     builds with one edit each, kept with the tool's own `keep`: the application's output and the recording as
     they were made, with the directories, the account, the host and the GPU's identifier replaced.
 
-    `rtx-4090` holds recordings of the sessions as the repository has them, by the recorder as it is.
-    `rtx-4090/seek/11` is the first recording that was made in a new work directory: its launch built
-    GStreamer's registry of plugins. `jetson` holds the Jetson's recordings of the second review round, of three
-    sessions whose steps are what they were then: what the recorder writes to the application for them did not
-    change. `rtx-4090-round-1` and `jetson-round-1` hold recordings of the first review round, by the recorder
-    as it was then, the three desktop sessions under a window among them: they are kept for what they show of
-    the application, which a later session file does not change. `rtx-4090-NAME` is a scratch build with one
-    edit, recorded under the sessions as they are; `b-drop` needs a window and is of the first round. Each
-    directory holds the recordings of one build, by the hash of the binary they name.
+    `rtx-4090` and `jetson` hold recordings of the sessions as the repository has them, by the recorder as it
+    is: on the RTX 4090 the thirteen sessions without a window, on the Jetson three of those and the three
+    desktop sessions under the Jetson's own display. `rtx-4090/seek/11` is the first recording that was made in
+    a new work directory: its launch built GStreamer's registry of plugins. `rtx-4090-round-1` and
+    `jetson-round-1` hold recordings of the first review round, by the recorder as it was then, the three
+    desktop sessions under a window among them: they are kept for what they show of the application, which a
+    later session file does not change. `rtx-4090-NAME` is a scratch build with one edit, recorded under the
+    sessions as they are; `b-drop` needs a window and is of the first round. Each directory holds the
+    recordings of one build, by the hash of the binary they name.
     """
 
     maxDiff = None
