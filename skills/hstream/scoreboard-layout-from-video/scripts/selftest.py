@@ -983,6 +983,29 @@ def comparing(scratch, boards):
         re.search(r"middle +centre +no one place: its pairs stand from \S+ to \+6\.0 right", text),
         f"compare_boards did not place light that lies near the line between two parts:\n{text}",
     )
+
+    # The same along the line between two columns of parts: the room comes from the neighbours on
+    # every side.
+    def upright(index, aside):
+        board = np.full((SIZE[1], SIZE[0], 3), 10, np.float32)
+        for y in range(8 + 5 * index, 110, 30):
+            board[y : y + 12, 95:105] = LIT
+        light = 2 * cv2.GaussianBlur(board, (0, 0), 3)
+        if aside:
+            light = cv2.warpAffine(
+                light, np.float32([[1, 0, 0], [0, 1, 6]]), tuple(SIZE), borderMode=cv2.BORDER_REPLICATE
+            )
+        return np.clip(light + np.random.default_rng(11).normal(0, 6, (SIZE[1], SIZE[0], 1)), 0, 255).astype(np.uint8)
+
+    for name, aside in (("upright", False), ("upright-aside", True)):
+        (scratch / name).mkdir()
+        for index in range(4):
+            cv2.imwrite(str(scratch / name / f"t{index:09.2f}.png"), upright(index, aside))
+    text = run("compare_boards.py", scratch / "upright", scratch / "upright-aside", status=2)
+    check(
+        re.search(r"middle +centre +no one place: its pairs stand from .* right and from \S+ to \+6\.0 down", text),
+        f"compare_boards did not place light that lies near the line between two columns of parts:\n{text}",
+    )
     # The light's place counts only where the two pictures agree clearly better than at the detail's
     # place. A bar with a speck beside it agrees a hundredth better five pixels off: no second place.
     # A digit that stands six pixels off agrees there and nowhere else.
