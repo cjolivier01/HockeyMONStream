@@ -1,5 +1,8 @@
 session
-  backend a8543f337a0d9dd77f05cf3b548dfb96d8b45e9cdd0eeb9faae68a70ea57fa7c
+  backend
+  launched from a command line
+  argument --benchmark-backend
+  line ^.+$
 steps
   1 exit within 120 s: ended
 end

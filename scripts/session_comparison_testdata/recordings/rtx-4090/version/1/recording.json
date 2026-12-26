@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "version",
     "sha256": "894f28b22a61f68bd8a010701912b7b97e849baf5671dc121b957511ea11ca0e",
@@ -12,7 +12,7 @@
     }
   ],
   "host": "host",
-  "started": "2026-12-25T21:57:41Z",
+  "started": "2026-12-26T04:27:33Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -55,15 +55,24 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2331926,
+  "process": 2625643,
   "steps": [
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 0.815
+      "seconds": 0.751
     }
   ],
   "end": "status 0",
+  "told": null,
   "game": [],
-  "output": []
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

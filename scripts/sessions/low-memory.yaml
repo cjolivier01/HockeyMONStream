@@ -3,9 +3,8 @@ description: >-
   takes the detector at batch one and the profile's precision.
 launch:
   desktop: true
+  game: true
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=FAKE
     - --options=telemetry.enabled=0

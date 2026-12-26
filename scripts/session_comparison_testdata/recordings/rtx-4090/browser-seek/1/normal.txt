@@ -1,5 +1,14 @@
 session
-  browser-seek 6c711174bc54c684edcc77fd0c65ecd3a4e822cdf112580b2d82334d2825c3ee
+  browser-seek
+  launched as the desktop launches
+  argument -g
+  argument session
+  argument --enable-sources=URI-MULTIPLE
+  argument --enable-sinks=WEBRTC
+  argument --options=pipeline.sink4.webrtc-port={port}
+  argument --web-preview-run-id=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10
+  argument --options=telemetry.enabled=0
+  argument --start-time=60
 steps
   1 wait /^HSTREAM_PREVIEW_PRESENTATION / within 300 s: matched
   2 wait /^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*"operation":"1"/ within 120 s: matched
@@ -12,6 +21,7 @@ steps
 end
   status 0
 records
+  HStream diagnostics: {state}/hstream/diagnostics/*
   HSTREAM_TIMING scope=startup step=process ms=*
   HSTREAM_TIMING scope=startup step=runtime-init ms=*
   HSTREAM_STARTUP stage=assets message=Checking pretrained assets
@@ -26,27 +36,27 @@ records
   HSTREAM_TIMING scope=startup step=source-format ms=*
   HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
   HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=header
-  Enabled bins: 
-  bin ds-fieldmask
-  bin ds-playtracker
-  bin hmaudio0
-  bin hmplaycropper
-  bin hmstitcher
-  bin primary-gie
-  bin sink4
-  bin source0
-  bin source1
-  bin tracker
+  Enabled bins:
+    ds-fieldmask
+    ds-playtracker
+    hmaudio0
+    hmplaycropper
+    hmstitcher
+    primary-gie
+    sink4
+    source0
+    source1
+    tracker
   HSTREAM_TIMING scope=startup step=stitching ms=*
   HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
-  TensorRT engine hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
   HSTREAM_TIMING scope=startup step=models ms=*
   HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
   Lowest common ancestor is: pipeline
   Successfully linked pad "hmaudio_uri_src_sub_bin1_0" to pad "hmaudio_uri_src_sub_bin1_0_peer_sink".
   Lowest common ancestor is: processing_bin_0
   Successfully linked pad "webrtc_audio_in_0" to pad "webrtc_audio_in_0_peer_sink_1".
-  WebRTC preview signaling is up
+   *** HStream: WebRTC preview signaling on http://0.0.0.0:{port}/ ***
   HSTREAM_TIMING scope=startup step=pipeline ms=*
   HSTREAM_STARTUP stage=video message=Opening video sources and preparing output branches
   HSTREAM_TIMING scope=stitcher step=load-source-check ms=*
@@ -72,10 +82,10 @@ records
   HSTREAM_WEB_PLAYER_DRAWING {"layers":0,"reason":"","requestId":"0","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"status":"state","topology":"1","version":1}
   HSTREAM_WEB_CAMERA_CONTROLS {"controls":{"Apply_To_Fast_Box":0,"Apply_To_Follower_Box":1,"Breakaway_Catch_Up_Gain_x100":30,"Breakaway_Edge_Bias_x100":70,"Breakaway_Group_Share_x100":50,"Breakaway_Nonstop_Frames":2,"Breakaway_Skater_Speed_x10":45,"Breakaway_Speed_Limit_Scale_x10":30,"Cancel_Stop_On_Opposite_Direction":1,"Follower_Box_Scale_x100":145,"Ignore_Goalies":0,"Ignore_Largest_Count":1,"Ignore_Oversized_Players":0,"Ignore_Referees":0,"Max_Accel_X_x10":0,"Max_Accel_Y_x10":0,"Max_Speed_X_x10":0,"Max_Speed_Y_x10":0,"Overshoot_Speed_Ratio_x100":70,"Overshoot_Stop_Delay_Frames":6,"Oversized_Player_Percent":100.0,"Post_Nonstop_Stop_Delay_Frames":6,"Stop_Cancel_Hysteresis_Frames":2,"Stop_Delay_Cooldown_Frames":2,"Stop_Direction_Change_Delay_Frames":10,"Time_To_Dest_Speed_Limit_Frames":12,"Zoom_In_Aggressiveness":100},"reason":"","requestId":"0","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"status":"state","topology":"1","version":1}
   HSTREAM_WEB_SCOREBOARD {"action":"query","position":"upper-left","reason":"","requestId":"0","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"status":"state","supported":true,"topology":"1","version":1}
-  Pipeline ready
+  ** INFO: <*>: Pipeline ready
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  Pipeline running
+  ** INFO: <*>: Pipeline running
   HSTREAM_TIMING scope=startup step=first-batch ms=*
   HSTREAM_PREVIEW_OVERLAY_ARTIFACT {"artifact":"rink-mini-map","channel":"program","generation":"0","operation":"1","reason":"Review and save a rink map for this calibration before restarting playback.","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"status":"unavailable","topology":"1","version":1}
   HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
@@ -86,7 +96,7 @@ records
   gstnvtracker: Successfully removed stream 1.
   HSTREAM_SEEK_TRACKER source=last-position
   HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
-  WebRTC preview signaling is up
+   *** HStream: WebRTC preview signaling on http://0.0.0.0:{port}/ ***
   HSTREAM_PREVIEW_SEEK {"positionNs":null,"reason":"","requestId":"7","resultTopology":"1","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","sourcePtsNs":null,"stage":0,"status":"accepted","topology":"1","version":1}
   HSTREAM_SEEK_RECREATION status=published generation=7
   HSTREAM_PIPELINE_INSPECTOR {"generation":2,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
@@ -101,15 +111,15 @@ records
   URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  Pipeline running
+  ** INFO: <*>: Pipeline running
   HSTREAM_SEEK_TIMING generation=7 elapsed_ms=* source_pts_ns=0
   HSTREAM_SEEK status=ok generation=7 position_ns=20000000000
   HSTREAM_PREVIEW_SEEK {"positionNs":"20000000000","reason":"","requestId":"7","resultTopology":"2","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","sourcePtsNs":"0","stage":0,"status":"completed","topology":"1","version":1}
   HSTREAM_PREVIEW_OVERLAY_ARTIFACT {"artifact":"rink-mini-map","channel":"program","generation":"0","operation":"3","reason":"Review and save a rink map for this calibration before restarting playback.","run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"status":"unavailable","topology":"2","version":1}
   HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=2
   HSTREAM_PREVIEW_TRANSPORT run=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10 topology=2 admitted=* encoded=* packetized=* presented=0 rejected-presented=0 probe-failures=0
-  nvstreammux: Successfully handled EOS for source_id=*
-  nvstreammux: Successfully handled EOS for source_id=*
+  nvstreammux: Successfully handled EOS for source_id=0
+  nvstreammux: Successfully handled EOS for source_id=1
   HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0
   App run successful
 game

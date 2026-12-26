@@ -4,10 +4,9 @@ description: >-
   refused, every channel switched off and Program on again, its graph asked for, and stopped.
 launch:
   desktop: true
+  game: true
   windows: [program, stitched, source0, source1]
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=RENDER
     - --show
@@ -39,6 +38,8 @@ steps:
     within: 30
   - send: "@seek 20000000000 1\n"
   - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
   - send: "@set-preview-active stitched 3\n"
   - wait: '^HSTREAM_PREVIEW channel=stitched status=activated generation=3 '

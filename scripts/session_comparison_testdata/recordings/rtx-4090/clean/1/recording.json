@@ -1,13 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "clean",
-    "sha256": "3282e561f8cc43b6d63b5dbf9b6364273e4d8d3c9f1a4cf83a03796ebbcf06b9",
+    "sha256": "813acc3f2ff288ef752ebc959131bf245612e0523fd226990672171a48189d11",
     "description": "A clean: `--clean` removes the game's stitching artifacts and ends without a pipeline."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-25T21:57:56Z",
+  "started": "2026-12-26T04:27:38Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -52,15 +52,16 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2332174,
+  "process": 2625729,
   "steps": [
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 0.815
+      "seconds": 0.859
     }
   ],
   "end": "status 0",
+  "told": null,
   "game": [
     "changed .hstream-rink-journal-v1",
     "changed .hstream-stitch-journal-v1",
@@ -82,5 +83,13 @@
     "removed stitching_canvas_provenance",
     "removed stitching_generation_id"
   ],
-  "output": []
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

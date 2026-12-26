@@ -6,10 +6,9 @@ description: >-
   report.
 launch:
   desktop: true
+  game: true
   port: true
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=WEBRTC
     - --options=pipeline.sink4.webrtc-port={port}

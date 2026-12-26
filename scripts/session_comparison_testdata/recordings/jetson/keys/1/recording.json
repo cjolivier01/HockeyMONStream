@@ -1,0 +1,153 @@
+{
+  "format": 2,
+  "session": {
+    "name": "keys",
+    "sha256": "c5dee0c84cc600e2ea6cd7665e90a0d6daba0e9c6011f8d83f2819b3d322d221",
+    "description": "The three keys, each at its byte: `p` pauses, `r` resumes and `q` ends the run, and none of them is followed by a line end. Program plays into the discard sink, where a seek is refused. The pipeline's graph is asked for before the end."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-26T05:10:49Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=FAKE",
+    "--options=telemetry.enabled=0",
+    "--start-time=60"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "1207313"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 1207320,
+  "steps": [
+    {
+      "step": "wait /Pipeline running$/ within 300 s",
+      "outcome": "matched",
+      "line": 279,
+      "seconds": 27.066
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 290,
+      "seconds": 32.411
+    },
+    {
+      "step": "send \"p\"",
+      "outcome": "sent",
+      "seconds": 32.411
+    },
+    {
+      "step": "wait /Pipeline paused$/ within 30 s",
+      "outcome": "matched",
+      "line": 293,
+      "seconds": 32.417
+    },
+    {
+      "step": "send \"r\"",
+      "outcome": "sent",
+      "seconds": 32.417
+    },
+    {
+      "step": "wait /Pipeline running$/ within 30 s",
+      "outcome": "matched",
+      "line": 296,
+      "seconds": 32.46
+    },
+    {
+      "step": "send \"@seek 10000000000 1\\n\"",
+      "outcome": "sent",
+      "seconds": 32.46
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 30 s",
+      "outcome": "matched",
+      "line": 300,
+      "seconds": 32.498
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 302,
+      "seconds": 37.46
+    },
+    {
+      "step": "send \"@inspect-pipeline 9 0 1\\n\"",
+      "outcome": "sent",
+      "seconds": 37.46
+    },
+    {
+      "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":9[,}]/ within 30 s",
+      "outcome": "matched",
+      "line": 306,
+      "seconds": 37.484
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 37.484
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 39.49
+    }
+  ],
+  "end": "status 0",
+  "told": null,
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
+}

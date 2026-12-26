@@ -1,13 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "mute",
-    "sha256": "0f329c9c124bc8326b34a42419d65da2b8a56cd8e42810717d479aee675503ee",
+    "sha256": "58d84e765d6b20b9c966226c443e9128009a5149a6eccffcc9baaef759ffb37f",
     "description": "The mute command under a render sink without a window: mute, a seek, and the sound back on; then a value the command does not take, and the pipeline's graph as the seek left it."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-25T22:07:45Z",
+  "started": "2026-12-26T04:30:28Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -41,7 +41,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2331925",
+    "HSTREAM_UI_PARENT_PID": "2665376",
     "HSTREAM_RENDER_AUDIO_MUTED": "0"
   },
   "roots": {
@@ -59,87 +59,94 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2372433,
+  "process": 2665395,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 149,
-      "seconds": 3.954
+      "seconds": 4.438
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 157,
-      "seconds": 7.69
+      "seconds": 7.78
     },
     {
       "step": "send \"@set-render-audio-muted 1\\n\"",
       "outcome": "sent",
-      "seconds": 7.69
+      "seconds": 7.78
     },
     {
       "step": "wait /^HSTREAM_RENDER_AUDIO muted=1 / within 30 s",
       "outcome": "matched",
       "line": 163,
-      "seconds": 7.691
+      "seconds": 7.781
     },
     {
       "step": "send \"@seek 10000000000 1\\n\"",
       "outcome": "sent",
-      "seconds": 7.691
+      "seconds": 7.781
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
       "outcome": "matched",
       "line": 207,
-      "seconds": 9.927
+      "seconds": 9.626
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 209,
+      "seconds": 13.532
     },
     {
       "step": "send \"@set-render-audio-muted 0\\n\"",
       "outcome": "sent",
-      "seconds": 9.927
+      "seconds": 13.532
     },
     {
       "step": "wait /^HSTREAM_RENDER_AUDIO muted=0 / within 30 s",
       "outcome": "matched",
-      "line": 210,
-      "seconds": 9.929
+      "line": 213,
+      "seconds": 13.573
     },
     {
       "step": "send \"@set-render-audio-muted 2\\n\"",
       "outcome": "sent",
-      "seconds": 9.929
+      "seconds": 13.573
     },
     {
       "step": "wait /^runtime command failed: set-render-audio-muted/ within 30 s",
       "outcome": "matched",
-      "line": 212,
-      "seconds": 9.968
+      "line": 215,
+      "seconds": 13.613
     },
     {
       "step": "send \"@inspect-pipeline 9 0 2\\n\"",
       "outcome": "sent",
-      "seconds": 9.968
+      "seconds": 13.613
     },
     {
       "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":9[,}]/ within 30 s",
       "outcome": "matched",
-      "line": 215,
-      "seconds": 10.009
+      "line": 218,
+      "seconds": 13.654
     },
     {
       "step": "send \"q\"",
       "outcome": "sent",
-      "seconds": 10.009
+      "seconds": 13.654
     },
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 10.575
+      "seconds": 14.32
     }
   ],
   "end": "status 0",
+  "told": null,
   "game": [
     "changed .hstream-rink-journal-v1",
     "changed .hstream-stitch-journal-v1",
@@ -148,5 +155,13 @@
     "changed manifest.json",
     "changed stitching_generation_id"
   ],
-  "output": []
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

@@ -17,15 +17,31 @@ ends. Every launch argument a session gives changes something it prints or leave
     lose-a-picture       a bounded run draws one picture fewer than its pairs
     other-tracker        the tracker's settings are another document
     long-horizon         progress reports a playback horizon one second longer
+    stale-progress       after a seek, progress names the topology the run had before it
+    far-progress         after a seek, progress says the run is a hundred seconds past where it landed
+    wrong-fraction       progress gives a fraction that is not its position over its horizon
+    new-progress         progress has a field no recording has
+    speed-at-once        the first progress record of a start already has a speed
+    eos-twice            the first camera's end reaches the mux twice, and the second camera's never
+    critical             GLib complains of a programming error at every seek and at the end
+    other-handler        the pipeline's state is printed by another function
+    other-own-line       a line of its own that no rule keeps says something else
+    write-beside         it writes a file into the game, beside the state
+    write-settings       it writes a settings file
+    remove-chapter       it removes one of the game's chapter links
     late-accepted        a browser's seek is answered `accepted` after it is completed
     device               the launch that names the GPU names one that is a device's
     say-signals          it says which of the interrupt and the quit it was started ignoring
     ignore-interrupt     SIGINT is ignored
+    slow-interrupt       it takes a second from SIGINT to its end
+    slow-start           it takes a second before it does anything
+    hang                 once it has reported progress it hangs: it prints nothing, reads nothing and takes no signal it can refuse
     die-of-interrupt     SIGINT ends it as a signal, with no handler of its own
     leave-child          a child process outlives it, keeps its output open and ignores an interrupt
     leave-session-child  the same child, in a session and a process group of its own
     no-newline           its last line has no line end
     exit=N               it ends with status N as soon as it plays
+    no-claim-release     it ends without giving up its claim on the game
     new-record           it prints a record no table knows
     crash                it dies of a signal as soon as it plays, a moment after its output has closed
     crash-slowly         its output closes as soon as it plays, and it dies of that signal only when it is interrupted
@@ -79,6 +95,8 @@ for argument in arguments:
             key, _, setting = pair.partition("=")
             options[key] = setting
 
+if "slow-start" in behaviours:
+    time.sleep(1.0)
 parent = os.environ.get("HSTREAM_UI_PARENT_PID")
 if parent is not None and parent != str(os.getppid()):
     fail("hstream-cli refused a stale or invalid HSTREAM_UI_PARENT_PID", 78)
@@ -93,7 +111,8 @@ if state_home:
     os.makedirs(state_home, exist_ok=True)
     with open(os.path.join(state_home, "stand-in-environment.json"), "w") as stream:
         json.dump({"environment": dict(os.environ), "arguments": arguments, "directory": os.getcwd()}, stream)
-    emit(f"HStream diagnostics: {state_home}/hstream/diagnostics/run-{time.time_ns()}-hstream-cli-{os.getpid()}")
+    emit(f"HStream diagnostics: {state_home}/hstream/diagnostics/run-{time.time_ns()}-hstream-cli-"
+         + "".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") for _ in range(6)))
     if "say-signals" in behaviours:
         emit(f"stand-in: started ignoring {' and '.join(started_ignoring) or 'no signal'}")
 
@@ -122,6 +141,8 @@ with open(claim, "w") as stream:
 
 
 def release():
+    if "no-claim-release" in behaviours:
+        return
     try:
         os.unlink(claim)
     except FileNotFoundError:
@@ -174,6 +195,8 @@ for name in sorted(os.listdir(game)):
 cameras = [chapters[camera] for camera in sorted(chapters)][:2]
 
 startup("configuration", "Loading game configuration and saved Left/Right video assignments")
+# Lines of the application's own that no record repeats and no rule keeps.
+emit("Auto: using other optics." if "other-own-line" in behaviours else "Auto: using the saved experiment optics snapshot.")
 # The application saves the game's settings again as it starts, and writes the tracker's settings under a
 # name made from a hash of that document: the same document, the same name.
 with open(os.path.join(state, "config.yaml"), "a") as stream:
@@ -312,10 +335,27 @@ def first_picture(channel, number):
 if shown:
     emit(f"HSTREAM_PREVIEW_RUNTIME status=ready channel={shown} generation=2")
     emit(f"HSTREAM_PREVIEW channel={shown} status=activated generation=2 message=GPU preview branch re-armed")
-emit("** INFO: <bus_callback:522>: Pipeline ready")
+
+
+def state(name):
+    """The pipeline's state, as the application's bus handler prints it."""
+    where = "state_changed:77" if "other-handler" in behaviours else {
+        "ready": "bus_callback:522", "running": "bus_callback:509", "paused": "bus_callback:515"}[name]
+    emit(f"** INFO: <{where}>: Pipeline {name}")
+
+
+def complaint(library, text):
+    """What GLib and GStreamer print of a programming error: the process, the library, the time of day."""
+    now = time.time()
+    emit(f"\n(hstream-cli:{os.getpid()}): {library}-CRITICAL **: {time.strftime('%H:%M:%S', time.localtime(now))}."
+         f"{int(now * 1000) % 1000:03d}: {text}", error=True)
+
+
+state("ready")
 for _ in cameras:
     emit("WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.")
-emit("** INFO: <bus_callback:509>: Pipeline running")
+state("running")
+emit("Scoreboard overlay disabled by config reload")
 emit(f"HSTREAM_TIMING scope=startup step=first-batch ms={milliseconds()}")
 if shown:
     first_picture(shown, 2)
@@ -327,6 +367,15 @@ if output:
     if options.get("telemetry.enabled") != "0":
         with open(os.path.join(output, game_name, "telemetry.db"), "w") as stream:
             stream.write("telemetry\n")
+if "write-beside" in behaviours:
+    with open(os.path.join(game, "left-in-the-game.txt"), "w") as stream:
+        stream.write("stray\n")
+if "write-settings" in behaviours:
+    os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "hstream-ui"), exist_ok=True)
+    with open(os.path.join(os.environ["XDG_CONFIG_HOME"], "hstream-ui", "defaults.yaml"), "w") as stream:
+        stream.write("stray: true\n")
+if "remove-chapter" in behaviours:
+    os.unlink(os.path.join(game, cameras[0][0]))
 if "leave-child" in behaviours:
     # A helper that keeps the application's output open and does not end at an interrupt.
     subprocess.Popen(["sleep", "600"], preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
@@ -387,6 +436,10 @@ next_progress = time.monotonic() + random.uniform(0.01, 0.03)
 ticked = time.monotonic()
 longest_gap = 0.0  # the longest time this process did not run, since the desktop said it would pause it
 handed_off = False
+landed_ns = 0  # where the run last landed: its start, or a seek's position
+landed_frames = 0  # how many pictures the run had drawn when it landed there
+speedless = "speed-at-once" not in behaviours  # the next progress record has no speed to give yet
+sought = False  # a seek has landed
 
 
 def stood_still():
@@ -406,7 +459,9 @@ def finish(status=0):
     if browser:
         emit(f"HSTREAM_PREVIEW_TRANSPORT run={browser} topology={topology} admitted={frames // 3 + 1} "
              f"encoded={frames // 3} packetized={frames // 3} presented=0 rejected-presented=0 probe-failures=0", error=True)
-    for camera in random.sample((0, 1), 2):
+    if "critical" in behaviours:
+        complaint("GLib-GObject", "g_object_unref: assertion 'G_IS_OBJECT (object)' failed")
+    for camera in (0, 0) if "eos-twice" in behaviours else random.sample((0, 1), 2):
         emit(f"nvstreammux: Successfully handled EOS for source_id={camera}")
     emit(f"HSTREAM_PLAYER_OVERLAY renders={drawn()} launches={drawn()} upload-bytes={drawn() * 4096} "
          "device-bytes=6586368 suppressed=0 rejected-commands=0", error=True)
@@ -433,18 +488,23 @@ def key(byte):
     elif byte == "p" and playing:
         playing = False
         played += time.monotonic() - resumed
-        emit("** INFO: <bus_callback:515>: Pipeline paused")
+        state("paused")
     elif byte == "r" and not playing:
         playing = True
         resumed = time.monotonic()
-        emit("** INFO: <bus_callback:509>: Pipeline running")
+        state("running")
 
 
 def seek(target, number, answer=None):
     """A seek that the sinks allow: the sources are replaced, the pipeline runs again, the answer follows."""
-    global topology
+    global topology, landed_ns, landed_frames, speedless, sought
     said = str(int(number) + 100) if "seek-generation" in behaviours else number
     emit("HSTREAM_SEEK_PHASE phase=sources-stop")
+    if random.random() < 0.3:
+        # One complaint of GStreamer's comes and goes at a seek.
+        complaint("GStreamer", "gst_segment_clip: assertion 'segment->format == format' failed")
+    if "critical" in behaviours:
+        complaint("GLib-GObject", "g_object_unref: assertion 'G_IS_OBJECT (object)' failed")
     emit("HSTREAM_SEEK_PHASE phase=sources-create")
     emit("gstnvtracker: Successfully removed stream 0.")
     emit("gstnvtracker: Successfully removed stream 1.")
@@ -462,7 +522,12 @@ def seek(target, number, answer=None):
     for _ in cameras:
         emit("WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.")
     positioned()
-    emit("** INFO: <bus_callback:509>: Pipeline running")
+    state("running")
+    if random.random() < 0.5:
+        # The detector's first answer after a flush is the one from before it, or it is not.
+        emit("HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok")
+    # The run goes on from where the seek landed, and has no speed to give until it has played from there.
+    landed_ns, landed_frames, speedless, sought = int(target), int((played + time.monotonic() - resumed) * RATE), True, True
     timing = f"HSTREAM_SEEK_TIMING generation={said} elapsed_ms={random.randint(800, 1600)} source_pts_ns=0"
     done = f"HSTREAM_SEEK status=ok generation={said} position_ns={target}"
     for record in (done, timing) if "swap-seek-records" in behaviours else (timing, done):
@@ -614,6 +679,8 @@ def run(line):
 while True:
     if interrupted.is_set():
         emit("** ERROR: <handle_intr:4850>: User Interrupted.. ")
+        if "slow-interrupt" in behaviours:
+            time.sleep(1.0)
         finish()
     now = stood_still()
     while due and due[0][0] <= now:
@@ -625,11 +692,25 @@ while True:
         if desktop and now >= next_progress and frames:
             next_progress = now + random.uniform(0.01, 0.03)
             horizon = (limit * 1000000000 if limit else 5187457837505) + (1000000000 if "long-horizon" in behaviours else 0)
-            # The first records have no speed yet and no time left to give, as the application's.
-            emit(f"HSTREAM_PROGRESS processed_ns={int(frames / 60 * 1e9)} total_ns={horizon} "
-                 f"remaining_ns={max(0, horizon - int(frames / 60 * 1e9))} eta_ns=unknown "
-                 f"speed_x=0.000000 fps={random.uniform(50, 60):.6f} fps_avg={random.uniform(50, 60):.6f} "
-                 f"fraction=0.100000 stage=0 instance=aggregate instances=1 generation={generation} topology={topology}")
+            # Where the run is: where it landed and what it has played since.
+            at = landed_ns + int((frames - landed_frames) / 60 * 1e9)
+            if sought and "far-progress" in behaviours:
+                at += 100000000000
+            fraction = 0.999999 if "wrong-fraction" in behaviours else at / horizon
+            # The first record of a start and of a seek has no speed yet and no time left to give, as the application's.
+            speed = "eta_ns=unknown speed_x=0.000000" if speedless else (
+                f"eta_ns={random.randint(3000000000000, 4000000000000)} speed_x={random.uniform(1.0, 1.5):.6f}")
+            speedless = False
+            emit(f"HSTREAM_PROGRESS processed_ns={at} total_ns={horizon} remaining_ns={max(0, horizon - at)} {speed} "
+                 f"fps={random.uniform(50, 60):.6f} fps_avg={random.uniform(50, 60):.6f} "
+                 f"fraction={fraction:.6f} stage=0 instance=aggregate instances=1 generation={generation} "
+                 f"topology={topology - 1 if sought and 'stale-progress' in behaviours else topology}"
+                 + (" stalled=0" if "new-progress" in behaviours else ""))
+            if "hang" in behaviours:
+                for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    signal.signal(number, signal.SIG_IGN)
+                while True:
+                    time.sleep(3600)
         if limit and frames >= limit * 60:
             finish()
         if HANDOFF is not None and frames >= HANDOFF and not handed_off:
@@ -645,7 +726,7 @@ while True:
                     frames = HANDOFF
                     finish(13)
                 emit("WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.")
-                emit("** INFO: <bus_callback:509>: Pipeline running")
+                state("running")
         if HANDOFF is not None and frames >= HANDOFF + 600:
             # The end of the recording.
             frames = HANDOFF + 600

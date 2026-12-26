@@ -3,9 +3,8 @@ description: >-
   chapter is taken away before the reader comes to it.
 launch:
   desktop: true
+  game: true
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=FAKE
     - --options=telemetry.enabled=0

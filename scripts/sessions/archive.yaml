@@ -3,9 +3,8 @@ description: >-
   recording's sound. It ends by itself and leaves the working file.
 launch:
   desktop: true
+  game: true
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=ENCODE_PROGRAM_4K_FILE
     - --options=telemetry.enabled=0

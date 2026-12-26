@@ -1,8 +1,8 @@
-launch
-  desktop: false
-  port: false
-  argument: --benchmark-backend
-  line: ^.+$
+session
+  backend
+  launched from a command line
+  argument --benchmark-backend
+  line ^.+$
 steps
   1 exit within 120 s: ended
 end

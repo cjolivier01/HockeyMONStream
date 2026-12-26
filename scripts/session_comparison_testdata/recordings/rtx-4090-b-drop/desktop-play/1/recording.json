@@ -44,7 +44,7 @@
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
     "DISPLAY": ":0",
-    "XAUTHORITY": "/run/user/1000/gdm/Xauthority",
+    "XAUTHORITY": "/run/user/0/gdm/Xauthority",
     "HSTREAM_UI_PARENT_PID": "3739146",
     "HSTREAM_RENDER_AUDIO_MUTED": "0",
     "HSTREAM_UI_PREVIEW_OVERLAYS": "",

@@ -1,0 +1,86 @@
+{
+  "format": 1,
+  "session": {
+    "name": "low-memory",
+    "sha256": "9f3ea07585c8c5fe4e930de7818935e67b119dbe7bbd2e03c1e56ff49382ca75",
+    "description": "The low-memory profile: a bounded run of three seconds with `runtime.gpu_memory_profile=low`, which takes the detector at batch one and the profile's precision."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-25T19:15:12Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=FAKE",
+    "--options=telemetry.enabled=0",
+    "--options=runtime.gpu_memory_profile=low",
+    "--start-time=60",
+    "-t",
+    "3"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "46591"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 46592,
+  "steps": [
+    {
+      "step": "wait /^Bounded run: the cameras deliver \\d+ pairs$/ within 300 s",
+      "outcome": "matched",
+      "line": 190,
+      "seconds": 9.618
+    },
+    {
+      "step": "exit within 300 s",
+      "outcome": "ended",
+      "seconds": 50.442
+    }
+  ],
+  "end": "status 0",
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "output": []
+}

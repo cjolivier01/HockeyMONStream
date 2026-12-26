@@ -2,10 +2,9 @@ description: >-
   A desktop Play that opens on the second camera's channel: its first picture, its graph, and a stop.
 launch:
   desktop: true
+  game: true
   windows: [program, stitched, source0, source1]
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=RENDER
     - --show

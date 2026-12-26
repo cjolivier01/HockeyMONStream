@@ -3,10 +3,9 @@ description: >-
   completion with the new topology, and a stop once the pipeline has played on.
 launch:
   desktop: true
+  game: true
   port: true
   arguments:
-    - -g
-    - "{game}"
     - --enable-sources=URI-MULTIPLE
     - --enable-sinks=WEBRTC
     - --options=pipeline.sink4.webrtc-port={port}

@@ -1,13 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "keys",
-    "sha256": "f39a6021adea19208a23daa3ab4931d3e0a81f2428812d53dc7c0ccd2fb525fd",
+    "sha256": "c5dee0c84cc600e2ea6cd7665e90a0d6daba0e9c6011f8d83f2819b3d322d221",
     "description": "The three keys, each at its byte: `p` pauses, `r` resumes and `q` ends the run, and none of them is followed by a line end. Program plays into the discard sink, where a seek is refused. The pipeline's graph is asked for before the end."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-25T19:28:04Z",
+  "started": "2026-12-26T05:09:11Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "1363d57e213de0355681e495937ac607c1599eaae17c36fb1b0c86be8176dc20"
@@ -39,7 +39,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "4074393"
+    "HSTREAM_UI_PARENT_PID": "2914964"
   },
   "roots": {
     "game": "/work/games/session",
@@ -56,29 +56,29 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 4077410,
+  "process": 2914971,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 148,
-      "seconds": 5.217
+      "seconds": 4.612
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 156,
-      "seconds": 8.505
+      "seconds": 7.949
     },
     {
       "step": "send \"p\"",
       "outcome": "sent",
-      "seconds": 8.505
+      "seconds": 7.949
     },
     {
       "step": "wait /Pipeline paused$/ within 30 s",
       "outcome": "timed out",
-      "seconds": 38.506
+      "seconds": 37.949
     },
     {
       "step": "send \"r\"",
@@ -94,6 +94,10 @@
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 30 s",
+      "outcome": "not reached"
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "not reached"
     },
     {
@@ -114,6 +118,7 @@
     }
   ],
   "end": "stopped by the recorder",
+  "told": null,
   "game": [
     "changed .hstream-rink-journal-v1",
     "changed .hstream-stitch-journal-v1",
@@ -122,5 +127,13 @@
     "changed manifest.json",
     "changed stitching_generation_id"
   ],
-  "output": []
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

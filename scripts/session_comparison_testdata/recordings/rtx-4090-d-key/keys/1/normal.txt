@@ -1,5 +1,12 @@
 session
-  keys f39a6021adea19208a23daa3ab4931d3e0a81f2428812d53dc7c0ccd2fb525fd
+  keys
+  launched as the desktop launches
+  argument -g
+  argument session
+  argument --enable-sources=URI-MULTIPLE
+  argument --enable-sinks=FAKE
+  argument --options=telemetry.enabled=0
+  argument --start-time=60
 steps
   1 wait /Pipeline running$/ within 300 s: matched
   2 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
@@ -9,13 +16,15 @@ steps
   6 wait /Pipeline running$/ within 30 s: not reached
   7 send "@seek 10000000000 1\n": not reached
   8 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 30 s: not reached
-  9 send "@inspect-pipeline 9 0 1\n": not reached
-  10 wait /^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]/ within 30 s: not reached
-  11 send "q": not reached
-  12 exit within 120 s: not reached
+  9 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: not reached
+  10 send "@inspect-pipeline 9 0 1\n": not reached
+  11 wait /^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]/ within 30 s: not reached
+  12 send "q": not reached
+  13 exit within 120 s: not reached
 end
   stopped by the recorder
 records
+  HStream diagnostics: {state}/hstream/diagnostics/*
   HSTREAM_TIMING scope=startup step=process ms=*
   HSTREAM_TIMING scope=startup step=runtime-init ms=*
   HSTREAM_STARTUP stage=assets message=Checking pretrained assets
@@ -30,20 +39,20 @@ records
   HSTREAM_TIMING scope=startup step=source-format ms=*
   HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
   HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=header
-  Enabled bins: 
-  bin ds-fieldmask
-  bin ds-playtracker
-  bin hmaudio0
-  bin hmplaycropper
-  bin hmstitcher
-  bin primary-gie
-  bin sink0
-  bin source0
-  bin source1
-  bin tracker
+  Enabled bins:
+    ds-fieldmask
+    ds-playtracker
+    hmaudio0
+    hmplaycropper
+    hmstitcher
+    primary-gie
+    sink0
+    source0
+    source1
+    tracker
   HSTREAM_TIMING scope=startup step=stitching ms=*
   HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
-  TensorRT engine hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
   HSTREAM_TIMING scope=startup step=models ms=*
   HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
   Lowest common ancestor is: pipeline
@@ -68,15 +77,15 @@ records
   HSTREAM_TIMING scope=startup step=decoding ms=*
   HSTREAM_STARTUP stage=frames message=Pipeline is running; waiting for the first processed frame
   HSTREAM_PIPELINE_INSPECTOR {"generation":1,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
-  Pipeline ready
+  ** INFO: <*>: Pipeline ready
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  Pipeline running
+  ** INFO: <*>: Pipeline running
   HSTREAM_TIMING scope=startup step=first-batch ms=*
   HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
-  ERROR: User Interrupted..
-  nvstreammux: Successfully handled EOS for source_id=*
-  nvstreammux: Successfully handled EOS for source_id=*
+  ** ERROR: <*>: User Interrupted..
+  nvstreammux: Successfully handled EOS for source_id=0
+  nvstreammux: Successfully handled EOS for source_id=1
   HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0
   App run successful
 game

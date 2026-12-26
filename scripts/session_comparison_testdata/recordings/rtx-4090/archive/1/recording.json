@@ -1,13 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "archive",
-    "sha256": "39ecdbe5a493666d8d48f52310363d5ab335974ed1ec85dbad7a6582d4531244",
+    "sha256": "ce009edeb60d5ad34e5e49bdc0312d1144a9f8413aad0e1e848daa079f53bc49",
     "description": "An archive: the reference run's command for five seconds, into the 3840x2160 Program archive with the recording's sound. It ends by itself and leaves the working file."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-25T22:00:11Z",
+  "started": "2026-12-26T04:28:03Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -41,7 +41,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2331925"
+    "HSTREAM_UI_PARENT_PID": "2626918"
   },
   "roots": {
     "game": "/work/games/session",
@@ -58,27 +58,28 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2337142,
+  "process": 2626921,
   "steps": [
     {
       "step": "wait /^Bounded run: the cameras deliver \\d+ pairs$/ within 300 s",
       "outcome": "matched",
       "line": 82,
-      "seconds": 3.792
+      "seconds": 2.955
     },
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
-      "line": 169,
-      "seconds": 5.695
+      "line": 168,
+      "seconds": 4.691
     },
     {
       "step": "exit within 300 s",
       "outcome": "ended",
-      "seconds": 11.671
+      "seconds": 10.651
     }
   ],
   "end": "status 0",
+  "told": null,
   "game": [
     "changed .hstream-rink-journal-v1",
     "changed .hstream-stitch-journal-v1",
@@ -87,9 +88,17 @@
     "changed manifest.json",
     "changed stitching_generation_id"
   ],
+  "beside": [],
   "output": [
     "session",
     "session/program_4k_output-with-audio.mkv",
     "session/program_4k_output-with-audio.mkv.hstream-lock"
-  ]
+  ],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

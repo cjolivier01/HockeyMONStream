@@ -1,13 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "session": {
     "name": "bounded-run",
-    "sha256": "0486c4ee8342d80550d15155533e108efdd1362b976d649135f8f8237d81cb5b",
+    "sha256": "e882c9472c831cace36836a6c07541446965a8248142df697436b1f651c5672a",
     "description": "A bounded run: five seconds of Program from one minute in, into the discard sink. It ends by itself when the cameras have delivered the run's pairs."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-25T21:58:35Z",
+  "started": "2026-12-26T04:27:53Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -41,7 +41,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2331925"
+    "HSTREAM_UI_PARENT_PID": "2625793"
   },
   "roots": {
     "game": "/work/games/session",
@@ -58,27 +58,28 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2332726,
+  "process": 2626341,
   "steps": [
     {
       "step": "wait /^Bounded run: the cameras deliver \\d+ pairs$/ within 300 s",
       "outcome": "matched",
       "line": 67,
-      "seconds": 2.901
+      "seconds": 2.564
     },
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 149,
-      "seconds": 6.167
+      "seconds": 4.22
     },
     {
       "step": "exit within 300 s",
       "outcome": "ended",
-      "seconds": 12.642
+      "seconds": 10.131
     }
   ],
   "end": "status 0",
+  "told": null,
   "game": [
     "changed .hstream-rink-journal-v1",
     "changed .hstream-stitch-journal-v1",
@@ -87,5 +88,13 @@
     "changed manifest.json",
     "changed stitching_generation_id"
   ],
-  "output": []
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
 }

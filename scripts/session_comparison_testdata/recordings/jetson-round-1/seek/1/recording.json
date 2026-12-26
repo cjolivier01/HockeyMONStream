@@ -1,0 +1,172 @@
+{
+  "format": 1,
+  "session": {
+    "name": "seek",
+    "sha256": "19e19a01c4a8a1bfdd832a72c039a42aa71f15b0e665b4fe94d7bfe088a7f27a",
+    "description": "Seeks under a render sink without a window: forward, back to the start by a relative jump that is longer than what has played, forward again, into the second chapter, and one while paused, which is refused."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-25T20:28:35Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=RENDER",
+    "--headless-render-video",
+    "--options=telemetry.enabled=0",
+    "--start-time=60"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "329430"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 329435,
+  "steps": [
+    {
+      "step": "wait /Pipeline running$/ within 300 s",
+      "outcome": "matched",
+      "line": 279,
+      "seconds": 10.265
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 290,
+      "seconds": 18.226
+    },
+    {
+      "step": "send \"@seek 20000000000 1\\n\"",
+      "outcome": "sent",
+      "seconds": 18.226
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
+      "outcome": "matched",
+      "line": 341,
+      "seconds": 21.83
+    },
+    {
+      "step": "send \"@seek-relative -900000000000 2\\n\"",
+      "outcome": "sent",
+      "seconds": 21.83
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=2 / within 120 s",
+      "outcome": "matched",
+      "line": 391,
+      "seconds": 25.302
+    },
+    {
+      "step": "send \"@seek 30000000000 3\\n\"",
+      "outcome": "sent",
+      "seconds": 25.302
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=3 / within 120 s",
+      "outcome": "matched",
+      "line": 441,
+      "seconds": 28.88
+    },
+    {
+      "step": "send \"@seek 720000000000 4\\n\"",
+      "outcome": "sent",
+      "seconds": 28.88
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=4 / within 120 s",
+      "outcome": "matched",
+      "line": 501,
+      "seconds": 31.633
+    },
+    {
+      "step": "send \"p\"",
+      "outcome": "sent",
+      "seconds": 31.634
+    },
+    {
+      "step": "wait /Pipeline paused$/ within 30 s",
+      "outcome": "matched",
+      "line": 503,
+      "seconds": 31.675
+    },
+    {
+      "step": "send \"@seek 10000000000 5\\n\"",
+      "outcome": "sent",
+      "seconds": 31.675
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=5 / within 120 s",
+      "outcome": "matched",
+      "line": 507,
+      "seconds": 31.714
+    },
+    {
+      "step": "send \"r\"",
+      "outcome": "sent",
+      "seconds": 31.714
+    },
+    {
+      "step": "wait /Pipeline running$/ within 30 s",
+      "outcome": "matched",
+      "line": 509,
+      "seconds": 31.756
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 31.756
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 34.53
+    }
+  ],
+  "end": "status 0",
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "output": []
+}

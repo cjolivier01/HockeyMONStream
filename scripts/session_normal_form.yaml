@@ -1,34 +1,58 @@
 # The normal form of a recorded session: docs/session-comparison.md.
 #
 # `records` classifies every HSTREAM_ record the application prints in a session. A record this table does
-# not name fails a comparison until it is classified here, and so does a line that begins as a record does and
-# is not one. An entry is one rule, or a list of rules of which the first whose conditions hold applies.
+# not name fails a comparison until it is classified here, and so does a form of a record that none of its
+# rules is for, and a line that begins as a record does and is not one. An entry is one rule, or a list of
+# rules of which the first whose conditions hold applies.
 #
 # Conditions:
-#   when             a pattern found in the record.
-#   sessions         the sessions the rule is for.
-#   found_by_a_wait  the record is the line a wait of the session found.
+#   when                  a pattern found in the record.
+#   found_by_a_wait       the record is the line a wait of the session found.
+#   ended_by_the_session  the session ends the run: its last step before the exit is a key, a command or a
+#                         signal. Such a run ends when the host comes to that step.
 #
-# What a rule says:
-#   keep      true or false. A dropped record says why.
-#   measured  fields whose value is a time. The field stays and reads `*`.
-#   counted   fields whose value is a count of work done until the session ended the run. The field stays and
-#             reads `*` where the count is above nothing; a count of nothing stays, and says that nothing was done.
+# What a rule says. A kept record keeps all of its text but what the rule takes out, and a rule may take a
+# value out for one of two reasons, which scripts/session_comparison_test.py holds it to.
+#   keep      true or false. A rule that drops says in `when` which form of the record it drops, and why: the
+#             test finds kept recordings of one build that differ in whether, or how often, the record comes.
+#   measured  field: kind. A value that is of a kind which cannot be the same in two runs, told by its form:
+#             `duration`. The field stays and reads `*`; a value that has not the kind's form stays. The test
+#             finds two kept recordings that differ in it all the same.
+#   varies    fields that recordings of one session at one build were seen to differ in. The field reads `*`.
+#             The test finds two kept recordings that differ in it, and fails when there are none.
+#   counted   the same for a count of work done until the session ended the run, with this: a count of
+#             nothing stays, and says that nothing was done.
+#   position  a field that says where the run is, in nanoseconds. It reads `*` while it is no further than
+#             `within_ns` past where the run last landed: the start, or the last record with `lands`. A
+#             position anywhere else stays, and differs. `derived` names fields that follow from the position
+#             by a difference or a ratio of two fields; each reads `*` when the position does and the
+#             arithmetic holds.
+#   lands     the field of this record that says where the run landed.
 #   json      the record's text is one JSON value, compared by value.
 #   graph     a JSON record that may hold the pipeline's graph, which is then compared as its elements and links.
-#   lane      the record is printed by another thread than the main loop's, or by a timer, and may come anywhere
-#             between two records of the others: after the last one that matches `from`, where the lane has
-#             one, and before the next one that matches `until`, or before or right after the next one that
-#             matches `past`. It is compared at that end of its bounds. Outside them it stays where it came,
-#             so a record that left its bounds differs. `{field}` in a lane's name is the record's own value of
-#             that field: two lanes at one place are compared by name, each in the order its records came.
-#   why       why a record is dropped, a value taken out, a lane named or a rule holds for some sessions only.
+#   lane      the record is printed by another thread than the main loop's and may come anywhere between two
+#             records of the others: after the last one that matches `from` and before the next one that
+#             matches `until`, or before or right after the next one that matches `past`. It is compared at
+#             that end of its bounds. Outside them it stays where it came, so a record that left its bounds
+#             differs. `{field}` in a lane's name is the record's own value of that field: two lanes at one
+#             place are compared by name, each in the order its records came.
+#   adjacent_in_any_order  records of this rule that come one right after the other are compared in the order
+#             of their texts: which came first is not compared, what each says is.
+#   why       why a record is dropped, a value taken out, a lane named or a rule holds for some recordings only.
 #
-# A field is taken out, and a lane named, only where recordings of one session at one commit differ without it:
-# the `why` says which. `lines` keeps what the application prints outside a record where no record says the
-# same. `as` is what is kept of the line, in `match`'s groups.
+# `lines` keeps what the application prints outside a record. A line no rule matches is dropped, the
+# application's own among them: `compare` lists the dropped lines that only one of its two sides has. A kept
+# line keeps all of its text but the values its pattern names as `{kind}`: `{pid}`, a process's number;
+# `{time}`, the time of day; `{duration}`; `{run}`, the directory the application names for a run's
+# diagnostics; and `{source}`, the function and line of the source that print one of the application's own
+# log lines. That last one is taken out for neither of the two reasons above: recordings of one build cannot
+# differ in it. A cut moves it, and the plan's cuts are what the comparison is for. A rule with `keep: false`
+# drops the line it matches, ahead of a wider rule that would keep it, and the kept recordings show that line
+# coming a different number of times at one build.
 #
-# scripts/session_comparison_test.py holds each rule with a case.
+# `known_failures` are ways the application fails at master, each with a date. A recording that did not run
+# to its session's end and shows one is set aside as that failure, whatever the base of a comparison held.
+# An entry goes when its failure is fixed.
 
 records:
   # --- A start -------------------------------------------------------------------------------------------
@@ -37,17 +61,17 @@ records:
   HSTREAM_TIMING:
     - when: ' scope=startup step=first-batch '
       keep: true
-      measured: [ms]
+      measured: {ms: duration}
       lane: first batch
       from: '^HSTREAM_TIMING scope=startup step=decoding '
-      past: '^Pipeline running$'
+      past: 'Pipeline running$'
       why: >-
         Wall time. A probe on the pipeline's own thread prints it at the first batch, once the start has come
         to its last stage, and the main loop prints `Pipeline running` when the state change reaches it. The
         batch came right after that line in every recording but one of `source-error`, made while the host
         was out of memory, where it came before `Pipeline ready`.
     - keep: true
-      measured: [ms]
+      measured: {ms: duration}
       why: Wall time. The record's scope, step and detail stay, in their order.
   HSTREAM_HIGH_BIT_DEPTH:
     keep: true
@@ -61,37 +85,72 @@ records:
       An answer that holds the pipeline's graph is compared element by element and link by link, in one
       order: the answer lists them in the order the pipeline happens to hold them. Inside a camera's
       `uridecodebin` GStreamer plugs elements in on that camera's thread and names each for its factory and
-      a counter the two cameras share, so the number such an element got is not compared. Nine of ten
-      recordings of `keys` differed from the first without this.
+      a counter the two cameras share, so the number such an element got is not compared. One of the nine
+      other recordings of `desktop-stitched` differed from the first without this.
 
   HSTREAM_TENSORRT_RUNTIME:
     keep: true
 
   # --- Progress ------------------------------------------------------------------------------------------
   HSTREAM_PROGRESS:
-    - when: '^HSTREAM_PROGRESS status='
+    - when: '^HSTREAM_PROGRESS status=(reset|stale-reset) generation=\d+ '
       keep: true
-    - found_by_a_wait: true
+    - when: '^HSTREAM_PROGRESS processed_ns=\d+ total_ns=\d+ remaining_ns=\d+ eta_ns=unknown speed_x=0\.000000 fps=\d+\.\d+ fps_avg=\d+\.\d+ fraction=\d+\.\d+ stage=\d+ instance=\S+ instances=\d+ generation=\d+ topology=\d+$'
+      found_by_a_wait: true
       keep: true
-      measured: [processed_ns, remaining_ns, fps, fps_avg, fraction]
+      position: processed_ns
+      within_ns: 20000000000
+      derived:
+        remaining_ns: [difference, total_ns, processed_ns]
+        fraction: [ratio, processed_ns, total_ns]
+      varies: [fps, fps_avg]
       why: >-
-        The progress record a wait of the session found. How far the run had come and how fast the pictures
-        came are the host's: no two recordings of a session agree on them. The rest is the application's and
-        was one text in every recording of a session on both hosts: the playback horizon, the stage, the
-        instances, the generation, the topology, and that the first record with time played has no speed yet
-        and no time left to give (`speed_x=0.000000`, `eta_ns=unknown`).
-    - keep: false
-      why: Progress between two waits. How many of these a run prints follows how fast the host is.
+        The progress record a wait of the session found, where the run has no speed to give yet: the first
+        one with time played at a start and after a seek of either kind. How fast the pictures came is the
+        host's. Where the run says it is, is the host's only by how much it played before its first record:
+        that record came 0.02 to 6.5 s of playback past where the run had landed in the 532 such records of
+        the recordings on both hosts, 440 at a start and 92 after a seek, so a position no further than twenty
+        seconds past the landing reads `*`, and one before the landing or further on is compared. Twenty and
+        no more: the seek back to the start in `seek` comes from more than twenty seconds in, and a run that
+        stayed there would say so. What is left of the horizon and the fraction are that position again, by
+        subtraction and by division, in every one of them. The rest is the application's and was one text in
+        every recording of a session on both hosts: the playback horizon, the stage, the instances, the
+        generation, the topology, and that there is no speed and no time left to give (`speed_x=0.000000`,
+        `eta_ns=unknown`).
+    - when: '^HSTREAM_PROGRESS processed_ns=\d+ total_ns=\d+ remaining_ns=\d+ eta_ns=\d+ speed_x=\d+\.\d+ fps=\d+\.\d+ fps_avg=\d+\.\d+ fraction=\d+\.\d+ stage=\d+ instance=\S+ instances=\d+ generation=\d+ topology=\d+$'
+      found_by_a_wait: true
+      keep: true
+      position: processed_ns
+      within_ns: 120000000000
+      derived:
+        remaining_ns: [difference, total_ns, processed_ns]
+        fraction: [ratio, processed_ns, total_ns]
+      varies: [fps, fps_avg, speed_x, eta_ns]
+      why: >-
+        The same where the run has a speed: the progress record a wait finds where the run went on as it
+        was, after a seek that was refused (`keys`) and after the resume that follows one (`seek`). The
+        speed and the time left are the host's, as the rates are: the recordings of `seek` kept here differ
+        in both. How far the run has come by then follows how long the session's steps took: 0.7 to 12.7 s
+        past the landing in the 27 such records. So the position reads `*` within two minutes past the landing,
+        which holds that the run is still where it landed and not before it, and no more. Whether the run
+        has a speed there is compared, by which of the two rules reads the record.
+    - when: '^HSTREAM_PROGRESS processed_ns=\d+ total_ns=\d+ remaining_ns=\d+ (?:eta_ns=unknown speed_x=0\.000000|eta_ns=\d+ speed_x=\d+\.\d+) fps=\d+\.\d+ fps_avg=\d+\.\d+ fraction=\d+\.\d+ stage=\d+ instance=\S+ instances=\d+ generation=\d+ topology=\d+$'
+      keep: false
+      why: >-
+        Progress between two waits, in either of the two forms above. How many of these a run prints follows
+        how fast the host is: one of the two recordings of `bounded-run` of round 1 kept here has one and the
+        other none.
+        Another form of the record is none of this rule's, and is not classified: a run without a playback
+        horizon prints one, and no session here is such a run.
   HSTREAM_PLAYER_OVERLAY:
-    - sessions: [keys, seek, mute, browser-preview, browser-seek, desktop-play, desktop-stitched, desktop-camera]
+    - ended_by_the_session: true
       keep: true
       counted: [renders, launches, upload-bytes]
       why: >-
-        Counts of the pictures the run drew. These sessions end the run with a key, when the host comes to
-        it, and their recordings drew different numbers: nine of the nine other recordings of `keys` differ
-        from the first. In a run that ends by itself (`bounded-run`, `archive`, `low-memory`,
-        `source-error`) every recording drew the same pictures, and the counts are kept: 300, 300, 180 and
-        826.
+        Counts of the pictures the run drew. A run that the session ends drew as many as the host got to:
+        the two recordings of `keys` kept here differ in them. A run that ends by itself drew the pictures
+        its command line asks for, and its counts are compared: 300, 300, 180 and 826 in `bounded-run`,
+        `archive`, `low-memory` and `source-error`.
     - keep: true
 
   # --- Archives ------------------------------------------------------------------------------------------
@@ -109,9 +168,13 @@ records:
     keep: true
   HSTREAM_SEEK:
     keep: true
+    lands: position_ns
+    why: >-
+      A seek that is done says where the run landed. The progress records after it are held to that
+      position.
   HSTREAM_SEEK_PHASE:
     keep: true
-    measured: [elapsed_ms]
+    measured: {elapsed_ms: duration}
     why: Wall time.
   HSTREAM_SEEK_TRACKER:
     keep: true
@@ -122,19 +185,19 @@ records:
       keep: false
       why: >-
         Printed only when the detector answers its first input after a seek with the result it had before
-        the flush, which its own worker decides: `seek` makes four seeks that succeed, and its ten
-        recordings have the record after two, three or four of them. The seek's answer follows either way,
-        and a session waits for that. Only this one text comes and goes: the record with another element or
+        the flush, which its own worker decides: `seek` makes four seeks that succeed, and its recordings
+        have the record after two, three or four of them: after four in three of the recordings kept here
+        and after two in the fourth. The seek's answer follows either way, and a session waits for that. Only this one text comes and goes: the record with another element or
         another result is kept.
     - keep: true
   HSTREAM_SEEK_TIMING:
     keep: true
-    measured: [elapsed_ms]
+    measured: {elapsed_ms: duration}
     why: Wall time.
 
   HSTREAM_URI_PLAYLIST_HANDOFF:
     keep: true
-    measured: [drain_ms]
+    measured: {drain_ms: duration}
     why: Wall time.
 
   # --- The desktop's preview channels --------------------------------------------------------------------
@@ -148,7 +211,7 @@ records:
     keep: true
     lane: 'preview caps {name}'
     from: '^(HSTREAM_STARTUP stage=video |HSTREAM_SEEK_PHASE phase=sources-create$)'
-    until: '^(HSTREAM_TIMING scope=startup step=video |Pipeline running$)'
+    until: '(^HSTREAM_TIMING scope=startup step=video |Pipeline running$)'
     why: >-
       Each preview branch reports its size when its caps are set, on the thread that feeds it, while the
       sources are made: at a start before the video stage ends, at a seek before the pipeline runs again.
@@ -163,7 +226,7 @@ records:
   HSTREAM_PLAYER_DRAWING:
     keep: true
   HSTREAM_PLAYER_PREVIEW:
-    - sessions: [desktop-play, desktop-stitched]
+    - ended_by_the_session: true
       keep: true
       counted: [draws, uploads, upload-bytes]
       why: >-
@@ -187,12 +250,13 @@ records:
       keep: true
       json: true
       lane: preview seek accepted
+      from: 'Pipeline running$'
       until: '^HSTREAM_SEEK_RECREATION status=published '
       why: >-
         The main loop answers `accepted` once it has started the seek's worker, and publishes what the
-        worker made in a later turn, so the answer comes before the publication. The worker prints the
-        seek's phases meanwhile: the answer came before the worker's first phase in 29 recordings of
-        `browser-seek` at the base and after it in two.
+        worker made in a later turn, so the answer comes while the pipeline runs and before the publication.
+        The worker prints the seek's phases meanwhile: the answer came before the worker's first phase in 29
+        recordings of `browser-seek` at the base and after it in two.
     - keep: true
       json: true
   HSTREAM_PREVIEW_OVERLAY_ARTIFACT:
@@ -211,35 +275,54 @@ records:
     keep: true
     json: true
   HSTREAM_PREVIEW_TRANSPORT:
-    - sessions: [browser-preview, browser-seek]
+    - ended_by_the_session: true
       keep: true
       counted: [admitted, encoded, packetized]
       why: >-
-        Counts of the pictures the preview's encoder took until the session ended the run with a key:
-        every other recording of either session differs from the first.
+        Counts of the pictures the preview's encoder took until the session ended the run with a key: the
+        two recordings of `browser-preview` kept here differ in them.
     - keep: true
 
 lines:
-  - match: '^\*\* INFO: <bus_callback:\d+>: (Pipeline (?:ready|running|paused|stopped))$'
-    as: '\1'
-    why: The pipeline's state as the application saw it. A `p` or an `r` key answers with nothing else.
-  - match: '^\*\* ERROR: <\w+:\d+>: (.*?)\s*$'
-    as: 'ERROR: \1'
-    why: An error the application reports in its own words, without the line of the source that printed it.
-  - match: '^\*\* WARN: <\w+:\d+>: (.*?)\s*$'
-    as: 'WARN: \1'
-    why: A warning the application reports in its own words, without the line of the source that printed it.
+  - match: '^HStream diagnostics: \S*/{run}$'
+    why: >-
+      Where this run's diagnostics went: under the run's state directory, in a directory the application
+      names for the time and a random word. That name is another in every run.
+  - match: '^\*\*PERF: '
+    keep: false
+    why: >-
+      The terminal's own progress display, one line with each progress record. How many of these come
+      follows how fast the host is, as with the progress records, which say the same and have rules of
+      their own: one of the two recordings of `bounded-run` of round 1 kept here has one and the other none.
+  - match: '^\*\* INFO: <{source}>: Pipeline (?:ready|running|paused|stopped)$'
+    why: >-
+      The pipeline's state as the application saw it, whatever function prints it. A `p` or an `r` key
+      answers with nothing else.
+  - match: '^\*\* ERROR: <{source}>: '
+    why: An error the application reports in its own words.
+  - match: '^\*\* WARN: <{source}>: '
+    why: A warning the application reports in its own words.
   - match: '^ERROR from '
     why: An error an element posted, as the application reports it.
   - match: '^WARNING from '
     lane: warning
-    from: '^(Pipeline ready$|HSTREAM_SEEK_RECREATION status=published |HSTREAM_URI_PLAYLIST_HANDOFF )'
-    until: '^Pipeline running$'
+    from: '(Pipeline ready$|^HSTREAM_SEEK_RECREATION status=published |^HSTREAM_URI_PLAYLIST_HANDOFF )'
+    until: 'Pipeline running$'
     why: >-
       A warning an element posted, as the application reports it. A camera's reader posts one on its own
       thread for each chapter it opens, and the main loop prints it between the records of a start, a seek
       or a chapter's handoff and the `Pipeline running` that ends them: before the cameras' positions at
       every seek but one of the Jetson's twelve, where it came after them.
+  - match: '^\([\w.-]+:{pid}\): GStreamer-CRITICAL \*\*: {time}: gst_segment_clip: assertion ''segment->format == format'' failed$'
+    keep: false
+    why: >-
+      This one complaint of GStreamer's comes and goes at one build: in two of the four recordings of
+      `seek` kept here and not in the other two, and in 55 of the 1,728 recordings made. Every other one is
+      kept by the next rule.
+  - match: '^\([\w.-]+:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
+    why: >-
+      What GLib and GStreamer complain of in the application's process: a programming error there, or a
+      property an element does not have. The process's number and the time of day are not the complaint.
   - match: '^Source file error: '
     why: Which camera's file the error is about.
   - match: '^runtime '
@@ -256,15 +339,15 @@ lines:
     why: What a clean says it removed.
   - match: '^GPU memory profile: '
     why: The memory profile the launch resolved.
-  - match: '^TensorRT engine cache (?:hit|miss): ".*/([^/"]+\.engine)"$'
-    as: 'TensorRT engine \1'
+  - match: '^TensorRT engine cache (?:hit|miss): '
     why: >-
-      The detector's engine by its file name, which holds the model, the batch and the precision. Whether
-      the cache held it, and under which build's directory, is not the application's behaviour.
+      The detector's engine, whole: whether the cache had it, and its directory and file name, which hold a
+      digest of the model, a digest of what the configurator resolved for the detector, the GPU's name, the
+      batch and the precision. It was one line in every recording of one host. The cache's own place reads
+      by its name.
   - match: '^Enabled bins: $'
     why: The heading of the list below.
-  - match: '^  ([a-z][a-z0-9-]*)$'
-    as: 'bin \1'
+  - match: '^  [a-z][a-z0-9-]*$'
     why: A bin the configuration enabled. The application prints the list once, a name a line.
   - match: '^Lowest common ancestor is: '
     why: Where the audio branch was linked to its source.
@@ -281,10 +364,30 @@ lines:
       NVIDIA's tracker says so when the application's seek resets its streams. The application has no
       record of its own for that.
   - match: '^nvstreammux: Successfully handled EOS for source_id=\d+$'
-    as: 'nvstreammux: Successfully handled EOS for source_id=*'
+    adjacent_in_any_order: true
     why: >-
-      The end of the stream reached the mux from a camera. Which camera's came first differed from one
-      recording to the next in twelve sessions; that both came, and where among the other records, did not.
-  - match: '^ \*\*\* HStream: WebRTC preview signaling on http://[^/]+/ \*\*\*$'
-    as: 'WebRTC preview signaling is up'
-    why: The browser session's signalling server started. Its address is the launch's own.
+      The end of the stream reached the mux from a camera. The two cameras' lines come one right after the
+      other, and which camera's comes first differs from one recording to the next: the two recordings of
+      `browser-seek` kept here have them the other way round. Which cameras ended, and where among the other
+      records, is compared.
+  - match: '^ \*\*\* HStream: WebRTC preview signaling on http://\S+/ \*\*\*$'
+    why: >-
+      The browser session's signalling server started, and where it listens. The port is the launch's own
+      and reads by its name.
+
+known_failures:
+  - name: the crash of a browser's seek at master
+    since: '2026-12-25'
+    end: signal SIGSEGV
+    step: '^wait /\^HSTREAM_PREVIEW_SEEK '
+    outcome: the application ended first
+    after:
+      - '^HSTREAM_SEEK_RECREATION status=published '
+      - 'Pipeline running$'
+    never_after: '^HSTREAM_SEEK_TIMING '
+    why: >-
+      At master the application dies of SIGSEGV in a seek of a browser preview in about one such seek in
+      ten: at the wait for the seek's completion, after the seek's publication and the `Pipeline running`
+      that follows it, and before any `HSTREAM_SEEK_TIMING`. 9 of 96 recordings of the base build had it
+      on December 25, 2026, and 4 of 32 of builds with one unrelated edit. A recording that ends this way
+      is that failure, in a base and in a head alike. This entry goes when the crash is fixed.

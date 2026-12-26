@@ -1,10 +1,14 @@
 session
-  version 894f28b22a61f68bd8a010701912b7b97e849baf5671dc121b957511ea11ca0e
+  version
+  launched from a command line
+  argument --version-all
+  line ^(?!HStream diagnostics: ).+$
 steps
   1 exit within 120 s: ended
 end
   status 0
 records
+  HStream diagnostics: {state}/hstream/diagnostics/*
   deepstream-app version 7.1.0
   DeepStreamSDK 9.2.0
   CUDA Driver Version: 13.2

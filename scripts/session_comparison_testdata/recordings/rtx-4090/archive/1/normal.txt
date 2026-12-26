@@ -1,5 +1,14 @@
 session
-  archive 39ecdbe5a493666d8d48f52310363d5ab335974ed1ec85dbad7a6582d4531244
+  archive
+  launched as the desktop launches
+  argument -g
+  argument session
+  argument --enable-sources=URI-MULTIPLE
+  argument --enable-sinks=ENCODE_PROGRAM_4K_FILE
+  argument --options=telemetry.enabled=0
+  argument --start-time=60
+  argument -t
+  argument 5
 steps
   1 wait /^Bounded run: the cameras deliver \d+ pairs$/ within 300 s: matched
   2 wait /Pipeline running$/ within 300 s: matched
@@ -7,6 +16,7 @@ steps
 end
   status 0
 records
+  HStream diagnostics: {state}/hstream/diagnostics/*
   HSTREAM_TIMING scope=startup step=process ms=*
   HSTREAM_TIMING scope=startup step=runtime-init ms=*
   HSTREAM_STARTUP stage=assets message=Checking pretrained assets
@@ -23,20 +33,20 @@ records
   HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=header
   HSTREAM_ARCHIVE_BITRATE_REFERENCE route=program bitrate=118022000 width=7680 height=4320 ratio=295055/82944 source={game}/GX030107.MP4
   HSTREAM_OUTPUT type=archive sink=6 kind=program-4k existed=0 size=-1 mtime-ms=-1 codec=hevc path={output}/session/program_4k_output-with-audio.mkv
-  Enabled bins: 
-  bin ds-fieldmask
-  bin ds-playtracker
-  bin hmaudio0
-  bin hmplaycropper
-  bin hmstitcher
-  bin primary-gie
-  bin sink6
-  bin source0
-  bin source1
-  bin tracker
+  Enabled bins:
+    ds-fieldmask
+    ds-playtracker
+    hmaudio0
+    hmplaycropper
+    hmstitcher
+    primary-gie
+    sink6
+    source0
+    source1
+    tracker
   HSTREAM_TIMING scope=startup step=stitching ms=*
   HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
-  TensorRT engine hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
   HSTREAM_TIMING scope=startup step=models ms=*
   HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
   Lowest common ancestor is: pipeline
@@ -65,13 +75,13 @@ records
   HSTREAM_TIMING scope=startup step=decoding ms=*
   HSTREAM_STARTUP stage=frames message=Pipeline is running; waiting for the first processed frame
   HSTREAM_PIPELINE_INSPECTOR {"generation":1,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
-  Pipeline ready
+  ** INFO: <*>: Pipeline ready
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
-  Pipeline running
+  ** INFO: <*>: Pipeline running
   HSTREAM_TIMING scope=startup step=first-batch ms=*
-  nvstreammux: Successfully handled EOS for source_id=*
-  nvstreammux: Successfully handled EOS for source_id=*
+  nvstreammux: Successfully handled EOS for source_id=0
+  nvstreammux: Successfully handled EOS for source_id=1
   HSTREAM_PLAYER_OVERLAY renders=300 launches=300 upload-bytes=1437312 device-bytes=6586368 suppressed=0 rejected-commands=0
   App run successful
 game
