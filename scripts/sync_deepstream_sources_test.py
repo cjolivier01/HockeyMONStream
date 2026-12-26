@@ -21,6 +21,7 @@ import importlib.util
 import io
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -165,6 +166,27 @@ def run(directory, *mode, as_given=False, environment=None):
 
 def apply(directory):
     return run(directory, "--apply", str(directory.parent.parent / "out"), "--copy", "src/lib=lib")
+
+
+def fake_git(directory):
+    """A git that fails where it is told to and is git otherwise, in a directory to put first on a PATH: what to add to a script's environment for it.
+
+    FAKE_GIT_FAIL is a text: a command line that has it, as its words with a
+    space between them, ends with status 3 and says `made to fail`.
+    FAKE_GIT_ASKED names a file that gets each command line, and
+    FAKE_GIT_GIVEN one that gets, for each, the variables it was given
+    whose names begin with GIT_.
+    """
+    directory.mkdir()
+    (directory / "git").write_text(
+        "#!/bin/sh\n"
+        'if [ -n "${FAKE_GIT_ASKED:-}" ]; then echo "$*" >> "$FAKE_GIT_ASKED"; fi\n'
+        'if [ -n "${FAKE_GIT_GIVEN:-}" ]; then echo $(env | grep "^GIT_") >> "$FAKE_GIT_GIVEN"; fi\n'
+        'case "$*" in *"${FAKE_GIT_FAIL:-no such words in a command line}"*) echo "made to fail" >&2; exit 3 ;; esac\n'
+        f'exec {shlex.quote(shutil.which("git"))} "$@"\n'
+    )
+    (directory / "git").chmod(0o755)
+    return {"PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
 
 
 SHARED_FILE = '''
@@ -1249,6 +1271,16 @@ HELD_CASES = [
         f"src/app/built.cpp names src/apps/app/built.c in the comment after its notice, and {UNSAID}",
     ),
     (
+        "a rebuilt file whose change comment lacks its first line",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("// Changed by HockeyMONStream from the file NVIDIA published as\n", ""))),
+        f"src/app/built.cpp names src/apps/app/built.c in the comment after its notice, and {UNSAID}",
+    ),
+    (
+        "a rebuilt file whose change comment lacks its third line",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("// at the commit third_party/deepstream/MANIFEST names; the manifest has that file's hash.\n", ""))),
+        f"src/app/built.cpp names src/apps/app/built.c in the comment after its notice, and {UNSAID}",
+    ),
+    (
         "a rebuilt file whose change comment says a line more",
         held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace("// The changes are", "// And nothing else was.\n// The changes are"))),
         f"src/app/built.cpp names src/apps/app/built.c in the comment after its notice, and {UNSAID}",
@@ -1292,6 +1324,16 @@ HELD_CASES = [
     (
         "a rebuilt file whose notice has a paragraph that is a sentence short",
         held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace(" * See the License for the specific language governing permissions and\n * limitations under the License.\n", ""))),
+        "src/app/built.cpp opens with a notice that lacks the paragraph a file under Apache-2.0 carries",
+    ),
+    (
+        "a rebuilt file whose notice has a paragraph without the licence's address",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace(" * http://www.apache.org/licenses/LICENSE-2.0\n", ""))),
+        "src/app/built.cpp opens with a notice that lacks the paragraph a file under Apache-2.0 carries",
+    ),
+    (
+        "a rebuilt file whose notice has a paragraph without its first sentence",
+        held(lambda root: (root / "src/app/built.cpp").write_text(BUILT.replace(' * Licensed under the Apache License, Version 2.0 (the "License");\n', ""))),
         "src/app/built.cpp opens with a notice that lacks the paragraph a file under Apache-2.0 carries",
     ),
     (
@@ -1508,7 +1550,7 @@ COMPARE_CASES = [
     (
         "a checkout that does not have the commit",
         lambda root, upstream: edit(listed(root), "commit ", "commit 1111111111111111111111111111111111111111\n# was "),
-        "does not have commit 1111111111111111111111111111111111111111",
+        "does not show commit 1111111111111111111111111111111111111111, which is the pin",
     ),
 ]
 
@@ -1783,7 +1825,7 @@ def application(scratch, failures):
         code, output = run(directory, mode, *against)
         if code == 0 or "`commit` is `v1" + no_id not in output or snapshot(root) != before:
             failures.append(f"{mode}, a manifest whose commit is a tag's name: not refused, or something was written:\n{output}")
-    for name, value in (("cut short", commit[:12]), ("with a digit more", commit + "0"), ("in capitals", commit.upper()), ("with HEAD for it", "HEAD")):
+    for name, value in (("cut short", commit[:12]), ("one digit short", commit[:39]), ("with a digit more", commit + "0"), ("in capitals", commit.upper()), ("with HEAD for it", "HEAD")):
         directory, root = pin(f"named-{name.replace(' ', '-')}")
         edit(listed(root), f"commit {commit}", f"commit {value}")
         code, output = run(directory, "--compare", str(upstream))
@@ -2055,6 +2097,105 @@ def application(scratch, failures):
     told = [f"cannot write beside {early / 'b'}", "--upstream has put no file in place", "It could not remove 1 of the files it wrote beside its targets", f"{beside[0]} (Permission denied)"]
     if any(part not in said for part in told) or state != ["as it was before\n"] * 2 or left != beside:
         failures.append(f"a directory that lost its write bit while files were written beside their targets: the script did not say that no file is in place and name what it could not remove: {said}; {state}; {left}")
+    # A directory the script made and leaves behind is named too, with what it still holds. Here a new file goes
+    # two new directories down, and the inner one loses its write bit before the rename: the file written beside
+    # the target cannot be removed, so its directory stays and holds it, and the directory above holds that one.
+    deep = scratch / "deep"
+    deep.mkdir()
+    (deep / "old").write_text("as it was before\n")
+    new = deep / "made/inner/new"
+
+    def inner_lost(source, target):
+        new.parent.chmod(0o555)
+        rename(source, target)
+
+    os.replace, said = inner_lost, "did not stop"
+    try:
+        script.write_all([(new, b"new\n"), (deep / "old", b"new old\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    except OSError as error:
+        said = f"ended in {error!r}, and no message"
+    finally:
+        os.replace = rename
+        new.parent.chmod(0o755)
+    beside = new.with_name(f".new.upstream-{os.getpid()}")
+    left = sorted(path.relative_to(deep).as_posix() for path in deep.rglob("*"))
+    told = [
+        f"{new} could not be put in place",
+        "0 of 2 files were",
+        f"It could not remove 1 of the files it wrote beside its targets, which are still there: {beside} (Permission denied).",
+        f"Directories it made are still there: {new.parent} (which holds {beside.name}), {new.parent.parent} (which holds inner).",
+    ]
+    if any(part not in said for part in told) or left != ["made", "made/inner", f"made/inner/{beside.name}", "old"] or (deep / "old").read_text() != "as it was before\n":
+        failures.append(f"a rename that fails in a directory the script made: the script did not name the file it could not remove and both directories it made, each with what it holds: {said}; {left}")
+    # A directory it made that holds nothing and cannot be removed, because the directory above lost its write
+    # bit: named, with why. The file written beside the target is gone, so no file is named.
+    above = scratch / "above"
+    above.mkdir()
+    new = above / "made/new"
+
+    def above_lost(source, target):
+        above.chmod(0o555)
+        raise OSError(errno.EIO, "made to fail")
+
+    os.replace, said = above_lost, "did not stop"
+    try:
+        script.write_all([(new, b"new\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    except OSError as error:
+        said = f"ended in {error!r}, and no message"
+    finally:
+        os.replace = rename
+        above.chmod(0o755)
+    left = sorted(path.relative_to(above).as_posix() for path in above.rglob("*"))
+    told = [f"{new} could not be put in place", "0 of 1 files were", f"Directories it made are still there: {new.parent} (Permission denied)."]
+    if any(part not in said for part in told) or "It could not remove" in said or left != ["made"]:
+        failures.append(f"a rename that fails where the directory the script made cannot be removed: the script did not name the directory, with why it stays, and no file: {said}; {left}")
+    # A directory it made that holds a file put in place stays, and is named with that file: the second rename fails.
+    placed = scratch / "placed"
+    placed.mkdir()
+    (placed / "old").write_text("as it was before\n")
+    new = placed / "made/new"
+    renamed = []
+
+    def second_fails_again(source, target):
+        renamed.append(pathlib.Path(target).name)
+        if len(renamed) == 2:
+            raise OSError(errno.EIO, "made to fail")
+        rename(source, target)
+
+    os.replace, said = second_fails_again, "did not stop"
+    try:
+        script.write_all([(new, b"new\n"), (placed / "old", b"new old\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    finally:
+        os.replace = rename
+    left = sorted(path.relative_to(placed).as_posix() for path in placed.rglob("*"))
+    told = [f"{placed / 'old'} could not be put in place", "1 of 2 files were", f"Directories it made are still there: {new.parent} (which holds new)."]
+    if any(part not in said for part in told) or "It could not remove" in said or left != ["made", "made/new", "old"] or new.read_text() != "new\n":
+        failures.append(f"a rename that fails after a file was put in place in a directory the script made: the script did not name the directory with the file it holds: {said}; {left}")
+    # Where a directory it made is removed again, nothing is said of it: the file written in it could not be opened.
+    gone = scratch / "gone"
+    gone.mkdir()
+    new = gone / "made/new"
+
+    def cannot_open(name, mode="r", *more, **how):
+        if "r" not in mode:
+            raise OSError(errno.EIO, "made to fail")
+        return open(name, mode, *more, **how)
+
+    script.open, said = cannot_open, "did not stop"
+    try:
+        script.write_all([(new, b"new\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    finally:
+        del script.open
+    if f"cannot write beside {new}" not in said or "--upstream has written nothing" not in said or "still there" in said or list(gone.iterdir()):
+        failures.append(f"a file that cannot be written in a directory the script made: the directory was not removed again, or something was said to be left: {said}; {list(gone.iterdir())}")
     # What is written beside a target is made new. A file of that name that is there already is someone else's:
     # it stops the script, and stays as it was.
     taken = scratch / "taken"
@@ -2143,11 +2284,13 @@ def application(scratch, failures):
     # A checkout is named by the top of its work tree: git reads a path from where it is started, so a directory
     # under the top is refused, and so is one that is no checkout.
     directory, root = pin("checkout-named")
-    for name, where in (("a directory under its top", upstream / "src"), ("a directory that is no checkout", root / "src")):
+    # Where git gives no top at all, the script says the command and git's own words, and no cause of its own.
+    below, none = f"{upstream / 'src'} is not the top of a checkout's work tree: that is {upstream}", f"Git does not say that {root / 'src'} is the top of a checkout's work tree: `git "
+    for name, where, wanted in (("a directory under its top", upstream / "src", below), ("a directory that is no checkout", root / "src", none)):
         for mode in ("--compare", "--upstream"):
             code, output = run(directory, mode, str(where))
-            if code == 0 or f"{where} is not the top of a checkout's work tree" not in output:
-                failures.append(f"{mode}, a checkout named by {name}: not refused:\n{output}")
+            if code == 0 or wanted not in output or (wanted is none and "rev-parse --show-toplevel` ended with status 128: fatal: not a git repository" not in output):
+                failures.append(f"{mode}, a checkout named by {name}: not refused, or not in these words:\n{output}")
     # A checkout's replace refs are not followed: the commit's own objects are read. In this checkout the
     # replaced file's object has another put in its place, and the pin is the commit's all the same.
     replaced, _ = checkout(scratch / "replaced")
@@ -2165,6 +2308,35 @@ def application(scratch, failures):
     code, output = run(directory, "--compare", str(upstream), environment={"GIT_DIR": str(another / ".git")})
     if code != 0 or READ not in output:
         failures.append(f"--compare, with GIT_DIR naming another repository: the checkout named was not the one read:\n{output}")
+    # What the script hands to git: none of the variables that name another repository to it, each tried by
+    # itself, and a grafts file that is none. A git that stands first on the PATH writes down what it was given.
+    fake, seen = fake_git(scratch / "fake-git"), scratch / "fake-git.given"
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE"):
+        seen.unlink(missing_ok=True)
+        code, output = run(directory, "--compare", str(upstream), environment={**fake, "FAKE_GIT_GIVEN": str(seen), name: str(another / ".git")})
+        handed = [line.split() for line in seen.read_text().splitlines()] if seen.exists() else []
+        if code != 0 or READ not in output or not handed or any(word.startswith(f"{name}=") for line in handed for word in line) or any(f"GIT_GRAFT_FILE={os.devnull}" not in line for line in handed):
+            failures.append(f"--compare, with {name} naming another repository: the variable was handed to git, or a grafts file was not ruled out, or the checkout named was not the one read:\n{output}\n{handed}")
+    # Every git command the pin's reader runs, made to fail one at a time by that git: the script stops, names
+    # the command, its status and git's own words, gives no cause of its own for it, and writes nothing. A
+    # listing that fails is not a path the commit lacks, and a check that fails is not a commit that is missing.
+    asked, commands = scratch / "fake-git.asked", ("rev-parse --show-toplevel", "cat-file -e", "ls-tree -z", "cat-file blob")
+    code, output = run(directory, "--compare", str(upstream), environment={**fake, "FAKE_GIT_ASKED": str(asked)})
+    unknown = sorted({line for line in asked.read_text().splitlines() if not any(command in line for command in commands)}) if asked.exists() else ["nothing was asked of git"]
+    if code != 0 or unknown:
+        failures.append(f"--compare through a git that writes down what it is asked: it failed, or the script runs a git command this test does not make fail: {unknown}\n{output}")
+    for command in commands:
+        for mode in ("--compare", "--upstream"):
+            holds, root = pin(f"git-fails-{command.split()[-1].strip('-')}{mode}")
+            if mode == "--upstream":
+                # A refresh with something to write: a hash it has to record.
+                edit(listed(root), digest(KEPT), "-")
+            before = snapshot(root)
+            code, output = run(holds, mode, str(upstream), environment={**fake, "FAKE_GIT_FAIL": command})
+            if code != 1 or f" {command}" not in output or "` ended with status 3: made to fail" not in output or "Traceback" in output or snapshot(root) != before:
+                failures.append(f"{mode}, with `git {command}` made to fail: the script did not stop with the command, its status and git's words, or it wrote something:\n{output}")
+            if "fetch origin" in output and "If the checkout lacks the commit" not in output:
+                failures.append(f"{mode}, with `git {command}` made to fail: the script says that the commit is missing, which git did not say:\n{output}")
     # A git command that fails stops the script and is named: its failure is not read as an empty file. In this
     # checkout the replaced file's object cannot be read, and a refresh that needs it writes nothing.
     broken, _ = checkout(scratch / "broken")
@@ -2265,8 +2437,9 @@ def main():
                 if path.is_dir() and not path.is_symlink():
                     path.chmod(0o755)
     failures += STRAY
+    # Each failure begins a line with `FAILED: ` and the case's own words; what a script said for it follows.
     for failure in failures:
-        print(failure, file=sys.stderr)
+        print(f"FAILED: {failure}", file=sys.stderr)
     if failures:
         sys.exit(1)
     print(

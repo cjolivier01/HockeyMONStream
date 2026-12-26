@@ -107,9 +107,10 @@ text to a file beside its target, and only when all are written does it
 rename them into place, the manifest last. What it cannot promise: a rename
 that fails after others have succeeded is not undone. The manifest is then
 still the old one. The script says how many files are in place, removes what
-it wrote beside the others and names whatever of that it could not remove;
---check says which files differ from the manifest, and --upstream can be run
-again.
+it wrote beside the others, and names each such file it could not remove
+and each directory it made that is still there, with what the directory
+holds; --check says which files differ from the manifest, and --upstream can
+be run again.
 
 To change the pin, edit `commit` in MANIFEST, and `tag` to the tag that names
 that commit then, and run with --upstream. To add a file or a patch, add a line with `-` for its hash and do
@@ -306,23 +307,34 @@ def refuse_links(directory, entries, application):
 ELSEWHERE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
 
 
-def run_git(where, *arguments, feed=None, allowed=(0,)):
-    """Git in a repository: what a command printed, and its exit status.
+def git_ran(where, *arguments, feed=None):
+    """Git in a repository, however it ends: what the command printed, its exit status, and what there is to say of that end.
 
-    A status that is not among `allowed` stops the script, with the command
-    and what git said: no command fails in silence, and no failure is read
-    as an empty answer. `allowed` is None where the caller reads the status
-    itself. What can stand in for a repository's own objects is left out:
-    replace refs, which --no-replace-objects turns off, and a grafts file,
-    which GIT_GRAFT_FILE names. And the repository is the one at `where`:
-    the variables that name another to git are not handed on.
+    The last is the command, its status and git's own words: a caller that
+    has more to say of a failure says it with those, so that no failure is
+    told as a cause git did not give. What can stand in for a repository's
+    own objects is left out: replace refs, which --no-replace-objects turns
+    off, and a grafts file, which GIT_GRAFT_FILE names. And the repository
+    is the one at `where`: the variables that name another to git are not
+    handed on.
     """
     command = ["git", "--no-replace-objects", "-C", str(where), *arguments]
     environment = {name: value for name, value in os.environ.items() if name not in ELSEWHERE}
     ran = subprocess.run(command, capture_output=True, input=feed, env={**environment, "GIT_GRAFT_FILE": os.devnull})
-    if allowed is not None and ran.returncode not in allowed:
-        sys.exit(f"`{' '.join(command)}` ended with status {ran.returncode}: {ran.stderr.decode('utf-8', 'replace').strip() or 'it said nothing'}")
-    return ran.stdout, ran.returncode
+    return ran.stdout, ran.returncode, f"`{' '.join(command)}` ended with status {ran.returncode}: {ran.stderr.decode('utf-8', 'replace').strip() or 'it said nothing'}"
+
+
+def run_git(where, *arguments, feed=None, allowed=(0,)):
+    """What a git command printed in a repository, and its exit status, which is one of `allowed`.
+
+    Any other status stops the script, with the command and what git said
+    (git_ran): no command fails in silence, and no failure is read as an
+    empty answer.
+    """
+    printed, status, said = git_ran(where, *arguments, feed=feed)
+    if status not in allowed:
+        sys.exit(said)
+    return printed, status
 
 
 def refuse_below_top(where, why):
@@ -332,13 +344,15 @@ def refuse_below_top(where, why):
     repository in the directories above one that is none: named by a
     directory under its top, a checkout gives part of a commit or another
     file, and a directory that is no checkout gives the repository it
-    stands in. `why` says what is read there.
+    stands in. `why` says what is read there. Where git does not answer,
+    the command and its words are given, and no cause of the script's own.
     """
-    top, status = run_git(where, "rev-parse", "--show-toplevel", allowed=None)
+    top, status, said = git_ran(where, "rev-parse", "--show-toplevel")
+    if status != 0:
+        sys.exit(f"Git does not say that {where} is the top of a checkout's work tree: {said}. {why}")
     top = top.decode("utf-8", "surrogateescape").removesuffix("\n")
-    if status != 0 or os.path.realpath(top) != os.path.realpath(where):
-        found = f"that is {top}" if status == 0 else "git finds no work tree there"
-        sys.exit(f"{where} is not the top of a checkout's work tree: {found}. {why}")
+    if os.path.realpath(top) != os.path.realpath(where):
+        sys.exit(f"{where} is not the top of a checkout's work tree: that is {top}. {why}")
 
 
 # What a checkout is compared with: the commit the manifest names, and not the tag, which can be moved.
@@ -1262,10 +1276,11 @@ def pinned_commit(upstream, fields):
         return run_git(upstream, *arguments, **how)
 
     refuse_below_top(upstream, "The pinned commit is read from a checkout that is named by its root")
-    if git("cat-file", "-e", fields["commit"] + "^{commit}", allowed=None)[1] != 0:
+    _, status, said = git_ran(upstream, "cat-file", "-e", fields["commit"] + "^{commit}")
+    if status != 0:
         sys.exit(
-            f"{upstream} does not have commit {fields['commit']}, which is the pin, whatever {fields['tag']} names there: "
-            f"`git -C {upstream} fetch origin {fields['commit']}` brings it"
+            f"{upstream} does not show commit {fields['commit']}, which is the pin, whatever {fields['tag']} names there: {said}. "
+            f"If the checkout lacks the commit, `git -C {upstream} fetch origin {fields['commit']}` brings it"
         )
 
     def entry(name):
@@ -1321,8 +1336,11 @@ def write_all(targets):
     Either way it then removes what it wrote beside the targets not put in
     place, and the directories it made that hold nothing. Where that fails
     too, as in a directory that has lost its write bit since the script
-    looked at it, it names every file and directory it could not remove:
-    the failure ends in a message and the count, like any other.
+    looked at it, it names every file it could not remove, and every
+    directory it made that is still there, with what the directory holds:
+    one that holds a file it could not remove, one that holds a file put
+    in place, one that is empty and cannot be removed. The failure ends in
+    a message and the count, like any other.
     """
     changed = []
     for file, data in targets:
@@ -1343,8 +1361,8 @@ def write_all(targets):
     made, beside = [], []
 
     def taken_back(temporaries):
-        """Removes these files written beside targets, and the directories made here that hold nothing. Returns what is left to say of the ones it could not remove."""
-        left = []
+        """Removes these files written beside targets, and the directories made here that hold nothing. Returns what is left to say: each file it could not remove, and each directory made here that is still there."""
+        left, stay = [], []
         for temporary in temporaries:
             try:
                 temporary.unlink(missing_ok=True)
@@ -1354,16 +1372,23 @@ def write_all(targets):
             try:
                 parent.rmdir()
             except OSError as error:
-                # A directory that holds a file put in place stays. One that holds a file named above is not named again.
+                # A directory made here that stays is named whatever keeps it, with what it holds: a file put in
+                # place, a file named above, a directory named before it. One that holds nothing is named with why
+                # it could not be removed.
                 try:
-                    holds = any(True for _ in os.scandir(parent))
+                    holds = sorted(entry.name for entry in os.scandir(parent))
                 except OSError:
-                    holds = False
-                if not holds:
-                    left.append(f"{parent} ({error.strerror})")
-        if not left:
-            return ""
-        return f" It could not remove {len(left)} of the files it wrote beside its targets, or directories it made, which are still there: {', '.join(left)}. Remove them by hand: --check takes one in the pin's directory for a file the manifest does not list."
+                    holds = []
+                stay.append(f"{parent} ({'which holds ' + ', '.join(holds) if holds else error.strerror})")
+        said = ""
+        if left:
+            said += (
+                f" It could not remove {len(left)} of the files it wrote beside its targets, which are still there: {', '.join(left)}. "
+                "Remove them by hand: --check takes one in the pin's directory for a file the manifest does not list."
+            )
+        if stay:
+            said += f" Directories it made are still there: {', '.join(stay)}."
+        return said
 
     try:
         for file, data in changed:

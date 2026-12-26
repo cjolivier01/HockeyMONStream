@@ -106,14 +106,18 @@ earlier release has, in two units.
   by itself is text a release has. Where a later commit made such a
   statement a comment, the comment's lines are listed.
 
-No line of the first-commit lists is listed again. Each line is given with
-its text and with what the lists above counted it as: a line they count as a
-later commit's can be in it, where the first version has the same text. For
-a file that began outside the history, text its first commit carried in from
-another measured file is looked for where that file's first version has it,
-with the file named. Of a configuration file, whose comment lines the measure
-leaves out, the list has the comment lines that stand in its first version
-and in no configuration file of a release.
+No line of the first-commit lists is listed again. A code line is given
+with its text and with what the lists above counted it as: a line they count
+as a later commit's can be in it, where the first version has the same text.
+A comment line is given by its number. A line whose comment holds code of
+the first version is listed once. Where it is listed for its code, among the
+first commit's lines or in this list, it is marked there. Only where it is
+neither is it listed with the comments that hold code. For a file that began
+outside the history, text its first commit carried in from another measured
+file is looked for where that file's first version has it, with the file
+named. Of a configuration file, whose comment lines the measure leaves out,
+the list has the comment lines that stand in its first version and in no
+configuration file of a release.
 
 What the second list cannot tell. It holds text to the file's own first
 version, and to the releases' files of the same kind: sources to sources. A
@@ -121,8 +125,11 @@ statement of the first version that a later commit changed is found only by
 the lines of it that still stand in the first version and in no release by
 themselves. A statement, here, ends at a `;` or at a brace that no
 parenthesis holds, and a line that begins with `#` is one with the lines
-that continue it: that is not the language's grammar, and an initializer in
-braces is cut at its braces. For a file that began outside the history a
+that continue it: that is not the language's grammar. An initializer in
+braces is cut at its braces, a `#` line inside a statement cuts it, and a
+label is read with the statement after it. And a statement is a release's
+where a release has its tokens next to each other, whether or not as a
+statement of its own. For a file that began outside the history a
 statement is whose its code is, and a line is whose its text with its
 comments is. And a comment is its words: one that a later commit reworded is
 not in it, and a short comment line is a release's where a release's
@@ -216,7 +223,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import sdk_provenance_report as report  # noqa: E402
-from sync_deepstream_sources import KINDS, pinned_commit, read_manifest, refuse_below_top, run_git  # noqa: E402
+from sync_deepstream_sources import KINDS, git_ran, pinned_commit, read_manifest, refuse_below_top, run_git  # noqa: E402
 
 # The tag that names the head of pull request 2 (https://github.com/cjolivier01/HockeyMONStream/pull/2),
 # 0e383deeb: the last of the 1,609 commits in which the application came into this repository. Master holds them
@@ -251,6 +258,10 @@ COMMENT_START, COMMENT_END = re.compile(r"^\s*(//+|/\*+|\*+/|\*+)?"), re.compile
 # is a release's and whose comment is not, or another; one that is listed for the statement it is of; and a
 # comment line that holds code of the first version.
 STRING, COMMENTED, OTHER, WITHIN, FORMER = "string", "commented", "other", "within", "former"
+# What marks a line that is listed for its code and whose comment holds code of the first version.
+HOLDS_CODE = "its comment holds code of the first version"
+# What the second list has of a file it lists nothing of.
+NOTHING = ((), (), (), ())
 
 
 def git(repository, *arguments, feed=None):
@@ -451,11 +462,11 @@ class History:
                 f"{root} is a shallow clone: its history is cut short, and where it is cut git shows every file as added, so a file's "
                 "first version would be read there. `git fetch --unshallow` brings the rest"
             )
-        found, status = run_git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", name + "^{commit}", allowed=None)
+        found, status, told = git_ran(root, "rev-parse", "--verify", "--end-of-options", name + "^{commit}")
         if status != 0:
             sys.exit(
-                f"{root} does not have commit {name}. The script reads this repository's history, which an export or a shallow "
-                f"clone lacks; `git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
+                f"{root} does not show commit {name}: {told}. The script reads this repository's history, which an export or a shallow "
+                f"clone lacks; if the commit is missing, `git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
             )
         self.tip = found.decode().strip()
         tree = said(root, "rev-parse", self.tip + "^{tree}").strip()
@@ -494,14 +505,14 @@ class History:
         A first version read as empty would count every line of the file
         as a later commit's, in silence.
         """
-        shown, status = run_git(self.root, "cat-file", "blob", f"{commit}:{path}", allowed=None)
+        shown, status, told = git_ran(self.root, "cat-file", "blob", f"{commit}:{path}")
         if status == 0:
             return shown
         # Git gave no file. Either the commit has none at the path, which a caller may take for an empty one, or
         # the commit has one and git could not read it, which nobody may: the listing says which.
         listed = git(self.root, "ls-tree", "-z", commit, "--", path).split(b"\0")
         if any(record.partition(b"\t")[2].decode("utf-8", "replace") == path and record.split()[1:2] == [b"blob"] for record in listed):
-            sys.exit(f"{self.root} has a file `{path}` in commit {commit[:12]}, and `git cat-file blob` could not read it there: it ended with status {status}")
+            sys.exit(f"{self.root} has a file `{path}` in commit {commit[:12]}, and git could not read it there: {told}")
         if missing is not None:
             return missing
         sys.exit(f"{self.root} cannot read `{path}` as commit {commit[:12]} has it: the commit has no file there")
@@ -986,7 +997,10 @@ def second_list(printed, results, now, firsts, before, givers, releases):
     file's lines as they are: a line is listed when it stands in the first
     version and in no release, which finds the lines of a statement that a
     later commit changed elsewhere, the comments, and a comment on a
-    release's code. No line of the first-commit lists is listed again.
+    release's code. No line of the first-commit lists is listed again: one
+    whose comment holds a statement of the first version is returned apart,
+    for the first-commit list to mark, and a code line of this list whose
+    comment holds one is marked here and not listed with the comments.
 
     For a file that began outside the history, text that another measured
     file had just before is that file's, as it is for the first-commit
@@ -1020,12 +1034,14 @@ def second_list(printed, results, now, firsts, before, givers, releases):
     they are, as their first versions had them, and for a file that began
     outside the history the other measured files' texts just before.
     `givers` are the files whose first version gives others one. Returns,
-    for each printed file that has such lines, the code lines as (line,
-    class, where a release has it, the file whose first version it stands
-    in if that is another), the comment lines that hold code of the first
-    version, and the other comment lines, each as (line, that file).
+    for each printed file that has such lines, four lists: the code lines
+    as (line, class, where a release has it, the file whose first version
+    it stands in if that is another, whether its comment holds code of the
+    first version); the comment lines that hold code of the first version
+    and the other comment lines, each as (line, that file); and the lines
+    of the first-commit lists whose comment holds such code.
     """
-    found = collections.defaultdict(lambda: ([], [], []))
+    found = collections.defaultdict(lambda: ([], [], [], []))
     sources = [name for name in printed if results[name]["kind"] == SOURCE]
     tokens = Tokens()
     # The printed sources' first versions, then the sources as they are: what they hold is all that is looked for. A
@@ -1108,10 +1124,17 @@ def second_list(printed, results, now, firsts, before, givers, releases):
         for line, indexes in whole_lines.items():
             if line not in listed and all(index in of_statement for index in indexes):
                 listed[line] = (WITHIN, None, of_statement[indexes[0]])
+        # A line whose comment holds code of the first version is listed once: with its code where it is listed
+        # for that, among the first commit's lines or here, and otherwise with the comments that hold code.
         for line, (kind, where, other) in sorted(listed.items()):
             if counted.get(line) not in (OWN, MOVED):
-                found[name][0].append((line, kind, where, other))
-        found[name][1].extend(sorted(was_code.items()))
+                found[name][0].append((line, kind, where, other, line in was_code))
+        with_code = {line for line, *_ in found[name][0]}
+        for line, other in sorted(was_code.items()):
+            if counted.get(line) in (OWN, MOVED):
+                found[name][3].append(line)
+            elif line not in with_code:
+                found[name][1].append((line, other))
         found[name][2].extend(sorted((line, other) for line, other in comments.items() if line not in was_code))
     # The configuration files, by the line.
     configs = [name for name in printed if results[name]["kind"] == CONFIG]
@@ -1309,8 +1332,9 @@ def main():
             if one["base"] is None:
                 base = "none"
             elif one["recorded"]:
+                # A recorded base is held to the report's thresholds as any base is, and the cell says where it makes no row there.
                 other = one["closest"] if one["closest"] != one["base"] else None
-                base = f"`{one['base']}`, which the manifest records" + (f"; the closest file is `{other}`" if other else "")
+                base = f"`{one['base']}`, which the manifest records" + ("" if one["row"] else " and which makes no row of the report") + (f"; the closest file is `{other}`" if other else "")
             else:
                 base = f"`{one['base']}`" + ("" if one["row"] else ", which makes no row of the report")
             print(f"| `{name}` | {one['lines']:,} | {base} | {one['of_ours']:.0%} | {one['of_theirs']:.0%} | " + " | ".join(f"{number:,}" for number in count(one)) + " |")
@@ -1325,8 +1349,12 @@ def main():
         print(f"- `{name}`: {where[name]}")
         print(f"  - {elsewhere.lower()}, {counts[ELSEWHERE]:,} lines: {ranges_of(one['found'], ELSEWHERE) or 'none'}")
         print(f"  - earlier only, {counts[EARLIER]:,} lines, {one['of_first']:,} of them with a token of the file's first version: {ranges_of(one['found'], EARLIER) or 'none'}")
-        print(f"  - first commit, in its own first version, {counts[OWN]:,} lines: {ranges_of(one['found'], OWN) or 'none'}")
-        print(f"  - first commit, in another measured file's first version, {counts[MOVED]:,} lines: {ranges_of(one['found'], MOVED) or 'none'}")
+        # A first-commit line whose comment holds code of the first version says so here: the second list does not list it again.
+        found = dict(one["found"])
+        for line in second.get(name, NOTHING)[3]:
+            found[line] = (found[line][0], f"{found[line][1]}; {HOLDS_CODE}" if found[line][1] else HOLDS_CODE)
+        print(f"  - first commit, in its own first version, {counts[OWN]:,} lines: {ranges_of(found, OWN) or 'none'}")
+        print(f"  - first commit, in another measured file's first version, {counts[MOVED]:,} lines: {ranges_of(found, MOVED) or 'none'}")
         if one["kind"] == SOURCE:
             told = {line: (0, named[kind]) for line, kind in one["told"].items()}
             print(f"  - counted by the whole line, where the first version had it, {len(told):,} lines: {ranges_of(told, 0) or 'none'}")
@@ -1340,18 +1368,22 @@ def main():
         "The second list: text that stands in a first version with its strings and comments, that no file of "
         f"{what} or of an earlier release has as that text, and that is not among the first commit's lines above. "
         "A source is read by its tokens, wherever lines are broken: a line is listed when all its code is of statements of the first version "
-        "that no release has, or when the line itself stands in the first version and in no release. A configuration file's comment line is held by the line."
+        "that no release has, or when the line itself stands in the first version and in no release. A configuration file's comment line is held by the line. "
+        "A code line is given with its text and with what the lists above counted it as, and a comment line by its number. "
+        f"A line whose comment holds code of the first version is listed once: where it is listed for its code, here or among the first commit's lines above, it says `{HOLDS_CODE}` there."
     )
     print()
-    totals, files, as_release = collections.Counter(), collections.Counter(), 0
+    totals, files, as_release, marked = collections.Counter(), collections.Counter(), 0, [0, 0]
     for name in printed:
-        code, former, comments = second.get(name, ([], [], []))
+        code, former, comments, first = second.get(name, NOTHING)
+        marked[1] += len(first)
         if not (code or former or comments):
             continue
         print(f"- `{name}`: {len(code):,} code lines and {len(comments):,} comment lines" + (f", and {len(former):,} comment lines that hold code of the first version" if former else ""))
         lines = now[name].split("\n")
-        for line, kind, place, other in code:
+        for line, kind, place, other, holds in code:
             totals[kind] += 1
+            marked[0] += holds
             how = counted[results[name]["kinds"][line]]
             as_release += how != counted[LATER]
             if kind == STRING:
@@ -1360,8 +1392,8 @@ def main():
                 said = f"only a string differs from `{holder}:{at}` of {version}"
             else:
                 said = {COMMENTED: "its code is a release's and its comment is not", OTHER: "other", WITHIN: "of a statement that no release has"}[kind]
-            print(f"  - {line:,}, counted {how}" + (f", in the first version of `{other}`" if other else "") + f"; {said}: `{lines[line - 1].strip()}`")
-        for kind in {kind for _, kind, _, _ in code}:
+            print(f"  - {line:,}, counted {how}" + (f", in the first version of `{other}`" if other else "") + f"; {said}" + (f", and {HOLDS_CODE}" if holds else "") + f": `{lines[line - 1].strip()}`")
+        for kind in {kind for _, kind, *_ in code}:
             files[kind] += 1
         for kind, title, held in ((FORMER, "comment lines that hold code of the first version", former), (COMMENT, "comment lines", comments)):
             if held:
@@ -1375,7 +1407,8 @@ def main():
         f"Second list, {len(printed):,} files printed: {totals[STRING]:,} code lines in {files[STRING]:,} files differ from a release's only in a string, "
         f"{totals[COMMENTED]:,} in {files[COMMENTED]:,} have a release's code and a comment that is not one's, {totals[OTHER]:,} in {files[OTHER]:,} are other, "
         f"{totals[WITHIN]:,} in {files[WITHIN]:,} are listed for their statement alone; {as_release:,} of those code lines are counted above as a release's. "
-        f"{totals[COMMENT]:,} comment lines in {files[COMMENT]:,} files, and {totals[FORMER]:,} in {files[FORMER]:,} that hold code of a first version."
+        f"{totals[COMMENT]:,} comment lines in {files[COMMENT]:,} files, and {totals[FORMER]:,} in {files[FORMER]:,} that hold code of a first version. "
+        f"{sum(marked):,} lines more hold such code in their comment and are listed for their code, {marked[0]:,} here and {marked[1]:,} among the first commit's lines above, each marked."
     )
 
 if __name__ == "__main__":

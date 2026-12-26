@@ -36,6 +36,7 @@ together to the pin's manifest, where it finds the two beside itself.
 
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -225,11 +226,20 @@ WORDS_DEFINES = '#define OURS_ELEMENT "ours"\n#define SPLIT_ELEMENT "split"\n'
 # by itself. The second stands in the first version twice: as code, and as a comment on the line after it.
 WORDS_OURS = "ours_call(first, /* then */\n    NULL);\n"
 WORDS_KEPT_OUT = "kept_out = read(node);\n// kept_out = read(node);\n"
-WORDS_FIRST = WORDS_HEAD + WORDS_CAPS_FIRST + WORDS_LOOP + WORDS_TAIL + WORDS_DEFINES + WORDS_OURS + WORDS_KEPT_OUT
+# Two lines that have code and a comment that holds code of the first version. The first has two statements
+# that no release has, and a later commit makes the second a comment where it stands: the line's code is the
+# first commit's by its runs. The second is the release's code, with the statement above it as its comment
+# from the first version on. A line of the first version stands before the two, which a later commit takes
+# out: no run of the first version then reaches from these lines into the ones before them.
+WORDS_HELD_NOW = "kept_call(first, second, first, second, first); // dropped_call(second);\nvalue = read_as<gint>(node); // kept_out = read(node);\n"
+WORDS_HELD_FIRST = "if (first) { gone_gap(first); }\n" + WORDS_HELD_NOW.replace("; // dropped_call", "; dropped_call")
+WORDS_FIRST = WORDS_HEAD + WORDS_CAPS_FIRST + WORDS_LOOP + WORDS_TAIL + WORDS_DEFINES + WORDS_OURS + WORDS_KEPT_OUT + WORDS_HELD_FIRST
 # A later commit of the branch breaks the first statement's lines otherwise, makes the last two lines comments,
 # and writes two lines: line 23, which is the release's line 2 with yet another string, and line 25, which is the
 # release's line 8 without its comment, and so the code of line 6. It also writes code of its own on line 27,
 # after the end of a statement of the first version that begins on line 26. Lines 28 and 29 are as they were.
+# It takes the line before line 30 out, makes the second of that line's two statements a comment, and leaves
+# line 31 as it was.
 WORDS_EDITED = (
     WORDS_HEAD
     + WORDS_CAPS_NOW
@@ -241,6 +251,7 @@ WORDS_EDITED = (
     + "value = read_as<gint>(node);\n"
     + WORDS_OURS.replace(";\n", "; later_call(node);\n")
     + WORDS_KEPT_OUT
+    + WORDS_HELD_NOW
 )
 # A file master makes after the history, of three such lines: one the file above had in its first version, one a
 # later commit wrote there, and one of its own. Then two statements that follow each other in the file above,
@@ -520,6 +531,24 @@ def run(*arguments, environment=None):
     return result.returncode, result.stdout + result.stderr
 
 
+def fake_git(directory):
+    """A git that fails where it is told to and is git otherwise, in a directory to put first on a PATH: what to add to the script's environment for it.
+
+    FAKE_GIT_FAIL is a text: a command line that has it, as its words with a
+    space between them, ends with status 3 and says `made to fail`.
+    FAKE_GIT_ASKED names a file that gets each command line.
+    """
+    directory.mkdir()
+    (directory / "git").write_text(
+        "#!/bin/sh\n"
+        'if [ -n "${FAKE_GIT_ASKED:-}" ]; then echo "$*" >> "$FAKE_GIT_ASKED"; fi\n'
+        'case "$*" in *"${FAKE_GIT_FAIL:-no such words in a command line}"*) echo "made to fail" >&2; exit 3 ;; esac\n'
+        f'exec {shlex.quote(shutil.which("git"))} "$@"\n'
+    )
+    (directory / "git").chmod(0o755)
+    return {"PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
+
+
 def stopped_by(call, *arguments, **how):
     """What one of the script's own functions stops the script with, or None where it does not stop."""
     try:
@@ -546,8 +575,9 @@ SECOND_LIST = "The second list: "
 def recorded(name, text, release, base, counts, closest=None):
     """The row the script has to print for a source whose base the manifest records: the two shares are of that base, by the report's own count."""
     ours = report.runs_of(text)
-    count = report.shared_with(ours, release)[0][base]
-    said = f"`{base}`, which the manifest records" + (f"; the closest file is `{closest}`" if closest else "")
+    shared = report.shared_with(ours, release)[0]
+    count, chosen = shared[base], report.closest(shared, ours, release, lambda other: other == base)
+    said = f"`{base}`, which the manifest records" + ("" if chosen and chosen[2] else " and which makes no row of the report") + (f"; the closest file is `{closest}`" if closest else "")
     return f"| `{name}` | {report.line_count(text)} | {said} | {count / len(ours):.0%} | {count / len(release['runs'][base]):.0%} | {counts} |"
 
 
@@ -616,12 +646,12 @@ def main():
             row("src/app/mid.cpp", MID_CPP, release, "0 | 0 | 0 | 4 | 0"),
             row("src/app/joined.cpp", NOW["src/app/joined.cpp"], release, "0 | 0 | 0 | 1 | 1"),
             # Every code line of these two is a release's to the runs, which read no string: the second list has the rest.
-            row("src/app/words.cpp", WORDS_EDITED, release, "16 | 0 | 1 | 4 | 1"),
+            row("src/app/words.cpp", WORDS_EDITED, release, "17 | 0 | 1 | 5 | 1"),
             row("src/app/wordslate.cpp", WORDSLATE, release, "4 | 0 | 0 | 0 | 2", f"`src/apps/words/words.c`, {thin}"),
             # The repeated line is the first commit's a hundred times, each by the whole line.
             row("src/app/repeat.cpp", REPEAT_NOW, release, "0 | 0 | 0 | 100 | 100"),
             row(QUOTED, NOW[QUOTED], release, "0 | 0 | 0 | 2 | 1"),
-            "| **24 files** | **393** | | | | **34** | **8** | **14** | **178** | **149** |",
+            "| **24 files** | **395** | | | | **35** | **8** | **14** | **179** | **149** |",
             # The configuration files, by the line: the base is the one of the pinned commit that has the most of the
             # file's lines, three of its nine and of the base's six. A comment line and a blank one are not counted.
             "Configuration files, by the line: comment lines and blank lines are left out, and white space is collapsed.",
@@ -849,15 +879,17 @@ def main():
             # A file the runs take for a release's, line by line, but for two lines with a token of their own: what
             # else it has of its own is in strings and comments, or is a release's tokens in a statement of its own.
             # Its last lines have two statements that no release has and that a later commit wrote code between:
-            # no run of theirs is the first version's, and their lines are, where that version had them.
+            # no run of theirs is the first version's, and their lines are, where that version had them. Line 30
+            # is the first commit's by its runs, and its comment holds a statement of the first version: it is
+            # marked here, where it is listed for its code, and the second list does not list it again.
             "src/app/words.cpp": [
                 f"- `src/app/words.cpp`: first committed by {taken[:9]} as `src/app/words.cpp`",
                 "  - elsewhere in 4.0, 0 lines: none",
                 "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 20 (1.0.0, 2.0.0)",
-                f"{first} 4 lines: 11, 14, 26, 28",
+                f"{first} 5 lines: 11, 14, 26, 28, 30 (its comment holds code of the first version)",
                 f"{other} 0 lines: none",
                 f"{whole_line} 2 lines: 26 (first commit), 28 (first commit)",
-                f"{bound} 0 lines, which makes it 4: none",
+                f"{bound} 0 lines, which makes it 5: none",
             ],
             # Its last two lines are a statement the file above had just before, after the statement of line 4:
             # that file's first version has it after another line, so the runs make it a later commit's there.
@@ -952,8 +984,11 @@ def main():
             # later commit's, which is the release's code and the code of line 6, whose comment it lacks; lines
             # 26 and 28, the first commit's above; and line 27, which ends the statement of line 26, that no
             # release has, and goes on with a later commit's code: not all of its code is of such a statement.
+            # Two lines have code and a comment that holds code of the first version, and each is listed once.
+            # Line 30 is the first commit's above and is marked there: not listed here. Line 31 is the
+            # release's code with a comment of its own, listed for that and marked: not with the comments.
             "src/app/words.cpp": [
-                "- `src/app/words.cpp`: 10 code lines and 2 comment lines, and 2 comment lines that hold code of the first version",
+                "- `src/app/words.cpp`: 11 code lines and 2 comment lines, and 2 comment lines that hold code of the first version",
                 f'  - 1, {counted_base}; {in_string} `src/apps/words/words.c:2` of the pinned commit: `element = make_element("queue", "our_queue");`',
                 f"  - 3, {counted_base}; {in_string} `src/apps/words/words.c:4` of the pinned commit: `report(\"Failed to create 'our_queue'\"); // ours`",
                 f"  - 6, {counted_base}; its code is a release's and its comment is not: `value = read_as<gint>(node); // why we read it`",
@@ -964,6 +999,7 @@ def main():
                 f"  - 13, {counted_base}; of a statement that no release has: `for (first = 0; first < second; first++)`",
                 f"  - 19, {counted_base}; other: `level = lowest(first, second) + 1; count = total(first, second) + 2;`",
                 f'  - 20, counted earlier only; {in_string} `apps/legacy.c:1` of DeepStream 2.0.0: `legacy = old_call("ours", first, second);`',
+                f"  - 31, {counted_base}; its code is a release's and its comment is not, and its comment holds code of the first version: `value = read_as<gint>(node); // kept_out = read(node);`",
                 "  - comment lines that hold code of the first version, 2: 21, 29",
                 "  - comment lines, 2: 16, 18",
             ],
@@ -991,9 +1027,10 @@ def main():
             if said != seconds.get(name, []):
                 failures.append(f"of `{name}` the second list did not say what it should:\n" + "\n".join(said) + "\nand not:\n" + "\n".join(seconds.get(name, [])))
         tally = (
-            "Second list, 26 files printed: 5 code lines in 2 files differ from a release's only in a string, 1 in 1 have a release's code and a comment "
-            "that is not one's, 5 in 4 are other, 6 in 2 are listed for their statement alone; 12 of those code lines are counted above as a release's. "
-            "4 comment lines in 3 files, and 2 in 1 that hold code of a first version."
+            "Second list, 26 files printed: 5 code lines in 2 files differ from a release's only in a string, 2 in 1 have a release's code and a comment "
+            "that is not one's, 5 in 4 are other, 6 in 2 are listed for their statement alone; 13 of those code lines are counted above as a release's. "
+            "4 comment lines in 3 files, and 2 in 1 that hold code of a first version. "
+            "2 lines more hold such code in their comment and are listed for their code, 1 here and 1 among the first commit's lines above, each marked."
         )
         if tally not in output.splitlines():
             failures.append(f"the second list's counts are not `{tally}`:\n{output}")
@@ -1006,7 +1043,7 @@ def main():
         # where the tag is not there.
         status, again_output = run("--upstream", str(checkout), "--root", str(root), *earlier)
         hint = "`git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
-        if status == 0 or "does not have commit history/pre-squash-pull-2" not in again_output or hint not in again_output:
+        if status == 0 or "does not show commit history/pre-squash-pull-2: `git " not in again_output or "ended with status 128: fatal:" not in again_output or hint not in again_output:
             failures.append(f"a repository without the tag: not refused with the tag's name and how to fetch it:\n{again_output}")
         git(root, "tag", "history/pre-squash-pull-2", tip)
         status, again_output = run("--upstream", str(checkout), "--root", str(root), *earlier)
@@ -1173,7 +1210,43 @@ def main():
             status, output = run("--upstream", str(checkout), *told, "src/app/second.cpp")
             if status == 0 or message not in output:
                 failures.append(f"{name}: not refused with `{message}`:\n{output}")
+        # It is the list that has to name the file. One that the manifest holds and the command line names beside
+        # the list is measured with the listed files, and the list still lacks it.
+        manifest.write_text(plain + "\nrebuilt -  src/app/origin.cpp  src/apps/third/third.c\n")
+        status, output = run("--upstream", str(checkout), *told, "src/app/origin.cpp")
+        if status == 0 or f"{LIST} lacks src/app/origin.cpp" not in output:
+            failures.append(f"a manifest that holds a file the list lacks and the command line names: not refused:\n{output}")
         manifest.write_text(plain)
+        # Every git command the script runs, made to fail one at a time by a git that stands first on the PATH and
+        # is git otherwise: the script stops and names the command, its status and git's own words. No failure
+        # is read as an empty answer, and none is told as a cause git did not give.
+        fake, asked = fake_git(scratch / "fake-git"), scratch / "fake-git.asked"
+        commands = (
+            "rev-parse --show-toplevel",
+            "rev-parse --is-shallow-repository",
+            "rev-parse --verify",
+            "^{tree}",
+            "cat-file -e",
+            "cat-file --batch",
+            "cat-file blob",
+            "ls-tree",
+            "log --format=%H %T",
+            "log --reverse",
+            "log -z",
+            "show -z",
+            "merge-base --is-ancestor",
+        )
+        status, output = run("--upstream", str(checkout), *told, environment={**fake, "FAKE_GIT_ASKED": str(asked)})
+        unknown = sorted({line for line in asked.read_text().splitlines() if not any(command in line for command in commands)}) if asked.exists() else ["nothing was asked of git"]
+        never = [command for command in commands if asked.exists() and command not in asked.read_text()]
+        if status != 0 or output != full or unknown or never:
+            failures.append(f"the script through a git that writes down what it is asked: another answer, a git command this test does not make fail ({unknown}), or one it names that the script does not run ({never}):\n{output}")
+        for command in commands:
+            status, output = run("--upstream", str(checkout), *told, environment={**fake, "FAKE_GIT_FAIL": command})
+            if status != 1 or f" {command}" not in output.replace("^{tree}", " ^{tree}") or "` ended with status 3: made to fail" not in output or "Traceback" in output:
+                failures.append(f"with `git {command}` made to fail: the script did not stop with the command, its status and git's own words:\n{output}")
+            if ("git fetch" in output or "fetch origin" in output) and "If the checkout lacks the commit" not in output and "if the commit is missing" not in output:
+                failures.append(f"with `git {command}` made to fail: the script says that a commit is missing, which git did not say:\n{output}")
         # The list of this repository names every file its manifest holds: the two real files, where the test
         # finds them beside itself. And the function says which file a list lacks, however the manifest spells it.
         real = pathlib.Path(__file__).parent
@@ -1196,7 +1269,7 @@ def main():
         stored.chmod(0o644)
         stored.write_bytes(b"not an object\n")
         said = stopped_by(measured_by.History(damaged, tip).text, taken, "src/app/second.cpp", missing=b"")
-        if said is None or "has a file `src/app/second.cpp` in commit" not in said or "`git cat-file blob` could not read it there" not in said:
+        if said is None or "has a file `src/app/second.cpp` in commit" not in said or "and git could not read it there: `git " not in said or "cat-file blob" not in said or "ended with status 128" not in said:
             failures.append(f"a file of a commit whose object git cannot read: read as a file that is not there, or stopped without naming the command: {said}")
         # Whether one commit holds another is a question git answers with 0 or 1: any other end is a failure.
         said = stopped_by(measured_by.History(root, tip).path_at, "src/app/measured.cpp", "1" * 40)
@@ -1215,8 +1288,9 @@ def main():
         outside = ["--root", str(root), *earlier]
         write(scratch, {"twice.txt": "src/app/measured.cpp\nsrc/app/second.cpp\nsrc/app/measured.cpp\n", "other-kind.txt": "src/app/measured.cpp\nREADME.md\n"})
         write(scratch, {"twice-spelled.txt": "src/app/measured.cpp\nsrc/app/second.cpp\n./src/app//measured.cpp\n", "outside.txt": "src/app/measured.cpp\n../outside.cpp\n"})
+        write(scratch, {"absolute.txt": f"src/app/second.cpp\n{root / 'src/app/measured.cpp'}\n"})
         refused = [
-            ("a checkout that does not have the commit", ["--upstream", str(stranger), *told, FILES[0]], f"does not have commit {pinned}, which is the pin"),
+            ("a checkout that does not have the commit", ["--upstream", str(stranger), *told, FILES[0]], f"does not show commit {pinned}, which is the pin"),
             ("a file that is not there", ["--upstream", str(checkout), *told, "src/app/missing.cpp"], "No file src/app/missing.cpp under"),
             ("a file that is neither a source nor a configuration file", ["--upstream", str(checkout), *told, "README.md"], "README.md: not measured. The script measures a source"),
             ("a list that names a file of another kind", ["--upstream", str(checkout), *told, "--together", str(scratch / "other-kind.txt")], "README.md: not measured. The script measures a source"),
@@ -1224,10 +1298,12 @@ def main():
             ("a list that names a file twice, spelled two ways", ["--upstream", str(checkout), *told, "--together", str(scratch / "twice-spelled.txt")], "lists src/app/measured.cpp more than once"),
             ("a list that names a file outside the repository", ["--upstream", str(checkout), *told, "--together", str(scratch / "outside.txt")], f"{scratch / 'outside.txt'} names `../outside.cpp`, which is not a path from the repository's root"),
             ("a file named on the command line by a path that leaves the repository", ["--upstream", str(checkout), *told, "src/../../outside.cpp"], "The command line names `src/../../outside.cpp`, which is not a path from the repository's root"),
+            ("a list that names a file by its absolute path", ["--upstream", str(checkout), *told, "--together", str(scratch / "absolute.txt")], f"{scratch / 'absolute.txt'} names `{root / 'src/app/measured.cpp'}`, which is not a path from the repository's root"),
+            ("a file named on the command line by its absolute path", ["--upstream", str(checkout), *told, str(root / "src/app/second.cpp")], f"The command line names `{root / 'src/app/second.cpp'}`, which is not a path from the repository's root"),
             ("a checkout named by a directory below its top", ["--upstream", str(checkout / "src"), *told, FILES[0]], f"{checkout / 'src'} is not the top of a checkout's work tree"),
-            ("a checkout that is no repository", ["--upstream", str(scratch / "installed"), *told, FILES[0]], f"{scratch / 'installed'} is not the top of a checkout's work tree"),
+            ("a checkout that is no repository", ["--upstream", str(scratch / "installed"), *told, FILES[0]], f"Git does not say that {scratch / 'installed'} is the top of a checkout's work tree: `git "),
             ("a list that is not there", ["--upstream", str(checkout), *told, "--together", str(scratch / "no-list.txt")], "No list of the files measured together at"),
-            ("a history the repository does not have", ["--upstream", str(checkout), "--history", "1" * 40, *outside, FILES[0]], f"does not have commit {'1' * 40}"),
+            ("a history the repository does not have", ["--upstream", str(checkout), "--history", "1" * 40, *outside, FILES[0]], f"does not show commit {'1' * 40}: `git "),
             (
                 "a history whose last tree master does not hold as one commit",
                 ["--upstream", str(checkout), "--history", copied, *outside, FILES[0]],
@@ -1249,8 +1325,9 @@ def main():
         status, output = run("--upstream", str(checkout), *told, FILES[0])
         if status == 0 or f"No list of the files measured together at {root / LIST}" not in output:
             failures.append(f"a repository without its list: not refused:\n{output}")
+    # Each failure begins a line with `FAILED: ` and the case's own words; what a script said for it follows.
     for failure in failures:
-        print(failure, file=sys.stderr)
+        print(f"FAILED: {failure}", file=sys.stderr)
     if failures:
         sys.exit(1)
     print(
