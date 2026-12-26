@@ -2159,6 +2159,7 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":hstream_window",
+        ":scoreboard_layout_dialog",
         ":source_camera_track",
         ":value_control_wheel",
         "//src/libs/common:baseline_config",

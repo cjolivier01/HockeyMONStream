@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <sys/select.h>
 #include <cerrno>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 
@@ -21,6 +22,27 @@ void Capture(const gchar* text) {
 }
 // Makes this thread's next select() answer as the kernel does when a signal handler runs during the call.
 thread_local bool interrupt_next_poll = false;
+
+// The cropper while it waits for an operator, as far as the application asks: its waiting-for-user-input
+// reads true.
+struct WaitingCropper {
+  GstElement parent;
+};
+struct WaitingCropperClass {
+  GstElementClass parent;
+};
+G_DEFINE_TYPE(WaitingCropper, waiting_cropper, GST_TYPE_ELEMENT)
+void Waiting(GObject*, guint, GValue* value, GParamSpec*) {
+  g_value_set_boolean(value, TRUE);
+}
+void waiting_cropper_class_init(WaitingCropperClass* type) {
+  G_OBJECT_CLASS(type)->get_property = Waiting;
+  g_object_class_install_property(
+      G_OBJECT_CLASS(type),
+      1,
+      g_param_spec_boolean("waiting-for-user-input", "Waiting", "Waiting", FALSE, G_PARAM_READABLE));
+}
+void waiting_cropper_init(WaitingCropper*) {}
 } // namespace
 
 // The application's select() resolves to this one: a test has no other way to put an interrupt inside the
@@ -142,7 +164,157 @@ struct PipelineSeekAdmissionTestAccess {
     close(ends[1]);
   }
 
+  // What a time limit comes to in a run's bookkeeping, asked of the functions that keep it: the watchdog of a
+  // timed run and what it takes for progress, the horizon, the position a run reports, and what the outputs'
+  // observer makes of a picture. No pipeline plays, and no game is opened.
+  void CheckTimedRun() {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point none{};
+    const uint64_t limit = 5 * GST_SECOND;
+    PipelineApplication run;
+    const auto watched = [&run] { return run.timed_run_last_progress_wall_; };
+    const auto progress = [&run] { return run.timed_run_last_progress_ns_; };
+
+    // The watchdog is armed where a run's accounting starts: a timed run's, and not while it calibrates or,
+    // for the detection benchmark, before its first frame.
+    run.reset_playback_timing_state(0);
+    Check(watched() == none, "A run without a limit armed its watchdog");
+    run.record_timed_run_progress(GST_SECOND);
+    Check(progress() == GST_CLOCK_TIME_NONE && watched() == none, "A run without a limit recorded progress");
+    run.time_limit_ns_ = limit;
+    run.reset_playback_timing_state(0);
+    Check(watched() != none, "A limited run did not arm its watchdog");
+    run.benchmark_detection_ = TRUE;
+    run.reset_playback_timing_state(0);
+    Check(watched() == none, "The detection benchmark armed its watchdog before its first frame");
+    run.benchmark_detection_ = FALSE;
+    run.stitch_frame_calibration_active_.store(true);
+    run.reset_playback_timing_state(0);
+    Check(watched() == none, "A calibrating run armed its watchdog");
+    run.stitch_frame_calibration_active_.store(false);
+
+    // Progress is a position, and a later one than the last. A position that is none is not taken for one.
+    const Clock::time_point earlier = Clock::now() - std::chrono::seconds(1);
+    run.timed_run_last_progress_wall_ = earlier;
+    run.record_timed_run_progress(GST_CLOCK_TIME_NONE);
+    Check(progress() == GST_CLOCK_TIME_NONE && watched() == earlier, "No position was taken for progress");
+    run.record_timed_run_progress(GST_SECOND);
+    Check(progress() == GST_SECOND && watched() > earlier, "A limited run did not record its progress");
+
+    // The watchdog itself, in the control timer: a minute without progress stops a limited run and no other.
+    const auto stale = [] { return Clock::now() - std::chrono::seconds(61); };
+    run.time_limit_ns_ = 0;
+    run.timed_run_last_progress_wall_ = stale();
+    Check(run.check_for_interrupt() && !run.quit_, "A run without a limit was stopped for making no progress");
+    run.time_limit_ns_ = limit;
+    run.timed_run_last_progress_wall_ = none;
+    Check(run.check_for_interrupt() && !run.quit_, "A limited run was stopped by a watchdog that is not armed");
+    run.timed_run_last_progress_wall_ = Clock::now();
+    Check(run.check_for_interrupt() && !run.quit_, "A limited run that makes progress was stopped");
+    run.timed_run_last_progress_wall_ = stale();
+    Check(!run.check_for_interrupt() && run.quit_, "A limited run was not stopped after a minute without progress");
+    run.quit_ = FALSE;
+
+    // While the cropper waits for an operator the minute starts over, for a limited run. A run without a
+    // limit keeps no such time.
+    auto waiting = std::make_shared<HmApp>("timed-run-waiting", "", 0);
+    GstElement* cropper = GST_ELEMENT(gst_object_ref_sink(g_object_new(waiting_cropper_get_type(), nullptr)));
+    waiting->pipeline.common_elements.hmplaycropper_bin.playcropper = cropper;
+    run.stage_app_contexts_[0] = {waiting};
+    run.timed_run_last_progress_wall_ = stale();
+    const Clock::time_point asked = Clock::now();
+    Check(
+        run.check_for_interrupt() && !run.quit_ && watched() >= asked,
+        "A limited run was stopped while its cropper waited for an operator");
+    run.time_limit_ns_ = 0;
+    run.timed_run_last_progress_wall_ = earlier;
+    Check(
+        run.check_for_interrupt() && watched() == earlier,
+        "A run without a limit kept the watchdog's time while its cropper waited");
+    run.stage_app_contexts_.clear();
+    waiting->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+    gst_object_unref(cropper);
+
+    // The horizon of a pipeline whose sources give no duration is the limit. Without a limit it has none.
+    auto bare = std::make_shared<HmApp>("timed-run", "", 0);
+    bare->pipeline.pipeline = gst_pipeline_new("timed-run");
+    run.time_limit_ns_ = limit;
+    Check(run.playback_horizon_ns(bare.get()) == limit, "The horizon of a limited run is not its limit");
+    run.time_limit_ns_ = 0;
+    Check(run.playback_horizon_ns(bare.get()) == GST_CLOCK_TIME_NONE, "A run without a limit has a horizon");
+
+    // The position a limited run or a playlist reports is the one its outputs completed. Any other run asks
+    // its pipeline, and this pipeline has no position of two seconds to give.
+    {
+      std::lock_guard<std::mutex> lock(run.playback_timing_mu_);
+      auto& completed = run.observed_playback_by_instance_[bare->index];
+      completed.observe_pts(0);
+      completed.observe_pts(2 * GST_SECOND);
+    }
+    const auto reports_completed = [&] {
+      const hm::PlaybackProgressMetrics metrics = run.collect_progress_metrics(bare.get());
+      return metrics.valid && metrics.processed_ns == 2 * GST_SECOND;
+    };
+    NvDsSrcParentBin& sources = bare->pipeline.multi_src_bin;
+    Check(!reports_completed(), "A run without a limit or a playlist reported its outputs' position");
+    sources.has_uri_playlist = TRUE;
+    Check(reports_completed(), "A playlist did not report its outputs' position");
+    sources.has_uri_playlist = FALSE;
+    run.time_limit_ns_ = limit;
+    Check(reports_completed(), "A limited run did not report its outputs' position");
+
+    // The outputs' observer counts the pictures of a limited run and of a playlist, with their batch. A limited
+    // run's are its progress, and the picture at the limit, or at a clip's end before it, asks for the stop.
+    const NvDsBatchMeta batch{};
+    GstBuffer* picture = gst_buffer_new();
+    const auto leaves = [&](PipelineApplication& of, GstClockTime at, const NvDsBatchMeta* with) {
+      GST_BUFFER_PTS(picture) = at;
+      of.observe_processed_output(bare.get(), picture, with);
+    };
+    const auto counted = [&](PipelineApplication& of) { return of.observed_playback_position_ns(bare->index); };
+    PipelineApplication plain;
+    leaves(plain, 0, &batch);
+    leaves(plain, GST_SECOND, &batch);
+    Check(counted(plain) == GST_CLOCK_TIME_NONE, "A run without a limit or a playlist counted its pictures");
+    sources.has_uri_playlist = TRUE;
+    leaves(plain, 0, &batch);
+    leaves(plain, GST_SECOND, &batch);
+    Check(counted(plain) == GST_SECOND, "A playlist did not count its pictures");
+    Check(
+        plain.timed_run_last_progress_ns_ == GST_CLOCK_TIME_NONE && !plain.timed_run_stop_requested_.load(),
+        "A playlist without a limit kept a timed run's progress or asked for its stop");
+    sources.has_uri_playlist = FALSE;
+    PipelineApplication limited;
+    limited.time_limit_ns_ = limit;
+    leaves(limited, 0, nullptr);
+    Check(counted(limited) == GST_CLOCK_TIME_NONE, "A picture without its batch was counted");
+    leaves(limited, 0, &batch);
+    leaves(limited, GST_SECOND, &batch);
+    Check(
+        counted(limited) == GST_SECOND && limited.timed_run_last_progress_ns_ == GST_SECOND,
+        "A limited run did not take its pictures for progress");
+    Check(!limited.timed_run_stop_requested_.load(), "A limited run asked for its stop before the limit");
+    leaves(limited, limit, &batch);
+    Check(
+        limited.timed_run_stop_requested_.load() && !limited.clip_end_boundary_reached_.load(),
+        "The picture at the limit did not ask for the stop");
+    PipelineApplication clipped;
+    clipped.time_limit_ns_ = limit;
+    clipped.clip_end_time_nearest_ns_ = 2 * GST_SECOND;
+    leaves(clipped, 0, &batch);
+    leaves(clipped, GST_SECOND, &batch);
+    Check(!clipped.timed_run_stop_requested_.load(), "A clip asked for its stop before its end");
+    leaves(clipped, 2 * GST_SECOND, &batch);
+    Check(
+        clipped.timed_run_stop_requested_.load() && clipped.clip_end_boundary_reached_.load(),
+        "The picture at a clip's end did not ask for the stop");
+    gst_buffer_unref(picture);
+    gst_object_unref(bare->pipeline.pipeline);
+    bare->pipeline.pipeline = nullptr;
+  }
+
   void Run() {
+    CheckTimedRun();
     CheckOwnershipCancellation();
     CheckInterruptAfterDestruction();
     CheckInterruptedInputPoll();

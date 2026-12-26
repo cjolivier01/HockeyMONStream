@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -24,6 +25,11 @@ struct Observation {
   std::map<std::string, std::vector<std::string>> alternatives;
   std::string JsonLine() const;
 };
+
+// Map half-open cell edges from the catalog's bounding rectangle to the game's.
+using LayoutBox = std::array<int, 4>;
+LayoutBox MapLayoutBox(LayoutBox cell, LayoutBox source, LayoutBox target);
+absl::StatusOr<std::string> AlignedReadingProfile(const std::string& profile, LayoutBox target);
 
 struct ReadingFormat {
   std::string pattern;

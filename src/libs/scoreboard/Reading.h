@@ -21,6 +21,10 @@ struct ReadingSettings {
   uint64_t per_second;
   bool log_readings; // Opt-in HSTREAM_SCOREBOARD_READING records on stdout.
   std::optional<Teams> teams; // Generated and Both displays only.
+  std::string layout_key;
+  std::optional<LayoutBox> alignment;
+  absl::Status ReadAlignment(const YAML::Node& alignment_node);
+  absl::StatusOr<std::unique_ptr<class Reader>> CreateReader() const;
 };
 absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams);
 // Refuses, by name, a rate that is not a whole number in that range, and, where a layout is in use, a
