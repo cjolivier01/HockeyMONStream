@@ -1421,9 +1421,10 @@ seed, `low-memory` was recorded twice more in another directory made new,
 where its first recording is the first launch: the two are equal, and equal
 to the second of the first directory. Status 1 for the 26, and 0 for
 `low-memory` with the seed whole. No recording of the round left anything
-in its home, and none changed what it was given. After the guard was held
-to its own age, `keys` was recorded twice more at that build: the two are
-equal to each other and to the two above.
+in its home, and none changed what it was given. `keys` was recorded
+twice more at that build after the guard was held to its own age, and
+twice more with the tool as it is: each two are equal to each other and to
+the two above.
 
 **A new scratch directory (round 3).** Two directories that the recorder made new,
 with the engine cache of the others: `seek` twice and then `keys` in the
@@ -1456,7 +1457,7 @@ what:
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
 | The seventh | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and that round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, what a refusal says, and three lines of the text `schema` prints, none of which is in a recording |
-| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, that nothing older than a recording's guard is signalled and nothing is said to be left on one look, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording. Two more of `keys` on the RTX 4090 were made after the guard was held to its own age |
+| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, that nothing older than a recording's guard is signalled and nothing is said to be left on one look, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording. Four more of `keys` on the RTX 4090 were made afterwards, two after the guard was held to its own age and two by the tool as it is |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
@@ -1615,17 +1616,16 @@ directory.
 
 **A recorder killed outright, with the real application (round 4).** The
 recorder of `keys`, a desktop launch, was killed by SIGKILL once the run
-played: once before the guard was held to its own age, and once after,
-which is what follows. Before: one process on the private game, and 7,098
-MiB of the device in use. Half a second after: no process on the private
-game and 144 MiB in use; within three seconds the device was back at the
-15 MiB it had before the recorder, and no process was on the game at any
-look over ten seconds. The recording's directory held `output.log` and
-`timeline.log`. The claim's file was still in the private game. The next
-recording in that scratch directory said that it found the claim of an
-earlier run, and ran to its session's end. The first time was the same:
-6,946 MiB before, and half a second after no process on the game and none
-of the recorder's on the device.
+played, three times: before the guard was held to its own age, after, and
+with the tool as it is, which is what follows. Before: one process on the
+private game, and 7,084 MiB of the device in use. Half a second after, and
+at each look over ten seconds: no process on the private game, and the
+device at the 130 MiB it had before the recorder. The recording's
+directory held `output.log` and `timeline.log`. The claim's file was still
+in the private game. The next recording in that scratch directory said
+that it found the claim of an earlier run, and ran to its session's end.
+The two earlier times were the same: 6,946 and 7,098 MiB before, and no
+process on the game half a second after.
 
 **A recorder told to end, with the real application.** A session whose last
 wait never comes. The recorder was signalled mid-session by SIGTERM, SIGHUP
