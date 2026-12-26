@@ -896,7 +896,9 @@ void ScoreboardSelectionDialog::submit(Submission submission) {
         const auto snapshot = response.object();
         QPointer<ScoreboardSelectionDialog> alive(this);
         const auto review = reviewAlignment;
-        const bool accepted = snapshot.isEmpty() || review(*canvas_, snapshot, body);
+        const bool unfitted = !snapshot.contains("alignment") && snapshot["profile"].isObject() &&
+            !snapshot["layout"].toString().isEmpty();
+        const bool accepted = snapshot.isEmpty() || unfitted || review(*canvas_, snapshot, body);
         if (!alive || backend_completed_)
           return;
         if (!accepted) {

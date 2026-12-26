@@ -386,17 +386,26 @@ bool exercise_http_selector(
           "Review must expose the playing profile and orientation");
       save_path = "/save?token=" + token;
       save_body = "{\"points\":[[10,5],[80,5],[80,25],[10,25]]";
-      const auto post = [&](const std::string& path, const std::string& end) {
-        return http_request(port, path, true, authority_host, save_body + end);
-      };
+      const auto config = YAML::LoadFile((saved_state(directory) / "config.yaml").string());
+      const bool fitted = config["rink"]["scoreboard"]["layout_alignment"].IsDefined();
       ok &= expect(
-          post("/review-frame?token=" + token, "}").find("image/png") != std::string::npos,
-          "Review must rectify the selected corners");
-      ok &= expect(post(save_path, "}").rfind("HTTP/1.1 400", 0) == 0, "A fitted board needs operator review");
-      ok &= expect(
-          post(save_path, R"(,"alignment":{"layout":"test","bounds":[500,2,8,10]}})").rfind("HTTP/1.1 400", 0) == 0,
-          "The server must validate the fit against the actual profile before saving corners");
-      save_body += ",\"alignment\":{}}";
+          (review.find("\"alignment\":") != std::string::npos) == fitted,
+          "The active profile is available with or without saved bounds");
+      if (!fitted) {
+        save_body += "}";
+      } else {
+        const auto post = [&](const std::string& path, const std::string& end) {
+          return http_request(port, path, true, authority_host, save_body + end);
+        };
+        ok &= expect(
+            post("/review-frame?token=" + token, "}").find("image/png") != std::string::npos,
+            "Review must rectify the selected corners");
+        ok &= expect(post(save_path, "}").rfind("HTTP/1.1 400", 0) == 0, "A fitted board needs operator review");
+        ok &= expect(
+            post(save_path, R"(,"alignment":{"layout":"test","bounds":[500,2,8,10]}})").rfind("HTTP/1.1 400", 0) == 0,
+            "The server must validate the fit against the actual profile before saving corners");
+        save_body += ",\"alignment\":{}}";
+      }
     }
     const auto post_response = http_request(port, save_path, true, authority_host, save_body);
     if (!expect(post_response.rfind("HTTP/1.1 200 ", 0) == 0, "valid scoreboard selector POST must succeed")) {
@@ -628,6 +637,9 @@ int main() {
         "A fitted board must allow review and reset before saving new corners");
     const auto saved = YAML::LoadFile((saved_state(directory) / "config.yaml").string());
     ok &= expect(!saved["rink"]["scoreboard"]["layout_alignment"], "Accepted reset must clear the saved fit");
+    ok &= expect(
+        exercise_http_selector(directory, false, 0, false, saved_corners, true, &layout),
+        "After a reset the selector supplies the live profile but saves corners directly");
   }
   for (const char* bag : {"", "properties", "private-properties"}) {
     for (const char* key : {"scoreboard-perspective-polygon", "scoreboard_perspective_polygon"}) {

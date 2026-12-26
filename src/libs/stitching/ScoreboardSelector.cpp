@@ -551,14 +551,16 @@ std::string selection_state(const YAML::Node& config) {
 hm::runtime_worker::Json alignment_review(const ScoreboardLayoutSource* layout, const YAML::Node& saved) {
   using hm::runtime_worker::Json;
   Json review;
-  if (!layout || layout->profile.empty() || !saved.IsMap() || saved["layout"].as<std::string>("") != layout->key)
+  if (!layout || layout->profile.empty())
     return review;
-  Json fit, bounds = Json::Array();
-  for (int n : saved["bounds"].as<scoreboard::LayoutBox>())
-    bounds.Append(n);
-  fit.Set("layout", layout->key);
-  fit.Set("bounds", bounds);
-  review.Set("alignment", fit);
+  if (saved.IsMap() && saved["layout"].as<std::string>("") == layout->key) {
+    Json fit, bounds = Json::Array();
+    for (int n : saved["bounds"].as<scoreboard::LayoutBox>())
+      bounds.Append(n);
+    fit.Set("layout", layout->key);
+    fit.Set("bounds", bounds);
+    review.Set("alignment", fit);
+  }
   review.Set("layout", layout->key);
   review.Set("profile", Json::Parse(layout->profile));
   review.Set("flipHorizontal", layout->flip_horizontal);
