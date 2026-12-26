@@ -74,4 +74,12 @@ class Session {
 // rejected, has none, and then the owner's record decides: an unfinished
 // calibration is a failed one.
 std::string TerminalApplicability(const Session& session, const Diagnosis& diagnosis, bool calibration_unfinished);
+
+// What the same two programs tell the analysis when the process of a calibration that was still owed ended
+// and neither it nor its owner named a cause: how the process ended, in one sentence, so that the window and
+// the browser cannot word one event twice. `status` is the exit status of a process that exited, or the
+// signal that ended one that did not (`signaled`): what QProcess gives the window, and what the web's
+// supervisor has of its runner. The analysis keeps the sentence as the reported cause only where the output
+// offers nothing better.
+std::string EndedBeforeFinished(int status, bool signaled);
 } // namespace hm::stitching::failure

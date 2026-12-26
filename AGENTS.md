@@ -479,6 +479,11 @@ restart cannot mark a completed solve failed or establish successful publication
 unfinished has failed it. Qt passes its pending state, the web helper its
 supervisor's `launch` statement (`calibration-failure-launch-v1`), so a run that
 ends in synchronization or configuration is the same failure in both.
+`EndedBeforeFinished` is the one sentence for a calibration's process that ended
+with no cause named: Qt makes it from QProcess's exit code and status, the web
+helper from its supervisor's `returncode` (an exit status, or a signal negated),
+and neither writes the words itself. The helper makes none of -1, which is also
+what a supervisor holds that observed no status.
 
 Ownership recovery fences delayed CLI admission and helper permits against durable revocation. `game_operation::Completion` guards publication and destructive completion cleanup; long remux/copy work rechecks before commit. Managed manifests retain the producer token across separate finalizer processes. A denied completion leaves named work in place, without entering legacy failure relocation or deletion. See `docs/ownership-recovery.md`.
 

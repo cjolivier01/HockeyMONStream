@@ -288,4 +288,9 @@ std::string TerminalApplicability(const Session& session, const Diagnosis& diagn
     return diagnosis.applicability;
   return "calibration";
 }
+
+std::string EndedBeforeFinished(int status, bool signaled) {
+  return "The calibration process ended before it finished (exit " + std::to_string(status) + ", " +
+      (signaled ? "crashed" : "normal exit") + ").";
+}
 } // namespace hm::stitching::failure

@@ -317,6 +317,70 @@ def test(binary, root):
         binary, root, "unscoped-restart", restart, alter=launch(True), invocation=""
     )
     assert result["applicability"] == "playback-restart"
+    # A solve that is interrupted: the runner's process is ended while a stage
+    # is in progress and prints no cause. The supervisor has the exit status
+    # and no words of its own; the helper tells the analysis how the process
+    # ended in the sentence the desktop uses, made in one place for both.
+    interrupted = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps\n"
+    )
+    unnamed = "The calibration process ended without reporting a specific cause."
+
+    def ended(code, message=""):
+        return lambda value: value["terminal"].update(returncode=code, message=message)
+
+    result = run(binary, root, "killed-wrapper", interrupted, alter=ended(137))
+    wrapped = "The calibration process ended before it finished (exit 137, normal exit)."
+    assert result["applicability"] == "calibration"
+    assert result["solve_outcome"] == "started"
+    assert result["stage"] == "Build stitch maps and panorama"
+    assert result["reported_cause"] == wrapped
+    assert "Reported cause\n" + wrapped + "\n" in result["rendered_text"]
+    # A runner that a signal ended is the desktop's "crashed", by the signal.
+    result = run(binary, root, "killed-signal", interrupted, alter=ended(-9))
+    assert (
+        result["reported_cause"]
+        == "The calibration process ended before it finished (exit 9, crashed)."
+    )
+    # -1 is also what a supervisor holds that observed no status, and a number
+    # outside both ranges is neither an exit status nor a signal: no sentence
+    # prints a number the supervisor does not have.
+    for name, code in (("unobserved", -1), ("no-status", 256), ("no-signal", -65)):
+        result = run(binary, root, "ended-" + name, interrupted, alter=ended(code))
+        assert result["applicability"] == "calibration"
+        assert result["reported_cause"] == unnamed
+    # The supervisor's own cause stands, and so does one the output names.
+    result = run(
+        binary,
+        root,
+        "ended-reason",
+        interrupted,
+        alter=ended(137, "Processing log allowance exceeded."),
+    )
+    assert result["reported_cause"] == "Processing log allowance exceeded."
+    result = run(
+        binary,
+        root,
+        "ended-named",
+        interrupted + b"FAILED_PRECONDITION: Hugin could not write the panorama\n",
+        alter=ended(137),
+    )
+    assert (
+        result["reported_cause"]
+        == "FAILED_PRECONDITION: Hugin could not write the panorama"
+    )
+    # A run whose calibration had completed and restarted did not end before
+    # its calibration finished, and is not said to have.
+    later = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        + b"HSTREAM_CALIBRATION stage=playback-restart status=complete\n"
+    )
+    result = run(binary, root, "ended-later", later, alter=ended(137))
+    assert result["applicability"] in ("none", "runtime")
+    assert result["solve_outcome"] == result["restart_outcome"] == "complete"
+    assert result["reported_cause"] == unnamed
     for name, statement in (
         ("launch-empty", {}),
         ("launch-text", {"calibration_pending": "yes"}),

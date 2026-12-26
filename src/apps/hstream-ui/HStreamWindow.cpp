@@ -14110,9 +14110,9 @@ void HStreamWindow::handlePipelineFinished(int exit_code, QProcess::ExitStatus e
   if (calibration_failure_needed) {
     appendLog("one-pass stitching calibration ended before completion; calibration remains pending");
     if (!calibration_dialog_failed_) {
-      failStitchingCalibration(QString("The calibration process ended before it finished (exit %1, %2).")
-                                   .arg(exit_code)
-                                   .arg(exit_status == QProcess::NormalExit ? "normal exit" : "crashed"));
+      // The web's diagnosis helper writes the same sentence from its supervisor's exit status.
+      failStitchingCalibration(QString::fromStdString(
+          hm::stitching::failure::EndedBeforeFinished(exit_code, exit_status != QProcess::NormalExit)));
     }
   } else if (calibration_pending_) {
     if (!stopped_by_user)

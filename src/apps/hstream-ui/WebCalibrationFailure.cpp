@@ -173,7 +173,18 @@ QJsonObject DiagnoseCalibrationFailure(const Request& request, const std::functi
   auto diagnosis = session.Analyze(message.toStdString());
   // The desktop drops its pending state when the solve and the playback restart have both completed.
   const bool finished = diagnosis.solve_outcome == "complete" && diagnosis.restart_outcome == "complete";
-  diagnosis.applicability = failure::TerminalApplicability(session, diagnosis, calibration_pending && !finished);
+  const auto applicability = failure::TerminalApplicability(session, diagnosis, calibration_pending && !finished);
+  // A calibration that was still owed, whose process ended without the supervisor naming a cause: the desktop
+  // then tells the analysis how its process ended, and this tells it the same of the supervisor's runner, in
+  // the sentence the two share. The supervisor's status is the runner's exit status (1 to 255), or the signal
+  // that ended it, negated. It is -1 as well when the supervisor observed no status at all, so nothing is
+  // said of -1, nor of a number that is neither.
+  const bool exited = code > 0 && code <= 255;
+  const bool signaled = code < -1 && code >= -64;
+  if (message.isEmpty() && (exited || signaled) &&
+      (applicability == "calibration" || applicability == "playback-restart"))
+    diagnosis = session.Analyze(failure::EndedBeforeFinished(int(signaled ? -code : code), signaled));
+  diagnosis.applicability = applicability;
   if (!verdict)
     diagnosis.cause_generation = 0;
   QJsonArray evidence;

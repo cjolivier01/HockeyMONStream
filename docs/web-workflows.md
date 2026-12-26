@@ -996,7 +996,17 @@ that has no verdict still has no diagnosis.
 Binding contains `parent_run_id`, `native_run_id`, `binding_token`,
 `deployment_digest`, `supervisor_request_sha256`, `admission_digest`, and
 `workflow` (null for the initial main-Studio integration). Terminal contains the
-original `returncode`, `message`, and `cancelled: false`. Log contains
+original `returncode`, `message`, and `cancelled: false`. The supervisor's
+`returncode` is its runner's exit status, the signal that ended the runner,
+negated, or -1 when it observed neither; `message` is empty unless the
+supervisor itself has a cause to name. For a calibration that was still owed
+(a verdict of `calibration` or `playback-restart`) and an empty message, the
+helper tells the analysis how the runner ended, in the sentence the desktop
+window uses for its own process (`failure::EndedBeforeFinished`): "The
+calibration process ended before it finished (exit 137, normal exit)." for an
+exit status from 1 to 255, "(exit 9, crashed)" for a signal. It makes no
+sentence of -1 or of any other number, and the analysis keeps the sentence as
+the reported cause only where the output names nothing better. Log contains
 `path: "pipeline.log"`, `size`, `sha256`, `complete: true`, and
 `original_identity` with decimal-string device/inode/size/mtime_ns/ctime_ns.
 The ordinary operation receipt binds the request hash and one
