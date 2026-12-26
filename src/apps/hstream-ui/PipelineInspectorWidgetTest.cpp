@@ -173,14 +173,18 @@ bool test_large_graph_navigation() {
   auto* view = require_child<QGraphicsView>(&inspector, "pipelineInspectorGraphView");
   auto* fit = require_child<QPushButton>(&inspector, "pipelineInspectorFitButton");
   auto* zoom_in = require_child<QPushButton>(&inspector, "pipelineInspectorZoomInButton");
+  auto* zoom_out = require_child<QPushButton>(&inspector, "pipelineInspectorZoomOutButton");
   auto* actual = require_child<QPushButton>(&inspector, "pipelineInspectorActualSizeButton");
   auto* focus = require_child<QPushButton>(&inspector, "pipelineInspectorFocusSelectionButton");
   auto* zoom_label = require_child<QLabel>(&inspector, "pipelineInspectorZoomLabel");
   auto* selected_label = require_child<QLabel>(&inspector, "pipelineInspectorSelectedNode");
   auto* search = require_child<QLineEdit>(&inspector, "pipelineInspectorNodeSearch");
-  if (!view || !fit || !zoom_in || !actual || !focus || !zoom_label || !selected_label || !search) {
+  if (!view || !fit || !zoom_in || !zoom_out || !actual || !focus || !zoom_label || !selected_label || !search) {
     return false;
   }
+  ok &= expect(
+      zoom_out->accessibleName() == "Zoom out" && zoom_in->accessibleName() == "Zoom in",
+      "the zoom buttons, whose text is a glyph, must be named for what they do");
   const qreal overview = view->transform().m11();
   ok &= expect(overview < 0.08, "large graph must reproduce a fit below the old 8% zoom limit");
   ok &= expect(!focus->isEnabled(), "focus must be disabled without a selection");
