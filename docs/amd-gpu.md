@@ -1229,22 +1229,34 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Of the plan
-units 1, 2, 3, 4, 5, 6, 7, 9 and 10 are built.
+[the plan](gpu-backend-one-application-plan.md)).
+[The plan's list](gpu-backend-one-application-plan.md#what-is-built) says
+which of its units are built and what each changed. This paragraph tells
+the eight that were built by December 25, 2026, and its telling ends with
+them: a later unit says what it changes for an AMD build in its entry of
+that list and in the section of this document that describes what it
+changes, and adds no sentence here.
 Units 1 to 3 are the manifest's two kinds of line and
 the tools, fourteen files of the NVIDIA application that are now the pinned
 DeepStream commit's own, and seventeen of its headers that are built on that
 commit's files and say so. With unit 4 nineteen of its configuration parsers
 are built on that commit's files in the same way. With unit 5 thirteen more
 of its sources are, and `WebRtcSignaling.cpp` no longer carries the tag.
-Units 6 and 7 did the same for three more of its sources, which carried no
-notice, and for its two structural configuration files, of which no key or
-value changed. None of the seven changes what an AMD build compiles or does.
-With unit 10 the three libraries the application's four shared files call
-build for both backends, as [Implemented paths](#implemented-paths) says of
-`common:utils`. With unit 9 the application's common library is four targets,
-of which a ROCm build has three: its model, its parsers and its shared bins,
-as the same section says. None of the four shared files builds for AMD yet.
+None of the five changes anything an AMD build compiles or runs. With unit
+6 three sources of the NVIDIA application that carried no notice,
+`deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
+open with the notice of the sample file each came from and say that they
+were changed here. An AMD build still compiles none of them. The pin's file
+group names them, for the manifest's check, which reads them. With unit 7
+the two structural configuration files the NVIDIA application parses are
+built on that commit's sample configuration, with no key or value of either
+changed, and the licence check of a ROCm build lost its last exception, as
+[Files a ROCm build may not have](#files-a-rocm-build-may-not-have) tells.
+With unit
+10 the three libraries the application's four
+shared files call build for both backends, as
+[Implemented paths](#implemented-paths) says of `common:utils`. None of the
+four shared files builds for AMD yet.
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
 does. The
@@ -1259,13 +1271,6 @@ application's units and is not also built into the launcher. Everything
 else such a change touches, and any shared element, library or plugin,
 keeps the lock-step rule as written
 ([what ships meanwhile](gpu-backend-one-application-plan.md#what-ships-on-amd-meanwhile)).
-
-Unit 6 of the plan is built as well: three sources of the NVIDIA application
-that carried no notice, `deepstream_app.cpp`, `PipelineApp.cpp` and
-`deepstream_dsfieldmask.cpp`, open with the notice of the sample file each
-came from and say that they were changed here. An AMD build still compiles
-none of them. The pin's file group names them, for the manifest's check,
-which reads them.
 
 Both columns describe the default ROCm CLI, which plays a launch on one of two
 runners: the shared graph when the launch records telemetry, when its stitched

@@ -46,7 +46,9 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. The work on its files has begun and none of the
+what that launcher does. The work on its files has begun
+([which of the plan's units are built](gpu-backend-one-application-plan.md#what-is-built))
+and none of the
 application's four shared files builds for AMD yet. The manifest of the
 pinned DeepStream sources can hold a file of the application to the pinned
 commit, and fourteen files of the NVIDIA application are now that commit's
@@ -95,26 +97,10 @@ lacked. Every output an NVIDIA build or a ROCm build made before that is
 byte-identical after it, but for that header's own link in the output tree,
 and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
-The application's common library, one NVIDIA-only target, is four targets
-([unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)):
-its model, its parsers and its shared bins build for both backends, and the
-name it had is NVIDIA's sides, which depend on the three. No source changed.
-Every object an NVIDIA build compiles is the bytes it was, on x86-64 and on
-the Jetson. A link names the library's objects in three groups where it named
-one, so a program that takes objects of more than one group holds them in
-another order: in a development build on x86-64 `hstream-cli` and one test
-fixture, and with a package's link options `hstream-cli`, the desktop and
-`hstream-web-job`; on the Jetson the same two in a development build. No
-plugin differs. Made again from the head's files with the base's command,
-every such output is the base's file byte for byte, and each is the same
-program by symbol. The reference run holds its budget: 77.327 against 77.339
-frames per second in the standard profile and 68.958 against 68.952 in the low
-one on the RTX 4090. On the Jetson it has no number, because master's
-application faults on the GPU there with the reference command
-([Seen along the way](#seen-along-the-way)); with `FAKE` in place of the
-archive base and head ran at 7.868 and 7.799 frames per second, within a noise
-floor of 12.8%. Every output a ROCm build made before is byte-identical after
-it, and four tests of the parts run on both backends.
+This paragraph's account of the plan's units ends with those built by
+December 25, 2026:
+[the plan's list](gpu-backend-one-application-plan.md#what-is-built) has
+an entry for every unit, and a later unit adds no sentence here.
 Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
