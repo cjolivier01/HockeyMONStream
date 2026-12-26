@@ -1889,8 +1889,8 @@ files and the Makefile. In the report regenerated with that unit none of the
 took the tag off sixteen headers the same day: each is built on a file of
 the pinned 9.2 commit and opens with that file's notice,
 `deepstream_dsfieldmask.h` on the sample header its first version was with
-other names. 32 source files carry
-the tag now, 16,159 lines, with the four config files and the Makefile. In
+other names. 32 source files carried
+the tag then, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated again, 27 of the 32 share more than half their runs
 with one file of 9.2, and 51% of their distinct runs occur somewhere in the
 9.2 sources.

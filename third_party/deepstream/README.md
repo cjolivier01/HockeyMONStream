@@ -188,9 +188,10 @@ A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
 line. Fifty files are listed. Fourteen are `replaces` files, all of
 them under `src/apps/apps-common`. Thirty-six are `rebuilt`. Seventeen of
-those are headers: sixteen there and `src/apps/hstream-cli/deepstream_app.h`. Two of the seventeen are
-built on one base, `src/apps/common/includes/deepstream_dsexample.h`: the
-header of that name and `deepstream_dsfieldmask.h`. Nineteen are configuration
+those are headers: sixteen there and
+`src/apps/hstream-cli/deepstream_app.h`. Two of the seventeen are built on
+one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
+that name and `deepstream_dsfieldmask.h`. Nineteen are configuration
 parsers: the sixteen sources of `src/apps/apps-common/deepstream-yaml`,
 `deepstream_config_file_parser.cpp` beside them, and the application's
 `deepstream_app_config_parser.cpp` and `deepstream_app_config_parser_yaml.cpp`.

@@ -181,14 +181,15 @@ That file opens with the same notice at the pinned commit, byte for byte, and
 a line of the manifest names one file.
 
 Fifteen of the headers' sixteen upstream files are the same bytes at
-`2a77198174`, the commit upstream's tag `v9.2.0` names now. `deepstream_streammux.h` has one
-more struct member there. The manifest records the pinned commit's file.
+`2a77198174`, the commit upstream's tag `v9.2.0` names now.
+`deepstream_streammux.h` has one more struct member there. The manifest
+records the pinned commit's file.
 
 Sixteen of the nineteen parsers' upstream files are the same bytes at both
-commits too. `deepstream_config_file_parser.c` has 6 lines more at the
-commit upstream's `v9.2.0` names now, and `deepstream_app_config_parser.c`
-and `deepstream_app_config_parser_yaml.cpp` 13 each. The manifest records
-the pinned commit's files. The two key-file parsers are C upstream and are
+commits too. `deepstream_config_file_parser.c` has 6 lines more at
+`2a77198174`, and `deepstream_app_config_parser.c` and
+`deepstream_app_config_parser_yaml.cpp` 13 each. The manifest records the
+pinned commit's files. The two key-file parsers are C upstream and are
 compiled here as C++.
 
 ## DeepStream MIT sample material

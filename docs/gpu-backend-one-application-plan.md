@@ -132,12 +132,12 @@ under `src/apps/hstream-cli`, 4 config files and one under
 lines, and the report was regenerated with that unit.
 [Unit 3](#unit-3-rebuild-the-models-headers) has rebuilt the sixteen headers
 of the tables below, and `A/deepstream_dsfieldmask.h` with them. 37
-files carry the tag now: 17 under `src/apps/apps-common`, 13 under its
+files carried the tag then: 17 under `src/apps/apps-common`, 13 under its
 `deepstream-yaml`, 2 under `src/apps/hstream-cli`, the 4 config files and
-the one under `src/gst-plugins/gst-fieldmask`. 32 are C++ sources and
+the one under `src/gst-plugins/gst-fieldmask`. 32 were C++ sources and
 headers, 16,159 lines, and the report was regenerated again.
 [Unit 4](#unit-4-rebuild-the-parsers) has rebuilt the nineteen parsers of
-the tables below. 22 files carry the tag since: 16 under
+the tables below. 22 files carry the tag now: 16 under
 `src/apps/apps-common` and none under its `deepstream-yaml`,
 `src/apps/hstream-cli/Makefile`, the 4 config files and the one under
 `src/gst-plugins/gst-fieldmask`. 17 are C++ sources, 12,163 lines, and the
@@ -1789,8 +1789,9 @@ So each of the nineteen is compiled at base and head with
 by `cmp`. Then a normal build: the outputs that hold a changed object
 differ and no other, and a changed object differs in immediates alone.
 
-Checks: `--check` with 35 `rebuilt` lines. 22 files carry the tag. The
-licence check passes scratch ROCm targets that name the nineteen.
+Checks: `--check` with 36 `rebuilt` lines, unit 3's seventeen and these
+nineteen. 22 files carry the tag. The licence check passes scratch ROCm
+targets that name the nineteen.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The
 ROCm set, which compiles none of these yet.
