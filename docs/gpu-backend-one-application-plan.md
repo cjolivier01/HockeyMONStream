@@ -4828,9 +4828,26 @@ again: master's changes are in base and head alike there.
   that is not counted: `bounded-run` and `keys` are equal, six of six
   each, and so are eight more of `keys` a side; `source-error` ends with
   status 13 in the six, and one recording of the base and one of the head
-  draw 824 pictures where the other four draw 825. The two first launches
-  print the same lines once the plugin scanner's process number and time
-  are replaced. One line of the Jetson's decoder,
+  draw 824 pictures where the other four draw 825. In those six one line
+  separates the sides: `**PERF:  0.00 (0.00)` is in the base's three and
+  in none of the head's. The application prints it when the first tick of
+  its five-second progress timer finds no picture counted yet, and in the
+  Jetson's `source-error` recordings it is there exactly where the
+  cropper's first line of output comes less than 0.45 s before the
+  tick's: a few hundred milliseconds of the start-up move a launch across
+  that. The start-up's `video` step took 2,573, 2,450 and 2,431 ms in the
+  base's three, which were recorded first, and 2,329, 2,037 and 2,014 ms
+  in the head's, less at every launch in the order they were made.
+  Recorded again with the sides in turn, twelve recordings in two holds of
+  the Jetson, the base first in each round of one hold and the head first
+  in the other, each ending with status 13 and 823 to 826 pictures: the
+  first launch of a hold has the line and the longest step, 3,403 ms at
+  the base and 3,485 ms at the head, the other ten have no such line, and
+  the step's median is 2,324 ms in the base's six and 2,280 ms in the
+  head's. The line and the step follow the order of the launches, not the
+  side. The two launches in new scratch that are not counted print the
+  same lines once the plugin scanner's process number and time are
+  replaced. One line of the Jetson's decoder,
   `VideoErrorInfo_OutputBufferUnavailable`, comes where `q` stops it in
   one of eleven `keys` recordings of the base and two of eleven of the
   head. No reference run and no 4K archive were made on the Jetson.
