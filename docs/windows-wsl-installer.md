@@ -31,6 +31,16 @@ time it:
    shell, games, and output folders. This is separate from WSLg's generated
    `HStream` app folder, which WSL periodically reconciles.
 
+The install directory (`%LOCALAPPDATA%\Programs\HStream`, unless the
+installer's directory page was given another) holds the two scripts, the icon,
+the uninstaller and the licence texts: `LICENSE.md`, `LICENSING.md`, and three
+texts `LICENSING.md` names, each at the path it names it by under that
+directory: `third_party\DeepStream-Yolo-LICENSE.txt`,
+`third_party\DeepStream-samples-MIT.txt` and `third_party\deepstream\LICENSE`,
+the Apache-2.0 text for the DeepStream files the application is built on. The
+Debian package carries the same three beside its copyright file. The
+uninstaller removes each, then `third_party\deepstream` and `third_party`.
+
 ## Which DeepStream release
 
 An HStream package depends on the DeepStream release it was built against and
@@ -177,9 +187,16 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
 
 - `//scripts:make_windows_installer_test` runs the builder with stand-ins for
   its tools, both ways of writing each option and the release's own `make`
-  invocation, and reads the texts of both branches of the NSIS block. Where
-  `makensis`, `rsvg-convert` and `icotool` are installed it also compiles the
-  installer and reads its texts back.
+  invocation, and reads the texts of both branches of the NSIS block. It reads
+  the script's file list too: each of the five licence texts is installed
+  under its path in the repository, nothing else is taken from the repository
+  as it is, and the uninstaller removes each text and then the two
+  directories, the inner one first. Where `makensis`, `rsvg-convert` and
+  `icotool` are installed it also compiles the installer and reads its texts
+  back, the directory and the name of DeepStream's licence among them. The
+  file list is read as text: a line disabled in place shows only in a compiled
+  installer, and a line of the uninstaller's not at all, because the texts
+  read back are the installer's.
 - `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
   `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
   Debian installer's own `--check-artifacts` and
