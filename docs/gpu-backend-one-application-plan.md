@@ -3492,12 +3492,12 @@ the parts; under CUDA it named 652 where 78 reach the model. The ROCm number
 is of the query as this unit's lists of dependents ask it, with ROCm's options
 written out and without the aspect that `--config=rocm` has of its own, the
 licence check's. Asked with `--config=rocm` as `.bazelrc` writes it, the query
-names 658 tests and programs for the model at the head as well, 1,633 labels
-in all where 7 reach it, and so does a query without that aspect when it is
-asked of a Bazel server that has answered one with it. `--noinclude_aspects`
-gives the four each time. Bazel's `genquery` loads every branch of every
-`select` below its scope, the installed SDK's among them, and stops on a ROCm
-host, which has no SDK.
+names 658 tests and programs for the model with no such test in the build,
+1,633 labels in all where 7 reach it, and so does a query without that aspect
+when it is asked of a Bazel server that has answered one with it.
+`--noinclude_aspects` gives the four each time. Bazel's `genquery` loads every
+branch of every `select` below its scope, the installed SDK's among them, and
+stops on a ROCm host, which has no SDK.
 
 **What no check holds of the split.** Which list a source is in: the three
 lists are the statement of which source is shared, and there is nothing to
