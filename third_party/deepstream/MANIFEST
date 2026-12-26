@@ -167,6 +167,7 @@ rebuilt 9d144352e20184f5499e155d0ae95fb36af51a698b0f7be91cefa5e0ac42f4e1  src/ap
 rebuilt 2dd24754d718dc568e804507e827617c1fd31dda0011290c44388973958069ff  src/apps/apps-common/deepstream_config_yaml.h  src/apps/common/includes/deepstream_config_yaml.h
 rebuilt 4c097c25c8e76981779c2f0f8935a29fdfd7f6f9eaef14c105570438d55ba76f  src/apps/apps-common/deepstream_dsexample.cpp  src/apps/common/src/deepstream_dsexample.c
 rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsexample.h  src/apps/common/includes/deepstream_dsexample.h
+rebuilt 4c097c25c8e76981779c2f0f8935a29fdfd7f6f9eaef14c105570438d55ba76f  src/apps/apps-common/deepstream_dsfieldmask.cpp  src/apps/common/src/deepstream_dsexample.c
 rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsfieldmask.h  src/apps/common/includes/deepstream_dsexample.h
 rebuilt f3e466ae47ed4a1f0f19f1ed6d3f2e77faf47652c2758050e66cca4137eff113  src/apps/apps-common/deepstream_gie.h  src/apps/common/includes/deepstream_gie.h
 rebuilt 2a6bdb3617f1185016b5ecc4af11b4ba0afa244962fb471cc9f65f9ed5852319  src/apps/apps-common/deepstream_osd_bin.cpp  src/apps/common/src/deepstream_osd_bin.c
@@ -185,6 +186,8 @@ rebuilt 48e9ba5671dacea98ed4c541bf18644dbeb8716bc17bd4f4361e6753f71abcb2  src/ap
 rebuilt e8cdfc93de29a84f592e40a5f49a2cf01cb227f095d7b46d3c31926aff3c0550  src/apps/apps-common/deepstream_tiled_display_bin.cpp  src/apps/common/src/deepstream_tiled_display_bin.c
 rebuilt 404c25b1e50cfbc50ebe5116d9a40747c096bee6e91125fe977d520bdb5c695f  src/apps/apps-common/deepstream_tracker.h  src/apps/common/includes/deepstream_tracker.h
 rebuilt 9ad823602c69356610f93b9f81f0ff945c32e604abd80513797d670112e38e5a  src/apps/apps-common/deepstream_tracker_bin.cpp  src/apps/common/src/deepstream_tracker_bin.c
+rebuilt e708a1c30ff9a322f4c8b7be32c8363ef7bc2a32dd9725b8981d54d310092a24  src/apps/hstream-cli/PipelineApp.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_main.c
+rebuilt f7bc2d3ef8dd8c4efa7b0cca336dc75cf570eec8bed25f63d259256d0ec89fa1  src/apps/hstream-cli/deepstream_app.cpp  src/apps/sample_apps/deepstream-app/deepstream_app.c
 rebuilt a05a97fffa24776fb946f85c177d4251b6f7620c36a4a86e6ca9b5ce88f4867b  src/apps/hstream-cli/deepstream_app.h  src/apps/sample_apps/deepstream-app/deepstream_app.h
 rebuilt 7ef8355f5e757ac1de2541124546fdcbe3a3da2d70453d7069429b2979447520  src/apps/hstream-cli/deepstream_app_config_parser.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c
 rebuilt 91fde78805b9b21e413cd8449f03f013ff1d60d2a7f07050bdb313655b7c382d  src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp
