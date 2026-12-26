@@ -6313,7 +6313,12 @@ class Guarding(unittest.TestCase):
                 os.close(write)
                 self.assertEqual(sessions.watch(read, self.mark, 0.5), swept)
                 os.close(read)
-                self.assertEqual(kept.poll() is None, swept == 0)
+                if swept:
+                    # A sweep is over when it finds nothing to end; the kernel may not have made the process a
+                    # zombie yet at that moment, so its end is waited for.
+                    self.assertEqual(kept.wait(5), -signal.SIGTERM)
+                else:
+                    self.assertIsNone(kept.poll())
         # A pipe that closes after the application's group was told: the group is swept, mark or none.
         leader = self.start(mark=False)
         self.settle()
