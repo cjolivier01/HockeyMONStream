@@ -5,7 +5,7 @@
 //
 // The SDK's own pieces are real and never started: its custom messages, its nvmsgconv and
 // nvmultiurisrcbin elements. The broker is the stand-in adaptor this test is given, which reaches
-// nothing and writes down what it was asked. No GPU.
+// nothing and writes down what it was asked. The test needs no GPU.
 
 #include "src/apps/hstream-cli/SampleFeatureHooks.h"
 
@@ -16,10 +16,16 @@
 #include <gst-nvdscommonconfig.h>
 #include <gst-nvdscustommessage.h>
 
+#include <dirent.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -504,6 +510,38 @@ std::string Joined(const std::vector<std::string>& lines) {
   return out;
 }
 
+// The SDK's broker library joins a connection's worker thread with a lock held that the worker takes once
+// as it starts (nvmsgbroker.cpp: nv_msgbroker_disconnect and do_work_func): a disconnect that comes before
+// the worker has taken it never returns. The application stops consumers a pipeline started long before;
+// this test stops them at once, and one run in fifteen stood there. So before it stops a consumer it waits
+// until every other thread of the process sleeps, which a worker does once it is past that lock.
+void WaitUntilOtherThreadsSleep() {
+  const long self = syscall(SYS_gettid);
+  int asleep = 0;
+  for (int tries = 0; tries < 2500 && asleep < 3; ++tries) {
+    bool all = true;
+    if (DIR* tasks = opendir("/proc/self/task")) {
+      while (const dirent* entry = readdir(tasks)) {
+        const long thread = std::atol(entry->d_name);
+        if (thread <= 0 || thread == self) {
+          continue;
+        }
+        std::ifstream file(std::string("/proc/self/task/") + entry->d_name + "/stat");
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        // "PID (name) STATE ...": the state follows the name's closing bracket.
+        const size_t close = text.rfind(')');
+        if (close != std::string::npos && close + 2 < text.size() && text[close + 2] != 'S') {
+          all = false;
+        }
+      }
+      closedir(tasks);
+    }
+    asleep = all ? asleep + 1 : 0;
+    g_usleep(2000);
+  }
+  Check(asleep >= 3, "The broker's worker threads come to rest before they are stopped");
+}
+
 // Cloud-to-device messages, with the stand-in adaptor as the broker's library.
 void CloudMessages(const std::string& adaptor, const std::string& log) {
   const SampleFeatureHooks* hooks = Hooks();
@@ -548,6 +586,7 @@ void CloudMessages(const std::string& adaptor, const std::string& log) {
     };
     Check(AdaptorLog(log) == started, "What the broker was asked: " + Joined(AdaptorLog(log)));
 
+    WaitUntilOtherThreadsSleep();
     hooks->stop_cloud_messages(app.get());
     for (NvDsC2DContext* context : app->c2d_ctx) {
       Check(context == nullptr, "A stopped consumer's context is forgotten");
@@ -583,9 +622,13 @@ void CloudMessages(const std::string& adaptor, const std::string& log) {
         "connect absent;1883 configuration=none",
     };
     Check(AdaptorLog(log) == expected, "The third consumer is not tried: " + Joined(AdaptorLog(log)));
+    WaitUntilOtherThreadsSleep();
     hooks->stop_cloud_messages(app.get());
     Check(!app->c2d_ctx[0], "What was started is stopped");
-    Check(AdaptorLog(log).back() == "disconnect broker-one;1883", "The first consumer is disconnected");
+    const std::vector<std::string> after = AdaptorLog(log);
+    Check(
+        !after.empty() && after.back() == "disconnect broker-one;1883",
+        "The first consumer is disconnected: " + Joined(after));
   }
 
   // A consumer with no address is refused before any broker is asked.
@@ -640,19 +683,26 @@ int main(int argc, char** argv) {
   gchar* adaptor = g_canonicalize_filename(argv[1], nullptr);
   g_set_print_handler(Capture);
   g_log_set_handler("GLib-GObject", G_LOG_LEVEL_CRITICAL, Complain, nullptr);
-  int status = 0;
-  try {
-    Registration();
-    CustomMessages();
-    MessageConverter();
-    BrokerSink();
-    MultiUriSource();
-    CloudMessages(adaptor, log);
-    SmartRecord();
-  } catch (const std::exception& error) {
-    std::cerr << "deepstream_sample_features_test: " << error.what() << "\n";
-    status = 1;
-  }
+  // A failed expectation ends its case with its message; the cases after it still run, each with the table
+  // NVIDIA's side registered.
+  const SampleFeatureHooks* registered = hm::application::RegisteredSampleFeatureHooks();
+  int failures = 0;
+  const auto run = [&](const char* name, const std::function<void()>& body) {
+    hm::application::RegisterSampleFeatureHooks(registered);
+    try {
+      body();
+    } catch (const std::exception& error) {
+      ++failures;
+      std::cerr << "FAILED: " << name << ": " << error.what() << "\n";
+    }
+  };
+  run("registration", Registration);
+  run("custom messages", CustomMessages);
+  run("message converter", MessageConverter);
+  run("broker sink", BrokerSink);
+  run("nvmultiurisrcbin", MultiUriSource);
+  run("cloud messages", [&] { CloudMessages(adaptor, log); });
+  run("smart record", SmartRecord);
   g_free(adaptor);
-  return status;
+  return failures ? 1 : 0;
 }

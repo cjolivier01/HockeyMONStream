@@ -448,15 +448,23 @@ void BusMessages() {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
-  try {
-    NothingRegistered();
-    BusMessages();
-    TeardownOfARunningPipeline();
-    PipelineWithoutFeatures();
-    PipelineWithRecordingHooks();
-  } catch (const std::exception& error) {
-    std::cerr << "sample_feature_hooks_test: " << error.what() << "\n";
-    return 1;
-  }
-  return 0;
+  // A failed expectation ends its case with its message; the cases after it still run, each from nothing
+  // registered and nothing recorded.
+  int failures = 0;
+  const auto run = [&](const char* name, void (*body)()) {
+    hm::application::RegisterSampleFeatureHooks(nullptr);
+    Clear();
+    try {
+      body();
+    } catch (const std::exception& error) {
+      ++failures;
+      std::cerr << "FAILED: " << name << ": " << error.what() << "\n";
+    }
+  };
+  run("nothing registered", NothingRegistered);
+  run("bus messages", BusMessages);
+  run("teardown of a running pipeline", TeardownOfARunningPipeline);
+  run("pipeline without features", PipelineWithoutFeatures);
+  run("pipeline with recording hooks", PipelineWithRecordingHooks);
+  return failures ? 1 : 0;
 }
