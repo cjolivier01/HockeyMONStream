@@ -557,9 +557,9 @@ QJsonObject RunCameraExperiment(
         rink_reason.clear();
       } else
         rink_reason = rotation.ok() ? "The selected cameras use a different rotation from this recording."
-                                    : std::string(rotation.status().message());
+                                    : CameraExperimentRinkMapReason(rotation.status());
     } else
-      rink_reason = std::string(loaded.status().message());
+      rink_reason = CameraExperimentRinkMapReason(loaded.status());
   }
   if (!session->rink_mask_png().empty()) {
     const auto& png = session->rink_mask_png();

@@ -15,6 +15,13 @@ inline constexpr char kCameraExperimentBaselineView[] = "Recomputed baseline";
 inline constexpr char kCameraExperimentRinkMapMatches[] =
     "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides.";
 
+// Why a reviewed rink map cannot be used, as the dialog and the browser's session both say it: the
+// status's sentence without its code. The browser reads a session without a reason as a matching map,
+// so a status that carries no sentence is named by its code.
+inline std::string CameraExperimentRinkMapReason(const absl::Status& status) {
+  return status.message().empty() ? absl::StatusCodeToString(status.code()) : std::string(status.message());
+}
+
 // Archived camera launch origin, shared by Qt and authenticated replay.
 std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options);
 

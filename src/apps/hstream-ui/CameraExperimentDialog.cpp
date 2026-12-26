@@ -1181,9 +1181,9 @@ struct CameraExperimentDialog::Impl {
                 else
                   result.rink_map_reason = rotation.ok()
                       ? "The selected cameras use a different rotation from this recording."
-                      : std::string(rotation.status().message());
+                      : CameraExperimentRinkMapReason(rotation.status());
               } else {
-                result.rink_map_reason = std::string(map.status().message());
+                result.rink_map_reason = CameraExperimentRinkMapReason(map.status());
               }
             }
           } else if (!media.isEmpty()) {
