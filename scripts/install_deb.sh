@@ -827,6 +827,10 @@ HSTREAM_DEB=""
 # installed here is asked by leaving the option out, not by an empty value.
 HSTREAM_DEB_NAMED=0
 DEEPSTREAM_DEB=""
+# Whether --deepstream-deb was given at all.  An installation has always read
+# an empty value as the option left out, and still does; the two requests
+# below refuse every option they would ignore, an empty one among them.
+DEEPSTREAM_DEB_NAMED=0
 NO_DEEPSTREAM=0
 # Which DeepStream release, and which versions of it, are read out of the
 # HStream package's own Depends field below.  Nothing here names a release.
@@ -887,8 +891,8 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --deepstream-deb) DEEPSTREAM_DEB="$2"; shift ;;
-    --deepstream-deb=*) DEEPSTREAM_DEB="${1#*=}" ;;
+    --deepstream-deb) DEEPSTREAM_DEB="$2"; DEEPSTREAM_DEB_NAMED=1; shift ;;
+    --deepstream-deb=*) DEEPSTREAM_DEB="${1#*=}"; DEEPSTREAM_DEB_NAMED=1 ;;
     --no-deepstream) NO_DEEPSTREAM=1 ;;
     --hstream-deb) HSTREAM_DEB="$2"; HSTREAM_DEB_NAMED=1; shift ;;
     --hstream-deb=*) HSTREAM_DEB="${1#*=}"; HSTREAM_DEB_NAMED=1 ;;
@@ -904,7 +908,10 @@ done
 
 # Judge the request before the privilege check: a caller who asked for the
 # wrong thing should be told that, not told to come back as root first.
-if [[ "${NO_DEEPSTREAM}" -eq 1 && -n "${DEEPSTREAM_DEB}" ]]; then
+# A check is told so for an empty --deepstream-deb= as well: an installation
+# reads that as --no-deepstream alone, which a check would be silently doing.
+if [[ "${NO_DEEPSTREAM}" -eq 1 ]] &&
+   [[ -n "${DEEPSTREAM_DEB}" || ( "${CHECK_ARTIFACTS}" -eq 1 && "${DEEPSTREAM_DEB_NAMED}" -eq 1 ) ]]; then
   echo "ERROR: --no-deepstream and --deepstream-deb request opposite things." >&2
   usage >&2
   exit 1
@@ -912,7 +919,7 @@ fi
 if [[ "${PRINT_REQUIREMENT}" -eq 1 ]]; then
   # A question about one package.  Every other option asks for work this
   # request does not do, and dropping one silently would read as having done it.
-  if [[ -n "${DEEPSTREAM_DEB}" || "${NO_DEEPSTREAM}" -eq 1 || "${CHECK_ARTIFACTS}" -eq 1 ||
+  if [[ "${DEEPSTREAM_DEB_NAMED}" -eq 1 || "${NO_DEEPSTREAM}" -eq 1 || "${CHECK_ARTIFACTS}" -eq 1 ||
         "${SIMULATE}" -eq 1 || "${FORCE_HSTREAM}" -eq 1 ]]; then
     echo "ERROR: --print-deepstream-requirement takes --hstream-deb and no other option." >&2
     usage >&2

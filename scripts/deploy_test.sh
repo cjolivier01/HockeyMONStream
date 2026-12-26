@@ -958,14 +958,19 @@ else
       fail "an installer request that changes nothing ($*) started: $(cat "${request_root}/touched")"
     fi
   }
+  # expect_request_refused REASON LABEL ARGUMENT...: the installer fails, writes
+  # nothing to stdout and gives REASON as its one reason: a whole line, and its
+  # only line that begins "ERROR:".  A second reason after the first would be
+  # the installer going on past what it refused.
   expect_request_refused() {
-    local expected="$1" label="$2"
+    local expected="$1" label="$2" reasons
     shift 2
     installer_request "$@"
     [[ "${request_status}" -ne 0 ]] || fail "${label}: the installer accepted it and said '${request_stdout}'"
     [[ -z "${request_stdout}" ]] || fail "${label}: a refusal wrote to stdout: ${request_stdout}"
-    [[ "${request_stderr}" == *"${expected}"* ]] \
-      || fail "${label}: expected the refusal to say '${expected}', got '${request_stderr}'"
+    reasons="$(grep '^ERROR: ' <<<"${request_stderr}" || true)"
+    [[ "${reasons}" == "${expected}" ]] \
+      || fail "${label}: expected the one reason '${expected}', got '${request_stderr}'"
   }
 
   write_installed_packages "" ""
@@ -1033,6 +1038,20 @@ else
     "a requirement asked of an artifact with an empty name" --print-deepstream-requirement --hstream-deb=
   expect_request_refused "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." \
     "a requirement asked of an artifact with an empty name, in two words" --print-deepstream-requirement --hstream-deb ""
+  # The same for the option the question does not take: given empty, in either
+  # spelling, it is still given, and the answer must not come without a word
+  # about it.  HStream is installed here, so there is an answer to give.
+  for artifact in "" "--hstream-deb=${request_root}/hstream-92.deb"; do
+    for spelling in "one word" "two words"; do
+      case "${spelling}" in
+        "one word") empty_deepstream=(--deepstream-deb=) ;;
+        "two words") empty_deepstream=(--deepstream-deb "") ;;
+      esac
+      expect_request_refused "ERROR: --print-deepstream-requirement takes --hstream-deb and no other option." \
+        "a requirement asked together with an empty --deepstream-deb in ${spelling}${artifact:+, of an artifact}" \
+        --print-deepstream-requirement ${artifact:+"${artifact}"} "${empty_deepstream[@]}"
+    done
+  done
   installer_request --print-deepstream-requirement
   expect_equal "${request_status}" 0 "reading what the installed HStream requires succeeds"
   expect_equal "${request_stdout}" "deepstream-9.2 9.2.0-1 9.3~" \
@@ -1060,6 +1079,23 @@ else
       "a check asked together with ${extra}" \
       --check-artifacts "${extra}" --deepstream-deb="${request_root}/deepstream-92.deb" \
       --hstream-deb="${request_root}/hstream-92.deb"
+    # The other way a check is asked, of the DeepStream installed here.
+    expect_request_refused \
+      "ERROR: --check-artifacts takes neither --simulate nor --force-hstream: it stops before either applies." \
+      "a check of the installed DeepStream asked together with ${extra}" \
+      --check-artifacts --no-deepstream "${extra}" --hstream-deb="${request_root}/hstream-92.deb"
+  done
+  # An installation reads an empty --deepstream-deb= beside --no-deepstream as
+  # the option left out.  A check would then be dropping an option, so it says
+  # what the two options are to each other.
+  for spelling in "one word" "two words"; do
+    case "${spelling}" in
+      "one word") empty_deepstream=(--deepstream-deb=) ;;
+      "two words") empty_deepstream=(--deepstream-deb "") ;;
+    esac
+    expect_request_refused "ERROR: --no-deepstream and --deepstream-deb request opposite things." \
+      "a check of the installed DeepStream asked together with an empty --deepstream-deb in ${spelling}" \
+      --check-artifacts --no-deepstream "${empty_deepstream[@]}" --hstream-deb="${request_root}/hstream-92.deb"
   done
   expect_request_refused \
     "ERROR: ${request_root}/hstream-92.deb needs deepstream-9.2, but this is deepstream-9.1: ${request_root}/deepstream-91.deb" \
@@ -1098,6 +1134,11 @@ else
     expect_request_refused "ERROR: run this installer as root (for example, with sudo)." \
       "an installation asked for without root" \
       --deepstream-deb="${request_root}/deepstream-92.deb" --hstream-deb="${request_root}/hstream-92.deb"
+    # An installation is as it was: an empty --deepstream-deb= beside
+    # --no-deepstream is not refused as a request, and gets this far.
+    expect_request_refused "ERROR: run this installer as root (for example, with sudo)." \
+      "an installation that keeps DeepStream, given an empty --deepstream-deb= as well" \
+      --no-deepstream --deepstream-deb= --hstream-deb="${request_root}/hstream-92.deb"
   fi
   rm -rf "${request_root}"
 fi
