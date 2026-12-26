@@ -21,4 +21,6 @@ sh_test(
         "hstream_wsl_test_wsl.sh",
         "//scripts:install_deb.sh",
     ],
+    # //scripts:test_scratch_directory_test starts this test's script.
+    visibility = ["//scripts:__pkg__"],
 )

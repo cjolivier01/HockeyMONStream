@@ -237,6 +237,19 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
   PowerShell 7 on Linux is not Windows PowerShell 5.1: the run shows the order
   of the calls and what the script makes of the helper's answers, not how 5.1
   passes arguments to `wsl.exe` or what it does with the helper's stderr.
+- `//scripts:test_scratch_directory_test` holds those two tests and
+  `//scripts:deploy_test` to what they remove. Each makes a directory with
+  `mktemp -d` and removes it when it ends. With uutils coreutils, which Ubuntu
+  26.04 has, `readlink -f` of an empty name is the current directory, so a
+  test that resolved the name before it looked at it removed the directory it
+  was started in wherever `mktemp` made nothing. The test reads how each of
+  the three takes and removes its directory, and asks the two functions they
+  do it with, given a `mktemp` and a `readlink` that answer wrongly in one way
+  at a time. It then starts each of the three from a directory that holds a
+  marker, with a `TMPDIR` that does not exist and with its own `mktemp` or
+  `readlink` answering wrongly: each has to end with its own message and leave
+  the marker. That last part needs `dpkg-deb` and `dpkg-query`, without which
+  the three make no directory.
 
 ## Releasing without every platform
 
