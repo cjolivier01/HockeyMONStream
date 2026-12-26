@@ -20,9 +20,10 @@ Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
 On AMD it comes from one of two places:
 
-- **The pin**: NVIDIA's published sources at tag `v9.2.0`, compiled as they
-  are. Batch metadata, its `GstMeta` glue, the stream events and queries, the
-  mux and the demux.
+- **The pin**: NVIDIA's published sources at one commit, the one their tag
+  `v9.2.0` names in the checkout the pin was made from, compiled as they
+  are. Batch metadata, its `GstMeta` glue, the stream events and queries,
+  the mux and the demux.
 - **Written here**: the surface functions and the buffer pool, which NVIDIA
   does not publish, and the AMD elements.
 
