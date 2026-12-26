@@ -1603,12 +1603,14 @@ line took 9.2's text. What building it showed:
   a line of its own. It says that HockeyMONStream changed the file, from
   which file NVIDIA published, that the manifest names the commit and has
   that file's hash, and that the changes are under this repository's own
-  licence, which `LICENSING.md` states. Every line below moves down by
-  twelve, and by twenty-four in the two that had no notice to replace:
-  `deepstream_sources.h`, and `deepstream_dsfieldmask.h`, whose notice the
-  unit's second commit had taken away. The file keeps one SPDX line, its
-  base's: the changes' licence is said in words and in `LICENSING.md`, as
-  it is for every file of the repository that carries no notice.
+  licence, which `LICENSING.md` states. Against the unit's base every line
+  below moves down by twelve, and by twenty-four in `deepstream_sources.h`,
+  which had no notice. In `deepstream_dsfieldmask.h` the lines moved up by
+  twelve when the unit's second commit took its notice away and down by
+  twenty-four when it was rebuilt, twelve in all. The file keeps one SPDX
+  line, its base's: the changes' licence is said in words and in
+  `LICENSING.md`, as it is for every file of the repository that carries no
+  notice.
 - **`deepstream_dsfieldmask.h` is rebuilt too, on
   `includes/deepstream_dsexample.h`. That is this plan's choice, and the
   owner's to overrule.** The plan took the header to have no upstream file:
