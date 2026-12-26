@@ -25,12 +25,18 @@ tidy: a line that ends in `;` shares a run with the nine tokens after it,
 and is counted with them. The short lines are four tokens each, too few for
 a run: the runs know such a line only with its neighbours, and the cases for
 the whole line are made of them. Two configuration files are measured by the
-line, one of them made as a copy of the other. The repositories are made with
-git, which the test needs.
+line, one of them made as a copy of the other. One file is written as code
+is, with strings, comments and statements that end: the runs take nearly all
+of it for a release's, and the second list's cases are its lines. The
+repositories are made with git, which the test needs.
+
+The test also holds this repository's own list of the files measured
+together to the pin's manifest, where it finds the two beside itself.
 """
 
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +47,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import application_residue as measured_by  # noqa: E402
 import sdk_provenance_report as report  # noqa: E402
+from sync_deepstream_sources import read_manifest  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).with_name("application_residue.py")
 # Git as the test and the script run it: with no configuration of the host's or the user's, an author of
@@ -156,6 +163,101 @@ BRIEFLATE_NOW = (
     + short("q_late_c", "q_own_b")  # 6, 7: the first commit's
     + short("q_late_d", "s_edit")  # 8, 9: carried in
 )
+# The second list's cases: a file whose lines have strings and comments, which the measure empties and leaves
+# out. What the pinned commit has: every line of it is one of the file's with another string, another comment or
+# another line break, so the runs take the file for the release's from its first line to its last but one.
+WORDS_THEIRS = (
+    "count = total(first, second) + 2;\n"  # 1
+    'element = make_element("queue", "sample_queue");\n'  # 2
+    "if (!element) {\n"  # 3
+    "  report(\"Failed to create 'sample_queue'\");\n"  # 4
+    "}\n"  # 5
+    'set_property(element, "name",\n'  # 6
+    "    NULL);\n"  # 7
+    "value = read_as<gint>(node); /* how the release reads it */\n"  # 8
+    "depth = deepest(/* of the two */ first, second) + 3;\n"  # 9
+    'caps = new_caps("format", G_TYPE_INT, theirs->width, NULL);\n'  # 10
+    "for (first = 0; first < second; first++) show(second, first);\n"  # 11
+    "#define SHOW(first, second) show(first, second, first, second, first, \\\n"  # 12
+    "    second, first, second, first, second, first, second)\n"  # 13
+    "// What the release says of it.\n"  # 14
+    "level = lowest(first, second) + 1;\n"  # 15
+)
+# A file of the pinned commit that comes before that one by name, with a line that is the same with its string
+# emptied: a line that differs from the release's only in a string is named with its base's line, not this one.
+WORDS_BEFORE = 'report("Something else");\n'
+# What two earlier releases have and the pinned commit does not: a line each, the same but for its string.
+WORDS_EARLIER = {"1.0.0": 'legacy = old_call("theirs", first, second);\n', "2.0.0": 'legacy = old_call("theirs, later", first, second);\n'}
+# The file as its first commit had it, in three parts: what a later commit leaves as it is, a statement it breaks
+# over other lines, and a line it makes a comment.
+WORDS_HEAD = (
+    'element = make_element("queue", "our_queue");\n'  # 1: the release's line 2 with another string
+    "if (!element) {\n"  # 2: the release's
+    "  report(\"Failed to create 'our_queue'\"); // ours\n"  # 3: the release's line 4 with another string, and a comment
+    "}\n"  # 4: the release's
+    'set_property(element, "name", NULL);\n'  # 5: the release's statement, which the release breaks over two lines
+    "value = read_as<gint>(node); // why we read it\n"  # 6: the release's code, with a comment of its own
+    "depth = deepest(first, second) + 3;\n"  # 7: the release's code, in which the release has a comment
+)
+# The release's line 10 with one name of its own, which the runs give to the first commit with the line it is on.
+# The rest of the statement is the release's to the runs, and no release has the statement.
+WORDS_CAPS_FIRST = 'caps = new_caps("format",\n    G_TYPE_INT, ours->width,\n    NULL);\n'
+# As a later commit breaks its lines: lines 8 to 12. No line of it stands whole in the first version but the last,
+# and each but line 11 is, by itself, text a release has.
+WORDS_CAPS_NOW = 'caps = new_caps(\n    "format",\n    G_TYPE_INT,\n    ours->width,\n    NULL);\n'
+# The release's line 11 with two arguments the other way round, on two lines: lines 13 and 14. The statement has
+# a `;` in its parentheses, which does not end it. Its first line is the release's by itself and to the runs, and
+# its second the first commit's to the runs.
+WORDS_LOOP = "for (first = 0; first < second; first++)\n    show(first, second);\n"
+WORDS_TAIL = (
+    "#define SHOW(first, second) show(first, second, first, second, first, second, first, second, first, second, first, second)\n"  # 15: the release's, which the release continues on a second line
+    "// A declaration we keep out: old_value = read(node);\n"  # 16: a comment no release has
+    "// What the release says of it.\n"  # 17: a comment the release has
+    "// count = total ( first , second ) + 2 ;\n"  # 18: the release's line 1 as a comment, token for token: a comment no release has
+    "level = lowest(first, second) + 1; count = total(first, second) + 2;\n"  # 19: two statements of the release's that no release has one after the other
+    'legacy = old_call("ours", first, second);\n'  # 20: two earlier releases' line with another string
+)
+# Two lines of the first version that no release has, which a later commit makes comments: the first whole, on
+# line 21, and the second in two comments that do not follow each other, on lines 22 and 24, which is not that line.
+WORDS_DEFINES = '#define OURS_ELEMENT "ours"\n#define SPLIT_ELEMENT "split"\n'
+# Two more statements of the first version that no release has. The first is on two lines, with a comment in
+# it, and a later commit writes code of its own after it on the second of them, which is a line of the release's
+# by itself. The second stands in the first version twice: as code, and as a comment on the line after it.
+WORDS_OURS = "ours_call(first, /* then */\n    NULL);\n"
+WORDS_KEPT_OUT = "kept_out = read(node);\n// kept_out = read(node);\n"
+WORDS_FIRST = WORDS_HEAD + WORDS_CAPS_FIRST + WORDS_LOOP + WORDS_TAIL + WORDS_DEFINES + WORDS_OURS + WORDS_KEPT_OUT
+# A later commit of the branch breaks the first statement's lines otherwise, makes the last two lines comments,
+# and writes two lines: line 23, which is the release's line 2 with yet another string, and line 25, which is the
+# release's line 8 without its comment, and so the code of line 6. It also writes code of its own on line 27,
+# after the end of a statement of the first version that begins on line 26. Lines 28 and 29 are as they were.
+WORDS_EDITED = (
+    WORDS_HEAD
+    + WORDS_CAPS_NOW
+    + WORDS_LOOP
+    + WORDS_TAIL
+    + '// #define OURS_ELEMENT "ours"\n// #define SPLIT_ELEMENT\n'
+    + 'element = make_element("queue", "later_queue");\n'
+    + '// "split"\n'
+    + "value = read_as<gint>(node);\n"
+    + WORDS_OURS.replace(";\n", "; later_call(node);\n")
+    + WORDS_KEPT_OUT
+)
+# A file master makes after the history, of three such lines: one the file above had in its first version, one a
+# later commit wrote there, and one of its own. Then two statements that follow each other in the file above,
+# carried in: a later commit's, which is the release's code, and one of that file's first version that no release
+# has, without the comment it has there.
+WORDSLATE = (
+    'element = make_element("queue", "our_queue");\n'  # 1: carried in, and the first commit's of the file it came from
+    'element = make_element("queue", "later_queue");\n'  # 2: carried in, and a later commit's there
+    'element = make_element("queue", "late_queue");\n'  # 3: new with the file
+    "value = read_as<gint>(node);\n"  # 4: carried in, and the release's
+    "ours_call(first,\n"  # 5: carried in, and the first commit's of the file it came from
+    "    NULL);\n"  # 6: the rest of that statement, and by itself a line of the release's
+)
+# A file of one short line a hundred times, as its first commit had it. As it is measured a later line stands
+# before each: the line is paired with the first version's a hundred times, though it is as frequent as a line gets.
+REPEAT_FIRST = short("r_same") * 100
+REPEAT_NOW = "".join(short(f"r_late_{number}", "r_same") for number in range(100))
 # The upstream repository at its pinned commit. The measured file's base has four lines it does not. Its
 # configuration files are read as its sources are, wherever they are.
 UPSTREAM = {
@@ -164,6 +266,8 @@ UPSTREAM = {
     "src/apps/third/third.c": lines("other_three", "other_four", "other_five"),
     "src/apps/brief/brief.c": short("s_base_a", "s_base_b", "s_base_c") + lines("theirs_six") + short("s_rel_base") + lines("theirs_seven"),
     "src/apps/brief/also.c": lines("theirs_eight") + short("s_rel_other") + lines("theirs_nine"),
+    "src/apps/words/words.c": WORDS_THEIRS,
+    "src/apps/before/words.c": WORDS_BEFORE,
     "includes/public.h": lines("header_one"),
     "README.md": lines("since_two"),
     "src/apps/sample/configs/app.yml": "# A comment in the pinned file.\napplication:\n  enable: 1\n  rows: 2\n  columns: 2\nsink:\n  sync: 0\n",
@@ -181,7 +285,7 @@ RELEASES = {
 OLD_CONFIG = "application:\nlegacy: true\n"
 # The repository's configuration file as its first commit had it, as a later commit left it, and as it is
 # measured: comment lines and blank lines are not counted, and a line is the same however it is spaced.
-CONFIG_FIRST = "# Ours, from a sample.\napplication:\n  enable: 1\n  rows: 2\nlegacy: true\nmode=fast\nown-first: 1\ngone-later: 1\n"
+CONFIG_FIRST = "# Ours, from a sample.\napplication:\n  enable: 1\n  rows: 2\nlegacy: true\nmode=fast\nown-first: 1\ngone-later: 1\n# A comment in the pinned file.\n"
 CONFIG_EDITED = CONFIG_FIRST.replace("gone-later: 1\n", "written-later: 1\n")
 CONFIG_NOW = (
     "# Ours, from a sample.\n"  # 1
@@ -196,6 +300,7 @@ CONFIG_NOW = (
     "now: 1\n"  # 10: a later commit's
     "outside: src\n"  # 11: in a configuration file the pinned commit has outside src/
     "  # A comment that is indented.\n"  # 12
+    "#   A comment in the pinned file.\n"  # 13: a comment the first version had and the pinned commit's file has, spaced otherwise
 )
 # A second configuration file, which a commit makes as a copy of the first with one line more. A copy begins
 # where it was made, so what it took from the first file is its own first version, and it gives the first
@@ -222,6 +327,9 @@ AGAIN = lines("again_two_a", "again_two_b")
 # 11 of the 51 of what it becomes: by what the new file holds, a file of the name went and another came.
 KEPT_C, KEPT_CPP = lines(*(f"kept_{digit}" for digit in "012345")), respaced(lines(*(f"kept_{digit}" for digit in "0123"))) + lines("kept_new_a", "kept_new_b")
 PART_C, PART_CPP = lines(*(f"part_{digit}" for digit in "012")), respaced(lines("part_0", "part_1")) + lines("part_new_a", "part_new_b", "part_new_c", "part_new_d")
+# A third, between the two: it keeps two of its three statements, which is 11 of the 31 runs of what it becomes.
+# That is more than a quarter and less than half: a file of the name went and another came.
+MID_C, MID_CPP = lines(*(f"mid_{digit}" for digit in "012")), respaced(lines("mid_0", "mid_1")) + lines("mid_new_a", "mid_new_b")
 # A name git writes in quotes wherever it is not told otherwise.
 QUOTED = 'src/app/quo"te.cpp'
 BRANCH = [
@@ -240,6 +348,9 @@ BRANCH = [
             "src/app/again.cpp": lines("again_one_a", "again_one_b"),
             "src/app/src/kept.c": KEPT_C,
             "src/app/src/part.c": PART_C,
+            "src/app/src/mid.c": MID_C,
+            "src/app/words.cpp": WORDS_FIRST,
+            "src/app/repeat.cpp": REPEAT_FIRST,
             QUOTED: lines("quote_one", "quote_two"),
             "configs/app.yaml": CONFIG_FIRST,
         },
@@ -251,6 +362,7 @@ BRANCH = [
             "src/app/second.cpp": SECOND,
             "src/app/taken.cpp": RELEASES["1.0.0"] + lines("written_three"),
             "src/app/brief.cpp": BRIEF_EDITED,
+            "src/app/words.cpp": WORDS_EDITED,
             "configs/app.yaml": CONFIG_EDITED,
         },
     ),
@@ -261,8 +373,8 @@ BRANCH = [
     ("two files of one name and kind go and one comes", {"src/app/a/twin.c": None, "src/app/b/twin.c": None, "src/app/twin.cpp": TWIN}),
     ("a file that went comes again, with another text", {"src/app/again.cpp": AGAIN}),
     (
-        "two C sources made C++ ones, one with most of its text and one with little",
-        {"src/app/src/kept.c": None, "src/app/src/part.c": None, "src/app/kept.cpp": KEPT_CPP, "src/app/part.cpp": PART_CPP},
+        "three C sources made C++ ones, one with most of its text, one with little and one between",
+        {"src/app/src/kept.c": None, "src/app/src/part.c": None, "src/app/src/mid.c": None, "src/app/kept.cpp": KEPT_CPP, "src/app/part.cpp": PART_CPP, "src/app/mid.cpp": MID_CPP},
     ),
 ]
 # A side of the branch, from its first commit, which the branch then joins: the commit that joins them has
@@ -293,11 +405,12 @@ MASTER = {
     "src/app/split.cpp": SPLIT,
     "src/app/aftercopy.cpp": AFTERCOPY,
     "src/app/brieflate.cpp": BRIEFLATE_FIRST,
+    "src/app/wordslate.cpp": WORDSLATE,
     "src/app/relate.cpp": lines("relate_one"),
 }
 RELATE = lines("relate_two")
 # The files that are measured together, as the repository's list names them, and each as it is measured.
-SOURCES = ["measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone", "brief", "brieflate", "again", "relate", "kept", "part", "joined"]
+SOURCES = ["measured", "second", "taken", "late", "split", "thick", "thin", "likeold", "aftercopy", "twin", "small", "alone", "brief", "brieflate", "again", "relate", "kept", "part", "mid", "joined", "words", "wordslate", "repeat"]
 FILES = [f"src/app/{name}.cpp" for name in SOURCES] + [QUOTED, "configs/app.yaml", "configs/second.yaml"]
 NOW = {
     "src/app/measured.cpp": MEASURED,
@@ -307,6 +420,7 @@ NOW = {
     "src/app/alone.cpp": ALONE,
     "src/app/brief.cpp": BRIEF_NOW,
     "src/app/brieflate.cpp": BRIEFLATE_NOW,
+    "src/app/repeat.cpp": REPEAT_NOW,
     "src/app/again.cpp": AGAIN + lines("again_now"),
     "src/app/relate.cpp": RELATE + lines("relate_now"),
     "src/app/joined.cpp": JOINED + lines("joined_now"),
@@ -361,6 +475,8 @@ def make(scratch):
     for version, text in RELEASES.items():
         write(scratch / version, {"version": f"Version: {version}\n", "sources/apps/sample.c": text})
         earlier += ["--earlier", str(scratch / version / "sources")]
+    for version, text in WORDS_EARLIER.items():
+        write(scratch / version, {"sources/apps/legacy.c": text})
     write(scratch / "1.0.0", {"sources/apps/old.yml": OLD_CONFIG})
     root = scratch / "repository"
     fork = commit(root, "where the branch leaves master", {"src/old/ancient.cpp": ANCIENT})
@@ -399,9 +515,18 @@ def make(scratch):
     return root, checkout, earlier, release, pinned, branch, tip, squash, after
 
 
-def run(*arguments):
-    result = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True)
+def run(*arguments, environment=None):
+    result = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, env={**os.environ, **(environment or {})})
     return result.returncode, result.stdout + result.stderr
+
+
+def stopped_by(call, *arguments, **how):
+    """What one of the script's own functions stops the script with, or None where it does not stop."""
+    try:
+        call(*arguments, **how)
+    except SystemExit as stopped:
+        return str(stopped)
+    return None
 
 
 def row(name, text, release, counts, base=None):
@@ -415,11 +540,23 @@ def row(name, text, release, counts, base=None):
     return f"| `{name}` | {report.line_count(text)} | {named} | {best[1] / len(ours):.0%} | {best[1] / len(release['runs'][best[0]]):.0%} | {counts} |"
 
 
-def section(output, name):
-    """What the script says of one file under its table: the line that names it, and its lines below."""
+SECOND_LIST = "The second list: "
+
+
+def recorded(name, text, release, base, counts, closest=None):
+    """The row the script has to print for a source whose base the manifest records: the two shares are of that base, by the report's own count."""
+    ours = report.runs_of(text)
+    count = report.shared_with(ours, release)[0][base]
+    said = f"`{base}`, which the manifest records" + (f"; the closest file is `{closest}`" if closest else "")
+    return f"| `{name}` | {report.line_count(text)} | {said} | {count / len(ours):.0%} | {count / len(release['runs'][base]):.0%} | {counts} |"
+
+
+def section(output, name, second=False):
+    """What the script says of one file under its tables, or in the second list: the line that names it, and its lines below."""
     said, inside = [], False
-    for line in output.splitlines():
-        if line.startswith("- `"):
+    lists = output.partition("\n" + SECOND_LIST)
+    for line in lists[2 if second else 0].splitlines():
+        if line.startswith("- `") or not line:
             inside = line.startswith(f"- `{name}`:")
         if inside:
             said.append(line)
@@ -448,11 +585,13 @@ def main():
         bound = "  - by the upper bound alone,"
         # What is said once, and each file's row.
         expected = [
-            f"Against https://example.invalid/sdk at commit {pinned[:12]}, pinned as v4.0.0: 6 source files and 3 configuration files.",
-            "Earlier releases: 1.0.0 (1 source files and 1 configuration files); 2.0.0 (1 source files and 0 configuration files); "
+            f"Against https://example.invalid/sdk at commit {pinned[:12]}, pinned as v4.0.0: 8 source files and 3 configuration files.",
+            "Earlier releases: 1.0.0 (2 source files and 1 configuration files); 2.0.0 (2 source files and 0 configuration files); "
             "3.0.0 (1 source files and 0 configuration files).",
-            f"History: {tip[:12]}, which {squash[:12]} holds as one commit; its commits added 20 source files and 2 configuration files.",
-            f"Measured together: 22 files, the 22 of {LIST}. Printed: 22.",
+            f"History: {tip[:12]}, which {squash[:12]} holds as one commit; its commits added 24 source files and 2 configuration files.",
+            f"Measured together: 26 files, the 26 of {LIST}. Printed: 26.",
+            # The manifest of the tree holds no file to the pinned commit: every base is the closest file.
+            "Bases: the manifest records one for 0 of the 26 files printed, and each of those is measured against it; the others against their closest file.",
             "| File | Lines | Its base at the pinned commit | Of ours | Of theirs | In the base | Elsewhere in 4.0 | Earlier only | First commit | Later commits |",
             "| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             "Lines outside a file's base, and what holds their text:",
@@ -474,15 +613,21 @@ def main():
             row("src/app/relate.cpp", NOW["src/app/relate.cpp"], release, "0 | 0 | 0 | 1 | 1"),
             row("src/app/kept.cpp", KEPT_CPP, release, "0 | 0 | 0 | 4 | 2"),
             row("src/app/part.cpp", PART_CPP, release, "0 | 0 | 0 | 6 | 0"),
+            row("src/app/mid.cpp", MID_CPP, release, "0 | 0 | 0 | 4 | 0"),
             row("src/app/joined.cpp", NOW["src/app/joined.cpp"], release, "0 | 0 | 0 | 1 | 1"),
+            # Every code line of these two is a release's to the runs, which read no string: the second list has the rest.
+            row("src/app/words.cpp", WORDS_EDITED, release, "16 | 0 | 1 | 4 | 1"),
+            row("src/app/wordslate.cpp", WORDSLATE, release, "4 | 0 | 0 | 0 | 2", f"`src/apps/words/words.c`, {thin}"),
+            # The repeated line is the first commit's a hundred times, each by the whole line.
+            row("src/app/repeat.cpp", REPEAT_NOW, release, "0 | 0 | 0 | 100 | 100"),
             row(QUOTED, NOW[QUOTED], release, "0 | 0 | 0 | 2 | 1"),
-            "| **20 files** | **154** | | | | **14** | **8** | **13** | **70** | **46** |",
+            "| **24 files** | **393** | | | | **34** | **8** | **14** | **178** | **149** |",
             # The configuration files, by the line: the base is the one of the pinned commit that has the most of the
             # file's lines, three of its nine and of the base's six. A comment line and a blank one are not counted.
             "Configuration files, by the line: comment lines and blank lines are left out, and white space is collapsed.",
-            "| `configs/app.yaml` | 12 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 2 | 1 | 1 | 2 |",
-            "| `configs/second.yaml` | 10 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 3 | 1 |",
-            "| **2 files** | **22** | | | | **6** | **3** | **2** | **4** | **3** |",
+            "| `configs/app.yaml` | 13 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 2 | 1 | 1 | 2 |",
+            "| `configs/second.yaml` | 11 | `src/apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 3 | 1 |",
+            "| **2 files** | **24** | | | | **6** | **3** | **2** | **4** | **3** |",
         ]
         if status != 0:
             failures.append(f"the script failed on a tree it should measure:\n{output}")
@@ -690,6 +835,42 @@ def main():
                 f"{whole_line} 0 lines: none",
                 f"{bound} 0 lines, which makes it 6: none",
             ],
+            # One with a third kept, which is less than the half a move needs: the same. Were it a move, lines 3
+            # and 4 would be a later commit's.
+            "src/app/mid.cpp": [
+                f"- `src/app/mid.cpp`: first committed by {moved[:9]} as `src/app/mid.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 4 lines: 1-4",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{bound} 0 lines, which makes it 4: none",
+            ],
+            # A file the runs take for a release's, line by line, but for two lines with a token of their own: what
+            # else it has of its own is in strings and comments, or is a release's tokens in a statement of its own.
+            # Its last lines have two statements that no release has and that a later commit wrote code between:
+            # no run of theirs is the first version's, and their lines are, where that version had them.
+            "src/app/words.cpp": [
+                f"- `src/app/words.cpp`: first committed by {taken[:9]} as `src/app/words.cpp`",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 20 (1.0.0, 2.0.0)",
+                f"{first} 4 lines: 11, 14, 26, 28",
+                f"{other} 0 lines: none",
+                f"{whole_line} 2 lines: 26 (first commit), 28 (first commit)",
+                f"{bound} 0 lines, which makes it 4: none",
+            ],
+            # Its last two lines are a statement the file above had just before, after the statement of line 4:
+            # that file's first version has it after another line, so the runs make it a later commit's there.
+            "src/app/wordslate.cpp": [
+                f"- `src/app/wordslate.cpp`: first committed by {after[:9]} as `src/app/wordslate.cpp`, outside the history",
+                "  - elsewhere in 4.0, 0 lines: none",
+                "  - earlier only, 0 lines, 0 of them with a token of the file's first version: none",
+                f"{first} 0 lines: none",
+                f"{other} 0 lines: none",
+                f"{whole_line} 0 lines: none",
+                f"{carried} 2 lines: 5-6",
+                f"{bound} 0 lines, which makes it 0: none",
+            ],
             # The file that only the commit joining the branch's sides adds: the history's commits say nothing of
             # it, so it is as the one commit has it, and all of that is its first version.
             "src/app/joined.cpp": [
@@ -727,7 +908,7 @@ def main():
                 f"- `configs/second.yaml`: first committed by {copied[:9]} as `configs/second.yaml`, as a copy of `configs/app.yaml`",
                 "  - elsewhere in 4.0, 1 lines: 6 (src/apps/other/other.txt)",
                 "  - earlier only, 1 lines, 1 of them with a token of the file's first version: 5 (1.0.0)",
-                f"{first} 3 lines: 7-9",
+                f"{first} 3 lines: 7-8, 10",
                 f"{other} 0 lines: none",
                 f"{bound} 0 lines, which makes it 3: none",
             ],
@@ -736,6 +917,86 @@ def main():
             said = section(output, name)
             if said != wanted:
                 failures.append(f"of `{name}` the script did not say what it should:\n" + "\n".join(said) + "\nand not:\n" + "\n".join(wanted))
+        # The second list: what the lists above cannot hold, whole, file by file.
+        counted_base, in_string = "counted in the base", "only a string differs from"
+        seconds = {
+            # Short lines of the first version, in no release, that stand where that version did not have them:
+            # a later commit's to the runs and to the whole line, and here as text of the first version.
+            "src/app/brief.cpp": [
+                "- `src/app/brief.cpp`: 2 code lines and 0 comment lines",
+                f"  - 1, counted as a later commit's; other: `{short('s_moved').strip()}`",
+                f"  - 2, counted as a later commit's; other: `{short('s_gone').strip()}`",
+            ],
+            # Made on master after the history. Line 5 was carried in from the file above, whose first version has
+            # it: that file's first commit's. Lines 1 and 9 were carried in too, and a later commit wrote them there.
+            "src/app/brieflate.cpp": [
+                "- `src/app/brieflate.cpp`: 1 code lines and 0 comment lines",
+                f"  - 5, counted as a later commit's, in the first version of `src/app/brief.cpp`; other: `{short('s_keep_a').strip()}`",
+            ],
+            # Every class. Lines 1 and 3 are the release's with another string, and line 3 has a comment besides:
+            # each is named with its base's line, though a file that comes first by name has line 3's too. Line
+            # 20 is two earlier releases' line with another string, named in the newer. Line 6 is the release's
+            # code with a comment of its own. Lines 8 to 12 are a statement of the first version that no release
+            # has, with its lines broken otherwise since: each line but the eleventh is, by itself, text the
+            # release has, the twelfth a whole line of it, and is listed for the statement; the eleventh is the
+            # first commit's above. Line 13 is listed for its statement too, which goes on past the `;` in its
+            # parentheses to line 14, the first commit's. Line 19 is two statements of the release's that no
+            # release has one after the other. Line 21 is a comment that holds a line of the first version's
+            # code. So is line 29, which was a comment in the first version already and holds the statement of
+            # line 28: it is listed once, with the comments that hold code. Lines 16 and 18 are comments, the
+            # second the release's own code token for token. Not listed: lines 2 and 4, which are the release's;
+            # line 5, the release's statement with its line break gone; line 7, the release's code, in which the
+            # release has a comment; line 15, which the release continues on a second line; line 17, a comment
+            # the release has; lines 22 and 24, two comments apart that hold a line of the first version's code
+            # between them; line 23, the release's with another string, which a later commit wrote; line 25, a
+            # later commit's, which is the release's code and the code of line 6, whose comment it lacks; lines
+            # 26 and 28, the first commit's above; and line 27, which ends the statement of line 26, that no
+            # release has, and goes on with a later commit's code: not all of its code is of such a statement.
+            "src/app/words.cpp": [
+                "- `src/app/words.cpp`: 10 code lines and 2 comment lines, and 2 comment lines that hold code of the first version",
+                f'  - 1, {counted_base}; {in_string} `src/apps/words/words.c:2` of the pinned commit: `element = make_element("queue", "our_queue");`',
+                f"  - 3, {counted_base}; {in_string} `src/apps/words/words.c:4` of the pinned commit: `report(\"Failed to create 'our_queue'\"); // ours`",
+                f"  - 6, {counted_base}; its code is a release's and its comment is not: `value = read_as<gint>(node); // why we read it`",
+                f"  - 8, {counted_base}; of a statement that no release has: `caps = new_caps(`",
+                f'  - 9, {counted_base}; of a statement that no release has: `"format",`',
+                f"  - 10, {counted_base}; of a statement that no release has: `G_TYPE_INT,`",
+                f"  - 12, {counted_base}; of a statement that no release has: `NULL);`",
+                f"  - 13, {counted_base}; of a statement that no release has: `for (first = 0; first < second; first++)`",
+                f"  - 19, {counted_base}; other: `level = lowest(first, second) + 1; count = total(first, second) + 2;`",
+                f'  - 20, counted earlier only; {in_string} `apps/legacy.c:1` of DeepStream 2.0.0: `legacy = old_call("ours", first, second);`',
+                "  - comment lines that hold code of the first version, 2: 21, 29",
+                "  - comment lines, 2: 16, 18",
+            ],
+            # Made on master after the history. Its first three lines are the release's with another string. Line 1
+            # was carried in and is the first commit's of the file it came from. Line 2 was carried in and is a
+            # later commit's there: not listed, by its line or by its statement. Line 3 is new with the file. Line 4
+            # was carried in and is the release's. Lines 5 and 6 are a statement that the file above has in its
+            # first version, with a comment in it that this file lacks, and that no release has: a statement is
+            # whose its code is. Line 5 stands in that first version by itself. Line 6 is a line of the
+            # release's by itself, and is listed for the statement.
+            "src/app/wordslate.cpp": [
+                "- `src/app/wordslate.cpp`: 4 code lines and 0 comment lines",
+                f'  - 1, {counted_base}, in the first version of `src/app/words.cpp`; {in_string} `src/apps/words/words.c:2` of the pinned commit: `element = make_element("queue", "our_queue");`',
+                f'  - 3, {counted_base}; {in_string} `src/apps/words/words.c:2` of the pinned commit: `element = make_element("queue", "late_queue");`',
+                "  - 5, counted as a later commit's, in the first version of `src/app/words.cpp`; other: `ours_call(first,`",
+                "  - 6, counted as a later commit's, in the first version of `src/app/words.cpp`; of a statement that no release has: `NULL);`",
+            ],
+            # A configuration file's comment lines are not measured: line 1 came with the first version and no
+            # release has it. Line 12 is a later commit's comment, and line 13 one the pinned commit's file has.
+            "configs/app.yaml": ["- `configs/app.yaml`: 0 code lines and 1 comment lines", "  - comment lines, 1: 1"],
+            "configs/second.yaml": ["- `configs/second.yaml`: 0 code lines and 1 comment lines", "  - comment lines, 1: 1"],
+        }
+        for name in FILES:
+            said = section(output, name, second=True)
+            if said != seconds.get(name, []):
+                failures.append(f"of `{name}` the second list did not say what it should:\n" + "\n".join(said) + "\nand not:\n" + "\n".join(seconds.get(name, [])))
+        tally = (
+            "Second list, 26 files printed: 5 code lines in 2 files differ from a release's only in a string, 1 in 1 have a release's code and a comment "
+            "that is not one's, 5 in 4 are other, 6 in 2 are listed for their statement alone; 12 of those code lines are counted above as a release's. "
+            "4 comment lines in 3 files, and 2 in 1 that hold code of a first version."
+        )
+        if tally not in output.splitlines():
+            failures.append(f"the second list's counts are not `{tally}`:\n{output}")
         full = output
         # The releases are told apart by the versions they state, in whatever order they are named.
         status, again_output = run("--upstream", str(checkout), "--root", str(root), "--history", tip, *earlier[4:], *earlier[:4])
@@ -755,26 +1016,26 @@ def main():
         # each row and each file's lines are what they were with all of them printed.
         named = ["src/app/measured.cpp", "src/app/brief.cpp", "configs/app.yaml"]
         status, output = run("--upstream", str(checkout), *told, *named)
-        if status != 0 or f"Measured together: 22 files, the 22 of {LIST}. Printed: 3." not in output.splitlines():
+        if status != 0 or f"Measured together: 26 files, the 26 of {LIST}. Printed: 3." not in output.splitlines():
             failures.append(f"three files named: not measured with the files of the list, or not said to be:\n{output}")
         for name in named:
             for wanted in [line for line in full.splitlines() if line.startswith(f"| `{name}` |")] + sections[name]:
                 if wanted not in output.splitlines():
                     failures.append(f"three files named: measured with the list, `{name}` did not give `{wanted}` again:\n{output}")
-        if any(line.startswith("| `src/app/second.cpp` |") for line in output.splitlines()) or "| **20 files** |" in output:
+        if any(line.startswith("| `src/app/second.cpp` |") for line in output.splitlines()) or "| **24 files** |" in output:
             failures.append(f"three files named: more than those three were printed:\n{output}")
         # A file the list does not name is measured beside its files, and the script says so.
         write(root, {"src/app/extra.cpp": lines("moved_one", "extra_one")})
         status, output = run("--upstream", str(checkout), *told, "src/app/extra.cpp")
         wanted = [
-            f"Measured together: 23 files, the 22 of {LIST} and 1 named beside them. Printed: 1.",
+            f"Measured together: 27 files, the 26 of {LIST} and 1 named beside them. Printed: 1.",
             row("src/app/extra.cpp", lines("moved_one", "extra_one"), release, "0 | 0 | 0 | 1 | 1"),
             f"{other} 1 lines: 1 (src/app/second.cpp)",
         ]
         failures += [f"a file the list does not name: the script did not print `{line}`:\n{output}" for line in wanted if status != 0 or line not in output.splitlines()]
         # Another list in place of the repository's: a file's first-commit lines can be another file's only if
         # that file is measured with it.
-        write(scratch, {"alone.txt": "src/app/measured.cpp\n"})
+        write(scratch, {"alone.txt": "./src/app//measured.cpp\n"})
         status, output = run("--upstream", str(checkout), *told, "--together", str(scratch / "alone.txt"))
         expected = [
             f"Measured together: 1 files, the 1 of {scratch / 'alone.txt'}. Printed: 1.",
@@ -783,6 +1044,11 @@ def main():
             f"{bound} 5 lines, which makes it 12: 21-22, 25, 33, 43",
         ]
         failures += [f"measured by itself, the measured file did not give `{line}`:\n{output}" for line in expected if status != 0 or line not in output.splitlines()]
+        # A name is one file however it is spelled: the list above spells it otherwise than the script prints it,
+        # and so may the command line, which then names a file of the list and none beside it.
+        status, output = run("--upstream", str(checkout), *told, "./src/app/measured.cpp", "src/app//measured.cpp")
+        wanted = [f"Measured together: 26 files, the 26 of {LIST}. Printed: 1.", row("src/app/measured.cpp", MEASURED, release, "6 | 6 | 7 | 11 | 10")]
+        failures += [f"a file of the list named twice on the command line, spelled two ways: the script did not print `{line}`:\n{output}" for line in wanted if status != 0 or line not in output.splitlines()]
         # One source and no configuration file: no row of totals, and no table for a kind of which nothing is printed.
         if "| **1 files** |" in output or "Configuration files, by the line" in output:
             failures.append(f"measured by itself, the measured file got a row of totals, or a table of configuration files:\n{output}")
@@ -792,12 +1058,12 @@ def main():
         write(scratch / "installed", {"version": "Version: 4.0.0\n", **{"sources/" + name[4:]: text for name, text in UPSTREAM.items() if name.startswith("src/")}})
         status, output = run("--sdk-sources", str(scratch / "installed/sources"), *told)
         wanted = "| `src/app/measured.cpp` | 43 | `apps/sample/sample.c` |"
-        said = f"Against the sources of DeepStream 4.0.0 under {scratch / 'installed/sources'}, which are not the pin's: 5 source files and 2 configuration files."
+        said = f"Against the sources of DeepStream 4.0.0 under {scratch / 'installed/sources'}, which are not the pin's: 7 source files and 2 configuration files."
         if status != 0 or not any(line.startswith(wanted) and line.endswith("| 6 | 5 | 8 | 11 | 10 |") for line in output.splitlines()) or "13-15 (1.0.0, 2.0.0)" in output or "13 (1.0.0)" not in output:
             failures.append(f"sources in a directory were not measured against in place of the pinned commit:\n{output}")
         if said not in output.splitlines():
             failures.append(f"sources in a directory: the script did not say `{said}`:\n{output}")
-        if "| `configs/app.yaml` | 12 | `apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 1 | 3 |" not in output.splitlines():
+        if "| `configs/app.yaml` | 13 | `apps/sample/configs/app.yml` | 33% | 50% | 3 | 1 | 1 | 1 | 3 |" not in output.splitlines():
             failures.append(f"configuration files in a directory were not measured against in place of the pinned commit's:\n{output}")
         # A configuration file that has no line of any configuration file of the pinned commit has no base.
         try:
@@ -833,14 +1099,133 @@ def main():
         # A checkout that does not have the commit: another repository.
         stranger = scratch / "stranger"
         commit(stranger, "not the repository the manifest names", {"src/a.c": lines("stranger_one")})
+        # What can stand in for a repository's own objects is not followed, in the checkout or in this repository,
+        # and the repositories read are the ones named: every line of the output is the same. A replace ref puts
+        # another file in the place of one of the pinned commit's. Another, and then a grafts file, gives the one
+        # commit that holds the history that history's last commit for a parent, as a graft made for `git blame`
+        # does: followed, it puts every file's first commit inside the history. And GIT_DIR names another
+        # repository to git.
+        replaced = scratch / "replaced"
+        subprocess.run(["git", "clone", "--quiet", str(checkout), str(replaced)], check=True, capture_output=True)
+        write(scratch, {"other-bytes": lines("stranger_one")})
+        git(replaced, "replace", git(replaced, "rev-parse", f"{pinned}:src/apps/sample/sample.c").strip(), git(replaced, "hash-object", "-w", str(scratch / "other-bytes")).strip())
+        if "stranger_one" not in git(replaced, "show", f"{pinned}:src/apps/sample/sample.c"):
+            failures.append("the test's own checkout does not show the file put in the place of another")
+        status, output = run("--upstream", str(replaced), *told)
+        if status != 0 or output != full:
+            failures.append(f"a checkout with a replace ref on a file of the pinned commit: the ref was followed:\n{output}")
+        status, output = run("--upstream", str(checkout), *told, environment={"GIT_DIR": str(stranger / ".git")})
+        if status != 0 or output != full:
+            failures.append(f"with GIT_DIR naming another repository: the repositories named were not the ones read:\n{output}")
+        git(root, "replace", "--graft", squash, tip)
+        if git(root, "rev-parse", squash + "^").strip() != tip:
+            failures.append("the test's own repository does not show the graft")
+        status, output = run("--upstream", str(checkout), *told)
+        if status != 0 or output != full:
+            failures.append(f"a repository with a graft of its history made by a replace ref: the graft was followed:\n{output}")
+        git(root, "replace", "--delete", squash)
+        write(root, {".git/info/grafts": f"{squash} {tip}\n"})
+        status, output = run("--upstream", str(checkout), *told)
+        if status != 0 or output != full:
+            failures.append(f"a repository with a graft of its history in a grafts file: the graft was followed:\n{output}")
+        (root / ".git/info/grafts").unlink()
+        # The manifest records the base of a file it holds to the pinned commit, and such a file is measured
+        # against that base, whichever file is the closest: here the closest of the measured file is another, the
+        # second file's is the recorded one, the third shares no run with its base, and the configuration file's
+        # closest is another. A file without a line is measured against its closest file, as before. With the
+        # other file for its base, the measured file's lines 4 to 7 are text elsewhere in the pinned commit, and
+        # its lines 9 to 11 are its base's; the configuration file's lines 2 to 4 are text elsewhere, and line 7
+        # its base's. The manifest spells one name otherwise than the list does.
+        manifest = root / "third_party/deepstream/MANIFEST"
+        plain = manifest.read_text()
+        held = ["rebuilt -  src/app/measured.cpp  src/apps/other/other.c", "replaces -  src/./app//small.cpp  src/apps/other/other.c"]
+        held += ["rebuilt -  src/app/alone.cpp  src/apps/third/third.c", "rebuilt -  configs/app.yaml  src/apps/other/other.txt"]
+        manifest.write_text(plain + "\n" + "\n".join(held) + "\n")
+        named = ["src/app/measured.cpp", "src/app/small.cpp", "src/app/alone.cpp", "src/app/second.cpp", "configs/app.yaml"]
+        status, output = run("--upstream", str(checkout), *told, *named)
+        wanted = [
+            "Bases: the manifest records one for 4 of the 5 files printed, and each of those is measured against it; the others against their closest file.",
+            recorded("src/app/measured.cpp", MEASURED, release, "src/apps/other/other.c", "5 | 7 | 7 | 11 | 10", "src/apps/sample/sample.c"),
+            recorded("src/app/small.cpp", SMALL, release, "src/apps/other/other.c", "1 | 0 | 0 | 0 | 2"),
+            recorded("src/app/alone.cpp", ALONE, release, "src/apps/third/third.c", "0 | 0 | 0 | 0 | 2"),
+            row("src/app/second.cpp", SECOND, release, "1 | 0 | 0 | 2 | 0", f"`src/apps/sample/sample.c`, {thin}"),
+            "| `configs/app.yaml` | 13 | `src/apps/other/other.txt`, which the manifest records; the closest file is `src/apps/sample/configs/app.yml` | 11% | 50% | 1 | 4 | 1 | 1 | 2 |",
+            "  - elsewhere in 4.0, 7 lines: 4-7 (src/apps/sample/sample.c), 12 (src/apps/third/third.c), 13 (includes/public.h), 32 (src/apps/third/third.c)",
+            "  - elsewhere in 4.0, 4 lines: 2-4 (src/apps/sample/configs/app.yml), 11 (tools/extra.yaml)",
+        ]
+        failures += [f"files whose base the manifest records: the script did not print `{line}`:\n{output}" for line in wanted if status != 0 or line not in output.splitlines()]
+        # The recorded base is a path of the pinned commit. Against sources in a directory, which are other files
+        # under other names, every file is measured against its closest file, and the script says so.
+        status, output = run("--sdk-sources", str(scratch / "installed/sources"), *told, "src/app/measured.cpp")
+        wanted = "Bases: every file is measured against its closest file. The manifest records a base by its path in the pinned commit, and these are sources in a directory."
+        if status != 0 or wanted not in output.splitlines() or not any(line.startswith("| `src/app/measured.cpp` | 43 | `apps/sample/sample.c` |") for line in output.splitlines()):
+            failures.append(f"sources in a directory, with bases in the manifest: not measured against the closest file, or not said:\n{output}")
+        # What the manifest can say that stops the script: a commit that is not one's full id, which a checkout
+        # could resolve to another commit; a base that is no source of the pinned commit; and a line for a file
+        # that the repository's list lacks, since the list names every file the manifest holds.
+        spoiled = [
+            ("a manifest whose commit is the tag's name", plain.replace(f"commit {pinned}", "commit v4.0.0"), "`commit` is `v4.0.0`, which is not a commit's full id of forty hex digits"),
+            ("a manifest that records a base the pinned commit has no source for", plain + "\nrebuilt -  src/app/second.cpp  README.md\n", "The manifest records `README.md` as the base of src/app/second.cpp, and the pinned commit has no source of that name"),
+            ("a manifest that holds a file the list lacks", plain + "\nrebuilt -  src/app/extra.cpp  src/apps/third/third.c\n", f"{LIST} lacks src/app/extra.cpp"),
+        ]
+        for name, written, message in spoiled:
+            manifest.write_text(written)
+            status, output = run("--upstream", str(checkout), *told, "src/app/second.cpp")
+            if status == 0 or message not in output:
+                failures.append(f"{name}: not refused with `{message}`:\n{output}")
+        manifest.write_text(plain)
+        # The list of this repository names every file its manifest holds: the two real files, where the test
+        # finds them beside itself. And the function says which file a list lacks, however the manifest spells it.
+        real = pathlib.Path(__file__).parent
+        if (real / "application_files.txt").is_file() and (real.parent / "third_party/deepstream/MANIFEST").is_file():
+            lacking = measured_by.unlisted(read_manifest(real.parent / "third_party/deepstream/MANIFEST")[4], measured_by.listed(real / "application_files.txt"))
+            if lacking:
+                failures.append(f"scripts/application_files.txt lacks files that third_party/deepstream/MANIFEST holds to the pinned commit: {lacking}")
+        else:
+            failures.append(f"the test was not given this repository's list and manifest, to hold the one to the other: nothing at {real / 'application_files.txt'} or at {real.parent / 'third_party/deepstream/MANIFEST'}")
+        lacking = measured_by.unlisted({"replaces": [("a/./kept.h", "-", "x/kept.h")], "rebuilt": [("a/built.cpp", "-", "x/built.c"), ("a//more.cpp", "-", "x/more.c")]}, ["a/built.cpp", "b/other.cpp"])
+        if lacking != ["a/kept.h", "a/more.cpp"]:
+            failures.append(f"a list that lacks two files a manifest holds: the script named {lacking}")
+        # A git command that fails stops the script and is named, where it used to be read as an empty answer.
+        # In a copy of the repository the object of a file's first version cannot be read: the commit has a file
+        # there, so it is not taken for a file that is not there, which the caller would take for an empty one.
+        damaged = scratch / "damaged"
+        shutil.copytree(root, damaged, symlinks=True)
+        stored = git(damaged, "rev-parse", f"{taken}:src/app/second.cpp").strip()
+        stored = damaged / ".git/objects" / stored[:2] / stored[2:]
+        stored.chmod(0o644)
+        stored.write_bytes(b"not an object\n")
+        said = stopped_by(measured_by.History(damaged, tip).text, taken, "src/app/second.cpp", missing=b"")
+        if said is None or "has a file `src/app/second.cpp` in commit" not in said or "`git cat-file blob` could not read it there" not in said:
+            failures.append(f"a file of a commit whose object git cannot read: read as a file that is not there, or stopped without naming the command: {said}")
+        # Whether one commit holds another is a question git answers with 0 or 1: any other end is a failure.
+        said = stopped_by(measured_by.History(root, tip).path_at, "src/app/measured.cpp", "1" * 40)
+        if said is None or "merge-base --is-ancestor" not in said or "ended with status" not in said:
+            failures.append(f"a git command that fails where it is asked whether a commit holds a rename: taken for an answer: {said}")
+        # The history is read from the repository's root: a directory below it is refused, as a checkout's is.
+        said = stopped_by(measured_by.History, root / "src", tip)
+        if said is None or f"{root / 'src'} is not the top of a checkout's work tree" not in said:
+            failures.append(f"a repository named by a directory below its root: not refused: {said}")
+        # A shallow clone has the history cut short, and git shows every file as added where it is cut.
+        shallow = scratch / "shallow"
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", f"file://{root}", str(shallow)], check=True, capture_output=True)
+        said = stopped_by(measured_by.History, shallow, "HEAD")
+        if said is None or f"{shallow} is a shallow clone" not in said:
+            failures.append(f"a shallow clone of the repository: not refused: {said}")
         outside = ["--root", str(root), *earlier]
         write(scratch, {"twice.txt": "src/app/measured.cpp\nsrc/app/second.cpp\nsrc/app/measured.cpp\n", "other-kind.txt": "src/app/measured.cpp\nREADME.md\n"})
+        write(scratch, {"twice-spelled.txt": "src/app/measured.cpp\nsrc/app/second.cpp\n./src/app//measured.cpp\n", "outside.txt": "src/app/measured.cpp\n../outside.cpp\n"})
         refused = [
             ("a checkout that does not have the commit", ["--upstream", str(stranger), *told, FILES[0]], f"does not have commit {pinned}, which is the pin"),
             ("a file that is not there", ["--upstream", str(checkout), *told, "src/app/missing.cpp"], "No file src/app/missing.cpp under"),
             ("a file that is neither a source nor a configuration file", ["--upstream", str(checkout), *told, "README.md"], "README.md: not measured. The script measures a source"),
             ("a list that names a file of another kind", ["--upstream", str(checkout), *told, "--together", str(scratch / "other-kind.txt")], "README.md: not measured. The script measures a source"),
             ("a list that names a file twice", ["--upstream", str(checkout), *told, "--together", str(scratch / "twice.txt")], "lists src/app/measured.cpp more than once"),
+            ("a list that names a file twice, spelled two ways", ["--upstream", str(checkout), *told, "--together", str(scratch / "twice-spelled.txt")], "lists src/app/measured.cpp more than once"),
+            ("a list that names a file outside the repository", ["--upstream", str(checkout), *told, "--together", str(scratch / "outside.txt")], f"{scratch / 'outside.txt'} names `../outside.cpp`, which is not a path from the repository's root"),
+            ("a file named on the command line by a path that leaves the repository", ["--upstream", str(checkout), *told, "src/../../outside.cpp"], "The command line names `src/../../outside.cpp`, which is not a path from the repository's root"),
+            ("a checkout named by a directory below its top", ["--upstream", str(checkout / "src"), *told, FILES[0]], f"{checkout / 'src'} is not the top of a checkout's work tree"),
+            ("a checkout that is no repository", ["--upstream", str(scratch / "installed"), *told, FILES[0]], f"{scratch / 'installed'} is not the top of a checkout's work tree"),
             ("a list that is not there", ["--upstream", str(checkout), *told, "--together", str(scratch / "no-list.txt")], "No list of the files measured together at"),
             ("a history the repository does not have", ["--upstream", str(checkout), "--history", "1" * 40, *outside, FILES[0]], f"does not have commit {'1' * 40}"),
             (
@@ -871,8 +1256,10 @@ def main():
     print(
         f"{len(SOURCES) + 1} sources' lines are counted once each, as their base's text, text elsewhere in the pinned commit, earlier only, the "
         "first commit's or a later one's, against a pinned commit, three earlier releases and a branch that master holds as one commit; "
-        "each base and its shares are the report's; short lines are counted whole where the first version had them; two configuration "
-        f"files are measured by the line; the files of a list are measured together whichever are printed; {len(refused) + 3} requests are refused"
+        "each base and its shares are the report's, or those of the base the manifest records; short lines are counted whole where the "
+        "first version had them; two configuration files are measured by the line; the second list has each kind of line the measure "
+        "cannot hold; the files of a list are measured together whichever are printed, each named once however it is spelled; a graft "
+        f"of the history and a replace ref in the checkout are not followed; {len(refused) + len(spoiled) + 7} requests are refused"
     )
 
 
