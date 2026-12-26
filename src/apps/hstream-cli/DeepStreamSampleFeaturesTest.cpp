@@ -226,6 +226,12 @@ void CustomMessages() {
     Check(Printed("** INFO: <bus_callback:") && Printed(">: Exiting ...\n"), "The end is announced: " + printed);
     app->quit = FALSE;
     app->eos_received = FALSE;
+
+    // Every source has given up and the stream has not ended: the run goes on.
+    printed.clear();
+    gst_bus_post(bus, gst_nvmessage_reconnect_attempt_exceeded(source, &info));
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "Every source gave up before the stream ended");
+    Check(!app->quit && !Printed("Exiting"), "The run goes on until the stream ends");
   }
 
   // A message that is none of the three: the watch stays and nothing changes.
