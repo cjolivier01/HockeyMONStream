@@ -1,0 +1,10 @@
+description: >-
+  The device's identity: the TensorRT library the application loads, and the GPU it runs on.
+launch:
+  arguments:
+    - --tensorrt-runtime-info
+lines:
+  - match: '^(?!HStream diagnostics: ).+$'
+    why: Everything the launch prints is its answer, but the name of its diagnostics directory.
+steps:
+  - exit: 120

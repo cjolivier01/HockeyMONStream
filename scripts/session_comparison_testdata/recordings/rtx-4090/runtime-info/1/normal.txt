@@ -1,0 +1,9 @@
+session
+  runtime-info fe89dc3de3ff5d8351282281cb6f2f11363e3f93e70114579bebc04db3c71e7a
+steps
+  1 exit within 120 s: ended
+end
+  status 0
+lane main
+  DeepStream TensorRT library: /lib/x86_64-linux-gnu/libnvinfer.so.10
+  HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid=0123456789abcdef0123456789abcdef gpu_name=NVIDIA_GeForce_RTX_4090

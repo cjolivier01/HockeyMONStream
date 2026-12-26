@@ -1,0 +1,3 @@
+HStream diagnostics: /var/tmp/sessions/rec/run/state/hstream/diagnostics/run-1798223111245307750-hstream-cli-1xlTtG
+DeepStream TensorRT library: /lib/x86_64-linux-gnu/libnvinfer.so.10
+HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid=0123456789abcdef0123456789abcdef gpu_name=NVIDIA_GeForce_RTX_4090

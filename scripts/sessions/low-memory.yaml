@@ -1,0 +1,19 @@
+description: >-
+  The low-memory profile: a bounded run of three seconds with `runtime.gpu_memory_profile=low`, which
+  takes the detector at batch one and the profile's precision.
+launch:
+  desktop: true
+  arguments:
+    - -g
+    - "{game}"
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=FAKE
+    - --options=telemetry.enabled=0
+    - --options=runtime.gpu_memory_profile=low
+    - --start-time=60
+    - -t
+    - "3"
+steps:
+  - wait: '^Bounded run: the cameras deliver \d+ pairs$'
+    within: 300
+  - exit: 300

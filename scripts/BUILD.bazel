@@ -177,6 +177,25 @@ py_test(
     main = "configurator_guard_test.py",
 )
 
+# docs/session-comparison.md: a scripted session of the NVIDIA application, recorded and compared in a normal form.
+py_test(
+    name = "session_comparison_test",
+    size = "small",
+    # Sessions of a stand-in application, with real processes, signals and deadlines: about 15 s on
+    # an idle desktop, several times that on a loaded Jetson.
+    timeout = "moderate",
+    srcs = ["session_comparison.py", "session_comparison_test.py"],
+    data = [
+        "reference_run_user_config.yaml",
+        "session_normal_form.yaml",
+    ] + glob([
+        "sessions/*",
+        "session_comparison_testdata/**",
+    ]),
+    imports = ["."],
+    main = "session_comparison_test.py",
+)
+
 filegroup(
     name = "scoreboard_layout_tool",
     srcs = [

@@ -1,0 +1,33 @@
+session
+  clean 3282e561f8cc43b6d63b5dbf9b6364273e4d8d3c9f1a4cf83a03796ebbcf06b9
+steps
+  1 exit within 120 s: ended
+end
+  status 0
+lane main
+  HSTREAM_TIMING scope=startup step=process ms=*
+  HSTREAM_TIMING scope=startup step=runtime-init ms=*
+  HSTREAM_TIMING scope=startup step=configuration ms=*
+  Removed 15 control-point-dependent stitch artifact file(s) from "{game}"
+  HSTREAM_TIMING scope=calibration step=invalidate ms=* detail=control-points
+  CANCELLED: Stitching artifacts cleaned
+game
+  changed .hstream-rink-journal-v1
+  changed .hstream-stitch-journal-v1
+  changed config.yaml
+  changed manifest.json
+  removed autooptimiser_out.pto
+  removed hm_project.pto
+  removed mapping_0000.tif
+  removed mapping_0000_x.tif
+  removed mapping_0000_y.tif
+  removed mapping_0001.tif
+  removed mapping_0001_x.tif
+  removed mapping_0001_y.tif
+  removed panorama.tif
+  removed rink_mask_0.png
+  removed rink_mask_1.png
+  removed s.png
+  removed seam_file.png
+  removed stitching_canvas_provenance
+  removed stitching_generation_id

@@ -1,0 +1,260 @@
+# The normal form of a recorded session: docs/session-comparison.md.
+#
+# `records` classifies every HSTREAM_ record the application prints in a session. A record this table does
+# not name fails a comparison until it is classified here. An entry is one rule, or a list of rules of
+# which the first whose `when` is found in the record applies.
+#
+#   keep      true or false. A dropped record says why.
+#   measured  fields whose value is a time, a rate or a count of work done. The field stays and reads `*`.
+#   per_run   fields whose value names one run and nothing the application did. The field reads `*`.
+#   replace   patterns replaced in what is kept, for a value that is not a field of its own.
+#   json      the record's text is one JSON value; measured and per_run then name its members, by path.
+#   graph     a JSON record that may hold the pipeline's graph, which is then compared as its elements and links.
+#   lane      a record whose place among the others the application does not decide: another thread than its
+#             main loop prints it, with nothing that holds the two in step. The order of records is compared
+#             within a lane and never between two. `{field}` is the record's own value of that field. A lane's
+#             `why` names the session whose recordings at one commit came in both orders, or the thread or
+#             timer and says that no recording has shown it yet. Nothing else is a reason for one.
+#   why       why a record is dropped, a value taken out or a lane named.
+#
+# `lines` keeps what the application prints outside a record where no record says the same. `as` is what is
+# kept of the line, in `match`'s groups. `per_run_names` is replaced in the names of the files a run left.
+#
+# scripts/session_comparison_test.py holds each rule with a case.
+
+records:
+  # --- A start -------------------------------------------------------------------------------------------
+  HSTREAM_STARTUP:
+    keep: true
+  HSTREAM_TIMING:
+    - when: ' scope=startup step=first-batch '
+      keep: true
+      measured: [ms]
+      lane: first batch
+      why: >-
+        Wall time. A probe on the pipeline's own thread prints it at the first batch, and the main loop prints
+        `Pipeline running` when the state change reaches it: the batch came second in every recording but
+        one of `source-error`, made while the host was out of memory.
+    - keep: true
+      measured: [ms]
+      why: Wall time. The record's scope, step and detail stay, in their order.
+  HSTREAM_HIGH_BIT_DEPTH:
+    keep: true
+  HSTREAM_STITCHER:
+    keep: true
+  HSTREAM_PIPELINE_INSPECTOR:
+    keep: true
+    json: true
+    graph: true
+    why: >-
+      An answer that holds the pipeline's graph is compared element by element and link by link, in one
+      order: the answer lists them in the order the pipeline happens to hold them. Inside a camera's
+      `uridecodebin` GStreamer plugs elements in on that camera's thread and names each for its factory and
+      a counter the two cameras share, so the number such an element got is not compared.
+
+  HSTREAM_TENSORRT_RUNTIME:
+    keep: true
+
+  # --- Progress ------------------------------------------------------------------------------------------
+  HSTREAM_PROGRESS:
+    - when: '^HSTREAM_PROGRESS status='
+      keep: true
+    - keep: false
+      why: Progress. How many a run prints, and what they say, follows how fast the host is.
+  HSTREAM_PLAYER_OVERLAY:
+    keep: true
+    measured: [renders, launches, upload-bytes]
+    why: >-
+      Counts of the pictures the run drew, which follow how long it played. What the drawing allocated on the
+      device does not, and stays.
+
+  # --- Archives ------------------------------------------------------------------------------------------
+  HSTREAM_ARCHIVE_BITRATE_REFERENCE:
+    keep: true
+  HSTREAM_ARCHIVE_BITRATE:
+    keep: true
+  HSTREAM_OUTPUT:
+    keep: true
+
+  # --- Pause, sound, seek --------------------------------------------------------------------------------
+  HSTREAM_PROCESS_PAUSE:
+    keep: true
+  HSTREAM_RENDER_AUDIO:
+    keep: true
+  HSTREAM_SEEK:
+    keep: true
+  HSTREAM_SEEK_PHASE:
+    keep: true
+    measured: [elapsed_ms]
+    why: Wall time.
+  HSTREAM_SEEK_TRACKER:
+    keep: true
+    measured: [elapsed_ms]
+    why: Wall time, of a seek that takes the camera's place from a recording of the game.
+  HSTREAM_SEEK_RECREATION:
+    keep: true
+  HSTREAM_SEEK_INFERENCE:
+    keep: false
+    why: >-
+      Printed only when the detector answers its first input after a seek with the result it had before
+      the flush, which its own worker decides. The seek's answer follows either way, and a session waits
+      for that.
+  HSTREAM_SEEK_TIMING:
+    keep: true
+    measured: [elapsed_ms]
+    why: Wall time.
+
+  HSTREAM_URI_PLAYLIST_HANDOFF:
+    keep: true
+    measured: [drain_ms]
+    why: Wall time.
+
+  # --- The desktop's preview channels --------------------------------------------------------------------
+  HSTREAM_PREVIEW_RUNTIME:
+    keep: true
+  HSTREAM_PREVIEW:
+    - when: ' status=(initialized|ready|failed) '
+      keep: true
+      lane: 'preview {channel}'
+      why: >-
+        A channel's renderer and the element that isolates its branch report from their own threads
+        (`HmGpuPreview.cpp`), whenever the first picture or a failure comes among the main loop's records. No
+        recording has shown both orders yet. Where its place after a command matters, a session waits for
+        the command's answer and then for the report.
+    - keep: true
+  HSTREAM_PREVIEW_MEMORY:
+    keep: true
+  HSTREAM_PREVIEW_RESOLUTION:
+    keep: true
+    lane: 'preview caps {name}'
+    why: >-
+      Each preview branch reports its size when its caps are set, on the thread that feeds it. The two
+      cameras' branches came in either order in `desktop-play`, `desktop-stitched` and `desktop-camera`.
+  HSTREAM_PREVIEW_OVERLAYS:
+    keep: true
+  HSTREAM_PREVIEW_OVERLAY:
+    - when: ' channel='
+      keep: true
+      lane: 'preview {channel}'
+      why: >-
+        A channel's renderer reports the rink layer's mask from its own thread, as it reports its first
+        picture. No recording has shown both orders yet. The record's other forms, which no session has
+        printed, are not classified.
+  HSTREAM_PLAYER_DRAWING:
+    keep: true
+  HSTREAM_PLAYER_PREVIEW:
+    keep: true
+    measured: [draws, uploads, upload-bytes]
+    why: Counts of the pictures a preview drew, which follow how long it was shown.
+
+  # --- The browser's session -----------------------------------------------------------------------------
+  HSTREAM_PREVIEW_PRESENTATION:
+    keep: true
+    json: true
+  HSTREAM_PREVIEW_ROUTE:
+    keep: true
+    json: true
+  HSTREAM_PREVIEW_OVERLAY_STATE:
+    keep: true
+    json: true
+  HSTREAM_PREVIEW_SEEK:
+    - when: '"status":"accepted"'
+      keep: true
+      json: true
+      lane: preview seek accepted
+      why: >-
+        The command's thread answers `accepted` once it has started the seek's worker, which prints the
+        seek's phases: the answer came before the first phase in nine recordings of a browser's seek and
+        after it in one.
+    - keep: true
+      json: true
+  HSTREAM_PREVIEW_OVERLAY_ARTIFACT:
+    keep: true
+    json: true
+    lane: overlay artifact
+    why: >-
+      The session's status timer reports what a painter's thread produced, after the route change that
+      owns it and wherever the timer falls among the main loop's own records. No recording of the
+      sessions as they are has shown both orders: `browser-preview` waits for each report before its next
+      command.
+  HSTREAM_WEB_ROTATION_CONTROLS:
+    keep: true
+    json: true
+  HSTREAM_WEB_PLAYER_DRAWING:
+    keep: true
+    json: true
+  HSTREAM_WEB_CAMERA_CONTROLS:
+    keep: true
+    json: true
+  HSTREAM_WEB_SCOREBOARD:
+    keep: true
+    json: true
+  HSTREAM_PREVIEW_TRANSPORT:
+    keep: true
+    measured: [admitted, encoded, packetized]
+    why: Counts of the pictures the preview's encoder took, which follow how long the run played.
+
+lines:
+  - match: '^\*\* INFO: <bus_callback:\d+>: (Pipeline (?:ready|running|paused|stopped))$'
+    as: '\1'
+    why: The pipeline's state as the application saw it. A `p` or an `r` key answers with nothing else.
+  - match: '^\*\* ERROR: <\w+:\d+>: (.*?)\s*$'
+    as: 'ERROR: \1'
+    why: An error the application reports in its own words, without the line of the source that printed it.
+  - match: '^ERROR from '
+    why: An error an element posted, as the application reports it.
+  - match: '^Source file error: '
+    why: Which camera's file the error is about.
+  - match: '^runtime '
+    why: What a command answers where it has no record.
+  - match: '^Bounded run: the cameras deliver \d+ pairs$'
+    why: What a bounded run delivers.
+  - match: '^App run (successful|failed)$'
+    why: How the run ended.
+  - match: '^(CANCELLED|UNKNOWN|INVALID_ARGUMENT|DEADLINE_EXCEEDED|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNIMPLEMENTED|INTERNAL|UNAVAILABLE|DATA_LOSS|UNAUTHENTICATED): '
+    why: The status the application ends a launch with when it does not play.
+  - match: '^Timed run saw no video-time progress for \d+ wall-clock seconds; stopping$'
+    why: The watchdog ended the run, which is an outcome.
+  - match: '^Removed \d+ .*stitch artifact file\(s\) from '
+    why: What a clean says it removed.
+  - match: '^GPU memory profile: '
+    why: The memory profile the launch resolved.
+  - match: '^TensorRT engine cache (?:hit|miss): ".*/([^/"]+\.engine)"$'
+    as: 'TensorRT engine \1'
+    why: >-
+      The detector's engine by its file name, which holds the model, the batch and the precision. Whether
+      the cache held it, and under which build's directory, is not the application's behaviour.
+  - match: '^Enabled bins: $'
+    why: The heading of the list below.
+  - match: '^  ([a-z][a-z0-9-]*)$'
+    as: 'bin \1'
+    why: A bin the configuration enabled. The application prints the list once, a name a line.
+  - match: '^Lowest common ancestor is: '
+    why: Where the audio branch was linked to its source.
+  - match: '^Successfully linked pad '
+    why: Which pads the audio branch was linked through.
+  - match: '^hmstitcher: using '
+    why: The stitcher's input format and precision, which the application's settings decide.
+  - match: '^Stitched canvas size: \d+ x \d+$'
+    why: The canvas the stitcher was given.
+  - match: '^URI-playlist source \d+ '
+    why: Where a camera's reader positioned itself at a start and at a seek.
+  - match: '^gstnvtracker: Successfully removed stream'
+    why: >-
+      NVIDIA's tracker says so when the application's seek resets its streams. The application has no
+      record of its own for that.
+  - match: '^nvstreammux: Successfully handled EOS for source_id=(?P<source>\d+)$'
+    lane: 'mux {source}'
+    why: >-
+      The end of the stream reached the mux from each camera, in whichever order the cameras ended: both in
+      `source-error`, and in most sessions that end by `q`.
+  - match: '^ \*\*\* HStream: WebRTC preview signaling on http://[^/]+/ \*\*\*$'
+    as: 'WebRTC preview signaling is up'
+    why: The browser session's signalling server started. Its address is the launch's own.
+
+per_run_names:
+  - pattern: '(?<![0-9a-f])[0-9a-f]{12,}(?![0-9a-f])'
+    with: '*'
+    why: >-
+      A name made from a hash of what the file holds or of a path. Two builds in two directories give two
+      such names for the same settings.

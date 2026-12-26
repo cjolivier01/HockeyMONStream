@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "session": {
+    "name": "source-error",
+    "sha256": "fa669488bac4d83a90e1e7228f5ff2aa24dae5f53b7a99c2fc50068ee53a377a",
+    "description": "A source error: Program plays towards the end of the cameras' first chapter, and one camera's second chapter is taken away before the reader comes to it."
+  },
+  "lines": [],
+  "host": "rtx-4090",
+  "started": "2026-12-25T18:37:15Z",
+  "cli": {
+    "path": "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
+  },
+  "arguments": [
+    "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=FAKE",
+    "--options=telemetry.enabled=0",
+    "--start-time=755"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/var/tmp/sessions/rec/run/tmp",
+    "XDG_CONFIG_HOME": "/var/tmp/sessions/rec/run/config",
+    "XDG_CACHE_HOME": "/var/tmp/sessions/rec/run/cache",
+    "XDG_STATE_HOME": "/var/tmp/sessions/rec/run/state",
+    "XDG_RUNTIME_DIR": "/var/tmp/sessions/rec/run/runtime",
+    "HM_GAME_DIR": "/var/tmp/sessions/rec/games",
+    "HM_OUTPUT_WORK_DIR": "/var/tmp/sessions/rec/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/home/user/hstream/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/var/tmp/sessions/rec/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/var/tmp/sessions/trt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/home/user/hstream/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "1632618"
+  },
+  "roots": {
+    "game": "/var/tmp/sessions/rec/games/session",
+    "output": "/var/tmp/sessions/rec/run/output",
+    "config": "/var/tmp/sessions/rec/run/config",
+    "cache": "/var/tmp/sessions/rec/run/cache",
+    "state": "/var/tmp/sessions/rec/run/state",
+    "runtime": "/var/tmp/sessions/rec/run/runtime",
+    "tmp": "/var/tmp/sessions/rec/run/tmp",
+    "runtime-cache": "/var/tmp/sessions/rec/runtime-cache",
+    "tensorrt": "/var/tmp/sessions/trt",
+    "work": "/var/tmp/sessions/rec",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 1682637,
+  "steps": [
+    {
+      "step": "wait /Pipeline running$/ within 300 s",
+      "outcome": "matched",
+      "line": 148,
+      "seconds": 4.318
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 156,
+      "seconds": 7.737
+    },
+    {
+      "step": "remove GX020106.MP4",
+      "outcome": "done",
+      "seconds": 7.738
+    },
+    {
+      "step": "exit within 300 s",
+      "outcome": "ended",
+      "seconds": 16.865
+    }
+  ],
+  "end": "status 13",
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "output": []
+}

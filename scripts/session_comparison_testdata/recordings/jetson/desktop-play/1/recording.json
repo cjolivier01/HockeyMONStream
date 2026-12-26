@@ -1,0 +1,280 @@
+{
+  "format": 1,
+  "session": {
+    "name": "desktop-play",
+    "sha256": "b1a0cd243967af7175a8925b5ecad9d17ac9c8a644553eda15821b73fc34e0a7",
+    "description": "A desktop Play: Program with the desktop's four preview windows. Paused as the desktop pauses, sought, switched among the channels, its layers and its players' drawing changed, a property set and one refused, every channel switched off and Program on again, its graph asked for, and stopped."
+  },
+  "lines": [],
+  "host": "jetson-orin",
+  "started": "2026-12-25T20:30:23Z",
+  "cli": {
+    "path": "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
+  },
+  "arguments": [
+    "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=RENDER",
+    "--show",
+    "--start-time=60",
+    "--ui-preview-windows=program:23068673,stitched:23068674,source0:23068675,source1:23068676",
+    "--ui-preview-active=program",
+    "--options=pipeline.hmaudio.enable=1",
+    "--options=telemetry.enabled=0"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/var/tmp/sessions/rec/run/tmp",
+    "XDG_CONFIG_HOME": "/var/tmp/sessions/rec/run/config",
+    "XDG_CACHE_HOME": "/var/tmp/sessions/rec/run/cache",
+    "XDG_STATE_HOME": "/var/tmp/sessions/rec/run/state",
+    "XDG_RUNTIME_DIR": "/var/tmp/sessions/rec/run/runtime",
+    "HM_GAME_DIR": "/var/tmp/sessions/rec/games",
+    "HM_OUTPUT_WORK_DIR": "/var/tmp/sessions/rec/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/home/user/hstream/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/var/tmp/sessions/rec/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/var/tmp/sessions/trt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/home/user/hstream/scripts/sessions/silent-sound.conf",
+    "DISPLAY": ":1",
+    "XAUTHORITY": "/run/user/1000/gdm/Xauthority",
+    "HSTREAM_UI_PARENT_PID": "337907",
+    "HSTREAM_RENDER_AUDIO_MUTED": "0",
+    "HSTREAM_UI_PREVIEW_OVERLAYS": "",
+    "HSTREAM_UI_PREVIEW_RINK_MAP": "0"
+  },
+  "roots": {
+    "game": "/var/tmp/sessions/rec/games/session",
+    "output": "/var/tmp/sessions/rec/run/output",
+    "config": "/var/tmp/sessions/rec/run/config",
+    "cache": "/var/tmp/sessions/rec/run/cache",
+    "state": "/var/tmp/sessions/rec/run/state",
+    "runtime": "/var/tmp/sessions/rec/run/runtime",
+    "tmp": "/var/tmp/sessions/rec/run/tmp",
+    "runtime-cache": "/var/tmp/sessions/rec/runtime-cache",
+    "tensorrt": "/var/tmp/sessions/trt",
+    "work": "/var/tmp/sessions/rec",
+    "home": "/home/user"
+  },
+  "per_run": {
+    "windows": "program:23068673,stitched:23068674,source0:23068675,source1:23068676"
+  },
+  "window_ids": {
+    "program": "23068673",
+    "stitched": "23068674",
+    "source0": "23068675",
+    "source1": "23068676"
+  },
+  "process": 337909,
+  "steps": [
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=program status=ready generation=2 / within 300 s",
+      "outcome": "matched",
+      "line": 303,
+      "seconds": 15.188
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 305,
+      "seconds": 18.77
+    },
+    {
+      "step": "send \"@process-pause 1\\n\"",
+      "outcome": "sent",
+      "seconds": 18.77
+    },
+    {
+      "step": "wait /^HSTREAM_PROCESS_PAUSE status=prepared generation=1$/ within 30 s",
+      "outcome": "matched",
+      "line": 309,
+      "seconds": 18.795
+    },
+    {
+      "step": "signal STOP",
+      "outcome": "sent",
+      "seconds": 18.796
+    },
+    {
+      "step": "idle 1 s",
+      "outcome": "done",
+      "seconds": 19.796
+    },
+    {
+      "step": "signal CONT",
+      "outcome": "sent",
+      "seconds": 19.797
+    },
+    {
+      "step": "send \"@process-resume 1\\n\"",
+      "outcome": "sent",
+      "seconds": 19.797
+    },
+    {
+      "step": "wait /^HSTREAM_PROCESS_PAUSE status=resumed generation=1$/ within 30 s",
+      "outcome": "matched",
+      "line": 312,
+      "seconds": 19.837
+    },
+    {
+      "step": "send \"@reset-progress-rate 1\\n\"",
+      "outcome": "sent",
+      "seconds": 19.837
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS status=reset generation=1 / within 30 s",
+      "outcome": "matched",
+      "line": 315,
+      "seconds": 19.877
+    },
+    {
+      "step": "send \"@seek 20000000000 1\\n\"",
+      "outcome": "sent",
+      "seconds": 19.877
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
+      "outcome": "matched",
+      "line": 371,
+      "seconds": 24.274
+    },
+    {
+      "step": "send \"@set-preview-active stitched 3\\n\"",
+      "outcome": "sent",
+      "seconds": 24.275
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=stitched status=activated generation=3 / within 30 s",
+      "outcome": "matched",
+      "line": 376,
+      "seconds": 24.392
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=stitched status=(ready|failed) generation=3 / within 60 s",
+      "outcome": "matched",
+      "line": 383,
+      "seconds": 24.568
+    },
+    {
+      "step": "send \"@set-preview-active source0 4\\n\"",
+      "outcome": "sent",
+      "seconds": 24.568
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=source0 status=activated generation=4 / within 30 s",
+      "outcome": "matched",
+      "line": 388,
+      "seconds": 24.602
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=source0 status=(ready|failed) generation=4 / within 60 s",
+      "outcome": "matched",
+      "line": 392,
+      "seconds": 24.828
+    },
+    {
+      "step": "send \"@set-preview-overlays 1 1 1 1\\n\"",
+      "outcome": "sent",
+      "seconds": 24.828
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW_OVERLAYS status=\\w+ generation=1 / within 30 s",
+      "outcome": "matched",
+      "line": 395,
+      "seconds": 24.839
+    },
+    {
+      "step": "send \"@set-player-drawing 1 0\\n\"",
+      "outcome": "sent",
+      "seconds": 24.839
+    },
+    {
+      "step": "wait /^HSTREAM_PLAYER_DRAWING status=\\w+ generation=1 / within 30 s",
+      "outcome": "matched",
+      "line": 398,
+      "seconds": 24.924
+    },
+    {
+      "step": "send \"@set-property playcropper0 exposure=0.1\\n\"",
+      "outcome": "sent",
+      "seconds": 24.924
+    },
+    {
+      "step": "wait /^runtime property playcropper0 exposure=/ within 30 s",
+      "outcome": "matched",
+      "line": 400,
+      "seconds": 25.028
+    },
+    {
+      "step": "send \"@set-property nosuch0 exposure=0.1\\n\"",
+      "outcome": "sent",
+      "seconds": 25.028
+    },
+    {
+      "step": "wait /^runtime command failed: .*nosuch0/ within 30 s",
+      "outcome": "matched",
+      "line": 402,
+      "seconds": 25.071
+    },
+    {
+      "step": "send \"@set-preview-active none 5\\n\"",
+      "outcome": "sent",
+      "seconds": 25.071
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=none status=deactivated generation=5 / within 30 s",
+      "outcome": "matched",
+      "line": 407,
+      "seconds": 25.206
+    },
+    {
+      "step": "send \"@set-preview-active program 6\\n\"",
+      "outcome": "sent",
+      "seconds": 25.206
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=program status=(ready|failed) generation=6 / within 60 s",
+      "outcome": "matched",
+      "line": 416,
+      "seconds": 25.92
+    },
+    {
+      "step": "send \"@inspect-pipeline 7 0 2\\n\"",
+      "outcome": "sent",
+      "seconds": 25.921
+    },
+    {
+      "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":7[,}]/ within 30 s",
+      "outcome": "matched",
+      "line": 419,
+      "seconds": 25.936
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 25.936
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 29.189
+    }
+  ],
+  "end": "status 0",
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "output": []
+}

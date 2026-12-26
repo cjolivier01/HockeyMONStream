@@ -1,0 +1,368 @@
+session
+  desktop-play b1a0cd243967af7175a8925b5ecad9d17ac9c8a644553eda15821b73fc34e0a7
+steps
+  1 wait /^HSTREAM_PREVIEW channel=program status=ready generation=2 / within 300 s: matched
+  2 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  3 send "@process-pause 1\n": sent
+  4 wait /^HSTREAM_PROCESS_PAUSE status=prepared generation=1$/ within 30 s: matched
+  5 signal STOP: sent
+  6 idle 1 s: done
+  7 signal CONT: sent
+  8 send "@process-resume 1\n": sent
+  9 wait /^HSTREAM_PROCESS_PAUSE status=resumed generation=1$/ within 30 s: matched
+  10 send "@reset-progress-rate 1\n": sent
+  11 wait /^HSTREAM_PROGRESS status=reset generation=1 / within 30 s: matched
+  12 send "@seek 20000000000 1\n": sent
+  13 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 120 s: matched
+  14 send "@set-preview-active stitched 3\n": sent
+  15 wait /^HSTREAM_PREVIEW channel=stitched status=activated generation=3 / within 30 s: matched
+  16 wait /^HSTREAM_PREVIEW channel=stitched status=(ready|failed) generation=3 / within 60 s: matched
+  17 send "@set-preview-active source0 4\n": sent
+  18 wait /^HSTREAM_PREVIEW channel=source0 status=activated generation=4 / within 30 s: matched
+  19 wait /^HSTREAM_PREVIEW channel=source0 status=(ready|failed) generation=4 / within 60 s: matched
+  20 send "@set-preview-overlays 1 1 1 1\n": sent
+  21 wait /^HSTREAM_PREVIEW_OVERLAYS status=\w+ generation=1 / within 30 s: matched
+  22 send "@set-player-drawing 1 0\n": sent
+  23 wait /^HSTREAM_PLAYER_DRAWING status=\w+ generation=1 / within 30 s: matched
+  24 send "@set-property playcropper0 exposure=0.1\n": sent
+  25 wait /^runtime property playcropper0 exposure=/ within 30 s: matched
+  26 send "@set-property nosuch0 exposure=0.1\n": sent
+  27 wait /^runtime command failed: .*nosuch0/ within 30 s: matched
+  28 send "@set-preview-active none 5\n": sent
+  29 wait /^HSTREAM_PREVIEW channel=none status=deactivated generation=5 / within 30 s: matched
+  30 send "@set-preview-active program 6\n": sent
+  31 wait /^HSTREAM_PREVIEW channel=program status=(ready|failed) generation=6 / within 60 s: matched
+  32 send "@inspect-pipeline 7 0 2\n": sent
+  33 wait /^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]/ within 30 s: matched
+  34 send "q": sent
+  35 exit within 120 s: ended
+end
+  status 0
+lane main
+  HSTREAM_TIMING scope=startup step=process ms=*
+  HSTREAM_TIMING scope=startup step=runtime-init ms=*
+  HSTREAM_STARTUP stage=assets message=Checking pretrained assets
+  HSTREAM_TIMING scope=startup step=assets ms=*
+  HSTREAM_STARTUP stage=configuration message=Loading game configuration and saved Left/Right video assignments
+  HSTREAM_TIMING scope=startup step=configuration ms=*
+  HSTREAM_STARTUP stage=stitching message=Discovering source chapters and validating saved stitching artifacts
+  HSTREAM_TIMING scope=startup step=optics ms=*
+  HSTREAM_TIMING scope=startup step=artifacts ms=*
+  HSTREAM_TIMING scope=startup step=roles ms=* detail=reused
+  HSTREAM_TIMING scope=startup step=sync ms=* detail=reused
+  HSTREAM_TIMING scope=startup step=source-format ms=*
+  HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
+  HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=probed 14
+  Enabled bins: 
+  bin ds-fieldmask
+  bin ds-playtracker
+  bin hmaudio
+  bin hmaudio0
+  bin hmplaycropper
+  bin hmstitcher
+  bin primary-gie
+  bin sink1
+  bin source0
+  bin source1
+  bin tracker
+  HSTREAM_TIMING scope=startup step=stitching ms=*
+  HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
+  TensorRT engine hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine
+  HSTREAM_TIMING scope=startup step=models ms=*
+  HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
+  Lowest common ancestor is: pipeline
+  Successfully linked pad "hmaudio_uri_src_sub_bin1_0" to pad "hmaudio_uri_src_sub_bin1_0_peer_sink".
+  HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=536870912 routes=4
+  HSTREAM_TIMING scope=startup step=pipeline ms=*
+  HSTREAM_STARTUP stage=video message=Opening video sources and preparing output branches
+  HSTREAM_TIMING scope=stitcher step=load-source-check ms=*
+  HSTREAM_TIMING scope=stitcher step=load-snapshot ms=* detail=pinned files
+  HSTREAM_TIMING scope=stitcher step=load-masks ms=*
+  HSTREAM_TIMING scope=stitcher step=load-verify ms=*
+  hmstitcher: using RGB10A2 input with fp16 stitch compute (fused unpack/remap)
+  Stitched canvas size: 12348 x 3258
+  HSTREAM_STITCHER class=CudaStitchPano cameras=2
+  HSTREAM_TIMING scope=stitcher step=load-gpu ms=*
+  Stitched canvas size: 12348 x 3258
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
+  HSTREAM_TIMING scope=startup step=video ms=*
+  HSTREAM_STARTUP stage=decoding message=Starting decoders and waiting for the first frame
+  HSTREAM_TIMING scope=startup step=decoding ms=*
+  HSTREAM_STARTUP stage=frames message=Pipeline is running; waiting for the first processed frame
+  HSTREAM_PIPELINE_INSPECTOR {"generation":1,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  HSTREAM_PREVIEW_RUNTIME status=ready channel=program generation=2
+  HSTREAM_PREVIEW channel=program status=activated generation=2 message=GPU preview branch re-armed
+  Pipeline ready
+  Pipeline running
+  HSTREAM_PROCESS_PAUSE status=prepared generation=1
+  HSTREAM_PROCESS_PAUSE status=resumed generation=1
+  HSTREAM_PROGRESS status=reset generation=1 stage=0 instance=aggregate instances=1
+  HSTREAM_SEEK_PHASE phase=sources-stop
+  HSTREAM_SEEK_PHASE phase=sources-create
+  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
+  gstnvtracker: Successfully removed stream 0.
+  gstnvtracker: Successfully removed stream 1.
+  HSTREAM_SEEK_TRACKER source=last-position
+  HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=536870912 routes=4
+  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
+  HSTREAM_SEEK_RECREATION status=published generation=1
+  HSTREAM_PIPELINE_INSPECTOR {"generation":2,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:20.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
+  Pipeline running
+  HSTREAM_SEEK_TIMING generation=1 elapsed_ms=* source_pts_ns=0
+  HSTREAM_SEEK status=ok generation=1 position_ns=20000000000
+  HSTREAM_PREVIEW channel=program status=deactivated generation=3 message=GPU renderer released and quiesced
+  HSTREAM_PREVIEW channel=stitched status=activated generation=3 message=GPU preview branch activated
+  HSTREAM_PREVIEW channel=stitched status=deactivated generation=4 message=GPU renderer released and quiesced
+  HSTREAM_PREVIEW channel=source0 status=activated generation=4 message=GPU preview branch activated
+  HSTREAM_PREVIEW_OVERLAYS status=applied generation=1 players=1 play=1 rink=1
+  HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=0
+  runtime property playcropper0 exposure=0.1
+  runtime command failed: property is not live-mutable here: nosuch0.exposure
+  HSTREAM_PREVIEW channel=source0 status=deactivated generation=5 message=GPU renderer released and quiesced
+  HSTREAM_PREVIEW channel=none status=deactivated generation=5 message=all GPU preview branches are inactive
+  HSTREAM_PREVIEW channel=program status=activated generation=6 message=GPU preview branch activated
+  HSTREAM_PIPELINE_INSPECTOR {"elements":109,"generation":2,"kind":"graph","links":91,"requestId":7,"stage":0,"status":"ok","version":1}
+    element pipeline appIndex=0 bin=true factory=pipeline state=PLAYING type=GstPipeline
+    element pipeline/common_analytics_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/demuxer appIndex=0 bin=false factory=hstreambatchdemux state=PLAYING type=GstHStreamBatchDemux
+    element pipeline/dsfieldmask_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/dsfieldmask_bin/dsfieldmask0 appIndex=0 bin=false factory=dsfieldmask state=PLAYING type=GstDsFieldMask
+    element pipeline/dsfieldmask_bin/dsfieldmask_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/dsfieldmask_bin/dsfieldmask_conv0 appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/dsfieldmask_bin/dsfieldmask_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/dsplaytracker_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/dsplaytracker_bin/dsplaytracker0 appIndex=0 bin=false factory=hmstitcher state=PLAYING type=GstVideoPrep
+    element pipeline/dsplaytracker_bin/dsplaytracker_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/hmstitcher_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/hmstitcher_bin/hmstitcher0 appIndex=0 bin=false factory=hmstitcher state=PLAYING type=GstVideoPrep
+    element pipeline/hmstitcher_bin/hmstitcher_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/hmstitcher_bin/hmstitcher_conv0 appIndex=0 bin=false factory=dsxvideoconvert state=PLAYING type=GstDsxVideoConvert
+    element pipeline/hmstitcher_bin/hmstitcher_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/multi_src_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/multi_src_bin/src_bin_muxer appIndex=0 bin=false factory=hstreamlosslessmux state=PLAYING type=GstHStreamLosslessMux
+    element pipeline/multi_src_bin/src_sub_bin0 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/multi_src_bin/src_sub_bin0/fakequeue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/multi_src_bin/src_sub_bin0/nvvidconv_elem appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/multi_src_bin/src_sub_bin0/queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_converter appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_ingress_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_sink appIndex=0 bin=false factory=hmgpupreviewsink state=PLAYING type=GstHmGpuPreviewSink
+    element pipeline/multi_src_bin/src_sub_bin0/src_cap_filter_nvvidconv appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem appIndex=0 bin=true factory=uridecodebin state=PLAYING type=GstURIDecodeBin
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin# appIndex=0 bin=true factory=decodebin state=PLAYING type=GstDecodeBin
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/aacparse# appIndex=0 bin=false factory=aacparse state=PLAYING type=GstAacParse
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/avdec_aac# appIndex=0 bin=false factory=avdec_aac state=PLAYING type=avdec_aac
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/capsfilter# appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/h265parse# appIndex=0 bin=false factory=h265parse state=PLAYING type=GstH265Parse
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue# appIndex=0 bin=false factory=multiqueue state=PLAYING type=GstMultiQueue
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/nvv4l2decoder# appIndex=0 bin=false factory=nvv4l2decoder state=PLAYING type=nvv4l2decoder
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux# appIndex=0 bin=false factory=qtdemux state=PLAYING type=GstQTDemux
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/typefind appIndex=0 bin=false factory=typefind state=PLAYING type=GstTypeFindElement
+    element pipeline/multi_src_bin/src_sub_bin0/src_elem/source appIndex=0 bin=false factory=filesrc state=PLAYING type=GstFileSrc
+    element pipeline/multi_src_bin/src_sub_bin0/tee2 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/multi_src_bin/src_sub_bin0/uri_audio_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/multi_src_bin/src_sub_bin1 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/multi_src_bin/src_sub_bin1/fakequeue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/multi_src_bin/src_sub_bin1/nvvidconv_elem appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/multi_src_bin/src_sub_bin1/queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_converter appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_ingress_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_sink appIndex=0 bin=false factory=hmgpupreviewsink state=PLAYING type=GstHmGpuPreviewSink
+    element pipeline/multi_src_bin/src_sub_bin1/src_cap_filter_nvvidconv appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem appIndex=0 bin=true factory=uridecodebin state=PLAYING type=GstURIDecodeBin
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin# appIndex=0 bin=true factory=decodebin state=PLAYING type=GstDecodeBin
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/aacparse# appIndex=0 bin=false factory=aacparse state=PLAYING type=GstAacParse
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/avdec_aac# appIndex=0 bin=false factory=avdec_aac state=PLAYING type=avdec_aac
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/capsfilter# appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/h265parse# appIndex=0 bin=false factory=h265parse state=PLAYING type=GstH265Parse
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue# appIndex=0 bin=false factory=multiqueue state=PLAYING type=GstMultiQueue
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/nvv4l2decoder# appIndex=0 bin=false factory=nvv4l2decoder state=PLAYING type=nvv4l2decoder
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux# appIndex=0 bin=false factory=qtdemux state=PLAYING type=GstQTDemux
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/typefind appIndex=0 bin=false factory=typefind state=PLAYING type=GstTypeFindElement
+    element pipeline/multi_src_bin/src_sub_bin1/src_elem/source appIndex=0 bin=false factory=filesrc state=PLAYING type=GstFileSrc
+    element pipeline/multi_src_bin/src_sub_bin1/tee3 appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/multi_src_bin/src_sub_bin1/uri_audio_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/playcropper_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/playcropper_bin/playcropper0 appIndex=0 bin=false factory=hmstitcher state=PLAYING type=GstVideoPrep
+    element pipeline/playcropper_bin/playcropper_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/playcropper_bin/playcropper_caps_filter appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/playcropper_bin/playcropper_conv appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/playcropper_bin/playcropper_conv_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/playcropper_bin/playcropper_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/playcropper_bin/playcropper_src_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/primary_gie_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/primary_gie_bin/primary_gie appIndex=0 bin=false factory=nvinfer state=PLAYING type=GstNvInfer
+    element pipeline/primary_gie_bin/primary_gie_conv appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/primary_gie_bin/primary_gie_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/processing_bin_0/hmaudio_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioconvert0 appIndex=0 bin=false factory=audioconvert state=PLAYING type=GstAudioConvert
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioout_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioresample appIndex=0 bin=false factory=audioresample state=PLAYING type=GstAudioResample
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_branch_sink1_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_alsasink appIndex=0 bin=false factory=alsasink state=PLAYING type=GstAlsaSink
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_audioconvert appIndex=0 bin=false factory=audioconvert state=PLAYING type=GstAudioConvert
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_resample appIndex=0 bin=false factory=audioresample state=PLAYING type=GstAudioResample
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_volume appIndex=0 bin=false factory=volume state=PLAYING type=GstVolume
+    element pipeline/processing_bin_0/hmaudio_bin/hmaudio_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/processing_bin_0/sink_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_converter appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_ingress_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/sink_bin/program_gpu_preview_sink appIndex=0 bin=false factory=hmgpupreviewsink state=PLAYING type=GstHmGpuPreviewSink
+    element pipeline/processing_bin_0/sink_bin/sink_bin_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/sink_bin/sink_bin_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/processing_bin_0/sink_bin/sink_sub_bin1 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/processing_bin_0/sink_bin/sink_sub_bin1/render_queue1 appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_sink1 appIndex=0 bin=false factory=fakesink state=PLAYING type=GstFakeSink
+    element pipeline/stitched_gpu_preview_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
+    element pipeline/stitched_gpu_preview_converter appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
+    element pipeline/stitched_gpu_preview_ingress_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/stitched_gpu_preview_isolation appIndex=0 bin=false factory=hmpreviewisolation state=PLAYING type=GstHmPreviewIsolation
+    element pipeline/stitched_gpu_preview_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/stitched_gpu_preview_sink appIndex=0 bin=false factory=hmgpupreviewsink state=PLAYING type=GstHmGpuPreviewSink
+    element pipeline/stitched_tracking_gpu_preview_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/tiler_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
+    element pipeline/tracking_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
+    element pipeline/tracking_bin/tracking_tracker appIndex=0 bin=false factory=nvtracker state=PLAYING type=GstNvTracker
+    link pipeline/common_analytics_tee:src_0 -> pipeline/demuxer:sink
+    link pipeline/demuxer:src_0 -> pipeline/processing_bin_0:sink
+    link pipeline/dsfieldmask_bin/dsfieldmask_caps:src -> pipeline/dsfieldmask_bin/dsfieldmask0:sink
+    link pipeline/dsfieldmask_bin/dsfieldmask_conv0:src -> pipeline/dsfieldmask_bin/dsfieldmask_caps:sink
+    link pipeline/dsfieldmask_bin/dsfieldmask_queue:src -> pipeline/dsfieldmask_bin/dsfieldmask_conv0:sink
+    link pipeline/dsfieldmask_bin:src -> pipeline/tracking_bin:sink
+    link pipeline/dsplaytracker_bin/dsplaytracker_queue:src -> pipeline/dsplaytracker_bin/dsplaytracker0:sink
+    link pipeline/dsplaytracker_bin:src -> pipeline/stitched_tracking_gpu_preview_tee:sink
+    link pipeline/hmstitcher_bin/hmstitcher_caps:src -> pipeline/hmstitcher_bin/hmstitcher0:sink
+    link pipeline/hmstitcher_bin/hmstitcher_conv0:src -> pipeline/hmstitcher_bin/hmstitcher_caps:sink
+    link pipeline/hmstitcher_bin/hmstitcher_queue:src -> pipeline/hmstitcher_bin/hmstitcher_conv0:sink
+    link pipeline/hmstitcher_bin:src -> pipeline/primary_gie_bin:sink
+    link pipeline/multi_src_bin/src_sub_bin0/fakequeue:src -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin0/nvvidconv_elem:src -> pipeline/multi_src_bin/src_sub_bin0/src_cap_filter_nvvidconv:sink
+    link pipeline/multi_src_bin/src_sub_bin0/queue:src -> pipeline/multi_src_bin/src_sub_bin0/nvvidconv_elem:sink
+    link pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_caps:src -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_sink:sink
+    link pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_converter:src -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_caps:sink
+    link pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_ingress_isolation:src -> pipeline/multi_src_bin/src_sub_bin0/fakequeue:sink
+    link pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_isolation:src -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_converter:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/aacparse#:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/avdec_aac#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/capsfilter#:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/nvv4l2decoder#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/h265parse#:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/capsfilter#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue#:src_0 -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/h265parse#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue#:src_1 -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/aacparse#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux#:audio_0 -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue#:sink_1
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux#:video_0 -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/multiqueue#:sink_0
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/typefind:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#/qtdemux#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem/source:src -> pipeline/multi_src_bin/src_sub_bin0/src_elem/decodebin#:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin0/tee2:sink
+    link pipeline/multi_src_bin/src_sub_bin0/src_elem:src_1 -> pipeline/multi_src_bin/src_sub_bin0/uri_audio_tee:sink
+    link pipeline/multi_src_bin/src_sub_bin0/tee2:src_0 -> pipeline/multi_src_bin/src_sub_bin0/queue:sink
+    link pipeline/multi_src_bin/src_sub_bin0/tee2:src_1 -> pipeline/multi_src_bin/src_sub_bin0/source0_gpu_preview_ingress_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin0:src -> pipeline/multi_src_bin/src_bin_muxer:sink_0
+    link pipeline/multi_src_bin/src_sub_bin1/fakequeue:src -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin1/nvvidconv_elem:src -> pipeline/multi_src_bin/src_sub_bin1/src_cap_filter_nvvidconv:sink
+    link pipeline/multi_src_bin/src_sub_bin1/queue:src -> pipeline/multi_src_bin/src_sub_bin1/nvvidconv_elem:sink
+    link pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_caps:src -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_sink:sink
+    link pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_converter:src -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_caps:sink
+    link pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_ingress_isolation:src -> pipeline/multi_src_bin/src_sub_bin1/fakequeue:sink
+    link pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_isolation:src -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_converter:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/aacparse#:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/avdec_aac#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/capsfilter#:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/nvv4l2decoder#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/h265parse#:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/capsfilter#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue#:src_0 -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/h265parse#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue#:src_1 -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/aacparse#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux#:audio_0 -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue#:sink_1
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux#:video_0 -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/multiqueue#:sink_0
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/typefind:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#/qtdemux#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem/source:src -> pipeline/multi_src_bin/src_sub_bin1/src_elem/decodebin#:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem:src_0 -> pipeline/multi_src_bin/src_sub_bin1/tee3:sink
+    link pipeline/multi_src_bin/src_sub_bin1/src_elem:src_1 -> pipeline/multi_src_bin/src_sub_bin1/uri_audio_tee:sink
+    link pipeline/multi_src_bin/src_sub_bin1/tee3:src_0 -> pipeline/multi_src_bin/src_sub_bin1/queue:sink
+    link pipeline/multi_src_bin/src_sub_bin1/tee3:src_1 -> pipeline/multi_src_bin/src_sub_bin1/source1_gpu_preview_ingress_isolation:sink
+    link pipeline/multi_src_bin/src_sub_bin1:src -> pipeline/multi_src_bin/src_bin_muxer:sink_1
+    link pipeline/multi_src_bin:hmaudio_uri_src_sub_bin1_0 -> pipeline/processing_bin_0:hmaudio_uri_src_sub_bin1_0_peer_sink
+    link pipeline/multi_src_bin:src -> pipeline/hmstitcher_bin:sink
+    link pipeline/playcropper_bin/playcropper0:src -> pipeline/playcropper_bin/playcropper_caps_filter:sink
+    link pipeline/playcropper_bin/playcropper_caps:src -> pipeline/playcropper_bin/playcropper_conv_queue:sink
+    link pipeline/playcropper_bin/playcropper_caps_filter:src -> pipeline/playcropper_bin/playcropper_src_queue:sink
+    link pipeline/playcropper_bin/playcropper_conv:src -> pipeline/playcropper_bin/playcropper_caps:sink
+    link pipeline/playcropper_bin/playcropper_conv_queue:src -> pipeline/playcropper_bin/playcropper0:sink
+    link pipeline/playcropper_bin/playcropper_queue:src -> pipeline/playcropper_bin/playcropper_conv:sink
+    link pipeline/playcropper_bin:src -> pipeline/common_analytics_tee:sink
+    link pipeline/primary_gie_bin/primary_gie_conv:src -> pipeline/primary_gie_bin/primary_gie:sink
+    link pipeline/primary_gie_bin/primary_gie_queue:src -> pipeline/primary_gie_bin/primary_gie_conv:sink
+    link pipeline/primary_gie_bin:src -> pipeline/dsfieldmask_bin:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioconvert0:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioresample:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioout_queue:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_tee:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioresample:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_audioout_queue:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_branch_sink1_queue:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_audioconvert:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_audioconvert:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_resample:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_resample:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_volume:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_volume:src -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_render_sink1_alsasink:sink
+    link pipeline/processing_bin_0/hmaudio_bin/hmaudio_tee:src_0 -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_branch_sink1_queue:sink
+    link pipeline/processing_bin_0/sink_bin/program_gpu_preview_caps:src -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_queue:sink
+    link pipeline/processing_bin_0/sink_bin/program_gpu_preview_converter:src -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_caps:sink
+    link pipeline/processing_bin_0/sink_bin/program_gpu_preview_ingress_isolation:src -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_converter:sink
+    link pipeline/processing_bin_0/sink_bin/program_gpu_preview_isolation:src -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_sink:sink
+    link pipeline/processing_bin_0/sink_bin/program_gpu_preview_queue:src -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_isolation:sink
+    link pipeline/processing_bin_0/sink_bin/sink_bin_queue:src -> pipeline/processing_bin_0/sink_bin/sink_bin_tee:sink
+    link pipeline/processing_bin_0/sink_bin/sink_bin_tee:src_0 -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1:sink
+    link pipeline/processing_bin_0/sink_bin/sink_bin_tee:src_1 -> pipeline/processing_bin_0/sink_bin/program_gpu_preview_ingress_isolation:sink
+    link pipeline/processing_bin_0/sink_bin/sink_sub_bin1/render_queue1:src -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_sink1:sink
+    link pipeline/stitched_gpu_preview_caps:src -> pipeline/stitched_gpu_preview_queue:sink
+    link pipeline/stitched_gpu_preview_converter:src -> pipeline/stitched_gpu_preview_caps:sink
+    link pipeline/stitched_gpu_preview_ingress_isolation:src -> pipeline/stitched_gpu_preview_converter:sink
+    link pipeline/stitched_gpu_preview_isolation:src -> pipeline/stitched_gpu_preview_sink:sink
+    link pipeline/stitched_gpu_preview_queue:src -> pipeline/stitched_gpu_preview_isolation:sink
+    link pipeline/stitched_tracking_gpu_preview_tee:src_0 -> pipeline/playcropper_bin:sink
+    link pipeline/stitched_tracking_gpu_preview_tee:src_1 -> pipeline/stitched_gpu_preview_ingress_isolation:sink
+    link pipeline/tracking_bin:src -> pipeline/dsplaytracker_bin:sink
+  HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0
+  HSTREAM_PLAYER_PREVIEW draws=* uploads=* upload-bytes=* suppressed=0
+  App run successful
+lane first batch
+  HSTREAM_TIMING scope=startup step=first-batch ms=*
+lane mux 0
+  nvstreammux: Successfully handled EOS for source_id=0
+lane mux 1
+  nvstreammux: Successfully handled EOS for source_id=1
+lane preview caps program_gpu_preview_caps
+  HSTREAM_PREVIEW_RESOLUTION name=program_gpu_preview_caps source=5792x3258 texture=5792x3258 budget-bytes=536870912
+lane preview caps source0_gpu_preview_caps
+  HSTREAM_PREVIEW_RESOLUTION name=source0_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
+  HSTREAM_PREVIEW_RESOLUTION name=source0_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
+lane preview caps source1_gpu_preview_caps
+  HSTREAM_PREVIEW_RESOLUTION name=source1_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
+  HSTREAM_PREVIEW_RESOLUTION name=source1_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
+lane preview caps stitched_gpu_preview_caps
+  HSTREAM_PREVIEW_RESOLUTION name=stitched_gpu_preview_caps source=12348x3258 texture=12348x3258 budget-bytes=536870912
+lane preview program
+  HSTREAM_PREVIEW channel=program status=initialized generation=2 message=GPU-resident renderer ready
+  HSTREAM_PREVIEW channel=program status=ready generation=2 message=first GPU frame presented resolution=5792x3258
+  HSTREAM_PREVIEW channel=program status=initialized generation=6 message=GPU-resident renderer ready
+  HSTREAM_PREVIEW_OVERLAY channel=program rink-mask={game}/_hockeymon/rink_mask_0.png status=loaded
+  HSTREAM_PREVIEW channel=program status=ready generation=6 message=first GPU frame presented resolution=5792x3258
+lane preview source0
+  HSTREAM_PREVIEW channel=source0 status=initialized generation=4 message=GPU-resident renderer ready
+  HSTREAM_PREVIEW channel=source0 status=ready generation=4 message=first GPU frame presented resolution=7680x4320
+lane preview stitched
+  HSTREAM_PREVIEW channel=stitched status=failed generation=3 message=downstream preview flow failed: error
+game
+  added hstream-runtime/play_tracker_config-*.yaml
+  changed .hstream-rink-journal-v1
+  changed .hstream-stitch-journal-v1
+  changed config.yaml
+  changed manifest.json
+  changed stitching_generation_id

@@ -1,0 +1,30 @@
+description: >-
+  A desktop Play that opens on the second camera's channel: its first picture, its graph, and a stop.
+launch:
+  desktop: true
+  windows: [program, stitched, source0, source1]
+  arguments:
+    - -g
+    - "{game}"
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=RENDER
+    - --show
+    - --start-time=60
+    - --ui-preview-windows={windows}
+    - --ui-preview-active=source1
+    - --options=pipeline.hmaudio.enable=1
+    - --options=telemetry.enabled=0
+  environment:
+    HSTREAM_RENDER_AUDIO_MUTED: "0"
+    HSTREAM_UI_PREVIEW_OVERLAYS: ""
+    HSTREAM_UI_PREVIEW_RINK_MAP: "0"
+steps:
+  - wait: '^HSTREAM_PREVIEW channel=source1 status=(ready|failed) generation=2 '
+    within: 300
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: "@inspect-pipeline 7 0 1\n"
+  - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]'
+    within: 30
+  - send: "q"
+  - exit: 120
