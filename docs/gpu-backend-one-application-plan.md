@@ -3447,7 +3447,11 @@ library with a header target were built: of the base's 5,172 outputs 5,004 are
 byte-identical, 136 stand under the parts' names and 32 differ; every compile
 output is the same, 2,256 of them; the same 11 linked outputs and 2 archives
 differ, all 13 made again are the base's bytes, the 11 are the same by symbol,
-and the same one target does not link at either commit.
+and the same one target does not link at either commit. The six that name the
+library directly were run on the RTX 4090 at base and head, one run a side,
+each test alone: all six pass at both. `hm_gpu_preview_test` ran without a
+window, for want of an X session on that host, so the cases that draw were
+skipped at both.
 
 Because a deliverable differs, the reference run was measured at base and
 head. On the RTX 4090: 77.327 against 77.339 frames per second and 7,216 MiB
