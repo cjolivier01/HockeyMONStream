@@ -6,6 +6,9 @@ their first and last coordinate, and draws the rectangle as text, one character 
 brightest-value picture of sample_boards.py (max.png) a digit position shows every segment it ever
 lit, so the runs give a display's digit cells: a cell goes from the left edge of its left strokes to
 the right edge of its right strokes, and from the top of its top bar to the bottom of its bottom bar.
+Light is the mean square of the three channels on a scale of 255, the reader's own measure: a
+saturated red LED is 85. Where the glow of bright digits merges their runs, raise --threshold until
+neighbouring strokes come apart; where a reflection or a cable joins in, name a tighter rectangle.
 
     lit_runs.py boards-1/max.png --rect 140,170,220,100
 """
@@ -33,7 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("image", type=Path, help="a rectified board, usually max.png")
     parser.add_argument("--rect", metavar="X,Y,W,H", help="the part to measure (default: the whole picture)")
-    parser.add_argument("--threshold", type=float, help="light from 0 to 255 that counts as lit (default: half way)")
+    parser.add_argument("--threshold", type=float, help="light from 0 to 255 that counts as lit (default: Otsu's)")
     parser.add_argument("--no-art", action="store_true", help="print the runs alone")
     args = parser.parse_args()
 
@@ -51,9 +54,13 @@ def main():
     # The reader's measure of light: the mean square of the three channels, 0 to 255.
     light = np.mean(np.square(image[y : y + h, x : x + w].astype(np.float32)), axis=2) / 255
     low, high = np.percentile(light, 10), np.percentile(light, 99.5)
-    threshold = args.threshold if args.threshold is not None else (low + high) / 2
+    # Without a threshold, the level that best parts the rectangle's dark pixels from its lit ones.
+    # Half way to the brightest fails on a red display beside anything white: a red LED is 85 at most.
+    split = cv2.threshold(np.clip(light, 0, 255).astype(np.uint8), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[0]
+    threshold = args.threshold if args.threshold is not None else split
     lit = light >= threshold
-    print(f"rect {x},{y},{w},{h}  light: dark {low:.0f}, bright {high:.0f}, lit at {threshold:.0f} or more")
+    chosen = "as asked" if args.threshold is not None else "chosen by the picture; --threshold sets another"
+    print(f"rect {x},{y},{w},{h}  light: dark {low:.0f}, bright {high:.0f}, lit at {threshold:.0f} or more ({chosen})")
     for name, along, origin in (("columns", lit.any(axis=0), x), ("rows", lit.any(axis=1), y)):
         found = runs(along)
         print(

@@ -26,8 +26,10 @@ These come from the owner and from four earlier layouts. A layout that breaks on
    there and that each one read. What the footage never showed (a score of 10, a second penalty
    row) is placed by the lattice, tested with a pasted digit, and named as never seen.
 3. **Measured on what Program reads.** The board inside the game's saved corners of the stitched
-   picture, not a camera's own frame. A layout fitted on camera frames read 50 of 52 held-out camera
-   frames, and in Program as few as 1 of 6 readings in a window.
+   picture, as a Program run makes it. Not a camera's own frame: a layout fitted on camera frames
+   read 50 of 52 held-out camera frames, and in Program as few as 1 of 6 readings in a window. And
+   not one camera's picture through the calibration either: on Dublin Iceland that stands up to 8
+   pixels from the stitched picture, and a layout fitted on it lost half the clock's readings.
 4. **No wrong value.** A reading that is missing is tolerable and has to be explained. A reading
    that is wrong is not.
 5. **Every choice from a measurement.** Red light, the search radius, dead segments and where a box
@@ -35,98 +37,125 @@ These come from the owner and from four earlier layouts. A layout that breaks on
 
 ## Before starting
 
+- Run every command from the repository's root. Below, `S` is
+  `skills/hstream/scoreboard-layout-from-video/scripts`.
 - `python3 -c "import cv2, numpy, av, yaml"` must work. Where the system's Python lacks PyAV, use
-  the one that has it for every command below.
-- Run the helpers' check once. It draws a board and runs them on it:
-  `python3 skills/hstream/scoreboard-layout-from-video/scripts/selftest.py`
-- Work in a sibling worktree (`AGENTS.md`) and keep boards and copies on local disk, not in the
-  checkout.
-- The owner's game directory is only ever read. The two helpers that need a game read it or copy
-  it; never start `hstream-cli` or the desktop on it yourself. A killed run leaves the game claimed.
-- Read "Set up another board" in `docs/scoreboard-readings.md` and
-  [references/layout-format.md](references/layout-format.md) before writing a box.
+  the one that has it for every command.
+- Run the helpers' check once. It draws a board and runs them on it: `python3 $S/selftest.py`
+- Work in a sibling worktree (`AGENTS.md`). Keep boards and copies on local disk outside the
+  checkout: a private copy of a game is 3 to 4 GB, and a few hundred boards are 100 MB.
+- The owner's game directory is only ever read. The helpers that need a game read it or copy it;
+  never start `hstream-cli` or the desktop on it yourself. A killed run leaves a game claimed.
+- Read the layout rules: [references/layout-format.md](references/layout-format.md), and
+  `sed -n '/^## Set up another board/,/^## Checks on arena footage/p' docs/scoreboard-readings.md`.
+- Run the repository's own scripts with `python3 -B`, so that they leave no bytecode in the checkout.
+- Program runs need an NVIDIA GPU and `bazelisk build --config=opt --cpu=k8
+  //src/apps/hstream-cli:hstream-cli`. The survey needs `hstream-web-job`, from the installed package
+  or `//src/apps/hstream-ui:hstream-web-job`.
 
-`S` below is `skills/hstream/scoreboard-layout-from-video/scripts`.
+The usual case is a game: a directory of two cameras' chapters with `_hockeymon/`, calibrated, with
+its scoreboard corners selected in Program. [One video](#one-video-instead-of-a-game) has its own
+short path at the end.
 
-## 1. Get boards as the reader samples them
-
-**A game of two cameras** (the usual case: a directory of camera chapters with `_hockeymon/`). The
-game must be calibrated and have its scoreboard corners selected in Program. Then:
+## 1. Survey the recording
 
 ```sh
 python3 $S/game_boards.py ~/Videos/GAME --out /tmp/GAME-survey --every 60
 ```
 
-It runs the layout editor's own frame source headless, on the CPU (`hstream-web-job`, from the
-installed package or `bazelisk build --config=opt --cpu=k8 //src/apps/hstream-ui:hstream-web-job`):
-both cameras at one time of the recording, through the saved calibration, inside the saved corners.
-About four seconds a board. Times are seconds into the recording, not into a playback that starts
+One board a minute of the whole recording, on the CPU, four at a time: a few minutes for a long
+game. It writes `boards/`, contact sheets `sheet-NN.png` with each board's time, `max.png`,
+`mean.png` and `min.png` (what each pixel did over the samples) and `grid.png` (`max.png` enlarged
+under a coordinate grid). Times are seconds into the recording, not into a playback that starts
 later.
 
-**One video that shows the board** (a Program export with the real board drawn, a stitched archive,
-a fixed camera). Write the four corners of the board in that video's coded pixels, top left, top
-right, bottom right, bottom left, as `{"size":[W,H],"corners":[[x,y],[x,y],[x,y],[x,y]]}`. Take a
-frame to find them on, and look at the result before sampling:
+These boards are for looking. They are one camera's picture of the board, and Program reads the
+stitched one (step 2 says how far apart the two are).
 
-```sh
-ffmpeg -nostdin -v error -noautorotate -ss 600 -i VIDEO -frames:v 1 -pix_fmt rgb24 frame.png
-python3 scripts/read_scoreboard.py frame.png --geometry board.json --inspect clean.png
-python3 $S/sample_boards.py VIDEO --geometry board.json --out /tmp/GAME-survey --every 60
-```
-
-Do not rectify a camera chapter of a two-camera game for this: the stitched picture places the
-board differently, and rows at the board's ends stop reading.
-
-Both helpers write `boards/` (one PNG a sample), `sheet-NN.png` (contact sheets with times),
-`max.png`, `mean.png`, `min.png` (what each pixel did over the samples) and `grid.png` (`max.png`
-enlarged under a coordinate grid). All boards have one size: that size is the layout's `size`.
-
-**Decide the corner outline now.** A layout holds for games whose corners mark the same outline.
-Look at a board: the corners should follow the display's own cabinet, not a beam or a banner beside
-it. If they do not, tell the owner before fitting anything, and write the outline into the document.
-
-Sample in two passes:
-
-- A survey of the whole recording, one board a minute.
-- Dense stretches the survey points to: the last minute of a period (two seconds apart, to catch
-  the tenths format), each penalty, each score change.
-
-## 2. Say what the board shows
-
-Look at the contact sheets and write it down before drawing a box:
+Look at the sheets and write down, before drawing a box:
 
 - which displays exist (scores, shots, period, game clock, penalty rows with or without player
   numbers), and which of them ever lit;
 - the clock's formats: minutes and seconds with a colon, and what the last minute shows (tenths,
   with a decimal lamp or without one, in which positions, which digit goes dark);
-- the LEDs' colour, and any reflection or object that lies across digits;
-- how far the board moves between samples.
+- the LEDs' colour, any reflection or object that lies across digits, any lamp that is not a digit;
+- the timeline: when each period ends, when each penalty runs, when the score changes;
+- the corner outline. On `grid.png` read the margin between the display's cabinet and the picture's
+  edge on all four sides. A layout holds for games whose corners mark the same outline, so the
+  corners should follow the cabinet itself. A margin that is wide on one side and not the other, or
+  a beam or banner inside the corners, is something to tell the owner before fitting anything.
+  Write the outline and the four margins into the document.
+
+If lamps appear twice on `grid.png`, the board moved inside the corners during the game. That is
+usual (Vallco: 17 pixels) and the search radius takes it up; just do not measure boxes on a picture
+that shows them twice.
+
+## 2. Get the boards Program reads
+
+Choose three to five stretches of two or three minutes from the timeline: the clock running in
+minutes, a last minute, each penalty row lit, a period break. For each:
+
+```sh
+python3 $S/program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 1860 --seconds 180 --boards
+```
+
+It copies the game once under `--work` (links to the recordings, a copy of `_hockeymon/`), runs
+Program on the copy, pauses it about twice a second and saves the board the run's own reader has:
+the stitched picture inside the saved corners, untoned, at the size the corners give. A stretch of
+180 s takes about a minute and a half and gives about 140 boards, in `/tmp/GAME-work/runs/t001860/`
+with the same summary pictures as the survey. All boards have one size. For a new arena that size is the
+layout's `size`.
+
+These are the boards a layout is measured and counted on. Then find out what the survey's are
+worth:
+
+```sh
+python3 $S/game_boards.py ~/Videos/GAME --out /tmp/GAME-same --like /tmp/GAME-work/runs/t001860/boards
+python3 $S/compare_boards.py /tmp/GAME-work/runs/t001860/boards /tmp/GAME-same/boards
+```
+
+Within a pixel everywhere, the survey's boards stand where Program's do and may join the census in
+step 4: a board a minute of the whole game shows more numerals than a few stretches. Further apart
+(the cameras overlap on the board), use the survey for looking only, and take more stretches to see
+the numerals you need.
 
 ## 3. Measure the lattice
 
-On `max.png` a digit position shows every segment it ever lit, so a position that showed several
-numerals is a full 8. Find a display's row on `grid.png`, then measure it:
+Measure on one stretch's pictures, because the board can stand elsewhere in the next. On its
+`max.png` a digit position shows every segment it lit, so a position that showed several numerals
+is a full 8. Find a display's row on `grid.png`, then:
 
 ```sh
-python3 $S/lit_runs.py /tmp/GAME-survey/max.png --rect 130,170,260,100
+python3 $S/lit_runs.py /tmp/GAME-work/runs/t001860/max.png --rect 130,170,260,100
 ```
 
 It prints the runs of lit columns and rows in that rectangle and draws it as text. A digit cell
 goes from the left edge of its left strokes to the right edge of its right strokes, and from the
-top of its top bar to the bottom of its bottom bar: the whole cell, lit or not.
+top of its top bar to the bottom of its bottom bar: the whole cell, lit or not. If the runs are not
+the digits, the glow of bright digits has merged them (raise `--threshold` until neighbouring
+strokes come apart) or a reflection is in the rectangle (name a tighter one).
 
-- Take one width and height for the display from the positions that show a full 8, and one step
-  from their left edges. A position that only ever showed a 1 has its right strokes alone: give it
-  the display's box, placed by the step.
-- Lamp boxes fit the lamp and stand in the gap the separator leaves. A lamp box wide enough to
-  touch a neighbouring digit's stroke takes that stroke for a lamp.
-- Where one board differs from the next by a few pixels, measure on a subset that does not move, or
-  on single boards, and let the search radius take up the movement.
-- A box the footage never lit stands one step from its neighbour, inside the dark window the
-  display has for it.
+- **Digits.** Take one width and height for the display from the positions that show a full 8, and
+  one step from their left edges. A position that only ever showed a 1 has its right strokes alone:
+  give it the display's box, placed by the step. The measured extent is the largest box; one up to
+  half a stroke narrower each side reads as well or better, and the census decides (step 4).
+- **Lamps.** A lamp box is as tall as the lamp, about half as wide, centred on it, in the gap the
+  separator leaves (Vallco: lamps 14 by 17 pixels, boxes 7 by 15). Measure a lamp on a single board
+  with a rectangle on the gap alone. The game clock's lamp boxes steer every field: a box as wide as
+  the lamp reaches the next stroke's glow, and a box much smaller than the lamp fits at several
+  places.
+- **A number whose tens never lit** has no step to measure. Take the box width plus the gap of the
+  display most like it, in proportion, and say that it is an estimate; `paste_test.py` (step 4)
+  shows how many pixels either side it holds.
+- **A display that never lit at all** (a second penalty row) is placed from its printed label by
+  the lit twin's offset from its own label, or one row step below its twin. Say that it is a guess.
+- **Tenths.** The usual game clock is `mm:ss` plus `ss.t` on the first three boxes with the fourth
+  as `blank_digits`. One way to tell two formats apart is enough: where a dark digit does it, do not
+  also name the colon as `dark_dots`, which sits between two lit digits and is seldom dark.
 
-Write the layout from those few numbers (a size, a top edge, a first x and a step for each display),
-by a short script you keep, so that a change of one number moves a whole display. Then:
+Write the layout from those few numbers (a size, a top edge, a first x and a step for each display)
+by a short script you keep, so that a change of one number moves a whole display. Write each field
+on one line as the bundled files do. Then:
 
 ```sh
 python3 $S/check_layout.py draft.json
@@ -137,88 +166,113 @@ fault it prints is a break of rule 1. Notes about like displays that differ want
 
 ## 4. Take the census
 
+Run each command of this step on every directory of Program's boards, and on the survey's when
+step 2 found them within a pixel. The board's far positions and the last minutes are in different
+stretches.
+
 ```sh
-python3 $S/box_census.py /tmp/GAME-survey/boards --layout draft.json
+python3 $S/box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json
 ```
 
 It reads every board as a still and reports, for each field, how many boards read and what they
 read, and for each digit box the numerals it read, how often it was blank or unread, how often each
-segment was lit, and the commonest patterns that are no numeral. Read all of it:
+segment was lit, and the commonest patterns that are no numeral. Work through it in this order.
+
+**The lamps first.** Give the first draft a `clock_registration_radius` of 12. The lines under the
+header say on how many boards the game clock's lamps were found and at which offsets. They should
+be found on every board that shows a clock, at offsets that sit together. If the offsets are not
+centred near 0,0, move the layout there. If boards at one end of the game find no lamps, the board
+moved further than the radius: raise it a few pixels above the largest offset. If a line beginning
+`!` lists offsets far from the rest, a digit stroke was taken for a lamp: the lamp boxes are the
+wrong shape (step 3), or this board's last minute shows no lamp, and then the radius has to stay
+well under the distance from the colon to the nearest stroke (Dublin Iceland: 10 pixels, radius 3).
+Do not read the digit boxes until the lamps are right: a false lock moves every field.
+
+**Then the digit boxes.**
 
 - **A box that is often unread** while its neighbours read is misplaced or holds something else.
-  Look at such a board with the boxes drawn:
-  `python3 scripts/read_scoreboard.py BOARD.png --whole-board --layout draft.json --inspect look.png`
+  Look at such a board with the boxes drawn where the reader samples them:
+  `python3 -B scripts/read_scoreboard.py BOARD.png --whole-board --layout draft.json --inspect look.png`
+- **The numbers from `lit_runs.py` are a first guess.** Change one number of a display at a time in
+  your script, by a pixel or two (the lamp boxes' size, a display's top edge, height, first x), and
+  keep what reads more boards. Run the shift test below after every gain: the count alone will push
+  a box edge inside the digit, where a 7 turns into a 1 as soon as the board moves.
 - **"show a numeral without f, which never lit"** is a dead segment, if the box is right. Check that
-  the segment is dark on every numeral that needs it, then name it in `dead_segments`, in every
-  format that has the digit, and run the census again.
-- **Never read: 6 7 8 9** on a tens position is expected. On a ones position it means the sample is
-  too thin there: sample more before calling the position checked.
-- **Lamp offsets.** Give the first draft a `clock_registration_radius` of 16. The line under the
-  census's header then says where the game clock's lamps were found, and their range over the
-  whole recording is how far the board moves. Set the radius above that range and well under the
-  distance from the colon to the nearest digit stroke: on a board whose last minute shows no lamp,
-  a stroke passes for a colon, and the radius has to stay small (Dublin Iceland: 10 pixels, radius 3).
+  the segment is dark on every numeral that needs it, name it in `dead_segments` in every format
+  that has the digit, and take the census again.
+- **One stray segment while the digit is dark** ("lit and unread as: f") is a lamp of the board
+  inside the cell, not a digit. It gives no value; name it in the document.
+- **Never read: 6 7 8 9** on a tens position is expected. On a ones position the sample is too thin
+  there: take a stretch that shows those numerals before calling the position checked.
+- **A running clock in tenths** changes its last digit ten times a second, so a still shows it
+  mid-change about half the time, unread or as another numeral. Count the tenths digit on boards
+  where the clock stands; a running one is for step 6.
 - **Red LEDs.** Try `"illumination": "red"` when a reflection lies across red digits, and keep it
   only if the census reads more boards with it than without. It helped one board and hurt another.
 
-Then move every board two pixels each way:
+**Then move every board two pixels each way:**
 
 ```sh
-python3 $S/box_census.py /tmp/GAME-survey/boards --layout draft.json --shift 2
+python3 $S/box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json --shift 2
 ```
 
 A field may be lost when the board moves. The `changed` column must be zero: a moved board that
 reads another value is a layout that will publish wrong values.
 
-For each number whose tens box never lit:
+**For each number whose tens box never lit:**
 
 ```sh
-python3 $S/paste_test.py /tmp/GAME-survey/boards --layout draft.json --field home_score
+python3 $S/paste_test.py /tmp/GAME-work/runs/t001860/boards --layout draft.json --field home_score
 ```
 
 It copies the lit ones digit into the tens box, and beside it, and reads the field. Every numeral
-should read at the box and for a few pixels either side, and none as another value.
+should read at the box and for a few pixels either side, and none as another value. Put the box in
+the middle of the range that reads.
 
 ## 5. Look at boards yourself
 
-Read about forty boards by eye from the contact sheets, against what the census read for them: at
-least ten with a penalty lit and ten from a last minute. Where you and the reader differ, enlarge
-the board. In the earlier layouts every such difference was the eye's or a digit caught changing,
-but this is the only check that catches a misread that is constant.
+```sh
+python3 $S/box_census.py /tmp/GAME-work/runs/t001860/boards --layout draft.json --list
+```
 
-## 6. Read stretches through the filter
+prints what each board read. Read about forty boards by eye from that stretch's contact sheets
+against it: at least ten with a penalty lit and ten from a last minute. A sheet shows a board at
+reduced size. Where you and the reader differ, draw the one digit as text
+(`python3 $S/lit_runs.py BOARD.png --rect X,Y,W,H` with the digit's box grown by 4 pixels) before
+believing your eye: a rounded bar end passes for a stroke, and a digit with a dead segment does not
+look like its numeral. In the earlier layouts every such difference was the eye's or a digit caught
+changing, but this is the only check that catches a misread that is constant.
 
-A still is one read. Program publishes what the reads around a frame agree on, so the last check is
-on video. Pick three or four stretches of two to five minutes: one with the clock running, one
-last minute, one with a penalty, one across a period break.
+## 6. Read the stretches through the filter
 
-For a game, on a host with an NVIDIA GPU:
+A still is one read. Program publishes what the reads around a frame agree on. Start only when
+steps 4 and 5 are clean on every directory, and run the same stretches with the draft:
 
 ```sh
-bazelisk build --config=opt --cpu=k8 //src/apps/hstream-cli:hstream-cli
 python3 $S/program_window.py ~/Videos/GAME --work /tmp/GAME-work --layout "$PWD/draft.json" \
-  --start 972 --seconds 180
-python3 $S/check_readings.py /tmp/GAME-work/runs/t000972/readings.jsonl
+  --start 1860 --seconds 180 --boards --tag draft-1860
+python3 $S/check_readings.py /tmp/GAME-work/runs/draft-1860/readings.jsonl
 ```
 
-`program_window.py` makes a private copy of the game under `--work` (links to the recordings, a
-copy of `_hockeymon/`) and runs Program on the copy with the draft and ten readings a second. It is
-the only way a draft meets the stitched picture, the GPU reader and the filter together. Run one
-stretch with `--per-second 1` too: that is what a user gets.
-
-For a single video, cut the stretch and read it offline:
-
-```sh
-ffmpeg -nostdin -v error -ss 600 -t 180 -i VIDEO -map 0:v:0 -c copy clip.mp4
-python3 scripts/read_scoreboard.py clip.mp4 --geometry board.json --layout draft.json --per-second 10 > readings.jsonl
-python3 $S/check_readings.py readings.jsonl
-```
+Ten readings a second by default. Run one stretch with `--per-second 1` too: that is what a user
+gets. A layout changed after a stretch has not been through Program: run the stretch again.
 
 `check_readings.py` counts, for each field, the readings with and without a value and the longest
 run without one, and lists what a board does not do: a clock that rises or falls faster than time,
-a score or period that goes down or jumps, a number shown for one reading. Go through every line. A
-clock set at a new period and a penalty that starts are game events. Anything else is a wrong
-reading: find the board, find the box.
+a score or period that goes down or jumps, a number shown for one reading. Go through every line:
+
+- A clock set at a new period and a penalty that starts are game events.
+- "rose 1 tenths ... (a clock in tenths that stopped)" is the filter's known limit: for a moment
+  after a clock in tenths stops, the reading is a tenth or two below the board ("What stays unknown"
+  in `docs/scoreboard-readings.md`). Report it; no box is at fault.
+- A value on the first readings of a stretch that the next ones do not continue is a digit caught
+  changing on the run's first frame.
+- Anything else is a wrong reading. The boards of that stretch are in its `boards/`: find the board
+  at that time, read it with `--list`, find the box.
+
+For a run of readings without a value, look at that stretch's boards inside the run. If the stills
+read, the board was moving, a digit was changing, or the lamps were not found for those frames: say
+which, with the run's length. If you cannot tell, say "stills read, not explained".
 
 `0 readings`, or the log line "Scoreboard readings wait for a frame the stitcher left untoned at
 their corners", means the run never read the board: the copy has no corners, or the stitcher was
@@ -227,39 +281,76 @@ not given them.
 ## Done when
 
 - `check_layout.py` prints 0 faults.
-- The census shows every lit position reading the numerals it showed, no unexplained dead segment,
-  and the positions never seen listed.
-- Moved two pixels, no field reads another value; pasted tens digits read.
+- On Program's boards the census shows the lamps found on every board with a clock, every lit
+  position reading the numerals it showed, no unexplained dead segment, and the positions never
+  seen listed.
+- Moved two pixels, no field reads another value on any directory; pasted tens digits read.
 - About forty boards agree with your eye.
-- The stretches through the filter have no finding that is not a game event, and their unread runs
-  are counted and explained.
+- The stretches read with the final draft have no finding that is not a game event or the tenths
+  limit, and their unread runs are counted and explained.
 
 Do not score a whole game frame by frame unless asked. Say what was not checked: a display that
 never lit, a format the footage did not reach, a backend or a second game not tried.
 
 ## Hand over
 
-Give the owner the layout file, what the board shows, each display's box size and pitch, the
-numerals seen at every position, the counts of the checks above, and what was never seen. Until it
-is bundled a game uses the draft by its absolute path: **Arena layout → Custom JSON…** on the
-desktop, or `rink.scoreboard.readings.layout=/abs/draft.json`.
+Give the owner the layout file, what the board shows, the corner outline, each display's box size
+and pitch, the numerals seen at every position, the counts of the checks above, and what was never
+seen. Until it is bundled a game uses the draft by its absolute path: **Arena layout → Custom
+JSON…** on the desktop, or `rink.scoreboard.readings.layout=/abs/draft.json`.
 
 When asked to bundle it, follow [references/bundling.md](references/bundling.md): the file under
 `configs/scoreboard-layouts/`, its tests, its section of the document, the web repository's copy,
 and the two pull requests, native first.
 
+## Repairing a layout that exists
+
+The same steps, with the file as the draft. A bundled layout may have another `size` than the
+game's boards (Vallco: 480 x 366, boards 516 x 394). The reader maps the corners onto whatever the
+layout says; `box_census.py` and `paste_test.py` resample the boards to it and say so, and
+`lit_runs.py` measures in the boards' pixels, so multiply by the ratio of the sizes. Start at
+step 2 and the census: it says which boxes fail before anything is measured.
+
+## One video instead of a game
+
+For a Program export with the real board drawn, a stitched archive or a fixed camera. Write the
+four corners of the board in that video's coded pixels, top left, top right, bottom right, bottom
+left, as `{"size":[W,H],"corners":[[x,y],[x,y],[x,y],[x,y]]}`. Take a frame to find them on, and
+look at the result before sampling:
+
+```sh
+ffmpeg -nostdin -v error -noautorotate -ss 600 -i VIDEO -frames:v 1 -pix_fmt rgb24 frame.png
+python3 -B scripts/read_scoreboard.py frame.png --geometry board.json --inspect clean.png
+python3 $S/sample_boards.py VIDEO --geometry board.json --out /tmp/GAME-survey --every 60
+```
+
+`sample_boards.py` decodes as `scripts/read_scoreboard.py` does and writes what the other samplers
+write; sample the dense stretches with `--start`, `--end` and `--every 2.13` (not a whole number of
+tenths, or every sample meets a running tenths clock at the same instant of its change). Steps 3
+to 5 are the same on these boards. For step 6 cut a stretch and read it offline:
+
+```sh
+ffmpeg -nostdin -v error -ss 600 -t 180 -i VIDEO -map 0:v:0 -c copy clip.mp4
+python3 -B scripts/read_scoreboard.py clip.mp4 --geometry board.json --layout draft.json --per-second 10 > readings.jsonl
+python3 $S/check_readings.py readings.jsonl
+```
+
+A layout made this way fits Program only if the video shows the board as Program's reader samples
+it: a Program export with the real board drawn does, a camera chapter of a two-camera game does
+not.
+
 ## Traps
 
-- **The board sits where the two cameras overlap.** Program blends the cameras there and
-  `game_boards.py` shows one of them. Digits can stand a few pixels apart in the two pictures. Fit
-  on the boards, then trust only the Program stretches.
+- **The board sits where the two cameras overlap.** Program blends the cameras there, and one
+  camera's picture of the board is not the stitched one. `compare_boards.py` says so; measure on
+  Program's boards.
 - **An unlit digit is not dark.** Its neighbour's glow and things in front of the board reach it.
   The reader's rule for a dim digit beside a lit one handles that; a box drawn too wide does not.
 - **A digit changes over about five frames.** A single frame can show both numerals (a 5 turning
   into a 4 reads 9). Stills from such a frame are not evidence against a layout; the filter drops
   them.
-- **Tenths are rare in a survey.** One board a minute lands in a last minute a few times a game.
-  Sample those minutes on purpose.
+- **Tenths are rare.** One board a minute lands in a last minute a few times a game. Take a stretch
+  there on purpose.
 - **A penalty row that never lit in this game** is still a row of the board. Map it by the lattice
   of the row that did, and say it was never seen.
 - **Corners chosen on another outline.** The clock, the scores and the period read and the rows at

@@ -1,35 +1,57 @@
 #!/usr/bin/env python3
-"""Run Program on a private copy of a game for a stretch of its recording and keep its scoreboard readings.
+"""Run Program on a private copy of a game for a stretch of its recording: its readings and its boards.
 
-Program's own reader on the GPU is the last check of a layout: the stitched picture as the run makes
-it, the reader's kernel and its filter. The run never touches the game: this script makes a copy under
+Program's own reader on the GPU is what a layout is for: the stitched picture as the run makes it,
+the reader's kernel and its filter. The run never touches the game. This script makes a copy under
 --work (symbolic links to the recordings, a copy of _hockeymon/ with its timestamps) and launches
-hstream-cli on the copy, into no output, with the layout file and the readings switched on.
+hstream-cli on the copy, into no output, with the readings switched on.
 
-    program_window.py ~/Videos/GAME --work /tmp/layout-work --layout /abs/draft.json --start 972 --seconds 120
+    program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 972 --seconds 120 --boards
+    program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 972 --seconds 120 --layout /abs/draft.json
+
+With --boards the run is paused about twice a second and the board it has is saved each time: the
+rectified board exactly as Program's reader samples it, from the stitched picture, at the size the
+saved corners give. These are the boards to measure a layout on. Without --layout a placeholder
+layout is used, so that the stitcher leaves the board untoned as it does for a real one.
 
 Writes --work/runs/TAG/cli.log (everything the run printed), readings.jsonl (its
-HSTREAM_SCOREBOARD_READING records, for check_readings.py) and run.json. Written for the NVIDIA
-application's command line; needs a GPU and a built hstream-cli.
+HSTREAM_SCOREBOARD_READING records, for check_readings.py), run.json, and with --boards a boards/
+directory with the summary pictures sample_boards.py writes. Written for the NVIDIA application's
+command line; needs a GPU and a built hstream-cli. Each run leaves one small file under
+~/.hstream/tensorrt/runtime-configs, where Program keeps its inference settings.
 """
 
 import argparse
 import json
 import os
+import queue
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
+# The repository's reader is imported from the checkout: leave no bytecode behind in it.
+sys.dont_write_bytecode = True
+
 REPOSITORY = Path(__file__).resolve().parents[4]
 RECORD = "HSTREAM_SCOREBOARD_READING "
+PAUSE = re.compile(r"HSTREAM_PROCESS_PAUSE status=(prepared|resumed) generation=(\d+)")
 # Parts of a game's private state that belong to the owner's own runs and that a copy must not carry.
 NOT_COPIED = shutil.ignore_patterns(
     "game-operation.yaml", "hstream-runtime", "workflows", "stitching-experiments", "hstream-job-*.yaml"
 )
 VIDEO = (".mp4", ".mov", ".mkv")
+# Read by nothing: with a layout in use the stitcher leaves the board untoned, as in a real run.
+PLACEHOLDER = {
+    "schema": "hstream-scoreboard-layout-v1",
+    "name": "placeholder",
+    "size": [64, 64],
+    "fields": {"period": {"number": {"digits": [[28, 24, 8, 12]]}}},
+}
 
 
 def private_copy(game, work):
@@ -49,30 +71,130 @@ def private_copy(game, work):
     return copy
 
 
+class Run:
+    """The launched Program: its output on a thread, and what the main thread waits for."""
+
+    def __init__(self, process, out):
+        self.process, self.out = process, out
+        self.events = queue.Queue()
+        self.readings, self.notes, self.last_time = 0, [], None
+        self.thread = threading.Thread(target=self.pump, daemon=True)
+        self.thread.start()
+
+    def pump(self):
+        shown = time.monotonic()
+        with (self.out / "cli.log").open("w") as log, (self.out / "readings.jsonl").open("w") as records:
+            for line in self.process.stdout:
+                log.write(line)
+                at = line.find(RECORD)
+                if at >= 0:
+                    records.write(line[at + len(RECORD) :])
+                    self.readings += 1
+                    found = re.search(r'"time_ns":(\d+)', line)
+                    self.last_time = int(found.group(1)) / 1e9 if found else self.last_time
+                elif "HSTREAM_SCOREBOARD_LAYOUT_READY source=" in line:
+                    self.events.put(("ready", line.rsplit("source=", 1)[1].strip()))
+                elif PAUSE.search(line):
+                    kind, generation = PAUSE.search(line).groups()
+                    self.events.put((kind, int(generation)))
+                elif "runtime process pause failed" in line or "runtime command" in line:
+                    self.events.put(("refused", line.strip()))
+                elif "Scoreboard readings " in line or "scoreboard corners" in line or "coreboard layout" in line:
+                    self.notes.append(line.strip())
+                if time.monotonic() - shown >= 10 and self.last_time is not None:
+                    shown = time.monotonic()
+                    print(f"  ... {self.readings} readings, at {self.last_time:.0f} s of the recording", flush=True)
+        self.events.put(("exit", None))
+
+    def wait_for(self, kind, generation=None, timeout=60.0):
+        """The next event of this kind, or None when the run ends, refuses, or the time is up."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                event = self.events.get(timeout=min(0.5, max(0.01, deadline - time.monotonic())))
+            except queue.Empty:
+                continue
+            if event[0] in ("exit", "refused"):
+                if event[0] == "exit":
+                    self.events.put(event)
+                return None
+            if event[0] == kind and (generation is None or event[1] == generation):
+                return event
+        return None
+
+    def send(self, text):
+        try:
+            self.process.stdin.write(text)
+            self.process.stdin.flush()
+            return True
+        except (BrokenPipeError, OSError):
+            return False
+
+
+def collect_boards(run, frames, boards, every):
+    """Pause the run every so often and keep the board it publishes. Returns what was saved."""
+    saved = []
+    while True:
+        ready = run.wait_for("ready", timeout=600)
+        if ready is None:
+            return saved
+        if ready[1] != "none":
+            break
+    generation = 0
+    while run.process.poll() is None:
+        time.sleep(every)
+        generation += 1
+        if not run.send(f"@process-pause {generation}\n"):
+            break
+        if run.wait_for("prepared", generation, timeout=60) is None:
+            if run.process.poll() is not None:
+                break
+            continue
+        try:
+            frame = json.loads((frames / "frame.json").read_text())
+        except (OSError, ValueError):
+            frame = {"error": "no frame.json"}
+        if "error" not in frame and str(frame.get("generation")) == str(generation):
+            seconds = int(frame["time_ns"]) / 1e9
+            name = f"t{seconds:09.2f}.png"
+            if not (boards / name).exists():
+                shutil.copyfile(frames / "frame.png", boards / name)
+                saved.append((seconds, name, frame.get("source")))
+        if not run.send(f"@process-resume {generation}\n"):
+            break
+        run.wait_for("resumed", generation, timeout=60)
+    return saved
+
+
 def run(args):
     game = args.game.resolve(strict=True)
     work = args.work.resolve()
     if work == game or game in work.parents or work in game.parents:
         raise ValueError("--work must be a directory of its own, outside the game and not above it")
-    layout = args.layout
-    if "/" in layout or layout.endswith(".json"):
-        layout = str(Path(layout).resolve(strict=True))
-        if "," in layout or "=" in layout:
-            raise ValueError("the layout's path may hold no comma or equals sign: --options splits on them")
     cli = args.cli or REPOSITORY / "bazel-bin/src/apps/hstream-cli/hstream-cli"
     if not cli.is_file():
         raise ValueError(f"{cli} is missing: build //src/apps/hstream-cli:hstream-cli, or pass --cli")
+    if not args.layout and not args.boards:
+        raise ValueError("give --layout to read the board, --boards to keep its pictures, or both")
     copy = private_copy(game, work)
     claim = copy / "_hockeymon/game-operation.yaml"
     if claim.exists():
         raise ValueError(
             f"{claim} exists: a run on this copy is in progress or was killed. Check for one, then move the file away."
         )
-
     out = work / "runs" / (args.tag or f"t{args.start:06d}")
     if out.exists():
         raise ValueError(f"{out} exists: give another --tag")
     out.mkdir(parents=True)
+    layout = args.layout
+    if not layout:
+        (out / "placeholder.json").write_text(json.dumps(PLACEHOLDER) + "\n")
+        layout = str(out / "placeholder.json")
+    elif "/" in layout or layout.endswith(".json"):
+        layout = str(Path(layout).resolve(strict=True))
+    if "," in layout or "=" in layout:
+        raise ValueError("the layout's path may hold no comma or equals sign: --options splits on them")
+
     for name in ("xdg/state", "runtime-cache"):
         (work / name).mkdir(parents=True, exist_ok=True)
     env = dict(
@@ -85,6 +207,11 @@ def run(args):
     )
     for name in ("LD_LIBRARY_PATH", "DISPLAY", "WAYLAND_DISPLAY", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"):
         env.pop(name, None)
+    if args.boards:
+        # Where a paused run publishes the board its reader has; it takes a directory of the user's alone.
+        (out / "frame").mkdir(mode=0o700)
+        (out / "boards").mkdir()
+        env["HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"] = str(out / "frame")
     start = args.start
     command = [
         str(cli),
@@ -108,55 +235,53 @@ def run(args):
         *(f"--options={option}" for option in args.option),
     ]
     began = time.monotonic()
-    readings, notes = 0, []
-    with (out / "cli.log").open("w") as log, (out / "readings.jsonl").open("w") as records:
-        process = subprocess.Popen(
-            command,
-            env=env,
-            cwd=str(REPOSITORY),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            bufsize=1,
-        )
-        signal.signal(signal.SIGALRM, lambda *_: process.send_signal(signal.SIGINT))
-        signal.alarm(args.wall_limit)
-        for line in process.stdout:
-            log.write(line)
-            at = line.find(RECORD)
-            if at >= 0:
-                records.write(line[at + len(RECORD) :])
-                readings += 1
-            elif "Scoreboard readings " in line or "scoreboard corners" in line or "scoreboard layout" in line.lower():
-                notes.append(line.strip())
-        status = process.wait()
-        signal.alarm(0)
-    wall = round(time.monotonic() - began, 1)
-    (out / "run.json").write_text(
-        json.dumps(
-            {
-                "game": str(game),
-                "copy": str(copy),
-                "start": start,
-                "seconds": args.seconds,
-                "layout": layout,
-                "command": command,
-                "exit": status,
-                "wall_seconds": wall,
-                "readings": readings,
-            },
-            indent=1,
-        )
-        + "\n"
+    process = subprocess.Popen(
+        command,
+        env=env,
+        cwd=str(REPOSITORY),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        bufsize=1,
     )
-    print(f"exit {status} after {wall} s; {readings} readings in {out}/readings.jsonl; log in {out}/cli.log")
-    for note in notes[:8]:
+    signal.signal(signal.SIGALRM, lambda *_: process.send_signal(signal.SIGINT))
+    signal.alarm(args.wall_limit)
+    program = Run(process, out)
+    saved = collect_boards(program, out / "frame", out / "boards", args.board_every) if args.boards else []
+    status = process.wait()
+    signal.alarm(0)
+    program.thread.join(timeout=30)
+    wall = round(time.monotonic() - began, 1)
+    record = {
+        "game": str(game),
+        "copy": str(copy),
+        "start": start,
+        "seconds": args.seconds,
+        "layout": layout,
+        "command": command,
+        "exit": status,
+        "wall_seconds": wall,
+        "readings": program.readings,
+        "boards": len(saved),
+    }
+    (out / "run.json").write_text(json.dumps(record, indent=1) + "\n")
+    print(f"exit {status} after {wall} s; {program.readings} readings in {out}/readings.jsonl; log in {out}/cli.log")
+    if saved:
+        import cv2
+        from sample_boards import write_summary
+
+        pictures = [(f"{seconds:.1f} s", cv2.imread(str(out / "boards" / name))) for seconds, name, _ in saved]
+        samples = [{"file": f"boards/{name}", "seconds": seconds, "source": source} for seconds, name, source in saved]
+        write_summary(out, pictures, samples)
+    elif args.boards:
+        print("  no board was saved: the run published none (look for HSTREAM_SCOREBOARD_LAYOUT_READY in the log)")
+    for note in program.notes[:8]:
         print(f"  {note}")
     if claim.exists():
         print(f"  the run left {claim}: no run is using the copy now, so move that file away before the next one")
-    if status or not readings:
+    if status or not (program.readings or saved):
         tail = (out / "cli.log").read_text(errors="replace").splitlines()[-12:]
         print("  last lines of the log:\n    " + "\n    ".join(tail))
         return 1
@@ -169,7 +294,11 @@ def main():
     parser.add_argument(
         "--work", type=Path, required=True, help="directory on local disk for the private copy and the runs"
     )
-    parser.add_argument("--layout", required=True, help="layout JSON file, or an installed layout's identifier")
+    parser.add_argument("--layout", help="layout JSON file, or an installed layout's identifier")
+    parser.add_argument("--boards", action="store_true", help="keep the boards the run's reader samples")
+    parser.add_argument(
+        "--board-every", type=float, default=0.5, metavar="SECONDS", help="seconds between boards, by the wall clock"
+    )
     parser.add_argument("--start", type=int, required=True, help="where to start, whole seconds into the recording")
     parser.add_argument("--seconds", type=int, required=True, help="how much of the recording to play")
     parser.add_argument(

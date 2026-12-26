@@ -9,10 +9,11 @@ one; and where the game clock's lamps were found. A segment that never lights wh
 fails to read is a dead segment; a numeral a box was never seen with has not been checked there.
 
 With --shift R every board is also read moved by R pixels in eight directions: a field may stop
-reading, and must never read another value.
+reading, and must never read another value. With --list each board's own readings are printed, to
+set beside the contact sheets.
 
-    box_census.py boards-1/boards --layout draft.json
-    box_census.py boards-1/boards --layout draft.json --shift 2
+    box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json
+    box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json --shift 2 --list
 """
 
 import argparse
@@ -28,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
 try:
     import cv2
     import numpy as np
-    from read_scoreboard import load_json
+    from read_scoreboard import Board, load_json
     from scoreboard_digits import Layout, blank_dim_digits, digit, field_offsets, read_candidates, segment_levels
     from scoreboard_layout_catalog import NUMERAL_SEGMENTS, SEGMENTS
     from scoreboard_registration import clock_registration
@@ -62,7 +63,11 @@ def lit_segments(image, rect):
 
 
 def described(pattern):
-    """A pattern that is no numeral, as the numerals it is short of by one segment."""
+    """A pattern the reader took for no numeral: the numeral it has the strokes of, or the numerals it
+    is short of by one segment."""
+    for numeral, lit in enumerate(NUMERAL_SEGMENTS):
+        if set(pattern) == set(lit):
+            return f"{pattern} (the strokes of a {numeral}, not taken for one: too faint, or unsure off-centre)"
     short = [
         f"{numeral} without {next(iter(set(lit) - set(pattern)))}"
         for numeral, lit in enumerate(NUMERAL_SEGMENTS)
@@ -83,7 +88,7 @@ def read_board(board, layout):
     return offset, registered, read_candidates(board, layout, offset=offset)
 
 
-def census(paths, layout, shift):
+def census(paths, labels, layout, shift):
     cells = {}
     for name, formats in layout.fields.items():
         for fmt in formats:
@@ -103,6 +108,7 @@ def census(paths, layout, shift):
                 cell["uses"].append(f"{fmt.pattern}[{index}]")
     fields = {name: {"values": Counter(), "between": 0, "unread": 0} for name in layout.fields}
     offsets_found, registered_count = Counter(), 0
+    resampled, resamplers, listed = None, {}, []
     moved = {name: Counter() for name in layout.fields}
     examples = defaultdict(list)
     directions = (
@@ -113,17 +119,22 @@ def census(paths, layout, shift):
         board = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if board is None:
             raise ValueError(f"cannot decode {path}")
-        if (board.shape[1], board.shape[0]) != layout.size:
-            raise ValueError(
-                f"{path.name} is {board.shape[1]} x {board.shape[0]} and the layout's size is "
-                f"{layout.size[0]} x {layout.size[1]}: sample the boards again with --layout"
-            )
+        size = (board.shape[1], board.shape[0])
+        if size != layout.size:
+            # As read_scoreboard.py --whole-board does: the whole picture onto the layout's size.
+            resampled = resampled or size
+            if size not in resamplers:
+                resamplers[size] = Board(size, None, layout)
+            board = resamplers[size].rectify(board)
         offset, registered, candidates = read_board(board, layout)
-        registered_count += registered
-        offsets_found[tuple(offset)] += 1
+        if registered:
+            registered_count += 1
+            offsets_found[tuple(offset)] += 1
         base = {}
         for name, values in candidates.items():
             base[name] = shown(values)
+        listed.append((labels[path], dict(base)))
+        for name, values in candidates.items():
             if base[name] is not None:
                 fields[name]["values"][base[name]] += 1
             else:
@@ -188,9 +199,11 @@ def census(paths, layout, shift):
                 )
                 moved[name][kind] += 1
                 if kind in ("changed", "appeared") and len(examples[name, kind]) < 5:
-                    examples[name, kind].append(f"{path.name} moved {dx},{dy}: {base[name]} -> {value}")
+                    examples[name, kind].append(f"{labels[path]} moved {dx},{dy}: {base[name]} -> {value}")
     return {
         "boards": len(paths),
+        "resampled_from": list(resampled) if resampled else None,
+        "readings": [{"file": name, "fields": values} for name, values in listed],
         "registered": registered_count,
         "offsets": {f"{dx},{dy}": count for (dx, dy), count in offsets_found.most_common()},
         "fields": {
@@ -228,19 +241,37 @@ def census(paths, layout, shift):
     }
 
 
-def report(result, layout):
+def report(result, layout, each):
     print(
         f"{result['boards']} boards of {layout.size[0]} x {layout.size[1]}, layout \"{layout.name}\", "
         f"clock_registration_radius {layout.clock_registration_radius}"
     )
+    if result["resampled_from"]:
+        width, height = result["resampled_from"]
+        print(f"the boards are {width} x {height}: each was resampled to the layout's size, as --whole-board does")
     if layout.clock_registration_radius:
-        offsets = [tuple(int(n) for n in key.split(",")) for key in result["offsets"]]
-        xs, ys = [dx for dx, _ in offsets], [dy for _, dy in offsets]
-        common = next(iter(result["offsets"].items()))
         print(
-            f"game clock lamps found on {result['registered']} boards; offsets dx {min(xs)}..{max(xs)}, "
-            f"dy {min(ys)}..{max(ys)}, most often {common[0]} ({common[1]} boards)"
+            f"game clock lamps found on {result['registered']} of {result['boards']} boards; "
+            "on the others every field is read at its saved place"
         )
+        if result["offsets"]:
+            offsets = [(tuple(int(n) for n in key.split(",")), count) for key, count in result["offsets"].items()]
+            (cx, cy), _ = offsets[0]
+            near = [(offset, count) for offset, count in offsets if max(abs(offset[0] - cx), abs(offset[1] - cy)) <= 8]
+            far = [(offset, count) for offset, count in offsets if (offset, count) not in near]
+            print(
+                "  where (right,down x boards): "
+                + "  ".join(f"{dx},{dy} x{count}" for (dx, dy), count in near[:12])
+                + (f"  ... {len(near) - 12} more places" if len(near) > 12 else "")
+            )
+            xs, ys = [dx for (dx, _), _ in near], [dy for (_, dy), _ in near]
+            print(f"  those lie from {min(xs)} to {max(xs)} right and from {min(ys)} to {max(ys)} down")
+            if far:
+                print(
+                    "  ! more than 8 pixels from the commonest place: "
+                    + "  ".join(f"{dx},{dy} x{count}" for (dx, dy), count in far[:8])
+                    + " (the board jumped, or a digit stroke was taken for a lamp)"
+                )
     print("\nfields: boards read, left between several values, not read; then the values, most frequent first")
     for name, field in result["fields"].items():
         values = sorted(field["values"].items(), key=lambda item: -item[1])
@@ -306,26 +337,44 @@ def report(result, layout):
             for line in found:
                 print(f"      {title}: {line}")
 
+    if each:
+        print("\neach board, as it reads (- where a field does not read):")
+        for reading in result["readings"]:
+            values = "  ".join(
+                f"{name} {value if value is not None else '-'}" for name, value in reading["fields"].items()
+            )
+            print(f"  {reading['file']}: {values}")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("boards", type=Path, help="directory of rectified boards (PNG) at the layout's size")
+    parser.add_argument("boards", type=Path, nargs="+", help="directories of rectified boards (PNG)")
     parser.add_argument("--layout", type=Path, required=True, help="layout JSON to read them with")
     parser.add_argument("--shift", type=int, default=0, metavar="R", help="also read every board moved by R pixels")
     parser.add_argument("--json", type=Path, metavar="NEW.json", help="also write the counts as JSON")
+    parser.add_argument("--list", action="store_true", help="also print what each board reads, to check by eye")
     args = parser.parse_args()
     try:
         layout = Layout.parse(load_json(args.layout))
-        paths = sorted(args.boards.glob("*.png"))
-        if not paths:
-            raise ValueError(f"no PNG in {args.boards}")
+        paths, labels = [], {}
+        for number, directory in enumerate(args.boards, start=1):
+            found = sorted(directory.glob("*.png"))
+            if not found:
+                raise ValueError(f"no PNG in {directory}")
+            if len(args.boards) > 1:
+                print(f"{number}: {directory} ({len(found)} boards)")
+            for path in found:
+                labels[path] = f"{number}:{path.name}" if len(args.boards) > 1 else path.name
+            paths += found
         if not 0 <= args.shift <= 32:
             raise ValueError("--shift is from 0 to 32 pixels")
-        result = census(paths, layout, args.shift)
+        if args.json and args.json.exists():
+            raise ValueError(f"--json names a new file, and {args.json} exists")
+        result = census(paths, labels, layout, args.shift)
+        report(result, layout, args.list)
         if args.json:
             with args.json.open("x") as output:
                 json.dump(result, output, indent=1)
-        report(result, layout)
     except (OSError, ValueError, cv2.error) as exc:
         parser.exit(1, f"box_census: {exc}\n")
 

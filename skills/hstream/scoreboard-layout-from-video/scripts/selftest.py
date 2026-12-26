@@ -202,7 +202,7 @@ def main():
         )
         check("@" in text or "#" in text, "lit_runs drew no lit pixel")
 
-        # 3. The census of the sampled boards, also moved by one pixel.
+        # 3. The census of the sampled boards, also moved by one pixel, with each board's readings.
         text = run(
             "box_census.py",
             scratch / "s/boards",
@@ -210,6 +210,7 @@ def main():
             scratch / "layout.json",
             "--shift",
             1,
+            "--list",
             "--json",
             scratch / "census.json",
         )
@@ -228,6 +229,23 @@ def main():
             f"a board moved one pixel read another value:\n{text}",
         )
         check("which never lit" not in text, f"the census reports a dead segment on a whole board:\n{text}")
+        first = next(line for line in text.splitlines() if line.lstrip().startswith(boards[0].name))
+        check(
+            "game_clock 12:35" in first and "home_score 2" in first and "away_score 3" in first,
+            f"the census lists the first board as: {first}",
+        )
+        # Boards of another size are read as --whole-board reads them: resampled to the layout's size.
+        (scratch / "half").mkdir()
+        for path in boards[:3]:
+            board = cv2.imread(str(path))
+            cv2.imwrite(
+                str(scratch / "half" / path.name), cv2.resize(board, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
+            )
+        text = run("box_census.py", scratch / "half", "--layout", scratch / "layout.json", "--list")
+        check(
+            "the boards are 600 x 240" in text and "game_clock 12:35" in text,
+            f"the census did not resample boards of another size:\n{text}",
+        )
 
         # 4. A last clock digit whose upper left segment never lights, on every numeral.
         (scratch / "dead").mkdir()
@@ -266,6 +284,39 @@ def main():
             not last["glyphs"].get("unread"),
             f"with its dead segment named the digit still fails to read: {last['glyphs']}",
         )
+
+        # Two directories in one census, each board named by its directory's number.
+        text = run(
+            "box_census.py", scratch / "s/boards", scratch / "half", "--layout", scratch / "layout.json", "--list"
+        )
+        check(
+            "16 boards" in text and f"  2:{boards[0].name}: " in text and "1: " in text,
+            f"the census did not take two directories:\n{text}",
+        )
+
+        # Boards of another source that stand 3 pixels right and 2 down are found to.
+        (scratch / "moved").mkdir()
+        (scratch / "timed").mkdir()
+        for index, path in enumerate(boards[:4]):
+            board = cv2.imread(str(path))
+            cv2.imwrite(str(scratch / f"timed/t{index:09.2f}.png"), board)
+            away = cv2.warpAffine(board, np.float32([[1, 0, 3], [0, 1, 2]]), (board.shape[1], board.shape[0]))
+            cv2.imwrite(str(scratch / f"moved/t{index:09.2f}.png"), away)
+        done = subprocess.run(
+            [sys.executable, "-B", str(HERE / "compare_boards.py"), str(scratch / "timed"), str(scratch / "moved")],
+            capture_output=True,
+            text=True,
+        )
+        found = re.search(r"whole board +([+-][0-9.]+) +([+-][0-9.]+)", done.stdout)
+        check(
+            done.returncode == 2
+            and found
+            and abs(float(found.group(1)) - 3) < 0.3
+            and abs(float(found.group(2)) - 2) < 0.3,
+            f"compare_boards did not find boards moved by 3 and 2 pixels:\n{done.stdout}{done.stderr}",
+        )
+        text = run("compare_boards.py", scratch / "timed", scratch / "timed")
+        check("within a pixel everywhere" in text, f"compare_boards parts a directory from itself:\n{text}")
 
         # 5. The home score's tens box never lit: its own ones digit pasted there reads 22, and
         # eight pixels off the box it does not.
@@ -331,6 +382,16 @@ def main():
         faulty[14] = "noise " + "HSTREAM_SCOREBOARD_READING " + record(14, "12:21", 2, 7)
         (scratch / "faulty.log").write_text("\n".join(faulty) + "\n")
         text = run("check_readings.py", scratch / "faulty.log")
+        tenths = [
+            json.dumps({"time_ns": index * 10**8, "fields": {"game_clock": {"display": shown, "milliseconds": ms}}})
+            for index, (shown, ms) in enumerate((("54.3", 54300), ("54.2", 54200), ("54.1", 54100), ("54.2", 54200)))
+        ]
+        (scratch / "tenths.jsonl").write_text("\n".join(tenths) + "\n")
+        check(
+            "rose 1 tenths 54.1 -> 54.2 (a clock in tenths that stopped)"
+            in run("check_readings.py", scratch / "tenths.jsonl"),
+            "check_readings did not name a tenth published past a stop",
+        )
         for phrase in (
             "game_clock rose 12:31 -> 12:38",
             "game_clock fell 8 s in 1 s",
@@ -338,7 +399,10 @@ def main():
             "period showed 7 for one reading",
         ):
             check(phrase in text, f"check_readings did not report '{phrase}':\n{text}")
-    print("selftest passed: sample_boards, lit_runs, box_census, paste_test, check_layout and check_readings")
+    print(
+        "selftest passed: sample_boards, lit_runs, box_census, compare_boards, paste_test, check_layout "
+        "and check_readings"
+    )
 
 
 if __name__ == "__main__":

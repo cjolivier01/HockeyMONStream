@@ -1,27 +1,33 @@
 #!/usr/bin/env python3
-"""Cut the scoreboard out of a game's two camera recordings at sampled times, as Program places it.
+"""Cut the scoreboard out of a game's two camera recordings at sampled times, without a GPU.
 
 For a calibrated game with saved scoreboard corners. Each board comes from hstream-web-job's
-scoreboard-layout-frame operation, the layout editor's own source with playback stopped: both
-cameras' recordings at one time of the recording, through the saved calibration maps, inside the
-saved corners. It decodes in software and needs no GPU. The game's directory is only read: a private
-copy of its calibration files is staged under the output directory, and the recordings stay where
-they are.
+scoreboard-layout-frame operation, the layout editor's own source with playback stopped: the
+recordings at one time, through the saved calibration maps, inside the saved corners. It decodes in
+software, a few boards at a time, about one board a second on a desktop. The game's directory is
+only read: a copy of its calibration files is staged under the output directory while it runs, and
+the recordings stay where they are.
 
-The geometry is the one Program's reader samples. The pixels are one camera's, untoned: where the two
-cameras overlap on the board, Program blends them and this picture does not.
+These boards are for surveying a whole recording: what the board shows, and when. They are one
+camera's picture of the board. Program reads the stitched picture, and where the two cameras overlap
+on the board the two can stand several pixels apart (Dublin Iceland: 6 to 9). Before measuring a
+layout on these boards, compare them with boards of program_window.py --boards (compare_boards.py).
 
 Writes what sample_boards.py writes: boards/, contact sheets, max.png, mean.png, min.png, grid.png.
 
-    game_boards.py ~/Videos/GAME --out /tmp/boards-1 --every 60
-    game_boards.py ~/Videos/GAME --out /tmp/boards-2 --times 372,1072,3000.5
+    game_boards.py ~/Videos/GAME --out /tmp/GAME-survey --every 60
+    game_boards.py ~/Videos/GAME --out /tmp/GAME-penalty --start 2750 --end 3090 --every 5.13
+    game_boards.py ~/Videos/GAME --out /tmp/GAME-same --like /tmp/GAME-work/runs/TAG/boards
 """
 
 import argparse
+import concurrent.futures
 import fnmatch
 import json
 import math
 import os
+import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +55,7 @@ STAGED = (
     "mapping_*.tif",
 )
 OUTPUTS = ("scoreboard-layout-frame.png", "operation-data.json", "operation-result.json")
+LIKE = re.compile(r"t(\d+\.\d+)\.png$")
 
 
 def web_job(named):
@@ -92,10 +99,24 @@ def run(args):
         )
     groups = {role: [media((game / name).resolve(strict=True)) for name in videos[role]] for role in ("left", "right")}
 
-    job = (args.out / "job").resolve()
-    staged = job / "game/_hockeymon"
-    staged.mkdir(parents=True)
-    (args.out / "boards").mkdir()
+    if args.like:
+        named = sorted(
+            float(found.group(1)) for found in (LIKE.search(path.name) for path in args.like.glob("*.png")) if found
+        )
+        if not named:
+            raise ValueError(f"{args.like} holds no board named tSECONDS.png")
+        times = [named[round(i * (len(named) - 1) / 11)] for i in range(12)] if len(named) > 12 else named
+    elif args.times:
+        times = [float(t) for t in args.times.split(",")]
+    else:
+        end = args.end if args.end is not None else sum(duration(Path(item["path"])) for item in groups["left"])
+        times = [args.start + i * args.every for i in range(max(0, math.floor((end - args.start) / args.every)) + 1)]
+    program = web_job(args.web_job)
+    workers = max(1, min(args.jobs, len(times)))
+    print(f"{len(times)} boards with {program}, {workers} at a time", flush=True)
+
+    # One staged copy of the calibration files, and hard links to it for the other workers: each
+    # worker's job root is its own, because the job writes its results and locks there.
     names = [
         entry.name
         for entry in state.iterdir()
@@ -103,25 +124,25 @@ def run(args):
     ]
     if not any(fnmatch.fnmatch(name, "mapping_*.tif") for name in names):
         raise ValueError(f"{state} holds no calibration maps (mapping_*.tif): calibrate the game first")
-    for name in names:
-        shutil.copy2(state / name, staged / name)
+    (args.out / "boards").mkdir(parents=True)
+    roots = [(args.out / f"job-{index}").resolve() for index in range(workers)]
+    for index, root in enumerate(roots):
+        (root / "game/_hockeymon").mkdir(parents=True)
+        for name in names:
+            if index and name != "config.yaml":
+                os.link(roots[0] / "game/_hockeymon" / name, root / "game/_hockeymon" / name)
+            else:
+                shutil.copy2(state / name, root / "game/_hockeymon" / name)
 
-    if args.times:
-        times = [float(t) for t in args.times.split(",")]
-    else:
-        end = args.end if args.end is not None else sum(duration(Path(item["path"])) for item in groups["left"])
-        times = [args.start + i * args.every for i in range(max(0, math.floor((end - args.start) / args.every)) + 1)]
-    program = web_job(args.web_job)
-
-    saved, samples = [], []
-    for index, seconds in enumerate(times):
+    def sample(root, index, seconds):
+        """One request in one worker's job root. Returns the board's file name, or the job's complaint."""
         for name in OUTPUTS:
-            (job / name).unlink(missing_ok=True)
+            (root / name).unlink(missing_ok=True)
         request = {
             "schema": 1,
             "run_id": f"layout-frame-{index:05d}",
             "operation": "scoreboard-layout-frame",
-            "root": str(job),
+            "root": str(root),
             "game_dir": "game",
             "payload": {
                 "flip_horizontal": bool(board.get("flip_horizontal", False)),
@@ -131,24 +152,50 @@ def run(args):
             "authorized_media": [item["path"] for role in ("left", "right") for item in groups[role]],
             "runtime": {"program_media": groups},
         }
-        (job / "request.json").write_text(json.dumps(request, indent=1))
-        done = subprocess.run([str(program), "--request", str(job / "request.json")], capture_output=True, text=True)
-        produced = job / OUTPUTS[0]
+        (root / "request.json").write_text(json.dumps(request, indent=1))
+        done = subprocess.run([str(program), "--request", str(root / "request.json")], capture_output=True, text=True)
+        produced = root / OUTPUTS[0]
         if done.returncode or not produced.is_file():
-            result = job / "operation-result.json"
+            result = root / "operation-result.json"
             detail = result.read_text().strip() if result.is_file() else (done.stderr or done.stdout).strip()
-            print(f"no board at {seconds:.1f} s (exit {done.returncode}): {detail[-600:]}", file=sys.stderr)
-            if not saved:
-                raise ValueError("the first request failed; nothing was sampled")
-            continue
-        data = json.loads((job / "operation-data.json").read_text())
+            return None, f"exit {done.returncode}: {detail[-600:]}"
+        data = json.loads((root / "operation-data.json").read_text())
         if data.get("source") != "playback-start":
-            raise ValueError(f"the frame came from {data.get('source')}, not from the time asked for")
+            return None, f"the frame came from {data.get('source')}, not from the time asked for"
         name = f"t{seconds:09.2f}.png"
         shutil.move(str(produced), args.out / "boards" / name)
-        saved.append((f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR)))
-        samples.append({"file": f"boards/{name}", "seconds": seconds, "game": str(game)})
-        print(name, flush=True)
+        return name, None
+
+    free = queue.Queue()
+    for root in roots:
+        free.put(root)
+
+    def work(item):
+        index, seconds = item
+        root = free.get()
+        try:
+            return seconds, *sample(root, index, seconds)
+        finally:
+            free.put(root)
+
+    found = []
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        for count, (seconds, name, complaint) in enumerate(pool.map(work, enumerate(times)), start=1):
+            if name is None:
+                print(f"no board at {seconds:.1f} s ({complaint})", file=sys.stderr, flush=True)
+                if count == 1:
+                    pool.shutdown(cancel_futures=True)
+                    raise ValueError("the first request failed; nothing was sampled")
+                continue
+            found.append((seconds, name))
+            print(f"{name}  ({count} of {len(times)})", flush=True)
+    if not args.keep_job:
+        for root in roots:
+            shutil.rmtree(root)
+    saved = [
+        (f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR)) for seconds, name in found
+    ]
+    samples = [{"file": f"boards/{name}", "seconds": seconds, "game": str(game)} for seconds, name in found]
     write_summary(args.out, saved, samples)
 
 
@@ -164,6 +211,11 @@ def main():
         "--end", type=float, help="last time to sample (default: the end of the left camera's recordings)"
     )
     parser.add_argument("--times", help="comma-separated seconds into the recording to sample instead of --every")
+    parser.add_argument(
+        "--like", type=Path, metavar="BOARDS", help="sample at the times of up to twelve boards of this directory"
+    )
+    parser.add_argument("--jobs", type=int, default=4, help="boards decoded at a time (default 4)")
+    parser.add_argument("--keep-job", action="store_true", help="keep the staged copy of the calibration files")
     parser.add_argument(
         "--web-job", type=Path, help="the hstream-web-job to run (default: PATH, then this checkout's bazel-bin)"
     )

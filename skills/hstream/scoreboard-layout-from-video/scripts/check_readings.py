@@ -48,6 +48,13 @@ def clock_step(name, elapsed, before, after):
     change = after["milliseconds"] - before["milliseconds"]
     whole_seconds = ":" in before["display"] or ":" in after["display"]
     if change > 0:
+        if not whole_seconds and change <= 300:
+            # The filter's known limit ("What stays unknown" in docs/scoreboard-readings.md): for a
+            # moment after a clock in tenths stops, the reading is a tenth or two below the board.
+            return (
+                f"{name} rose {change // 100} tenths {before['display']} -> {after['display']} "
+                "(a clock in tenths that stopped)"
+            )
         kind = "was set" if change >= 60_000 else "rose"
         return f"{name} {kind} {before['display']} -> {after['display']}"
     slack = 1000 if whole_seconds else 200

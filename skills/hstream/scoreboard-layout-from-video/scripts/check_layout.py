@@ -85,15 +85,25 @@ def check(path):
             lamps = sorted({(w, h) for _, _, w, h in fmt.get("dots", []) + fmt.get("dark_dots", [])})
             if len(lamps) > 1:
                 notes.append(f"{name}: separator boxes of {', '.join(f'{w}x{h}' for w, h in lamps)}")
-            alike.setdefault((like(field), pattern), []).append((field, tuple(sizes), tuple(steps)))
+            dots = fmt.get("dots", [])
+            if len(dots) == 2 and dots[0][0] != dots[1][0]:
+                notes.append(f"{name}: the colon's two boxes begin at x {dots[0][0]} and {dots[1][0]}")
+            # Where the lamps stand from the display's first digit, to compare displays built alike.
+            placed = tuple((x - digits[0][0], y - digits[0][1]) for x, y, _, _ in dots)
+            alike.setdefault((like(field), pattern), []).append((field, tuple(sizes), tuple(steps), placed))
     for (name, pattern), members in alike.items():
-        if len({(sizes, steps) for _, sizes, steps in members}) > 1:
+        if len({(sizes, steps) for _, sizes, steps, _ in members}) > 1:
             notes.append(
                 f"{name} {pattern} differs between like displays: "
                 + "; ".join(
                     f"{field} {'/'.join(f'{w}x{h}' for w, h in sizes)} steps {list(steps)}"
-                    for field, sizes, steps in members
+                    for field, sizes, steps, _ in members
                 )
+            )
+        if len({placed for _, _, _, placed in members}) > 1:
+            notes.append(
+                f"{name} {pattern}: the lamps stand differently from the first digit in like displays: "
+                + "; ".join(f"{field} {list(map(list, placed))}" for field, _, _, placed in members)
             )
     for note in notes:
         print(f"  note: {note}")

@@ -8,27 +8,24 @@ this skill runs the Python one and prints its refusal.
 ```json
 {
   "schema": "hstream-scoreboard-layout-v1",
-  "name": "Example Arena",
-  "size": [516, 394],
-  "clock_registration_radius": 12,
+  "name": "Vallco",
+  "size": [480, 366],
+  "clock_registration_radius": 24,
   "fields": {
-    "home_score": {"number": {"digits": [[26, 234, 47, 75], [78, 234, 47, 75]]}},
-    "away_score": {"number": {"digits": [[363, 234, 47, 75], [415, 234, 47, 75]]}},
-    "period": {"number": {"digits": [[305, 292, 32, 48]]}},
-    "game_clock": {
-      "mm:ss": {"digits": [[154, 183, 31, 72], [199, 183, 31, 72], [263, 183, 31, 72], [308, 183, 31, 72]],
-                "dots": [[243, 196, 7, 15], [243, 225, 7, 15]]},
-      "ss.t": {"digits": [[154, 183, 31, 72], [199, 183, 31, 72], [263, 183, 31, 72]],
-               "dots": [[243, 237, 7, 15]], "blank_digits": [[308, 183, 31, 72]]}
-    },
-    "home_penalty_1_clock": {"m:ss": {"digits": [[29, 11, 26, 48], [81, 11, 26, 48], [115, 11, 26, 48]],
-                                      "dots": [[64, 20, 7, 13], [64, 38, 7, 13]]}}
+    "home_score": {"number":{"digits":[[26,234,47,75],[78,234,47,75]]}},
+    "away_score": {"number":{"digits":[[363,234,47,75],[415,234,47,75]]}},
+    "period": {"number":{"digits":[[305,292,32,48]]}},
+    "game_clock": {"mm:ss":{"digits":[[154,183,31,72],[199,183,31,72],[263,183,31,72],[308,183,31,72]],"dots":[[243,196,7,15],[243,225,7,15]]},"ss.t":{"digits":[[154,183,31,72],[199,183,31,72],[263,183,31,72]],"dots":[[243,237,7,15]],"blank_digits":[[308,183,31,72]]}},
+    "home_penalty_1_clock": {"m:ss":{"digits":[[29,11,26,48],[81,11,26,48],[115,11,26,48]],"dots":[[64,20,7,13],[64,38,7,13]]}}
   }
 }
 ```
 
-The bundled files write one field a line with compact inner JSON and end in a newline. Copy that
-form: the web repository keeps a byte-for-byte copy.
+This is `configs/scoreboard-layouts/vallco.json` without three of its penalty rows, written as the
+bundled files are: one field a line, compact inner JSON, a newline at the end. Write a new file the
+same way; the web repository keeps a byte-for-byte copy. Its `size` is the board the layout was
+measured on. A game at the same rink can give boards of another size (516 x 394 there): the reader
+maps the four corners onto the layout's size.
 
 ## Top level
 
@@ -68,11 +65,12 @@ digits may be dark.
 - `dark_dots` (0 to 2 boxes): a format does not read while one of them is lit.
 - `blank_digits` (0 to 4 boxes): a format does not read unless each is blank.
 - `implicit_decimal: true`, on `s.t` and `ss.t` alone, is a tenths display without a decimal lamp:
-  no `dots`, exactly two `dark_dots` (the colon's two places) and at least one `blank_digits` box
-  that is none of the format's digits.
+  no `dots` (the key may be left out or written as `[]`), exactly two `dark_dots` (the colon's two
+  places) and at least one `blank_digits` box that is none of the format's digits.
 - Two formats of one field that both read give no value, so formats that share positions need
-  `dark_dots` or `blank_digits` to tell them apart. The usual game clock is `mm:ss` plus `ss.t` on
-  the first three boxes with the fourth as `blank_digits`.
+  `dark_dots` or `blank_digits` to tell them apart. One of them is enough. The usual game clock is
+  `mm:ss` plus `ss.t` on the first three boxes with the fourth as `blank_digits`; a colon box
+  between two lit digits takes their glow and is seldom dark, so do not add it as `dark_dots` there.
 - The first digit before the separator may be dark; the others must be lit.
 
 ## Dead segments
