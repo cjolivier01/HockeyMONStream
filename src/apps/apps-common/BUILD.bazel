@@ -212,6 +212,38 @@ cc_test(
     ], testonly = True),
 )
 
+# The target stopped and started again, as a browser preview's seek does it.
+# With glibc's cache of ended threads' stacks off, an encoder device that is
+# started a second time without being closed ends the test by SIGSEGV; with the
+# cache on, the write it makes through a dead pointer goes unnoticed.
+cc_test(
+    name = "web_preview_target_restart_gpu_test",
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["WebPreviewTargetRestartGpuTest.cpp"],
+    env = {"GLIBC_TUNABLES": "glibc.pthread.stack_cache_size=0"},
+    tags = ["manual", "requires-gpu", "local", "nvidia-only"],
+    deps = cuda_dependencies("web_preview_target_restart_gpu_test", [
+        ":hm_gpu_preview",
+        ":preview_route_graph",
+        ":preview_route_owner",
+        ":web_preview_target",
+        "@deepstream//:deepstream_lib",
+        "@gstreamer",
+    ], testonly = True),
+)
+
+# The rule the hardware test above needs the encoder for, held on stand-ins.
+cc_test(
+    name = "web_preview_target_reset_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["WebPreviewTargetResetTest.cpp"],
+    deps = cuda_dependencies("web_preview_target_reset_test", [
+        ":web_preview_target",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_library(
     name = "preview_gpu_surface",
     tags = ["nvidia-only"],

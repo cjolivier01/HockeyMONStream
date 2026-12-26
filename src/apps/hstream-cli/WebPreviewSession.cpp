@@ -593,10 +593,12 @@ absl::Status WebPreviewSession::DetachSeekSources() {
     return absl::FailedPreconditionError("No browser source seek is pending");
   // The source generation is NULL, all routes are closed, and downstream
   // FLUSH_START has released old buffers. Reset only this small encoder path.
+  // READY alone leaves the encoder's device open; the target's reset closes
+  // it, and nothing else may start a stopped target again.
   if (gst_element_set_state(target_->bin(), GST_STATE_READY) == GST_STATE_CHANGE_FAILURE)
     return absl::InternalError("Could not reset browser preview for seek");
   if (!target_->ResetMediaEpoch())
-    return absl::InternalError("Could not reset stopped browser preview clock");
+    return absl::InternalError("Could not reset stopped browser preview clock and encoder");
   for (auto it = channels_.begin(); it != channels_.end();) {
     if (it->first.rfind("source", 0) != 0) {
       ++it;
