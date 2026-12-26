@@ -551,7 +551,11 @@ py_test(
   # third_party/deepstream holds unmodified upstream files. This fails when one
 # differs from its manifest, is not listed there, or lost its licence notice,
 # and when the definitions and patches its BUILD.bazel applies are not the
-# ones the manifest names.
+# ones the manifest names. The manifest can also hold a file of the application
+# to the same commit where it stands, with a `replaces` or a `rebuilt` line.
+# The check reads such a file from the repository's root, so it is among the
+# pin's files: APPLICATION_FILES in //third_party/deepstream, which the check
+# holds to those lines.
 py_test(
     name = "deepstream_pin_test",
     size = "small",
@@ -616,11 +620,39 @@ py_test(
 )
 
 # The check above is a gate, so each way it must fail is tested on a small pin.
+# The cases that read a checkout make one, with git. Every case starts the
+# script, some two hundred and fifty times in all: on a loaded host that is
+# more than the minute a small test gets.
 py_test(
     name = "sync_deepstream_sources_test",
     size = "small",
+    timeout = "moderate",
     srcs = ["sync_deepstream_sources_test.py"],
     data = ["sync_deepstream_sources.py"],
+)
+
+# application_residue.py says where each code line of an application file is
+# also found: in its base at the pinned commit, elsewhere there, only in an
+# earlier release, in a first version in this repository's history (its own
+# or another measured file's), or in none. A source is measured by its runs
+# of tokens and a configuration file by its lines, and the files that
+# application_files.txt lists are measured together. The releases and the
+# history it reads are not in a checkout of this repository, and the test
+# makes its own list of files, so it makes a small
+# tree with git: a repository whose master holds a branch as one commit, a
+# checkout with a tagged commit, and three earlier releases. The script takes
+# the report's measure and the pin's reader from the other three scripts.
+py_test(
+    name = "application_residue_test",
+    size = "small",
+    srcs = [
+        "application_residue_test.py",
+        "batch_contract_inventory.py",
+        "sdk_provenance_report.py",
+        "sync_deepstream_sources.py",
+    ],
+    data = ["application_residue.py"],
+    main = "application_residue_test.py",
 )
 
 # On a host whose installed SDK is the pinned version, the pinned files are

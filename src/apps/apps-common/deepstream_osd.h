@@ -1,13 +1,18 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2018-2019 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ * SPDX-FileCopyrightText: Copyright (c) 2018-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
  *
- * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
- * property and proprietary rights in and to this material, related
- * documentation and any modifications thereto. Any use, reproduction,
- * disclosure or distribution of this material and related documentation
- * without an express license agreement from NVIDIA CORPORATION or
- * its affiliates is strictly prohibited.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 #ifndef __NVGSTDS_OSD_H__
@@ -16,21 +21,24 @@
 #include <gst/gst.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 #include "nvll_osd_struct.h"
 
-typedef struct {
-  GstElement* bin;
-  GstElement* queue;
-  GstElement* nvvidconv;
-  GstElement* conv_queue;
-  GstElement* cap_filter;
-  GstElement* nvosd;
+typedef struct
+{
+  GstElement *bin;
+  GstElement *queue;
+  GstElement *nvvidconv;
+  GstElement *conv_queue;
+  GstElement *cap_filter;
+  GstElement *nvosd;
 } NvDsOSDBin;
 
-typedef struct {
+typedef struct
+{
   gboolean enable;
   gboolean text_has_bg;
   gboolean enable_clock;
@@ -45,8 +53,8 @@ typedef struct {
   guint gpu_id;
   guint nvbuf_memory_type; /* For nvvidconv */
   guint num_out_buffers;
-  gchar* font;
-  gchar* hw_blend_color_attr;
+  gchar *font;
+  gchar *hw_blend_color_attr;
   NvOSD_Mode mode;
   NvOSD_ColorParams clock_color;
   NvOSD_ColorParams text_color;
@@ -63,7 +71,7 @@ typedef struct {
  *
  * @return true if bin created successfully.
  */
-gboolean create_osd_bin(NvDsOSDConfig* config, NvDsOSDBin* bin);
+gboolean create_osd_bin (NvDsOSDConfig *config, NvDsOSDBin *bin);
 
 #ifdef __cplusplus
 }
