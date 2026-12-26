@@ -4,7 +4,7 @@
 Draws a board whose clock counts down inside a recording filmed at an angle, then samples it,
 measures it, takes the census of its digit boxes (with a segment that never lights), pastes a digit
 into a box that never lit, checks the layout's lattice, and checks a file of readings with three
-faults in it. game_boards.py and program_window.py need a real game and are not run. Run it before
+faults in it. game_boards.py and a Program run need a real game and are not tried. Run it before
 relying on the helpers: it fails when the repository's reader has changed under them.
 
     python3 skills/hstream/scoreboard-layout-from-video/scripts/selftest.py
@@ -317,6 +317,34 @@ def main():
         )
         text = run("compare_boards.py", scratch / "timed", scratch / "timed")
         check("within a pixel everywhere" in text, f"compare_boards parts a directory from itself:\n{text}")
+
+        # The private copy of a game: recordings linked, in camera directories too, the game's outputs
+        # and its owner's claim left out, its saved state copied.
+        import program_window
+
+        game = scratch / "games/g1"
+        for name in (
+            "cam1/GX010001.MP4",
+            "cam2/GX010002.MP4",
+            "top.mp4",
+            "g1-program_output-with-audio-1.mp4",
+            "_hockeymon/config.yaml",
+            "_hockeymon/game-operation.yaml",
+            "_hockeymon/hstream-runtime/state",
+        ):
+            (game / name).parent.mkdir(parents=True, exist_ok=True)
+            (game / name).write_text("x")
+        copy = program_window.private_copy(game, scratch / "work")
+        made = sorted(
+            str(path.relative_to(copy)) + ("@" if path.is_symlink() else "")
+            for path in copy.rglob("*")
+            if path.is_symlink() or path.is_file()
+        )
+        check(
+            made == ["_hockeymon/config.yaml", "cam1/GX010001.MP4@", "cam2/GX010002.MP4@", "top.mp4@"],
+            f"the private copy of a game holds {made}",
+        )
+        check((game / "top.mp4").read_text() == "x" and not (game / "top.mp4").is_symlink(), "the game was changed")
 
         # 5. The home score's tens box never lit: its own ones digit pasted there reads 22, and
         # eight pixels off the box it does not.

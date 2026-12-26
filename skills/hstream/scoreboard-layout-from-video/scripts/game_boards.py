@@ -39,6 +39,7 @@ sys.dont_write_bytecode = True
 try:
     import cv2
     import yaml
+
     from sample_boards import duration, write_summary
 except ImportError as exc:
     raise SystemExit(f"game_boards needs NumPy, OpenCV, PyAV and PyYAML in this python3: {exc}") from exc

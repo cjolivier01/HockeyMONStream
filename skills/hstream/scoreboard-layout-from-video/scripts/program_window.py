@@ -62,11 +62,17 @@ def private_copy(game, work):
     if not (game / "_hockeymon/config.yaml").is_file():
         raise ValueError(f"{game}/_hockeymon/config.yaml is missing: not a game Program has opened")
     copy.mkdir(parents=True)
-    for entry in sorted(game.iterdir()):
+    for directory, subdirectories, files in os.walk(game):
         # Recordings are linked, never copied: a camera's chapters run to tens of gigabytes. A
         # symbolic link leaves the owner's file as it is; a hard link would change its ctime.
-        if entry.is_file() and entry.suffix.lower() in VIDEO and "output" not in entry.name:
-            (copy / entry.name).symlink_to(entry.resolve())
+        # They may lie in directories of their own (cam1, cam2); the game's outputs are left out.
+        subdirectories[:] = [name for name in subdirectories if name != "_hockeymon"]
+        for name in sorted(files):
+            if Path(name).suffix.lower() in VIDEO and "output" not in name:
+                source = Path(directory) / name
+                target = copy / source.relative_to(game)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(source.resolve())
     shutil.copytree(game / "_hockeymon", copy / "_hockeymon", copy_function=shutil.copy2, ignore=NOT_COPIED)
     return copy
 
@@ -270,6 +276,7 @@ def run(args):
     print(f"exit {status} after {wall} s; {program.readings} readings in {out}/readings.jsonl; log in {out}/cli.log")
     if saved:
         import cv2
+
         from sample_boards import write_summary
 
         pictures = [(f"{seconds:.1f} s", cv2.imread(str(out / "boards" / name))) for seconds, name, _ in saved]
