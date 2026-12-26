@@ -35,9 +35,23 @@ PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 # check reads such a file from the repository's root, and a test finds there
 # only what it is given, so the list is part of the pin's files below. The
 # check refuses a line whose file is not listed here, and a file listed here
-# that no line names. A file named here is exported by its own package. None
-# yet.
-APPLICATION_FILES = []
+# that no line names. A file named here is exported by its own package.
+APPLICATION_FILES = [
+    "//src/apps/apps-common:deepstream_app_version.h",
+    "//src/apps/apps-common:deepstream_c2d_msg.h",
+    "//src/apps/apps-common:deepstream_c2d_msg_util.h",
+    "//src/apps/apps-common:deepstream_dewarper.h",
+    "//src/apps/apps-common:deepstream_dewarper_bin.cpp",
+    "//src/apps/apps-common:deepstream_dsanalytics.cpp",
+    "//src/apps/apps-common:deepstream_dsanalytics.h",
+    "//src/apps/apps-common:deepstream_image_save.h",
+    "//src/apps/apps-common:deepstream_osd.h",
+    "//src/apps/apps-common:deepstream_preprocess.cpp",
+    "//src/apps/apps-common:deepstream_preprocess.h",
+    "//src/apps/apps-common:deepstream_segvisual.h",
+    "//src/apps/apps-common:deepstream_segvisual_bin.cpp",
+    "//src/apps/apps-common:deepstream_tiled_display.h",
+]
 
 # Read by scripts/sync_deepstream_sources.py --check: everything here, and what
 # lives elsewhere. That is the shared patches, the application's files the

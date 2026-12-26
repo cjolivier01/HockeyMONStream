@@ -14,11 +14,15 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Of its units only
-[the first](#unit-1-the-manifest-and-the-tools) is built, the manifest's two
-kinds of line and the tools, and it changes no file of the application.
-Everything merged up to December 24 was built as two applications, and
-[what the ROCm build does](amd-gpu.md) is unchanged by this document.
+under "Route 1, if chosen". It is ahead of implementation. Two of its units
+are built. [The first](#unit-1-the-manifest-and-the-tools) is the manifest's
+two kinds of line and the tools, and it changes no file of the application.
+[The second](#unit-2-replace-the-thirteen-and-the-version-header) makes
+fourteen files of the NVIDIA application the pinned commit's own, and with
+them `hstream-cli --version` says 9.2.0. No file of the application builds
+for AMD yet. Everything merged up to December 24 was built as two
+applications, and [what the ROCm build does](amd-gpu.md) is unchanged by
+this document.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
@@ -115,6 +119,14 @@ into the repository.
 `src/gst-plugins/gst-fieldmask`. 62 are C++ sources and headers, 19,248
 lines. `docs/gpu-backend-provenance.md`, regenerated with this document, has
 each one's closest file in the installed SDK and its shares.
+
+That is the tree this plan was written from, and the tables below measure
+it. [Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) has since
+replaced the fourteen files of the table's first row. 53 files carry the tag
+now: 32 under `src/apps/apps-common`, 13 under its `deepstream-yaml`, 3
+under `src/apps/hstream-cli`, 4 config files and one under
+`src/gst-plugins/gst-fieldmask`. 48 are C++ sources and headers, 18,497
+lines, and the report was regenerated with that unit.
 
 | What happens | Files | Lines |
 | --- | ---: | ---: |
@@ -233,13 +245,17 @@ differs in all thirteen is the notice, upstream's being Apache-2.0 and five
 lines longer, and the layout: this repository's copies were reformatted. No
 difference is a behaviour.
 
-The fourteenth is `A/deepstream_app_version.h`, 20 lines. It is 7.1's file
-byte for byte and says 7.1.0. 9.2's says 9.2.0. `PipelineApp.cpp:4465` and
-`:4472` print it for `--version` and `--version-all` as `deepstream-app
-version 7.1.0`. Replacing it changes that line to 9.2.0 on every NVIDIA
-host, whatever SDK the host has installed. Nothing in the repository reads
-the line. It is the one replacement whose object changes, and the line is
-kept, reading 9.2.0 (choice 4).
+The fourteenth is `A/deepstream_app_version.h`, 20 lines. It was 7.1's file
+byte for byte and said 7.1.0. 9.2's says 9.2.0. `PipelineApp.cpp:4465` and
+`:4472` print it for `--version` and `--version-all`, and printed
+`deepstream-app version 7.1.0`. Replacing it changes that line to 9.2.0 on
+every NVIDIA host, whatever SDK the host has installed. Nothing in the
+repository reads the line. It is the one replacement whose object changes,
+and the line is kept, reading 9.2.0 (choice 4).
+
+All fourteen are replaced since unit 2, and the table above is of the files
+as they were. As upstream's files they are 968 lines, 525 of them code, and
+the residue script puts every code line in its base.
 
 ### Rebuilt on the 9.2 counterpart
 
@@ -600,8 +616,9 @@ Notices:
 
 `LICENSING.md` gains a section with two lists, the replaced files with their
 upstream paths and the rebuilt files with their bases, and its sentence
-about proprietary source in the CLI names what is still tagged. It changes
-in the unit that changes the first file, not here.
+about proprietary source in the CLI names what is still tagged. It changed
+in unit 2, the unit that changed the first files: the section has the first
+list, and the second begins with unit 3.
 
 The licence check does not change. `scripts/check_licence_tags.py` and the
 aspect in `bazel/licence.bzl` read each file a ROCm target names. A file
@@ -611,6 +628,8 @@ unit 7 five files carry the tag, and no ROCm target names any of them.
 
 Nothing reformats a replaced file: the repository has `.clang-format` and no
 script that applies it. `--check` would fail on the hash if someone did.
+[Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) looked for
+what else could change one, and lists what it found.
 
 ### Whether the replacement check is practical
 
@@ -1515,10 +1534,105 @@ with the include order.
 
 Checks: `--check` passes with fourteen `replaces` lines. 53 files carry the
 tag. The provenance report, regenerated, lists the fourteen with Apache-2.0
-as their own notice.
+as their own notice, as far as each makes a row.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The ROCm
 set, which compiles none of these yet. Residue to show: none.
+
+**As built**, on December 25, 2026: the three commits, each measured by
+itself, and after them commits that change no input of a compilation: the
+documents, and after review `.clang-format-ignore`, `.gitattributes` and a
+sentence of a packaging script's help. The measures came out as planned.
+What building it showed, for the units that use the same measures:
+
+- **How NVIDIA was measured.** `//...` was built at the unit's base and at
+  each of the three commits, with no disk cache, on x86-64 and natively on
+  the Jetson with its Qt applications, so every object compared was compiled
+  in that run. After each build every output on disk was hashed: 8,897 files
+  on x86-64 and 8,909 on the Jetson.
+  For each output that differs, the comparison names the action that made it
+  and says whether a changed file reaches that action. The tools are on the
+  development hosts' shared home, under `~/.hstream-parity/amdcal/w17/tools/`:
+  `snap.sh`, `gatecmp.py`, `line0.sh`.
+- **The nine headers.** No object, archive, library or program differs, in
+  either configuration. Fifteen outputs do, and no compiler or linker made
+  any of them. Nine are the headers themselves, which Bazel links into the
+  output tree under the library's include prefix. Six are the lists of files
+  of the three tests that are given the pin's files, which name nine more,
+  and they grow again with each of the next two commits. 225
+  compilations declare one of the nine as an input, and the build ran 121
+  actions again.
+- **The four sources.** With `__LINE__` fixed, each object is equal by `cmp`
+  before and after, in both forms the build makes of it, `.o` and `.pic.o`.
+  In the normal build twenty outputs differ beside those lists, the same
+  twenty in both configurations: the eight objects, the four dependency
+  lists of the two sources whose include moved, the library's two archives,
+  its shared object and the link to it, and four programs. `hstream-cli`
+  holds all four objects, and `hstream-ui`, `hstream-web-job` and
+  `uri_playlist_switch_test` hold `deepstream_dewarper_bin.o`. 39 other
+  programs name the library and are identical: 34 load its shared object,
+  and 5 hold none of the four objects.
+- **The version header.** `PipelineApp.cpp` is compiled for two targets,
+  `hstream-cli` and `pipeline_application_test_library`, so the one object is
+  three files. They differ, with `hstream-cli` and that library's two
+  archives, shared object and link, and nothing else does but the header
+  itself and the lists.
+  `hstream-cli --version` printed `deepstream-app version 7.1.0` before the
+  commit and prints `deepstream-app version 9.2.0` after it, on x86-64 and on
+  the Jetson.
+- **The Jetson's SDK has been 9.2.0** since December 2, 2026. This plan was
+  written against 9.1.1 and says so where it speaks of the Jetson. The
+  installed check therefore compares the fourteen on the Jetson too, and
+  they are the SDK's files there as on x86-64.
+- **The report** has thirteen of the fourteen as rows, with Apache-2.0 as
+  their own notice. The version header is too short to make a row. The
+  thirteen are untagged now, so the report follows them through the earlier
+  releases: each has all of its runs in its counterpart in all four.
+- **The licence check of a ROCm build reads the fourteen.** The pin's file
+  group names them for its tests, and no other ROCm target does. The check
+  passes because they no longer carry the tag, and it refuses the group by
+  name when a tagged file is put back.
+- **What could change a replaced file.** Nothing in the repository rewrites
+  one by itself: no hook, no script or test that applies `.clang-format`,
+  and the web contract fingerprints none of the fourteen. A person's tools
+  can, in three ways, and `--check` names the file in each.
+  `clang-format` with this repository's style changed thirteen of the
+  fourteen and all 72 of the pin's sources, and it is what once moved the two
+  includes in the old sources. A clone with `core.autocrlf=true` gave every
+  file the manifest hashes CR line ends: the fourteen, the pin's 73 and the
+  five patches. Since review, `.clang-format-ignore` names the fourteen and
+  the pin's sources, so `clang-format` 18 and later leaves one alone when it
+  is named on the command line, and `.gitattributes` marks those 92 files
+  `-text` and no other, so git converts no line end in them. An editor that
+  pipes a file through standard input under its name is not covered: 18.1.3
+  formats it all the same, and 21.1.8 prints nothing, so an editor that
+  writes the output back empties the file. `--check` names the file either
+  way. A file that gets a `replaces` line gets a line in each; with its line
+  taken out, the file is rewritten as before and `--check` names it. The
+  plan replaces no other file: the units after this one add `rebuilt`
+  lines, whose files keep this repository's layout and are not hashed, so
+  the two lists are complete. The third way stays: saving
+  `deepstream_preprocess.h` in an editor that follows `.vscode/settings.json`
+  adds the final newline that upstream's file does not have.
+- **What `--check` cannot name.** An edit of a replaced file that also
+  writes the file's new hash into the manifest. `--check` passes on it, and
+  so do both pin tests on a host without the SDK: the manifest is all they
+  have to compare with. `--compare` against a checkout that has the pinned
+  commit names the file, and so does the installed test on a host where
+  DeepStream 9.2.0 is installed. A change to the hash of a `replaces` line
+  is reviewed with one of those two.
+- **Residue: none.** `scripts/application_residue.py` puts every code line
+  of the thirteen in its base, before the unit and after it. The version
+  header's six code lines were 7.1's and are 9.2's.
+- **Performance**, which the owner made part of every unit's gate on
+  December 25, 2026, has one proof for each commit. The headers' commit
+  leaves every object the file it was. The sources' commit changes the line
+  numbers four objects print and nothing else in them. The version header's
+  commit changes `PipelineApp.o`, so [the reference run](reference-run.md)
+  was measured on the RTX 4090 at the unit's base and at its head, three
+  runs each: 77.336 and 77.321 frames per second at 7,216 MiB in the
+  standard memory profile, 68.666 and 68.567 at 4,876 MiB in the low one,
+  within the budget in both.
 
 ### Unit 3: rebuild the model's headers
 
