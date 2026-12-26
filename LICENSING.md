@@ -55,8 +55,15 @@ use those copies under the terms they received.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
-  lines that any C file can have, so it is taken to be HockeyMONStream's
-  own: it carries no notice and the default license applies.
+  lines that any C file can have. Two passages follow a sample's shape and
+  hold none of its lines: the end of `Start`, which unlocks, announces the
+  server in the frame of the sample's banner and returns as the sample's
+  `start_rtsp_streaming` does, and a parse that makes JSON-GLib's calls in
+  the order and with the variable names of the sample's
+  `nvds_c2d_parse_cloud_message`, which is also that library's documented
+  idiom. As far as these comparisons can tell the file holds no text of
+  NVIDIA's, so it is taken to be HockeyMONStream's own: it carries no notice
+  and the default license applies.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages

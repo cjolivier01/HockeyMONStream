@@ -1842,7 +1842,7 @@ planned, and no line took 9.2's text. What building it showed:
   own first version, 38 stand whole in the moved file, none of them in
   the import's file, and each first stands in its file after one of the
   nine. The other three are halves of two lines that `38b0229d8` (March 1,
-  2025) broke in two here. Of list 2's 25 lines in the thirteen, 22
+  2025) broke in two here. Of list 2's 26 lines in the thirteen, 23
   likewise, and three are the fourth half and the two lines of a comment
   that another commit of that day wrapped. The lists were not reworked for
   this.
@@ -1865,21 +1865,34 @@ planned, and no line took 9.2's text. What building it showed:
   itself, in that commit's parent, shares 610 with 7.1.0's sample and 343
   with the pinned commit's. None of its 22 functions has a name of the
   sample's eleven, and none of its string literals, 40 then and 56 now
-  outside the viewer's page, is one of the sample sink bins' 111. One line
-  is worded after the sample: it announces the server with `*** HStream:
-  WebRTC preview signaling on ... ***` where the sample announces `***
-  DeepStream: Launched RTSP Streaming at ... ***`.
+  outside the viewer's page, is one of the sample sink bins' 111.
+  Two passages follow a sample's shape and hold none of its lines. `Start`
+  ends as the sample's `start_rtsp_streaming` ends: it unlocks the
+  servers' mutex, announces the server in the sample's frame (`*** HStream:
+  WebRTC preview signaling on ... ***` where the sample has `***
+  DeepStream: Launched RTSP Streaming at ... ***`) and returns `TRUE`. And
+  the message handler parses with JSON-GLib's calls in the order, and with
+  the names `parser`, `data`, `size`, `error` and `object`, of the
+  sample's `nvds_c2d_parse_cloud_message` (`deepstream_c2d_msg_util.c`
+  86-99 in 7.1.0). That is also the library's documented idiom, and with
+  every name abstracted the longest stretch the file shares with that
+  sample file is 24 tokens, where this repository's own
+  `deepstream_c2d_msg_util.cpp`, which descends from it, shares 904 with
+  the pinned commit's and 953 with 7.1.0's.
   The 40 lines the script counts as the pinned commit's text in the file as
   it is are nine `#include` lines, the two ends of the page's raw string,
   seventeen lines that are `}`, `};`, `return;`, `return nullptr;` or
   `return FALSE;`, and twelve lines of
   GLib and JSON-GLib use (`json_parser_new`, `if (error) {`, `g_error_free`,
   `g_object_unref`, `g_clear_error`, and four `g_printerr` calls with this
-  repository's messages), each matched in a file it never came from. So the
-  file holds no text that descends from the sample's sink bin, as far as
-  these comparisons can tell, and it loses the tag with no notice, as
-  planned. The owner's earlier repository, out of which the sink bin was
-  moved here, has no file of this name in any commit of any branch, and
+  repository's messages). The script matches each in some file of the
+  pinned commit, none of them the sink bin; six of the twelve are in the
+  parse just named, and the script matches three of those in the sample's
+  `deepstream_c2d_msg_util.c`. So the file holds no text that descends
+  from the sample's sink bin, as far as these comparisons can tell, and it
+  loses the tag with no notice, as planned. The owner's earlier
+  repository, out of which the sink bin was moved here, has no file of
+  this name in any commit of any branch, and
   no file of its tree mentions WebRTC, at the commit the move left or at
   the tip of its working line: the signaling server was written here.
   That choice is this plan's own, and the owner's to overrule: were it
@@ -1917,9 +1930,10 @@ planned, and no line took 9.2's text. What building it showed:
   instructions differ in each form, 264 in all: `mov $N,%edx` or `mov
   $N,%r8d` on x86-64 and `mov wN, #N` on the Jetson, each with a number that
   is twelve more at the head. The 132 instructions of a form load 131
-  line numbers, one of them twice (`deepstream_c2d_msg_util.cpp:38` in the
-  base's numbering), and each is a line of the base's source that prints
-  it: 75 uses of `NVGSTDS_ERR_MSG_V`, 20 of
+  line numbers: one use, `deepstream_c2d_msg_util.cpp:50` (38 before the
+  unit), is loaded twice, in both forms and on both processors. Each is a
+  line of the base's source that prints it: 75 uses of
+  `NVGSTDS_ERR_MSG_V`, 20 of
   `NVGSTDS_LINK_ELEMENT`, 17 of `NVGSTDS_WARN_MSG_V`, 16 of
   `NVGSTDS_BIN_ADD_GHOST_PAD` and one each of `NVGSTDS_INFO_MSG_V`,
   `GST_DEBUG` and `GST_CAT_DEBUG`. The largest is 425, far below where an
@@ -1935,37 +1949,40 @@ planned, and no line took 9.2's text. What building it showed:
   what [the order](#the-order) says: 42 first-commit lines in six of the
   thirteen, 108 in `WebRtcSignaling.cpp`, and the same counts before the
   unit and after it. The script empties strings and measures no comment, so
-  the description has a second list, of what it cannot see: 32 lines that
+  the description has a second list, of what it cannot see: 33 lines that
   stand in a file's first version and in no release once strings and
   comments are kept. Five differ from a release's statement in a string
-  alone, 17 are comments, and ten are lines of two statements of the
+  alone, 17 are comments, and eleven are lines of two statements of the
   detector's bin that the script counts as text found elsewhere in 9.2.
-  19 of the 32 are in the caps filter that the first version put into the
+  20 of the 33 are in the caps filter that the first version put into the
   detector's bin, four in `print_pad_properties` of
   `deepstream_common.cpp`, seven in `WebRtcSignaling.cpp`, and two are
   commented-out lines. 42 more lines of the detector's bin stand in its
   first version and in no release as whole lines, and are a release's
   statements laid out otherwise.
-- **A line that a later commit re-wrapped is looked for by its tokens.** A
-  whole-line comparison cannot see a line of the first version that was
-  broken otherwise since, and the first form of the second list missed
-  one for that: `G_TYPE_INT,` in the caps filter's call, which the first
-  version had on one line with the argument after it. The unit's review
-  found it. So a code line that is no whole line of the first version or of
-  a release counts as the first version's when the tokens of its statement
-  stand there in order, and is then read with its statement like any
-  other. 285 lines of the thirteen are found this way. The statement of
-  284 is a release's: they are the sample's statements as `clang-format`
-  laid them out after the first version, and are set aside with the 42.
-  The 285th is that line, the tenth of the ten.
+- **The second list's rule, as the unit's review settled it.** A line
+  belongs when every token of it comes from a statement that the first
+  version has and no release has, whether or not the line alone also
+  stands whole in a release. The first form of the list compared whole
+  lines and missed two lines of the caps filter's call for it:
+  `G_TYPE_INT,`, which the first version had on one line with the argument
+  after it and a later commit broke in two, and `0,`, which releases have
+  as a line of their own. The unit's review found both. So a code line
+  counts when the tokens of its statement, strings kept, stand in order in
+  the first version and in no release. 285 lines of the thirteen are no
+  whole line of their first version or of a release and belong to a
+  first-version statement. The statement of 284 is a release's: they are
+  the sample's statements as `clang-format` laid them out after the first
+  version, and are set aside with the 42. The 285th is the first of the
+  two.
 - **What the two lists are not.** Together they are every line of the
-  fourteen that stands in a first version, whole or re-wrapped, and that
-  no release has as a line, as far as the comparison can tell. They are
-  not every line the first changes added. Compared line by line with
-  7.1.0's files, the five changed first versions have 136 lines of their
-  own: 38 are in list 1, 22 in list 2, 42 are the lines set aside, nine
-  are no whole lines of the head any more, and 25 are in neither list
-  because some release has the same line whole: `return;`, `}`, `0,`,
+  fourteen that comes from a statement or a comment which a first version
+  has and no release has, as far as the comparison can tell. They are not
+  every line the first changes added. Compared line by line with 7.1.0's
+  files, the five changed first versions have 136 lines of their own: 38
+  are in list 1, 23 in list 2, 42 are the lines set aside, nine are no
+  whole lines of the head any more, and 24 are in neither list, because
+  a release has the same statement, brace or comment: `return;`, `}`,
   `g_free(caps_str);`, `// assert(false);` and the like. And the 467 lines
   of `WebRtcSignaling.cpp` that its first commit carried in from the sink
   bin are in neither, because later commits wrote them there.
@@ -1978,9 +1995,9 @@ planned, and no line took 9.2's text. What building it showed:
   seventeenth is counted as a later commit's. It reads a line by itself
   where this list reads it with its statement, so eight lines of the caps
   filter's `gst_caps_new_simple` call are a release's text to it, one of
-  them but for its comment, and the line a later commit re-wrapped is no
-  candidate of its, because it takes whole lines of the first version. And
-  it has two `g_printerr` lines of
+  them but for its comment, and the two lines the review added are no
+  candidates of its, because it takes whole lines of the first version
+  that are no line of a release. And it has two `g_printerr` lines of
   `WebRtcSignaling.cpp` that this list leaves out: the file's first commit
   carried them in from the sink bin, where master's `8c5380100` had written
   them, so the history shows them being written.

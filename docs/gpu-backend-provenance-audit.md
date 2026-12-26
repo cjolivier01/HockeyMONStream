@@ -290,10 +290,12 @@ name replaced by one placeholder. Besides the notice it had been given, it
 shares with that file only lines any C file can have: `}`, `} else {`,
 `else`, `#endif`, `#else`, `return TRUE;`, `return FALSE;`, `NULL);` and
 `break;`, with one `(void)user_data;` in its first version and one
-`#include <unistd.h>` now. The earlier repository has no file of that name
-in any commit, and its tree mentions WebRTC nowhere, at the move or at its
-tip. The file lost the tag and carries no notice of its own, as the plan's
-own choice and the owner's to overrule. What
+`#include <unistd.h>` now. Two passages follow a sample's shape without its
+lines, the end of `Start` and a JSON-GLib parse; the plan's unit 5 says how.
+The earlier repository has no file of that name in any commit, and its tree
+mentions WebRTC nowhere, at the move or at its tip. The file lost the tag
+and carries no notice of its own, as the plan's own choice and the owner's
+to overrule. What
 the history cannot show being written in those fourteen is listed, line by
 line, in that unit's description, with the lines the measure cannot see
 because it empties strings and reads no comment.
