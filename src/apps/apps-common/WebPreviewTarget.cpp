@@ -220,6 +220,7 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
   rtp_gate_ = add(rtp_gate_create("rtp-gate", monitor_));
   if (!selected_ || !surface || !convert || !raw || !encoder || !parser || !au || !payloader || !rtp_gate_)
     return fail(error, "Required GPU H.264 preview element is unavailable; no software fallback exists");
+  encoder_ = encoder;
   for (const char* property :
        {"bitrate",
         "profile",
@@ -436,9 +437,17 @@ bool WebPreviewTarget::Active(GstPad* route, std::uint64_t operation) const {
 
 bool WebPreviewTarget::ResetMediaEpoch() {
   GstState state = GST_STATE_VOID_PENDING, pending = GST_STATE_VOID_PENDING;
-  return !active_route_ && signaling_.expired() &&
-      gst_element_get_state(bin_, &state, &pending, 0) == GST_STATE_CHANGE_SUCCESS && state == GST_STATE_READY &&
-      pending == GST_STATE_VOID_PENDING && monitor_->ResetMediaEpoch();
+  if (active_route_ || !signaling_.expired() ||
+      gst_element_get_state(bin_, &state, &pending, 0) != GST_STATE_CHANGE_SUCCESS || state != GST_STATE_READY ||
+      pending != GST_STATE_VOID_PENDING)
+    return false;
+  // Close the encoder's device and open it again: see the header for why a
+  // device that has encoded is not started a second time. Nothing streams into
+  // the encoder at READY, so its own state is changed without the bin's.
+  if (gst_element_set_state(encoder_, GST_STATE_NULL) != GST_STATE_CHANGE_SUCCESS ||
+      gst_element_set_state(encoder_, GST_STATE_READY) != GST_STATE_CHANGE_SUCCESS)
+    return false;
+  return monitor_->ResetMediaEpoch();
 }
 
 GstElement* WebPreviewTarget::ReplacePeer(std::uint64_t generation) {
