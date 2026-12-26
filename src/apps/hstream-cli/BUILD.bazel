@@ -970,6 +970,36 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# NVIDIA's side of the backend's identity with a CUDA whose two questions about a device are the test's own:
+# what the side makes of the thread's device, of its properties and of a question that fails, on a host of
+# any kind, and the runtime's record to the byte. dladdr and dlclose are the test's own too: the record where
+# the loader names no file, and the runtime's library closed once on each way out. Linked statically, as
+# backend_identity_test is, so that NVIDIA's side and the identity library are objects of the program and
+# take the program's functions.
+cc_test(
+    name = "backend_identity_device_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "BackendIdentity.h",
+        "BackendIdentityDeviceTest.cpp",
+        "DeepStreamBackendIdentity.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = ["-ldl"],
+    linkstatic = True,
+    deps = [
+        "//src/apps/apps-common:deepstream_apps_common",
+        "//src/libs/common:tensorrt_gpu_identity",
+        "//toolchains/jetson:cuda_runtime",
+        "@com_google_absl//absl/status:statusor",
+        "@deepstream//:deepstream_lib",
+        "@gstreamer",
+        "@local_cuda//:cuda",
+    ],
+)
+
 cc_test(
     name = "pipeline_runtime_paths_test",
     srcs = [

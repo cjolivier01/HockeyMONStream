@@ -328,11 +328,11 @@ void test_inference_runtime(const std::filesystem::path& scratch) {
     expect_equal(match[2].str(), id, "the unique id is CUDA's for device 0");
     expect_equal(match[3].str(), name.ok() ? *name : std::string(), "the name is device 0's");
   }
-  const auto lines = lines_of(output.err);
-  if (expect_equal(lines.size(), 1u, "one line on standard error:\n" + output.err))
-    expect(
-        std::regex_match(lines[0], std::regex("DeepStream TensorRT library: /.+")),
-        "standard error names the library's file: " + lines[0]);
+  std::smatch named;
+  if (expect(
+          std::regex_match(output.err, named, std::regex("DeepStream TensorRT library: (/[^\n]+)\n")),
+          "standard error is one line that names the library's file:\n" + output.err))
+    expect(std::filesystem::exists(named[1].str()), "the file it names is there: " + named[1].str());
 }
 
 // The refusal's other half: the runtime's library is found and lacks the function, or is not loaded at all.
