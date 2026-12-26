@@ -3384,11 +3384,14 @@ base under a window. Unit 14 has no Jetson session.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
-rule of the table, each behaviour of the recorder and each session file has
-a case; everything the table lets through has two kept recordings that show
-why; and 1,144 single edits each fail a case: 305 of the tool, 219 of the
-table, every one a table the reader accepts, and 620 of the sixteen session
-files, beside 39 more that the tool refuses to read.
+rule of the table, each behaviour of the recorder, each key of a session
+file's schema and each session file has a case; everything the table lets
+through has two kept recordings of one build and one session file that show
+why; and 1,322 single edits each fail the test: 578 of the tool, 299
+of them made on its syntax tree for the lines the third review round
+changed and 279 written by hand, 223 of the table, every one a table
+the reader accepts, and 521 of the sixteen session files, beside
+138 more that the tool refuses to read.
 
 Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
 in the Jetson configuration. The row's "Base against base compares equal"
@@ -3411,7 +3414,7 @@ and progress after a seek that names the topology from before it; all but
 the dropped acknowledgement, which needs a window, recorded again under the
 sessions as they are. On the Jetson the thirteen sessions it runs: 81
 recordings in round 1, all equal, 21 in round 2, 20 equal and one that the
-batch's time limit told the recorder to end, and 8 in round 3 of six
+batch's time limit told the recorder to end, and 9 in round 3 of six
 sessions as they are, the three desktop sessions among them, all equal.
 
 ### Unit 9: split `deepstream_apps_common`

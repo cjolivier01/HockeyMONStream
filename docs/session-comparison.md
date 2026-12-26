@@ -351,13 +351,14 @@ the recording.
 
 **A recorder that is told to end stops its application first, whenever the
 signal comes.** SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2 and
-SIGALRM are only noted where they arrive. Nothing is raised there, so the code that stops the application
-and writes the recording runs to its end, and a second signal changes
-nothing. The recorder looks at the note between steps, inside every wait and inside
-an idle, records the steps it did not come to as not reached, writes
-`recording.json` with the signal's name, begins no further recording, and
-exits with 128 plus the signal's number. A signal the caller already ignores
-stays ignored: under `nohup` that is the hangup.
+SIGALRM are only noted where they arrive. Nothing is raised there, so the
+code that stops the application and writes the recording runs to its end,
+and a second signal changes nothing. The recorder looks at the note between
+steps, inside every wait and inside an idle, records the steps it did not
+come to as not reached, writes `recording.json` with the signal's name,
+begins no further recording, and exits with 128 plus the signal's number. A
+signal the caller already ignores stays ignored: under `nohup` that is the
+hangup.
 
 A recorder that is killed outright runs no code. For that the application is
 started with the kernel's parent-death signal: the kernel kills it when the
@@ -479,7 +480,11 @@ scripts/session_comparison.py record \
   '...libnvdsgst_inferserver.so'`. The table drops what the scanner says by
   name, and keeps a complaint only where the application's own process
   makes it. So no recording has to be made first and thrown away for a new
-  directory; one has to be for a new engine cache.
+  directory; one has to be for a new engine cache. The recorder makes no
+  launch of its own to build the registry first: such a launch would be the
+  application's all the same, with nobody reading it, and GStreamer builds
+  the registry again whenever it finds its plugins changed, in a directory
+  that is not new too.
 
 Each recording is a directory `RECORDINGS/SESSION/N`:
 
@@ -1072,8 +1077,8 @@ way, the item says how.
   there. `desktop-stitched` and `desktop-camera` compared equal under each
   of the four edits that were recorded with a window, so no edit has yet
   been caught by either of the two.
-- **The recorder as it is has run under a window on the Jetson only**: three
-  recordings, one of each of the three desktop sessions as they are.
+- **The recorder as it is has run under a window on the Jetson only**: four
+  recordings, of the three desktop sessions as they are.
 - **Units 13, 15, 17 and 18 record the desktop sessions.** Each of them
   records its base under a window first, on a host with a desktop session,
   with the recorder as it is, and compares base against base before it
@@ -1157,7 +1162,7 @@ The recorder changed five times that day. Which recorder made what:
 | The fourth | A session may set three variables only; the recorder ends what the application left in a session of its own | 26 of the base, two of each of the thirteen sessions without a window, and 104 with the edits e to h below |
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
-| The seventh, as it is now | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 8 on the Jetson, and this round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, and what a refusal says, none of which is in a recording |
+| The seventh, as it is now | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and this round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, and what a refusal says, none of which is in a recording |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
@@ -1295,8 +1300,8 @@ stopped the application and wrote the recording with the signal's name, the
 wait it was in and the four steps after it not reached.
 
 **Round 3**, the recorder and the sessions as they are, under the Jetson's
-own display: two recordings each of `keys` and `seek`, and one each of
-`mute`, `desktop-play`, `desktop-stitched` and `desktop-camera`. All 8 ran to
+own display: two recordings each of `keys`, `seek` and `desktop-play`, and
+one each of `mute`, `desktop-stitched` and `desktop-camera`. All 9 ran to
 their session's end, and each is equal to its session's first. They are the
 first recordings of the three desktop sessions by the recorder as it is,
 and the Jetson's first of `keys` with its seek to five minutes in. Their
