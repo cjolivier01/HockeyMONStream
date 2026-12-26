@@ -344,6 +344,65 @@ std::vector<std::string> Read(
 }
 } // namespace
 
+LayoutBox MapLayoutBox(LayoutBox cell, LayoutBox source, LayoutBox target) {
+  LayoutBox result{};
+  for (int axis = 0; axis < 2; ++axis) {
+    const auto edge = [&](int pos) {
+      return target[axis] + ((pos - source[axis]) * target[axis + 2] + source[axis + 2] / 2) / source[axis + 2];
+    };
+    result[axis] = edge(cell[axis]);
+    result[axis + 2] = edge(cell[axis] + cell[axis + 2]) - result[axis];
+  }
+  return result;
+}
+
+absl::StatusOr<std::string> AlignedReadingProfile(const std::string& profile, LayoutBox target) {
+  const auto parsed = ReadingLayout::Parse(profile);
+  if (!parsed.ok())
+    return parsed.status();
+  if (parsed->cells.empty() || target[0] < 0 || target[1] < 0 || target[2] < 1 || target[3] < 1 ||
+      target[0] > parsed->width - target[2] || target[1] > parsed->height - target[3])
+    return absl::InvalidArgumentError("Keep the alignment inside the scoreboard.");
+  LayoutBox source{parsed->width, parsed->height, 0, 0};
+  for (const auto& cell : parsed->cells) {
+    source[0] = std::min(source[0], cell.x);
+    source[1] = std::min(source[1], cell.y);
+    source[2] = std::max(source[2], cell.x + cell.w);
+    source[3] = std::max(source[3], cell.y + cell.h);
+  }
+  source[2] -= source[0];
+  source[3] -= source[1];
+  auto doc = Json::Parse(profile);
+  auto fields = doc.Get("fields");
+  for (const auto& field : fields.Keys()) {
+    auto formats = fields.Get(field.c_str());
+    for (const auto& pattern : formats.Keys()) {
+      auto format = formats.Get(pattern.c_str());
+      for (const char* role : {"digits", "dots", "dark_dots", "blank_digits"}) {
+        if (!format.Has(role))
+          continue;
+        auto boxes = Json::Array();
+        for (const auto& value : format.Get(role).Items()) {
+          const auto a = Integers(value, 4, 0, 4096);
+          auto rect = Json::Array();
+          for (int n : MapLayoutBox({a[0], a[1], a[2], a[3]}, source, target))
+            rect.Append(n);
+          boxes.Append(rect);
+        }
+        format.Set(role, boxes);
+      }
+      formats.Set(pattern.c_str(), format);
+    }
+    fields.Set(field.c_str(), formats);
+  }
+  doc.Set("fields", fields);
+  auto text = doc.Dump();
+  const auto valid = ReadingLayout::Parse(text);
+  if (!valid.ok())
+    return valid.status();
+  return text;
+}
+
 absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
   try {
     Require(text.size() <= 65536, "Scoreboard profile exceeds 64 KiB");

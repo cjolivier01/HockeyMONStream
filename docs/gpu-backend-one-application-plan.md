@@ -192,7 +192,12 @@ hand.
 
 - **Unit 8** ([the session comparison](#unit-8-the-session-comparison)) is not built.
 
-- **Unit 9** ([split `deepstream_apps_common`](#unit-9-split-deepstream_apps_common)) is not built.
+- **Unit 9** ([split `deepstream_apps_common`](#unit-9-split-deepstream_apps_common)) is built.
+  It split the application's common library into its model, its parsers and
+  its shared bins, which build for both backends, and NVIDIA's sides. No
+  source changed. In an NVIDIA build the library's dependents are compiled
+  by the commands they were, every object is the bytes it was, and
+  `hstream-cli` holds the library's objects in another order.
 
 - **Unit 10** ([three fenced libraries](#unit-10-three-fenced-libraries)) is built.
   It makes `common:utils`, `scoreboard:source_segment_clock` and
@@ -1898,7 +1903,8 @@ tag. The provenance report, regenerated, lists the fourteen with Apache-2.0
 as their own notice, as far as each makes a row.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The ROCm
-set, which compiles none of these yet. Residue to show: none.
+set, which compiled none of these until
+[unit 9](#unit-9-split-deepstream_apps_common). Residue to show: none.
 
 **As built**, on December 25, 2026: the three commits, each measured by
 itself, and after them commits that change no input of a compilation: the
@@ -1950,7 +1956,8 @@ What building it showed, for the units that use the same measures:
   thirteen are untagged now, so the report follows them through the earlier
   releases: each has all of its runs in its counterpart in all four.
 - **The licence check of a ROCm build reads the fourteen.** The pin's file
-  group names them for its tests, and no other ROCm target does. The check
+  group names them for its tests, and no other ROCm target did until
+  [unit 9](#unit-9-split-deepstream_apps_common). The check
   passes because they no longer carry the tag, and it refuses the group by
   name when a tagged file is put back.
 - **What could change a replaced file.** Nothing in the repository rewrites
@@ -2044,11 +2051,13 @@ Checks: `--check` with seventeen `rebuilt` lines, the sixteen that were
 planned and the one of `deepstream_dsfieldmask.h`. 37 files carried the tag
 then. The
 licence check passes a scratch ROCm target that names the seventeen as its
-headers. That target cannot compile them yet: `deepstream_app.h` pulls in
-64 first-party headers. `configurator.h` among them includes
+headers. That target could not compile them then: `deepstream_app.h` pulls
+in 64 first-party headers. `configurator.h` among them includes
 `pipeline_utils.h`, which a ROCm build has since unit 10, and others belong
-to the application's library, which a ROCm build leaves out until unit 9
-splits it. The seven SDK headers the seventeen include are all pinned.
+to the application's library, whose headers a ROCm build has since
+[unit 9](#unit-9-split-deepstream_apps_common) split it:
+`application_header_test` compiles `deepstream_app.h` on both backends. The
+seven SDK headers the seventeen include are all pinned.
 
 Gate: every NVIDIA deliverable hash-equal to base, both configurations: a
 header's notice and its line numbers reach no object. If one differs, the
@@ -2285,7 +2294,8 @@ tag after this unit alone, and 8 with unit 5. The licence check passes
 scratch ROCm targets that name the nineteen.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The
-ROCm set, which compiles none of these yet.
+ROCm set, which compiled none of these until
+[unit 9](#unit-9-split-deepstream_apps_common).
 
 **As built**, on December 25, 2026: one commit for the nineteen, one for
 two lines that took the pinned commit's text, and one for the documents;
@@ -2412,7 +2422,7 @@ What building it showed:
   and the application's two parsers 13 each. The other sixteen bases are
   the same bytes at both commits, and every line records the pinned
   commit's file.
-- **A ROCm build** compiles none of the nineteen, and none of its outputs
+- **A ROCm build** then compiled none of the nineteen, and none of its outputs
   was hashed. Bazel's query of `//...` under ROCm at the unit's base and at
   its head, with no build, names 12,156 outputs, and 22 of them are made by
   an action with another definition. Seven belong to each of the three
@@ -3362,7 +3372,356 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 9: split `deepstream_apps_common`
 
-Not built. Its row is in [the order](#the-order).
+Built. Files: the `BUILD.bazel` of `src/apps/apps-common`, of
+`src/apps/int8-calib-builder` and of `src/apps/hstream-cli`, one build macro,
+`bazel/source_partition.bzl`, and two new tests. No source and no header of
+the library changed.
+
+`//src/apps/apps-common:deepstream_apps_common` was one NVIDIA-only target of
+40 sources and 31 headers. It is four targets:
+
+| Target | Builds for | Holds |
+| --- | --- | --- |
+| `deepstream_apps_model` | both | 30 headers: the configuration structs the parsers fill and the bin structs the builders fill, with the declarations of both. No source |
+| `deepstream_apps_parsers` | both | 17 sources: the sixteen YAML group parsers of `deepstream-yaml/` and `deepstream_config_file_parser.cpp` |
+| `deepstream_apps_bins` | both | 17 sources: the helpers every bin builder uses, the builders of the sample's bins and the cloud messages' parser |
+| `deepstream_apps_common` | NVIDIA | 6 sources: NVIDIA's sides. It links the two parts that hold sources and publishes the library's 31 headers under its own name, so every dependent gets what it got |
+
+**The parsers.** `deepstream_config_yaml.cpp`, which has the path helpers the
+others call, the fifteen group parsers beside it (dewarper, analytics, the
+example element, inference, image saving, the message consumer and converter,
+the on-screen display, preprocessing, segmentation, sinks, sources, the stream
+mux, the tiler, the tracker) and the key-file parser. They call each other,
+`hm::interpolation_method_from_string`,
+`hm::detection::ReadTileInferenceSettings` and
+`hm::utils::set_config_from_yaml`, which are portable libraries', and nothing
+of the bins, of NVIDIA's sides or of the SDK.
+
+**The shared bins.** Six helpers: `deepstream_common.cpp`,
+`deepstream_perf.cpp`, `deepstream_streammux.cpp`,
+`deepstream_video_converter.cpp`, `ProgramTrackColors.cpp` and
+`NativeSinkSchema.cpp`, which is only assertions that hold
+`program:sink_schema` to the model's sink numbers. Ten builders of the
+sample's bins: `deepstream_audio_classifier_bin.cpp`,
+`deepstream_dewarper_bin.cpp`, `deepstream_dsanalytics.cpp`,
+`deepstream_dsexample.cpp`, `deepstream_osd_bin.cpp`,
+`deepstream_preprocess.cpp`, `deepstream_secondary_gie_bin.cpp`,
+`deepstream_secondary_preprocess.cpp`, `deepstream_segvisual_bin.cpp` and
+`deepstream_tiled_display_bin.cpp`, which make their elements by factory name
+and call GStreamer. And `deepstream_c2d_msg_util.cpp`, which parses a cloud
+message and the sensor list. On AMD the one application is to refuse those
+features by name (seam 9), so there the builders are linked and not run. Of
+the SDK the seventeen call one function, `gst_buffer_get_nvds_batch_meta` in
+`deepstream_perf.cpp`, which the pin's library defines. They call
+`is_hstream_lossless_nvstreammux` of the mux both backends build, and nothing
+of the parsers or of NVIDIA's sides. `deepstream_video_converter.cpp` still
+names NVIDIA's converter as the default, which unit 15 cuts.
+
+**NVIDIA's sides**, and what keeps each there:
+
+| Source | Compiles under ROCm today | Why it is NVIDIA's | Until |
+| --- | --- | --- | --- |
+| `deepstream_source_bin.cpp` | No: `cuda_runtime_api.h`, and it carries the tag | NVIDIA's decode, seam 1 | Stays (choice 6) |
+| `deepstream_sink_bin.cpp` | No: `cuda_runtime_api.h`, and it carries the tag | NVIDIA's encode, seam 3 | Stays (choice 6) |
+| `deepstream_primary_gie_bin.cpp` | No: `TiledInference.h` is the NVIDIA-only `:tiled_inference`'s | The detector's bin, seam 6: AMD gets a builder of its own | Unit 25 |
+| `deepstream_tracker_bin.cpp` | Yes | It defines `create_tracking_bin`, which seam 6 gives an AMD side. In a shared part only a dependency it lacks refuses it today, and with that named the application's debug category does | Unit 25 |
+| `deepstream_c2d_msg.cpp` | Yes | It calls `nv_msgbroker_connect`, `nv_msgbroker_subscribe`, `nv_msgbroker_disconnect`, `NvDsSRStart` and `NvDsSRStop`, which the pin does not define: a ROCm program that links the shared bins as a shared object stops at them | Seam 9. Unit 13 takes its callers out of the shared files, and it stays NVIDIA's |
+| `deepstream_dsfieldmask.cpp` | Yes | One of the four shared files. It calls `hm::gpu_preview::register_elements` and `renderer_available`, the sink bin's `link_webrtc_rtp_src_to_sink` and `render_playback_realtime`, and the source bin's `link_uri_source_audio_src` | Cuts 17 and 21. Unit 22 compiles it for AMD |
+
+The six call the shared bins (`link_element_to_tee_src_pad`,
+`create_dewarper_bin`, `video_converter_element_name`), and no shared part
+calls them, so the four targets make no cycle and a shared part names no
+NVIDIA-only target. Whether each compiles under ROCm was tried, each alone in
+a scratch target.
+
+**The headers.** Thirty are the model. The thirty-first,
+`UriPlaylistDiscovery.h`, declares one function of the source bin, and only
+that source and its test include it: it is NVIDIA's. The build file names the
+31 once, in the order the library named them. The model publishes the thirty,
+and the label that kept the library's name publishes all 31, as the library
+did: an NVIDIA source finds each header in the directory it found it in, and a
+part's source and a ROCm build find the same files under the model's name.
+`gst_plugin_properties.h` is also the header of `:gst_plugin_properties`, as
+it was before: `deepstream_dsfieldmask.h` includes it by its bare name, which
+a compiler looks for beside the including header. The model depends on the
+SDK's headers through `//src/libs/dsbase:deepstream`, which is the installed
+SDK on NVIDIA and the pin on AMD, on `program:video_converter`,
+`program:archive_interpolation` and `common:fs`, and on GLib, GStreamer and
+yaml-cpp.
+
+**What an NVIDIA build compiles.** The old label names the library's 39
+dependencies in the library's order, behind the two parts. The parts have no
+header and take what they need as `implementation_deps`, which hands a
+dependent their objects and no directory. So the six sources of NVIDIA's sides
+and every source of a dependent are compiled by the action that compiled them
+before the split: of the 2,454 compile actions both commits have on x86-64,
+2,382 have the command line they had, argument for argument, and on the Jetson
+2,380 of 2,452. The 72 that differ are the 34 moved sources', two each, an
+object and its position-independent twin, and the 4 of the two tests this unit
+gives other dependencies. A moved source is compiled against what its part
+depends on, which is less than the library did. The define
+`-D_GLIBCXX_USE_CXX11_ABI=1` is gone: the pinned `@hm` gave it to every user
+of the library, and it is the compiler's default. A parser names 16
+directories with `-I` where it named 150, 14 with `-iquote` where it named 40,
+and 8 with `-isystem` where it named 49; a shared bin 22, 18 and 10. The
+numbers are the same on x86-64 and on the Jetson. The directories it keeps
+with `-iquote` and `-isystem` stand in the order they had, yaml-cpp and
+GStreamer among them. The ones it keeps with `-I`, this repository's and the
+SDK's, do not all: a part reaches the SDK's headers, `gst_plugin_properties`
+and `common:fs` through the model, ahead of its other dependencies, where the
+library met `tile_inference`, `sink_schema` and the mux's directories first,
+and an order of `deps` that gave the library's back would have a part name
+targets whose headers it does not include. The options are the library's, word
+for word: the parts keep its `copts`. Without them the 68 objects are the same
+bytes today; they stay, so that a moved source's line differs only by what the
+split takes from it. Each of the 68 objects is the bytes it was. Each of the
+68 dependency files names the files it named, in the order it named them, once
+the model's directory is read as the library's: 68 of 68 on x86-64 and 68 of
+68 on the Jetson.
+
+**The build file holds the rules' sources.** The three source lists are named
+once, and under the three rules that hold sources the build file calls
+`source_partition` (`bazel/source_partition.bzl`). It reads what each rule was
+given as `srcs`, and the package does not load unless each of the directory's
+sources that the library had is in the `srcs` of exactly one of the three, and
+they compile nothing else. A link would not say: it takes the first of two
+definitions, and nothing asks for a source that defines no symbol, as
+`NativeSinkSchema.cpp` defines none. It reads the rules and not the lists, so
+a source put into one rule beside its list stops the load too, and it reads
+them on either backend, the old label included, which a ROCm build loads and
+leaves out. A `select` of two branches in one of the three `srcs` stops the
+load, because it would hide what a configuration compiles. One with a default
+alone does not: Bazel hands the macro its list, and the check reads that list
+as it reads any other.
+
+It is a check at load time and not a test, for what the two ways to read
+configured targets in a test cost. A rule that takes its dependencies' `srcs`
+needs an aspect, and an aspect in the build changes what
+`bazel cquery 'rdeps(//..., TARGET)'` answers. A test with such a rule was
+written first, and with it in the build the query named 516 tests and programs
+for the model under ROCm, where four reach it, and as many for a library below
+the parts; under CUDA it named 652 where 78 reach the model. The ROCm number
+is of the query as this unit's lists of dependents ask it, with ROCm's options
+written out and without the aspect that `--config=rocm` has of its own, the
+licence check's. Asked with `--config=rocm` as `.bazelrc` writes it, the query
+names 658 tests and programs for the model with no such test in the build,
+1,633 labels in all where 7 reach it, and so does a query without that aspect
+when it is asked of a Bazel server that has answered one with it.
+`--noinclude_aspects` gives the four each time. Bazel's `genquery` loads every
+branch of every `select` below its scope, the installed SDK's among them, and
+stops on a ROCm host, which has no SDK.
+
+**What no check holds of the split.** Which list a source is in: the three
+lists are the statement of which source is shared, and there is nothing to
+hold a statement to. A shared source moved to NVIDIA's list is still in the
+`srcs` of exactly one rule, so the package loads, and the old label links all
+three rules, so a program that links it has the source either way. Under ROCm
+each of the 34 was moved so in turn. For nine the tests of the parts stop at a
+name the moved source defines: `deepstream_config_yaml.cpp`,
+`deepstream_msgconv_yaml.cpp`, `deepstream_sink_yaml.cpp`,
+`deepstream_streammux_yaml.cpp`, `deepstream_config_file_parser.cpp`,
+`ProgramTrackColors.cpp`, `deepstream_common.cpp`, `deepstream_streammux.cpp`
+and `deepstream_video_converter.cpp`. For the other 25, twelve parsers and
+thirteen bins, the package loads and the tests pass, and
+`deepstream_dsexample.cpp` so moved passes the check of the target kinds as
+well. And a copy: `source_partition` reads the rules it is told of, so a
+source compiled by a fourth rule as well as by its part loads. Taken out of
+its part for that rule it does not.
+
+**Four header targets.** `encoder_dimensions_headers`,
+`detector_preprocessing_check_headers` and `hm_gpu_preview_headers` in
+`src/apps/apps-common` and `bf16_engine_headers` in
+`src/apps/int8-calib-builder` each name one header of an NVIDIA-only library
+for a file both backends compile: `EncoderDimensions.h`,
+`DetectorPreprocessingCheck.h`, `HmGpuPreview.h` and `Bf16Engine.h`. The
+library keeps the header among its own and is the rule it was, so what
+compiles against it is compiled as it was; `bf16_engine` has its second
+header, `EnginePrecision.h`, as before. `EncoderDimensions.h` includes
+`EncoderDimensionFit.h`, `HmGpuPreview.h` includes `PreviewCaptureReceipt.h`
+and `RinkMiniMapOptions.h`, and the other two include abseil's status: all
+portable. No header's content changed. `configurator.cpp` includes the first,
+`PipelineApp.cpp` the second and third, and `TensorRtModelCache.h` the fourth.
+That is what the paragraph "What unit 22 needs" was waiting for:
+`TensorRtModelCache.h` included the BF16 builder's header, and
+`PipelineApp.cpp` included `HmGpuPreview.h`, from targets a ROCm build leaves
+out, and each of those headers has a target a ROCm build can name now.
+
+**Tests.** `sink_interpolation_parser_test` took the whole library for two
+parsers, and `player_analytics_routing_test` for two functions of a header:
+they depend on the parsers and on the model now and lost their kind.
+`deepstream_apps_parts_test` is new: every header of the model and the four
+headers in one source, both compiled parts linked as shared objects, so that a
+name one of them leaves to NVIDIA stops the link; one stream mux group parsed
+as YAML and as a key file to the same struct; that group given to
+`hstreamlosslessmux` through `set_streammux_properties`; and the tee helper,
+the converter's name and the track colours. `application_header_test` is new:
+`deepstream_app.h`, with `configurator.h` behind it, compiles with the model,
+the three libraries of unit 10 and the four header targets, and nothing of
+NVIDIA's sides. So the structs the application holds by value, `AppCtx`,
+`NvDsPipeline` and `NvDsConfig`, compile for AMD since units 3, 9 and 10. All
+four run on both backends. The other tests that name the library stay
+NVIDIA-only: each builds one of NVIDIA's bins, compiles `configurator.cpp` or
+loads NVIDIA's `libnvdsgst_videoprep.so`.
+
+**The measure for NVIDIA: every object equal, link order moved.** `//...` was
+built at the unit's base and at its head in one clone and one output root with
+no cache, on x86-64 and natively on the Jetson with its Qt applications. All
+80 objects of the library, the 40 and their position-independent twins, have
+the SHA-256 they had, each in the target that compiles it now, and so has
+every other object. On x86-64 8,672 of the base's 8,923 outputs are
+byte-identical, and 136 stand under another name: the 34 moved sources'
+objects and dependency files. What differs is 115: 72 lists of a target's
+files; the dependency files of the two tests this unit edits, which name the
+model's directory; the library's two archives and its shared object with the
+build's link to it, which hold 6 of the 40 objects where they held all; and 37
+linked programs. A link names the library's objects as one group in the order
+of its sources, which is alphabetical. By part that order is fifteen runs, so
+no split by what a source is keeps it, and a split that kept it would be
+fifteen targets chained. The head names the same objects in three groups.
+Where a program's objects keep their order it is the same bytes: in a
+development build the desktop and `hstream-web-job` are. `hstream-cli` is not,
+nor is one test fixture; 33 tests that load the library as a shared object
+name two more, and the two tests this unit edits name a part where they named
+the library. With a package's link options, which give the linker archives,
+`hstream-cli`, the desktop and `hstream-web-job` differ. No plugin differs
+either way.
+
+Each of the 40 linked or archived outputs that differ on x86-64 was made again
+from the head's files with the base's command, the moved objects taken from
+where the head has them: every one is the base's file, byte for byte. So the
+two commits' outputs differ by the order and grouping of the same objects and
+by nothing else. Each was then compared with the head's by symbol: 38 are the
+same, the two archives by their members, and the other 2 are the two tests
+this unit edits. In `hstream-cli` that is 16,213 symbols, 11,608 functions
+whose instructions are equal once a call or an address is compared by what it
+names, and 1,010 data objects. The library's shared object is compared with
+the head's three together. The two tests this unit gives other dependencies
+are not held to the base: they are run instead. The package's three programs
+pass both checks as well. On the Jetson 8,684 of 8,935 outputs are
+byte-identical and 136 stand under another name, and the same 115 differ,
+`hstream-cli` and the test fixture among them. The 40 relinked are the base's
+bytes, and by symbol 38 are the same, the two archives by their members, and 2
+are the edited tests. An aarch64 link writes three more things by where code
+lands, and the comparison reads through each: an instruction moved into a
+veneer for an erratum of the Cortex-A53 (12 in the base's `hstream-cli` and 16
+in the head's), an `adrp` written as an `adr` where its page is near, and the
+order of the offset table's slots. In `hstream-cli` 60,216 adds, loads and
+stores on a page are compared by what they reach; 435 more, whose page
+register the comparison did not follow, differ in their low twelve bits alone
+and are set aside, so a wrong low twelve bits there would not be seen. The
+comparison by symbol does not read padding, the linkage table's stubs, unwind
+tables or exception tables, and it reads an unnamed constant or jump table
+only by its section and first sixteen bytes; the relinked files are the
+complete statement.
+
+**NVIDIA's manual targets.** `//...` names no target tagged `manual`, so the
+hardware tests are in none of those lists. They were listed from Bazel:
+`bazel query` for every rule with the tag, `cquery` of exactly those for the
+ones the configuration builds, and `cquery`'s `rdeps` among them for the ones
+whose dependencies reach the library, one of its parts or a library with a
+header target. Under CUDA 310 rules carry the tag at the head and 312 at the
+base, the two more being wrapper rules of the two tests that lost their kind.
+The configuration builds 210 of them (212), 49 reach the library or a part
+(50), 18 of them tests and programs, and 69 with the libraries that have a
+header target (71). On x86-64 all 210 and 212 were built, head after base, in
+the gate's root: of the base's 5,644 outputs 5,476 are byte-identical, 136
+stand under the parts' names and 32 differ. Every compile output is the same,
+2,406 of them. The 11 linked outputs that differ, with the library's 2
+archives, are the six hardware tests that name the library,
+`archive_codec_policy_gpu_test`, `configurator_guard`,
+`source_camera_playback_test`, `hstream-cli` and the library's shared object:
+all 13 made again with the base's command are the base's bytes, and the 11 are
+the same by symbol. One target does not link at either commit, with the same
+message: `configurator_scoreboard_uri_test`, an undefined
+`nppiResize_8u_C4R_Ctx` in a plugin's library. On the Jetson the lists have
+the same numbers, and the 69 and 71 that reach the library, a part or a
+library with a header target were built: of the base's 5,172 outputs 5,004 are
+byte-identical, 136 stand under the parts' names and 32 differ; every compile
+output is the same, 2,256 of them; the same 11 linked outputs and 2 archives
+differ, all 13 made again are the base's bytes, the 11 are the same by symbol,
+and the same one target does not link at either commit. The six that name the
+library directly were run on the RTX 4090 at base and head, one run a side,
+each test alone: all six pass at both. `hm_gpu_preview_test` ran without a
+window, for want of an X session on that host, so the cases that draw were
+skipped at both.
+
+Because a deliverable differs, the reference run was measured at base and
+head. On the RTX 4090: 77.327 against 77.339 frames per second and 7,216 MiB
+both in the standard profile, 68.958 against 68.952 and 4,876 MiB both in the
+low one, within the budget in each. Those runs were of an earlier commit of
+the branch. They stand for this head because the files they loaded are this
+head's: `hstream-cli` and the plugins, built at the head in the clone that was
+measured, have the SHA-256 they had, on the RTX 4090's host and on the Jetson.
+On the Jetson the rule's half is not met. With the reference run's command the
+base's own `hstream-cli` took a GPU fault a few seconds after its first batch,
+two tries of two ([Seen along the
+way](gpu-backend-parity-design.md#seen-along-the-way)), so there was no base
+to hold a head to; the head made no frame with the archive either, its one
+launch with it having built the detector's engine and been ended by the stall
+watchdog before a first batch. What stands in its place is the objects' and
+the relinked files' equality above, and one measure that is not the reference
+run: with `FAKE` in place of the 4K archive and the cropper's scoreboard off,
+20 s of video three times a side gave 7.868 against 7.799 frames per second,
+which `compare` holds, with noise floors of 12.8% and 11.8% on a host that
+other work shares. It cannot show a loss under that floor, and it shows
+nothing of the encoder. The Jetson's half of the rule is owed. The fault was
+found since in the SDK's converter on the GPU, and the Jetson converts every
+archive on VIC now ([Stitched archive
+resolution](stitched-archive-resolution.md)); the reference run has still to
+be made there, base and head of this unit on a master with that change. The
+CUDA suite ran at the unit's first cut: 429 of 430 tests pass, and
+`runtime_worker_test` missed a time limit once beside other builds, passes
+alone three times, and its outputs are the base's bytes. No suite was run at
+the base, so that one test is held by those two facts and not by a base's
+result. It stands for this head because every test program but three is that
+commit's file, byte for byte, and the three, tests of the parts, were run
+again. The target kinds hold in both configurations.
+
+**The measure for AMD.** Built the same way under ROCm, with
+`hstream-cli-streaming` beside `//...`, the base from nothing in an empty
+output root and then the head: all 8,458 outputs of the base are
+byte-identical at the head, the two CLIs, the desktop and the plugins among
+them, and 214 are new, of 13 targets. No compile line of the 2,110 both
+commits have changed, and every one of the 6,446 outputs of the manual targets
+a ROCm build has, the AMD hardware suites among them, is made by the same
+action. The licence check read every file the new targets name and passed.
+Single edits fail the check that holds them: a kind put back on a part or on a
+header target, a part given an NVIDIA-only dependency, each of NVIDIA's six
+sources moved into the shared bins, a source dropped or named twice, a source
+in two of the rules, in none or compiled beside its list, a header target
+given its library, and an edit of each behaviour the new test holds.
+
+Not done here: none of the four shared files builds for AMD;
+`deepstream_dsfieldmask.cpp` stays in NVIDIA's target until its cuts. Nothing
+a ROCm build ships links the parts. The converter's default and the sample
+features' refusal by name are units 15 and 13.
+
+#### What unit 22 has to do with these targets
+
+Unit 22 links the application for AMD. These targets ask four things of it.
+
+1. Name the model beside the parts. `deepstream_apps_parsers` and
+   `deepstream_apps_bins` take the model as `implementation_deps`, so a target
+   that names a part gets its objects and none of its headers. The AMD
+   application's target names `deepstream_apps_model` with them, as the tests
+   of the parts do.
+2. Keep NVIDIA's branch on the old label. `deepstream_apps_common` publishes
+   the 31 headers under its own name and names the library's 39 dependencies
+   in the library's order behind the two parts, which is what leaves every
+   compile line of an NVIDIA dependent as it was. An NVIDIA target that named
+   the model and the parts in its place would be compiled by other lines, as
+   the two tests this unit edits are.
+3. Give a source that one backend compiles a rule of its own, with that
+   backend's kind, and name the rule to `source_partition` as one more part,
+   as the old label is the rule of NVIDIA's six. The check takes any number of
+   rules. It refuses a `select` of two branches in the `srcs` of any of them,
+   and a new `deepstream_*.cpp` of this directory, or a new source under
+   `deepstream-yaml/`, that is in none of them, so a `select` inside one of
+   the three needs the check changed first.
+4. Publish `UriPlaylistDiscovery.h` from a target a ROCm build can name before
+   a file both backends compile includes it. It is the old label's alone: the
+   model publishes the other thirty, and today only the source bin and its
+   test include it.
 
 ### Unit 10: three fenced libraries
 
@@ -3486,7 +3845,8 @@ Built. It is the first of the eleven cuts. Files: `ApplicationStartup.h`,
 beside `PipelineApp.cpp` in `src/apps/hstream-cli`; `PipelineApp.cpp` and
 `PipelineApp.h`; three tests with their targets,
 `ApplicationStartupTest.cpp`, `ApplicationLaunchTest.py` and
-`ApplicationLimitLengthTest.cpp`; and two comments in
+`ApplicationLimitLengthTest.cpp`, and a case in
+`PipelineSeekAdmissionTest.cpp`; and two comments in
 `src/libs/stitching/LoadSnapshotScratch.h` and `.cpp` that said where two of
 the moved functions were.
 
@@ -3778,12 +4138,14 @@ A line number this document gives for the file, which is of `a565d5625`, is
 `:5537-5541` and `:9669` stand at `:5229-5233` and `:9361`, and `main`'s
 answer at `:11062-11064` stands at `:10753-10755`.
 
-**The tests.** Three targets of `src/apps/hstream-cli`, NVIDIA-only, in the
-ordinary suite. None needs a GPU, a pipeline or a game. Where a host has an
-NVIDIA device, the first launch of `application_launch_test` that reaches
-GStreamer opens it for a moment, because the plugin scanner loads
-DeepStream's plugins: 386 MiB were seen on the RTX 4090 for a fraction of a
-second, which a memory peak measured beside it can show.
+**The tests.** Three targets of `src/apps/hstream-cli` are new, and a fourth
+that the application had, `pipeline_seek_admission_test`, has a new case.
+All four are NVIDIA-only and in the ordinary suite. None needs a GPU, a
+pipeline or a game. Where a host has an NVIDIA device, the first launch of
+`application_launch_test` that reaches GStreamer opens it for a moment,
+because the plugin scanner loads DeepStream's plugins: 386 MiB were seen on
+the RTX 4090 for a fraction of a second, which a memory peak measured beside
+it can show.
 
 - `application_startup_test` is NVIDIA's side and the helpers it calls,
   linked without the application. It copies itself into a made-up tree and
@@ -3817,8 +4179,17 @@ second, which a memory peak measured beside it can show.
   no plugin, which is what this code did before it moved; a rejected subtree
   that cannot be read does not end the walk; a name with a directory is
   executed as it is and not handed to a shell; a temporary directory in
-  which nothing can be made ends the launch. A launch that does not end in
-  30 s is a failed expectation and the test's end.
+  which nothing can be made ends the launch. Every launch has a temporary
+  directory of its own under its case's tree, so that a start-up whose
+  candidates for the cache all fail leaves nothing in the host's. And the
+  test holds: the cache of last resort is made under sixteen lengths of the
+  temporary directory in a row; an entry of a rejected name is passed over
+  before anything is asked about it, a link to itself among them; and a
+  start-up that is given no arguments at all, a count without a name or a
+  name without a count prepares, marks the environment and executes nothing,
+  which the test's copy asks of `StartUp` itself, since Linux 5.18 gives a
+  program that is started with no arguments an empty name. A launch that
+  does not end in 30 s is a failed expectation and the test's end.
 - `application_launch_test` launches the built `hstream-cli`, the two sides
   of the seam together, in trees it makes under its temporary directory: a
   hard link to one copy of the program where a Bazel output tree or an
@@ -3853,6 +4224,23 @@ second, which a memory peak measured beside it can show.
   program's own and are the ones called: after its five cases of whole
   seconds, which pass with either side, the test checks that its own side
   was asked five times and what it last gave, and fails there without.
+- `pipeline_seek_admission_test` is the application's object with a test's
+  access to it. Its new case asks the functions that keep a timed run's
+  books what the limit comes to there, with no pipeline that plays: when the
+  watchdog is armed, which is for a limited run that neither calibrates nor
+  is the detection benchmark before its first frame
+  (`reset_playback_timing_state`), and that progress is a position later
+  than the last, for a limited run alone (`record_timed_run_progress`); that
+  a minute without progress stops a limited run and no other, and that the
+  minute starts over while the cropper waits for an operator, with an
+  element of the test's own for the cropper (`check_for_interrupt`); that
+  the horizon of a limited run whose sources give no duration is the limit
+  (`playback_horizon_ns`); that a limited run and a playlist report the
+  position their outputs completed and any other run asks its pipeline
+  (`collect_progress_metrics`); and what the outputs' observer makes of a
+  picture: counted for a limited run or a playlist, with its batch; a
+  limited run's progress; and the stop asked for at the limit, or at a
+  clip's end before it (`observe_processed_output`).
 
 **What the tests hold: one sweep.** Two lists of single edits made by hand,
 162 by the tests' author and then 24 by another hand, each found branches
@@ -3871,32 +4259,54 @@ string literal changed; each `continue` and each `break` removed. In the
 moved file each integer and each character literal is changed too, because
 the second list found branches by changing a `1`. That is 544 mutants, 441
 of the moved file and 103 of the 40 places, listed on December 26 at 05:44
-PST, before the first was built. Each was built at the tests' commit
-`14ceb5ab9` on `ripper`, which builds NVIDIA's configuration and has no
-NVIDIA device, and run against the three tests, the cheapest first, four at
-a time, each test under a time limit of 300 s and a memory cap of 4 GB.
+PST, before the first was built. The script makes no edit of a declaration's
+initializer, of the value a function returns last, of an argument of a call,
+of the order of two statements or of arithmetic, so eight of the lines the
+unit touched in `PipelineApp.cpp` have no mutant: the two `#include` lines,
+the option table's entry, three arguments, the horizon's copy of the limit
+and what `read_stdin_char` returns (`:52`, `:60`, `:3893`, `:1357`, `:4089`,
+`:4236`, `:4711`, `:5232`). Each mutant was built at `ad28db09f`, which is
+the tests as they are with master `f62785010` merged in, and run four at a
+time, each test under a time limit of 300 s and a memory cap of 4 GB, in a
+process namespace of its own where it can write the sweep's directory, a
+`/tmp` of its own and nothing else; the unedited tests passed there first.
+The moved file's mutants were run against `application_startup_test`, and
+the 40 places' against `pipeline_seek_admission_test` and
+`application_limit_length_test`, on `monster`. Every mutant those tests left
+standing was then run again on `ripper`, which builds NVIDIA's configuration
+and has no NVIDIA device, against the same tests,
+`application_limit_length_test` and `application_launch_test`, which opens
+such a device for a moment where a host has one.
 
 | | The moved file | The 40 places |
 | --- | --- | --- |
 | Mutants | 441 | 103 |
 | Do not build | 0 | 0 |
-| Fail a test | 387, each at `application_startup_test` | 27: 10 at `application_limit_length_test` and 17 at `application_launch_test` |
+| Fail a test | 392, each at `application_startup_test` | 69: 42 at `pipeline_seek_admission_test`, 10 at `application_limit_length_test` and 17 at `application_launch_test` |
 | Pass every test, with the bytes of the unedited build: the same program | 3 | 0 |
-| Pass every test | 51 | 76 |
+| Pass every test | 46 | 34 |
 
-In all 414 fail a test, 130 pass every test and 0 do not build. A mutant
-that fails is one that some test tells from the code: the first test that
-fails ends it. One that passes every test is told from the unedited build by
-the bytes of the application, of the test that compiles the moved file and
-of the test library; where those are the same the mutant is the same
-program.
+In all 461 fail a test, 83 pass every test and 0 do not build. A mutant that
+fails is one that some test tells from the code: the first test that fails
+ends it. One that passes every test is told from the unedited build by the
+bytes of the application, of the test that compiles the moved file and of
+the test library; where those are the same the mutant is the same program.
 
-**What no check holds.** The sweep's 130 mutants that pass every test, by
-the lines they edit: lines of `DeepStreamApplicationStartup.cpp` where no
-file is named, and of `PipelineApp.cpp` as it stands since this unit. Each
-entry says what the lines are and what it would take to tell a mutant there
-from the code. None is called the same as the code, but the ones that have
-the unedited build's bytes.
+An outcome of a single edit can follow the length of a path, and the sweep
+met that at one place: with the terminator of the pattern that `mkdtemp` is
+given taken out (`:134`), what the call reads behind the pattern follows the
+pattern's length, and the mutant passed at 4 of every 16 lengths of the
+test's directory, until the case made the cache of last resort under sixteen
+lengths in a row, at one of which the allocator's block ends where the
+pattern does: at 32 lengths of that directory in a row the mutant now fails
+at each.
+
+**What no check holds.** The sweep's 83 mutants that pass every test, by the
+line each edit begins on: lines of `DeepStreamApplicationStartup.cpp` where
+no file is named, and of `PipelineApp.cpp` as it stands since this unit.
+Each entry says what the lines are and what it would take to tell a mutant
+there from the code. None is called the same as the code, but the ones that
+have the unedited build's bytes.
 
 - `:50`, `:52`, `:60`, 3 mutants, the same bytes: the other architecture's
   names (`aarch64`, `_solib_aarch64`) and the name of neither, which x86-64
@@ -3935,10 +4345,6 @@ the unedited build's bytes.
 - `:163`, 1 mutant: `!ec` in the walk's condition: a walk that fails is at
   its end by the library's rule. It would take an iterator that fails and is
   not at its end.
-- `:172`, 1 mutant: `continue` after a rejected subtree is not entered: the
-  entry itself is a directory, or has a rejected name, and neither is
-  staged. It would take an entry named `testutils`, `_objs` or
-  `_virtual_includes`, or ending in `.runfiles`, that is a library.
 - `:174`, 1 mutant: `ec ||` before the test for a regular file: the walk's
   condition has just found the code clear. It would take a statement between
   the two that sets it.
@@ -3961,9 +4367,10 @@ the unedited build's bytes.
 - `:300-301`, 3 mutants: the mux's choice fails, and its message: it fails
   only when the environment cannot be added to. It would take a process
   without memory for one more variable.
-- `:305`, `:381`, 7 mutants: the launch's own name as the program's path,
-  where the kernel does not name the program's file: the name, its absence,
-  and which argument it is. It would take a launch without `/proc`.
+- `:305`, `:381`, 6 mutants: the launch's own name as the program's path,
+  where the kernel does not name the program's file: its absence, and which
+  argument it is. A start-up that is given no name is held; these six need
+  the kernel's name gone. It would take a launch without `/proc`.
 - `:307`, 2 mutants: the working directory that cannot be read is given as
   none, and `select_runtime_paths` asks for it itself when it is given none.
   It would take a launch whose working directory is gone, in which both give
@@ -3971,29 +4378,40 @@ the unedited build's bytes.
 - `:321`, `:388`, 2 mutants: the overwrite flag of a `setenv` that is
   reached only when the variable is not set. It would take a variable that
   is set between the test and the call.
-- `:389`, 3 mutants: `argc > 0 && argv[0]` before the process is executed
-  again: a launch has a name, since Linux 5.18 gives one to a program
-  started with none. It would take a kernel before 5.18 and a launch with no
-  arguments at all.
-- `PipelineApp.cpp:1360-1361`, `:1621-1622`, `:1841`, `:2004`, 10 mutants:
-  the limit where a game's configuration is resolved and the pipelines are
-  made (`configureInstances`, `createPipelines`): the clip end's watchdog,
-  the end of a bounded source, the player scan's plan and its duration. It
-  would take a game with its calibration, and a GPU for the run:
-  `clip_length_test` and the sessions run these lines, and no mutant was run
-  under them.
-- `PipelineApp.cpp:4579-4580`, `:4592-4593`, `:4618-4619`, `:4632`, `:4710`,
-  `:4750`, `:5137`, `:5156-5157`, `:7533-7534`, `:8934-8935`, `:9250-9251`,
-  `:9666-9667`, `:9690`, `:9693`, 66 mutants: the limit in a running
-  pipeline: the timed run's progress and its watchdog, the frames a bounded
-  run holds, the horizon, the seek's clamp and the output's observer
-  (`reset_playback_timing_state`, `record_timed_run_progress`,
-  `bound_playback_frames`, `playback_horizon_ns`,
-  `collect_progress_metrics`, `check_for_interrupt`, `seek_runtime_impl`,
-  `handle_element_message`, `rewind_after_stitching_calibration`,
-  `observe_processed_output`). It would take a GPU and a game: the reference
-  run, the sessions and `clip_length_test` run these lines, and no mutant
+- `PipelineApp.cpp:1360`, `:1361`, `:1621`, `:1622`, `:1841`, `:2004`, 10
+  mutants: the limit where a game's configuration is resolved and the
+  pipelines are made (`configureInstances`, `createPipelines`): the clip
+  end's watchdog, the end of a bounded source, the player scan's plan and
+  its duration. It would take a game with its calibration, and a GPU for the
+  run: `clip_length_test` and the sessions run these lines, and no mutant
   was run under them.
+- `PipelineApp.cpp:4579`, `:9666`, 2 mutants: `!player_frame_scan_ &&`: a
+  player scan arms no watchdog before its first observation, and the
+  outputs' observer leaves a scan's pictures to the scan. It would take a
+  player scan's object, which is made for a calibrated game from its saved
+  mask.
+- `PipelineApp.cpp:4618`, `:4632`, 10 mutants: which frames a bounded run
+  holds (`bound_playback_frames`): the count of pairs its cameras are given,
+  of the clip's length or else the limit's. It would take an application
+  context with its configurator, which is made by resolving a game's
+  configuration, and paired sources: the function asks the configurator
+  whether the run calibrates. `clip_length_test` and the sessions run these
+  lines, and no mutant was run under them.
+- `PipelineApp.cpp:7533`, `:7534`, 4 mutants: the seek's target clamped to
+  the limit (`seek_runtime_impl`). The two mutants that take the clamp away
+  leave a target that the clamp to the horizon bounds a few lines on, and a
+  limited run's horizon is its limit or less; the two that clamp a run
+  without a limit put its target at zero. It would take a seek that is
+  admitted in a pipeline that plays: `pipeline_runtime_control_test`, a
+  manual GPU test, seeks, and no mutant was run under it.
+- `PipelineApp.cpp:8934`, `:8935`, 4 mutants: the watchdog armed again when
+  a calibration that needs no restart completes (`handle_element_message`).
+  It would take the stitcher's completion message for a calibration whose
+  saved artifacts validate: a calibrated game.
+- `PipelineApp.cpp:9250`, `:9251`, 4 mutants: the watchdog armed again when
+  playback restarts after a calibration
+  (`rewind_after_stitching_calibration`). It would take pipelines that
+  calibrated and are restarted: a game and a GPU.
 
 And beside the sweep, which only makes the edits of its kinds:
 
@@ -4011,14 +4429,15 @@ And beside the sweep, which only makes the edits of its kinds:
   ended with status 1 and a horizon of 8 ns.
 
 **Measure.** Master `6994a8a76` against the code commit `4b0095fbf`, and the
-tests of `f65e5f6e1` and then of `14ceb5ab9` on it. Three hosts built:
-`ripper` (x86-64, for the comparisons of outputs and objects, the probe, the
-single edits and the sweep), `monster` (x86-64, the RTX 4090: the suite, the
-reference run and the sessions ran its own build of the same commits) and
-`stubby` (the Jetson, natively); `rocky` built for ROCm. What shows that the
-application does the same is the unoptimised comparison, the suite, the
-sessions, the probe and the tests; what shows that it is as fast is the
-reference run and the start-up's times.
+tests of `f65e5f6e1`, of `14ceb5ab9` and then of `78b3eb9c3` on it. Three
+hosts built: `ripper` (x86-64, for the comparisons of outputs and objects,
+the probe, the single edits and the sweep), `monster` (x86-64, the RTX 4090:
+the suite, the reference run and the sessions ran its own build of the same
+commits, and the sweep's first pass ran there) and `stubby` (the Jetson,
+natively); `rocky` built for ROCm. What shows that the application does the
+same is the unoptimised comparison, the suite, the sessions, the probe and
+the tests; what shows that it is as fast is the reference run and the
+start-up's times.
 
 - *Built.* `//...` and one more target, at the base from nothing with no
   cache and then at the code commit, in one clone and one output root, every
@@ -4106,12 +4525,25 @@ reference run and the start-up's times.
   Jetson. The suite has the 439 ids of the run before it: 429 pass, 8 are
   skipped, and 2 fail in that run and pass alone five times of five,
   `dsfieldmask_load_existing_mask_test` and `runtime_worker_test`, neither a
-  test of this unit, in a run beside other tasks' builds. `hstream_ui_test`,
-  which holds the desktop's launch, passes at each. `clip_length_test`, the
-  manual GPU test of which frames a bounded run publishes, passes at base
-  and code commit, and its ten cases print the same counts. Under ROCm 374
-  pass and 63 are skipped at the code commit, and the target kinds hold in
-  both configurations.
+  test of this unit, in a run beside other tasks' builds. At `ad28db09f`,
+  the merge that holds the tests of `78b3eb9c3`, which adds cases to
+  `application_startup_test` and to `pipeline_seek_admission_test` and
+  changes no source of the application, the four tests pass ten times each
+  on `monster`, with 85 launches in `application_startup_test` and 58 in
+  `application_launch_test` by their own count each time, and three times
+  each natively on the Jetson, with the same counts. The suite at it on
+  `monster` has 443 ids: 435 pass and 8 are skipped. At master `f62785010`,
+  in the same place, it has the other 440: 431 pass, 8 are skipped, and one
+  fails in that run, `ui_diagnostics_test`, a test of the desktop that
+  passes at the merge and, alone, at master five times of five. The target
+  kinds hold at it in both configurations: of 1,352 rules a CUDA build has
+  1,194 and leaves out 157 as AMD-only and one by a constraint of its own,
+  and a ROCm build has 1,048 and leaves out 304 as NVIDIA-only.
+  `hstream_ui_test`, which holds the desktop's launch, passes at each.
+  `clip_length_test`, the manual GPU test of which frames a bounded run
+  publishes, passes at base and code commit, and its ten cases print the
+  same counts. Under ROCm 374 pass and 63 are skipped at the code commit,
+  and the target kinds hold in both configurations.
 - *The reference run*, `monster`, RTX 4090, three runs a side. Standard
   profile: 77.293 fps at the base and 77.318 at the head, with 7,347 MiB of
   device memory at both. Low profile: 69.007 and 69.111, with 5,007 MiB at
@@ -4139,29 +4571,31 @@ reference run and the start-up's times.
   from one launch to the next.
 - *Sessions*, `monster`, with the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
-  `f4101e257`, which was in review: the gate is recorded again with the tool
-  as merged. Ten recordings a side of `bounded-run`, `keys`, `clean`,
-  `version`, `backend`, `runtime-info`, `low-memory` and `archive`: the
-  base's ten are equal in every session and the head's ten are equal to
-  them, with no recording set aside. `version` is counted from a second set:
-  the first launch in a new scratch directory builds the GStreamer registry
-  and prints the plugin scanner's two warnings, at base and head alike, and
-  those two first recordings are equal to each other once the scanner's
-  process number and time are replaced. On the Jetson, three a side of the
-  seven without `archive`: the same. What the tool reads as any value was
-  read in the raw output: 300 pairs, 300 pictures and a horizon of 5 s in
-  each of the 40 recordings of `bounded-run` and `archive`, 180, 180 and 3 s
-  in the 20 of `low-memory`; in `keys`, 6 to 7 pictures between the last
-  progress record and the end that `q` makes, at base and head, and on the
-  Jetson 9 to 10 at the base and 10 at the head. The whole output of every
-  recording was compared too, by the lines only one side prints, with
-  numbers and paths replaced; that compares which lines are printed, not
-  their order or their count. On `monster` `backend`, `bounded-run`,
-  `clean`, `runtime-info` and `version` have no such line; `archive` has
-  three, `keys` two and `low-memory` four: a GStreamer complaint the tool's
-  page knows to come and go, and progress lines that differ in their bar or
-  their speed's second decimal. On the Jetson `bounded-run` has five and
-  `low-memory` one, all progress lines, and the five other sessions none.
+  `f4101e257`, which was in review. Once that tool is on master the sessions
+  are recorded once more with it, master at this unit's merge against the
+  commit before it, as a check after the merge. Ten recordings a side of
+  `bounded-run`, `keys`, `clean`, `version`, `backend`, `runtime-info`,
+  `low-memory` and `archive`: the base's ten are equal in every session and
+  the head's ten are equal to them, with no recording set aside. `version`
+  is counted from a second set: the first launch in a new scratch directory
+  builds the GStreamer registry and prints the plugin scanner's two
+  warnings, at base and head alike, and those two first recordings are equal
+  to each other once the scanner's process number and time are replaced. On
+  the Jetson, three a side of the seven without `archive`: the same. What
+  the tool reads as any value was read in the raw output: 300 pairs, 300
+  pictures and a horizon of 5 s in each of the 40 recordings of
+  `bounded-run` and `archive`, 180, 180 and 3 s in the 20 of `low-memory`;
+  in `keys`, 6 to 7 pictures between the last progress record and the end
+  that `q` makes, at base and head, and on the Jetson 9 to 10 at the base
+  and 10 at the head. The whole output of every recording was compared too,
+  by the lines only one side prints, with numbers and paths replaced; that
+  compares which lines are printed, not their order or their count. On
+  `monster` `backend`, `bounded-run`, `clean`, `runtime-info` and `version`
+  have no such line; `archive` has three, `keys` two and `low-memory` four:
+  a GStreamer complaint the tool's page knows to come and go, and progress
+  lines that differ in their bar or their speed's second decimal. On the
+  Jetson `bounded-run` has five and `low-memory` one, all progress lines,
+  and the five other sessions none.
 - *What no session does* was first shown by a probe of the built application
   at base and head, 58 launches a side with no pipeline started (9 answers
   and refusals, 15 forms of `-t`, 16 limits under the player scan, the
@@ -4174,22 +4608,26 @@ reference run and the start-up's times.
   field by field; and a launch under all the variables a desktop gives its
   runner at once, of which the tests hold the stale parent, the named cache
   and the named registry one at a time.
-- *The sweep*, `ripper`, at `14ceb5ab9`. 544 mutants made by a script and
-  listed before any was built: 414 fail a test, 0 do not build and 130 pass
-  every test, which are named by line under "What no check holds". Before it
-  there were two lists made by hand, and the cases they led to are in the
-  tests. The author's 162 edits ran at `37ab8a880`, a state of the tests
-  before `f65e5f6e1`, which adds one launch, the end for a launch that does
-  not end and the counts to it (22 lines added, 3 removed, tests only): 144
-  failed the test named for them, which stands since the tests only gained
-  checks; 17 passed the two tests of the start-up, the only ones they were
-  run against; one needs the GPU. The 24 by another hand ran at `e993b64b9`:
-  14 passed every test. With the cases of `14ceb5ab9` six of the 17 fail a
-  test, and so does each of the 14: the twelve of the moved file were run
-  again at that commit, and the two of `main`'s order at an earlier state of
-  its launch test, to which the commit only adds launches. The sweep's
-  counts take the place of both lists.
-- *After taking master.* Master was taken twice, each time by a merge
+- *The sweep*, at `ad28db09f`, on `monster` and then `ripper`, each test in
+  a process namespace of its own. 544 mutants made by a script and listed
+  before any was built: 461 fail a test, 0 do not build and 83 pass every
+  test, which are named by line under "What no check holds". The list was
+  run whole once before, on `ripper` at `14ceb5ab9`: 414 failed a test and
+  130 passed every test, and the cases of `78b3eb9c3` are for what a case
+  could reach of those. Before it there were two lists made by hand, and the
+  cases they led to are in the tests. The author's 162 edits ran at
+  `37ab8a880`, a state of the tests before `f65e5f6e1`, which adds one
+  launch, the end for a launch that does not end and the counts to it (22
+  lines added, 3 removed, tests only): 144 failed the test named for them,
+  which stands since the tests only gained checks; 17 passed the two tests
+  of the start-up, the only ones they were run against; one needs the GPU.
+  The 24 by another hand ran at `e993b64b9`: 14 passed every test. With the
+  cases of `14ceb5ab9` six of the 17 fail a test, and so does each of the
+  14: the twelve of the moved file were run again at that commit, and the
+  two of `main`'s order at an earlier state of its launch test, to which the
+  commit only adds launches. The sweep's counts take the place of both
+  lists.
+- *After taking master.* Master was taken three times, each time by a merge
   commit. The first is `a4b965551`, of master `b36954439`: documents, a
   skill and the pin's scripts. What a merge asks to be made again was made
   at `7ba2e52c5`, a state of that merge that differs from it in one
@@ -4208,7 +4646,33 @@ reference run and the start-up's times.
   configuration 10,917 of 11,193 have master's, 268 the tests' commit's, and
   8 are new, all of them of one test, `no_python_runtime_test`, whose list
   of runtime sources holds files of both sides; it was built and run at the
-  merge, and passes.
+  merge, and passes. The third is `ad28db09f`, of master `f62785010`: unit 9
+  of the one application and six other pull requests, 76 paths, with sources
+  and a build file of the application among them. Nothing conflicts: git
+  merges by itself the three files that both sides changed, the
+  application's build file, where master's `application_header_test` stands
+  beside the unit's tests, this document and `docs/game-storage.md`, and the
+  other 73 paths are master's files. At it the report is the committed
+  document, the rows are the same, and the same tests pass with the same
+  counts in both configurations. Under ROCm each of the merge's 10,997
+  outputs has master's action digest. Under the CUDA configuration 11,018 of
+  11,294 have master's and 48 that of the head before the merge; 228 are
+  new: outputs of the application's targets that are made of both sides'
+  files, and of `no_python_runtime_test`, which lists the runtime sources
+  and passes in the suite at the merge. The application's targets among them
+  were built at master, at the head before the merge and at the merge, in
+  one clone: each of their 78 objects at the merge is the bytes master has
+  for it or the bytes the head before has for it, the objects of
+  `PipelineApp.cpp`, of `DeepStreamApplicationStartup.cpp` and of the tests
+  among the latter, and `hstream-cli` and the application's test library,
+  which link both, are new. The command line of each of the 1,884 compile
+  actions that master has is master's at the merge, and those of the 18
+  compile actions of the unit's sources and tests are the head before's.
+  Compiled without optimisation, the objects of `PipelineApp.cpp` and of the
+  start-up are the same bytes at the merge as at the head before it, and
+  against master's they differ in the functions in which the code commit
+  differed from its base, the comparison's text line for line: 18 differ, 1
+  is only at master and 32 are only at the merge.
 
 Not done here: the desktop's own copy of the staging in `HStreamWindow.cpp`
 and the installed `run.sh` are as they were, and so is everything an AMD

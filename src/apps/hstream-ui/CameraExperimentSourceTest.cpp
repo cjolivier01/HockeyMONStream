@@ -11,6 +11,11 @@
 
 int main() {
   try {
+    // A reason is the status's sentence without its code; a status without one is still a reason.
+    const std::string sentence = CameraExperimentRinkMapReason(absl::FailedPreconditionError("Save a reviewed map"));
+    const std::string code_alone = CameraExperimentRinkMapReason(absl::Status(absl::StatusCode::kNotFound, ""));
+    if (sentence != "Save a reviewed map" || code_alone != "NOT_FOUND")
+      throw std::runtime_error("A rink map reason must be the status's sentence, or its code when it has none");
     hm::playtracker_replay::StitchingMedia media;
     auto resolve = [&](const std::string& yaml, bool automatic = false) {
       const auto result = ResolveExperimentStitchingSettings(YAML::Load(yaml), automatic, &media);
