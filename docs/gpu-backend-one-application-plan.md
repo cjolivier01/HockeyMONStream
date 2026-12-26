@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Three of its
+under "Route 1, if chosen". It is ahead of implementation. Its first three
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -23,7 +23,13 @@ fourteen files of the NVIDIA application the pinned commit's own, and with
 them `hstream-cli --version` says 9.2.0.
 [The third](#unit-3-rebuild-the-models-headers) rebuilds seventeen headers
 of the application on the pinned commit's files, and no output of an NVIDIA
-build that a compiler or a linker makes changes with it. No file of the
+build that a compiler or a linker makes changes with it.
+[The sixth](#unit-6-the-three-application-sources) is built as well: it
+records `deepstream_app.cpp`, `PipelineApp.cpp` and
+`deepstream_dsfieldmask.cpp`, which carried no notice, against the sample
+files they came from, and what changes in an NVIDIA build's objects is the
+line numbers those three print in their messages, twenty-four more.
+No file of the
 application builds for
 AMD yet. Everything merged up to December 24 was built as two
 applications, and [what the ROCm build does](amd-gpu.md) is unchanged by
@@ -52,6 +58,13 @@ unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under
 `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
 into the repository.
+
+[Unit 6](#unit-6-the-three-application-sources) put twenty-four lines ahead
+of the first line of `PipelineApp.cpp`, `deepstream_app.cpp` and
+`deepstream_dsfieldmask.cpp`, three of the four shared files. Every line
+number this document gives for one of the three is of the file as it was
+before, and the line stands twenty-four lower in the file now. Nothing else
+in them moved.
 
 ## Where the outline was wrong
 
@@ -433,6 +446,13 @@ idioms shared with files it never came from. `deepstream_dsfieldmask.cpp`
 shares 4% with `deepstream_dewarper_bin.c`, the pattern every bin builder
 follows.
 
+[Unit 6](#unit-6-the-three-application-sources) has rebuilt three of the
+eight: `deepstream_app.cpp`, `PipelineApp.cpp` and
+`deepstream_dsfieldmask.cpp`. The file the table names beside
+`deepstream_dsfieldmask.cpp` is the one that shares the most runs with it,
+not the one it came from. It is built on `src/deepstream_dsexample.c`, and
+unit 6 says why.
+
 ### Residue
 
 Residue is code that is in neither a release nor identifiably written here.
@@ -486,6 +506,10 @@ comparison, measured the same way:
   `deepstream_dsfieldmask.cpp` builds this repository's own bins. No release
   has a file like it, and it was 936 lines long when first committed. The
   other sixteen files hold 66 lines.
+  [Unit 6](#unit-6-the-three-application-sources) found what this measure
+  could not: the file began as the sample's `deepstream_dsexample.c` with
+  other names, and four of the fifteen functions of its first version
+  follow a sample's bin builder.
 - **`PipelineApp.cpp` has six.** Nothing that no release has is left of its
   own first version. The six are in the first version of another listed
   file.
@@ -1770,6 +1794,257 @@ line took 9.2's text. What building it showed:
   `copyright`, lists the seventeen. It cites `third_party/deepstream/LICENSE`,
   which the package does not stage. That is not this unit's to change: unit
   7 compares packaged trees.
+
+### Unit 6: the three application sources
+
+Files: `C/deepstream_app.cpp`, `C/PipelineApp.cpp` and
+`A/deepstream_dsfieldmask.cpp`, three of the four files both builds are to
+compile, none of which carried a notice; the manifest, the pin's
+`APPLICATION_FILES`, the two packages' build files, which export them,
+`LICENSING.md`, the report.
+
+1. Say what each of the three came from. No notice says it, and the table of
+   [untagged files](#untagged-files-that-need-the-same-treatment) names for
+   each the file that shares the most runs with it, which is another
+   question.
+2. Run the residue script on the three and put its ranges in the pull
+   request. By this document's tables it gives 296 lines, 290 of them in
+   `deepstream_dsfieldmask.cpp` and 6 in `PipelineApp.cpp`, and 294 as the
+   script counts since [unit 1](#unit-1-the-manifest-and-the-tools), with
+   36 earlier-only lines either way. The unit proceeds on the reading that
+   the residue is the owner's (choice 1): the description lists every such
+   line by file and line.
+3. Each of the three gets its base's notice, the change comment and its
+   `rebuilt` line, and is `Apache-2.0 AND GPL-3.0-or-later` (choice 3).
+   Nothing below the notice changes.
+4. A line that an earlier release has and 9.2 does not is tried one at a
+   time (choice 2), and takes 9.2's text only where the measure stays
+   equal.
+
+Checks: `--check` with twenty `rebuilt` lines. 37 files carry the tag, as
+before: none of the three carried it. The licence check of a ROCm build
+reads the three for the pin's file group and passes. No ROCm target
+compiles one of them.
+
+Gate: each object of the three equal by `cmp` with `__LINE__` fixed, both
+configurations, and in the normal build nothing differs but immediates. The
+ROCm set.
+
+**As built**, on December 25, 2026: one commit for the three sources, the
+manifest and the two build files, and one for the documents. The measure
+came out as planned, and no line took 9.2's text. What building it showed:
+
+- **What each of the three came from.** `deepstream_app.cpp` is the sample
+  application's `deepstream_app.c`. Its first version, `eb711b13f` of
+  December 20, 2024, is DeepStream 7.1.0's file but for one line, where the
+  name of a property differs inside a string. The file has been edited ever
+  since and more than half of its code is still the sample's: 9,530 of its
+  17,758 code tokens, 1,226 whole lines among them, stand in 55 blocks of
+  forty tokens or more that the pinned commit's `deepstream_app.c` has with
+  every string as written, and no line stands in such a block of a
+  release's file that is not a `deepstream_app.c`.
+  `PipelineApp.cpp` is the sample's `deepstream_app_main.c`. Its first
+  version, the same commit's file of that name, is 7.1.0's but for four
+  lines, each with a C++ cast added; `51e5c54d9` renamed it to `.cpp` and
+  `464ae9ff3` to `PipelineApp.cpp`. Little of the sample is left in it: of
+  11,233 lines, 36 stand whole in nine such blocks of the base, and 2% of
+  its runs are the base's. The 826 lines the script finds elsewhere in 9.2
+  are spread over 140 files, with no range longer than six lines, so no
+  second sample gave it a block.
+  `deepstream_dsfieldmask.cpp` has no file of its name in any release. It
+  began as the sample's bin builder `deepstream_dsexample.c` with other
+  names. Its first version here, `c84a55097` of February 28, 2025, is 936
+  lines and fifteen functions. It opens with the 7.1 notice with the years
+  2018-2024, which `deepstream_dsexample.c` has and `deepstream_dewarper_bin.c`
+  has not; it has the sample's two comment lines word for word; and its
+  builders for the stitcher, the field mask and the play tracker each hold
+  39 of the 52 statements of the sample's `create_dsexample_bin` in the
+  sample's order, with every string as written, once the sample's names are
+  put to theirs. A fourth builder, for the video-prep element then and for
+  the cropper now, holds 58 of the 76 statements of `create_dewarper_bin` in
+  the same way. The other eleven functions follow no function of the
+  samples. That first version arrived by the move
+  [unit 3](#unit-3-rebuild-the-models-headers) describes, and the owner's
+  earlier repository shows the file being made. That repository is private,
+  so a reader without it cannot follow what is cited from it. There commit
+  `640bfbc` of December 22, 2024 creates the file as 87 lines, of which 82
+  are lines of 7.1.0's `deepstream_dsexample.c` with `dsexample` put to
+  `dsfieldmask`. The play tracker's builder comes the same day (`ef4f334`)
+  and the stitcher's on February 15, 2025 (`136a686`), each as that builder
+  with other names; the video-prep builder comes on December 29, 2024
+  (`014b2ed`) and is made the dewarper's builder with other names on January
+  3, 2025 (`ca61aad`). Thirty-nine commits there write the file, and what
+  they leave on February 27, 2025 is byte for byte this repository's first
+  version. The other two files are there as well. The import of November
+  28, 2024 (`4585900`) holds both as 7.1.0's files. Two commits of December
+  15, 2024 leave one line of `deepstream_app.c` other than 7.1.0's, and the
+  second (`929a7d2`) is byte for byte this repository's first version. No
+  commit there changes `deepstream_app_main.c`, so the four casts came with
+  this repository's first commit of the file.
+- **`deepstream_dsfieldmask.cpp` is built on
+  `src/apps/common/src/deepstream_dsexample.c`. That is this plan's choice,
+  and the owner's to overrule.** The table of
+  [untagged files](#untagged-files-that-need-the-same-treatment) names
+  `src/deepstream_dewarper_bin.c` beside it, and the script and the report
+  still do: that is the file of the pinned commit that shares the most runs
+  of ten tokens with it, 4% of its runs, because the dewarper's builder is
+  the longer one and a changed name ends every run. It is not the file this
+  one began as. The file's first form was the example's builder alone, and
+  three of the four functions that follow a sample follow that builder. By
+  this plan's own rule a file that descends from a sample is rebuilt on its
+  counterpart. A line of the manifest names one base, and both files open
+  with the same sixteen lines at the pinned commit, byte for byte, so the
+  notice the file opens with is the same under either. What the choice
+  decides is the path that the second comment and the manifest's line name.
+  It is not one of the ten choices and was not made on the owner's word.
+- **The two comments.** Each of the three opens with its base's first
+  comment as the pinned commit has it, byte for byte, sixteen lines; an
+  empty line; the comment of six lines that the rebuilt headers have, with
+  the base's path on a line of its own; and an empty line. That is
+  twenty-four lines ahead of a file that had no notice, so every line of the
+  three stands twenty-four lower than it did. Nothing below changed: the
+  commit's diff of each source is those twenty-four lines.
+- **How NVIDIA was measured.** As in units 2 and 3: `//...` in one clone and
+  one output root with no disk cache, the unit's base built from nothing and
+  the unit's commit on top of it, on x86-64 and natively on the Jetson with
+  its Qt applications, and every output on disk hashed after each, 8,897
+  files and 8,909. 25 outputs differ, the same 25 in both. Six are the lists
+  of files of the three tests that are given the pin's files, which name
+  three more. Nineteen are what a compiler or a linker makes of the three
+  sources: nine objects, four archives, two shared objects and the two links
+  to them, and two programs, `hstream-cli` and `pipeline_graceful_stop_test`.
+  Of the 51 linked outputs below those objects the other 41 are programs
+  and tests that take no code of the three, `hstream-ui` and
+  `hstream-web-job` among them, and each is the file it was. The build
+  declares one of the three as an input of twelve compilations. `//...`
+  builds nine; the other three are position-independent variants of a
+  program's objects that nothing asks for. On x86-64 the manual test binary
+  `configurator_guard` compiles two of the sources once more, which makes
+  eleven objects there.
+  With `__LINE__` fixed at 0 for the three sources and for no other file,
+  the objects of base and head are equal by `cmp`: eleven of eleven on
+  x86-64 and nine of nine on the Jetson.
+  In the normal build each pair of objects was read section by section, and
+  instruction by instruction where an executable section differs. Every
+  section that is not executable is the same bytes, the symbol table among
+  them, so no function moved or changed its length. On x86-64, 100 of the
+  12,193 instructions of `deepstream_dsfieldmask.o` differ, 88 of the 8,069
+  of `deepstream_app.o` and 18 of the 161,346 of the program's
+  `PipelineApp.o`: each at the same address, with the same length, mnemonic
+  and relocation, in one immediate operand that is 24 larger. On the Jetson
+  it is 103 of 11,479, 88 of 8,616 and 18 of 148,865, each a `mov`. Those
+  are the lines the sources' messages print.
+- **A control.** A scratch commit, never part of the branch, is the base
+  with twenty-four empty lines ahead of each of the three sources and
+  nothing else. Its normal build makes the head's objects, byte for byte,
+  and each of its outputs is the head's but for the six lists. So the
+  head's build is the build of the base's code moved down by twenty-four
+  lines.
+- **`assert`, and the cross toolchain.** `-D__LINE__=0` does not reach an
+  `assert`: in C++ glibc's macro takes its line from `__builtin_LINE()`. The
+  x86-64 build and the Jetson's native build define `NDEBUG` when they
+  optimise, so the fourteen `assert` calls of `PipelineApp.cpp` and
+  `deepstream_dsfieldmask.cpp` are in none of the objects measured above.
+  The cross toolchain (`toolchains/jetson/BUILD.bazel`) does not define it.
+  Its sysroot is on `meshy` alone, and no cross build was made for this
+  unit. What one would show was tried in both configurations with the three
+  sources' asserts compiled in (`-UNDEBUG` for those three). With `__LINE__`
+  fixed, the objects of the two sources that assert differ between base and
+  head, in nine and in four `mov` instructions whose immediate is 24 larger,
+  on x86-64 and on the Jetson alike. With `__builtin_LINE()` fixed as well
+  (`-D__builtin_LINE()=0`) every object is equal. A later unit that compares
+  such a source where `NDEBUG` is not defined needs both definitions.
+- **Who reads those line numbers.** Nobody. The three print a line through
+  `NVGSTDS_ERR_MSG_V`, `NVGSTDS_WARN_MSG_V` and `NVGSTDS_INFO_MSG_V` of
+  `deepstream_common.h` (`** ERROR: <function:line>: `), through the macros
+  `deepstream_dsfieldmask.cpp` makes like them, and through an `assert`
+  where one is compiled in. No file of this repository and none of
+  HockeyMONWeb's matches that shape: the readers of the runner's output
+  anchor records of their own, and where a message is kept it is kept as
+  text.
+- **Residue.** The script, run on the 72 files of its list together, gives
+  the same counts at the head as at the base, with every line of the three
+  twenty-four lower: 294 first-commit lines, 290 in
+  `deepstream_dsfieldmask.cpp`, 4 in `PipelineApp.cpp` and none in
+  `deepstream_app.cpp`. This document's tables have 296. Two `#include`
+  lines of `PipelineApp.cpp` and one of `deepstream_dsfieldmask.cpp` are in
+  a header under the pinned commit's `includes/`, which the script reads
+  with `--upstream` and the tables did not, and one line of
+  `deepstream_dsfieldmask.cpp` comes in by the script's whole-line rule. Of
+  the 290, 278 are in the file's own first version and 12 in the first
+  version of `deepstream_dsfieldmask.h`. In three groups: 20 are lines of a
+  sample's bin builder with the names changed, 17 of `deepstream_dsexample.c`
+  and 3 of `deepstream_dewarper_bin.c`; 45 are whole lines the pinned commit
+  has, `}` nineteen times among them; and 225 are the rest, most of them in
+  the functions that follow no sample. The four lines of `PipelineApp.cpp`
+  are in the first version of `deepstream_source_bin.cpp`, and a commit on
+  master wrote them, `d00c285f0` of August 15, 2026: nothing that no release
+  has is left of the file's own first version. "First commit" means the
+  move for `deepstream_dsfieldmask.cpp`: the earlier repository's history
+  shows those lines being written from December 22, 2024 on, on top of the
+  renamed sample. The list was not reworked from it.
+- **The second list.** The script empties strings and reads no comment. A
+  second list holds first-version text that no release has as written and
+  that the script therefore counts as a release's or as a later commit's.
+  It was made in two passes. The first takes whole lines of the head that
+  stand whole in the file's first version and in no file of the pinned
+  commit, 7.1.0, 8.0.0 or 9.1.1. The second reads by tokens across line
+  breaks: a statement of the first version, of three tokens or more, that no
+  C or C++ file of those releases has is taken, the head's statements are
+  paired with such statements, and a head line all of whose code tokens come
+  from them is found; and it reads the head's comments as code, for a
+  statement that a later commit turned into a comment. Together they give,
+  beyond the script's list: in `deepstream_dsfieldmask.cpp` 34 code lines,
+  29 of which differ from a release's line only inside a string; 30 comment
+  lines, one of which, line 1200, is a statement of the first version that a
+  later commit turned into a comment; and 68 lines set aside, each a piece
+  of a statement whose own tokens a release has next to each other, as
+  `NULL);` is. In `deepstream_app.cpp` one line, 2248: the one line in which
+  the first version differs from 7.1.0. In `PipelineApp.cpp` none: each of
+  the four statements to which its first version added a cast stands, with
+  the cast, in another file of a release. The description has the list and
+  says what its rule cannot tell.
+- **Earlier only: 36 lines, and none takes 9.2's text.** 3 are in
+  `deepstream_dsfieldmask.cpp`, 24 in `PipelineApp.cpp` and 9 in
+  `deepstream_app.cpp`. 31 match by chance a file of 7.1 or 8.0 that this
+  code never came from and that 9.2 no longer has, the audio samples and
+  templates and an older mux library among them, or are the test
+  `#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)`. Five are the
+  base's text as 7.1 had it where 9.2 reads otherwise: the condition of the
+  latency measurement in `PipelineApp.cpp`, two lines; and three places of
+  `deepstream_app.cpp`, a print that 9.2 puts inside a condition, an
+  `} else {` ahead of which 9.2 sets one more property, and a condition to
+  which 9.2 adds a member this application's configuration does not have.
+  Each place got 9.2's text, one at a time, and the application was built
+  in both configurations with `__LINE__` and `__builtin_LINE()` fixed and its
+  objects compared with the head's. Three change an object and the fourth
+  does not compile, the same on x86-64 and on the Jetson. So all 36 stay,
+  and the description lists them.
+- **The licence check of a ROCm build** reads three more files for the
+  pin's file group, passes, and refuses the group by name when one of the
+  three is given the proprietary notice. A scratch library that names the
+  three as its sources passes it. The only target of a ROCm build that
+  names one of the three is the pin's file group, which compiles none.
+- **What holds a rebuilt file, and what does not** is as
+  [unit 3](#unit-3-rebuild-the-models-headers) says, and one of its limits
+  shows here: `deepstream_dsfieldmask.cpp` declared built on
+  `deepstream_dewarper_bin.c`, in its line and in its comment alike, passes
+  every mode of the check. That its base is the right file is kept by this
+  section and by review. `clang-format` with this repository's style leaves
+  the two comments as they are in all three.
+- **The report** states Apache-2.0 as the own notice of the three rows,
+  which read `none recognised` before, and gives each twenty-four more
+  lines. No share moves. It names `deepstream_dewarper_bin.c` as the closest
+  file of `deepstream_dsfieldmask.cpp`, as before: the report measures
+  runs, and the manifest records what a file is built on.
+- **Performance, and what does change for NVIDIA.** In the objects of the
+  three sources, 206 instructions on x86-64 and 209 on the Jetson load a
+  line number that is 24 larger, for a message. Every other instruction and
+  every byte of data of an NVIDIA build is what it was. Nothing can run
+  slower or take more memory for that, and nothing was measured on a GPU.
+  The messages of the three sources name lines twenty-four larger.
+  `LICENSING.md`, which a package installs as its `copyright`, lists the
+  three.
 
 ## What ships on AMD meanwhile
 

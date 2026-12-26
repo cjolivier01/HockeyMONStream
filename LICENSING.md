@@ -44,6 +44,13 @@ use those copies under the terms they received.
 - Fourteen files of the NVIDIA application are NVIDIA's published
   Apache-2.0 files and no longer carry the tag. They are listed under
   [DeepStream application files](#deepstream-application-files).
+- Three sources of the NVIDIA application are built on NVIDIA's published
+  Apache-2.0 files: `src/apps/hstream-cli/deepstream_app.cpp`,
+  `src/apps/hstream-cli/PipelineApp.cpp` and
+  `src/apps/apps-common/deepstream_dsfieldmask.cpp`. None of the three
+  carried a notice. Each descends from a sample of NVIDIA's, opens with that
+  sample file's notice and then says that HockeyMONStream changed it. They
+  are listed under [Files built on NVIDIA's](#files-built-on-nvidias).
 - Seventeen headers of the NVIDIA application are built on NVIDIA's
   published Apache-2.0 files. Each opens with its upstream file's notice and
   then says that HockeyMONStream changed it. Sixteen of them carried the tag.
@@ -110,6 +117,23 @@ are under this repository's default licence, so the file as a whole is
 each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
 paths are from the root of NVIDIA's repository.
 
+Three of the files listed are sources that carried no notice before, and
+each is built on the sample file it came from. `deepstream_app.cpp` and
+`PipelineApp.cpp` began as the sample application's `deepstream_app.c` and
+`deepstream_app_main.c`: their first versions in this repository's history
+are DeepStream 7.1.0's files but for one line and for four.
+`deepstream_dsfieldmask.cpp` has no file of its name upstream. It began as
+the sample's bin builder `deepstream_dsexample.c` with its names changed,
+and it is built on that file, although `deepstream_dewarper_bin.c` is the
+file of the pinned commit that shares the most code with it by the measure
+of `scripts/application_residue.py`: one of its functions follows that
+file's builder. The two open with the same notice at the pinned commit,
+byte for byte, and a line of the manifest names one file. Which of the two
+it names is the plan's own choice and the owner's to overrule. The three
+upstream files are C, the three built on them are compiled as C++, and the
+upstream files are the same bytes at `2a77198174`, the commit upstream's tag
+`v9.2.0` names now.
+
 A script holds less of such a file than the file says.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
 build configuration, holds that the file's first comment states Apache-2.0,
@@ -120,7 +144,7 @@ comment is the upstream file's first comment byte for byte and that the
 recorded hash is that file's. Nothing holds the sentence that says
 HockeyMONStream changed the file, or the words about the changes' licence: a
 second comment cut down to the path passes both. Nothing holds that the file
-named is the right one either. Sixteen of the seventeen are built on the file
+named is the right one either. Sixteen of the seventeen headers are built on the file
 of the pinned commit
 that shares the most code with them, by the measure of
 `scripts/application_residue.py`, and that was read off its output by hand.
@@ -136,6 +160,7 @@ reading the two side by side.
 | `src/apps/apps-common/deepstream_config_file_parser.h` | `src/apps/common/includes/deepstream_config_file_parser.h` |
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
 | `src/apps/apps-common/deepstream_perf.h` | `src/apps/common/includes/deepstream_perf.h` |
@@ -146,9 +171,11 @@ reading the two side by side.
 | `src/apps/apps-common/deepstream_sources.h` | `src/apps/common/includes/deepstream_sources.h` |
 | `src/apps/apps-common/deepstream_streammux.h` | `src/apps/common/includes/deepstream_streammux.h` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
+| `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
+| `src/apps/hstream-cli/deepstream_app.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
 
-Two of the seventeen are built on one upstream file,
+Two of the seventeen headers are built on one upstream file,
 `deepstream_dsexample.h`: the header of that name, and
 `deepstream_dsfieldmask.h`, whose first version was that sample header with
 its names changed and this project's own bins added. One part of
@@ -156,9 +183,10 @@ its names changed and this project's own bins added. One part of
 That file opens with the same notice at the pinned commit, byte for byte, and
 a line of the manifest names one file.
 
-Fifteen of the sixteen upstream files are the same bytes at `2a77198174`, the
-commit upstream's tag `v9.2.0` names now. `deepstream_streammux.h` has one
-more struct member there. The manifest records the pinned commit's file.
+Fifteen of the headers' sixteen upstream files are the same bytes at
+`2a77198174`, the commit upstream's tag `v9.2.0` names now.
+`deepstream_streammux.h` has one more struct member there. The manifest
+records the pinned commit's file.
 
 ## DeepStream MIT sample material
 

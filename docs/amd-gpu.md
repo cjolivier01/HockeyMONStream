@@ -1194,6 +1194,13 @@ else such a change touches, and any shared element, library or plugin,
 keeps the lock-step rule as written
 ([what ships meanwhile](gpu-backend-one-application-plan.md#what-ships-on-amd-meanwhile)).
 
+Unit 6 of the plan is built as well: three sources of the NVIDIA application
+that carried no notice, `deepstream_app.cpp`, `PipelineApp.cpp` and
+`deepstream_dsfieldmask.cpp`, open with the notice of the sample file each
+came from and say that they were changed here. An AMD build still compiles
+none of them. The pin's file group names them, for the manifest's check,
+which reads them.
+
 Both columns describe the default ROCm CLI, which plays a launch on one of two
 runners: the shared graph when the launch records telemetry, when its stitched
 output is rotated after stitching, when it draws or reads a scoreboard without

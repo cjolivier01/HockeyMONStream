@@ -54,6 +54,14 @@ byte for byte, under Apache-2.0.
 With them `hstream-cli --version` prints "deepstream-app version 9.2.0" in
 place of 7.1.0. That line, and the line numbers four of the sources print in
 their error messages, are all that an NVIDIA build runs differently.
+Three sources of the application that carried no notice,
+`deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
+are built on the sample files they came from, as that commit has them: each
+opens with its file's Apache-2.0 notice and says that it was changed here,
+and nothing below the notice changed. The line numbers those three print in
+their messages are twenty-four larger, and nothing else that an NVIDIA build
+runs changed with them. A ROCm build names the three in the pin's file group
+alone, which reads them and compiles none.
 Seventeen of its headers are built on that commit's files: each opens with
 its file's Apache-2.0 notice and says that it was changed here. One of them,
 `deepstream_dsfieldmask.h`, shares almost no run of code with any release
@@ -1868,8 +1876,10 @@ reformatting does not hide it.
   `deepstream_source_bin.cpp` (5,694 lines) are in the sample's file, and that
   is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,446) it is 27% and
   80%.
-- Untagged files overlap too. `deepstream_app.cpp` has no notice and shares
-  53% of its runs with the sample. In the videoprep base,
+- Untagged files overlap too. `deepstream_app.cpp` had no notice and shares
+  53% of its runs with the sample; since
+  [unit 6](gpu-backend-one-application-plan.md#unit-6-the-three-application-sources)
+  it is built on the sample's file and says so. In the videoprep base,
   `hmcustomlib_factory.hpp` shares 80% with the video template's header,
   `hmcustomlib_base.hpp` 58% and `CustomAlgorithmBase.cpp` 45%.
 

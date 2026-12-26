@@ -226,6 +226,28 @@ gives each its closest 9.2 file and its residue, and rebuilds each on that
 file before an AMD build compiles it. What serves NVIDIA's closed elements,
 and the sample-like programs, stay on NVIDIA's side.
 
+[Unit 6](gpu-backend-one-application-plan.md#unit-6-the-three-application-sources)
+rebuilt three of the eight on December 25, 2026: `deepstream_app.cpp`,
+`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`. None carried a notice.
+Each opens now with the Apache-2.0 notice of the file of the pinned 9.2
+commit it is built on and then says that it was changed here and from which
+file, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them.
+Their text is what it was, and the report's shares for them do not move.
+The first two are built on the file this audit's measure finds closest,
+which is the file each began as: the sample application's `deepstream_app.c`
+and `deepstream_app_main.c`, 7.1.0's but for one line and for four when
+first committed here. The third is not. The measure finds
+`deepstream_dewarper_bin.c` closest, with 4% of the file's runs. Read
+beside the samples, the file's first version is the bin builder
+`deepstream_dsexample.c` with other names, three times over, and the
+dewarper's builder once; a changed name ends every run of ten tokens, so
+the measure sees little of either. It is built on `deepstream_dsexample.c`,
+the file it began as. That is the plan's own choice: it is not one of the
+ten and rests on no word of the owner's, and it is his to overrule. What
+the history cannot show being written in the three is listed, line by line,
+in that unit's description, with the lines the measure cannot see because
+it empties strings and reads no comment.
+
 ## Decision and remaining scope
 
 The owner chose a single bundled MIT notice for the ten named files.
