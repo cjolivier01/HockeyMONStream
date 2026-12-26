@@ -24,12 +24,14 @@ import subprocess
 import sys
 
 
-# FFmpeg 6.1 does not stop for -shortest while the padded audio has no end: it goes on writing padding. FFmpeg 8.0
-# ends the output with the video. Versions before this one are given an end for the padding.
-FIRST_FFMPEG_THAT_ENDS_PADDED_AUDIO = 7
+# An FFmpeg before 7.1 does not stop for -shortest while the padded audio has no end: it goes on writing padding.
+# 4.4, 5.1, 6.0, 6.1 and 7.0 were tried. FFmpeg 7.1 and 8.0 end the output with the video. Versions before this one
+# are given an end for the padding.
+FIRST_FFMPEG_THAT_ENDS_PADDED_AUDIO = (7, 1)
 # Seconds past the end of the shorter video at which that padding ends. A probed end can be short of what FFmpeg
 # decodes, so the padding ends later than that; FFmpeg 6.1 cuts the audio back to the video's end only within the
-# ten seconds its -shortest buffers (-shortest_buf_duration), so not much later.
+# ten seconds its -shortest buffers (-shortest_buf_duration), so not much later. FFmpeg 5.1 and 4.4 do not cut it
+# back: with them the audio runs on to the padding's end.
 PADDING_PAST_THE_VIDEO = 5.0
 
 
@@ -79,11 +81,11 @@ def max_size(value: str) -> tuple[int, int]:
     raise argparse.ArgumentTypeError("use WIDTHxHEIGHT, from 4x2 through 7680x4320") from None
 
 
-def ffmpeg_major() -> int | None:
-  """The major version of the ffmpeg on PATH, or None for a build that does not name one (a git snapshot)."""
+def ffmpeg_version() -> tuple[int, int] | None:
+  """The major and minor version of the ffmpeg on PATH, or None for a build that names none (a git snapshot)."""
   result = subprocess.run(["ffmpeg", "-version"], check=False, capture_output=True, text=True)
-  match = re.match(r"ffmpeg version n?(\d+)\.", result.stdout)
-  return int(match.group(1)) if match else None
+  match = re.match(r"ffmpeg version n?(\d+)\.(\d+)", result.stdout)
+  return (int(match.group(1)), int(match.group(2))) if match else None
 
 
 def probe(path: Path) -> Video:
@@ -250,15 +252,16 @@ def run(args) -> None:
   duration = args.duration
   if has_audio:
     command += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-shortest"]
-    # -shortest ends the output with the shorter video, and from FFmpeg 7 on that is all the command needs. An
+    # -shortest ends the output with the shorter video, and from FFmpeg 7.1 on that is all the command needs. An
     # older FFmpeg does not stop for it while the padded audio has no end, so there the padding gets one, a
-    # little past the video's where both ends are known. -shortest still ends the output with the video, on a
-    # whole picture; an end named at the video's own would be the audio's last sample, and -shortest drops a
-    # picture that ends after it. The end bounds the pictures too: an input whose probed end is more than the
-    # margin short of what FFmpeg decodes is cut there, where the command did not return at all before.
-    major = ffmpeg_major()
+    # little past the video's where both ends are known. From FFmpeg 6.0 on -shortest still ends the output with
+    # the video, on a whole picture; an end named at the video's own would be the audio's last sample, and
+    # -shortest drops a picture that ends after it. The end bounds the pictures too: an input whose probed end is
+    # more than the margin short of what FFmpeg decodes is cut there, where the command did not return at all
+    # before.
+    version = ffmpeg_version()
     ends = [video.end_time for video in videos]
-    if major is not None and major < FIRST_FFMPEG_THAT_ENDS_PADDED_AUDIO and all(end is not None for end in ends):
+    if version is not None and version < FIRST_FFMPEG_THAT_ENDS_PADDED_AUDIO and all(end is not None for end in ends):
       padding_end = round(min(ends) - args.start + PADDING_PAST_THE_VIDEO, 6)
       duration = padding_end if duration is None else min(duration, padding_end)
   else:
