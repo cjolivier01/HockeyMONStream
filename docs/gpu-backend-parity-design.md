@@ -46,14 +46,14 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. The work on its files has begun and nothing of the
-application builds for AMD yet. The manifest of the pinned DeepStream
-sources can hold a file of the application to the pinned commit, and
-fourteen files of the NVIDIA application are now that commit's own files,
-byte for byte, under Apache-2.0.
-With them `hstream-cli --version` prints "deepstream-app version 9.2.0" in
-place of 7.1.0. That line, and the line numbers four of the sources print in
-their error messages, are all that an NVIDIA build runs differently.
+what that launcher does. The work on its files has begun and none of the
+application's four shared files builds for AMD yet. The manifest of the
+pinned DeepStream sources can hold a file of the application to the pinned
+commit, and fourteen files of the NVIDIA application are now that commit's
+own files, byte for byte, under Apache-2.0. With them `hstream-cli --version`
+prints "deepstream-app version 9.2.0" in place of 7.1.0. That line, and the
+line numbers four of the sources print in their error messages, are all that
+an NVIDIA build runs differently.
 Seventeen of its headers are built on that commit's files: each opens with
 its file's Apache-2.0 notice and says that it was changed here. One of them,
 `deepstream_dsfieldmask.h`, shares almost no run of code with any release
@@ -69,8 +69,15 @@ print in their messages are twelve or twenty-four larger. 34 outputs of an
 NVIDIA build change with the parsers: the 16 objects of those six sources,
 the 12 archives, shared objects and programs that hold one, `hstream-cli`
 among them, and the 6 lists of files of the same three tests. 22 files
-still carry the proprietary tag. Until
-the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
+still carry the proprietary tag.
+The three libraries the four shared files call build for both
+backends since December 25: `common:utils`, `scoreboard:source_segment_clock`
+and `//src/libs/camera`, with one source line changed, an include a header
+lacked. Every output an NVIDIA build or a ROCm build made before that is
+byte-identical after it, but for that header's own link in the output tree,
+and six tests of them run on both
+([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
@@ -1719,6 +1726,28 @@ application replaces both:
   calibration's reference frame, both cameras are one frame later on AMD. The
   two Radeons' masks are the same bytes; the RTX 4090's differ from them in
   96 to 1,352 of two million pixels.
+- **`parseMediaCtlOutput` reads an entity's number before one is set.**
+  `src/libs/camera/MediaCtl.cpp` declares its current entity without an
+  initializer and tests `currentEntity.id != 0` at the first entity of a
+  listing (line 29) and again after the last line (line 62), which is the
+  first read for a listing with no entity, as `media-ctl` gives where there
+  is no media device. So a listing can come back with an entity nobody
+  listed. Nothing uses the answer: its one caller,
+  `findI2CBusForVideoDevice`, drops it and returns no bus on every path.
+  `auto_focus_main`, the one program that calls that, therefore ends
+  `Could not determine i2c bus for /dev/device0` with exit status 2 unless
+  it is given `-i`, on either backend. Seen while the camera library got
+  its test in unit 10 of the plan, and left: the test does not call it, and
+  a change to that source would change NVIDIA's object.
+- **`auto_focus_cameras` can return success without a camera.** On a host
+  with GStreamer's plugins, no `nvarguscamerasrc` and an `i2cset` that only
+  succeeds, OpenCV reports the capture open, no frame comes, the call prints
+  `Failed to capture frame.` at 95 seconds and returns `OK` at 100. On the
+  same host without an `i2cset` it returns `Could not focus camera` after
+  35 seconds. Measured on both backends for unit 10 of the plan, and
+  left: whether success is right there is not that unit's to settle, the
+  application calls it only for a CSI source, and a change to
+  `AutoFocus.cpp` would change NVIDIA's object.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -1767,11 +1796,12 @@ from, and its licence file puts source code under Apache-2.0. The `sources`
 directory of an
 installed 9.2 SDK is the same text: every file compared was byte-identical.
 Those were the files the pin holds. For the application's 74 files it is not
-so: eight differ between the installed 9.2.0 SDK and the tag, the installed
-ones being newer
+so: eight differ between the installed 9.2.0 SDK and that commit, the
+installed ones being newer
 ([found on December 24](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
-Upstream has moved the tag since, to a commit of November 5, 2026, which is
-why. The pin is that commit, and not the tag
+Upstream has moved the tag since: it now names `2a77198174`, a commit of
+November 5, 2026, and that SDK's eight files are that commit's text. The pin
+is the commit `bbcd9ad3e`, and not the tag
 ([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
 
 What that contains, for this design:
@@ -1891,7 +1921,7 @@ files and the Makefile. In the report regenerated with that unit none of the
 took the tag off sixteen headers the same day: each is built on a file of
 the pinned 9.2 commit and opens with that file's notice,
 `deepstream_dsfieldmask.h` on the sample header its first version was with
-other names. 32 source files carried
+other names and this project's bins added. 32 source files carried
 the tag then, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated again, 27 of the 32 share more than half their runs
 with one file of 9.2, and 51% of their distinct runs occur somewhere in the
@@ -2395,6 +2425,14 @@ gives each with its reason. The units proceed on the reading that the
 residue is his. Each lists its own such lines in its description, by file
 and line, and he merges each unit himself. Each choice is his to overrule.
 
+That paragraph is a record of December 24 and stays as it was written. On
+December 25, 2026 he gave a direction for the whole plan
+([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
+Where the paragraph has him merge each unit himself, a unit's pull request
+is now merged once its review rounds are complete: its residue list stays
+in its description, where he can read it, and the reading stays his to
+overrule at any unit.
+
 **Every milestone merged up to that day followed route 2,** which needed no
 decision: the AMD launcher `src/apps/hstream-cli/AmdPipelineApp.cpp` with its
 default runner, and the shared graph of
@@ -2424,11 +2462,15 @@ this section held, and says where that outline was wrong. In short:
   file. A rebuilt file keeps its content and gets its base's notice. Its
   residue is the text that came with the file's first commit and that no
   release has. It is measured against four releases and the 1,609 commits
-  behind master's squash commit: 356 lines in 17 of the 51 files to rebuild,
-  290 of them in `deepstream_dsfieldmask.cpp`, and 4 lines of the
-  application's structural file. The units proceed on the reading that it
-  is the owner's, and each lists its own lines in the description of its
-  pull request, which he merges himself.
+  behind master's squash commit. By the plan's tables, which are of
+  `a565d5625`, against the pinned commit's `src/` and by runs alone, it is
+  356 lines in 17 of the 51 files to rebuild, 290 of them in
+  `deepstream_dsfieldmask.cpp`, and 4 lines of the application's structural
+  file. The units proceed on the reading that it is the owner's, and each
+  lists its own lines in the description of its pull request, where he can
+  read them. Since December 25, 2026 a unit's pull request is merged once
+  its review rounds are complete, and the reading stays his to overrule at
+  any unit.
 - **Seams.** Twelve, not six. The four files both builds compile make 106
   calls to 60 functions that only NVIDIA's build defines. Those are the
   interfaces that exist: a bin builder and the functions over the bin it
@@ -3471,15 +3513,19 @@ delivered, were built under two applications and stand.
   configurator guard and the budgets exist. The session comparison does not:
   no script records or compares a session, and unit 8 of the plan writes it
   before the first cut.
-- **Residue.** 356 lines of the 51 files to rebuild came with a file's first
-  commit and are in no release read: 290 in `deepstream_dsfieldmask.cpp`, 6
-  in `PipelineApp.cpp`. So did 4 lines of the application's structural
-  file. The units proceed on the reading that this text is the owner's.
-  Each lists its own lines in its description, and he merges it himself.
+- **Residue.** By the plan's tables, which are of `a565d5625`, against the
+  pinned commit's `src/` and by runs alone, 356 lines of the 51 files to
+  rebuild came with a file's first commit and are in no release read: 290
+  in `deepstream_dsfieldmask.cpp`, 6 in `PipelineApp.cpp`. So did 4 lines
+  of the application's structural file. The units proceed on the reading
+  that this text is the owner's. Each lists its own lines in its
+  description, where he can read them, and since December 25, 2026 its
+  pull request is merged once its review rounds are complete
+  ([the plan's record](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
   Another 72 lines are in an earlier release and not in 9.2: one takes
   9.2's text only where NVIDIA's object stays equal, and otherwise stays
-  and is listed. A unit whose list he does not accept is not merged, and
-  its file is rewritten or stays on NVIDIA's side.
+  and is listed. The reading stays his to overrule at any unit: a file
+  whose list he does not accept is rewritten or stays on NVIDIA's side.
 - **Videoprep shares code with the MIT dewarper.** 17% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
   28% of the dewarper's runs. The owner accepted the 7.1 and 8.0 dewarper

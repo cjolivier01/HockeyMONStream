@@ -121,15 +121,16 @@ every file listed here, header and parser alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
 build configuration, holds that the file's first comment states Apache-2.0,
 that the comment after it names the upstream path, and that the proprietary
-tag is nowhere in the file. `--compare`, which is run by hand against a
-checkout of NVIDIA's repository and by no test, holds that the first comment
-is the upstream file's first comment byte for byte and that the recorded hash
-is that file's. Nothing holds the sentence that says HockeyMONStream changed
-the file, or the words about the changes' licence: a second comment cut down
-to the path passes both. Nothing holds that the file named is the right one
-either: a file whose comment and whose line of the manifest both name
-another file of the pinned commit, with that file's hash, passes both.
-Thirty-five of the thirty-six are built on the file of the pinned commit
+tag is nowhere in the file. `--compare`, which needs a checkout of NVIDIA's
+repository and which no test runs on these files, holds that the first
+comment is the upstream file's first comment byte for byte and that the
+recorded hash is that file's. Nothing holds the sentence that says
+HockeyMONStream changed the file, or the words about the changes' licence: a
+second comment cut down to the path passes both. Nothing holds that the file
+named is the right one either: a file whose comment and whose line of the
+manifest both name another file of the pinned commit, with that file's hash,
+passes both. Thirty-five of the thirty-six are built on the file of the
+pinned commit
 that shares the most code with them, by the measure of
 `scripts/application_residue.py`, and that was read off its output by hand:
 sixteen of the seventeen headers, and each of the nineteen parsers, whose

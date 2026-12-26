@@ -199,6 +199,10 @@ with the 9.2 helper. Its message macro and three SDK-pattern functions
 have been removed. `common/ForcePipelineEos.cpp` implements the existing
 HStream bus message contract using GStreamer directly. Both backends
 can link that library independently of the remaining NVIDIA utilities.
+A ROCm build compiles `pipeline_utils.cpp` itself since unit 10 of
+[the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries),
+in `common:utils`. The report regenerated on December 25, 2026 does not
+list the file.
 
 **Not a descendant.** `cudaDrawText.cu` shares two lines with a kernel file
 in 7.1 and seven with another in 9.2, which the earlier releases do not have.
@@ -264,7 +268,8 @@ beside DeepStream 7.1's `deepstream_dsexample.h`: its first version opens
 with that header's notice, has its five comment lines word for word, and
 declares its structures and its function under other names. A changed name
 ends every run of ten tokens, so the measure could not see it. It is built
-on that file, as the plan's own choice and the owner's to overrule. What the
+on that file. That is the plan's own choice: it is not one of the ten and
+rests on no word of the owner's, and it is his to overrule. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
 Unit 4 changed nineteen configuration parsers the same day: the sixteen
@@ -292,7 +297,10 @@ the same day, with a recommendation beside some of them, he answered "do
 what you think should be done", and then "do what you think should be done
 wrt 1-10". So the choices are the plan's own, made on that word, and each
 is his to overrule. The plan's units proceed on the reading that the text
-is his, and each lists its own such lines in its description, which he
-reads when he merges it
+is his, and each lists its own such lines in its description, where he can
+read them
 ([the ten choices](gpu-backend-one-application-plan.md#the-ten-choices-and-how-they-were-made)).
+Since December 25, 2026 a unit's pull request is merged once its review
+rounds are complete, and the reading stays his to overrule at any unit
+([his direction of that day](gpu-backend-one-application-plan.md#december-25-all-the-units-their-merging-and-performance)).
 No unit of the plan needs the three held-out files.
