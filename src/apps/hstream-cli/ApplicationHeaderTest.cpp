@@ -7,9 +7,17 @@
 #include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "src/apps/apps-common/FactoryTable.h"
 #include "src/apps/int8-calib-builder/Bf16Engine.h"
 
 #include <iostream>
+
+// deepstream_app.h takes the analytics bin's header, and that library asks the
+// factory table for its element. This program links no backend's side of the
+// table and makes no element: it answers the entry, and nothing asks it.
+const char* hm::factories::PlayerAnalytics() {
+  return "no-analytics-element-in-this-program";
+}
 
 // The structs the application holds by value: the context holds the other two.
 static_assert(sizeof(AppCtx) > sizeof(NvDsPipeline) + sizeof(NvDsConfig));

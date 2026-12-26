@@ -71,6 +71,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveOutputEpoch.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gstreamer-1.0/gst/gstelement.h>
 #include "hstream/src/apps/apps-common/deepstream_config.h"
@@ -681,7 +682,7 @@ bool manages_its_own_window(GstElement* sink) {
   }
   GstElementFactory* factory = gst_element_get_factory(sink);
   return factory != nullptr &&
-      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), NVDS_ELEM_SINK_3D) == 0;
+      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), hm::factories::SinkWithItsOwnWindow()) == 0;
 }
 
 bool pipeline_waiting_for_user_input(AppCtx* context) {
