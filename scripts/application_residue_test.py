@@ -1278,12 +1278,19 @@ def main():
                 failures.append(f"with `git {command}` made to fail: the script did not stop with the command, its status and git's own words:\n{output}")
             if ("git fetch" in output or "fetch origin" in output) and "If the checkout lacks the commit" not in output and "if the commit is missing" not in output:
                 failures.append(f"with `git {command}` made to fail: the script says that a commit is missing, which git did not say:\n{output}")
-        # No git on the PATH: the script stops with the command it could not start and why, and no traceback.
-        nowhere = scratch / "no-git-here"
+        # A git that cannot be started, because the PATH has none or because the one it has cannot be run, a file
+        # without its execute bit: the script stops with one line, the whole command it could not start and why,
+        # and no traceback.
+        nowhere, barred = scratch / "no-git-here", scratch / "git-not-to-run"
         nowhere.mkdir()
-        status, output = run("--upstream", str(checkout), *told, environment={"PATH": str(nowhere)})
-        if status != 1 or " rev-parse --show-toplevel` could not be started: No such file or directory" not in output or "which has to be on PATH" not in output or "Traceback" in output:
-            failures.append(f"with no git on the PATH: the script did not stop with the command it could not start:\n{output}")
+        barred.mkdir()
+        (barred / "git").write_text("#!/bin/sh\nexit 0\n")
+        (barred / "git").chmod(0o644)
+        for name, where, why in (("no git on the PATH", nowhere, "No such file or directory"), ("a git on the PATH that cannot be run", barred, "Permission denied")):
+            status, output = run("--upstream", str(checkout), *told, environment={"PATH": str(where)})
+            wanted = f"`git --no-replace-objects -C {checkout} rev-parse --show-toplevel` could not be started: {why}. A checkout is read through git, which has to be on PATH"
+            if status != 1 or output.strip() != wanted:
+                failures.append(f"with {name}: the script did not stop with the one line `{wanted}`:\n{output}")
         # The list of this repository names every file its manifest holds: the two real files, where the test
         # finds them beside itself. And the function says which file a list lacks, however the manifest spells it.
         real = pathlib.Path(__file__).parent
