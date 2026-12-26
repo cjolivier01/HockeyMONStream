@@ -50,6 +50,7 @@
 /* clang-format on */
 
 #include "ApplicationStartup.h"
+#include "BackendIdentity.h"
 #include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
 #include "PipelineApp.h"
@@ -77,8 +78,6 @@
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/wireless/StreamControl.h"
 
-#include <cuda_runtime_api.h>
-#include <dlfcn.h>
 #include <gst-nvevent.h>
 #include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
@@ -123,7 +122,6 @@
 #include "hstream/src/apps/apps-common/AsyncInferenceSeekRecovery.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
-#include "hstream/src/apps/apps-common/deepstream_app_version.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/assets/AssetManager.h"
@@ -146,7 +144,6 @@
 #include "absl/cleanup/cleanup.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "nvds_version.h"
 
 #include "hstream/src/libs/stitching/CalibrationFailureProtocol.h"
 
@@ -3247,11 +3244,7 @@ absl::Status PipelineApplication::createMainLoop(
         x_event_thread_ = g_thread_new("nvds-window-event-thread", nvds_x_event_thread_static, nullptr);
     }
 #if !defined(__aarch64__)
-    int current_device = -1;
-    cudaGetDevice(&current_device);
-    struct cudaDeviceProp prop;
-    cudaGetDeviceProperties(&prop, current_device);
-    if (!prop.integrated && !g_getenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION")) {
+    if (!hm::application::DeviceIsIntegrated() && !g_getenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION")) {
       auto pause_status = pause_pipeline_for_model_initialization(app_contexts[i].get(), &cintr_);
       if (!pause_status.ok()) {
         if (absl::IsCancelled(pause_status)) {
@@ -4153,17 +4146,12 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 #endif
 
   if (print_version_) {
-    g_print(
-        "deepstream-app version %d.%d.%d\n", NVDS_APP_VERSION_MAJOR, NVDS_APP_VERSION_MINOR, NVDS_APP_VERSION_MICRO);
-    nvds_version_print();
+    hm::application::PrintVersion(/*with_dependencies=*/false);
     return status;
   }
 
   if (print_dependencies_version_) {
-    g_print(
-        "deepstream-app version %d.%d.%d\n", NVDS_APP_VERSION_MAJOR, NVDS_APP_VERSION_MINOR, NVDS_APP_VERSION_MICRO);
-    nvds_version_print();
-    nvds_dependencies_version_print();
+    hm::application::PrintVersion(/*with_dependencies=*/true);
     return status;
   }
 
@@ -10819,36 +10807,15 @@ int main(int argc, char* argv[]) {
     return code;
   }
   // Must precede GStreamer sinks or any other Xlib user in this process.
-  if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info") {
-    // Resolve through DeepStream's dependency handle, not the system's
-    // unversioned libnvinfer.so (which may select a different installed major).
-    void* library = dlopen("libnvds_infer.so", RTLD_NOW | RTLD_LOCAL);
-    auto version = library ? reinterpret_cast<int (*)()>(dlsym(library, "getInferLibVersion")) : nullptr;
-    cudaDeviceProp device{};
-    if (!version || cudaGetDeviceProperties(&device, 0) != cudaSuccess) {
-      std::cerr << "Cannot inspect DeepStream TensorRT runtime and GPU 0\n";
-      if (library)
-        dlclose(library);
-      return finish(1);
-    }
-    Dl_info location{};
-    if (dladdr(reinterpret_cast<void*>(version), &location) && location.dli_fname)
-      std::cerr << "DeepStream TensorRT library: " << location.dli_fname << '\n';
-    std::cout << "HSTREAM_TENSORRT_RUNTIME version=" << version() << " gpu_uuid=";
-    const char* hex = "0123456789abcdef";
-    for (unsigned char byte : device.uuid.bytes)
-      std::cout << hex[byte >> 4] << hex[byte & 15];
-    std::cout << " gpu_name=" << hm::inference::SanitizeGpuName(device.name) << '\n';
-    dlclose(library);
-    return finish(0);
-  }
+  if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info")
+    return finish(hm::application::PrintInferenceRuntime());
   if (argc == 3 && std::string(argv[1]) == "--resolve-engine-path") {
-    auto gpu = hm::inference::TensorRtGpuName(0);
+    auto gpu = hm::application::DeviceName(0);
     if (!gpu.ok()) {
       std::cerr << gpu.status() << '\n';
       return finish(gpu.status().raw_code());
     }
-    std::cout << hm::inference::ResolveGpuEnginePath(argv[2], *gpu) << '\n';
+    std::cout << hm::application::EnginePath(argv[2], *gpu) << '\n';
     return finish(0);
   }
   if (argc == 3 && std::string(argv[1]) == "--int8-sample-verify") {

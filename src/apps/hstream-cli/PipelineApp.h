@@ -8,7 +8,6 @@
 #undef Status
 /* clang-format on */
 
-#include <cuda_runtime_api.h>
 #include <gst/gst.h>
 #include <gst/video/videooverlay.h>
 #include <sys/select.h>

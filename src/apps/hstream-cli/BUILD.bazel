@@ -12,8 +12,13 @@ exports_files([
 # third_party/deepstream/MANIFEST records each one's base at the pinned commit
 # with a `rebuilt` line. The pin's file group names them so that its check can
 # read them. PipelineApp.cpp is exported above, to every package.
+# DeepStreamBackendIdentity.cpp holds statements that left PipelineApp.cpp
+# and is recorded with the same base.
 exports_files(
-    ["deepstream_app.cpp"],
+    [
+        "DeepStreamBackendIdentity.cpp",
+        "deepstream_app.cpp",
+    ],
     visibility = ["//third_party/deepstream:__pkg__"],
 )
 
@@ -856,6 +861,69 @@ cc_test(
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
         "@gstreamer",
+    ],
+)
+
+# A shared object that defines nothing of an inference runtime, for backend_identity_test.
+cc_binary(
+    name = "libbackend_identity_no_runtime.so",
+    testonly = True,
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["BackendIdentityNoRuntimeTest.cpp"],
+    linkshared = True,
+)
+
+# NVIDIA's side of the backend's identity, linked without the application. It asks CUDA and the SDK,
+# and holds on a host with a CUDA device and on one without. Linked statically: of the application's
+# library it takes the version's header and no object.
+cc_test(
+    name = "backend_identity_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "BackendIdentity.h",
+        "BackendIdentityTest.cpp",
+        "DeepStreamBackendIdentity.cpp",
+    ],
+    args = ["$(location :libbackend_identity_no_runtime.so)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [":libbackend_identity_no_runtime.so"],
+    linkopts = ["-ldl"],
+    linkstatic = True,
+    deps = [
+        "//src/apps/apps-common:deepstream_apps_common",
+        "//src/libs/common:tensorrt_gpu_identity",
+        "//toolchains/jetson:cuda_runtime",
+        "@com_google_absl//absl/status:statusor",
+        "@deepstream//:deepstream_lib",
+        "@gstreamer",
+        "@local_cuda//:cuda",
+    ],
+)
+
+# The built application asked for its identity as its callers ask: the version options, the runtime's
+# identity, an engine's path, and a launch that configures as far as the device's memory. No pipeline
+# starts, and it holds on a host with a CUDA device and on one without.
+cc_test(
+    name = "backend_identity_launch_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["BackendIdentityLaunchTest.cpp"],
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//configs:baseline.yaml",
+    ],
+    deps = [
+        "//src/libs/common:gpu_memory_profile",
+        "//src/libs/common:tensorrt_gpu_identity",
+        "@com_google_absl//absl/status:statusor",
     ],
 )
 

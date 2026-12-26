@@ -186,6 +186,7 @@ rebuilt 48e9ba5671dacea98ed4c541bf18644dbeb8716bc17bd4f4361e6753f71abcb2  src/ap
 rebuilt e8cdfc93de29a84f592e40a5f49a2cf01cb227f095d7b46d3c31926aff3c0550  src/apps/apps-common/deepstream_tiled_display_bin.cpp  src/apps/common/src/deepstream_tiled_display_bin.c
 rebuilt 404c25b1e50cfbc50ebe5116d9a40747c096bee6e91125fe977d520bdb5c695f  src/apps/apps-common/deepstream_tracker.h  src/apps/common/includes/deepstream_tracker.h
 rebuilt 9ad823602c69356610f93b9f81f0ff945c32e604abd80513797d670112e38e5a  src/apps/apps-common/deepstream_tracker_bin.cpp  src/apps/common/src/deepstream_tracker_bin.c
+rebuilt e708a1c30ff9a322f4c8b7be32c8363ef7bc2a32dd9725b8981d54d310092a24  src/apps/hstream-cli/DeepStreamBackendIdentity.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_main.c
 rebuilt e708a1c30ff9a322f4c8b7be32c8363ef7bc2a32dd9725b8981d54d310092a24  src/apps/hstream-cli/PipelineApp.cpp  src/apps/sample_apps/deepstream-app/deepstream_app_main.c
 rebuilt f7bc2d3ef8dd8c4efa7b0cca336dc75cf570eec8bed25f63d259256d0ec89fa1  src/apps/hstream-cli/deepstream_app.cpp  src/apps/sample_apps/deepstream-app/deepstream_app.c
 rebuilt a05a97fffa24776fb946f85c177d4251b6f7620c36a4a86e6ca9b5ce88f4867b  src/apps/hstream-cli/deepstream_app.h  src/apps/sample_apps/deepstream-app/deepstream_app.h
