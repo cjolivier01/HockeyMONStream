@@ -661,10 +661,13 @@ front of it is stopped after it and waits for the thread that admits.
 A process pause, which a page's Pause sends, pauses the pipeline, and its
 acknowledgment is what the page freezes its picture on. A frame's packets wait
 in the peer's transport for the frame's time: webrtcbin puts a `clocksync` in
-front of each track, a frame is admitted about one interval before it is due,
-and a `clocksync` that is PAUSED keeps what it holds. The page renews its peer
-at Resume, so what the old peer's transport held at the pause was never sent,
-and neither was a frame still in the encoder behind it.
+front of each track, and a frame is admitted about one interval before it is
+due. A transport that is PAUSED does not send what it holds: the packet leaves
+the `clocksync` at its time and stops at the sink behind it, which takes
+nothing while it is PAUSED, and the packets after it wait in the `clocksync`
+itself. The page renews its peer at Resume, so what the old peer's transport
+held at the pause was never sent, and neither was a frame still in the encoder
+behind it.
 `WebPreviewTarget::BeginPause` and `FinishPause` bracket the pipeline's state
 change (`PipelineApplication::pause_web_preview_transport`). `BeginPause`
 locks the endpoint's state, so the pipeline pauses without it: the transport
