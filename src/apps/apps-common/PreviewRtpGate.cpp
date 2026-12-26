@@ -1,5 +1,7 @@
 #include "PreviewRtpGate.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -15,8 +17,17 @@ struct State {
   std::uint64_t peer{0};
   bool transitioning{false}, ready{false};
   bool requested_ready{false}, pending{false}, stopping{false};
+  // An admission's wait for this gate ran out and the gate has not been open
+  // since; the element is leaving PAUSED for READY.
+  bool waited{false}, flushing{false};
+  // When a push last returned from the peer with its packet taken.
+  std::atomic<std::chrono::steady_clock::rep> handed_over{0};
   std::function<bool(bool)> downstream;
-  std::condition_variable finished;
+  // Readiness was reconciled, the gate is stopping or flushing: under `state`.
+  std::condition_variable changed;
+  bool open() const {
+    return ready && !transitioning && !stopping;
+  }
 };
 typedef struct _GstHmPreviewRtpGate {
   GstElement parent;
@@ -50,9 +61,11 @@ GstFlowReturn forward(GstObject* parent, GstBuffer* buffer, GstBufferList* list)
     if (ready) {
       uint64_t marker = 0;
       auto handed_off = [&](GstFlowReturn status) {
-        if (status == GST_FLOW_OK)
+        if (status == GST_FLOW_OK) {
+          state.handed_over.store(
+              std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
           state.monitor->ConfirmHandoff(marker);
-        else
+        } else
           state.monitor->ProbeFailure();
         return status;
       };
@@ -96,13 +109,22 @@ void finalize(GObject* object) {
   G_OBJECT_CLASS(gst_hm_preview_rtp_gate_parent_class)->finalize(object);
 }
 GstStateChangeReturn change_state(GstElement* element, GstStateChange transition) {
+  auto& state = *reinterpret_cast<GstHmPreviewRtpGate*>(element)->state;
   if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING || transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
-    auto& state = *reinterpret_cast<GstHmPreviewRtpGate*>(element)->state;
     std::lock_guard<std::mutex> lock(state.state);
     if (state.skipped_while_paused)
       state.monitor->Recover();
     state.pause_handoff = state.skipped_while_paused = false;
+    // Playing again is a new chance for a peer to connect within a frame. A
+    // stop ends an admission's wait: the encoder before this gate is stopped
+    // after it, and waits for the thread that admits.
+    state.waited = false;
+    state.flushing = transition == GST_STATE_CHANGE_PAUSED_TO_READY;
+  } else if (transition == GST_STATE_CHANGE_READY_TO_PAUSED) {
+    std::lock_guard<std::mutex> lock(state.state);
+    state.flushing = false;
   }
+  state.changed.notify_all();
   return GST_ELEMENT_CLASS(gst_hm_preview_rtp_gate_parent_class)->change_state(element, transition);
 }
 
@@ -149,7 +171,7 @@ void reconcile_ready(GstElement* element, gpointer) noexcept {
     state.pending = false;
     state.monitor->ProbeFailure();
   }
-  state.finished.notify_all();
+  state.changed.notify_all();
 }
 } // namespace
 
@@ -248,7 +270,7 @@ std::optional<PacketFrame> rtp_gate_pause_presented(
   // settles in PAUSED. Hold later packets and give that push a bounded chance
   // to finish. A stalled or replaced peer cannot supply an exact frame.
   std::unique_lock<std::timed_mutex> flow(state.flow, std::defer_lock);
-  if (!flow.try_lock_for(std::chrono::milliseconds(250)))
+  if (!flow.try_lock_for(kRtpGatePauseBound))
     return {};
   std::lock_guard<std::mutex> lock(state.state);
   if (state.peer != peer || !state.ready || state.transitioning || state.stopping)
@@ -256,19 +278,84 @@ std::optional<PacketFrame> rtp_gate_pause_presented(
   return state.monitor->ReceiverFrame(channel, operation, sequence);
 }
 
+bool rtp_gate_drain(GstElement* gate, std::chrono::steady_clock::time_point deadline) {
+  auto* self = get(gate);
+  if (!self)
+    return false;
+  auto& state = *self->state;
+  for (;;) {
+    // A push that does not return in time is the stalled peer the bound is for.
+    std::unique_lock<std::timed_mutex> flow(state.flow, std::defer_lock);
+    if (!flow.try_lock_until(deadline))
+      break;
+    std::unique_lock<std::mutex> lock(state.state);
+    // A closed gate hands nothing over, whatever is still on its way to it.
+    const bool drained = !state.open() || !state.monitor->pending();
+    if (drained || std::chrono::steady_clock::now() >= deadline) {
+      state.pause_handoff = true;
+      return drained;
+    }
+    // Admitted and still in the encoder or the payloader: its packets need
+    // this flow. Look again shortly; nothing here is told when they are done.
+    flow.unlock();
+    state.changed.wait_for(lock, std::chrono::milliseconds(1));
+  }
+  std::lock_guard<std::mutex> lock(state.state);
+  state.pause_handoff = true;
+  return false;
+}
+
+std::chrono::steady_clock::time_point rtp_gate_handed_over(GstElement* gate) {
+  auto* self = get(gate);
+  return std::chrono::steady_clock::time_point(
+      std::chrono::steady_clock::duration(self ? self->state->handed_over.load(std::memory_order_relaxed) : 0));
+}
+
+bool rtp_gate_wait_open(GstElement* gate, std::chrono::nanoseconds bound) {
+  auto* self = get(gate);
+  if (!self)
+    return false;
+  auto& state = *self->state;
+  std::unique_lock<std::mutex> lock(state.state);
+  const auto over = [&] { return state.open() || state.stopping || state.flushing; };
+  if (!over() && !state.waited)
+    state.waited = !state.changed.wait_for(lock, bound, over);
+  if (state.open())
+    state.waited = false;
+  return state.open();
+}
+
+bool rtp_gate_wait(GstElement* gate, std::chrono::nanoseconds bound, const std::function<bool()>& done) {
+  auto* self = get(gate);
+  if (!self || !done)
+    return false;
+  auto& state = *self->state;
+  const auto deadline = std::chrono::steady_clock::now() + bound;
+  // Nothing tells this gate when `done` changes: ask again every quarter of a
+  // millisecond, with none of the gate's locks held.
+  while (!done()) {
+    std::unique_lock<std::mutex> lock(state.state);
+    if (state.stopping || state.flushing || std::chrono::steady_clock::now() >= deadline)
+      return false;
+    state.changed.wait_until(
+        lock, std::min(deadline, std::chrono::steady_clock::now() + std::chrono::microseconds(250)));
+  }
+  return true;
+}
+
 bool rtp_gate_is_ready(GstElement* element, std::uint64_t peer) {
   auto* self = get(element);
   if (!self)
     return false;
   std::lock_guard<std::mutex> lock(self->state->state);
-  return self->state->peer == peer && self->state->ready && !self->state->transitioning && !self->state->stopping;
+  return self->state->peer == peer && self->state->open();
 }
 bool rtp_gate_is_open(GstElement* element) {
   auto* self = get(element);
   if (!self)
     return false;
   std::lock_guard<std::mutex> lock(self->state->state);
-  return self->state->ready && !self->state->transitioning && !self->state->stopping;
+  return self->state->open();
 }
 void rtp_gate_stop(GstElement* element) {
   auto* self = get(element);
@@ -280,6 +367,7 @@ void rtp_gate_stop(GstElement* element) {
   state.ready = false;
   state.requested_ready = false;
   state.downstream = {};
-  state.finished.wait(lock, [&] { return !state.pending; });
+  state.changed.notify_all();
+  state.changed.wait(lock, [&] { return !state.pending; });
 }
 } // namespace hm::preview

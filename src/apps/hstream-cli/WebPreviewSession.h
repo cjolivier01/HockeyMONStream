@@ -63,6 +63,11 @@ class WebPreviewSession {
     return routes_.session();
   }
   std::string selection() const;
+  // Around a process pause's change of the pipeline to PAUSED, in this order:
+  // the browser's transport sends what was admitted before it pauses too. See
+  // WebPreviewTarget::BeginPause.
+  void BeginProcessPause();
+  void FinishProcessPause();
   // Fence outgoing packets on pause. A browser that supplies a sequence can
   // retrieve its verified picture even if the receiver later displayed another.
   std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence = {}) const;

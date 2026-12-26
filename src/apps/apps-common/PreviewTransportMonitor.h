@@ -23,6 +23,11 @@ struct TransportCounters {
   std::uint64_t keyframe_requests{0}, keyframe_failures{0}, events_dropped{0};
   std::uint64_t probe_failures{0};
   std::uint64_t presented{0}, rejected_presented{0}, history_evicted{0};
+  // Carriers are not frames: none of the counts above includes one, except
+  // that a carrier which took its frame's place is counted there as that
+  // frame. Here: the carriers admitted, those that became their frame, and
+  // those that were sent unreported ahead of a frame that had been released.
+  std::uint64_t carriers{0}, carrier_frames{0}, carriers_unlisted{0};
 };
 
 class TransportMonitor {
@@ -40,6 +45,19 @@ class TransportMonitor {
   // channel disables admission immediately, including delayed encoder output.
   bool Select(const std::string& channel, std::uint64_t operation);
   TransportFrames::Admission Admit(const FrameIdentityMeta* identity);
+  // The frame admitted last is submitted to the encoder ahead of itself, at
+  // the returned time, to carry a keyframe request; and it is then submitted
+  // itself unless Release says a carrier took its place. TransportFrames::Carry.
+  std::optional<GstClockTime> Carry();
+  bool Carrying() const {
+    return frames_.Carrying();
+  }
+  bool Held() const {
+    return frames_.Held();
+  }
+  bool Release() {
+    return frames_.Release();
+  }
   void KeyframeRequest(bool accepted);
   // An exception after encoder admission may have dropped a reference picture.
   void ProbeFailure() noexcept;
@@ -62,6 +80,8 @@ class TransportMonitor {
   std::optional<PacketFrame> Presented(const PacketFrame& receipt);
   std::optional<PacketFrame> TakePresented();
   TransportCounters counters() const;
+  // Frames and carriers admitted and not yet through the RTP boundary or given up.
+  std::size_t pending() const;
   std::size_t event_capacity() const {
     return event_capacity_;
   }

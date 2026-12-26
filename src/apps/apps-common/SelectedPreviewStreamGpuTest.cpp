@@ -278,7 +278,10 @@ int main(int argc, char** argv) {
   for (unsigned index = 0; index < sources.size(); ++index) {
     sources[index].source = index;
     const std::string channel = index ? "source0" : "program";
-    const std::string description = "videotestsrc is-live=true num-buffers=" + std::string(index ? "90" : "120") +
+    // Sixty frames more than the switches below need: the window they are
+    // counted in begins when the encoder has started, which takes a few frames
+    // or, the first time in a while on a host, most of a second.
+    const std::string description = "videotestsrc is-live=true num-buffers=" + std::string(index ? "150" : "180") +
         " pattern=" + (index ? "ball" : "smpte") + " ! video/x-raw,format=RGBA,width=" + (index ? "96" : "64") +
         ",height=64,framerate=30/1 ! "
         "nvvideoconvert gpu-id=0 nvbuf-memory-type=2 output-buffers=8 name=upload ! "
@@ -347,15 +350,26 @@ int main(int argc, char** argv) {
   bool success = owner.select_current("program", 1, {}).status == hm::preview::RouteOwner::Status::kActivated;
   success &= gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
   GstBus* bus = gst_element_get_bus(pipeline);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(14);
   const std::array<unsigned, 5> thresholds{24, 36, 48, 60, 80};
   const std::array<const char*, 5> selections{"source0", "program", "none", "source0", "program"};
   unsigned next = 0;
   bool eof = false;
+  // The source frame at which the target had packetized its first frame. The
+  // thresholds count from there, so that every check finds the same stream
+  // whether the encoder took three frames to start or thirty. The counters
+  // say so without taking an event: the events of the first frames have to
+  // stay unpolled, which is what overflows their queue.
+  unsigned start = 0;
+  bool started = false;
   while (success && !eof && std::chrono::steady_clock::now() < deadline) {
-    if (sources[0].frames >= 23)
+    if (!started && target->counters().packetized) {
+      started = true;
+      start = sources[0].frames;
+    }
+    if (started && sources[0].frames >= start + 23)
       observe_events(*target, observation);
-    if (next < thresholds.size() && sources[0].frames >= thresholds[next]) {
+    if (started && next < thresholds.size() && sources[0].frames >= start + thresholds[next]) {
       if (next == 0) {
         std::lock_guard<std::mutex> lock(observation.mutex);
         success &= observation.retained_surfaces.size() == 8 && observation.raw_frames > 8;
@@ -436,20 +450,27 @@ int main(int argc, char** argv) {
       // An IDR encoded while a peer is being replaced is dropped at the closed gate.
       counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
       counters.events_dropped > 0 && counters.keyframe_failures == 0 &&
-      // Five requests and four to six rejected frames when each request is
-      // answered on the next frame; at least 86 and 84 when none is.
-      observation.keyframe_requests <= 16 && counters.rejected_encoded <= 16 && observation.rtp_operations[1] > 0 &&
-      observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 && observation.rtp_operations[4] == 0 &&
-      observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 && observation.operations[1] > 0 &&
-      observation.operations[2] > 0 && observation.operations[3] > 0 && observation.operations[4] == 0 &&
-      observation.operations[5] > 0 && observation.operations[6] > 0;
+      // Five recoveries with the endpoint open, one request each, and a
+      // carrier with each request. The frame a request is made with is the
+      // frame that is sent, as its carrier or as itself, so a recovery rejects
+      // nothing of its own: what is rejected is a frame that was still in the
+      // encoder when its route or peer went. Submitted once, every request
+      // costs its frame: four to six rejected and no carrier. Unanswered, at
+      // least 86 requests and 84 rejected.
+      observation.keyframe_requests <= 6 && counters.rejected_encoded <= 2 && counters.carriers >= 4 &&
+      counters.carriers <= observation.keyframe_requests && counters.carriers_unlisted == 0 &&
+      observation.rtp_operations[1] > 0 && observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 &&
+      observation.rtp_operations[4] == 0 && observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 &&
+      observation.operations[1] > 0 && observation.operations[2] > 0 && observation.operations[3] > 0 &&
+      observation.operations[4] == 0 && observation.operations[5] > 0 && observation.operations[6] > 0;
   std::cout << "NVMM frames=" << observation.raw_frames << " encoded=" << observation.encoded_frames
             << " owned=" << observation.owned_frames << " painted=" << observation.painted_frames
             << " RTP=" << counters.packetized << " observed=" << observation.rtp_frames
             << " event-drops=" << counters.events_dropped << " IDR-requests=" << observation.keyframe_requests
-            << " rejected-encoded=" << counters.rejected_encoded << " errors=" << observation.errors
-            << " source-errors=" << sources[0].errors << ',' << sources[1].errors
-            << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
-            << " eof=" << eof << '\n';
+            << " carriers=" << counters.carriers << " carrier-frames=" << counters.carrier_frames
+            << " unlisted-carriers=" << counters.carriers_unlisted << " rejected-encoded=" << counters.rejected_encoded
+            << " started-at=" << start << " errors=" << observation.errors << " source-errors=" << sources[0].errors
+            << ',' << sources[1].errors << " source-frames=" << sources[0].frames << ',' << sources[1].frames
+            << " switches=" << next << " eof=" << eof << '\n';
   return success ? 0 : 1;
 }
