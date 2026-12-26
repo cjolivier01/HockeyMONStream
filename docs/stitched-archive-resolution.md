@@ -7,10 +7,27 @@ aspect ratio to rounding precision, and never increase the image size.
 Tracking, preview, and the `max-output-width` stitching setting retain their
 existing behavior.
 
-Jetson Main10 uses its VIC hardware converter because CUDA conversion does not
-support packed 10-bit RGB/BGR surface-array input. This conversion and resize
-remain in NVMM and require no CPU frame readback. Other NVIDIA archive modes use
-CUDA.
+On the Jetson VIC, the board's hardware converter, converts and resizes every
+archive this limit applies to: the stitched archive and the 4K and mobile
+Program copies, 8-bit and Main10 alike. This conversion and resize remain in
+NVMM and require no CPU frame readback. x86-64 and ARM64/SBSA use CUDA.
+
+VIC does it there for two reasons. CUDA conversion does not support packed
+10-bit RGB/BGR surface-array input. And on Jetson Linux 39.2.2 the SDK's
+`NvBufSurfTransform` on the GPU faults the GPU when it is asked for the
+baseline's `algo2` filter together with a change of both size and format (RGBA
+5792x3258 to I420 3840x2160, the 4K copy of a 5792x3258 Program): the kernel
+logs `sm machine check err` and an MMU fault, `invalid pde`, `virt write`, and
+every later CUDA call of the process fails. A program that makes only that SDK
+call does the same. The same request on VIC, or with bilinear or the default
+filter, or without a change of format, does not fault.
+
+So `video_out.program_4k_interpolation` and
+`video_out.program_mobile.interpolation` have their VIC meanings on the Jetson:
+`algo2` is VIC's 10-tap filter there, and GPU super-sampling on x86-64. The
+10-tap filter is not an average of the footprint: reducing 5792x3258 to
+3840x2160 it lets through about half the aliasing bilinear does, and it
+overshoots a hard edge by a few levels, which super-sampling cannot.
 
 The limit is queried for the selected codec and GPU at startup:
 
@@ -51,10 +68,15 @@ Validation tools:
 
 ```
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_test
+bazelisk run --config=opt //src/apps/apps-common:archive_converter_compute_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- h264
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- main10
 ```
+
+`archive_converter_compute_test` needs no GPU: it holds which converter an
+archive gets on each platform, and that the limit's installer sets it for both
+bit depths.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM

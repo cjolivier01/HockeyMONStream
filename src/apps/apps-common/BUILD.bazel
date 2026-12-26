@@ -396,6 +396,14 @@ cc_test(
     deps = [":encoder_dimension_fit"],
 )
 
+cc_test(
+    name = "archive_converter_compute_test",
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ArchiveConverterComputeTest.cpp"],
+    tags = ["nvidia-only"],
+    deps = [":encoder_dimensions"],
+)
+
 cc_binary(
     name = "encoder_dimensions_gpu_test",
     target_compatible_with = NVIDIA_ONLY,
