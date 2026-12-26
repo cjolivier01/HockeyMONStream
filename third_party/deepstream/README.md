@@ -445,10 +445,12 @@ has, and how many of the file's code lines are of each of five kinds. The
 base of a file that the manifest holds is the file its `replaces` or
 `rebuilt` line names: the script reads the manifest, measures the file
 against that base, says so in the file's row, and names the closest file
-where that is another: `deepstream_dsfieldmask.h` is measured against
-`deepstream_dsexample.h`, which its line names, though the file that shares
-the most runs with it is a V4L2 source. The base of a file without a line
-is the closest file at the pinned commit, the `UPSTREAM` a line would name.
+where that is another. Two files have another: `deepstream_dsfieldmask.h`
+is measured against `deepstream_dsexample.h`, which its line names, though
+the file that shares the most runs with it is a V4L2 source, and
+`deepstream_dsfieldmask.cpp` against `deepstream_dsexample.c`, though that
+file is `deepstream_dewarper_bin.c`. The base of a file without a line is
+the closest file at the pinned commit, the `UPSTREAM` a line would name.
 The kinds:
 
 - in the base;
@@ -499,7 +501,14 @@ release has, in two units:
   `deepstream_primary_gie_bin.cpp` is such a statement, and its lines
   `G_TYPE_INT,` and `0,` are listed for it. Where a later commit made such
   a statement a comment, the comment's lines are listed, as the two
-  commented-out definitions in `deepstream_config.h` are.
+  commented-out definitions in `deepstream_config.h` are. Where a later
+  commit changed such a statement, it no longer stands in the file token
+  for token, and it is followed by the lines the commit left where they
+  were: a line that the alignment of the whole-line count pairs with a line
+  of the first version, with the same code and strings, is listed when no
+  release has the statement that line was of, nor the statement it is of
+  now. So the thirteen lines of a caps call in `deepstream_dsfieldmask.cpp`
+  are listed, where a later commit renamed the call's last argument.
 
 No line of the first-commit list is listed again. A code line is given with
 its text and with what the other lists counted it as, and a comment line by
@@ -669,15 +678,18 @@ figures are of the 72 listed files, measured with `--upstream`.
   in no release: six that the other lists count as a release's, each a
   statement that begins as one release statement and ends as another, as
   a value read as `guint` where the release reads `gint`, and eight that
-  they count as a later commit's. 29 more lines in 3 files are listed for
-  their statement alone, each by itself text a release has: 17 in
-  `gstdsfieldmask.cpp`, 9 in `deepstream_primary_gie_bin.cpp`, where the
-  caps filter's call has them, and 3 in `deepstream_dsfieldmask.cpp`. Of
-  those 91 code lines the other lists count 82 as a release's. 183 comment
-  lines in 12 files stand in a first version and in no release, 48 of
-  them in `deepstream_dsfieldmask.h` and 76 in the two configuration
-  files, and 5 comment lines in 3 files hold code of a first version, as
-  lines 86 and 88 of `deepstream_config.h` do.
+  they count as a later commit's. 55 more lines in 3 files are listed for
+  their statement alone, each by itself text a release has: 24 in
+  `deepstream_dsfieldmask.cpp`, 22 in `gstdsfieldmask.cpp` and 9 in
+  `deepstream_primary_gie_bin.cpp`, where the caps filter's call has them.
+  29 of the 55 are of statements that stand in the file token for token,
+  and 26 are lines of statements that a later commit changed. Of those 117
+  code lines the other lists count 108 as a release's. 183 comment lines in
+  12 files stand in a first version and in no release, 48 of them in
+  `deepstream_dsfieldmask.h` and 76 in the two configuration files, and 5
+  comment lines in 3 files hold code of a first version, as lines 86 and 88
+  of `deepstream_config.h` do. No line of the 72 files is marked for a
+  comment that holds such code beside code that is listed.
 
   What the second list is not. It holds text to the file's own first
   version: a line that only another measured file's first version has is
@@ -685,8 +697,12 @@ figures are of the 72 listed files, measured with `--upstream`.
   carried the line in. It holds a source to the releases' sources and a
   configuration file's comment lines to the releases' configuration files,
   and to no file of another kind. A statement of the first version that a
-  later commit changed is found only by the lines of it that still stand
-  in the first version and in no release by themselves.
+  later commit changed is followed only by the lines the commit left where
+  they were. A line of it that was also moved, or laid out otherwise, is
+  found only if it stands in the first version and in no release by itself:
+  `GST_ELEMENT_NAME(elem2),` at `deepstream_dsfieldmask.cpp:100` is not, in
+  a call that a later commit changed and moved to the head of the file,
+  and a list that pairs statements by their likeness has it.
 
   A statement, to the list, ends at a `;` or at a brace that no parenthesis
   holds, and a line that begins with `#` is one with the lines that

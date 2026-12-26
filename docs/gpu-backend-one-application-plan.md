@@ -1668,10 +1668,12 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
 8. The second list: the lines that stand in a first version and in no
    release with their strings and comments kept, the lines of statements
    of the first version whose code no release has, and the comment lines
-   that hold such a statement. A code line is given with its class, its
-   text and what the first lists counted it as, and a comment line by its
-   number. A line that has code and a comment that holds such a statement
-   is listed once, where it is listed for its code, and marked there.
+   that hold such a statement. A statement that a later commit changed is
+   followed by its lines that stand where the first version had them. A
+   code line is given with its class, its text and what the first lists
+   counted it as, and a comment line by its number. A line that has code
+   and a comment that holds such a statement is listed once, where it is
+   listed for its code, and marked there.
    [The README](../third_party/deepstream/README.md#measuring-a-file-before-it-gets-a-line)
    has the rule and its limits.
 9. The tests have a case for each of these, and for each of the five single
@@ -1685,10 +1687,12 @@ over the trees of units 2 to 4; the mux's patched copies identical with
 master's script and this one's, and every NVIDIA output of `//...`
 identical to master's but the tests' own file lists, on x86 and in the
 Jetson configuration; the residue numbers of the 72 files equal to
-master's but for the one row whose base the manifest records and the runs
-do not choose, `A/deepstream_dsfieldmask.h`, whose five counts stay 6, 16,
-0, 119 and 71 while five lines enter its base and five leave it; single
-edits of this unit's code, each failing its case.
+master's but for the two rows whose base the manifest records and the runs
+do not choose: `A/deepstream_dsfieldmask.h`, whose five counts stay 6, 16,
+0, 119 and 71 while five lines enter its base and five leave it, and
+`A/deepstream_dsfieldmask.cpp`, which has 241 lines in its base and 240
+elsewhere in 9.2 for 235 and 246; single edits of this unit's code, each
+failing its case.
 
 ### Unit 2: replace the thirteen, and the version header
 
@@ -2183,10 +2187,13 @@ What building it showed:
 - **Residue.** The script gives what [the order](#the-order) says it gives
   since unit 1: 6 first-commit lines in two files. A second list was made
   beside it, of first-version lines that no release has and that the
-  script's measure cannot see, because the measure empties strings and
-  leaves comments out: whole lines, strings kept, compared with every
-  source file of the four releases. Fifteen of the nineteen first versions
-  are 7.1.0's files byte for byte and can have no such line. The other
+  script's measure could not see when this unit was merged, because the
+  measure empties strings and leaves comments out: whole lines, strings
+  kept, compared with every source file of the four releases.
+  [Unit 1b](#unit-1b-the-two-scripts-hardened) makes that list the
+  script's, and it prints the same five lines. Fifteen of the nineteen
+  first versions are 7.1.0's files byte for byte and can have no such line.
+  The other
   four give 5 lines: a test of one more key, two assignments that are the
   sample parser's with another type, and a test and an assignment of the
   source parser. Held token by token against 7.1.0's files of the same
@@ -2250,14 +2257,19 @@ What building it showed:
   that were tagged.
 - **What nothing holds** of a rebuilt file, as
   [unit 3](#unit-3-rebuild-the-models-headers) says of a header, shown
-  here on a parser. With its notice cut down to the SPDX line, `--check`
-  and the pin's test pass and only `--compare` fails. With its second
-  comment cut down to the base's path, or without the sentence on the
-  changes' licence, all three pass. With its comment and its line of the
-  manifest both naming another parser's base, and that base's hash, all
-  three pass. Each of the nineteen is built on the file the residue script
-  finds closest, which is the sample's file of its own name. That was
-  read off the script's output and is kept by review.
+  here on a parser, as this unit left the script. With its notice cut down
+  to the SPDX line, `--check` and the pin's test passed and only `--compare`
+  failed. With its second comment cut down to the base's path, or without
+  the sentence on the changes' licence, all three passed.
+  [Unit 1b](#unit-1b-the-two-scripts-hardened) holds the notice's copyright
+  line and paragraph and the second comment's four lines in `--check`, so
+  each of those fails the pin's test now. With its comment and its line of
+  the manifest both naming another parser's base, and that base's hash, all
+  three pass, then and now. Each of the nineteen is built on the file the
+  residue script finds closest, which is the sample's file of its own name.
+  That was read off the script's output and is kept by review; since unit
+  1b the script measures each against the base its line names and would
+  name another closest file beside it.
 - **The report** states Apache-2.0 as their own notice for nineteen more
   rows, fifteen that were tagged and four that had none, and follows the
   fifteen through the earlier releases now. Two shares move, with the two
@@ -2327,7 +2339,7 @@ planned, and no line took 9.2's text. What building it showed:
   `deepstream_primary_gie_bin.c`). All thirteen carried 7.1.0's notice
   with its years. The file of the same name at the pinned commit, which
   upstream moved from `apps/apps-common/src` to `apps/common/src`, is the
-  base, and it is the file the residue script chooses.
+  base, and it is the file the residue script finds closest.
 - **The first commit here is a move, and the history before it agrees.**
   `c84a55097` (February 28, 2025) moved the thirteen out of the owner's
   earlier repository, which is private: what is cited from it here is
@@ -2677,12 +2689,16 @@ planned, and no line took 9.2's text. What building it showed:
   `src/apps/common/src/deepstream_dsexample.c`. That is this plan's choice,
   and the owner's to overrule.** The table of
   [untagged files](#untagged-files-that-need-the-same-treatment) names
-  `src/deepstream_dewarper_bin.c` beside it, and the script and the report
-  still do: that is the file of the pinned commit that shares the most runs
-  of ten tokens with it, 4% of its runs, because the dewarper's builder is
-  the longer one and a changed name ends every run. It is not the file this
-  one began as. The file's first form was the example's builder alone, and
-  three of the four functions that follow a sample follow that builder. By
+  `src/deepstream_dewarper_bin.c` beside it, and the report still does:
+  that is the file of the pinned commit that shares the most runs of ten
+  tokens with it, 4% of its runs, because the dewarper's builder is the
+  longer one and a changed name ends every run. The script did too when
+  this unit was merged. Since
+  [unit 1b](#unit-1b-the-two-scripts-hardened) it measures the file against
+  the base this line records and names the dewarper's builder beside it as
+  the closest file. It is not the file this one began as. The file's first
+  form was the example's builder alone, and three of the four functions
+  that follow a sample follow that builder. By
   this plan's own rule a file that descends from a sample is rebuilt on its
   counterpart. A line of the manifest names one base, and both files open
   with the same sixteen lines at the pinned commit, byte for byte, so the
@@ -2758,9 +2774,15 @@ planned, and no line took 9.2's text. What building it showed:
   repository and none of HockeyMONWeb's matches either shape: the readers of
   the runner's output anchor records of their own, and where a message is
   kept it is kept as text.
-- **Residue.** The script, run on the 72 files of its list together, gives
-  the same counts at the head as at the base, with every line of the three
-  twenty-four lower: 294 first-commit lines, 290 in
+- **Residue.** The script, run on the 72 files of its list together, gave
+  the same counts at the head as at the base when this unit was merged,
+  with every line of the three twenty-four lower. That was the script that
+  chose a file's base by its runs. Since
+  [unit 1b](#unit-1b-the-two-scripts-hardened) the row of
+  `deepstream_dsfieldmask.cpp` is measured against `deepstream_dsexample.c`:
+  3% of ours and 59% of theirs for 4% and 59%, 241 lines in the base and
+  240 elsewhere in 9.2 for 235 and 246, and the other three counts as they
+  were. The first-commit lines are the same: 294, 290 in
   `deepstream_dsfieldmask.cpp`, 4 in `PipelineApp.cpp` and none in
   `deepstream_app.cpp`. This document's tables have 296. Two `#include`
   lines of `PipelineApp.cpp` and one of `deepstream_dsfieldmask.cpp` are in
@@ -2786,10 +2808,18 @@ planned, and no line took 9.2's text. What building it showed:
   move for `deepstream_dsfieldmask.cpp`: the earlier repository's history
   shows those lines being written from December 22, 2024 on, on top of the
   renamed sample. The list was not reworked from it.
-- **The second list.** The script empties strings and reads no comment. A
-  second list holds first-version text that no release has as written and
-  that the script therefore counts as a release's or as a later commit's.
-  It was made in two passes. The first takes whole lines of the head that
+- **The second list.** The script emptied strings and read no comment when
+  this unit was merged. A second list holds first-version text that no
+  release has as written and that the script therefore counted as a
+  release's or as a later commit's. [Unit 1b](#unit-1b-the-two-scripts-hardened)
+  makes such a list the script's. Of `deepstream_dsfieldmask.cpp` it prints
+  58 of the 60 code lines below, the 30 comment lines with line 1200 among
+  them, and one line more, 999, which it counts as a later commit's. The
+  two it lacks are lines 100 and 660, which the second pass below paired by
+  likeness: the script follows a changed statement only by lines that stand
+  where the first version had them. It prints line 2248 of
+  `deepstream_app.cpp`, and nothing of `PipelineApp.cpp`. The list below
+  was made in two passes. The first takes whole lines of the head that
   stand whole in the file's first version and in no file of the pinned
   commit, 7.1.0, 8.0.0 or 9.1.1. The second reads by tokens across line
   breaks: a statement of the first version, of three tokens or more, that no
@@ -2906,9 +2936,12 @@ planned. What building it showed:
   by eleven in the second. Unit 1's `--check` reads a YAML file's comments
   as runs of `#` lines, holds the first two and accepts a third, and needed
   no change.
-- **One base for both.** The residue script chooses
+- **One base for both.** The residue script, which chose a file's base by
+  its lines when this unit was merged, chose
   `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml`
-  for both files: of the pinned commit's 729 configuration files it has the
+  for both files, and since [unit 1b](#unit-1b-the-two-scripts-hardened) it
+  measures both against that file because their lines record it, and finds
+  no closer one: of the pinned commit's 729 configuration files it has the
   most of each one's lines, 55 of the first file's 179 distinct lines and 17
   of the second's 68, where the next file has 52 and 16. It is the file this
   document names for the first. The second was made as a copy of the first,
@@ -3005,13 +3038,17 @@ planned. What building it showed:
 - **Comments, which the script does not measure.** A configuration file is
   measured by its lines that are not comments, each whole with its value, so
   no line that says something is left out, and every line that begins with
-  `#` is. Five comment lines of the first file stand in its first version
-  and in no file of the pinned commit or of the three earlier releases'
-  `sources`: four of them are lines of the 7.1.0 sample itself, and one,
-  `# width: 2048`, is in no file of NVIDIA's that was read. The second file
-  has 68 such lines: two were in the first file's first version, and 66 were
-  written into the first file by later commits before the copy. The unit's
-  description lists all of them.
+  `#` is. Since [unit 1b](#unit-1b-the-two-scripts-hardened) the script's
+  second list has a configuration file's comment lines that stand in its
+  first version and in no configuration file of a release: eight of the
+  first file, which are the five here and the three the description sets
+  aside, and the 68 of the second. Five comment lines of the first file
+  stand in its first version and in no file of the pinned commit or of the
+  three earlier releases' `sources`: four of them are lines of the 7.1.0
+  sample itself, and one, `# width: 2048`, is in no file of NVIDIA's that
+  was read. The second file has 68 such lines: two were in the first file's
+  first version, and 66 were written into the first file by later commits
+  before the copy. The unit's description lists all of them.
 - **Nothing below the comments changed.** The bytes below the three comments
   are the bytes that were below the old notice. yaml-cpp, the parser the
   application loads the file with, gives the same nodes in the same order
