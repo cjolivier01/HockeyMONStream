@@ -61,6 +61,7 @@ class QEvent;
 class QGroupBox;
 class QIcon;
 class QProgressBar;
+class QScrollArea;
 class QSplitter;
 class QFileSystemWatcher;
 class QThread;
@@ -358,6 +359,18 @@ class HStreamWindow : public QMainWindow {
   bool releaseArchiveFinalizeTarget(bool remove_guard);
   bool isArchiveFinalizing() const;
   void showStitchingCalibrationDialog();
+  // The text below the calibration dialog's headline. Every change of it goes
+  // through here, so that the dialog is fitted to it.
+  void setStitchingCalibrationDetail(const QString& text);
+  // Gives that text's view the height the wrapped text needs, up to what the
+  // screen leaves beside the dialog's other rows, and sizes the dialog to its
+  // content: exactly, or only ever larger while a calibration's captions change.
+  void fitStitchingCalibrationDialog(bool exact);
+  // Moves a shown calibration dialog back inside the screen's available area.
+  void keepStitchingCalibrationDialogOnScreen();
+  // Shows a failed calibration dialog again when it is not all on the screen
+  // once the window system has said where it is.
+  void placeFailedStitchingCalibrationDialog();
   bool beginObservedStitchingCalibration(const QString& reported_stage, bool terminal_failure = false);
   bool liveRotationOwnsRinkMaskPass() const;
   void handleStitchingCalibrationOutput(const QString& line);
@@ -1176,6 +1189,10 @@ class HStreamWindow : public QMainWindow {
   QLabel* calibration_icon_{nullptr};
   QLabel* calibration_headline_{nullptr};
   QLabel* calibration_detail_{nullptr};
+  // Scrolls calibration_detail_, whose text can be longer than the screen is high.
+  QScrollArea* calibration_detail_scroll_{nullptr};
+  // Runs placeFailedStitchingCalibrationDialog() shortly after the dialog last changed.
+  QTimer* calibration_dialog_placement_{nullptr};
   QProgressBar* calibration_progress_{nullptr};
   QPushButton* calibration_ok_button_{nullptr};
   QPushButton* calibration_cancel_button_{nullptr};

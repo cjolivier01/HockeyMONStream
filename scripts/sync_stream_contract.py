@@ -224,6 +224,22 @@ def calibration_stages(root):
     ]
     if len(stages) != 8 or len({stage["id"] for stage in stages}) != len(stages):
         raise ValueError("Review the native calibration stage mapping")
+    # A calibration-only run omits the ice-surface stage. Qt relabels that row
+    # and explains it on hover; the browser shows the same two texts.
+    skipped = re.search(
+        r'\} else if \(status == "skipped"\) \{.{0,400}?'
+        r'label->setText\("([^"\n]+)"\);\s*label->setToolTip\("([^"\n]+)"\);',
+        source,
+        re.DOTALL,
+    )
+    rows = [
+        stage
+        for stage in stages
+        if skipped is not None and skipped.group(1).startswith(stage["label"])
+    ]
+    if len(rows) != 1:
+        raise ValueError("Qt's skipped calibration stage changed; review its row")
+    rows[0].update(skipped_label=skipped.group(1), skipped_help=skipped.group(2))
     return stages
 
 

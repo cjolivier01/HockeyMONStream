@@ -5870,6 +5870,319 @@ bool test_calibration_progress_caption() {
   return expect(detail->text() == "Stopping calibration…", "Late progress must preserve the stopping caption");
 }
 
+// The failure analysis names the failed stage by the label of its row in the
+// dialog. The browser finds the row to mark by that label, so the dialog's
+// rows and the shared analyzer must spell every stage the same way.
+bool test_calibration_stage_rows_match_failure_labels() {
+  HStreamWindow window;
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  bool passed = true;
+  for (const char* id :
+       {"input", "orientation", "features", "matching", "optimizer", "leveling", "canvas", "rink-mask"}) {
+    auto* row = window.findChild<QLabel*>(QString("stitchCalibrationStage_%1").arg(id));
+    const std::string analyzer = hm::stitching::failure::StageLabel(id);
+    passed &= expect(
+        row && row->text().toStdString() == analyzer,
+        std::string("The dialog's row and the failure analysis must name stage ") + id + " alike: row \"" +
+            (row ? row->text().toStdString() : std::string("missing")) + "\", analysis \"" + analyzer + "\"");
+  }
+  return passed;
+}
+
+// Counts how often a widget is shown.
+struct ShowCounter : QObject {
+  int shows{0};
+  bool eventFilter(QObject*, QEvent* event) override {
+    shows += event->type() == QEvent::Show;
+    return false;
+  }
+};
+
+// What the calibration dialog shows of a failure's analysis, and where the
+// dialog is then. The analysis of a real failed solve (featureless pictures:
+// no control points in any of four frame pairs) is 1,261 characters in 24
+// lines. The dialog drew it in a label 408 pixels high at 458 wide, which
+// holds 24 lines and not the wrapped text, and it grew downward from wherever
+// the progress display had opened: 722 pixels high with its top at 786 on a
+// display 1400 high, so that the last stage rows and OK were below the screen.
+bool test_calibration_failure_dialog_fit() {
+  HStreamWindow window;
+  // The dialog belongs to a main window that is on the screen, as in use: a
+  // window system places a dialog by the window it belongs to.
+  window.show();
+  if (!QTest::qWaitForWindowExposed(&window, 5000))
+    return expect(false, "The main window must be shown before its calibration dialog");
+  HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  auto* dialog = window.findChild<QDialog*>("stitchCalibrationDialog");
+  auto* detail = window.findChild<QLabel*>("stitchCalibrationDetail");
+  auto* headline = window.findChild<QLabel*>("stitchCalibrationHeadline");
+  auto* ok = window.findChild<QPushButton*>("stitchCalibrationOkButton");
+  auto* stop = window.findChild<QPushButton*>("stitchCalibrationCancelButton");
+  auto* last_row = window.findChild<QLabel*>("stitchCalibrationStage_rink-mask");
+  if (!expect(
+          dialog && detail && headline && ok && stop && last_row && dialog->isVisible() && dialog->screen(),
+          "The calibration dialog must be showing its progress"))
+    return false;
+  // The view the text scrolls in. Looked up by name: everything else here is
+  // measured on the label, the rows and the dialog, whatever holds them.
+  auto* view = window.findChild<QScrollArea*>("stitchCalibrationDetailScroll");
+  const QRect screen = dialog->screen()->availableGeometry();
+  // These tests run on Qt's offscreen platform, where a window is where the
+  // program put it. They also hold on a real window system. There a resize
+  // and a second show are answered a moment later, the program learns where a
+  // compositor put its window later still, and a compositor ignores a move:
+  // every expectation waits for its condition, a placement is read after
+  // settle(), and the test moves the dialog only on the offscreen platform.
+  // What is placed is the dialog's content: a compositor's frame can include
+  // the shadow it draws.
+  const bool offscreen = QGuiApplication::platformName() == "offscreen";
+  const auto eventually = [](const std::function<bool()>& condition) { return QTest::qWaitFor(condition, 3000); };
+  const auto settle = [offscreen]() {
+    if (offscreen)
+      QApplication::processEvents();
+    else
+      QTest::qWait(800);
+  };
+  const auto place = [&]() { return dialog->geometry(); };
+  // Puts the dialog at the bottom of the screen, all of it in view and nothing
+  // below it to grow into, as Qt opens it over a main window that is low on
+  // the screen.
+  const auto lower = [&]() {
+    if (!offscreen)
+      return;
+    dialog->move(screen.left() + 20, screen.bottom() + 1 - dialog->frameGeometry().height());
+    dialog->setAttribute(Qt::WA_Moved, false);
+  };
+  const auto feed = [&window](const char* line) {
+    HStreamWindowTestAccess::recordCalibrationDiagnostic(&window, line);
+    HStreamWindowTestAccess::calibrationOutput(&window, line);
+  };
+  const auto rectangle = [](const QRect& value) {
+    return std::to_string(value.width()) + "x" + std::to_string(value.height()) + " at (" + std::to_string(value.x()) +
+        ", " + std::to_string(value.y()) + ")";
+  };
+  const auto inside_dialog = [dialog](const QWidget* widget) {
+    return widget->isVisible() && dialog->rect().contains(QRect(widget->mapTo(dialog, QPoint(0, 0)), widget->size()));
+  };
+  // The label's text is whole when the label is as high as the text is at the
+  // label's width, and it can be read whole when what the view does not show
+  // of that height is exactly what its scroll bar covers.
+  const auto readable = [&](const std::string& what) {
+    (void)eventually([&] { return detail->height() >= detail->heightForWidth(detail->width()); });
+    const int needed = detail->heightForWidth(detail->width());
+    bool result = expect(
+        detail->height() >= needed,
+        what + " must be drawn whole: its label is " + std::to_string(detail->width()) + "x" +
+            std::to_string(detail->height()) + " and the text needs " + std::to_string(needed) + " at that width, " +
+            std::to_string(detail->text().size()) + " characters in " + std::to_string(detail->text().count('\n') + 1) +
+            " lines");
+    if (!expect(view, what + " needs a view of its own that scrolls"))
+      return false;
+    const auto hidden = [&] { return std::max(0, detail->height() - view->viewport()->height()); };
+    (void)eventually([&] { return view->verticalScrollBar()->maximum() == hidden(); });
+    result &= expect(
+        view->verticalScrollBar()->maximum() == hidden() && view->horizontalScrollBar()->maximum() == 0,
+        what + " must be reachable to its end: " + std::to_string(hidden()) + " pixels are out of view and the " +
+            "scroll bars cover " + std::to_string(view->verticalScrollBar()->maximum()) + " down and " +
+            std::to_string(view->horizontalScrollBar()->maximum()) + " across");
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+    result &= expect(
+        detail->geometry().bottom() == view->viewport()->rect().bottom(),
+        what + " must end at the bottom of its view when scrolled to the end");
+    view->verticalScrollBar()->setValue(0);
+    return result;
+  };
+  // Where the dialog and its last controls are once a failure is shown.
+  const auto placed = [&](const std::string& what) {
+    settle();
+    (void)eventually([&] { return dialog->isVisible() && screen.contains(place()); });
+    bool result = expect(
+        dialog->isVisible() && headline->text() == "Stitching calibration failed" && inside_dialog(ok) &&
+            inside_dialog(last_row) && !stop->isVisible(),
+        what + ": OK and the last stage row must lie inside the dialog");
+    result &= expect(
+        screen.contains(place()),
+        what + ": the dialog must lie inside the screen: it is " + rectangle(place()) + " on an available area of " +
+            rectangle(screen));
+    return result;
+  };
+  // Both are told for every failure: one does not hide the other.
+  const auto shown = [&](const std::string& what) {
+    const bool whole = readable(what);
+    const bool on_screen = placed(what);
+    return whole && on_screen;
+  };
+  bool passed = true;
+  ShowCounter counter;
+  dialog->installEventFilter(&counter);
+  const QSize progress = dialog->size();
+  settle();
+  std::cout << "calibration progress dialog: " << progress.width() << "x" << progress.height() << " on "
+            << QGuiApplication::platformName().toStdString() << ", main window " << rectangle(window.geometry())
+            << '\n';
+
+  // A short analysis: nothing but the terminal message. It fits any screen,
+  // so the dialog shows all of it without scrolling.
+  feed("HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration");
+  passed &= shown("A short analysis");
+  passed &= expect(
+      !view || (view->verticalScrollBar()->maximum() == 0 && view->height() == detail->height()),
+      "A short analysis must be shown whole, in a view exactly as high as its text");
+  const int short_height = dialog->height();
+
+  // An analysis grows while the runner's last lines arrive, here by two more
+  // diagnostics, and the failed dialog has no room to grow where it is.
+  lower();
+  settle();
+  const int shows_before_growth = counter.shows;
+  feed("FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches");
+  feed(
+      "ERROR from hmstitcher0: Video preparation failed: FAILED_PRECONDITION: No stitching calibration frame pair "
+      "produced usable matches");
+  (void)eventually([&] { return dialog->height() > short_height; });
+  passed &= expect(
+      dialog->height() > short_height,
+      "Two more diagnostics must make the analysis, and the dialog, higher: " + std::to_string(dialog->height()) +
+          " after " + std::to_string(short_height));
+  passed &= shown("An analysis that grew");
+  passed &= expect(
+      !offscreen || counter.shows > shows_before_growth,
+      "A failed dialog with no room below it must be shown again when its analysis grows");
+
+  // A new calibration starts at the size of its caption again.
+  HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  (void)eventually([&] { return dialog->size() == progress; });
+  passed &= expect(
+      dialog->size() == progress && dialog->height() < short_height,
+      "A calibration after a failure must open at the size of its caption: " + std::to_string(dialog->width()) + "x" +
+          std::to_string(dialog->height()) + " after a failure " + std::to_string(short_height) + " high, " +
+          std::to_string(progress.width()) + "x" + std::to_string(progress.height()) + " before it");
+
+  // A caption of several lines is shown whole while the calibration runs.
+  HStreamWindowTestAccess::recordCalibrationDiagnostic(
+      &window, "Rejected calibrated MAGSAC hypothesis 1: unsafe canvas extent");
+  (void)eventually([&] {
+    return detail->height() >= detail->heightForWidth(detail->width()) && dialog->height() > progress.height();
+  });
+  const int caption = detail->heightForWidth(detail->width());
+  passed &= expect(
+      detail->text().startsWith("An alignment candidate was rejected safely") &&
+          caption > detail->fontMetrics().lineSpacing() && detail->height() >= caption &&
+          (!view || (view->verticalScrollBar()->maximum() == 0 && view->height() >= detail->height())) &&
+          dialog->height() > progress.height() && inside_dialog(stop),
+      "A caption of several lines must be shown whole while a calibration runs: label " +
+          std::to_string(detail->width()) + "x" + std::to_string(detail->height()) + ", the text needs " +
+          std::to_string(caption) + ", the dialog is " + std::to_string(dialog->height()) + " high and was " +
+          std::to_string(progress.height()));
+
+  // The real failure, several times, each in a dialog shown anew: at the
+  // bottom of the screen where the test can put it there, and elsewhere where
+  // the compositor put it, a different place each time.
+  QString analysis;
+  const int rounds = offscreen ? 3 : 8;
+  for (int round = 0; round < rounds; ++round) {
+    HStreamWindowTestAccess::closeCalibrationFailureArtifact(&window);
+    HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+    HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+    (void)eventually([&] { return dialog->isVisible() && dialog->size() == progress; });
+    lower();
+    settle();
+    const QRect opened = place();
+    const int shows = counter.shows;
+    for (const char* line :
+         {"HSTREAM_CALIBRATION stage=input status=started message=Waiting for synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=input status=complete message=Captured synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=orientation status=started message=Loading the configured camera orientation",
+          "HSTREAM_CALIBRATION stage=orientation status=complete message=Camera orientation is configured",
+          "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points in 4 synchronized "
+          "camera frame pairs",
+          "Skipping stitching calibration frame pair 1/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 2/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 3/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 4/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "HSTREAM_CALIBRATION stage=features status=complete message=Control points found in 0/4 synchronized "
+          "camera frame pairs",
+          "HSTREAM_CALIBRATION stage=matching status=started message=Selecting and validating control-point matches",
+          "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches",
+          "HSTREAM_CALIBRATION stage=calibration status=failed message=FAILED_PRECONDITION: No stitching "
+          "calibration frame pair produced usable matches",
+          "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches",
+          "ERROR from hmstitcher0: Video preparation failed: FAILED_PRECONDITION: No stitching calibration frame "
+          "pair produced usable matches",
+          "HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration",
+          "INTERNAL: App run failed"})
+      feed(line);
+    analysis = detail->text();
+    const std::string what =
+        "The analysis of a real failed solve (" + std::to_string(round + 1) + " of " + std::to_string(rounds) + ")";
+    passed &= expect(
+        analysis.size() >= 1150 && analysis.count('\n') == 23 &&
+            analysis.startsWith("Failed stage: Match control points\n") &&
+            analysis.endsWith("\n\nThe runtime log contains the complete output.") &&
+            analysis ==
+                HStreamWindowTestAccess::calibrationFailureAnalysis(
+                    &window, "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches"),
+        what + " must be the dialog's text, whole: " + std::to_string(analysis.size()) + " characters in " +
+            std::to_string(analysis.count('\n') + 1) + " lines");
+    passed &= shown(what);
+    passed &= expect(
+        dialog->width() == progress.width() && !dialog->testAttribute(Qt::WA_Moved),
+        what + ": fitting the dialog must keep its width and leave it for Qt to centre when it is next shown");
+    // A compositor ignores a program's request to move its window, so the
+    // dialog that has no room to grow where it is must be shown again.
+    passed &= expect(
+        !offscreen || counter.shows == shows + 1,
+        what + ": a dialog with no room below it must be shown again at its new size, once: shown " +
+            std::to_string(counter.shows - shows) + " times");
+    std::cout << "calibration failure dialog " << round + 1 << ": text " << analysis.size() << " characters, label "
+              << detail->width() << "x" << detail->height() << ", view " << (view ? view->viewport()->height() : -1)
+              << " high, scroll range " << (view ? view->verticalScrollBar()->maximum() : -1) << ", progress display "
+              << rectangle(opened) << ", shown again " << counter.shows - shows << " times, failed dialog "
+              << rectangle(place()) << ", OK at " << ok->mapToGlobal(QPoint(0, 0)).y() << " to "
+              << ok->mapToGlobal(QPoint(0, ok->height())).y() << ", available " << rectangle(screen) << '\n';
+  }
+
+  // A compositor says where it put a window only afterwards. A failed dialog
+  // found partly off the screen a quarter of a second after it last changed
+  // is shown again; here the test puts it there and starts that check.
+  if (auto* placement = window.findChild<QTimer*>("stitchCalibrationPlacementTimer"); placement && offscreen) {
+    const int shows = counter.shows;
+    dialog->move(dialog->x(), screen.bottom() - 100);
+    dialog->setAttribute(Qt::WA_Moved, false);
+    placement->start();
+    (void)eventually([&] { return counter.shows > shows; });
+    passed &= expect(
+        counter.shows == shows + 1 && screen.contains(place()) && !dialog->testAttribute(Qt::WA_Moved),
+        "A failed dialog found partly off the screen must be shown again, on the screen: shown " +
+            std::to_string(counter.shows - shows) + " times, at " + rectangle(place()));
+  } else {
+    passed &= expect(!offscreen, "The failed dialog's place must be checked again once the window system has answered");
+  }
+
+  // An analysis longer than any screen: one diagnostic line of 3,500
+  // characters. The view takes what the screen leaves and scrolls the rest.
+  QString endless = "FAILED_PRECONDITION: ";
+  while (endless.size() < 3500)
+    endless += "the camera pictures share no feature that a control point could be made of; ";
+  feed(endless.toUtf8().constData());
+  passed &=
+      expect(detail->text().size() > analysis.size() + 3000, "A long diagnostic line must reach the dialog's text");
+  passed &= shown("An analysis longer than the screen");
+  passed &= expect(
+      !view || (view->verticalScrollBar()->maximum() > 0 && view->height() < detail->height()),
+      "An analysis longer than the screen must scroll inside the dialog");
+  if (view)
+    std::cout << "calibration failure dialog, endless: text " << detail->text().size() << " characters, label "
+              << detail->width() << "x" << detail->height() << ", view " << view->viewport()->height()
+              << " high, scroll range " << view->verticalScrollBar()->maximum() << ", dialog " << rectangle(place())
+              << '\n';
+  HStreamWindowTestAccess::closeCalibrationFailureArtifact(&window);
+  dialog->removeEventFilter(&counter);
+  return passed;
+}
+
 bool test_calibration_progress_dialog(HStreamWindow* window) {
   if (!test_calibration_progress_caption())
     return false;
@@ -27401,10 +27714,12 @@ int main(int argc, char** argv) {
     const bool process_order = test_calibration_failure_process_order(&window);
     const bool native_substeps = test_calibration_failure_native_substeps(&window);
     const bool terminal_outcomes = HStreamWindowTestAccess::calibrationTerminalOutcomeChecks();
+    const bool dialog_fit = test_calibration_failure_dialog_fit();
+    const bool stage_labels = test_calibration_stage_rows_match_failure_labels();
     return test_wheel_routing_log_follow_and_calibration_analysis(&window) &&
             test_cuda_oom_calibration_failure_analysis(&window) && test_scoped_calibration_failure_analysis(&window) &&
             test_stall_watchdog_calibration_failure_analysis(&window) && process_order && native_substeps &&
-            terminal_outcomes
+            terminal_outcomes && dialog_fit && stage_labels
         ? 0
         : 1;
   }
@@ -27662,6 +27977,14 @@ int main(int argc, char** argv) {
     return 1;
   if (!test_stall_watchdog_calibration_failure_analysis(&window)) {
     std::cerr << "test_stall_watchdog_calibration_failure_analysis failed\n";
+    return 1;
+  }
+  if (!test_calibration_failure_dialog_fit()) {
+    std::cerr << "test_calibration_failure_dialog_fit failed\n";
+    return 1;
+  }
+  if (!test_calibration_stage_rows_match_failure_labels()) {
+    std::cerr << "test_calibration_stage_rows_match_failure_labels failed\n";
     return 1;
   }
 

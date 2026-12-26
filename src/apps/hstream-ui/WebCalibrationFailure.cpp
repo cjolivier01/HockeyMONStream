@@ -61,7 +61,19 @@ QJsonObject DiagnoseCalibrationFailure(const Request& request, const std::functi
   require(
       request.runtime.isEmpty() && request.authorized_media.isEmpty(),
       "Failure diagnosis does not authorize runtime paths or media");
-  keys(request.payload, {"version", "binding", "terminal", "log"});
+  // The supervisor's own record of its launch: whether it still had a calibration to make. The desktop holds
+  // the same record for its launches. A request without one is diagnosed by the runner's records alone.
+  bool calibration_pending = false;
+  if (request.payload.contains("launch")) {
+    keys(request.payload, {"version", "binding", "terminal", "log", "launch"});
+    require(request.payload.value("launch").isObject(), "Invalid failure diagnosis launch statement");
+    const auto launch = request.payload.value("launch").toObject();
+    keys(launch, {"calibration_pending"});
+    require(launch.value("calibration_pending").isBool(), "Invalid failure diagnosis launch statement");
+    calibration_pending = launch.value("calibration_pending").toBool();
+  } else {
+    keys(request.payload, {"version", "binding", "terminal", "log"});
+  }
   integer(request.payload, "version", 1, 1);
   const auto binding = request.payload.value("binding").toObject();
   keys(
@@ -139,21 +151,35 @@ QJsonObject DiagnoseCalibrationFailure(const Request& request, const std::functi
     if (end < 0)
       end = bytes.size();
     require(end - start <= qsizetype(failure::kMaximumLineBytes), "Diagnostic line exceeds its bound");
+    // A rejected record leaves the invocation without a verdict. A launch that had a calibration to make is
+    // read to its end all the same, as the desktop reads it: the session keeps the later lines as evidence
+    // no context explains.
     const auto status = session.Record(std::string(bytes.constData() + start, std::size_t(end - start)));
-    require(status.ok(), "Native failure context or evidence is invalid");
+    require(status.ok() || calibration_pending, "Native failure context or evidence is invalid");
     start = end + 1;
   }
-  require(session.has_context() && !session.invocation().empty(), "Native failure context is unavailable");
+  // A run that ends before the runner's context, in synchronization or configuration, has no verdict of its
+  // own. Its launch's owner knows whether a calibration was still to be made, and that decides below.
+  const bool verdict = session.has_verdict();
+  require(
+      verdict || calibration_pending,
+      session.error().empty() ? "Native failure context is unavailable"
+                              : "Native failure context or evidence is invalid");
   require(
       ::fstat(input.handle(), &after) == 0 &&
           ::fstatat(root.handle(), "pipeline.log", &named, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(named.st_mode) &&
           same(before, after) && same(before, named),
       "Diagnostic log changed during analysis");
-  const auto diagnosis = session.Analyze(message.toStdString());
+  auto diagnosis = session.Analyze(message.toStdString());
+  // The desktop drops its pending state when the solve and the playback restart have both completed.
+  const bool finished = diagnosis.solve_outcome == "complete" && diagnosis.restart_outcome == "complete";
+  diagnosis.applicability = failure::TerminalApplicability(session, diagnosis, calibration_pending && !finished);
+  if (!verdict)
+    diagnosis.cause_generation = 0;
   QJsonArray evidence;
   for (const auto& line : diagnosis.evidence)
     evidence.append(QString::fromStdString(line));
-  const auto record = session.records().find(diagnosis.cause_generation);
+  const auto record = verdict ? session.records().find(diagnosis.cause_generation) : session.records().end();
   const auto context_hash =
       record == session.records().end() ? QString() : sha256(QByteArray::fromStdString(record->second));
   const auto qs = [](const std::string& value) { return QString::fromStdString(value); };

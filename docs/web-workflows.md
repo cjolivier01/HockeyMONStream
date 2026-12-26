@@ -942,7 +942,34 @@ marking the saved calibration failed or inferring that playback restarted. The
 pending restart still fences successful completion and output publication.
 Explicit native solve/restart failures and already-reported local save/ownership
 errors remain failures; cancellation closes progress and retains saved state.
-Missing or invalid native context retains the legacy terminal-error fallback.
+
+An invocation can end with no verdict of its own: before its context record, as
+when the cameras of a recording cannot be synchronized and configuration fails,
+or after a record the session rejected. `Session::has_verdict()` says which, and
+`TerminalApplicability()` in `stitching/CalibrationFailureProtocol` is the one
+rule for it: the analysis stands when there is a verdict; without one, a launch
+whose owner had a calibration still to finish has failed that calibration, and
+any other launch keeps the analysis, which names none. Qt gives the rule its
+pending state. The helper gives it the supervisor's launch statement (below),
+less a calibration whose solve and playback restart the log shows complete,
+which is when Qt drops its pending state. The text is the same analysis on
+both: no context, so "Native launch context unavailable", and the cause the
+runner printed. Qt marks the stage its launch started at as failed; the web
+marks the first stage.
+
+The desktop's dialog shows the analysis below its headline in a view that
+scrolls, with the stage rows and the buttons outside it. A layout gives a
+word-wrapped label one line for each of its line breaks and the label draws no
+further: the analysis of a real failed solve, 1,261 characters in 24 lines, had
+a label of 458 by 408 pixels and lost its end. The window now gives the view
+the height the wrapped text needs at its width, up to what the screen's
+available area leaves beside the rest of the dialog, and sizes the dialog to
+its content: exactly for a failure, only ever larger while a running
+calibration's captions change. A failed dialog that would leave the screen
+where it is, is hidden before it grows and shown again, because a compositor
+places windows itself and ignores a program's move; where a move works, the
+dialog is brought back inside the available area. The browser's dialog has the
+same shape: only its text scrolls, and its rows and OK stay in view.
 
 Failure stage recognition covers native substeps as well as the visible progress
 rows, including Hugin's `projection` and selected-frame `materialize`. An emitted
@@ -956,7 +983,16 @@ root. Managed runs' original log is `work/game/runs/<native_run_id>/pipeline.log
 contains an empty `game` directory, its own request/receipts, and `pipeline.log`.
 It must never be the original run's operation root or game directory.
 
-The exact operation payload has `version: 1`, `binding`, `terminal`, and `log`.
+The exact operation payload has `version: 1`, `binding`, `terminal`, and `log`,
+and may have `launch`. `launch` is `{"calibration_pending": <boolean>}`: the
+supervisor's record of whether the launch it admitted still had a calibration
+to make, which is what the desktop keeps as its pending state. A helper that
+accepts it advertises `calibration-failure-launch-v1`. With it the helper reads
+a log to its end after a rejected record, as Qt does, and answers for a launch
+without a verdict by the rule above; such an answer has cause generation zero,
+no context-record hash and, when the runner ended before its scope record, an
+empty invocation. Without a pending calibration, or without `launch`, a log
+that has no verdict still has no diagnosis.
 Binding contains `parent_run_id`, `native_run_id`, `binding_token`,
 `deployment_digest`, `supervisor_request_sha256`, `admission_digest`, and
 `workflow` (null for the initial main-Studio integration). Terminal contains the
