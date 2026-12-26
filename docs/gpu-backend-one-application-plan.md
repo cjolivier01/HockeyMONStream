@@ -49,10 +49,16 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `e76006f41`
-when this was last changed, with unit 3 on top of it. Nothing after
-`a565d5625` changes the four shared files, so their counts and line numbers
-hold there too. Of the 70 files measured thirty-two have changed, counted
+Master has moved since, to `3f82ecd2f`
+when this was last changed, with unit 6 on top of it.
+After `a565d5625` one change reaches the four shared files:
+[unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
+comment at the head of three of them, `PipelineApp.cpp`,
+`deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`, and changes nothing
+below. Their counts hold there too, and every line number this document
+gives for one of the three outside unit 6's own section is of the file as
+it was at `a565d5625` and stands twenty-four lower in the file now.
+Of the 70 files measured forty-eight have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
 of December 24, 2026 changed `A/WebRtcSignaling.cpp`: this document's
@@ -65,20 +71,21 @@ for those are of the files as they were at `a565d5625` too.
 [Unit 3](#unit-3-rebuild-the-models-headers) gave seventeen headers the two
 opening comments of a rebuilt file and changed nothing below them: this
 document's counts for those hold, and each of their lines stands twelve
-lines lower than it did, twenty-four in `deepstream_sources.h`. The other 38
+lines lower than it did, twenty-four in `deepstream_sources.h`.
+[Unit 5](#unit-5-rebuild-the-helpers-and-small-bins) gave thirteen more
+sources the two comments and took the notice off `A/WebRtcSignaling.cpp`;
+its section says what that changed in them.
+[Unit 6](#unit-6-the-three-application-sources) gave three sources that
+carried no notice the same two comments and changed nothing below them:
+this document's counts for those hold, and each of their lines stands
+twenty-four lines lower than it did.
+The other 22
 are as they were. The tables stay as they were
 measured then, each with its commit and its rule above it; the script that
 unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under
 `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
 into the repository.
-
-[Unit 6](#unit-6-the-three-application-sources) put twenty-four lines ahead
-of the first line of `PipelineApp.cpp`, `deepstream_app.cpp` and
-`deepstream_dsfieldmask.cpp`, three of the four shared files. Every line
-number this document gives for one of the three is of the file as it was
-before, and the line stands twenty-four lower in the file now. Nothing else
-in them moved.
 
 ## Where the outline was wrong
 
@@ -2272,9 +2279,11 @@ Gate: each object of the three equal by `cmp` with `__LINE__` fixed, both
 configurations, and in the normal build nothing differs but immediates. The
 ROCm set.
 
-**As built**, on December 25, 2026: one commit for the three sources, the
-manifest and the two build files, and one for the documents. The measure
-came out as planned, and no line took 9.2's text. What building it showed:
+**As built**, on December 25, 2026: one commit for the seven files of code,
+which are the three sources, the manifest and three build files, the two
+packages' and the pin's; one for the documents; and one more for the
+documents after the unit's first review round. The measure came out as
+planned, and no line took 9.2's text. What building it showed:
 
 - **What each of the three came from.** `deepstream_app.cpp` is the sample
   application's `deepstream_app.c`. Its first version, `eb711b13f` of
@@ -2304,8 +2313,11 @@ came out as planned, and no line took 9.2's text. What building it showed:
   sample's order, with every string as written, once the sample's names are
   put to theirs. A fourth builder, for the video-prep element then and for
   the cropper now, holds 58 of the 76 statements of `create_dewarper_bin` in
-  the same way. The other eleven functions follow no function of the
-  samples. That first version arrived by the move
+  the same way. Those four are 351 of the first version's 936 lines. The
+  other eleven functions follow no function of the samples; one of them,
+  `link_elements`, is the macro `NVGSTDS_LINK_ELEMENT` of the sample's
+  `deepstream_common.h` written as a function. That first version arrived
+  by the move
   [unit 3](#unit-3-rebuild-the-models-headers) describes, and the owner's
   earlier repository shows the file being made. That repository is private,
   so a reader without it cannot follow what is cited from it. There commit
@@ -2315,9 +2327,10 @@ came out as planned, and no line took 9.2's text. What building it showed:
   and the stitcher's on February 15, 2025 (`136a686`), each as that builder
   with other names; the video-prep builder comes on December 29, 2024
   (`014b2ed`) and is made the dewarper's builder with other names on January
-  3, 2025 (`ca61aad`). Thirty-nine commits there write the file, and what
-  they leave on February 27, 2025 is byte for byte this repository's first
-  version. The other two files are there as well. The import of November
+  3, 2025 (`ca61aad`). Thirty-eight commits there write the file and one
+  moves it, and what they leave on February 27, 2025 is byte for byte this
+  repository's first version. The other two files are there as well. The
+  import of November
   28, 2024 (`4585900`) holds both as 7.1.0's files. Two commits of December
   15, 2024 leave one line of `deepstream_app.c` other than 7.1.0's, and the
   second (`929a7d2`) is byte for byte this repository's first version. No
@@ -2414,7 +2427,12 @@ came out as planned, and no line took 9.2's text. What building it showed:
   with `--upstream` and the tables did not, and one line of
   `deepstream_dsfieldmask.cpp` comes in by the script's whole-line rule. Of
   the 290, 278 are in the file's own first version and 12 in the first
-  version of `deepstream_dsfieldmask.h`. In three groups: 20 are lines of a
+  version of `deepstream_dsfieldmask.h`. The list over-counts. A line is
+  listed when a run of ten of its tokens is in a first version and in no
+  release, so a listed line can hold text that a later commit wrote, and a
+  release's text too: by `git blame -w -M` through a graft of the history,
+  134 of the 290 were last written by 51 later commits. In three groups: 20
+  are lines of a
   sample's bin builder with the names changed, 17 of `deepstream_dsexample.c`
   and 3 of `deepstream_dewarper_bin.c`; 45 are whole lines the pinned commit
   has, `}` nineteen times among them; and 225 are the rest, most of them in
@@ -2435,13 +2453,16 @@ came out as planned, and no line took 9.2's text. What building it showed:
   C or C++ file of those releases has is taken, the head's statements are
   paired with such statements, and a head line all of whose code tokens come
   from them is found; and it reads the head's comments as code, for a
-  statement that a later commit turned into a comment. Together they give,
-  beyond the script's list: in `deepstream_dsfieldmask.cpp` 34 code lines,
-  29 of which differ from a release's line only inside a string; 30 comment
-  lines, one of which, line 1200, is a statement of the first version that a
-  later commit turned into a comment; and 68 lines set aside, each a piece
-  of a statement whose own tokens a release has next to each other, as
-  `NULL);` is. In `deepstream_app.cpp` one line, 2248: the one line in which
+  statement that a later commit turned into a comment. A line belongs to
+  the list by its statement: a piece of a first-version statement that no
+  release has is listed where a release has the piece's own tokens too, as
+  it has `NULL);`. Together the passes give, beyond the script's list: in
+  `deepstream_dsfieldmask.cpp` 60 code lines, 29 of which differ from a
+  release's line only inside a string and 26 of which are such pieces, of
+  five statements; 30 comment lines, one of which, line 1200, is a statement
+  of the first version that a later commit turned into a comment; and 42
+  lines set aside, 33 of them a release's statement laid out otherwise. In
+  `deepstream_app.cpp` one line, 2248: the one line in which
   the first version differs from 7.1.0. In `PipelineApp.cpp` none: each of
   the four statements to which its first version added a cast stands, with
   the cast, in another file of a release. The description has the list and
@@ -2464,9 +2485,9 @@ came out as planned, and no line took 9.2's text. What building it showed:
   and the description lists them.
 - **The licence check of a ROCm build** reads three more files for the
   pin's file group, passes, and refuses the group by name when one of the
-  three is given the proprietary notice. A scratch library that names the
-  three as its sources passes it. The only target of a ROCm build that
-  names one of the three is the pin's file group, which compiles none.
+  three is given the proprietary notice. A scratch file group that names
+  the three passes it. The only target of a ROCm build that names one of
+  the three is the pin's file group, which compiles none.
 - **What holds a rebuilt file, and what does not** is as
   [unit 3](#unit-3-rebuild-the-models-headers) says, and one of its limits
   shows here: `deepstream_dsfieldmask.cpp` declared built on

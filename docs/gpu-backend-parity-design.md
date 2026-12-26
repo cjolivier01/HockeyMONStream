@@ -53,7 +53,7 @@ commit, and fourteen files of the NVIDIA application are now that commit's
 own files, byte for byte, under Apache-2.0. With them `hstream-cli --version`
 prints "deepstream-app version 9.2.0" in place of 7.1.0. That line, and the
 line numbers four of the sources print in their error messages, are all that
-an NVIDIA build runs differently.
+an NVIDIA build runs differently with those fourteen.
 Seventeen of its headers are built on that commit's files: each opens with
 its file's Apache-2.0 notice and says that it was changed here. One of them,
 `deepstream_dsfieldmask.h`, shares almost no run of code with any release
@@ -70,12 +70,14 @@ only lines any C file can have, lost the tag. The line numbers that eleven
 of the thirteen print in their messages are twelve more, and no other
 instruction of an NVIDIA build changed. 23 files still carry the tag.
 Three more sources of the application, `deepstream_app.cpp`,
-`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`, carried no notice and
-are built on the sample files they came from, as that commit has them: each
-opens with its file's Apache-2.0 notice and says that it was changed here,
-and nothing below the notice changed. The line numbers those three print in
-their messages are twenty-four larger, and nothing else that an NVIDIA build
-runs changed with them. A ROCm build names the three in the pin's file group
+`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`, carried no notice and are
+built on the sample files they came from, as that commit has them: each opens
+with its file's Apache-2.0 notice and says that it was changed here, and
+nothing below the notice changed. The line numbers those three print in their
+messages are twenty-four larger, and nothing else that an NVIDIA build runs
+changed with them. That makes eighteen sources that print other line numbers
+than they did: four of the fourteen replaced files, eleven of the thirteen
+sources and these three. A ROCm build names the three in the pin's file group
 alone, which reads them and compiles none.
 The three libraries the four shared files call build for both
 backends since December 25: `common:utils`, `scoreboard:source_segment_clock`

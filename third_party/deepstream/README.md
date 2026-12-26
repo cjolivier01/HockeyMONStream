@@ -204,10 +204,12 @@ and `deepstream_dsfieldmask.h`. Thirteen of the sources there are each built
 on the source of its name under `src/apps/common/src`. The fourteenth,
 `deepstream_dsfieldmask.cpp`, has no file of its name upstream: it is built
 on `src/apps/common/src/deepstream_dsexample.c`, the bin builder it began
-as, which is `deepstream_dsexample.cpp`'s base too. The two sources of
-`src/apps/hstream-cli`, `deepstream_app.cpp` and `PipelineApp.cpp`, are
-built on the sample application's `deepstream_app.c` and
-`deepstream_app_main.c`. `LICENSING.md` names each with its upstream path.
+as, which is `deepstream_dsexample.cpp`'s base too; one of its functions
+follows the builder of `deepstream_dewarper_bin.c`, and a line names one
+base. The two sources of `src/apps/hstream-cli`, `deepstream_app.cpp` and
+`PipelineApp.cpp`, are built on the sample application's `deepstream_app.c`
+and `deepstream_app_main.c`. `LICENSING.md` names each with its upstream
+path.
 
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's

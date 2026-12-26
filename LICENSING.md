@@ -145,10 +145,11 @@ file of the pinned commit that shares the most code with it by the measure
 of `scripts/application_residue.py`: one of its functions follows that
 file's builder. The two open with the same notice at the pinned commit,
 byte for byte, and a line of the manifest names one file. Which of the two
-it names is the plan's own choice and the owner's to overrule. The three
-upstream files are C, the three built on them are compiled as C++, and the
-upstream files are the same bytes at `2a77198174`, the commit upstream's tag
-`v9.2.0` names now.
+it names is the plan's own choice: it is not one of the ten choices and rests
+on no word of the owner's, and it is his to overrule. The three upstream
+files are C, the three built on them are compiled as C++, and the upstream
+files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
+names now.
 
 A script holds less of such a file than the file says.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every

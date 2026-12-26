@@ -247,10 +247,11 @@ which is the file each began as: the sample application's `deepstream_app.c`
 and `deepstream_app_main.c`, 7.1.0's but for one line and for four when
 first committed here. The third is not. The measure finds
 `deepstream_dewarper_bin.c` closest, with 4% of the file's runs. Read
-beside the samples, the file's first version is the bin builder
-`deepstream_dsexample.c` with other names, three times over, and the
-dewarper's builder once; a changed name ends every run of ten tokens, so
-the measure sees little of either. It is built on `deepstream_dsexample.c`,
+beside the samples, the file's first version holds the bin builder of
+`deepstream_dsexample.c` with other names three times, and the dewarper's
+builder once: four of its fifteen functions, 351 of its 936 lines. A
+changed name ends every run of ten tokens, so the measure sees little of
+either. It is built on `deepstream_dsexample.c`,
 the file it began as. That is the plan's own choice: it is not one of the
 ten and rests on no word of the owner's, and it is his to overrule. What
 the history cannot show being written in the three is listed, line by line,
