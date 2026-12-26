@@ -192,10 +192,14 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
   ```
 
   Without one it compares the script's statements with the ones those cases
-  ran, prints `SKIPPING` and passes. PowerShell 7 on Linux is not Windows
-  PowerShell 5.1: the run shows the order of the calls and what the script
-  makes of the helper's answers, not how 5.1 passes arguments to `wsl.exe` or
-  what it does with the helper's stderr.
+  ran, prints `SKIPPING` and passes. That comparison is a pin of text. It
+  fails on any edit of the statements it names, a harmless one included, and
+  it does not see an edit inside the functions they call (`Invoke-Checked`,
+  `Get-WslPackageState`) or a script that no longer parses; only the
+  PowerShell cases do, so run them after a change to `hstream-wsl.ps1`.
+  PowerShell 7 on Linux is not Windows PowerShell 5.1: the run shows the order
+  of the calls and what the script makes of the helper's answers, not how 5.1
+  passes arguments to `wsl.exe` or what it does with the helper's stderr.
 
 ## Releasing without every platform
 
