@@ -139,8 +139,7 @@ file of the pinned commit that has its name. By the same measure that is the
 file that shares the most code with it, and it is the file the source came
 from: the source's first version in this repository's history is DeepStream
 7.1.0's file of that name, byte for byte for eight of the thirteen and with
-this repository's first changes for five, which was found by comparing the
-files.
+the owner's first changes for five, which was found by comparing the files.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
