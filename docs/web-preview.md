@@ -10,8 +10,10 @@ Monitor-only browser seeks with source-linked audio now use the same source
 replacement path as Qt. They retain stitching, inference and tracking resources,
 close the preview gates, and retire only the exact source bridges after the old
 decoders stop. The small preview encoder resets while replacement sources and
-audio start their new epoch. A new topology and observer fence all prior frame
-receipts. Signaling resumes on the main context before playback is published.
+audio start their new epoch, and that reset closes the encoder's device
+(`WebPreviewTarget::ResetMediaEpoch`, with the target below). A new topology
+and observer fence all prior frame receipts. Signaling resumes on the main
+context before playback is published.
 Unsupported source/audio layouts keep the full reconstruction path. Public-site
 latency and audio continuity qualification of this retained path is pending.
 
@@ -607,6 +609,48 @@ frames across its route and peer changes. With the request put back to the
 event it fails, with at least 86 requests unanswered. A browser's PLI still
 arrives as an upstream key-unit event, which this encoder also drops, so
 recovery from packet loss still waits for the periodic IDR.
+
+A stopped target is started again only through `ResetMediaEpoch`, and that
+call closes the encoder's device: it takes the `nvv4l2h264enc` to NULL and
+back to READY while the bin is at READY. An encoder that has encoded must
+never be restarted from READY. Its device stays open there, and with it the
+NVENC context that `libcuvidv4l2.so` keeps for the device from the element's
+NULL to READY until its READY to NULL (DeepStream 9.2.0, x86). What follows
+is what a preload tracer on two functions the library exports, and the core
+of one crash, showed. At the first frame of every start the library's own
+per-stream thread applies the element's bitrate through
+`cuvidv4l2_reconfig_enc`, and from then on the context's `encodeConfig`
+points into that thread's stack. Turning the stream off ends the thread and
+keeps the device. The next start's `cuvidv4l2_init_enc_context` writes
+through that pointer, into whatever the address is by then. A browser seek
+used to do exactly that, because it only took the target to READY: every
+seek wrote into the ended thread's stack. glibc keeps such stacks mapped and
+hands them to new threads, so the write usually landed in the unused part of
+a replacement source thread's stack. Where glibc had unmapped the stack
+instead, the application died of SIGSEGV right after
+`HSTREAM_SEEK_INFERENCE`: about one seek in ten on an RTX 4090 in the
+recordings that found it, in runs, and every seek once glibc's stack cache
+is turned off. Only NULL closes the device, and the next start then gets a
+context of its own. Closing and opening the device takes 10 to 12 ms of a
+seek on an RTX 4090.
+
+`web_preview_target_restart_gpu_test` is the hardware case: one route encodes
+on the real encoder, is closed, the target goes to READY, is reset, comes back
+and encodes again, as `WebPreviewSession::DetachSeekSources` and
+`AttachSeekSources` do it. Its Bazel rule sets
+`GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0`, which makes glibc unmap an
+ended thread's stack when the thread is joined, so the write is a SIGSEGV and
+not a silent one. It also requires the encoder's own READY to NULL to READY
+during the reset, so that a run without the tunable fails too. On an RTX
+4090, without the reset's NULL, it ended by SIGSEGV ten times of ten, at the
+place of the application's crash, and failed on the state check five times
+of five where the tunable was not set; with the NULL it passed fifteen of
+fifteen.
+`web_preview_target_reset_test` holds the rule in the ordinary suite, without
+a GPU: stand-ins take the two NVIDIA factory names the target asks for, and
+the encoder's records its own state changes across a reset, a second reset,
+a reset of a target that is not at READY, and a device that does not open
+again.
 
 Connection callbacks never wait on the output barrier, since transport teardown
 may be joining them. After the parent reaches NULL, target destruction retires
