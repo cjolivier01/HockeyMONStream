@@ -27,6 +27,13 @@ constexpr int kMobileMaxWidth = 3840;
 constexpr int kMobileMaxHeight = 2160;
 constexpr int kMobileAltWidth = 2560;
 constexpr int kMobileAltHeight = 1440;
+// nvvideoconvert's compute-hw for an archive that is fitted to its encoder: VIC (2) on the Jetson, the GPU (1)
+// on x86-64 and ARM64/SBSA. Written out here, not taken from the factory's own table.
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+constexpr int kArchiveComputeHw = 2;
+#else
+constexpr int kArchiveComputeHw = 1;
+#endif
 std::pair<int, int> fitted(std::pair<int, int> size, int max_width, int max_height) {
   const double scale = std::min({1.0, double(max_width) / size.first, double(max_height) / size.second});
   return {int(size.first * scale) & ~1, int(size.second * scale) & ~1};
@@ -141,7 +148,7 @@ int main(int argc, char** argv) {
     ok &= full_resolution_interpolation == NvBufSurfTransformInter_Default &&
         upload_interpolation ==
             (override_with_cubic ? NvBufSurfTransformInter_Algo1 : NvBufSurfTransformInter_Default) &&
-        upload_compute_hw == 1;
+        upload_compute_hw == kArchiveComputeHw;
 #if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
     const char* upload_properties = "compute-hw=1 copy-hw=2";
 #else

@@ -374,9 +374,9 @@ game directory as `<game-id>-tracking_output-with-audio-<generation>.mp4`. The f
 published only after ffmpeg completes its fast-start compatibility pass.
 
 In Program mode, **Encode 4K Program** also enables Archive File and records an
-additional HEVC copy with audio for YouTube upload. It scales on the GPU to fit
-within 3840×2160, preserves aspect ratio, and leaves smaller frames at their
-original size. The copy is finalized as
+additional HEVC copy with audio for YouTube upload. It scales on the GPU (on the
+Jetson, on its VIC converter) to fit within 3840×2160, preserves aspect ratio,
+and leaves smaller frames at their original size. The copy is finalized as
 `<game-id>-program_4k_output-with-audio-<generation>.mp4`, alongside the main
 Program MP4 with the same generation. DriveGPT telemetry continues to refer to
 the main Program video; the upload copy has no telemetry sidecars. This adds a

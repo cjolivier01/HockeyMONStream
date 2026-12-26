@@ -181,13 +181,9 @@ bool install_encoder_dimension_limit(
     GstElement* caps_filter,
     const EncoderDimensionLimits& limits,
     bool main10) {
-#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-  // Jetson's CUDA converter cannot convert RGB10A2/BGR10A2 surface arrays.
-  // VIC handles both that color conversion and the resize without CPU readback.
-  g_object_set(converter, "compute-hw", main10 ? 2 : 1, nullptr);
-#else
-  g_object_set(converter, "compute-hw", 1, nullptr);
-#endif
+  // The same converter for both depths; EncoderDimensions.h says which one each platform has, and why.
+  (void)main10;
+  g_object_set(converter, "compute-hw", archive_converter_compute_hw(kArchiveConverterOnJetson), nullptr);
   GstPad* sink = gst_element_get_static_pad(converter, "sink");
   if (!sink)
     return false;
