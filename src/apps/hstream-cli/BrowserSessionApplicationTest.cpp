@@ -10,9 +10,9 @@
 // that a launch that fails after the session was made stops the session before it destroys it; and what a
 // route request, an overlay selection, an overlay query and a drawing selection ask of the session.
 //
-// The application's library holds NVIDIA's side of the factory too, in an object nothing else of the
-// library needs here. The definition below is the program's own and comes first, as the seam functions of
-// application_limit_length_test do. The first check fails if it was not the one linked.
+// The application's test library holds NVIDIA's side of the factory too. The definition below is the
+// program's own and is found first, as the seam functions of application_limit_length_test are. The first
+// check fails if it was not the one called.
 //
 // No graph is built: what the application asks of a session around a graph (attaching it, a seek's four
 // steps, a rotation, a paused picture) takes a pipeline on the GPU.
@@ -238,8 +238,16 @@ absl::StatusOr<std::unique_ptr<hm::preview::BrowserSession>> hm::preview::Prepar
     const std::string& game_dir) {
   ++given.times;
   given.app = &app;
-  const YAML::Node width = resolved["web_preview"]["width"];
-  given.preview_width = width.IsScalar() ? width.as<std::string>() : "(none)";
+  // Read without a throw: a configuration that is not the resolved one is an expectation's failure.
+  given.preview_width = "(none)";
+  if (resolved.IsMap()) {
+    const YAML::Node preview = resolved["web_preview"];
+    if (preview.IsDefined() && preview.IsMap()) {
+      const YAML::Node width = preview["width"];
+      if (width.IsDefined() && width.IsScalar())
+        given.preview_width = width.as<std::string>();
+    }
+  }
   given.identity = identity;
   given.retained_selection = retained_selection;
   given.game_dir = game_dir;
@@ -528,12 +536,24 @@ int main(int argc, char** argv) {
   g_unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_SIZE");
   g_unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_POSITION");
 
-  PipelineSeekAdmissionTestAccess::CheckFactoryArguments(games);
-  PipelineSeekAdmissionTestAccess::CheckFactoryRefusal(games);
-  PipelineSeekAdmissionTestAccess::CheckRinkMap(games);
-  PipelineSeekAdmissionTestAccess::CheckTeardownOrder(games);
-  PipelineSeekAdmissionTestAccess::CheckCapability(games);
-  PipelineSeekAdmissionTestAccess::CheckCommands(games);
+  // A case that ends in an exception is a failed expectation, and the cases after it still run.
+  const std::pair<const char*, void (*)(const fs::path&)> cases[] = {
+      {"the factory's arguments", &PipelineSeekAdmissionTestAccess::CheckFactoryArguments},
+      {"the factory's refusal", &PipelineSeekAdmissionTestAccess::CheckFactoryRefusal},
+      {"the rink map", &PipelineSeekAdmissionTestAccess::CheckRinkMap},
+      {"the teardown's order", &PipelineSeekAdmissionTestAccess::CheckTeardownOrder},
+      {"the capability", &PipelineSeekAdmissionTestAccess::CheckCapability},
+      {"the commands", &PipelineSeekAdmissionTestAccess::CheckCommands},
+  };
+  for (const auto& [name, check] : cases) {
+    try {
+      check(games);
+    } catch (const std::exception& error) {
+      expect(false, std::string(name) + " ended in an exception: " + error.what());
+    } catch (...) {
+      expect(false, std::string(name) + " ended in an exception");
+    }
+  }
 
   std::error_code ignored;
   fs::remove_all(root, ignored);
