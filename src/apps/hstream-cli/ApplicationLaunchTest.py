@@ -7,8 +7,11 @@ and hands on.
 application_startup_test holds NVIDIA's side of ApplicationStartup.h by itself. This holds the two sides
 together, in the program that is built: main's order around the seam, the status main returns for a start-up
 that ended the launch, the limit the option table reads and what the modes that judge it make of it, and
-what the process that is executed again is handed. No GPU is used, no pipeline is built and no game is
-opened: every launch ends at an answer, at a refusal or at the option table.
+what the process that is executed again is handed. No GPU is needed, no pipeline is built and no game is
+opened: a launch ends at an answer, at a refusal, at the option table, in the recorder that stands for the
+process executed again, or at a configuration the test's tree does not have. Where a host has an NVIDIA
+device, the first launch that reaches GStreamer opens it for a moment: the plugin scanner loads DeepStream's
+plugins.
 
 A launch finds its tree from where its program is. So each case has a tree of its own under TEST_TMPDIR,
 with a hard link to one copy of CLI where a Bazel output tree or an installation has the program, and links
@@ -174,9 +177,12 @@ class Launches:
         return process.pid, process.returncode, output.decode(errors="replace"), kept, private["home"]
 
 
-def handed(record):
-    """The arguments and the environment the recorder was executed with."""
+def handed(record, launched):
+    """The arguments and the environment the recorder was executed with. A launch that did not reach its
+    recorder wrote nothing: that is a failed expectation, with what the launch said."""
     arguments, environment = [], {}
+    if not expect(record.is_file(), "The launch did not reach its recorder: %r" % (launched,)):
+        return arguments, environment
     for line in record.read_text().splitlines():
         key, _, value = line.partition("=")
         if key == "argument":
@@ -186,8 +192,12 @@ def handed(record):
     return arguments, environment
 
 
-def test_answers_and_refusals(launches):
-    out, program = launches.bazel_tree("whole")
+def entries(directory):
+    """The names in a directory; none where it is not there."""
+    return sorted(entry.name for entry in directory.iterdir()) if directory.is_dir() else []
+
+
+def test_answers_and_refusals(launches, program):
     for name, environment in (("backend", {}), ("backend-stale-parent", {"HSTREAM_UI_PARENT_PID": "1"})):
         _, status, output, messages, home = launches.launch(name, program, ["--benchmark-backend"], environment)
         expect_equal((status, output, messages), (0, "nvidia\n", []), "%s: the backend's name" % name)
@@ -203,6 +213,9 @@ def test_answers_and_refusals(launches):
     _, status, output, messages, _ = launches.launch("version", program, ["--version"])
     expect_equal(status, 0, "--version: %r" % messages)
     expect(output.startswith("deepstream-app version "), "--version answers with the version: %r" % output)
+    # The diagnostics start after the start-up: once for a launch, in the process that was executed again.
+    sessions = sorted(session.name for session in (launches.work / "version/state/hstream/diagnostics").glob("run-*"))
+    expect_equal(len(sessions), 1, "A launch that goes on has one diagnostics session: %r" % sessions)
     _, status, _, messages, _ = launches.launch("unknown-option", program, ["--no-such-option"])
     expect_equal((status, messages[-1:]), (13, ["INTERNAL: Unknown option --no-such-option"]), "An unknown option")
     # The name is the answer to that one argument alone.
@@ -210,7 +223,6 @@ def test_answers_and_refusals(launches):
     expect_equal(
         (status, messages[-1:]), (13, ["INTERNAL: Unknown option --benchmark-backend"]),
         "--benchmark-backend with another argument")
-    return program
 
 
 def test_refused_trees(launches):
@@ -229,6 +241,14 @@ def test_refused_trees(launches):
     expect_equal((status, output, messages), (0, "nvidia\n", []), "The backend's name in a tree that is refused")
     _, status, output, messages, _ = launches.launch(name + "-help", program, ["--help"])
     expect_equal((status, output), (78, ""), "--help in a tree that is refused: %r" % messages)
+    # main starts the diagnostics after the start-up: a launch that ended there has left no session.
+    expect_equal(
+        entries(launches.work / (name + "-help") / "state"), [],
+        "A launch refused in the start-up has started no diagnostics")
+    # ... and answers its batch capability before it: by itself, as it answers the backend's name.
+    _, status, output, messages, _ = launches.launch(name + "-capabilities", program, ["--program-batch-capabilities"])
+    expect_equal(
+        (status, output, messages), (0, "program-headless-v1\n", []), "The batch capability in a tree that is refused")
 
     out, program = launches.bazel_tree("without-solib", "solib")
     _, status, output, messages, _ = launches.launch("without-solib", program, ["--version"], loader=True)
@@ -287,6 +307,15 @@ def test_what_a_limit_comes_to(launches, program):
         expect_equal(
             judged("benchmark-%s" % limit, ["--benchmark-detection"], limit), BENCHMARK_REFUSED,
             "The detection benchmark with the limit %s" % limit)
+    # What stands beside the limit in those two tests: each alone refuses the launch.
+    for option in ("--show-stitching=1", "--show-playtracker=1", "--render-realtime"):
+        expect_equal(
+            judged("benchmark-5-" + option.strip("-"), ["--benchmark-detection", option], 5), BENCHMARK_REFUSED,
+            "The detection benchmark with a limit and %s" % option)
+    for option in ("--clean", "--clean-from-control-points", "--stitch-frame-time=00:00:05"):
+        expect_equal(
+            judged("sampling-" + option.strip("-"), sampling + [option], None), SAMPLING_REFUSED,
+            "INT8 sampling without a limit and with %s" % option)
     # With a limit the benchmark's own test lets the launch through, and it goes on to its configuration,
     # which the test's tree does not have.
     _, status, _, messages, _ = launches.launch("benchmark-5", program, ["--benchmark-detection", "-t", "5"])
@@ -303,7 +332,7 @@ def test_handed_on(launches):
     pid, status, output, messages, home = launches.launch(
         "handed", program, ["--version", "one", "two words"], argv0=script)
     expect_equal((status, output, messages), (0, "", []), "The process executed again ends the launch")
-    arguments, environment = handed(record)
+    arguments, environment = handed(record, (status, output, messages))
     expect_equal(arguments, ["--version", "one", "two words"], "The process executed again gets the arguments")
     cache = home / ".hstream"
     key = "launch-%s-%d" % (launches.host, pid)
@@ -320,9 +349,7 @@ def test_handed_on(launches):
         expect_equal(environment.get(name), wanted, "Handed on: %s" % name)
     expect_equal(environment.get("GST_PLUGIN_PATH", "").split(":")[0], str(plugins), "The staged plugins come first")
     expect_equal(environment.get("LD_LIBRARY_PATH", "").split(":")[0], str(libraries), "The staged libraries too")
-    expect_equal(
-        sorted(entry.name for entry in plugins.iterdir()), sorted(Path(a).name for a in ARTIFACTS[:-1]),
-        "The build's five plugins are staged")
+    expect_equal(entries(plugins), sorted(Path(a).name for a in ARTIFACTS[:-1]), "The build's five plugins are staged")
     expect_equal(
         os.path.realpath(libraries / Path(PARSER).name), os.path.realpath(build.bin / PARSER),
         "The staged parser library is the build's")
@@ -335,7 +362,7 @@ def test_installed(launches):
     _, status, output, messages, home = launches.launch(
         "installed", program, ["-g", "game", "-t", "5"], argv0=script, loader=True)
     expect_equal((status, output, messages), (0, "", []), "An installed program prepares and is executed again")
-    arguments, environment = handed(record)
+    arguments, environment = handed(record, (status, output, messages))
     expect_equal(arguments, ["-g", "game", "-t", "5"], "Installed: the arguments")
     expect_equal(
         environment.get("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"), str(root / "lib"),
@@ -353,15 +380,15 @@ def test_installed(launches):
         environment.get("LD_LIBRARY_PATH", "").split(":"),
         deepstream + [str(root / "lib/gst-plugins"), str(root / "lib")] + launches.build.loader_path.split(":"),
         "An installation's loader path: DeepStream's two directories, its own two, and what the launch had")
-    expect_equal(
-        sorted(entry.name for entry in (home / ".hstream").iterdir()), [],
-        "An installation stages nothing: its registry is where the launch named it")
+    expect(
+        (home / ".hstream").is_dir() and not entries(home / ".hstream"),
+        "An installation stages nothing: its cache is made and empty, its registry is where the launch named it")
 
     root, program = launches.installed_tree("installed-bare", parser=False)
     script, record = launches.recorder("installed-bare")
     _, status, output, messages, _ = launches.launch("installed-bare", program, ["--version"], argv0=script, loader=True)
     expect_equal((status, output, messages), (0, "", []), "An installation without a parser library goes on")
-    _, environment = handed(record)
+    _, environment = handed(record, (status, output, messages))
     expect("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR" not in environment, "No parser library, no directory named for it")
     expect_equal(
         environment.get("GST_PLUGIN_PATH", "").split(":"), deepstream[:1] or [""],
@@ -374,12 +401,15 @@ def main():
         return 2
     work = Path(tempfile.mkdtemp(prefix="application-launch-", dir=os.environ.get("TEST_TMPDIR"))).resolve()
     launches = Launches(Build(sys.argv[1]), work)
-    program = test_answers_and_refusals(launches)
-    test_refused_trees(launches)
-    test_limit_forms(launches, program)
-    test_what_a_limit_comes_to(launches, program)
-    test_handed_on(launches)
-    test_installed(launches)
+    _, program = launches.bazel_tree("whole")
+    # A case that ends in an error the test did not foresee is a failed expectation, and the others still run.
+    for case in (lambda: test_answers_and_refusals(launches, program), lambda: test_refused_trees(launches),
+                 lambda: test_limit_forms(launches, program), lambda: test_what_a_limit_comes_to(launches, program),
+                 lambda: test_handed_on(launches), lambda: test_installed(launches)):
+        try:
+            case()
+        except Exception as error:  # pylint: disable=broad-except
+            expect(False, "A case ended in %s: %s" % (type(error).__name__, error))
     if not failures:
         shutil.rmtree(work, ignore_errors=True)
     print("%s: %d launches" % ("FAILED" if failures else "PASSED", launches.count))

@@ -8,10 +8,12 @@
 #include "ApplicationStartup.h"
 
 #include <glib.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -60,6 +62,8 @@ const char* const kDeepStream = "/opt/nvidia/deepstream/deepstream";
 // Set for the copy of this program that a test starts: it is the launch, not the tests.
 const char* const kLaunch = "APPLICATION_STARTUP_TEST_LAUNCH";
 const char* const kParser = "libnvdsinfer_custom_impl_Yolo.so";
+// A launch takes some hundredths of a second. One that has not ended by then does not end.
+const int kLaunchSeconds = 30;
 const char* const kRefused = "hstream-cli runtime setup failed: ";
 
 void touch(const fs::path& path) {
@@ -252,7 +256,21 @@ Launch launch(const Tree& tree, const std::vector<std::string>& arguments, const
     _exit(126);
   }
   int status = 0;
-  waitpid(result.pid, &status, 0);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kLaunchSeconds);
+  while (waitpid(result.pid, &status, WNOHANG) == 0) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      // A start-up that executes itself for ever. Every other launch would wait as long: the test ends here.
+      kill(result.pid, SIGKILL);
+      waitpid(result.pid, &status, 0);
+      std::cerr << "FAILED: A launch did not end in " << kLaunchSeconds << " s:";
+      for (const std::string& argument : arguments)
+        std::cerr << ' ' << argument;
+      std::cerr << "\n  in " << tree.root.string() << "\n  its output: " << read(output) << '\n';
+      std::cout << "FAILED: " << launches << " launches\n";
+      std::exit(1);
+    }
+    usleep(2000);
+  }
   result.status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   result.output = read(output);
   result.executed = fs::exists(tree.record);
@@ -306,6 +324,12 @@ void test_prepared_and_executed_again(const fs::path& scratch) {
   touch(elsewhere);
   fs::remove(linked);
   fs::create_symlink(elsewhere, linked);
+  // ... and so can the parser library.
+  const fs::path linked_parser = tree.bin / Tree::Artifacts().back();
+  const fs::path parser_elsewhere = scratch / "again/elsewhere" / kParser;
+  touch(parser_elsewhere);
+  fs::remove(linked_parser);
+  fs::create_symlink(parser_elsewhere, linked_parser);
   Options options;
   options.environment = {{"GST_PLUGIN_PATH", "/inherited/plugins"}, {"LD_LIBRARY_PATH", "/inherited/libraries"}};
   const Launch started = launch(tree, {tree.recorder.string(), "--start-up", "one", "two words"}, options);
@@ -380,8 +404,12 @@ void test_prepared_and_executed_again(const fs::path& scratch) {
   std::error_code error;
   expect_equal(
       fs::read_symlink(fs::path(libraries) / kParser, error).string(),
-      fs::canonical(tree.bin / Tree::Artifacts().back()).string(),
-      "A staged library is a link to the tree's own file");
+      fs::canonical(parser_elsewhere).string(),
+      "A staged library is a link to the file itself, not to the tree's link to it");
+  expect_equal(
+      fs::read_symlink(fs::path(libraries) / "libonnxruntime.so.1", error).string(),
+      fs::canonical(tree.onnxruntime() / "libonnxruntime.so.1").string(),
+      "Staged ONNX Runtime is a link to the tree's own file");
   expect_equal(
       fs::read_symlink(fs::path(plugins) / "libgstplaytracker.so", error).string(),
       fs::canonical(elsewhere).string(),
@@ -409,6 +437,19 @@ void test_ends_the_launch_without_an_artifact(const fs::path& scratch) {
     expect(!started.executed, "A launch that ended in the start-up executes nothing");
     expect(!fs::exists(tree.home / ".hstream"), "A launch refused for an artifact has chosen no runtime cache");
   }
+  // Two are missing: the launch names the one that the list has first. Each pair of neighbours holds the
+  // order of the whole list.
+  for (size_t first = 0; first + 1 < Tree::Artifacts().size(); ++first) {
+    const Tree tree(scratch / ("missing-two-" + std::to_string(first)));
+    fs::remove(tree.bin / Tree::Artifacts()[first]);
+    fs::remove(tree.bin / Tree::Artifacts()[first + 1]);
+    const Launch started = launch(tree, {tree.recorder.string()});
+    expect_equal(
+        started.output,
+        std::string(kRefused) + "NOT_FOUND: Matching Bazel runtime artifact is missing: \"" +
+            (tree.bin / Tree::Artifacts()[first]).string() + "\"\n",
+        "Of two missing artifacts the launch names the first of the list");
+  }
 }
 
 void test_ends_the_launch_without_its_libraries(const fs::path& scratch) {
@@ -423,6 +464,19 @@ void test_ends_the_launch_without_its_libraries(const fs::path& scratch) {
             (tree.bin / kSolib).string() + "\"\n",
         "The launch says that the shared-library tree is missing");
     expect(!started.executed, "A launch without its shared-library tree executes nothing");
+  }
+  {
+    // ... and a file at its place is not the tree.
+    const Tree tree(scratch / "solib-a-file");
+    fs::remove_all(tree.bin / kSolib);
+    touch(tree.bin / kSolib);
+    const Launch started = launch(tree, {tree.recorder.string()});
+    expect_equal(started.status, 78, "A Bazel tree with a file where its shared-library tree is ends the launch");
+    expect_equal(
+        started.output,
+        std::string(kRefused) + "NOT_FOUND: Matching Bazel shared-library tree is missing: \"" +
+            (tree.bin / kSolib).string() + "\"\n",
+        "A file at the shared-library tree's place is a missing tree");
   }
   {
     // ... and a directory of its name is not the library.
@@ -457,9 +511,11 @@ void test_ends_the_launch_without_its_libraries(const fs::path& scratch) {
     touch(tree.home / ".hstream/runtime-lib-path");
     const Launch started = launch(tree, {tree.recorder.string()});
     expect_equal(started.status, 78, "A launch that cannot make its library directory ends");
-    expect(
-        started.output.rfind(std::string(kRefused) + "INTERNAL: Could not create runtime-library cache \"", 0) == 0,
-        "The launch says that it could not make the library directory: " + started.output);
+    expect_equal(
+        started.output,
+        std::string(kRefused) + "INTERNAL: Could not create runtime-library cache \"" +
+            tree.staged(tree.home / ".hstream", "runtime-lib-path", started.pid).string() + "\": Not a directory\n",
+        "The launch says that it could not make the library directory, and why");
   }
   if (geteuid() != 0) {
     // A shared-library tree that cannot be read.
@@ -578,6 +634,11 @@ void test_what_the_launch_was_given(const fs::path& scratch) {
     options.environment = {
         {"USE_NEW_NVSTREAMMUX", "no"},
         {"HM_PACKAGED_NATIVE_MODEL_DIR", "/elsewhere"},
+        // What the start-up names itself: the launch's own value takes the place of a given one.
+        {"GST_REGISTRY", "/given/registry.bin"},
+        {"HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR", "/given/parser"},
+        // Another process's number, without the mark.
+        {"HSTREAM_RUNTIME_ENV_PID", "1"},
         // An empty list is no list, and a directory that is in the list is not put there again.
         {"GST_PLUGIN_PATH", ""},
         {"LD_LIBRARY_PATH", "/first:" + (tree.root / "lib").string() + ":/last"}};
@@ -586,6 +647,19 @@ void test_what_the_launch_was_given(const fs::path& scratch) {
     expect_equal(started.status, 0, "A launch with variables of its own goes on: " + started.output);
     expect_equal(started.value("USE_NEW_NVSTREAMMUX"), "no", "The caller's choice of mux stays");
     expect_equal(started.value("HM_PACKAGED_NATIVE_MODEL_DIR"), "/elsewhere", "The caller's model directory stays");
+    expect_equal(
+        started.value("GST_REGISTRY"),
+        (cache / "gstreamer-1.0").string() + "/registry.hstream.native-onnx-v1." + kArchitecture + "." + host_key() +
+            ".k8-opt.bin",
+        "A registry the launch was given is replaced by the launch's own");
+    expect_equal(
+        started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"),
+        tree.staged(cache, "runtime-lib-path", started.pid).string(),
+        "A parser directory the launch was given is replaced by the staged one");
+    expect_equal(
+        started.value("HSTREAM_RUNTIME_ENV_PID"),
+        std::to_string(started.pid),
+        "Another process's number is replaced by the launch's own");
     std::vector<std::string> plugin_path = {tree.staged(cache, "gst-plugin-path", started.pid).string()};
     if (deepstream_installed())
       plugin_path.push_back(std::string(kDeepStream) + "/lib/gst-plugins");
@@ -701,6 +775,23 @@ void test_the_runtime_cache(const fs::path& scratch) {
         "The launch says that it found no cache");
     expect(!started.executed, "A launch without a cache executes nothing");
   }
+  if (geteuid() != 0) {
+    // The temporary directory is there and nothing can be made in it: the same end.
+    const Tree tree(scratch / "cache-nowhere-closed");
+    touch(tree.root / ".cache");
+    const fs::path temporary = scratch / "cache-nowhere-closed/tmp";
+    fs::create_directories(temporary);
+    fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_exec);
+    Options options;
+    options.environment = {{"HOME", "/proc/1/no-home"}, {"TMPDIR", temporary.string()}};
+    const Launch started = launch(tree, {tree.recorder.string()}, options);
+    fs::permissions(temporary, fs::perms::owner_all);
+    expect_equal(started.status, 78, "A launch whose temporary directory cannot be written ends");
+    expect_equal(
+        started.output,
+        std::string(kRefused) + "PERMISSION_DENIED: Could not find a writable hstream runtime cache directory\n",
+        "... and says that it found no cache");
+  }
 }
 
 void test_the_registry(const fs::path& scratch) {
@@ -740,13 +831,16 @@ void test_other_layouts(const fs::path& scratch) {
     const Tree tree(scratch / "installed", Tree::Kind::kInstallation);
     fs::create_directories(tree.root / "lib/gst-plugins");
     touch(tree.root / "lib" / kParser);
-    const Launch started = launch(tree, {tree.recorder.string(), "-t", "5"});
+    Options options;
+    options.environment = {{"HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR", "/given/parser"}};
+    const Launch started = launch(tree, {tree.recorder.string(), "-t", "5"}, options);
     const fs::path cache = tree.home / ".hstream";
     expect_equal(started.status, 0, "An installed program prepares and is executed again: " + started.output);
     expect_equal(join(started.arguments), "-t:5", "The installed program's arguments");
     expect_equal(
-        started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"), (tree.root / "lib").string(),
-        "An installation's parser library is named where it is installed");
+        started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"),
+        (tree.root / "lib").string(),
+        "An installation's parser library is named where it is installed, in place of a given directory");
     expect_equal(
         started.value("GST_REGISTRY"),
         (cache / "gstreamer-1.0").string() + "/registry.hstream.native-onnx-v1." + kArchitecture + "." + host_key() +
@@ -765,10 +859,17 @@ void test_other_layouts(const fs::path& scratch) {
   }
   {
     const Tree tree(scratch / "installed-bare", Tree::Kind::kInstallation);
-    const Launch started = launch(tree, {tree.recorder.string()});
+    Launch started = launch(tree, {tree.recorder.string()});
     expect_equal(started.status, 0, "An installation without a parser library goes on: " + started.output);
     expect_equal(
         started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"), "(unset)", "No parser library, no directory named for it");
+    Options options;
+    options.environment = {{"HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR", "/given/parser"}};
+    started = launch(tree, {tree.recorder.string()}, options);
+    expect_equal(
+        started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"),
+        "/given/parser",
+        "No parser library: the directory the launch was given stays");
   }
   {
     // A program in neither kind of tree: the directory it works in is its root, and a bazel-bin there is
@@ -796,6 +897,205 @@ void test_other_layouts(const fs::path& scratch) {
     expect_equal(started.status, 0, "A bazel-bin with the parser library alone: " + started.output);
     expect_equal(listed(names(libraries)), kParser, "The parser library is staged without ONNX Runtime");
     expect_equal(started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"), libraries.string(), "... and named");
+  }
+  {
+    // ONNX Runtime alone is staged alone too, with its providers, and no parser library is asked for.
+    const Tree tree(scratch / "workspace-onnxruntime", Tree::Kind::kWorkspace);
+    for (const char* library :
+         {"libonnxruntime.so.1", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"})
+      touch(tree.bin / kSolib / "x" / library);
+    const Launch started = launch(tree, {tree.recorder.string()});
+    const fs::path libraries = tree.staged(tree.home / ".hstream", "runtime-lib-path", started.pid);
+    expect_equal(started.status, 0, "A bazel-bin with ONNX Runtime and no parser library: " + started.output);
+    expect_equal(
+        listed(names(libraries)),
+        "libonnxruntime.so.1:libonnxruntime_providers_cuda.so:libonnxruntime_providers_shared.so",
+        "ONNX Runtime and its providers are staged without a parser library");
+    expect_equal(
+        split(started.value("LD_LIBRARY_PATH"), ':').front(),
+        libraries.string(),
+        "... and are first on the loader's path");
+    expect_equal(
+        started.value("HSTREAM_NVINFER_CUSTOM_LIBRARY_DIR"), "(unset)", "... and no parser directory is named");
+  }
+  {
+    // The plugins of a bazel-bin there are staged too, under the name of the directory the bazel-bin is in.
+    const Tree tree(scratch / "workspace-plugin", Tree::Kind::kWorkspace);
+    touch(tree.bin / "src/gst-plugins/gst-x/libgstx.so");
+    const Launch started = launch(tree, {tree.recorder.string()});
+    const fs::path plugins =
+        tree.home / ".hstream/gst-plugin-path" / kArchitecture / tree.root.filename() / launch_key(started.pid);
+    expect_equal(started.status, 0, "A bazel-bin with a plugin, beside a program in no tree: " + started.output);
+    expect_equal(listed(names(plugins)), "libgstx.so", "The plugin of a bazel-bin where the program works is staged");
+    expect_equal(
+        split(started.value("GST_PLUGIN_PATH"), ':').front(), plugins.string(), "... and is first on the plugin path");
+    expect_equal(
+        split(started.value("LD_LIBRARY_PATH"), ':').front(),
+        (tree.bin / "src/gst-plugins/gst-x").string(),
+        "... and its directory is first on the loader's path");
+  }
+}
+
+// A Bazel tree links what it did not build: ONNX Runtime stands in the shared-library tree as a link to a
+// file elsewhere, and its providers are beside the file, not beside the link.
+void test_linked_onnxruntime(const fs::path& scratch) {
+  const Tree tree(scratch / "linked-onnxruntime");
+  const fs::path elsewhere = scratch / "linked-onnxruntime/elsewhere";
+  for (const char* library :
+       {"libonnxruntime.so.1", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"}) {
+    touch(elsewhere / library);
+    fs::remove(tree.onnxruntime() / library);
+  }
+  fs::create_symlink(elsewhere / "libonnxruntime.so.1", tree.onnxruntime() / "libonnxruntime.so.1");
+  const Launch started = launch(tree, {tree.recorder.string()});
+  const fs::path libraries = tree.staged(tree.home / ".hstream", "runtime-lib-path", started.pid);
+  expect_equal(started.status, 0, "A tree that links ONNX Runtime goes on: " + started.output);
+  expect_equal(
+      listed(names(libraries)),
+      "libnvdsinfer_custom_impl_Yolo.so:libonnxruntime.so.1:libonnxruntime_providers_cuda.so:"
+      "libonnxruntime_providers_shared.so",
+      "A linked ONNX Runtime is staged with the providers that stand beside the file it is");
+  std::error_code error;
+  for (const char* library :
+       {"libonnxruntime.so.1", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"})
+    expect_equal(
+        fs::read_symlink(libraries / library, error).string(),
+        fs::canonical(elsewhere / library).string(),
+        std::string("What is staged as ") + library + " is the file beside the linked ONNX Runtime");
+}
+
+// Two new directories in `parent`, in the order in which a walk of `parent` meets them. The order of a
+// directory's entries is the file system's: a case that needs one entry before another asks which is first.
+std::pair<fs::path, fs::path> in_walk_order(const fs::path& parent) {
+  fs::create_directories(parent / "one");
+  fs::create_directories(parent / "two");
+  std::vector<fs::path> order;
+  for (const fs::directory_entry& entry : fs::directory_iterator(parent))
+    order.push_back(entry.path());
+  return {order.at(0), order.at(1)};
+}
+
+// The walk of the shared-library tree takes the first file named for ONNX Runtime and stops.
+void test_the_walk_for_onnxruntime(const fs::path& scratch) {
+  const char* const libraries[] = {
+      "libonnxruntime.so.1", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"};
+  std::error_code error;
+  {
+    // A file of another name that the walk meets first is not ONNX Runtime.
+    const Tree tree(scratch / "walk-other-file-first");
+    fs::remove_all(tree.onnxruntime());
+    const auto [first, second] = in_walk_order(tree.bin / kSolib);
+    touch(first / "libother.so");
+    for (const char* library : libraries)
+      touch(second / library);
+    const Launch started = launch(tree, {tree.recorder.string()});
+    const fs::path staged = tree.staged(tree.home / ".hstream", "runtime-lib-path", started.pid);
+    expect_equal(
+        started.status, 0, "A shared-library tree with another library before ONNX Runtime: " + started.output);
+    expect_equal(
+        fs::read_symlink(staged / "libonnxruntime.so.1", error).string(),
+        fs::canonical(second / "libonnxruntime.so.1").string(),
+        "ONNX Runtime is the file of its name, not the first file of the tree");
+  }
+  {
+    // Of two, the one the walk meets first is taken, with the providers beside it.
+    const Tree tree(scratch / "walk-two");
+    fs::remove_all(tree.onnxruntime());
+    const auto [first, second] = in_walk_order(tree.bin / kSolib);
+    for (const char* library : libraries) {
+      touch(first / library);
+      touch(second / library);
+    }
+    const Launch started = launch(tree, {tree.recorder.string()});
+    const fs::path staged = tree.staged(tree.home / ".hstream", "runtime-lib-path", started.pid);
+    expect_equal(started.status, 0, "A shared-library tree with ONNX Runtime twice: " + started.output);
+    for (const char* library : libraries)
+      expect_equal(
+          fs::read_symlink(staged / library, error).string(),
+          fs::canonical(first / library).string(),
+          std::string("Of two, the first ") + library + " the walk meets is staged");
+  }
+  {
+    // One that cannot be examined, a link to nothing, ends the launch when the walk goes on after it: the
+    // one that follows is not looked at.
+    const Tree tree(scratch / "walk-broken-first");
+    fs::remove_all(tree.onnxruntime());
+    const auto [first, second] = in_walk_order(tree.bin / kSolib);
+    fs::create_symlink(scratch / "walk-broken-first/nothing", first / "libonnxruntime.so.1");
+    for (const char* library : libraries)
+      touch(second / library);
+    const Launch started = launch(tree, {tree.recorder.string()});
+    expect_equal(
+        started.status, 78, "A shared-library tree whose first ONNX Runtime is a link to nothing ends the launch");
+    expect_equal(
+        started.output,
+        std::string(kRefused) + "INTERNAL: Could not inspect Bazel runtime libraries: No such file or directory\n",
+        "The launch says that it could not examine the shared-library tree");
+    expect(!started.executed, "... and executes nothing");
+  }
+}
+
+// A library of the tree that is no plugin: its directory goes on the loader's path, and it is not staged.
+void test_a_library_that_is_no_plugin(const fs::path& scratch) {
+  const Tree tree(scratch / "support-library");
+  const fs::path support = tree.bin / "src/gst-plugins/gst-support/libsupport.so";
+  touch(support);
+  const Launch started = launch(tree, {tree.recorder.string()});
+  const fs::path cache = tree.home / ".hstream";
+  const std::vector<std::string> library_path = split(started.value("LD_LIBRARY_PATH"), ':');
+  expect(
+      std::set<std::string>(library_path.begin(), library_path.end()).count(support.parent_path().string()) == 1,
+      "The directory of a library that is no plugin is on the loader's path: " + started.value("LD_LIBRARY_PATH"));
+  expect_equal(
+      listed(names(tree.staged(cache, "gst-plugin-path", started.pid))),
+      "libgstdsxvideoconvert.so:libgsthmplayeranalytics.so:libgstplaytracker.so:libnvdsgst_dsfieldmask.so:"
+      "libnvdsgst_videoprep.so",
+      "... and the library is not staged as a plugin");
+}
+
+// The staging leaves out a file whose own path holds /testutils/ or .runfiles/, wherever in the path it is:
+// a tree that itself stands below a directory of such a name stages no plugin and puts no plugin's directory
+// on the loader's path. That is what this code did before it was moved, and it is kept.
+void test_a_tree_below_a_rejected_name(const fs::path& scratch) {
+  for (const char* below : {"testutils", "tool.runfiles"}) {
+    const Tree tree(scratch / "below" / below / "case");
+    const Launch started = launch(tree, {tree.recorder.string()});
+    const fs::path cache = tree.home / ".hstream";
+    expect_equal(
+        started.status, 0, std::string("A tree below a directory named ") + below + " goes on: " + started.output);
+    expect_equal(
+        listed(names(tree.staged(cache, "gst-plugin-path", started.pid))),
+        "",
+        std::string("A tree below a directory named ") + below + " stages no plugin");
+    std::vector<std::string> library_path = {tree.staged(cache, "runtime-lib-path", started.pid).string()};
+    for (const std::string& directory : deepstream_directories())
+      library_path.push_back(directory);
+    library_path.push_back((tree.root / "lib/gst-plugins").string());
+    library_path.push_back((tree.root / "lib").string());
+    expect_equal(
+        started.value("LD_LIBRARY_PATH"), join(library_path), "... and no plugin's directory is on the loader's path");
+  }
+  if (geteuid() != 0) {
+    // A rejected subtree is not entered: one that cannot be read does not end the walk. Each plugin's
+    // directory holds one of each name, so that whichever the walk meets first, a plugin is still to come.
+    const Tree tree(scratch / "closed-subtrees");
+    std::vector<fs::path> closed;
+    for (const char* plugin :
+         {"gst-dsxvideoconvert", "gst-fieldmask", "gst-player-analytics", "gst-playtracker", "gst-videoprep"})
+      for (const char* name : {"testutils", "_objs", "_virtual_includes", "closed.runfiles"}) {
+        closed.push_back(tree.bin / "src/gst-plugins" / plugin / name);
+        fs::create_directories(closed.back());
+        fs::permissions(closed.back(), fs::perms::none);
+      }
+    const Launch started = launch(tree, {tree.recorder.string()});
+    for (const fs::path& directory : closed)
+      fs::permissions(directory, fs::perms::owner_all);
+    expect_equal(started.status, 0, "A tree with subtrees that cannot be read goes on: " + started.output);
+    expect_equal(
+        listed(names(tree.staged(tree.home / ".hstream", "gst-plugin-path", started.pid))),
+        "libgstdsxvideoconvert.so:libgsthmplayeranalytics.so:libgstplaytracker.so:libnvdsgst_dsfieldmask.so:"
+        "libnvdsgst_videoprep.so",
+        "A rejected subtree is not entered: one that cannot be read does not end the walk");
   }
 }
 
@@ -832,6 +1132,34 @@ void test_prepares_once(const fs::path& scratch) {
     expect(fs::is_directory(cache / "gstreamer-1.0"), "The named runtime cache holds the registry's directory");
     expect(!fs::exists(tree.home / ".hstream"), "A named runtime cache is used in place of the home's");
   }
+  {
+    // A mark that is set to nothing is a mark: the process prepares, and is not executed again.
+    const Tree tree(scratch / "ready-empty");
+    Options options;
+    options.environment = {{"HSTREAM_RUNTIME_ENV_READY", ""}};
+    const Launch started = launch(tree, {tree.recorder.string(), "--start-up"}, options);
+    expect_equal(started.status, 0, "A process with a mark set to nothing goes on");
+    expect_equal(
+        started.output,
+        "start-up: goes on\nHSTREAM_RUNTIME_ENV_READY=\nHSTREAM_RUNTIME_ENV_PID=(unset)\nHSTREAM_RUNTIME_CACHE_DIR=" +
+            (tree.home / ".hstream").string() + "\n",
+        "A mark set to nothing is a mark: the process prepares and names no process");
+    expect(!started.executed, "A process with a mark set to nothing is not executed again");
+  }
+  {
+    // Its own number without the mark: the process prepares nothing, marks the environment and is executed
+    // again.
+    const Tree tree(scratch / "own-number-no-mark");
+    Options options;
+    options.own_pid = true;
+    const Launch started = launch(tree, {tree.recorder.string(), "--start-up"}, options);
+    expect_equal(started.status, 0, "A process with its own number and no mark goes on: " + started.output);
+    expect(started.executed, "A process that finds its own number and no mark is executed again");
+    expect(!fs::exists(tree.home / ".hstream"), "... and has prepared nothing");
+    expect_equal(started.value("HSTREAM_RUNTIME_ENV_READY"), "1", "... with the mark");
+    expect_equal(started.value("HSTREAM_RUNTIME_ENV_PID"), std::to_string(started.pid), "... and its number");
+    expect_equal(started.value("HSTREAM_RUNTIME_CACHE_DIR"), "(unset)", "... and no runtime cache");
+  }
 }
 
 void test_what_is_executed(const fs::path& scratch) {
@@ -853,6 +1181,21 @@ void test_what_is_executed(const fs::path& scratch) {
     const Launch started = launch(tree, {"recorder.sh", "found"}, options);
     expect_equal(started.status, 0, "A launch by its bare name is executed again: " + started.output);
     expect_equal(join(started.arguments), "found", "... the command of that name on the path, with the arguments");
+  }
+  {
+    // A name with a directory is executed as it is: a text file that is no script is not handed to a shell,
+    // which is what looking for the name on the path would do with it.
+    // The name is relative to where the launch works, so that it is the same wherever the test runs.
+    const fs::path text = tree.root / "no-format", ran = scratch / "executed/ran";
+    std::ofstream(text) << "echo run-by-a-shell > '" << ran.string() << "'\n";
+    fs::permissions(text, fs::perms::owner_all);
+    const Launch started = launch(tree, {"./no-format"});
+    expect_equal(started.status, 0, "A launch named for a file of no format the kernel knows goes on");
+    expect_equal(
+        started.output,
+        "hstream-cli re-exec failed: Exec format error\n" + goes_on(started.pid, cache),
+        "... says so, in the process it has");
+    expect(!fs::exists(ran), "... and no shell ran the file");
   }
   {
     // A launch whose name for itself is empty cannot be executed again either. (A launch with no name at
@@ -898,6 +1241,7 @@ TimeLimit time_limit(std::vector<std::string> arguments) {
 
 void test_time_limit() {
   const uint64_t second = 1000000000;
+  expect_equal(hm::application::TimeLimitNanoseconds(), uint64_t{0}, "No table was read: no limit");
   const GOptionEntry entry = hm::application::TimeLimitOption();
   expect_equal(std::string(entry.long_name), "time-limit", "The option's long name");
   expect_equal(entry.short_name, 't', "The option's short name");
@@ -908,6 +1252,7 @@ void test_time_limit() {
 
   expect_equal(time_limit({}).nanoseconds, uint64_t{0}, "No option is no limit");
   expect_equal(time_limit({"-t", "5"}).nanoseconds, 5 * second, "-t 5");
+  expect_equal(time_limit({"-t", "1"}).nanoseconds, second, "One second is a limit");
   expect_equal(time_limit({"--time-limit=5"}).nanoseconds, 5 * second, "--time-limit=5");
   expect_equal(time_limit({"--time-limit", "300"}).nanoseconds, 300 * second, "--time-limit 300");
   expect_equal(time_limit({"-t", "0"}).nanoseconds, uint64_t{0}, "-t 0 is no limit");
@@ -965,6 +1310,10 @@ int main(int argc, char* argv[]) {
   test_the_runtime_cache(scratch);
   test_the_registry(scratch);
   test_other_layouts(scratch);
+  test_linked_onnxruntime(scratch);
+  test_the_walk_for_onnxruntime(scratch);
+  test_a_library_that_is_no_plugin(scratch);
+  test_a_tree_below_a_rejected_name(scratch);
   test_prepares_once(scratch);
   test_what_is_executed(scratch);
   if (failures == 0)
