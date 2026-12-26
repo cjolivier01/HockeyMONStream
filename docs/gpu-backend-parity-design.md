@@ -46,7 +46,9 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. The work on its files has begun and none of the
+what that launcher does. The work on its files has begun
+([which of the plan's units are built](gpu-backend-one-application-plan.md#what-is-built))
+and none of the
 application's four shared files builds for AMD yet. The manifest of the
 pinned DeepStream sources can hold a file of the application to the pinned
 commit, and fourteen files of the NVIDIA application are now that commit's
@@ -95,6 +97,10 @@ lacked. Every output an NVIDIA build or a ROCm build made before that is
 byte-identical after it, but for that header's own link in the output tree,
 and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+This paragraph's account of the plan's units ends with those built by
+December 25, 2026:
+[the plan's list](gpu-backend-one-application-plan.md#what-is-built) has
+an entry for every unit, and a later unit adds no sentence here.
 Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
