@@ -83,6 +83,10 @@ src/apps/apps-common/deepstream_sources.h
 src/apps/apps-common/deepstream_dsfieldmask.cpp
 src/apps/hstream-cli/PipelineApp.cpp
 
+# Not one of the plan's: unit 12's source, which holds statements that left PipelineApp.cpp and is
+# recorded with its base.
+src/apps/hstream-cli/DeepStreamBackendIdentity.cpp
+
 # The two structural configuration files, measured by the line.
 configs/ds_hockey_app_config.yaml
 configs/ds_hockey_configure_stitching.yaml
