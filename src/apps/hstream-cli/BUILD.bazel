@@ -410,6 +410,38 @@ cc_test(
     deps = ["@com_google_absl//absl/status:statusor"],
 )
 
+# deepstream_app.h compiles for either backend: the model, the three libraries
+# configurator.h calls, and the four headers of NVIDIA's libraries.
+cc_test(
+    name = "application_header_test",
+    srcs = [
+        "ApplicationHeaderTest.cpp",
+        "configurator.h",
+        "deepstream_app.h",
+    ],
+    copts = HSTREAM_CLI_COPTS + ["-Isrc/apps/hstream-cli"],
+    deps = [
+        "//src/apps/apps-common:deepstream_apps_model",
+        "//src/apps/apps-common:detector_preprocessing_check_headers",
+        "//src/apps/apps-common:encoder_dimensions_headers",
+        "//src/apps/apps-common:hm_gpu_preview_headers",
+        "//src/apps/apps-common:player_analytics_bin",
+        "//src/apps/int8-calib-builder:bf16_engine_headers",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:fs",
+        "//src/libs/common:utils",
+        "//src/libs/recording:telemetry_replay",
+        "//src/libs/stitching:calibration_failure",
+        "//src/libs/stitching:calibration_playlists",
+        "//src/libs/stitching:rink_segmentation",
+        "//src/libs/stitching:stitching",
+        "//src/libs/stitching:video_discovery",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
 cc_test(
     name = "archive_nfs_fallback_test",
     tags = ["nvidia-only"],

@@ -48,16 +48,25 @@ cc_test(
     ),
 )
 
+# The check's declaration, for a file both backends compile. The check itself
+# loads CUDA and the SDK's inference library and is NVIDIA's.
+cc_library(
+    name = "detector_preprocessing_check_headers",
+    hdrs = ["DetectorPreprocessingCheck.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@com_google_absl//absl/status"],
+)
+
 cc_library(
     name = "detector_preprocessing_check",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectorPreprocessingCheck.cpp"],
-    hdrs = ["DetectorPreprocessingCheck.h"],
-    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-ldl"],
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("detector_preprocessing_check", [
+        ":detector_preprocessing_check_headers",
         "//toolchains/jetson:cuda_runtime",
         "@local_cuda//:cuda_headers",
         "@com_google_absl//absl/cleanup",
@@ -373,16 +382,28 @@ cc_library(
     deps = ["@gstreamer"],
 )
 
+# The encoder probe's declarations, for a file both backends compile. The
+# probe itself asks NVENC through CUDA and is NVIDIA's.
+cc_library(
+    name = "encoder_dimensions_headers",
+    visibility = ["//src/apps/hstream-cli:__pkg__", "//src/apps/hstream-ui:__pkg__"],
+    hdrs = ["EncoderDimensions.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = [
+        ":encoder_dimension_fit",
+        "@gstreamer",
+    ],
+)
+
 cc_library(
     name = "encoder_dimensions",
     visibility = ["//src/apps/hstream-cli:__pkg__", "//src/apps/hstream-ui:__pkg__"],
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensions.cpp"],
-    hdrs = ["EncoderDimensions.h"],
-    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-ldl"],
     deps = [
+        ":encoder_dimensions_headers",
         ":encoder_dimension_fit",
         "//toolchains/jetson:cuda_runtime",
         "@gstreamer",
@@ -844,17 +865,30 @@ cc_test(
     ], testonly = True),
 )
 
+# The preview sink's declarations, for a file both backends compile. The sink
+# itself is CUDA, GL and X11 and is NVIDIA's.
+cc_library(
+    name = "hm_gpu_preview_headers",
+    hdrs = ["HmGpuPreview.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":preview_capture_receipt",
+        "//src/libs/draw_display:rink_mini_map_options",
+        "@gstreamer",
+    ],
+)
+
 cc_library(
     name = "hm_gpu_preview",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["HmGpuPreview.cpp"],
-    hdrs = ["HmGpuPreview.h"],
     copts = ["-std=c++17"],
-    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-lGL", "-lX11"],
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("hm_gpu_preview", [
+        ":hm_gpu_preview_headers",
         ":preview_texture_cuda",
         ":preview_capture_receipt",
         "//src/libs/draw_display:rink_mini_map_options",
@@ -906,57 +940,100 @@ cc_test(
     ], testonly = True),
 )
 
+# The application's common library is four targets. Three build for both
+# backends: the model, the parsers and the shared bins. The fourth is NVIDIA's
+# sides, and it keeps the name the library had, so every dependent of
+# :deepstream_apps_common gets what it got.
+APPS_COMMON_COPTS = [
+    "-x",
+    "c++",
+    "-std=c++17",
+    "-DGST_USE_UNSTABLE_API",
+    "-Wno-error=write-strings",
+]
+
+# The sixteen YAML group parsers and the key-file parser. They fill the model
+# and call nothing of the bins.
+APPS_COMMON_PARSERS = [
+    "deepstream-yaml/deepstream_config_yaml.cpp",
+    "deepstream-yaml/deepstream_dewarper_yaml.cpp",
+    "deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
+    "deepstream-yaml/deepstream_dsexample_yaml.cpp",
+    "deepstream-yaml/deepstream_gie_yaml.cpp",
+    "deepstream-yaml/deepstream_image_save_yaml.cpp",
+    "deepstream-yaml/deepstream_msgconsumer_yaml.cpp",
+    "deepstream-yaml/deepstream_msgconv_yaml.cpp",
+    "deepstream-yaml/deepstream_osd_yaml.cpp",
+    "deepstream-yaml/deepstream_preprocess_yaml.cpp",
+    "deepstream-yaml/deepstream_segvisual_yaml.cpp",
+    "deepstream-yaml/deepstream_sink_yaml.cpp",
+    "deepstream-yaml/deepstream_source_yaml.cpp",
+    "deepstream-yaml/deepstream_streammux_yaml.cpp",
+    "deepstream-yaml/deepstream_tiled_display_yaml.cpp",
+    "deepstream-yaml/deepstream_tracker_yaml.cpp",
+    "deepstream_config_file_parser.cpp",
+]
+
+# The helpers every bin builder uses and the builders of the sample's bins,
+# which make their elements by name and call no SDK library.
+APPS_COMMON_BINS = [
+    "NativeSinkSchema.cpp",
+    "ProgramTrackColors.cpp",
+    "deepstream_audio_classifier_bin.cpp",
+    "deepstream_c2d_msg_util.cpp",
+    "deepstream_common.cpp",
+    "deepstream_dewarper_bin.cpp",
+    "deepstream_dsanalytics.cpp",
+    "deepstream_dsexample.cpp",
+    "deepstream_osd_bin.cpp",
+    "deepstream_perf.cpp",
+    "deepstream_preprocess.cpp",
+    "deepstream_secondary_gie_bin.cpp",
+    "deepstream_secondary_preprocess.cpp",
+    "deepstream_segvisual_bin.cpp",
+    "deepstream_streammux.cpp",
+    "deepstream_tiled_display_bin.cpp",
+    "deepstream_video_converter.cpp",
+]
+
+# NVIDIA's sides: the source bin, the sink bin, the detector's and the
+# tracker's bins, the cloud messages, and the builder of the stitcher, play
+# tracker, cropper and audio bins until its NVIDIA places are cut.
+APPS_COMMON_NVIDIA = [
+    "deepstream_c2d_msg.cpp",
+    "deepstream_dsfieldmask.cpp",
+    "deepstream_primary_gie_bin.cpp",
+    "deepstream_sink_bin.cpp",
+    "deepstream_source_bin.cpp",
+    "deepstream_tracker_bin.cpp",
+]
+
+# A source of the library is in exactly one of the three lists. A link does
+# not say so: it takes the first of two definitions, and nothing asks for a
+# source that defines no symbol.
+[
+    fail("%s is in %d of the three lists of deepstream_apps_common's sources: it belongs in one" % (source, len(lists)))
+    for source, lists in [
+        (source, [name for name in APPS_COMMON_PARSERS + APPS_COMMON_BINS + APPS_COMMON_NVIDIA if name == source])
+        for source in glob([
+            "deepstream-yaml/*.cpp",
+            "deepstream_*.cpp",
+        ]) + [
+            "NativeSinkSchema.cpp",
+            "ProgramTrackColors.cpp",
+        ]
+    ]
+    if len(lists) != 1
+]
+
+# The model: the configuration structs the parsers fill and the bin structs
+# the builders fill, with the declarations of both. Headers only.
 cc_library(
-    name = "deepstream_apps_common",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-        "NativeSinkSchema.cpp",
-        "ProgramTrackColors.cpp",
-        "deepstream-yaml/deepstream_config_yaml.cpp",
-        "deepstream-yaml/deepstream_dewarper_yaml.cpp",
-        "deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
-        "deepstream-yaml/deepstream_dsexample_yaml.cpp",
-        "deepstream-yaml/deepstream_gie_yaml.cpp",
-        "deepstream-yaml/deepstream_image_save_yaml.cpp",
-        "deepstream-yaml/deepstream_msgconsumer_yaml.cpp",
-        "deepstream-yaml/deepstream_msgconv_yaml.cpp",
-        "deepstream-yaml/deepstream_osd_yaml.cpp",
-        "deepstream-yaml/deepstream_preprocess_yaml.cpp",
-        "deepstream-yaml/deepstream_segvisual_yaml.cpp",
-        "deepstream-yaml/deepstream_sink_yaml.cpp",
-        "deepstream-yaml/deepstream_source_yaml.cpp",
-        "deepstream-yaml/deepstream_streammux_yaml.cpp",
-        "deepstream-yaml/deepstream_tiled_display_yaml.cpp",
-        "deepstream-yaml/deepstream_tracker_yaml.cpp",
-        "deepstream_audio_classifier_bin.cpp",
-        "deepstream_c2d_msg.cpp",
-        "deepstream_c2d_msg_util.cpp",
-        "deepstream_common.cpp",
-        "deepstream_config_file_parser.cpp",
-        "deepstream_dewarper_bin.cpp",
-        "deepstream_dsanalytics.cpp",
-        "deepstream_dsexample.cpp",
-        "deepstream_dsfieldmask.cpp",
-        "deepstream_osd_bin.cpp",
-        "deepstream_perf.cpp",
-        "deepstream_preprocess.cpp",
-        "deepstream_primary_gie_bin.cpp",
-        "deepstream_secondary_gie_bin.cpp",
-        "deepstream_secondary_preprocess.cpp",
-        "deepstream_segvisual_bin.cpp",
-        "deepstream_sink_bin.cpp",
-        "deepstream_source_bin.cpp",
-        "deepstream_streammux.cpp",
-        "deepstream_tiled_display_bin.cpp",
-        "deepstream_tracker_bin.cpp",
-        "deepstream_video_converter.cpp",
-    ],
+    name = "deepstream_apps_model",
     hdrs = [
         "HmStitcherRotation.h",
         "ProgramTrackColors.h",
         "PlayerAnalyticsRouting.h",
-        "UriPlaylistDiscovery.h",
         "deepstream_app_version.h",
         "deepstream_audio_classifier.h",
         "deepstream_c2d_msg.h",
@@ -985,13 +1062,68 @@ cc_library(
         "deepstream_tracker.h",
         "gst_plugin_properties.h",
     ],
-    copts = [
-        "-x",
-        "c++",
-        "-std=c++17",
-        "-DGST_USE_UNSTABLE_API",
-        "-Wno-error=write-strings",
+    include_prefix = INCLUDE_PREFIX,
+    includes = [
+        ".",
     ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":gst_plugin_properties",
+        "//src/libs/common:fs",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/program:archive_interpolation",
+        "//src/libs/program:video_converter",
+        "@glib",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
+cc_library(
+    name = "deepstream_apps_parsers",
+    srcs = APPS_COMMON_PARSERS,
+    copts = APPS_COMMON_COPTS,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":deepstream_apps_model",
+        "//src/libs/common:config_yaml",
+        "//src/libs/common:fs",
+        "//src/libs/detection:tile_inference_config",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/program:archive_interpolation",
+        "@com_google_absl//absl/status:status",
+        "@glib",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
+cc_library(
+    name = "deepstream_apps_bins",
+    srcs = APPS_COMMON_BINS,
+    copts = APPS_COMMON_COPTS,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":deepstream_apps_model",
+        ":hstream_lossless_nvstreammux",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/program:sink_schema",
+        "//src/libs/program:video_converter",
+        "@glib",
+        "@gstreamer",
+        "@json_glib",
+    ],
+)
+
+cc_library(
+    name = "deepstream_apps_common",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = APPS_COMMON_NVIDIA,
+    hdrs = [
+        "UriPlaylistDiscovery.h",
+    ],
+    copts = APPS_COMMON_COPTS,
     include_prefix = INCLUDE_PREFIX,
     includes = [
         ".",
@@ -1005,6 +1137,9 @@ cc_library(
     }),
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("deepstream_apps_common", [
+        ":deepstream_apps_model",
+        ":deepstream_apps_parsers",
+        ":deepstream_apps_bins",
         ":native_preview_resolution",
         "//src/libs/program:sink_schema",
         "//src/libs/program:video_converter",
@@ -1087,15 +1222,35 @@ cc_test(
     deps = [":deepstream_apps_common", "@gstreamer"],
 )
 
+# The YAML and key-file sink parsers, with the parsers alone.
 cc_test(
     name = "sink_interpolation_parser_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["SinkInterpolationParserTest.cpp"],
-    deps = cuda_dependencies("sink_interpolation_parser_test", [
-        ":deepstream_apps_common",
+    deps = [
+        ":deepstream_apps_parsers",
+        "//src/libs/dsbase:deepstream",
         "@gstreamer",
-    ], testonly = True),
+    ],
+)
+
+# The model, the parsers and the shared bins in one program on either backend,
+# with the four headers a shared file takes from NVIDIA's libraries.
+cc_test(
+    name = "deepstream_apps_parts_test",
+    srcs = ["DeepstreamAppsPartsTest.cpp"],
+    deps = [
+        ":deepstream_apps_bins",
+        ":deepstream_apps_model",
+        ":deepstream_apps_parsers",
+        ":detector_preprocessing_check_headers",
+        ":encoder_dimensions_headers",
+        ":hm_gpu_preview_headers",
+        ":hstream_lossless_nvstreammux",
+        "//src/apps/int8-calib-builder:bf16_engine_headers",
+        "//src/libs/program:video_converter",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
 )
 
 cc_test(
@@ -1213,20 +1368,19 @@ cc_test(
     deps = [":player_analytics_bin"],
 )
 
+# Of the application's library it takes two header-only functions of the model.
 cc_binary(
     name = "player_analytics_routing_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerAnalyticsRoutingTest.cpp"],
-    deps = cuda_dependencies("player_analytics_routing_test", [
-        ":deepstream_apps_common",
+    deps = [
+        ":deepstream_apps_model",
         "//src/libs/common:preview_overlay_meta",
         "//src/libs/common:track_color_meta",
+        "//src/libs/dsbase:deepstream",
         "//src/libs/player_analytics:config",
         "//src/libs/player_analytics:frame_meta",
-        "@deepstream//:deepstream_lib",
         "@gstreamer",
-    ]),
+    ],
 )
 
 
