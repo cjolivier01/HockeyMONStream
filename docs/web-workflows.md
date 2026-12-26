@@ -999,7 +999,10 @@ Binding contains `parent_run_id`, `native_run_id`, `binding_token`,
 original `returncode`, `message`, and `cancelled: false`. The supervisor's
 `returncode` is its runner's exit status, the signal that ended the runner,
 negated, or -1 when it observed neither; `message` is empty unless the
-supervisor itself has a cause to name. For a calibration that was still owed
+supervisor itself has a cause to name. The runner is the process guard, in
+the window and under the runtime worker alike, and the guard's exit status
+carries a signal that ended the pipeline as 128 plus its number; the negated
+form reaches the helper from a local run only. For a calibration that was still owed
 (a verdict of `calibration` or `playback-restart`) and an empty message, the
 helper tells the analysis how the runner ended, in the sentence the desktop
 window uses for its own process (`failure::EndedBeforeFinished`): "The

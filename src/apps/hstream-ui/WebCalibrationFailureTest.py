@@ -343,6 +343,18 @@ def test(binary, root):
         result["reported_cause"]
         == "The calibration process ended before it finished (exit 9, crashed)."
     )
+    # The ends of the two ranges: 1 to 255 is an exit status, -2 to -64 a signal.
+    for name, code, words in (
+        ("exit-lowest", 1, "exit 1, normal exit"),
+        ("exit-highest", 255, "exit 255, normal exit"),
+        ("signal-lowest", -2, "exit 2, crashed"),
+        ("signal-highest", -64, "exit 64, crashed"),
+    ):
+        result = run(binary, root, "ended-" + name, interrupted, alter=ended(code))
+        assert (
+            result["reported_cause"]
+            == "The calibration process ended before it finished (" + words + ")."
+        ), name
     # -1 is also what a supervisor holds that observed no status, and a number
     # outside both ranges is neither an exit status nor a signal: no sentence
     # prints a number the supervisor does not have.
@@ -370,6 +382,18 @@ def test(binary, root):
         result["reported_cause"]
         == "FAILED_PRECONDITION: Hugin could not write the panorama"
     )
+    # A playback restart that failed has said why in its record. The desktop's
+    # dialog failed on that record, and no exit status replaces its message.
+    refused = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        + b"HSTREAM_CALIBRATION stage=playback-restart status=failed"
+        + b" message=Playback did not start\n"
+    )
+    result = run(binary, root, "ended-restart", refused, alter=ended(1))
+    assert result["applicability"] == "playback-restart"
+    assert result["restart_outcome"] == "failed"
+    assert result["reported_cause"] == "Playback did not start"
     # A run whose calibration had completed and restarted did not end before
     # its calibration finished, and is not said to have.
     later = (
