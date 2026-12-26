@@ -2577,15 +2577,16 @@ NVIDIA. Each such move:
   preview route switch, stop. The two are compared in a normal form: the
   `HSTREAM_*` records that are acknowledgements, generations, outcomes and
   state changes, in order, with measured fields such as rates, ETA and elapsed
-  times removed and progress records dropped. Reset acknowledgements stay.
+  times removed and progress records dropped but for the one each wait of a
+  session finds, at a start and after every seek. Reset acknowledgements stay.
   Base against base comes first: the base's recordings that ran to their
   session's end must compare equal, or the normal form is wrong. A recording
   that did not run to its end, as when the application crashed, is set aside
   and counted on both sides and never compared.
   `scripts/session_comparison.py` is that comparison, and
   [the session comparison](session-comparison.md) has its sessions, its
-  normal form, the procedure for a session that fails at its base, and what
-  it cannot see.
+  normal form, the one failure at master its table knows, and what it
+  cannot see.
 - Keeps the order of backend operations. The seek sequence is spelled out in
   the contracts document so both backends can be checked against it.
 - Returns attachment points, such as `RouteTap` values and retained peer
@@ -3488,7 +3489,8 @@ delivered, were built under two applications and stand.
   configurator guard, the budgets and
   [the session comparison](session-comparison.md) exist: unit 8 of the plan
   wrote the last before the first cut. It holds what the application prints
-  and leaves behind, and no picture.
+  and leaves behind, and no picture; its page lists, unit by unit, what a
+  recording shows of a cut and what it does not.
 - **Residue.** By the plan's tables, which are of `a565d5625`, against the
   pinned commit's `src/` and by runs alone, 356 lines of the 51 files to
   rebuild came with a file's first commit and are in no release read: 290
