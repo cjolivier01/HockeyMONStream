@@ -618,6 +618,8 @@ class HStreamWindow : public QMainWindow {
       bool require_matching_pending,
       bool* applied = nullptr);
   QStringList enabledSinkNames(bool job_export = false) const;
+  // Why this Play or job cannot start: it plans the camera and frames by the rink map. Empty when it can.
+  QString plannedCameraConflict() const;
   bool isCalibrationRun() const;
   bool activeRunSkipsRinkMask() const;
   // Re-reads the game directory for published archives. Highlights has nothing
@@ -1131,6 +1133,9 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_layout_combo_{nullptr};
   QSpinBox* scoreboard_reading_rate_spin_{nullptr};
   int saved_scoreboard_reading_rate_{};
+  // rink.scoreboard.readings.record: the next playback keeps its readings as a timeline with its archives.
+  QCheckBox* scoreboard_timeline_check_{nullptr};
+  bool saved_scoreboard_timeline_{false};
   // The frame rate Program plays the selected game's recordings at, as a header read on the layout check's
   // worker gave it. Empty until that read ends, and for a game whose recordings give none.
   std::optional<std::pair<int, int>> scoreboard_recording_rate_;

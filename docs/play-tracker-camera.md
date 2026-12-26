@@ -56,6 +56,14 @@ key present there overrides what `adjust_config` derived.
 
 Within a box, zoom is decided before pan, both from the same destination.
 
+A run that replays a recording's tracks can show a camera planned over the whole
+recording instead of the follower (`rink.camera.look_ahead.enabled`). The cluster
+and the fast box are then what they are without it, and the planned frame takes
+the follower's place in the results after the step; the follower still steps, and
+its box is recorded as `program-native`. Nothing on this page about the
+follower's motion applies to a planned frame. See
+[look-ahead camera](look-ahead-camera.md).
+
 ## Translation: two independent speed limits
 
 This is the part most often got wrong. `TranslatingBox` caps the camera's

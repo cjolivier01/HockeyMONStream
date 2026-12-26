@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -32,6 +33,7 @@
 #include "absl/status/status.h"
 #include "absl/synchronization/mutex.h"
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
+#include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 // Application and common headers.
 #include "Int8FrameSampler.h"
@@ -107,6 +109,13 @@ class PipelineApplication {
   int64_t publication_start_ms() const {
     return start_time_ns_ / GST_MSECOND;
   }
+  // Writes the readings the run kept as its scoreboard timeline and registers the file for publication. A run
+  // that kept none writes nothing. For a run that ended well: a failed one publishes nothing.
+  absl::Status write_scoreboard_timeline();
+  // The run's result once its scoreboard timeline is dealt with, for main to close publication with. A run that
+  // ended well and was not interrupted writes its timeline, and a write that fails is the run's failure. Any other
+  // run writes none, as it publishes no archive, and keeps its result.
+  absl::Status finish_scoreboard_timeline(const absl::Status& run);
 
   // Helper functions for pipeline initialization and execution.
   absl::Status initializeInstances(CleanupStack& cleanup_stack);
@@ -126,6 +135,11 @@ class PipelineApplication {
   friend struct PipelineToneControlsTestAccess;
   friend struct PipelineSeekAdmissionTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
+  friend struct PipelineScoreboardTimelineTestAccess;
+  // A stage builds its graph again after a rink-mask preparation pass and at a player scan's wrap. Each context
+  // that has stopped is then replaced by a new one, with the application's callbacks and its configuration loaded
+  // again.
+  absl::Status replace_stage_contexts(std::vector<std::shared_ptr<HmApp>>& app_contexts);
   // Callback and helper functions.
   static void all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
   static void _intr_handler(void* application, int signum);
@@ -230,6 +244,9 @@ class PipelineApplication {
   gboolean event_thread_func();
   static gboolean handle_element_message_static(AppCtx* app_ctx, GstMessage* message);
   gboolean handle_element_message(AppCtx* app_ctx, GstMessage* message);
+  // Takes a `hstream-scoreboard-reading` message on the thread that posts it, so that a reading posted as a run
+  // stops, when no main loop reads the bus, is kept like any other.
+  static gboolean keep_scoreboard_reading_static(AppCtx* app_ctx, GstMessage* message);
   void remember_scoreboard_selection(AppCtx* app_ctx, GstObject* source, const std::string& epoch);
   // Gives the stitcher the scoreboard corners the cropper takes during the run, by a selection or
   // by a command. A stitcher that tones the panorama leaves them untoned. They are recorded for
@@ -377,6 +394,13 @@ class PipelineApplication {
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;
   std::unique_ptr<hm::preview::WebPreviewSession> web_preview_;
+  // The readings the play cropper posts in a run that keeps them (rink.scoreboard.readings.record). The
+  // application holds them because a seek replaces the cropper, and writes them once when the run ends. Made
+  // before the first graph and kept for the run: the cropper's thread appends to it.
+  std::unique_ptr<hm::scoreboard::TimelineRecorder> scoreboard_timeline_;
+  std::filesystem::path scoreboard_timeline_directory_;
+  std::string scoreboard_timeline_game_id_;
+  std::atomic<bool> scoreboard_timeline_refused_{false};
   absl::Status prepare_web_preview(HmApp& app);
   void publish_web_preview_capability();
   hm::pipeline_internal::PreviewOverlayRuntimeState preview_overlay_state_;

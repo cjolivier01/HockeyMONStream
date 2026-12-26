@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/HighlightsDialog.h"
+#include "src/apps/hstream-ui/HighlightEvents.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/AnsiLogFormat.h"
@@ -602,8 +603,34 @@ void HighlightsDialog::applyArchiveSelection() {
   media_path_.clear();
   media_error_.clear();
   player_.reset();
+  addScoreboardGoals();
   refreshTable();
   startInspection();
+}
+
+void HighlightsDialog::addScoreboardGoals() {
+  const ArchiveEntry* archive = selectedArchive();
+  if (!archive || !plan_load_error_.isEmpty())
+    return;
+  const QString timeline = ScoreboardTimelinePath(game_dir_, *archive);
+  if (timeline.isEmpty())
+    return;
+  const QString name = QFileInfo(timeline).fileName();
+  const auto goals = LoadScoreboardGoalClips(
+      timeline, game_dir_, *archive, std::max(archive_offset_ms_, plan_.playback_start_ms.value_or(0)));
+  if (!goals.error.isEmpty()) {
+    appendLog("Scoreboard timeline " + name + ": " + goals.error);
+    return;
+  }
+  const int added = MergeEventClips(&plan_, goals.clips);
+  if (!added)
+    return;
+  const QString clips = added == 1 ? QString("a clip for 1 goal") : QString("clips for %1 goals").arg(added);
+  const QString message = QString("Added %1 from the scoreboard timeline %2.").arg(clips, name);
+  appendLog(message + " They are saved with the next change; a clip that is removed is not added again.");
+  // The inspection that follows ends with a status of its own, which carries this.
+  scoreboard_goals_note_ = message;
+  status_->setText(message);
 }
 
 void HighlightsDialog::commitArchiveOffset() {
@@ -898,10 +925,14 @@ void HighlightsDialog::removeInterval() {
   const int row = table_->currentRow();
   if (row < 0 || row >= plan_.intervals.size())
     return;
-  const auto previous = plan_.intervals;
+  const auto previous = plan_;
+  // A removed goal of the scoreboard timeline stays removed.
+  const QString event = plan_.intervals[row].event_id;
+  if (!event.isEmpty() && !plan_.dismissed_events.contains(event) && plan_.dismissed_events.size() < 1000)
+    plan_.dismissed_events.append(event);
   plan_.intervals.removeAt(row);
   if (!savePlan()) {
-    plan_.intervals = previous;
+    plan_ = previous;
     return;
   }
   refreshTable();
@@ -1078,7 +1109,9 @@ void HighlightsDialog::duplicateItem() {
   const int row = table_->currentRow();
   if (isBusy() || row < 0 || row >= plan_.intervals.size())
     return;
-  const auto copy = plan_.intervals[row];
+  auto copy = plan_.intervals[row];
+  // The copy is the author's clip: the goal's own clip is the one it was made from.
+  copy.event_id.clear();
   plan_.intervals.insert(row + 1, copy);
   if (!savePlan()) {
     plan_.intervals.removeAt(row + 1);
@@ -1243,10 +1276,11 @@ void HighlightsDialog::processFinished(int code, QProcess::ExitStatus status) {
                       : QString(
                             " (no recorded start time — set \"Archive starts at\" if highlight times are in "
                             "game time)")));
+      const QString added = std::exchange(scoreboard_goals_note_, QString());
       finishJob(
           true,
           plan_load_error_.isEmpty()
-              ? QString("Ready. Intervals are saved with this game.")
+              ? (added.isEmpty() ? QString("Ready. Intervals are saved with this game.") : "Ready. " + added)
               : "Could not load highlights: " + plan_load_error_ + ". Fix the file and reopen Highlights.");
       return;
     }

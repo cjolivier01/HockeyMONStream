@@ -523,6 +523,28 @@ cc_test(
     ],
 )
 
+# The Program frame a look-ahead plan gives a stitched frame, from the telemetry replay element to the play tracker.
+cc_library(
+    name = "planned_camera_meta",
+    srcs = ["PlannedCameraMeta.cpp"],
+    hdrs = ["PlannedCameraMeta.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/dsbase:deepstream",
+        "@glib",
+    ],
+)
+
+cc_test(
+    name = "planned_camera_meta_test",
+    srcs = ["PlannedCameraMetaTest.cpp"],
+    deps = [
+        ":planned_camera_meta",
+        "//src/libs/dsbase:deepstream",
+    ],
+)
+
 cc_library(
     name = "preview_overlay_meta",
     srcs = ["PreviewOverlayMeta.cpp"],

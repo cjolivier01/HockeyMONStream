@@ -309,10 +309,17 @@ void fault(const char* point) {
   if (requested && std::string(requested) == point)
     fail(std::string("Injected interruption: ") + point);
 }
+// A run's scoreboard timeline is published with its archives and is none of them: it has no sidecar, and a run
+// that produced nothing else has produced no video.
+bool is_video(const std::string& kind) {
+  return kind != "telemetry" && kind != "scoreboard";
+}
 std::string basename(const std::string& game, const std::string& kind, uint64_t generation, const std::string& label) {
   const std::string suffix = hm::output_label::Suffix(label) + "-" + std::to_string(generation);
   if (kind == "telemetry")
     return hm::recording::TelemetryDatabaseStem(game) + suffix + ".db";
+  if (kind == "scoreboard")
+    return game + "_scoreboard" + suffix + ".jsonl";
   const std::string route = kind == "program" ? "program_8k"
       : kind == "program-4k"                  ? "program_4k"
       : kind == "program-mobile"              ? "program_mobile"
@@ -322,7 +329,7 @@ std::string basename(const std::string& game, const std::string& kind, uint64_t 
 uint64_t next_generation(const fs::path& game) {
   uint64_t result = 1;
   // An unversioned working filename ending in --123 has a label, not index 123.
-  const std::regex version("(?:.*[^-])?-([0-9]+)\\.(mp4|db)(\\.hstream-pin)?");
+  const std::regex version("(?:.*[^-])?-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
   for (const auto& entry : fs::directory_iterator(game)) {
     std::smatch match;
     const std::string name = entry.path().filename().string();
@@ -704,7 +711,7 @@ void CompletePipeline(bool success, int64_t start_time_ms) {
       if (output["identity"]["size"].as<int64_t>() <= 0)
         fail("Empty pipeline output: " + path.string());
       telemetry |= output["kind"].as<std::string>() == "telemetry";
-      video |= output["kind"].as<std::string>() != "telemetry";
+      video |= is_video(output["kind"].as<std::string>());
     }
     const bool telemetry_only = run["telemetry_only"].as<bool>(false);
     if ((telemetry_only ? (!telemetry || video) : !video) || (run["telemetry_required"].as<bool>(false) && !telemetry))
@@ -914,7 +921,7 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
                                      run["output_label"].as<std::string>("")))
                                     .string();
       run["artifacts"].push_back(artifact);
-      if (kind != "telemetry") {
+      if (is_video(kind)) {
         YAML::Node sidecar;
         sidecar["kind"] = "sidecar";
         sidecar["video_kind"] = kind;
@@ -1000,6 +1007,28 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
           Fd database_file(::open(prepared.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600));
           check(database_file.value >= 0, "Cannot create telemetry staging file");
           CopyTelemetrySnapshot(source, prepared, run["game_id"].as<std::string>());
+        } else if (kind == "scoreboard") {
+          Fd source_fd(::open(source.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+          check(source_fd.value >= 0, "Cannot open working scoreboard timeline");
+          struct stat pinned{};
+          check(::fstat(source_fd.value, &pinned) == 0, "Cannot inspect working scoreboard timeline");
+          if (uint64_t(pinned.st_dev) != artifact["source_identity"]["device"].as<uint64_t>() ||
+              uint64_t(pinned.st_ino) != artifact["source_identity"]["inode"].as<uint64_t>())
+            fail("Working scoreboard timeline was replaced while opening");
+          std::string text(static_cast<size_t>(pinned.st_size), '\0');
+          size_t length = 0;
+          while (length < text.size()) {
+            const ssize_t count = ::read(source_fd.value, text.data() + length, text.size() - length);
+            if (count < 0 && errno == EINTR)
+              continue;
+            check(count > 0, "Cannot read working scoreboard timeline");
+            length += static_cast<size_t>(count);
+          }
+          Fd copy(::open(prepared.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600));
+          check(copy.value >= 0, "Cannot create scoreboard timeline staging file");
+          write_all(copy.value, text);
+          if (!matches(source, artifact["source_identity"], true))
+            fail("Working scoreboard timeline changed during copy");
         } else {
           Fd source_fd(::open(source.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
           check(source_fd.value >= 0, "Cannot open working video");

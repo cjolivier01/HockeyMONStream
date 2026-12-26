@@ -376,6 +376,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     scoreboard_display_ = settings->display;
     scoreboard_teams_ = settings->teams;
     scoreboard_reader_ = std::move(reader);
+    scoreboard_record_timeline_ = settings->record_timeline;
     return true;
   } else if (key == "scoreboard-camera") {
     const auto status = ConfigureScoreboardCamera(prop.value);
@@ -1421,6 +1422,30 @@ void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFr
       image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_, frame->buf_pts);
 }
 
+absl::Status PlayCropperPriv::ObserveScoreboard(
+    const gpu::Image& image,
+    const std::array<std::array<float, 2>, 4>& polygon,
+    uint64_t game_time_ns,
+    cudaStream_t stream) {
+  if (!scoreboard_record_timeline_ || !m_element)
+    return scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream);
+  const auto published = scoreboard_reader_->published();
+  HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream));
+  // The application keeps the run's timeline: a seek can replace this element, and the file is written once.
+  if (scoreboard_reader_->published() != published)
+    gst_element_post_message(
+        GST_ELEMENT(m_element),
+        gst_message_new_element(
+            GST_OBJECT(m_element),
+            gst_structure_new(
+                "hstream-scoreboard-reading",
+                "reading",
+                G_TYPE_STRING,
+                scoreboard_reader_->latest()->JsonLine().c_str(),
+                nullptr)));
+  return absl::OkStatus();
+}
+
 absl::Status PlayCropperPriv::RenderScoreboard(
     surface::Surface in_surface,
     surface::Surface out_surface,
@@ -1480,7 +1505,7 @@ absl::Status PlayCropperPriv::RenderScoreboard(
     if (!time.ok())
       return time.status();
     if (GST_CLOCK_TIME_IS_VALID(*time))
-      HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, *time, stream));
+      HM_RETURN_IF_ERROR(ObserveScoreboard(image, polygon, *time, stream));
   }
   if (!ShowRealScoreboard())
     return absl::OkStatus();

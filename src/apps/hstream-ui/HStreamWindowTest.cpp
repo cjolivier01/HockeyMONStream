@@ -10870,6 +10870,96 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   return asynchronous_failure_clean;
 }
 
+// A Play and a job that plan the camera over a recording beside rink framing are refused, by the reason that names
+// both, before either validates the rink map or asks where to save.
+bool test_planned_camera_conflict() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_id = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* archive = require_child<QCheckBox>(&window, "outputToggle_archive-file");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* action = require_child<QAction>(&window, "saveJobScriptAction");
+  if (!game_id || !create || !archive || !mode || !action)
+    return false;
+  game_id->setText("ui-planned-camera");
+  activate(create);
+  auto* rink_framing = require_child<QCheckBox>(&window, "rinkFramingEnable");
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* database = require_child<QComboBox>(&window, "telemetryReplayDatabase");
+  auto* planned = require_child<QCheckBox>(&window, "lookAheadCameraCheck");
+  if (!rink_framing || !source || !database || !planned)
+    return false;
+  QFile recording(QDir(window.gameDirectoryText()).filePath("recorded.db"));
+  if (!recording.open(QIODevice::WriteOnly))
+    return false;
+  recording.close();
+  mode->setCurrentIndex(mode->findData("program"));
+  source->setCurrentIndex(source->findData("tracks"));
+  database->setEditText("recorded.db");
+  planned->setChecked(true);
+  rink_framing->setChecked(true);
+  archive->setChecked(true);
+  const QString both = "The look-ahead camera and rink-aware framing both decide the Program frame";
+  activate(require_child<QPushButton>(&window, "startPipelineButton"));
+  if (!expect(
+          window.logText().contains("pipeline not started: " + both) && window.pipelineStateText() == "STOPPED",
+          "Play must refuse the planned camera beside rink framing"))
+    return false;
+  QString refusal;
+  bool file_dialog_shown = false;
+  QTimer dialogs;
+  QObject::connect(&dialogs, &QTimer::timeout, [&] {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+      refusal += message->text();
+      message->accept();
+    } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+      file_dialog_shown = true;
+      file->reject();
+    } else if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+      // The export's own questions come after its checks: one that is asked was not refused.
+      file_dialog_shown = true;
+      input->reject();
+    }
+  });
+  dialogs.start(20);
+  action->trigger();
+  if (!expect(
+          refusal.contains(both) && !file_dialog_shown,
+          "A job must refuse the planned camera beside rink framing before it asks where to save"))
+    return false;
+  // A job that saves the stitched archive alone runs no Program stage and plans no camera: nothing to refuse.
+  auto* stitched = require_child<QCheckBox>(&window, "outputToggle_archive-stitched");
+  if (!stitched)
+    return false;
+  archive->setChecked(false);
+  stitched->setChecked(true);
+  refusal.clear();
+  action->trigger();
+  if (!expect(
+          !refusal.contains(both) && file_dialog_shown,
+          "A job of the stitched archive alone plans no camera and is not refused for one"))
+    return false;
+  file_dialog_shown = false;
+  stitched->setChecked(false);
+  archive->setChecked(true);
+  // With another observation source the box keeps its state and plans nothing: rink framing's own check is the
+  // one that answers, for Play and for a job.
+  source->setCurrentIndex(source->findData("off"));
+  refusal.clear();
+  activate(require_child<QPushButton>(&window, "startPipelineButton"));
+  action->trigger();
+  dialogs.stop();
+  return expect(
+      planned->isChecked() && window.logText().count("pipeline not started: " + both) == 1 &&
+          window.logText().contains("pipeline not started: Rink-aware framing cannot start") &&
+          refusal.contains("Rink-aware framing cannot start") && !refusal.contains(both),
+      "A camera that is not planned does not conflict with rink framing");
+}
+
 bool test_job_export() {
   HStreamWindow window;
   window.show();
@@ -27528,6 +27618,8 @@ int main(int argc, char** argv) {
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_JOB_EXPORT_ONLY"))
     return test_job_export() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PLANNED_CAMERA_ONLY"))
+    return test_planned_camera_conflict() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PAUSED_PREVIEW_ONLY"))
     return test_paused_preview_command_order() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_RUNTIME_LOG_ONLY"))
@@ -27611,6 +27703,10 @@ int main(int argc, char** argv) {
   const bool crop_flow_only = qEnvironmentVariableIsSet("HSTREAM_UI_TEST_CROP_FLOW_ONLY");
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_cleanup_transaction_protocol()) {
     std::cerr << "test_cleanup_transaction_protocol failed\n";
+    return 1;
+  }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_conflict()) {
+    std::cerr << "test_planned_camera_conflict failed\n";
     return 1;
   }
   HStreamWindow window;

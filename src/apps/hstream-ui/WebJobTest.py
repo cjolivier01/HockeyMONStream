@@ -30,13 +30,14 @@ def request(root, operation, payload):
     return path
 
 
-def run(binary, path, expected=0):
+def run(binary, path, expected=0, env=None):
     result = subprocess.run(
         [str(binary), "--request", str(path)],
         capture_output=True,
         check=False,
         text=True,
         timeout=45,
+        env=env,
     )
     assert result.returncode == expected, result.stderr
     return result
@@ -783,6 +784,133 @@ def pinned_archive_contract(binary, root):
             assert receipt["state"] == "failed" and not receipt["artifacts"]
 
 
+def scoreboard_goals_contract(binary, root):
+    """The goals of a run's scoreboard timeline as the desktop's clips, read without video."""
+    directory = root / "scoreboard-goals"
+    state = {"second": 60, "clock": 900000, "home": 0}
+
+    def reading():
+        fields = {
+            "home_score": state["home"],
+            "away_score": 0,
+            "period": 1,
+            "game_clock": {"display": "-", "milliseconds": state["clock"]},
+        }
+        return json.dumps(
+            {
+                "schema": "hstream-scoreboard-reading-v1",
+                "layout": "test",
+                "time_ns": state["second"] * 10**9,
+                "fields": fields,
+            }
+        )
+
+    # A run that started a minute into the recording: a hundred seconds of play, a whistle, and the
+    # goal on the board four seconds after it.
+    lines = [
+        json.dumps(
+            {
+                "schema": "hstream-scoreboard-timeline-v1",
+                "game_id": "game-42",
+                "start_time_ms": 60000,
+            }
+        ),
+        reading(),
+    ]
+    for running, seconds in ((True, 100), (False, 4)):
+        for _ in range(seconds):
+            state["second"] += 1
+            state["clock"] -= 1000 if running else 0
+            lines.append(reading())
+    state["home"] = 1
+    for _ in range(30):
+        state["second"] += 1
+        lines.append(reading())
+    timeline = "\n".join(lines) + "\n"
+    cases = iter(range(100))
+
+    def goals(payload, expected=0, env=None):
+        # A request's workspace serves one operation.
+        workspace = directory / f"case-{next(cases)}"
+        (workspace / "inputs").mkdir(parents=True)
+        (workspace / "inputs/scoreboard.jsonl").write_text(timeline)
+        run(binary, request(workspace, "highlight-scoreboard-goals", payload), expected, env)
+        receipt = json.loads((workspace / "operation-result.json").read_text())
+        if expected:
+            assert receipt["state"] == "failed" and receipt["error"], payload
+            return receipt["error"]
+        assert_artifacts(workspace, receipt)
+        assert [artifact["kind"] for artifact in receipt["artifacts"]] == ["metadata"]
+        return receipt["result"]
+
+    payload = {
+        "timeline": "inputs/scoreboard.jsonl",
+        "game_id": "game-42",
+        "start_time_ms": 60000,
+        "earliest_ms": 60000,
+    }
+    result = goals(payload)
+    assert result == {
+        "clips": [
+            {
+                "event_id": "goal:home:1-0",
+                "label": "Goal: HOME, 1-0, period 1 at 13:20",
+                "event_mode": True,
+                "event_ms": 160000,
+                "duration_ms": 20000,
+                "start_ms": 145000,
+                "end_ms": 165000,
+            }
+        ]
+    }, result
+    # A clip does not begin before the archive does, and an archive whose start is unknown takes the file.
+    clipped = goals(
+        {"timeline": payload["timeline"], "game_id": "game-42", "earliest_ms": 150000}
+    )["clips"]
+    assert [(clip["event_mode"], clip["start_ms"], clip["end_ms"]) for clip in clipped] == [
+        (False, 150000, 165000)
+    ], clipped
+    # A timeline outside the request's workspace is refused for being there: the file exists and reads.
+    (directory / "outside.jsonl").write_text(timeline)
+    for refused in (
+        {**payload, "start_time_ms": 0},
+        {**payload, "game_id": "another-game"},
+        {**payload, "timeline": "../outside.jsonl"},
+        {**payload, "timeline": "inputs/absent.jsonl"},
+        {**payload, "earliest_ms": -1},
+        {**payload, "earliest_ms": 1.5},
+        {**payload, "plan": {}},
+        {key: value for key, value in payload.items() if key != "earliest_ms"},
+    ):
+        goals(refused, 1)
+
+    # The two team names come from the baseline, which has no other source: without them no label is made.
+    events = (
+        "confirm_seconds: 5, correction_seconds: 20, clock_standing_seconds: 2.5, gap_seconds: 10, "
+        "running_clock_lead_seconds: 5, clock_stop_age_seconds: 90, clock_slack_seconds: 1.5, "
+        "penalty_slack_seconds: 3, penalty_unread_seconds: 60, penalty_memory_seconds: 600, "
+        "shortest_period_seconds: 60, board_reset_seconds: 120, misread_seconds: 120, period_named_seconds: 30, "
+        "timeout_seconds: 180"
+    )
+    lengths = "hstream_ui: {highlights: {goal_seconds: 20, unanchored_goal_seconds: 30}}\n"
+    for names, expected in (
+        ("teams: {home: {name: Bears}, away: {name: Wave}}, ", 0),
+        ("teams: {home: {name: Bears}}, ", 1),
+        ("", 1),
+    ):
+        config = directory / f"config-{next(cases)}"
+        config.mkdir()
+        (config / "baseline.yaml").write_text(
+            "rink: {scoreboard: {" + names + "events: {" + events + "}}}\n" + lengths
+        )
+        outcome = goals(payload, expected, {**os.environ, "HM_CONFIG_ROOT": str(config)})
+        if expected:
+            side = "away" if "Bears" in names else "home"
+            assert f"rink.scoreboard.teams.{side}.name" in outcome, outcome
+        else:
+            assert outcome["clips"][0]["label"] == "Goal: Bears, 1-0, period 1 at 13:20", outcome
+
+
 def runtime_defaults_contract(binary, root):
     config = root / "runtime-config"
     config.mkdir()
@@ -867,12 +995,15 @@ def main():
     assert "experiment-optics-filtering-v1" in capabilities["features"]
     assert "experiment-promotion-review-v1" in capabilities["features"]
     assert "highlight-pinned-archive-v1" in capabilities["features"]
+    assert "highlight-scoreboard-goals" in capabilities["operations"]
+    assert "highlight-scoreboard-goals-v1" in capabilities["features"]
     assert "preview-browser-offer-v1" in capabilities["features"]
     assert len(capabilities["operations"]) == len(set(capabilities["operations"]))
     assert capabilities["maximum_request_bytes"] < capabilities["maximum_result_bytes"]
     with tempfile.TemporaryDirectory(prefix="hstream-web-contract-") as temporary:
         root = Path(temporary)
         runtime_defaults_contract(args.binary, root)
+        scoreboard_goals_contract(args.binary, root)
         pinned_archive_contract(args.binary, root)
         calibration_contract(args.binary, root)
         calibration_still_contract(args.binary, root)

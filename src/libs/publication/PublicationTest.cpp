@@ -75,6 +75,15 @@ int main(int argc, char** argv) {
         pub::CompletePipeline(true, 0);
         return 0;
       }
+      if (mode == "--scoreboard" || mode == "--scoreboard-only") {
+        const auto timeline = pub::EnvironmentWorkingDirectory() / "game_scoreboard.jsonl";
+        std::ofstream(timeline) << "the run's scoreboard timeline\n";
+        pub::RegisterOutput(timeline, "scoreboard");
+        if (mode == "--scoreboard-only") {
+          pub::CompletePipeline(true, 0);
+          return 0;
+        }
+      }
       if (mode == "--shared-log") {
         require(fs::is_symlink(pub::EnvironmentWorkingDirectory() / "pipeline.log"), "compute scratch exposes the log");
         std::cout << "HSTREAM_TEST_PIPELINE stdout" << std::endl;
@@ -84,7 +93,8 @@ int main(int argc, char** argv) {
           argv[2],
           argc > 3 && std::string(argv[3]) == "--broken-db",
           argc > 3 && std::string(argv[3]) == "--calibration",
-          argc > 3 && std::string(argv[3]) == "--telemetry-only");
+          (argc > 3 && std::string(argv[3]) == "--telemetry-only") ||
+              (argc > 4 && std::string(argv[4]) == "--telemetry-only"));
       return argc > 3 && std::string(argv[3]) == "--fail-after-completion" ? 42 : 0;
     }
     const fs::path base = fs::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
@@ -119,6 +129,44 @@ int main(int argc, char** argv) {
       require(pub::RunJob(game, root, "labeled-first", {"/bin/false"}) == 0, "labeled retry retains names");
       require(pub::RunJob(game, root, "labeled-next", command) == 0, "unlabeled run follows labeled run");
       require(fs::exists(game / "game-program_8k_output-with-audio-9.mp4"), "labels share numeric sequence");
+    }
+    {
+      // A scoreboard timeline is published with the run's archives, under their number, and is none of them.
+      const auto game = base / "timeline/game";
+      const auto root = base / "timeline/work";
+      fs::create_directories(game);
+      std::ofstream(game / "game_scoreboard-4.jsonl") << "an earlier run's timeline, its archives since removed";
+      auto with_timeline = command;
+      with_timeline.push_back("--scoreboard");
+      require(pub::RunJob(game, root, "timeline", with_timeline) == 0, "publish a run with a scoreboard timeline");
+      std::ifstream published(game / "game_scoreboard-5.jsonl");
+      const std::string text((std::istreambuf_iterator<char>(published)), std::istreambuf_iterator<char>());
+      require(text == "the run's scoreboard timeline\n", "the timeline is published as the run wrote it");
+      require(
+          fs::exists(game / "game-program_8k_output-with-audio-5.mp4") && fs::exists(game / "game_telemetry-5.db"),
+          "a timeline's number counts for the run's: its archives take the number after an earlier timeline's");
+      require(!fs::exists(game / "game_scoreboard-5.jsonl.hstream-archive.json"), "a timeline has no archive sidecar");
+      const auto receipt = YAML::LoadFile(pub::ReceiptPath(game, "timeline").string());
+      bool recorded = false;
+      for (const auto artifact : receipt["artifacts"])
+        recorded |= artifact["kind"].as<std::string>() == "scoreboard" && artifact["published"].as<bool>() &&
+            artifact["destination"].as<std::string>() == (game / "game_scoreboard-5.jsonl").string();
+      require(recorded && receipt["state"].as<std::string>() == "complete", "the receipt records the timeline");
+      require(!fs::exists(receipt["work"].as<std::string>()), "the working timeline goes with the run's directory");
+      auto alone = command;
+      alone.push_back("--scoreboard-only");
+      require(pub::RunJob(game, root, "timeline-alone", alone) != 0, "a timeline alone is not a run's video");
+      require(!fs::exists(game / "game_scoreboard-6.jsonl"), "and nothing of that run is published");
+      auto with_telemetry = command;
+      with_telemetry.push_back("--scoreboard");
+      with_telemetry.push_back("--telemetry-only");
+      require(
+          pub::RunJob(game, root, "timeline-telemetry", with_telemetry, {}, true) == 0,
+          "a run that publishes telemetry alone takes a timeline with it");
+      require(
+          fs::exists(game / "game_scoreboard-6.jsonl") && fs::exists(game / "game_telemetry-6.db") &&
+              !fs::exists(game / "game-program_8k_output-with-audio-6.mp4"),
+          "the timeline is no video of a telemetry-only run");
     }
     {
       const auto game = base / "contained-work";

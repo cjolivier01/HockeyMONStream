@@ -6,6 +6,7 @@
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/ConfigYaml.h"
 #include "hstream/src/libs/common/PersonRoles.h"
+#include "hstream/src/libs/common/PlannedCameraMeta.h"
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/PlotContext.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
@@ -992,6 +993,28 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
           rink_count,
           &info);
     }
+  }
+  // A camera planned over the recording this run replays takes the follower's place. The native policy still
+  // steps, so its state, its drawing and the play target the plan was made from stay what they are; the box it
+  // would have shown is kept as the native Program box, as under rink framing, which no launch runs beside a
+  // plan.
+  if (const auto* planned = hm::planned_camera::find_meta(frame.frame_meta)) {
+    auto& boxes = frame.play_tracker_results.tracking_boxes;
+    // With one box the policy's last box is its play target, which the plan was made from and does not replace.
+    if (boxes.size() < 2) {
+      frame.processing_error =
+          absl::FailedPreconditionError("The look-ahead camera requires separate fast and follower camera boxes");
+      return false;
+    }
+    frame.native_program = boxes.back();
+    boxes.back() =
+        hm::BBox(planned->left, planned->top, planned->left + planned->width, planned->top + planned->height);
+  } else if (ctx->initParams.look_ahead_camera) {
+    // Never the follower in its place: the run was asked for the planned camera.
+    frame.processing_error = absl::FailedPreconditionError(
+        "Look-ahead camera stopped: the recording gives this frame no planned camera. Capture the telemetry "
+        "again, or turn the look-ahead camera off.");
+    return false;
   }
   if (ctx->draw.load(std::memory_order_relaxed)) {
     if (!DsPlayTrackerDrawToDisplayMeta(ctx, frame).ok()) {

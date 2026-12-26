@@ -332,10 +332,14 @@ static gboolean pipeline_requires_eos_finalization(const AppCtx* appCtx) {
 // for PAUSED/preroll, before the GLib main loop dispatches bus_callback(). Wake
 // an exact-frame peer immediately in the posting thread, but leave the message
 // on the bus so the normal callback still reports and classifies the failure.
-static GstBusSyncReply bus_sync_callback(GstBus* /*bus*/, GstMessage* message, gpointer data) {
+GstBusSyncReply pipeline_bus_sync_handler(GstBus* /*bus*/, GstMessage* message, gpointer data) {
   hm::preview::ConfigureDesktopTask(message);
   auto* app_ctx = static_cast<AppCtx*>(data);
   if (app_ctx && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ELEMENT) {
+    if (app_ctx->sync_element_message_cb && app_ctx->sync_element_message_cb(app_ctx, message)) {
+      gst_message_unref(message);
+      return GST_BUS_DROP;
+    }
     const GstStructure* structure = gst_message_get_structure(message);
     gboolean active = FALSE;
     if (structure && gst_structure_has_name(structure, "hstream-scoreboard-selected")) {
@@ -2651,7 +2655,7 @@ gboolean create_pipeline(
   GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(appCtx->pipeline.pipeline), GST_DEBUG_GRAPH_SHOW_ALL, "ds-app-null");
 
   bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline->pipeline));
-  gst_bus_set_sync_handler(bus, bus_sync_callback, appCtx, NULL);
+  gst_bus_set_sync_handler(bus, pipeline_bus_sync_handler, appCtx, NULL);
   gst_object_unref(bus);
 
   ret = TRUE;

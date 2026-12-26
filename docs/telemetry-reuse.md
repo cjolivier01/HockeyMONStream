@@ -38,6 +38,28 @@ run. Reuse removes detector work, and optionally tracker/ReID work. Optional pla
 analytics still consume recorded IDs and remain separate model work. Camera
 Experiments retains its separate metadata replay workflow.
 
+## Look-ahead camera
+
+**Historical detections and tracks** also enables the row below the selector,
+**Look-ahead camera (next run)**. With **Plan the camera over this recording**
+checked, the run plans its Program camera over the selected recording before its
+first frame and shows that frame instead of the follower's. The reader makes the
+plan from the recording's camera rows; the replacement tracking element attaches
+each frame's planned box, and the play tracker shows it. The desktop sends
+`--options=rink.camera.look_ahead.enabled=` with every Program launch of the
+native runner: true only for that source with the box checked. It saves the
+key the same way: with another source the box keeps its state on the screen,
+and the choice is sent and saved as off, also where settings written by hand
+had it on. Settings the desktop saved then do not ask for a planned camera
+without a recording, which the runner refuses. A calibration launch is sent
+no such option and plans nothing. The desktop refuses a Play, a job export
+and a Program submission that plan a camera beside rink-aware framing before
+they start. HockeyMONWeb's companion change gives the browser the same
+control, from the generated contract's `look_ahead_camera` entry: it states
+the key in every launch's game configuration by the same rule and refuses
+the same launches. See [look-ahead camera](look-ahead-camera.md) for the
+plan, its settings and what it needs of a recording.
+
 ## Compatibility
 
 The reader opens one read-only SQLite transaction over a completed native run.
@@ -107,5 +129,6 @@ For example, add these options to a calibrated Program invocation:
 
 `telemetry_replay_test`, `telemetry_replay_element_test` and
 `telemetry_replay_controls_test` cover admission, clock alignment, metadata
-replacement, masks, IDs, persistence, launch options and wheel scrolling. The
-element tests run against both NVIDIA and AMD batch metadata implementations.
+replacement, masks, IDs, the planned camera, persistence, launch options and
+wheel scrolling. The element tests run against both NVIDIA and AMD batch
+metadata implementations.

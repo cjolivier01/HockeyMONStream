@@ -279,6 +279,21 @@ players as it processes a game. Select the remapped arena image, a generated
 scoreboard, both, or readings without an overlay. See [scoreboard layouts,
 display settings and calibration](docs/scoreboard-readings.md).
 
+With **Keep timeline** a run saves its readings beside its archives. The
+goals, penalties and periods are read from that file afterwards: Highlights
+adds a clip for each goal, and `hstream-game-events`, in a source checkout,
+prints them all. See [the scoreboard
+timeline](docs/scoreboard-readings.md#keep-the-readings-the-scoreboard-timeline).
+
+## Look-ahead camera
+
+The Program camera follows the play as it comes. For a recorded game it can
+do better on a second pass: with **Plan the camera over this recording**
+(Program → Detection, with historical detections and tracks selected), the run
+plans its camera over the whole recording first. The planned camera holds
+still where one frame fits the play, leaves early for a rush and keeps the
+same average zoom. See [look-ahead camera](docs/look-ahead-camera.md).
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,

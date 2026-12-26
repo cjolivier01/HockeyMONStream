@@ -1,6 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/scoreboard"
@@ -351,6 +352,7 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":game_timeline",
         ":plan",
         ":reading_fields",
         ":reading_filter",
@@ -406,6 +408,57 @@ cc_test(
     args = ["$(locations :reading_filter_vectors)"],
     data = [":reading_filter_vectors"],
     deps = [":reading_filter", "//src/libs/runtime_worker:json"],
+)
+
+# A run's published readings as a file, and the goals, penalties, periods and play read from it. No GPU.
+cc_library(
+    name = "game_timeline",
+    srcs = ["GameTimeline.cpp"],
+    hdrs = ["GameTimeline.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/runtime_worker:json",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_binary(
+    name = "hstream-game-events",
+    srcs = ["GameEventsMain.cpp"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":game_timeline",
+        "//src/libs/common:baseline_config",
+        "@yaml-cpp",
+    ],
+)
+
+# The built tool on a scripted timeline: with the shipped baseline, and with baselines of the test's own that
+# lack a team name, which it refuses by the key.
+py_test(
+    name = "game_events_tool_test",
+    size = "small",
+    srcs = ["GameEventsToolTest.py"],
+    main = "GameEventsToolTest.py",
+    args = ["$(location :hstream-game-events)", "$(location //configs:baseline.yaml)"],
+    data = [":hstream-game-events", "//configs:baseline.yaml"],
+)
+
+cc_test(
+    name = "game_timeline_test",
+    size = "small",
+    srcs = ["GameTimelineTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":game_timeline",
+        "//src/libs/common:baseline_config",
+        "//src/libs/runtime_worker:json",
+        "@yaml-cpp",
+    ],
 )
 
 cc_library(

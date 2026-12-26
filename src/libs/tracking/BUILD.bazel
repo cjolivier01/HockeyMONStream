@@ -117,6 +117,32 @@ cc_binary(
     ],
 )
 
+# The Program camera planned over a whole recorded run. Metadata alone: no GPU and no video.
+cc_library(
+    name = "look_ahead_camera",
+    srcs = ["LookAheadCamera.cpp"],
+    hdrs = ["LookAheadCamera.h"],
+    include_prefix = "hstream/src/libs/tracking",
+    deps = [
+        "//src/libs/common:config_path",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "look_ahead_camera_test",
+    size = "small",
+    srcs = ["LookAheadCameraTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":look_ahead_camera",
+        "//src/libs/common:baseline_config",
+        "@yaml-cpp",
+    ],
+)
+
 cc_library(
     name = "program_camera_config",
     srcs = ["ProgramCameraConfig.cpp"],

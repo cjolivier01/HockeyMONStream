@@ -34,6 +34,12 @@ previous behavior. Checkpoints and replay inputs remain native, and startup
 configuration events preserve the guide settings and reviewed map evidence.
 There is no schema change. Seek restoration seeds native policy state and warms
 the optional guide from new observations rather than old player velocities.
+
+A run that shows a camera planned over a recording (`rink.camera.look_ahead.enabled`,
+[look-ahead camera](look-ahead-camera.md)) records the same two roles the same
+way: `program` is the planned frame it showed and `program-native` the
+follower's own. Its `fast` rows are the native policy's, so such a recording can
+be planned from again.
 - `replay_frames`, `replay_tracks`, `checkpoints`: exact native TLBR inputs, wrapper state, rotations, and periodic complete native snapshots/base configurations captured before the associated step.
 - `config_events`: effective sample boundaries and configuration contents.
 - The startup `run-configuration` event contains `run-config.yaml`: the full resolved launch YAML (including CLI overrides and generated settings), loaded baseline/user/game layers, app/subconfiguration documents, current game settings, and referenced text config contents. Layer snapshots preserve parsed values; referenced files preserve raw text. Missing optional files and directory references are explicit. Binary models/video remain external. This archive is captured once before startup and survives database publication/merging under the run UUID; existing tracker runtime changes continue to be recorded at their effective sample boundaries. That is the NVIDIA application's archive. The opt-in AMD streaming runner writes the same schema with its own layers and launch keys; [AMD GPU support](amd-gpu.md) lists the differences.
