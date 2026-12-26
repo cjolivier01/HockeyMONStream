@@ -97,6 +97,10 @@ lacked. Every output an NVIDIA build or a ROCm build made before that is
 byte-identical after it, but for that header's own link in the output tree,
 and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+This paragraph's account of the plan's units ends with those built by
+December 25, 2026:
+[the plan's list](gpu-backend-one-application-plan.md#what-is-built) has
+an entry for every unit, and a later unit adds no sentence here.
 Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample

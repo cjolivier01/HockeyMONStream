@@ -92,12 +92,33 @@ into the repository.
 One entry for each of the 34 units, under its number in
 [the order](#the-order). This list is the one place that says which units
 are built: `AGENTS.md`, [the parity design](gpu-backend-parity-design.md)
-and [what the ROCm build does](amd-gpu.md) point here and keep no list of
-their own. A unit's pull request changes its own entry, between the blank
-lines around it, and its own section under [the order](#the-order), and
-leaves every other unit's as it is, so that two units' changes to this
-document merge without a conflict. An entry of a cut, units 11 to 21, names
-the header its seam is.
+and [what the ROCm build does](amd-gpu.md) point here, and what the last two
+tell of the units ends with the eight built by December 25, 2026.
+
+A unit's pull request changes its own entry, between the blank lines around
+it, and its own section under [the order](#the-order), in place of the
+paragraph that says "Not built". Two units' entries and sections merge
+without a conflict, in either order. An entry of a cut, units 11 to 21,
+names the header its seam is.
+
+So that two units do not meet anywhere else in this document, a unit from 8
+on leaves these as they are, and says what it has to say of them in its own
+section:
+
+- this opening, the paragraph about the measured files included;
+- its row of the table under [the order](#the-order): from unit 8 on a row
+  is the plan as it was made, and the unit's section says what was built
+  and where the row was wrong;
+- the list of the seams' interfaces and the table of the seams;
+- the paragraph "What unit 22 needs";
+- the tables under [the ten choices](#the-ten-choices-and-how-they-were-made).
+
+Outside its entry and its section a unit changes a sentence only where its
+change makes that sentence false and it cannot stand, by the smallest edit,
+and the unit's description names each such sentence; that holds for another
+unit's section too. `docs/gpu-backend-provenance.md` is a report a script
+writes: a unit that takes master makes it again and does not merge it by
+hand.
 
 - **Unit 1** ([the manifest and the tools](#unit-1-the-manifest-and-the-tools)) is built.
   It is the manifest's two kinds of line and the tools, and it changes no
@@ -163,62 +184,62 @@ the header its seam is.
   target named a tagged file; no key or value of either file changed, and
   no object, library or program an NVIDIA build ships changed.
 
-- **Unit 8** (the session comparison) is not built.
+- **Unit 8** ([the session comparison](#unit-8-the-session-comparison)) is not built.
 
-- **Unit 9** (split `deepstream_apps_common`) is not built.
+- **Unit 9** ([split `deepstream_apps_common`](#unit-9-split-deepstream_apps_common)) is not built.
 
 - **Unit 10** ([three fenced libraries](#unit-10-three-fenced-libraries)) is built.
   It makes `common:utils`, `scoreboard:source_segment_clock` and
   `//src/libs/camera`, the three libraries the application's four shared
   files call, build for both backends.
 
-- **Unit 11** (the start-up) is not built.
+- **Unit 11** ([the start-up](#unit-11-the-start-up)) is not built.
 
-- **Unit 12** (version and device identity) is not built.
+- **Unit 12** ([version and device identity](#unit-12-version-and-device-identity)) is not built.
 
-- **Unit 13** (sample features) is not built.
+- **Unit 13** ([sample features](#unit-13-sample-features)) is not built.
 
-- **Unit 14** (the browser session) is not built.
+- **Unit 14** ([the browser session](#unit-14-the-browser-session)) is not built.
 
-- **Unit 15** (the factory table) is not built.
+- **Unit 15** ([the factory table](#unit-15-the-factory-table)) is not built.
 
-- **Unit 16** (model preparation and the sampler) is not built.
+- **Unit 16** ([model preparation and the sampler](#unit-16-model-preparation-and-the-sampler)) is not built.
 
-- **Unit 17** (windows and preview sinks) is not built.
+- **Unit 17** ([windows and preview sinks](#unit-17-windows-and-preview-sinks)) is not built.
 
-- **Unit 18** (sources: flags, counts and elements) is not built.
+- **Unit 18** ([sources: flags, counts and elements](#unit-18-sources-flags-counts-and-elements)) is not built.
 
-- **Unit 19** (the seek: the replacement of the sources, and admission) is not built.
+- **Unit 19** ([the seek: the replacement of the sources, and admission](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)) is not built.
 
-- **Unit 20** (sources: errors and teardown) is not built.
+- **Unit 20** ([sources: errors and teardown](#unit-20-sources-errors-and-teardown)) is not built.
 
-- **Unit 21** (sinks and audio) is not built.
+- **Unit 21** ([sinks and audio](#unit-21-sinks-and-audio)) is not built.
 
-- **Unit 22** (the application links for AMD) is not built.
+- **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is not built.
 
-- **Unit 23** (configuration) is not built.
+- **Unit 23** ([configuration](#unit-23-configuration)) is not built.
 
-- **Unit 24** (sources) is not built.
+- **Unit 24** ([sources](#unit-24-sources)) is not built.
 
-- **Unit 25** (detector, mask, tracker) is not built.
+- **Unit 25** ([detector, mask, tracker](#unit-25-detector-mask-tracker)) is not built.
 
-- **Unit 26** (sinks and audio) is not built.
+- **Unit 26** ([sinks and audio](#unit-26-sinks-and-audio)) is not built.
 
-- **Unit 27** (pause and commands) is not built.
+- **Unit 27** ([pause and commands](#unit-27-pause-and-commands)) is not built.
 
-- **Unit 28** (preview) is not built.
+- **Unit 28** ([preview](#unit-28-preview)) is not built.
 
-- **Unit 29** (seek) is not built.
+- **Unit 29** ([seek](#unit-29-seek)) is not built.
 
-- **Unit 30** (calibration) is not built.
+- **Unit 30** ([calibration](#unit-30-calibration)) is not built.
 
-- **Unit 31** (the rest of what the launcher has) is not built.
+- **Unit 31** ([the rest of what the launcher has](#unit-31-the-rest-of-what-the-launcher-has)) is not built.
 
-- **Unit 32** (cutover) is not built.
+- **Unit 32** ([cutover](#unit-32-cutover)) is not built.
 
-- **Unit 33** (the AMD package) is not built.
+- **Unit 33** ([the AMD package](#unit-33-the-amd-package)) is not built.
 
-- **Unit 34** (retire the AMD launcher) is not built.
+- **Unit 34** ([retire the AMD launcher](#unit-34-retire-the-amd-launcher)) is not built.
 
 ## Where the outline was wrong
 
@@ -1243,6 +1264,9 @@ What is new on AMD:
 34 units to the retirement of the AMD launcher. Each is one pull request and
 leaves both backends shipping what they ship. Eleven of them, 11 to 21,
 change NVIDIA's code and take the application gate. Eleven is a floor.
+From unit 8 on a row of the table is the plan as it was made:
+[What is built](#what-is-built) says which units are built, and a unit's
+own section below says what it did and where its row was wrong.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
