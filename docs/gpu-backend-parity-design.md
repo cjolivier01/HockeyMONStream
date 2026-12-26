@@ -53,7 +53,7 @@ commit, and fourteen files of the NVIDIA application are now that commit's
 own files, byte for byte, under Apache-2.0. With them `hstream-cli --version`
 prints "deepstream-app version 9.2.0" in place of 7.1.0. That line, and the
 line numbers four of the sources print in their error messages, are all that
-an NVIDIA build runs differently.
+an NVIDIA build runs differently with those fourteen.
 Seventeen of its headers are built on that commit's files: each opens with
 its file's Apache-2.0 notice and says that it was changed here. One of them,
 `deepstream_dsfieldmask.h`, shares almost no run of code with any release
@@ -63,12 +63,31 @@ changed and this project's bins added, and it is built on that file. Nothing
 a compiler or a linker makes in an NVIDIA build changes with the headers. 22
 of its outputs do: the changed headers themselves, which the build links
 into its output tree, and the lists of files it writes for three tests. 37
-files carried the proprietary tag after them. Thirteen of its sources are
+files carried the proprietary tag after them.
+Nineteen of its configuration parsers are built on that commit's files in
+the same way. Their notices are longer, so the line numbers that six of them
+print in their messages are twelve or twenty-four larger. 34 outputs of an
+NVIDIA build change with the parsers: the 16 objects of those six sources,
+the 12 archives, shared objects and programs that hold one, `hstream-cli`
+among them, and the 6 lists of files of the same three tests.
+Thirteen more of its sources are
 built on that commit's files in the same way, each on the sample's source of
 its name, and `WebRtcSignaling.cpp`, which shares with the sample's sink bin
 only lines any C file can have, lost the tag. The line numbers that eleven
 of the thirteen print in their messages are twelve more, and no other
-instruction of an NVIDIA build changed. 23 files still carry the tag.
+instruction of an NVIDIA build changed with them. 8 files carried the tag
+after that, and 5 carry it since unit 7, below.
+Three more sources of the application, `deepstream_app.cpp`,
+`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`, carried no notice and are
+built on the sample files they came from, as that commit has them: each opens
+with its file's Apache-2.0 notice and says that it was changed here, and
+nothing below the notice changed. The line numbers those three print in their
+messages are twenty-four larger, and nothing else that an NVIDIA build runs
+changed with them. That makes twenty-four sources that print other line
+numbers than they did: four of the fourteen replaced files, six of the
+nineteen parsers, eleven of the thirteen sources and these three. A ROCm
+build names the three in the pin's file group alone, which reads them and
+compiles none.
 The three libraries the four shared files call build for both
 backends since December 25: `common:utils`, `scoreboard:source_segment_clock`
 and `//src/libs/camera`, with one source line changed, an include a header
@@ -81,9 +100,27 @@ the same video-processing elements. The two launchers share the settings-overlay
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
-files, the seventeen rebuilt headers and the thirteen rebuilt sources are
-named in a ROCm build by the pin's file group alone, for the manifest's
-check, which reads them and compiles none.
+files, the seventeen rebuilt headers, the nineteen rebuilt parsers and the
+thirteen other rebuilt sources are named in a ROCm build by the pin's file
+group alone, for the manifest's check, which reads them and compiles none.
+
+The two structural configuration files the NVIDIA application parses,
+`configs/ds_hockey_app_config.yaml` and
+`configs/ds_hockey_configure_stitching.yaml`, are built on that commit's
+sample configuration since
+[unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files) of
+December 25, 2026: each opens with that file's Apache-2.0 notice, says that
+it was changed here and says where its text began, and no key or value
+changed. The first began as a copy of a sample configuration that
+DeepStream 7.1.0 installs and no commit of NVIDIA's repository holds, so
+the recorded base is the plan's own choice and the owner's to overrule.
+Two of its lines are 7.1.0's text and no later release's; they stay,
+because 9.2's text would change the resolved configuration. The licence
+check of a ROCm build has no exception left, so no ROCm target names a
+tagged file, and the sample's Makefile is gone. No object, library or
+program an NVIDIA build ships changed with it, and the application resolves
+the same configuration.
+
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -801,9 +838,11 @@ application replaces both:
   cropper three where the first-party file gives one each, and carries a
   45 Mbit/s fallback for the 4K copy. Each file names a detector that no
   launch takes, since the baseline names one above both. The cutover has
-  to settle which file the ROCm desktop names. Naming the first-party one is
-  also what ends the licence check's last exception, which twelve targets
-  hold today (`bazel/licence.bzl`).
+  to settle which file the ROCm desktop names. Naming the first-party one
+  was also to end the licence check's last exception, which twelve targets
+  held. It has ended without that: the desktop's file is built on NVIDIA's
+  published sample configuration and carries no tag
+  ([unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)).
 - **Memory on the 8 GiB card.** From the desktop's file the shared graph
   peaked at 6,777 MiB of the card's 8,144 on the reference run, 662 MiB above
   the default runner. The first-party file's single stitcher and cropper
@@ -1580,6 +1619,22 @@ application replaces both:
   Two more tests of this kind passed in all of those suites and are named
   elsewhere in this document: `stitching_experiment_dialog_test` above, and
   `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
+
+  Five of the eleven have had a cause found and removed since
+  ([https://github.com/cjolivier01/HockeyMONStream/pull/719](https://github.com/cjolivier01/HockeyMONStream/pull/719)):
+  `paced_playback_test` (a cancellation its mapping wait could miss, and
+  timing assumptions of the test itself), `pipeline_startup_error_test` (the
+  error was read before the pipeline had put it on its bus),
+  `run_stitching_calibration_matrix_test` (a signal that arrived while the
+  matrix started its pipeline was not forwarded), `workflow_setup_test` (the
+  `collect()` race) and `//scripts:side_by_side_video_test` (FFmpeg 6.1 does
+  not end the script's padded audio at `-shortest`, so the script never
+  returned on Ubuntu 24.04; for an FFmpeg before 7.1 it ends the padding itself
+  now). So has `hstream_ui_test`'s
+  loss of `test_game_setup`, a click on a button the window had fenced.
+  `paced_playback_test` still loses PCM when every processor is busy for
+  longer than its device model's buffer, and runs alone in a suite. The other
+  five tests, and the other two cases of `hstream_ui_test`, are as they were.
 - **A rotation's rink mask was announced as a calibration.** A playing
   stitcher makes the rink mask of an output a live rotation turned in the
   running graph, and it announced that mask with the records of a launch's
@@ -1903,8 +1958,10 @@ reformatting does not hide it.
   `deepstream_source_bin.cpp` (5,694 lines) are in the sample's file, and that
   is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,446) it is 27% and
   80%.
-- Untagged files overlap too. `deepstream_app.cpp` has no notice and shares
-  53% of its runs with the sample. In the videoprep base,
+- Untagged files overlap too. `deepstream_app.cpp` had no notice and shares
+  53% of its runs with the sample; since
+  [unit 6](gpu-backend-one-application-plan.md#unit-6-the-three-application-sources)
+  it is built on the sample's file and says so. In the videoprep base,
   `hmcustomlib_factory.hpp` shares 80% with the video template's header,
   `hmcustomlib_base.hpp` 58% and `CustomAlgorithmBase.cpp` 45%.
 
@@ -1925,13 +1982,25 @@ the tag then, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated with that unit, 27 of the 32 share more than half
 their runs with one file of 9.2, and 51% of their distinct runs occur
 somewhere in the 9.2 sources.
+[Unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers)
+rebuilt nineteen configuration parsers on their 9.2 files the same day,
+fifteen of them tagged.
 [Unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins)
 took the tag off fourteen sources the same day: thirteen are built on their
 9.2 files and open with those files' notice, and `WebRtcSignaling.cpp`
-carries none. 18 source files carry the tag now, 12,635 lines, with
-the four config files and the Makefile. In the report regenerated again, 15
-of the 18 share more than half their runs with one file of 9.2, and 47% of
-their distinct runs occur somewhere in the 9.2 sources.
+carries none. With unit 5 alone 18 source files carried the tag, 12,635
+lines, and in the report regenerated with it 15 of the 18 share more than
+half their runs with one file of 9.2, and 47% of their distinct runs occur
+somewhere in the 9.2 sources. With both units 3 source files carry the tag
+now, 8,639 lines, with the four config files and the Makefile: the bins of
+the sources and of the sinks, and the field mask's plugin. In the report
+regenerated from the two together, none of the 3 shares more than half its
+runs with one file of 9.2, and 26% of their distinct runs occur somewhere in
+the 9.2 sources.
+[Unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+rebuilt two of the four config files the same day and removed the Makefile:
+the two that still carry the tag are the dewarper's sample configs. The
+report measures sources and does not change with it.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from
@@ -2578,7 +2647,9 @@ What is shared, and what it costs:
   `video_out`, move into the configurator's mapping where NVIDIA's rules
   already are.
 - **The structural YAML.** `configs/ds_hockey_app_config.yaml` and
-  `configs/ds_hockey_configure_stitching.yaml` are both tagged. The first has
+  `configs/ds_hockey_configure_stitching.yaml` were both tagged, until
+  [unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+  of the one-application plan rebuilt them. The first has
   AMD consumers today; [Build rules](#build-rules) lists them. The second had
   one, the desktop's clean helper, until the desktop invalidated in process,
   and no ROCm target names it now; `run.sh` and the installed launcher still
@@ -2849,9 +2920,10 @@ which `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
   not there to include, and reading every declared source covers it. The HIP
   kernels are compiled in the sandbox for the same reason, below. The check of
   a staged package comes with the package, at milestone 8.
-- **The licence check has one stated exception**, a tagged structural YAML
-  file that today's ROCm targets take as data. `TAGGED_ALLOWED` in
-  `bazel/licence.bzl` holds it, by file and by target:
+- **The licence check had one stated exception** until December 25, 2026,
+  a tagged structural YAML file that ROCm targets take as data.
+  `TAGGED_ALLOWED` in `bazel/licence.bzl` held it, by file and by target,
+  and is empty now:
 
   | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
   | --- | --- | --- | --- |
@@ -2864,13 +2936,13 @@ which `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
   launcher and packaging still use the file, outside any ROCm target.
 
   A target on the list that stops naming its file fails the build, and so
-  does a listed file that loses its tag. The exception ends at milestone 7,
-  before the package gate at milestone 8, with unit 7 of
-  [the plan](gpu-backend-one-application-plan.md#the-order): the file is
-  rebuilt on its 9.2 sample, loses the tag, and its entry is taken out in the
-  same change. Under two applications it was to end with first-party
-  structural files, which are no longer written. Nothing is exempt after
-  that, and the exception never allows a tagged file into a package: the two
+  does a listed file that loses its tag. The exception ended with unit 7 of
+  [the plan](gpu-backend-one-application-plan.md#unit-7-the-structural-files),
+  before the package gate at milestone 8: the file is built on the pinned
+  commit's sample configuration, carries no tag, and its entry went out in
+  the same change. Under two applications it was to end with first-party
+  structural files, which are no longer written. Nothing is exempt now, and
+  the exception never allowed a tagged file into a package: the two
   tagged sample configs that packaging also copies today leave the AMD package
   at milestone 8.
 - **Fences come off bottom-up.** A plugin cannot be portable while it sits on
@@ -3106,7 +3178,8 @@ SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
 fails if a build left out a target that is not NVIDIA-only. The December 3 packaging failure in this
 set is recorded above. `hstream_ui_test`
 timed out in the first runs of the set and has not timed out since; it takes
-about 500 of its 900 seconds. `pipeline_startup_error_test`,
+about 500 seconds. Its limit was 900 seconds then and is 3600 since
+[https://github.com/cjolivier01/HockeyMONStream/pull/719](https://github.com/cjolivier01/HockeyMONStream/pull/719). `pipeline_startup_error_test`,
 `preview_rtp_gate_test`, `paced_playback_test` and `workflow_setup_test` have
 each failed in a full run there and passed by themselves.
 [Seen along the way](#seen-along-the-way) has the later failures of that set,
@@ -3321,7 +3394,8 @@ The AMD launcher stays tested through cutover.
    - the licence check, with its two exceptions and their consumers listed
      from the configured build, data and runfiles included. Done:
      `bazel/licence.bzl` and `scripts/check_licence_tags.py`. One exception
-     has ended since, with the desktop's clean helper;
+     has ended since, with the desktop's clean helper, and the other with
+     unit 7 of the one-application plan, which rebuilt its file;
    - the provenance audit of every file that set compiles, and its outcomes.
      Done: `docs/gpu-backend-provenance-audit.md`. The ten sample-derived files listed in
      `LICENSING.md` are admitted with the bundled MIT notice.
