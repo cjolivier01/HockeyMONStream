@@ -27465,9 +27465,11 @@ int main(int argc, char** argv) {
     if (!expect_application_identity(&window))
       return 1;
     int count = 0;
+    QStringList shown;
     for (auto* tabs : window.findChildren<QTabWidget*>()) {
       for (int index = 0; index < tabs->count(); ++index) {
         const QString text = tabs->tabText(index);
+        shown.append(shown_tab_text(tabs, index));
         if (!expect(!tabs->tabIcon(index).isNull(), "Every tab must preserve its semantic icon: " + text.toStdString()))
           return 1;
         const auto identity = tabs->tabIcon(index).cacheKey();
@@ -27479,6 +27481,10 @@ int main(int argc, char** argv) {
       }
     }
     if (!expect(count >= 19, "The main and both stage tab bars must be checked"))
+      return 1;
+    // A tab is drawn without its mnemonic marks. The Stitched tab that shows an ampersand holds two; this
+    // run, which starts nothing, holds what test_pipeline_buttons holds after a whole session.
+    if (!expect(shown.count("Color & Precision") == 1, "The Stitched tab must read Color & Precision as displayed"))
       return 1;
     const QString screenshot = qEnvironmentVariable("HSTREAM_UI_ICON_SCREENSHOT");
     if (!screenshot.isEmpty() && !window.grab().save(screenshot))
