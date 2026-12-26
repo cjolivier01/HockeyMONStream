@@ -9905,27 +9905,24 @@ void HStreamWindow::updateRinkLevelingControls() {
 
 // Adjust crop, Level rink and Rink map and goals edit the images of a completed
 // calibration. Until the selected game has one, each button is disabled and
-// says what to do first, in the words the browser uses for its own; the other
-// conditions (NONA, nothing running or finalizing, a selected game) are as they
-// were, and keep the button's ordinary help. This runs with every refresh of
-// the preset's state, so a finished run, a saved preset, Clean Stitching and
-// another game are all seen.
+// says what to do first, in the words the browser uses for its own: one
+// sentence for a game that was never calibrated and for one whose saved change
+// waits for a Play, which the browser cannot tell apart as the settings file
+// does. The other conditions (NONA, nothing running or finalizing, a selected
+// game) are as they were, and keep the button's ordinary help. This runs with
+// every refresh of the preset's state, so a finished run, a saved preset, Clean
+// Stitching and another game are all seen.
 void HStreamWindow::updateCalibrationEditors() {
   const bool idle =
       !isArchiveFinalizing() && (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning);
   const QString game = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
   const bool available = mappingBackend() == "nona" && idle && !game.isEmpty();
-  const SavedCalibration calibration =
-      available ? saved_calibration_.read(gameDirectory(game)) : SavedCalibration::kComplete;
-  const bool editable = available && calibration == SavedCalibration::kComplete;
+  const bool editable = available && saved_calibration_.complete(gameDirectory(game));
   const auto update = [&](QPushButton* button, const QString& help, const QString& missing) {
     if (!button)
       return;
     button->setEnabled(editable);
-    const QString description = !available || editable ? help
-        : calibration == SavedCalibration::kPending
-        ? QStringLiteral("Play to complete pending calibration before editing its images.")
-        : missing;
+    const QString description = !available || editable ? help : missing;
     if (button->toolTip() != description)
       set_control_help(button, description);
   };

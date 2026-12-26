@@ -57,9 +57,9 @@ is open, the selector closes without returning a stale Skip response.
 
 **Stitched → Rink → Level rink…** remains available for an already calibrated game. Until the game's saved
 calibration is complete (or lacks only its rink mask) the button and its Tools menu entry are disabled, with the
-tooltip "Complete and save stitching calibration before adjusting its geometry.", or "Play to complete pending
-calibration before editing its images." while a saved change waits for its calibration; the browser's button follows
-the same rule. That version uses **Cancel**
+tooltip "Complete and save stitching calibration before adjusting its geometry.", for a game that was never calibrated
+and while a saved change waits for its calibration alike; the browser's button follows the same rule. Accepted angles
+that are saved are such a change: the button waits for the Play that applies them. That version uses **Cancel**
 instead of **Skip leveling** and returns the accepted angles to the controls; choose **Save Preset** to apply them and
 trigger the normal stitching invalidation flow.
 

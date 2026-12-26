@@ -170,7 +170,7 @@ QStringList RinkFramingControls::arguments() const {
 void RinkFramingControls::refreshCheckAvailability() {
   // Without a completed calibration there is nothing to check a map against;
   // the browser disables its button for the same reason.
-  const bool calibrated = calibration_.read(directory_) == SavedCalibration::kComplete;
+  const bool calibrated = calibration_.complete(directory_);
   check_button_->setEnabled(calibrated);
   const QString reason =
       calibrated ? QString() : QStringLiteral("Complete and save stitching calibration before checking its rink map.");

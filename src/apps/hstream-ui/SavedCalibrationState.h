@@ -11,14 +11,12 @@
 
 #include "hstream/src/libs/stitching/TransactionState.h"
 
-// What a game's saved stitching calibration offers the editors of its images
-// (crop, leveling, rink map) and the check of its saved rink map.
-enum class SavedCalibration {
-  kMissing, // never calibrated, cleaned, or settings that cannot be read
-  kPending, // calibration has to run before its images are current
-  kComplete, // complete, or pending only from the rink mask
-};
-
+// Whether a game's saved stitching calibration has current images for their
+// editors (crop, leveling, rink map) and for the check of its saved rink map:
+// it is complete, or pending only from the rink mask. A game that was never
+// calibrated or was cleaned, one whose calibration has to run again and
+// settings that cannot be read all answer no.
+//
 // Reads `hstream_ui.stitching_calibration` from the game's
 // `_hockeymon/config.yaml` the way RinkMapBackend's CalibrationComplete reads
 // it, without its locks: the answer only enables a button, and each editor
@@ -26,7 +24,7 @@ enum class SavedCalibration {
 // read again only when it is another file than the one last read.
 class SavedCalibrationReader {
  public:
-  SavedCalibration read(const QString& game_directory) {
+  bool complete(const QString& game_directory) {
     const std::string path = game_directory.isEmpty()
         ? std::string()
         : QDir(game_directory).filePath("_hockeymon/config.yaml").toStdString();
@@ -44,39 +42,36 @@ class SavedCalibrationReader {
           static_cast<long long>(info.st_ctim.tv_sec),
           static_cast<long long>(info.st_ctim.tv_nsec)};
     if (path == path_ && identity == identity_)
-      return state_;
+      return complete_;
     path_ = path;
     identity_ = identity;
-    state_ = exists ? parse(path) : SavedCalibration::kMissing;
-    return state_;
+    complete_ = exists && parse(path);
+    return complete_;
   }
 
  private:
   using Identity = std::array<long long, 8>;
 
-  static SavedCalibration parse(const std::string& path) {
+  static bool parse(const std::string& path) {
     const auto text = hm::stitching::read_bounded_regular_file_no_follow(path, 4 * 1024 * 1024, "calibration settings");
     if (!text.ok())
-      return SavedCalibration::kMissing;
+      return false;
     try {
       const YAML::Node config = YAML::Load(*text);
       const YAML::Node ui = config.IsMap() ? config["hstream_ui"] : YAML::Node();
       const YAML::Node calibration =
           ui.IsDefined() && ui.IsMap() ? ui["stitching_calibration"] : YAML::Node(YAML::NodeType::Undefined);
       if (!calibration.IsDefined() || !calibration.IsMap())
-        return SavedCalibration::kMissing;
+        return false;
       const auto status = calibration["status"].as<std::string>("");
       const auto stale = calibration["stale_from"].as<std::string>("");
-      if (stale == "rink-mask" || (status == "complete" && stale.empty()))
-        return SavedCalibration::kComplete;
-      // The same map holds calibration settings, which say nothing of its state.
-      return status.empty() && stale.empty() ? SavedCalibration::kMissing : SavedCalibration::kPending;
+      return stale == "rink-mask" || (status == "complete" && stale.empty());
     } catch (const YAML::Exception&) {
-      return SavedCalibration::kMissing;
+      return false;
     }
   }
 
   std::string path_;
   Identity identity_{};
-  SavedCalibration state_{SavedCalibration::kMissing};
+  bool complete_{false};
 };

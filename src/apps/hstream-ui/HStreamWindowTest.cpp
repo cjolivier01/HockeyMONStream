@@ -12330,7 +12330,8 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
     completed["hstream_ui"]["stitching_calibration"].remove("stale_from");
     return write_saved_config(QByteArray::fromStdString(YAML::Dump(completed)) + '\n');
   };
-  const QString pending_calibration_help = "Play to complete pending calibration before editing its images.";
+  // What the crop and leveling editors say without a completed calibration, pending or never made.
+  const QString pending_calibration_help = "Complete and save stitching calibration before adjusting its geometry.";
   const QByteArray pending_leveling_config = saved_config_text();
   auto* level_rink = require_child<QPushButton>(window, "selectRinkLevelingButton");
   if (!expect(
@@ -26530,7 +26531,6 @@ bool test_calibration_editors_follow_saved_calibration() {
     return false;
   const QString geometry = "Complete and save stitching calibration before adjusting its geometry.";
   const QString mapping = "Complete and save stitching calibration before mapping the rink.";
-  const QString pending = "Play to complete pending calibration before editing its images.";
   const QString checking = "Complete and save stitching calibration before checking its rink map.";
   const QString crop_help = "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.";
   const QString map_help =
@@ -26569,7 +26569,9 @@ bool test_calibration_editors_follow_saved_calibration() {
   load(
       "stitching: {mapping_backend: nona}\n"
       "hstream_ui: {stitching_calibration: {status: pending, stale_from: canvas}}\n");
-  if (!expect(editors_wait(pending, pending), "A pending calibration has no current image to edit"))
+  if (!expect(
+          editors_wait(geometry, mapping),
+          "A pending calibration has no current image to edit, and says what a missing one says"))
     return false;
   load("stitching: {mapping_backend: nona}\nhstream_ui: {stitching_calibration: {status: complete}}\n");
   if (!expect(editors_open(), "A completed calibration opens its editors, with their ordinary help"))
@@ -26586,7 +26588,7 @@ bool test_calibration_editors_follow_saved_calibration() {
       "hstream_ui: {stitching_calibration: {status: pending, stale_from: input}}\n");
   pitch->setValue(pitch->value() + 1);
   if (!expect(
-          editors_wait(pending, pending) && save->isEnabled() && save_action->isEnabled(),
+          editors_wait(geometry, mapping) && save->isEnabled() && save_action->isEnabled(),
           "The editors follow the saved calibration without a reload, and Save Preset's menu entry its button"))
     return false;
   write("stitching: {mapping_backend: nona}\nhstream_ui: {stitching_calibration: {status: complete}}\n");

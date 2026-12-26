@@ -13,9 +13,8 @@ Use **Stitched → Projection → Adjust crop…** to control how much of the pr
 playback before editing. This control is available with the Nona mapping backend, for a game whose saved stitching
 calibration is complete (or lacks only its rink mask): the editor works on that calibration's images. Until then the
 button and its Tools menu entry are disabled, and the tooltip says what to do first: "Complete and save stitching
-calibration before adjusting its geometry." for a game that was never calibrated or was cleaned, "Play to complete
-pending calibration before editing its images." while a saved change waits for its calibration. The browser's button
-follows the same rule.
+calibration before adjusting its geometry.", for a game that was never calibrated or was cleaned and while a saved
+change waits for its calibration alike. The browser's button follows the same rule.
 
 - **Auto — keep ice and scoreboard** encloses the complete ice mask and a confident scoreboard detection, with
   about 100 panorama pixels of padding on each side. It also uses compatible painted masks and saved scoreboard
@@ -115,8 +114,10 @@ Auto reframe. The reframe also uses compatible saved scoreboard selections.
 Pending reframes retain that evidence until the replacement maps commit. If the calibration's files are missing, it is busy, or it does not match the current camera/projection settings, the
 editor explains why its preview is unavailable. Mode selection and numeric trims remain available; save and calibrate
 the current geometry to enable the preview.
-An incomplete or failed calibration is reported directly in the empty preview area, with instructions to finish
-calibration and reopen Adjust crop. Missing calibration files and image-loading errors are reported separately.
+The button does not open the editor on an incomplete calibration. Should the saved state change between that check
+and the editor's own, an incomplete or failed calibration is reported directly in the empty preview area, with
+instructions to finish calibration and reopen Adjust crop. Missing calibration files and image-loading errors are
+reported separately.
 
 Camera image references may be relative (`left.png`, `right.png`) or absolute paths into the same game folder,
 as emitted by Hugin/HockeyMON. Crop and leveling previews validate the ordered references and rewrite them
