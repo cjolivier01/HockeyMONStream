@@ -50,6 +50,7 @@ APPLICATION_FILES = [
     "//src/apps/apps-common:deepstream_dsanalytics.cpp",
     "//src/apps/apps-common:deepstream_dsanalytics.h",
     "//src/apps/apps-common:deepstream_dsexample.h",
+    "//src/apps/apps-common:deepstream_dsfieldmask.cpp",
     "//src/apps/apps-common:deepstream_dsfieldmask.h",
     "//src/apps/apps-common:deepstream_gie.h",
     "//src/apps/apps-common:deepstream_image_save.h",
@@ -67,6 +68,8 @@ APPLICATION_FILES = [
     "//src/apps/apps-common:deepstream_streammux.h",
     "//src/apps/apps-common:deepstream_tiled_display.h",
     "//src/apps/apps-common:deepstream_tracker.h",
+    "//src/apps/hstream-cli:PipelineApp.cpp",
+    "//src/apps/hstream-cli:deepstream_app.cpp",
     "//src/apps/hstream-cli:deepstream_app.h",
 ]
 

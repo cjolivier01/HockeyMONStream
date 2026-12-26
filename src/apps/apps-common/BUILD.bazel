@@ -449,6 +449,7 @@ exports_files(
         "deepstream_config_file_parser.h",
         "deepstream_config_yaml.h",
         "deepstream_dsexample.h",
+        "deepstream_dsfieldmask.cpp",
         "deepstream_dsfieldmask.h",
         "deepstream_gie.h",
         "deepstream_perf.h",
