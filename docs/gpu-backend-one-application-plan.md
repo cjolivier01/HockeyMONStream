@@ -4328,7 +4328,9 @@ are the plan's counts when it was written.
 | `:2949-2954`, 6 | The contexts' stop | `:405-410`, in `stop_cloud_messages` |
 
 Both files are made by a script from those ranges, so a moved line is the
-base's line. By tokens, with comments left out and strings kept, the
+base's line, but for two leading spaces that the 58 lines of three runs
+lost with the block they stood in (`:2009-2042`, `:2232-2254`, `:2859`).
+By tokens, with comments left out and strings kept, the
 twelve runs, 299 lines and 1,839 tokens, stand whole in NVIDIA's side. What
 that file holds beyond them is 226 tokens on 56 lines, which is what it
 took to make functions of the runs:
@@ -4468,10 +4470,18 @@ head, they turned out to be further from the sample than the plan knew:
   pad.
 
 So of the five only the start of `nvmultiurisrcbin` runs in the built
-application, and the others end the same way at base and head before any
-moved line is reached. What holds the moved code is
-`deepstream_sample_features_test`, below, on the SDK's own elements and
-messages.
+application, and each of the others ends the same way at base and head
+before its own lines are reached. What a launch does run of the moved code
+is each hook's lines for no feature, in every launch that makes a
+pipeline: the contexts' reset, the converter's and the consumers' tests of
+the configuration, the loop over the sinks, `destroy_smart_record_bin`, the
+loop over the contexts at the stop, and the three predicates for an
+element message nobody took. The `nvmultiurisrcbin` launches run the
+source's nine values too, and the RTSP launch reaches `Pipeline ready`,
+past `create_pipeline`'s hooks, before it faults. The rest only
+`deepstream_sample_features_test` runs, below, on the SDK's own elements
+and messages: the three custom messages, the converter, a broker's sink,
+and the consumers' start and stop.
 
 **Where the lines of `deepstream_app.cpp` stand.** The file is 2,790
 lines, 289 fewer. A line that unit 11's head has at L stands at:
@@ -4530,8 +4540,9 @@ its message, and the cases after it still run.
   compiles them. Before it stops a consumer it waits until the other
   threads of the process sleep. The SDK's broker library joins a
   connection's worker with a lock held that the worker takes once as it
-  starts, so a stop that follows a start at once can stand still: one run
-  of the test in fifteen did, until it waited. The application has that at
+  starts (`src/utils/nvmsgbroker/nvmsgbroker.cpp` of NVIDIA's published
+  sources), so a stop that follows a start at once can stand still: 9 runs
+  of the test in 120 did, until it waited. The application has that at
   base and head alike, where a `create_pipeline` fails after its consumers
   started.
 - `sample_features_in_program_test` reads the symbols of the built
@@ -4587,7 +4598,9 @@ program does as it was, and no check holds them. By line of
 - `:256`, `:259`: whether a message is a reconnect's, and whether the
   SDK's parser took it. Either made always true leaves the other, and each
   is true wherever the other is: the parser answers FALSE for a message
-  that is not a reconnect's and for no other.
+  that is not a reconnect's and for no other
+  (`src/gst-utils/gstnvdscustomhelper/gst-nvdscustommessage.c` of
+  NVIDIA's published sources).
 - `:343`: the count of consumers is tested before the loop over them.
   Made always true, a count of zero does not enter the loop.
 
@@ -4601,17 +4614,22 @@ out of the application's target: the two function-level tests pass under
 it and `sample_features_in_program_test` fails.
 
 **Measure.** Unit 11's head against the head, by the gate every cut shows.
-The base was `9abdec612` when the application was measured and
-`e993b64b9` after that, which added unit 11's tests, the pin's hardened
-tools and this document's new layout, and changed no source the
-application compiles: on the RTX 4090's host and on the Jetson
-`hstream-cli` built at `e993b64b9` and at the unit's commits up to
-`b65141e84` is the same bytes as the two programs that the reference run,
-the sessions and the feature launches ran. The hashes, the command lines
-and the target kinds below are of `e993b64b9` and `363f37d73`; the commits
-after that change the two function-level tests' sources, comments of the
-build file and one test's link, and the unit's tests pass at the last of
-them, `b65141e84`, on both architectures.
+The application was measured with the base at `9abdec612` and the head at
+`fbd1f95d9`, which is not in the branch: it is the unit's first commit,
+`6fc4102ed`, less thirty lines of one test's source, with the application's
+three sources the same blobs. The base was `e993b64b9` after that, which
+added unit 11's tests, the pin's hardened tools and this document's new
+layout, and changed no source the application compiles: on the RTX 4090's
+host and on the Jetson `hstream-cli` built at `e993b64b9` and at the
+unit's commits up to `b65141e84` is the same bytes as the two programs
+that the reference run, the sessions and the feature launches ran. Of what
+is below, the hashes are of `e993b64b9` and `363f37d73`. The compile
+command lines are of `e993b64b9` against `d01b09eb5` and against
+`b65141e84` on x86-64, and against `363f37d73` under ROCm. The target
+kinds are of `9abdec612` and `363f37d73`. The commits after `363f37d73`
+change the two function-level tests' sources, comments of the build file
+and one test's link, and the unit's tests pass at the last of them,
+`b65141e84`, on both architectures.
 
 Two merges came after those measures. Unit 11's head moved to `8c8d15ddc`,
 with more cases of its tests and master's changes of the desktop. Master
@@ -4636,24 +4654,30 @@ merged base and at the merged head alike. Measured again there:
   side's six runs is 77.24 fps at the base and 77.30 at the head in the
   standard profile, and 67.87 and 68.82 in the low one. A side's best run
   is 77.465 and 77.399, and 68.893 and 68.895. Eight of the 24 runs, five
-  of the base and three of the head, are 0.7 to 12.7 fps under their side's
-  best, and the other sixteen within 0.32 of it. Three runs a side back to
-  back, as the run's own comparison takes them, are within its budget in
-  both profiles: 68.671 fps and 68.658 in the low one, and 70.790 and
-  75.169 in the standard one, where another program held 8,466 MiB of the
-  device as the first run began.
+  of the base and three of the head, are more than 0.5 fps under their
+  side's best, by 0.7 to 12.7, and the other sixteen within 0.32 of it;
+  that line was drawn after the runs, and no run is left out of a median.
+  Three runs a side back to back, as the run's own comparison takes them,
+  give 68.671 fps and 68.658 in the low profile, within its budget of 2%.
+  In the standard one they give 70.790 and 75.169: another program held
+  8,466 MiB of the device as the first run began, the budget there is the
+  base's own noise floor, 15.2%, and "within the budget" shows nothing;
+  the runs in turn bear the claim.
 
 The Jetson's tables, the sessions and the feature launches were not made
 again: master's changes are in base and head alike there.
 
-- *Built.* `//...` and `configurator_guard`, at the base from nothing with
-  no cache and then at the head, in one clone and one output root, every
-  output hashed. On x86-64, with NVIDIA's seven manual targets that reach
-  the code built too, 9,027 of the base's 9,056 outputs are the same bytes
-  at the head; natively on the Jetson 8,984 of 9,013; under
-  ROCm 8,448 of 8,458, where the ten that differ are six lists of the files
-  of the pin's three tests and four marks of the licence check, each of
-  which names the new source. The 29 that differ on NVIDIA are the same
+- *Built.* `//...` and `configurator_guard`, a base and then its head in
+  one clone and one output root, with no cache, every output hashed. A
+  root's first snapshot is built from nothing. A later commit is built in
+  the same root, where only the actions whose inputs changed run again,
+  and the bases of these tables were built so, after earlier snapshots of
+  this work, the head's among them. On x86-64, with NVIDIA's seven manual
+  targets that reach the code built too, 9,027 of the base's 9,056 outputs
+  are the same bytes at the head; natively on the Jetson 8,984 of 9,013;
+  under ROCm 8,448 of 8,458, where the ten that differ are six lists of
+  the files of the pin's three tests and four marks of the licence check,
+  each of which names the new source. The 29 that differ on NVIDIA are the same
   files on both hosts: the five objects of `deepstream_app.cpp` with their
   dependency files, the two archives and two shared objects of the
   application's test library, seven programs, which are `hstream-cli`,
@@ -4722,10 +4746,11 @@ again: master's changes are in base and head alike there.
   `process_guard_deadline_test`; `scoreboard_selector_test`; and
   `workflow_dispatch_test`. Each is the same program at base and head by
   its hash. Alone, seven of them pass at both commits every time they were
-  run; `process_diagnostics_test` fails six times of thirteen at the base
-  and twice of thirteen at the head. `b65141e84` changes one test's source
-  and its link: the unit's three tests and `pipeline_graceful_stop_test`
-  pass there on the RTX 4090's host and natively on the Jetson, and
+  run; `process_diagnostics_test` fails six times of fourteen at the base
+  and three times of fourteen at the head. `b65141e84` changes one test's
+  source and its link: the unit's three tests and
+  `pipeline_graceful_stop_test` pass there on the RTX 4090's host and
+  natively on the Jetson, and
   `deepstream_sample_features_test` 200 times in a row.
   `clip_length_test`, the manual GPU test of which frames a bounded run
   publishes, passes at base and head on the RTX 4090, and its ten cases
@@ -4736,9 +4761,10 @@ again: master's changes are in base and head alike there.
   same message.
   Under ROCm, at `363f37d73` and again at `b65141e84`, 374 pass, 68 are
   skipped, the three new tests among them, and none fails, and the target
-  kinds hold in both configurations: a ROCm build has 1,036 of the rules,
-  as at the base, and leaves out six more as NVIDIA's, which are the three
-  tests, two rules of CUDA dependencies and the stand-in library. Every
+  kinds hold in both configurations: a ROCm build has 1,036 of the rules
+  at `9abdec612` and at `363f37d73` alike, and leaves out eight more at the
+  second as NVIDIA's, which are this unit's three tests, two rules of CUDA
+  dependencies and stand-in library, and unit 11's two tests. Every
   output of the ROCm build at `b65141e84` is the same bytes as at
   `299443ea3`.
 - *The reference run*, RTX 4090, three runs a side back to back. Standard
@@ -4770,9 +4796,10 @@ again: master's changes are in base and head alike there.
   any value was read in the raw output: 300 pairs and 300 pictures in the
   60 bounded runs, a horizon of 5 s in the 59 of them that print a progress
   record, and in `keys` 6 to 7 pictures between the last progress record
-  and the end that `q` makes, at base and head. The whole output of every recording was compared too: the lines
-  only one side prints are `**PERF:` progress lines and, once, a GStreamer
-  complaint the tool's page knows to come and go.
+  and the end that `q` makes, at base and head. The whole output of every
+  recording was compared too: the lines only one side prints are `**PERF:`
+  progress lines and, once, a GStreamer complaint the tool's page knows to
+  come and go.
 - *The features, base beside head*, on the RTX 4090: ten configurations
   launched with no game, as the sample runs one, each at the base and at
   the head, the ones that run twice a side; the application's whole
@@ -4786,9 +4813,11 @@ again: master's changes are in base and head alike there.
   camera: status 139 at both, the fault, with the same lines. No feature:
   the SDK's sample stream played to its end, status 0 at both; three of its
   lines, which different threads print, change places from one launch to
-  the next of one build. By elements and links every graph is the same, in
-  25 comparisons of dumps. A broker that is there could not change a
-  launch that ends before a broker is asked for.
+  the next of one build. By elements and links the graphs are the same in
+  the 13 comparisons whose launches left dumps, base against head and a
+  side against itself; the launches of the other 12, the four that abort
+  and the key-file ones, leave none. A broker that is there could not
+  change a launch that ends before a broker is asked for.
 - *The Jetson.* The build and the comparison by symbol are above. The
   three new tests and `pipeline_graceful_stop_test` pass there. Three sessions,
   three recordings a side, after a first launch of each side in new scratch
