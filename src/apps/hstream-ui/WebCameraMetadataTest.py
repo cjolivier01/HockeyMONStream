@@ -15,6 +15,17 @@ from pathlib import Path
 
 import yaml
 
+# How long the native adapter has for everything it is asked. A wait here ends a
+# hang with the adapter's output in the failure; it does not measure how fast the
+# adapter answers. Preparing the dense recording alone takes a few seconds on an
+# idle host and more than half a minute beside the rest of the suite, so the limit
+# is the test's own time, which Bazel names, less the time to report.
+DEADLINE = time.monotonic() + 0.8 * float(os.environ.get("TEST_TIMEOUT", 300))
+
+
+def remaining():
+    return max(0.01, DEADLINE - time.monotonic())
+
 
 def check(binary, replay, root, *, selected_media, dense=False):
     environment = dict(
@@ -124,15 +135,18 @@ def check(binary, replay, root, *, selected_media, dense=False):
         thread.start()
 
         def wait(predicate):
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                event = events.get(timeout=max(0.01, deadline - time.monotonic()))
+            while True:
+                try:
+                    event = events.get(timeout=remaining())
+                except queue.Empty:
+                    raise AssertionError(
+                        "Native Camera command deadline\n" + "".join(lines)
+                    ) from None
                 assert event is not None, "".join(lines)
                 assert event["run"] == run and event["generation"] == 1
                 observed.append(event)
                 if predicate(event):
                     return event
-            raise AssertionError("Native Camera command deadline")
 
         sequence = 0
         save_sequence = 0
@@ -398,13 +412,13 @@ def check(binary, replay, root, *, selected_media, dense=False):
                 ), "Dense serializer finished before owner disconnect"
                 process.stdin.close()
                 assert acknowledgement(close_save["request"])["cancelled"] is True
-                assert process.wait(timeout=10) != 0, "".join(lines)
+                assert process.wait(timeout=remaining()) != 0, "".join(lines)
                 assert "command owner disconnected" in "".join(lines)
                 assert not (root / "camera-trial-2.yaml").exists()
                 assert not list(root.glob("camera-trial-*.tmp-*"))
             else:
                 command("close")
-                assert process.wait(timeout=10) == 0, "".join(lines)
+                assert process.wait(timeout=remaining()) == 0, "".join(lines)
             thread.join(timeout=2)
             assert not any("WebRTC preview signaling" in line for line in lines)
             result = json.loads((root / "operation-result.json").read_text())
@@ -508,13 +522,16 @@ def recorded_only(binary, replay, root):
         thread.start()
 
         def wait(predicate):
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                event = events.get(timeout=max(0.01, deadline - time.monotonic()))
+            while True:
+                try:
+                    event = events.get(timeout=remaining())
+                except queue.Empty:
+                    raise AssertionError(
+                        "Native Camera command deadline\n" + "".join(lines)
+                    ) from None
                 assert event is not None, "".join(lines)
                 if predicate(event):
                     return event
-            raise AssertionError("Native Camera command deadline")
 
         sequence = 0
 
@@ -565,7 +582,7 @@ def recorded_only(binary, replay, root):
             # Play overlay is refused rather than quietly dropped.
             command("overlays", "rejected", play=True, players=False, rink=False)
             command("close")
-            assert process.wait(timeout=10) == 0, "".join(lines)
+            assert process.wait(timeout=remaining()) == 0, "".join(lines)
             thread.join(timeout=2)
             result = json.loads((root / "operation-result.json").read_text())
             assert result["state"] == "complete" and result["runner_succeeded"]

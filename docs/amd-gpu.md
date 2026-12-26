@@ -1205,13 +1205,34 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2 and
-10 are built. Units 1 and 2 are the manifest's two kinds of line and the
-tools, and fourteen files of the NVIDIA application that are now the pinned
-DeepStream commit's own. Neither changes anything an AMD build compiles or
-runs. With unit 10 the three libraries the application's four shared files
-call build for both backends, as [Implemented paths](#implemented-paths)
-says of `common:utils`. None of the four shared files builds for AMD yet.
+[the plan](gpu-backend-one-application-plan.md)).
+[The plan's list](gpu-backend-one-application-plan.md#what-is-built) says
+which of its units are built and what each changed. This paragraph tells
+the eight that were built by December 25, 2026, and its telling ends with
+them: a later unit says what it changes for an AMD build in its entry of
+that list and in the section of this document that describes what it
+changes, and adds no sentence here.
+Units 1 to 3 are the manifest's two kinds of line and
+the tools, fourteen files of the NVIDIA application that are now the pinned
+DeepStream commit's own, and seventeen of its headers that are built on that
+commit's files and say so. With unit 4 nineteen of its configuration parsers
+are built on that commit's files in the same way. With unit 5 thirteen more
+of its sources are, and `WebRtcSignaling.cpp` no longer carries the tag.
+None of the five changes anything an AMD build compiles or runs. With unit
+6 three sources of the NVIDIA application that carried no notice,
+`deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
+open with the notice of the sample file each came from and say that they
+were changed here. An AMD build still compiles none of them. The pin's file
+group names them, for the manifest's check, which reads them. With unit 7
+the two structural configuration files the NVIDIA application parses are
+built on that commit's sample configuration, with no key or value of either
+changed, and the licence check of a ROCm build lost its last exception, as
+[Files a ROCm build may not have](#files-a-rocm-build-may-not-have) tells.
+With unit
+10 the three libraries the application's four
+shared files call build for both backends, as
+[Implemented paths](#implemented-paths) says of `common:utils`. None of the
+four shared files builds for AMD yet.
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
 does. The
@@ -1315,14 +1336,18 @@ tag. It reads what the configuration selects, so a file that a `select` names
 for NVIDIA alone is not in question, and it follows a generated file to the
 sources of what made it.
 
-One tagged file is allowed, by name and by target, in `TAGGED_ALLOWED`:
+No tagged file is allowed. `TAGGED_ALLOWED` names a tagged file with the
+targets that may name it, and it is empty. Its last entry was
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
 tests of `src/libs/program` and five of `src/apps/hstream-ui` name as data.
 It is structural configuration that the AMD application and the desktop read;
-nothing compiles it. A target on the list that stops naming its file fails
-the build, and so does a listed file that loses its tag. A target that goes
+nothing compiles it. It is built on NVIDIA's published sample configuration
+since unit 7 of [the plan](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+and carries no tag, and its entry went out in the same change: a target on
+the list that stops naming its file fails the build, and so does a listed
+file that loses its tag. A target that goes
 on naming a file nobody reads any more is what the check cannot see:
-`configs/ds_hockey_configure_stitching.yaml` was the second allowed file,
+`configs/ds_hockey_configure_stitching.yaml` was a second allowed file,
 for four of those desktop tests, because the desktop passed it to its
 `hstream-cli --clean` helper. The desktop invalidates in its own process now,
 so the four tests no longer name the file and it is off the list.

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -156,6 +157,33 @@ class LocalTest(unittest.TestCase):
             for child in created:
                 child.kill()
                 child.wait(timeout=5)
+
+    def test_two_threads_collect_the_same_finished_child(self):
+        # Setup checks look their nodes up on a thread pool. Both threads here
+        # have found the child finished before either forgets it.
+        together = threading.Barrier(2, timeout=30)
+
+        class Finished:
+            def poll(self):
+                together.wait()
+                return 0
+
+        failures = []
+
+        def collect():
+            try:
+                local.collect()
+            except BaseException as failure:
+                failures.append(failure)
+
+        with patch.dict(local._children, {-1: Finished()}, clear=True):
+            threads = [threading.Thread(target=collect) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+            self.assertEqual(failures, [])
+            self.assertEqual(local._children, {})
 
     def test_foreign_or_conflicting_rejection_proof_is_rejected(self):
         proof = self.reject()

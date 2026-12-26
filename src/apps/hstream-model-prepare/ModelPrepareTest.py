@@ -132,8 +132,10 @@ def main(binary):
         local_binary = copies / binary.name
         shutil.copy2(binary, local_binary)
         builder = copies / "player-model-builder"
+        # The marker appears with its content: the wait below reads it as soon as
+        # it exists.
         builder.write_text(
-            f"#!{sys.executable}\nimport os,signal,time\nfrom pathlib import Path\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\nPath(os.environ['MODEL_PREPARE_MARKER']).write_text(str(os.getpid()))\nwhile True:time.sleep(.02)\n"
+            f"#!{sys.executable}\nimport os,signal,time\nfrom pathlib import Path\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\nmarker=Path(os.environ['MODEL_PREPARE_MARKER'])\nwriting=marker.with_name(marker.name+'.writing')\nwriting.write_text(str(os.getpid()))\nwriting.replace(marker)\nwhile True:time.sleep(.02)\n"
         )
         builder.chmod(0o755)
         for name, cancel in (
