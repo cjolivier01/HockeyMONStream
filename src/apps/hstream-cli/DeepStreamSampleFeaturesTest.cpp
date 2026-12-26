@@ -6,6 +6,10 @@
 // The SDK's own pieces are real and never started: its custom messages, its nvmsgconv and
 // nvmultiurisrcbin elements. The broker is the stand-in adaptor this test is given, which reaches
 // nothing and writes down what it was asked. The test needs no GPU.
+//
+// What the code under test frees is seen through its own calls of g_free(): this program's link
+// hands those of the sources it compiles to __wrap_g_free() below (the build file's --wrap), and
+// GLib's own and every library's go where they always went.
 
 #include "src/apps/hstream-cli/SampleFeatureHooks.h"
 
@@ -20,6 +24,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -54,11 +59,58 @@ bool Printed(const std::string& text) {
   return printed.find(text) != std::string::npos;
 }
 
-// What GObject complained of: a property an element does not have.
+// What GObject complained of, a property an element does not have, and what the application's own
+// sources complained of, a call that was handed nothing.
 std::string complaints;
 void Complain(const gchar*, GLogLevelFlags, const gchar* message, gpointer) {
   complaints += message;
   complaints += "\n";
+}
+
+// What the sources this program compiles handed to g_free() while the test watched.
+std::vector<gconstpointer> freed;
+bool watching = false;
+
+bool Freed(gconstpointer memory) {
+  return std::find(freed.begin(), freed.end(), memory) != freed.end();
+}
+
+// Where GStreamer writes the graphs the application dumps, and how many of them have a name that
+// ends so.
+std::string dumps;
+guint Dumps(const std::string& ending) {
+  guint count = 0;
+  if (GDir* directory = g_dir_open(dumps.c_str(), 0, nullptr)) {
+    while (const gchar* entry = g_dir_read_name(directory)) {
+      count += g_str_has_suffix(entry, ending.c_str()) ? 1 : 0;
+    }
+    g_dir_close(directory);
+  }
+  return count;
+}
+
+// Whether the performance display's lock is free. A message that left it taken would stop the next.
+bool Unlocked(AppCtx* app) {
+  if (!g_mutex_trylock(&app->perf_struct.struct_lock)) {
+    return false;
+  }
+  g_mutex_unlock(&app->perf_struct.struct_lock);
+  return true;
+}
+
+// One of the SDK's custom messages as its constructor made it, less one field. The SDK's parsers
+// leave what a message does not say as it was.
+GstMessage* WithoutField(GstObject* source, GstMessage* made, const char* field) {
+  GstStructure* bare = gst_structure_copy(gst_message_get_structure(made));
+  gst_message_unref(made);
+  const bool there = gst_structure_has_field(bare, field);
+  gst_structure_remove_field(bare, field);
+  GstMessage* message = gst_message_new_element(source, bare);
+  if (!there) {
+    gst_message_unref(message);
+    throw std::runtime_error(std::string("The SDK's message has the field this test takes out: ") + field);
+  }
+  return message;
 }
 
 std::string Text(const gchar* value) {
@@ -125,6 +177,8 @@ void CustomMessages() {
   GstBus* bus = gst_pipeline_get_bus(GST_PIPELINE(app->pipeline.pipeline));
   GstObject* source = GST_OBJECT(app->pipeline.pipeline);
   NvDsConfig& config = app->config;
+  const guint added_before = Dumps("-ds-app-added.dot");
+  const guint removed_before = Dumps("-ds-app-removed.dot");
 
   // A stream added: counted, kept in the two tables, and its kind read from its address.
   const struct {
@@ -146,9 +200,14 @@ void CustomMessages() {
     info.sensor_id = sensor.c_str();
     info.sensor_name = name.c_str();
     printed.clear();
-    gst_bus_post(bus, gst_nvmessage_new_stream_add(source, &info));
+    GstMessage* message = gst_nvmessage_new_stream_add(source, &info);
+    gst_bus_post(bus, gst_message_ref(message));
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "A stream added leaves the bus watch");
+    Check(Unlocked(app.get()), "A stream added leaves the performance display's lock free");
     Check(config.num_source_sub_bins == ++count, "A stream added is counted");
+    Check(
+        Dumps("-ds-app-added.dot") == added_before + count,
+        "The graph is dumped for each stream added, under the sample's name");
     Check(
         Printed("new stream added [" + std::to_string(stream.id) + ":" + sensor + ":" + name + "]\n\n\n\n"),
         "A stream added is announced: " + printed);
@@ -166,6 +225,42 @@ void CustomMessages() {
         rate && rate->source_id == stream.id && Text(rate->sensor_id) == sensor && Text(rate->sensor_name) == name &&
             Text(rate->uri) == stream.uri,
         "The added stream's record is copied into the performance display's table");
+    // The records' strings are their own: the ones the SDK's parser hands out go with the message.
+    NvDsSensorInfo handed = {};
+    gst_nvmessage_parse_stream_add(message, &handed);
+    Check(
+        kept->sensor_id != handed.sensor_id && kept->sensor_name != handed.sensor_name && kept->uri != handed.uri,
+        "The record of the context's table holds none of the message's strings");
+    Check(
+        rate->sensor_id != handed.sensor_id && rate->sensor_name != handed.sensor_name && rate->uri != handed.uri,
+        "The record of the performance display's table holds none of the message's strings");
+    gst_message_unref(message);
+  }
+
+  // A stream added by a message that names no source: it is source 0.
+  {
+    NvDsSensorInfo info = {};
+    info.source_id = 7;
+    info.uri = "file:///videos/zero.mp4";
+    info.sensor_id = "sensor-0";
+    info.sensor_name = "name-0";
+    printed.clear();
+    gst_bus_post(bus, WithoutField(source, gst_nvmessage_new_stream_add(source, &info), "source-id"));
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A stream added without an id leaves the bus watch");
+    Check(config.num_source_sub_bins == ++count, "A stream added without an id is counted");
+    Check(Printed("new stream added [0:sensor-0:name-0]\n\n\n\n"), "It is announced as source 0: " + printed);
+    Check(
+        Text(config.multi_source_config[0].uri) == "file:///videos/zero.mp4" &&
+            config.multi_source_config[0].type == NV_DS_SOURCE_URI,
+        "Its address and kind are source 0's");
+    const auto* kept = static_cast<NvDsSensorInfo*>(g_hash_table_lookup(app->sensorInfoHash, GUINT_TO_POINTER(0)));
+    Check(kept && kept->source_id == 0 && Text(kept->sensor_id) == "sensor-0", "Its record is source 0's");
+    const auto* rate =
+        static_cast<NvDsFPSSensorInfo*>(g_hash_table_lookup(app->perf_struct.FPSInfoHash, GUINT_TO_POINTER(0)));
+    Check(rate && rate->source_id == 0 && Text(rate->sensor_id) == "sensor-0", "Its performance record is source 0's");
+    Check(
+        g_hash_table_size(app->sensorInfoHash) == 4 && g_hash_table_size(app->perf_struct.FPSInfoHash) == 4,
+        "The streams added before keep their records");
   }
 
   // A stream removed: counted down and taken out of both tables. The other streams stay.
@@ -175,27 +270,63 @@ void CustomMessages() {
     info.uri = "ipc:///tmp/two";
     info.sensor_id = "sensor-2";
     info.sensor_name = "name-2";
+    // What the stream's two records own. The address of the context's record is not among it: the
+    // sample frees that record without it.
+    const auto* kept = static_cast<NvDsSensorInfo*>(g_hash_table_lookup(app->sensorInfoHash, GUINT_TO_POINTER(2)));
+    const auto* rate =
+        static_cast<NvDsFPSSensorInfo*>(g_hash_table_lookup(app->perf_struct.FPSInfoHash, GUINT_TO_POINTER(2)));
+    Check(kept && rate, "The stream to remove has its two records");
+    const std::vector<gconstpointer> owned = {
+        kept, kept->sensor_id, kept->sensor_name, rate, rate->sensor_id, rate->sensor_name, rate->uri};
     printed.clear();
     gst_bus_post(bus, gst_nvmessage_new_stream_remove(source, &info));
-    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A stream removed leaves the bus watch");
-    Check(config.num_source_sub_bins == 2, "A stream removed is counted");
+    freed.clear();
+    watching = true;
+    const gboolean stays = dispatch_pending_pipeline_bus_messages(app.get());
+    watching = false;
+    Check(stays, "A stream removed leaves the bus watch");
+    Check(Unlocked(app.get()), "A stream removed leaves the performance display's lock free");
+    for (gconstpointer memory : owned) {
+      Check(Freed(memory), "A removed stream's two records are freed, each with its strings");
+    }
+    Check(config.num_source_sub_bins == 3, "A stream removed is counted");
     Check(Printed("new stream removed [2:sensor-2]\n\n\n\n"), "A stream removed is announced: " + printed);
+    Check(
+        Dumps("-ds-app-removed.dot") == removed_before + 1,
+        "The graph is dumped for a stream removed, under the sample's name");
     Check(!g_hash_table_lookup(app->sensorInfoHash, GUINT_TO_POINTER(2)), "The removed stream's record is gone");
     Check(
         !g_hash_table_lookup(app->perf_struct.FPSInfoHash, GUINT_TO_POINTER(2)),
         "The removed stream's performance record is gone");
     Check(
-        g_hash_table_size(app->sensorInfoHash) == 2 && g_hash_table_size(app->perf_struct.FPSInfoHash) == 2,
+        g_hash_table_size(app->sensorInfoHash) == 3 && g_hash_table_size(app->perf_struct.FPSInfoHash) == 3,
         "The other streams' records stay");
     // A stream that was never added: counted down all the same, and nothing else happens.
     info.source_id = 9;
     gst_bus_post(bus, gst_nvmessage_new_stream_remove(source, &info));
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "An unknown stream removed leaves the bus watch");
-    Check(config.num_source_sub_bins == 1 && g_hash_table_size(app->sensorInfoHash) == 2, "An unknown stream removed");
+    Check(
+        config.num_source_sub_bins == 2 && g_hash_table_size(app->sensorInfoHash) == 3 &&
+            g_hash_table_size(app->perf_struct.FPSInfoHash) == 3,
+        "An unknown stream removed");
+    // A removal that names no source is source 0's.
+    gst_bus_post(bus, WithoutField(source, gst_nvmessage_new_stream_remove(source, &info), "source-id"));
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A stream removed without an id leaves the bus watch");
+    Check(
+        !g_hash_table_lookup(app->sensorInfoHash, GUINT_TO_POINTER(0)) &&
+            !g_hash_table_lookup(app->perf_struct.FPSInfoHash, GUINT_TO_POINTER(0)),
+        "A removal without an id takes source 0's records");
+    Check(
+        g_hash_table_lookup(app->sensorInfoHash, GUINT_TO_POINTER(1)) &&
+            g_hash_table_lookup(app->perf_struct.FPSInfoHash, GUINT_TO_POINTER(1)) &&
+            g_hash_table_size(app->sensorInfoHash) == 2 && g_hash_table_size(app->perf_struct.FPSInfoHash) == 2,
+        "A removal without an id leaves the other streams' records");
+    Check(config.num_source_sub_bins == 1, "A removal without an id is counted");
   }
 
   // A reconnect given up, of an RTSP source: noted for that source. The stream has not ended, so
-  // the watch stays.
+  // the watch stays. The configuration's first source is one of the three that try.
+  config.multi_source_config[0].type = NV_DS_SOURCE_RTSP;
   config.multi_source_config[1].type = NV_DS_SOURCE_RTSP;
   config.multi_source_config[4].type = NV_DS_SOURCE_RTSP;
   {
@@ -207,7 +338,15 @@ void CustomMessages() {
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "A reconnect that is not given up");
     Check(!config.multi_source_config[1].rtsp_reconnect_attempt_exceeded && printed.empty(), "Nothing is noted for it");
 
+    // A message that does not say whether the source gave up: it did not.
     info.attempt_exceeded = TRUE;
+    gst_bus_post(
+        bus, WithoutField(source, gst_nvmessage_reconnect_attempt_exceeded(source, &info), "attempt_exceeded"));
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A reconnect's message without its answer");
+    Check(
+        !config.multi_source_config[1].rtsp_reconnect_attempt_exceeded && printed.empty(),
+        "Nothing is noted for a message without its answer: " + printed);
+
     gst_bus_post(bus, gst_nvmessage_reconnect_attempt_exceeded(source, &info));
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "A reconnect given up before the stream ended");
     Check(config.multi_source_config[1].rtsp_reconnect_attempt_exceeded == TRUE, "The source is marked");
@@ -223,8 +362,15 @@ void CustomMessages() {
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "A source still tries after the stream ended");
     Check(!app->quit && !Printed("Exiting"), "The run goes on while a source still tries");
 
-    // The last one gives up: the run ends, and the bus watch with it.
+    // The second gives up, and the configuration's first source still tries: the run goes on.
     info.source_id = 4;
+    printed.clear();
+    gst_bus_post(bus, gst_nvmessage_reconnect_attempt_exceeded(source, &info));
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "The first source still tries after the stream ended");
+    Check(!app->quit && !Printed("Exiting"), "The run goes on while the configuration's first source still tries");
+
+    // The last one gives up: the run ends, and the bus watch with it.
+    info.source_id = 0;
     printed.clear();
     gst_bus_post(bus, gst_nvmessage_reconnect_attempt_exceeded(source, &info));
     Check(!dispatch_pending_pipeline_bus_messages(app.get()), "Every source gave up after the stream ended");
@@ -326,6 +472,32 @@ void MessageConverter() {
       "The link's failure is announced under create_common_elements's name: " + printed);
   Check(src_elem == last, "The last common element stays the last");
   gst_object_unref(pipeline.pipeline);
+
+  // The SDK's converter cannot be made, as in an installation without its plugin: the failure is
+  // create_common_elements()'s, in its words, and nothing is added. The element is taken out of
+  // GStreamer's registry for the one call.
+  {
+    GstRegistry* registry = gst_registry_get();
+    GstPluginFeature* converter = gst_registry_lookup_feature(registry, "nvmsgconv");
+    Check(converter != nullptr, "The SDK's nvmsgconv is registered");
+    auto bare = NewContext();
+    bare->pipeline.pipeline = gst_pipeline_new("pipeline");
+    GstElement* only = gst_element_factory_make("identity", "last_common_element");
+    gst_bin_add(GST_BIN(bare->pipeline.pipeline), only);
+    GstElement* end = only;
+    bare->config.msg_conv_config.enable = TRUE;
+    printed.clear();
+    gst_registry_remove_feature(registry, converter);
+    const gboolean added = hooks->add_message_converter(&bare->config, &bare->pipeline, &end);
+    gst_registry_add_feature(registry, converter);
+    gst_object_unref(converter);
+    Check(!added, "A converter that cannot be made");
+    Check(
+        Printed("** ERROR: <create_common_elements:") && Printed(">: Failed to create element 'common_msg_conv'\n"),
+        "The converter's failure is announced under create_common_elements's name: " + printed);
+    Check(bare->pipeline.common_elements.msg_conv == nullptr && end == only, "No converter is added");
+    gst_object_unref(bare->pipeline.pipeline);
+  }
 }
 
 // A sink's bin as NVIDIA's sink bin leaves it for the broker: a bin with a sink pad.
@@ -472,9 +644,23 @@ void MultiUriSource() {
     config.extract_sei_type5_data = TRUE;
     config.low_latency_mode = TRUE;
     config.sei_uuid = const_cast<gchar*>("feature-uuid");
-    const std::string uri_before = StringProperty(source, "uri-list");
+    // What the element had of the three lists before: a configuration without a list leaves each.
+    g_object_set(
+        source,
+        "uri-list",
+        "file:///videos/before.mp4",
+        "sensor-id-list",
+        "id-before",
+        "sensor-name-list",
+        "name-before",
+        nullptr);
     complaints.clear();
+    freed.clear();
+    watching = true;
     hooks->configure_multi_uri_source(&config, &pipeline);
+    watching = false;
+    Check(
+        freed.size() == (with_lists ? 3u : 0u), "Each list that was joined for the element is freed, and nothing else");
     // The mux's batch size, which the element of some builds of the SDK has as a property and that of
     // others refuses by name: given in both.
     if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "batch-size")) {
@@ -489,7 +675,14 @@ void MultiUriSource() {
       Check(StringProperty(source, "sensor-id-list") == "id-a,id-b", "sensor-id-list");
       Check(StringProperty(source, "sensor-name-list") == "name-a,name-b", "sensor-name-list");
     } else {
-      Check(StringProperty(source, "uri-list") == uri_before, "No list of sources: uri-list is left as it was");
+      Check(
+          StringProperty(source, "uri-list") == "file:///videos/before.mp4",
+          "No list of sources: uri-list is left as it was");
+      Check(
+          StringProperty(source, "sensor-id-list") == "id-before", "No list of ids: sensor-id-list is left as it was");
+      Check(
+          StringProperty(source, "sensor-name-list") == "name-before",
+          "No list of names: sensor-name-list is left as it was");
     }
     Check(StringProperty(source, "ip-address") == "127.0.0.9", "ip-address");
     Check(StringProperty(source, "port") == "0", "port");
@@ -594,7 +787,9 @@ void CloudMessages(const std::string& adaptor, const std::string& log) {
     Check(AdaptorLog(log) == started, "What the broker was asked: " + Joined(AdaptorLog(log)));
 
     WaitUntilOtherThreadsSleep();
+    complaints.clear();
     hooks->stop_cloud_messages(app.get());
+    Check(complaints.empty(), "Only a consumer that was started is handed to the stop: " + complaints);
     for (NvDsC2DContext* context : app->c2d_ctx) {
       Check(context == nullptr, "A stopped consumer's context is forgotten");
     }
@@ -677,19 +872,35 @@ void SmartRecord() {
 
 } // namespace
 
+extern "C" {
+void __real_g_free(gpointer memory);
+void __wrap_g_free(gpointer memory) {
+  if (watching && memory) {
+    freed.push_back(memory);
+  }
+  __real_g_free(memory);
+}
+}
+
 int main(int argc, char** argv) {
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  const std::string directory = scratch ? scratch : g_get_tmp_dir();
+  // GStreamer reads where to dump graphs when it starts.
+  dumps = directory + "/sample-features-dumps";
+  g_mkdir_with_parents(dumps.c_str(), 0700);
+  g_setenv("GST_DEBUG_DUMP_DOT_DIR", dumps.c_str(), TRUE);
   gst_init(&argc, &argv);
   GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
   if (argc < 2) {
     std::cerr << "usage: deepstream_sample_features_test ADAPTOR\n";
     return 2;
   }
-  const char* scratch = std::getenv("TEST_TMPDIR");
-  const std::string log = std::string(scratch ? scratch : g_get_tmp_dir()) + "/sample-features-adaptor.log";
+  const std::string log = directory + "/sample-features-adaptor.log";
   // The library is named to the SDK by its path, as a configuration names one.
   gchar* adaptor = g_canonicalize_filename(argv[1], nullptr);
   g_set_print_handler(Capture);
   g_log_set_handler("GLib-GObject", G_LOG_LEVEL_CRITICAL, Complain, nullptr);
+  g_log_set_handler(nullptr, G_LOG_LEVEL_CRITICAL, Complain, nullptr);
   // A failed expectation ends its case with its message; the cases after it still run, each with the table
   // NVIDIA's side registered.
   const SampleFeatureHooks* registered = hm::application::RegisteredSampleFeatureHooks();

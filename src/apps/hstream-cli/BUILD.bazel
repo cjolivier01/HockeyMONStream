@@ -587,6 +587,8 @@ cc_binary(
 # NVIDIA's side of the sample features' seam with deepstream_app.cpp, as the NVIDIA application
 # links them: that the side registers itself, and each branch of its eight hooks, on the SDK's
 # own messages and elements and the stand-in adaptor. Nothing is started, and it needs no GPU.
+# The link hands the g_free() calls of the sources compiled here to the test, which sees by them
+# what the code under test frees: the sources are compiled as the application compiles them.
 cc_test(
     name = "deepstream_sample_features_test",
     size = "small",
@@ -602,7 +604,7 @@ cc_test(
     args = ["$(location :libstand_in_message_adaptor.so)"],
     copts = HSTREAM_CLI_COPTS,
     data = [":libstand_in_message_adaptor.so"],
-    linkopts = HSTREAM_CLI_LINKOPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS + ["-Wl,--wrap=g_free"],
     deps = cuda_dependencies("deepstream_sample_features_test", HSTREAM_CLI_DEPS, testonly = True),
 )
 
