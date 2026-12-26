@@ -1,21 +1,28 @@
 #include "src/apps/hstream-ui/PlayerAnalyticsControls.h"
+#include "src/apps/hstream-ui/ScrollAreaReveal.h"
 
 #include "hstream/src/libs/player_analytics/Types.h"
 
+#include <QtTest/qtestmouse.h>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QRegion>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QStyle>
+#include <QtWidgets/QStyleOptionButton>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -680,6 +687,80 @@ void HomeSweater() {
       untouched.arguments().filter("home-is-dark").isEmpty(), "An untouched home sweater must not override anything");
 }
 
+// The main window puts this page in a scroll area, as it does Runtime and
+// Detection, so that the setup pane can shrink. While Program renders, the
+// window leaves that pane 126 px, less than the five Drawing boxes need
+// together: no scroll position shows them all, and the effects regression,
+// which required exactly that, stopped there. Each box is reached by
+// scrolling, with the scroll bar's own keys, and then takes an ordinary click.
+void DrawingBoxesInAShortPane() {
+  QScrollArea pane;
+  pane.setWidgetResizable(true);
+  pane.setFrameShape(QFrame::NoFrame);
+  auto* page = new PlayerAnalyticsControls();
+  page->loadConfig(Defaults(), YAML::Node(), YAML::Node(), "/configs");
+  pane.setWidget(page);
+  // Wide enough that only the height is short, as in the window.
+  pane.resize(page->minimumSizeHint().width() + 64, 126);
+  pane.show();
+  QApplication::processEvents();
+  const std::array<const char*, 5> ids{
+      "playerDrawBoxes", "playerDrawPose", "playerDrawJerseys", "playerDrawActions", "playerDrawTeams"};
+  std::array<QCheckBox*, 5> boxes{};
+  int top = std::numeric_limits<int>::max(), bottom = 0;
+  for (size_t index = 0; index < ids.size(); ++index) {
+    boxes[index] = Control<QCheckBox>(*page, ids[index]);
+    const int y = boxes[index]->mapTo(page, QPoint(0, 0)).y();
+    top = std::min(top, y);
+    bottom = std::max(bottom, y + boxes[index]->height());
+  }
+  const auto in_view = [](QCheckBox* box) {
+    return box->isVisible() && QRegion(box->rect()).subtracted(box->visibleRegion()).isEmpty();
+  };
+  auto* bar = pane.verticalScrollBar();
+  Require(
+      pane.viewport()->height() <= 126 && bottom - top > pane.viewport()->height() && bar->maximum() > 0 &&
+          pane.horizontalScrollBar()->maximum() == 0,
+      "The short pane must scroll down only, with Drawing boxes taller together than the pane: viewport " +
+          std::to_string(pane.viewport()->height()) + ", boxes " + std::to_string(bottom - top) + ", sideways " +
+          std::to_string(pane.horizontalScrollBar()->maximum()));
+  for (int value = bar->minimum(); value <= bar->maximum(); ++value) {
+    bar->setValue(value);
+    Require(
+        !std::all_of(boxes.begin(), boxes.end(), in_view),
+        "No scroll position of the short pane can show all five Drawing boxes");
+  }
+  QTest::keyClick(bar, Qt::Key_End);
+  QApplication::processEvents();
+  int steps = 0;
+  for (auto* box : boxes) {
+    Require(
+        reveal_in_scroll_area(&pane, box, &steps) && in_view(box),
+        "Every Drawing box must come fully into view with the scroll bar's keys: " + box->objectName().toStdString());
+    const bool before = box->isChecked();
+    QStyleOptionButton option;
+    option.initFrom(box);
+    QTest::mouseClick(
+        box,
+        Qt::LeftButton,
+        Qt::NoModifier,
+        box->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, box).center());
+    QApplication::processEvents();
+    Require(box->isChecked() != before, "A Drawing box that was brought into view takes an ordinary click");
+  }
+  Require(steps > 0, "Reaching the five boxes takes scrolling");
+  // Up as well as down: from the end of the page back to its first control.
+  auto* first = Control<QCheckBox>(*page, "playerPoseEnable");
+  QTest::keyClick(bar, Qt::Key_End);
+  QApplication::processEvents();
+  Require(
+      !in_view(first) && reveal_in_scroll_area(&pane, first) && in_view(first) && bar->value() < bar->maximum(),
+      "The same keys bring the top of the page back into view");
+  // What is outside the scroll area cannot be brought into it.
+  QCheckBox elsewhere;
+  Require(!reveal_in_scroll_area(&pane, &elsewhere), "A control outside the pane is not reachable by scrolling it");
+}
+
 int main(int argc, char** argv) {
   QApplication application(argc, argv);
   {
@@ -692,6 +773,7 @@ int main(int argc, char** argv) {
   QTemporaryDir directory;
   Require(directory.isValid(), "Cannot create test directory");
   Disabled();
+  DrawingBoxesInAShortPane();
   LiveDrawingSelection();
   HomeSweater();
   PoseDrawingAndRate();
