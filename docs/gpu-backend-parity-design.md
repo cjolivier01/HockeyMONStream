@@ -53,24 +53,30 @@ fourteen files of the NVIDIA application are now that commit's own files,
 byte for byte, under Apache-2.0.
 With them `hstream-cli --version` prints "deepstream-app version 9.2.0" in
 place of 7.1.0. That line, and the line numbers four of the sources print in
-their error messages, are all that an NVIDIA build runs differently. Sixteen
-of its headers are built on that commit's files: each opens with its file's
-Apache-2.0 notice and says that it was changed here. One more header,
-`deepstream_dsfieldmask.h`, has no file in any release to be built on, and
-lost the tag. Neither changes anything an NVIDIA build makes, and 37 files
-carried the proprietary tag after them. Thirteen of its sources are built on
-that commit's files in the same way, and `WebRtcSignaling.cpp`, which is this
-repository's own, lost the tag: the line numbers that eleven of those
-sources print in their messages are twelve more, and no other instruction of
-an NVIDIA build changed. 23 files still carry the tag. Until
+their error messages, are all that an NVIDIA build runs differently.
+Seventeen of its headers are built on that commit's files: each opens with
+its file's Apache-2.0 notice and says that it was changed here. One of them,
+`deepstream_dsfieldmask.h`, shares almost no run of code with any release
+and was first taken to have no file to be built on. Read line by line, its
+first version is the sample header `deepstream_dsexample.h` with the names
+changed and this project's bins added, and it is built on that file. Nothing
+a compiler or a linker makes in an NVIDIA build changes with the headers. 22
+of its outputs do: the changed headers themselves, which the build links
+into its output tree, and the lists of files it writes for three tests. 37
+files carried the proprietary tag after them. Thirteen of its sources are
+built on that commit's files in the same way, each on the sample's source of
+its name, and `WebRtcSignaling.cpp`, which shares with the sample's sink bin
+only lines any C file can have, lost the tag. The line numbers that eleven
+of the thirteen print in their messages are twelve more, and no other
+instruction of an NVIDIA build changed. 23 files still carry the tag. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
-files, the sixteen rebuilt headers and the thirteen rebuilt sources are named
-in a ROCm build by the pin's file group alone, for the manifest's check,
-which reads them and compiles none.
+files, the seventeen rebuilt headers and the thirteen rebuilt sources are
+named in a ROCm build by the pin's file group alone, for the manifest's
+check, which reads them and compiles none.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1881,17 +1887,18 @@ files and the Makefile. In the report regenerated with that unit none of the
 48 has 99.5% of its runs in one file of 9.2, 39 share more than half, and
 50% of their distinct runs occur somewhere in the 9.2 sources.
 [Unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers)
-took the tag off sixteen headers the same day: fifteen are built on their
-9.2 files and open with those files' notice, and
-`deepstream_dsfieldmask.h` is this repository's own. 32 source files carried
+took the tag off sixteen headers the same day: each is built on a file of
+the pinned 9.2 commit and opens with that file's notice,
+`deepstream_dsfieldmask.h` on the sample header its first version was with
+other names. 32 source files carried
 the tag then, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated with that unit, 27 of the 32 share more than half
 their runs with one file of 9.2, and 51% of their distinct runs occur
 somewhere in the 9.2 sources.
 [Unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins)
 took the tag off fourteen sources the same day: thirteen are built on their
-9.2 files and open with those files' notice, and `WebRtcSignaling.cpp` is
-this repository's own. 18 source files carry the tag now, 12,635 lines, with
+9.2 files and open with those files' notice, and `WebRtcSignaling.cpp`
+carries none. 18 source files carry the tag now, 12,635 lines, with
 the four config files and the Makefile. In the report regenerated again, 15
 of the 18 share more than half their runs with one file of 9.2, and 47% of
 their distinct runs occur somewhere in the 9.2 sources.

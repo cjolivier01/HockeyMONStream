@@ -148,6 +148,7 @@ rebuilt 9d144352e20184f5499e155d0ae95fb36af51a698b0f7be91cefa5e0ac42f4e1  src/ap
 rebuilt 2dd24754d718dc568e804507e827617c1fd31dda0011290c44388973958069ff  src/apps/apps-common/deepstream_config_yaml.h  src/apps/common/includes/deepstream_config_yaml.h
 rebuilt 4c097c25c8e76981779c2f0f8935a29fdfd7f6f9eaef14c105570438d55ba76f  src/apps/apps-common/deepstream_dsexample.cpp  src/apps/common/src/deepstream_dsexample.c
 rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsexample.h  src/apps/common/includes/deepstream_dsexample.h
+rebuilt 077cc214980b061d53fde00bc304eda7f098ee2409d96fbd97d42fe6732158c3  src/apps/apps-common/deepstream_dsfieldmask.h  src/apps/common/includes/deepstream_dsexample.h
 rebuilt f3e466ae47ed4a1f0f19f1ed6d3f2e77faf47652c2758050e66cca4137eff113  src/apps/apps-common/deepstream_gie.h  src/apps/common/includes/deepstream_gie.h
 rebuilt 2a6bdb3617f1185016b5ecc4af11b4ba0afa244962fb471cc9f65f9ed5852319  src/apps/apps-common/deepstream_osd_bin.cpp  src/apps/common/src/deepstream_osd_bin.c
 rebuilt d0700bdb8e94c696822f93669557c4592c63f6d824c4ef7a9b7cbb6437f5b3bc  src/apps/apps-common/deepstream_perf.cpp  src/apps/common/src/deepstream_perf.c

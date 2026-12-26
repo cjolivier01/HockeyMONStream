@@ -454,6 +454,7 @@ exports_files(
         "deepstream_config_yaml.h",
         "deepstream_dsexample.cpp",
         "deepstream_dsexample.h",
+        "deepstream_dsfieldmask.h",
         "deepstream_gie.h",
         "deepstream_osd_bin.cpp",
         "deepstream_perf.cpp",
