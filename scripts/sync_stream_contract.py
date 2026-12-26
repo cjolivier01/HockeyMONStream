@@ -170,8 +170,16 @@ class QtSource:
     `label->setBuddy(x)`, `form->addRow("Text", x)`, `x->setToolTip("…")`,
     `set_control_help(x, "…")` and, for help set by object name,
     `help("name", "…")`. A local name belongs to the function it is in and
-    a member to the file. Whatever the source builds another way raises
-    when it is asked for, so a shared text is never guessed.
+    a member to the file.
+
+    It refuses what it can see is not one text: a name given to several
+    widgets, several texts where a control is built, a member's help set in
+    several statements, a control with a line in the help table that is
+    given help anywhere else, and a table line whose control it never sees
+    built. It reads statements, not the program: help reached through a
+    variable, a loop or a lookup, a statement under a condition and a label
+    changed later with setText are not seen. The comparison of what Qt
+    shows with what the browser shows is what finds those.
     """
 
     RULES = {
@@ -187,6 +195,9 @@ class QtSource:
         "placed": rf"(?P<layout>\w+)->addWidget\(\s*(?:new QLabel\(\s*(?P<text>{LITERAL})\s*\)|{TARGET})\s*[,)]",
     }
     TEXT_CLASSES = ("QCheckBox", "QPushButton", "QRadioButton", "QLabel", "QGroupBox")
+    # Controls of the help table that a function builds and names from its
+    # arguments, where no statement of the file names them.
+    NAMED_BY_FUNCTION = re.compile(r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle")
 
     def __init__(self, path):
         self.path = path
@@ -311,21 +322,44 @@ class QtSource:
             )
         return text
 
+    def given(self, widget):
+        """How many statements of the file give this widget help."""
+        if widget["local"]:
+            return widget["set"]
+        return self.member_sets.get(widget["member"], 0)
+
     def help(self, name, *, built=False):
         """The one text the control shows on hover.
 
-        Help set by object name is set last and wins. Otherwise the control
-        must be given exactly one text: where it is built, or, for a member,
-        in the one statement of the file that sets its help at all. A
-        control whose help changes with its state has no single text to
-        share. `built` asks for the text such a control is built with, the
-        first of its states.
+        Help set by object name, in the help table, is set last when the
+        window is built; such a control is given help nowhere else. Any
+        other control must be given exactly one text: where it is built,
+        or, for a member, in the one statement of the file that sets its
+        help at all. A control whose help changes with its state has no
+        single text to share. `built` asks for the text such a control is
+        built with, the first of its states.
         """
         if name in self.table:
+            # Set by object name when the window is built, after everything
+            # else: the one text Qt shows, as long as nothing else gives the
+            # control help.
+            found = self.widgets.get(name, [])
+            if len(found) != (0 if self.NAMED_BY_FUNCTION.fullmatch(name) else 1):
+                raise ValueError(
+                    f"Qt control {name} has a line in the help table and is named "
+                    f"{len(found)} times in {self.path.name}; review the shared control"
+                )
+            for widget in found:
+                given = self.given(widget)
+                if given:
+                    raise ValueError(
+                        f"Qt control {name} has a line in the help table and is given "
+                        f"help {given} more times in {self.path.name}; review the shared control"
+                    )
             return self.table[name]
         found = self.widget(name)
         texts = [text for where, text in found["help"] if where == found["function"]]
-        given = found["set"] if found["local"] else self.member_sets[found["member"]]
+        given = self.given(found)
         if not texts and given == 1 and not found["local"]:
             # Set once, with one literal, in the method that also enables it.
             texts = [text for text in self.member_help.get(found["member"], [])]
@@ -339,6 +373,20 @@ class QtSource:
 
 
 UI = "src/apps/hstream-ui/"
+_READ = {}
+
+
+def qt_source(path):
+    """One reading of a Qt source file for every section that asks about it.
+
+    Reading the main window's source takes seconds, and three sections ask
+    about it. A file that changed since it was read is read again.
+    """
+    stat = path.stat()
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    if _READ.get(path, (None, None))[0] != stamp:
+        _READ[path] = (stamp, QtSource(path))
+    return _READ[path][1]
 
 
 def qt_literals(source, pattern, what):
@@ -425,13 +473,13 @@ def control_help(root, specs):
     shows them as the control's title and description. Only help that does
     not change with the control's state is here; `state_help` has the rest.
     """
-    window = QtSource(root / (UI + "HStreamWindow.cpp"))
-    lens = QtSource(root / (UI + "InputLensWidget.cpp"))
-    players = QtSource(root / (UI + "PlayerAnalyticsControls.cpp"))
-    pipeline = QtSource(root / (UI + "PipelineInspectorWidget.cpp"))
-    stitching = QtSource(root / (UI + "StitchingExperimentDialog.cpp"))
-    camera = QtSource(root / (UI + "CameraExperimentDialog.cpp"))
-    scoreboard_camera = QtSource(root / (UI + "ScoreboardCameraDialog.cpp"))
+    window = qt_source(root / (UI + "HStreamWindow.cpp"))
+    lens = qt_source(root / (UI + "InputLensWidget.cpp"))
+    players = qt_source(root / (UI + "PlayerAnalyticsControls.cpp"))
+    pipeline = qt_source(root / (UI + "PipelineInspectorWidget.cpp"))
+    stitching = qt_source(root / (UI + "StitchingExperimentDialog.cpp"))
+    camera = qt_source(root / (UI + "CameraExperimentDialog.cpp"))
+    scoreboard_camera = qt_source(root / (UI + "ScoreboardCameraDialog.cpp"))
     result = {}
     for source, names in (
         (
@@ -483,8 +531,8 @@ def control_help(root, specs):
         (
             stitching,
             """
-            stitchExperimentControlPoints stitchExperimentStartFrames
-            stitchExperimentControlPointMatcher
+            stitchExperimentControlPoints stitchExperimentFrameCounts
+            stitchExperimentStartFrames stitchExperimentControlPointMatcher
             stitchExperimentControlPointSelection
             stitchExperimentCameraConfiguration stitchExperimentCameraAutoFov
             stitchExperimentEpipolarRansac stitchExperimentHomographyConsistency
@@ -501,7 +549,7 @@ def control_help(root, specs):
         ),
         (scoreboard_camera, "scoreboardCameraOffset"),
         (
-            QtSource(root / (UI + "ScoreboardTeamsDialog.cpp")),
+            qt_source(root / (UI + "ScoreboardTeamsDialog.cpp")),
             """
             scoreboardCatalogTeam scoreboardAddTeamButton
             scoreboardEditTeamButton scoreboardDeleteTeamButton
@@ -643,7 +691,7 @@ def control_labels(root):
             """,
         ),
     ):
-        source = QtSource(root / (UI + file))
+        source = qt_source(root / (UI + file))
         for name in names.split():
             result[name] = source.label(name)
     return result
@@ -701,6 +749,17 @@ def state_help(root):
     ):
         texts = qt_literals(qt, pattern, name + " help")
         result.update((f"{name}.{state}", text) for state, text in zip(states, texts))
+    # With a projection selected: "… %1 supports up to %2 degrees …".
+    limited = qt_literal(
+        qt,
+        rf"const QString description =\s*QString\(\s*({LITERALS})\)\s*"
+        r"\.arg\(projection_display_name, maximum_text\);\s*"
+        r"set_control_help\(projection_fov_spin_, description\);",
+        "panorama field of view help",
+    )
+    if re.findall(r"%(\d)", limited) != ["1", "2"]:
+        raise ValueError("Qt panorama field of view help changed; review the shared control")
+    result["projectionHorizontalFovSpin.limited"] = re.sub(r"%\d", "{}", limited)
     stitching = (root / (UI + "StitchingExperimentDialog.cpp")).read_text()
     texts = qt_literals(
         stitching,
@@ -722,7 +781,7 @@ def state_help(root):
         before, after = re.fullmatch(r"(.*: )(\.)", result[name + ".fixed"]).groups()
         result[name + ".fixed"] = before + "{}" + after
     camera = root / (UI + "CameraExperimentDialog.cpp")
-    result["experimentDrawRinkMask.unprepared"] = QtSource(camera).help(
+    result["experimentDrawRinkMask.unprepared"] = qt_source(camera).help(
         "experimentDrawRinkMask", built=True
     )
     result["experimentDrawRinkMask.available"] = qt_literal(
@@ -2223,8 +2282,8 @@ def generate(root, *, native_revision=None, include_revision=True):
     # control, read where the control is built and kept exactly (a row whose
     # label ends in a colon keeps it), so that either interface's label can
     # be checked against this contract.
-    window = QtSource(root / (UI + "HStreamWindow.cpp"))
-    lens = QtSource(root / (UI + "InputLensWidget.cpp"))
+    window = qt_source(root / (UI + "HStreamWindow.cpp"))
+    lens = qt_source(root / (UI + "InputLensWidget.cpp"))
     shown_by = {
         "rink.scoreboard.position": (window, "scoreboardPositionCombo"),
         "rink.scoreboard.scoreboard_scale": (window, "scoreboardScaleSpin"),
