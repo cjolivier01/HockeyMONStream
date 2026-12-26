@@ -860,7 +860,8 @@ cc_test(
 )
 
 # The built hstream-cli, launched in trees the test makes: the two sides of the start-up's seam together.
-# No GPU, no pipeline and no game: every launch ends at an answer, at a refusal or at the option table.
+# It needs no GPU, builds no pipeline and opens no game. Where a host has an NVIDIA device, the first launch
+# that reaches GStreamer opens it for a moment: the plugin scanner loads DeepStream's plugins.
 py_test(
     name = "application_launch_test",
     size = "medium",
