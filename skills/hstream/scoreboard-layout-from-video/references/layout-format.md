@@ -71,7 +71,8 @@ digits may be dark.
   `dark_dots` or `blank_digits` to tell them apart. One of them is enough. The usual game clock is
   `mm:ss` plus `ss.t` on the first three boxes with the fourth as `blank_digits`; a colon box
   between two lit digits takes their glow and is seldom dark, so do not add it as `dark_dots` there.
-- The first digit before the separator may be dark; the others must be lit.
+- Of two digits before the separator the first may be dark (`mm:ss`, `ss.t`). Every other digit
+  must be lit: the one digit before the separator of `m:ss` and `s.t` too.
 
 ## Dead segments
 

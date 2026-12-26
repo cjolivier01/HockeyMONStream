@@ -42,12 +42,13 @@ the review cycle, full pull request URLs, `Companion PR:` links, no attribution.
      the unread ones are unread, what the footage never showed and how those boxes were checked, how
      far the board moved, and how far the layout can move.
 
-Tests to run before the pull request (the Python ones need NumPy, OpenCV and PyAV in `python3`):
+Tests to run before the pull request (the Python ones need NumPy, OpenCV and PyAV in `python3`;
+`-B` keeps their bytecode out of the checkout, which does not ignore it):
 
 ```sh
-python3 scripts/read_scoreboard_test.py
-python3 scripts/install_scoreboard_layouts_test.py
-python3 scripts/scoreboard_reading_filter_test.py
+python3 -B scripts/read_scoreboard_test.py
+python3 -B scripts/install_scoreboard_layouts_test.py
+python3 -B scripts/scoreboard_reading_filter_test.py
 bazelisk test --config=opt --cpu=k8 //src/apps/hstream-ui:scoreboard_controls_test \
   //src/apps/hstream-ui:scoreboard_layout_dialog_test //scripts:install_scoreboard_layouts_test \
   //scripts:scoreboard_reading_filter_test //src/libs/scoreboard/... //src/libs/program/...

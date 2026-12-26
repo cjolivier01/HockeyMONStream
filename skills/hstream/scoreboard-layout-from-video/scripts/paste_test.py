@@ -4,10 +4,14 @@
 A score's tens digit may never light in a recording. Its box is placed by the display's pitch, and
 this shows whether that box would read: on every board where the field shows one digit, that digit's
 own pixels are copied to the box left of it, and the field is read again. The copy is also moved
-left and right of the box, because the real digit may not stand exactly one pitch away. For each
-place the report gives how many boards read the pasted numeral, another value, or nothing, by
-numeral. A box is sound when every numeral reads over a few pixels either side of it and none reads
-as another value.
+left and right of the box, because the real digit may not stand exactly one pitch away. The lit
+digit itself is put back after each paste, so that a copy that reaches it covers none of it: what
+fails to the right is then the box, not a damaged neighbour. For each place the report gives how
+many boards read the pasted numeral, another value, or nothing, by numeral. A box is sound when
+every numeral reads over a few pixels either side of it and none reads as another value.
+
+Boards of another size than the layout's are resampled to it, as read_scoreboard.py --whole-board
+does, and the report says so: every number is then in the layout's pixels.
 
     paste_test.py boards-1/boards --layout draft.json --field home_score
     paste_test.py boards-1/boards --layout draft.json --field away_score --span 8
@@ -34,6 +38,18 @@ except ImportError as exc:
 def value(candidates, field):
     values = candidates[field]
     return values[0] if len(values) == 1 and not isinstance(values[0], dict) else None
+
+
+def outcome(read, shown):
+    """What a read of the field says of the numeral pasted beside itself. A sound read is the numeral
+    twice: 7 pasted beside a 7 is 77, and 0 beside 0 is 0."""
+    if read is None:
+        return "unread"
+    if read == int(2 * str(shown)):
+        return "right"
+    if read == shown:
+        return "not seen"
+    return "wrong"
 
 
 def main():
@@ -88,16 +104,10 @@ def main():
                     continue
                 pasted = board.copy()
                 pasted[y0:y1, left : left + patch.shape[1]] = patch
+                # The lit digit as it was: a copy moved towards it must not cover its strokes.
+                pasted[y0:y1, x0:x1] = patch
                 read = value(read_candidates(pasted, layout, offset=offset), args.field)
-                # A sound read is the numeral twice: 7 pasted beside a 7 is 77, and 0 beside 0 is 0.
-                if read is None:
-                    results[dx][f"{shown}:unread"] += 1
-                elif read == int(2 * str(shown)):
-                    results[dx][f"{shown}:right"] += 1
-                elif read == shown:
-                    results[dx][f"{shown}:not seen"] += 1
-                else:
-                    results[dx][f"{shown}:wrong"] += 1
+                results[dx][f"{shown}:{outcome(read, shown)}"] += 1
         if not used:
             raise ValueError(f"{args.field} shows a single digit on none of the {len(paths)} boards")
     except (OSError, ValueError, cv2.error) as exc:
@@ -108,6 +118,11 @@ def main():
         f"{args.field}: the last digit {list(source)} pasted into the box left of it {list(target)}, "
         f"on {sum(used.values())} boards"
     )
+    if resample:
+        print(
+            f"the boards were resampled to the layout's {layout.size[0]} x {layout.size[1]}, as --whole-board does: "
+            "the places below are in the layout's pixels"
+        )
     print("numerals pasted: " + " ".join(f"{n}x{used[n]}" for n in numerals))
     print("moved  right  wrong  unread  not seen   numerals that failed")
     for dx, counts in results.items():

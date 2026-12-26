@@ -91,31 +91,37 @@ def contact_sheets(boards, out, per_sheet=24, columns=4, width=320):
 
 
 def grid_image(image):
-    """The image enlarged, with a line every 10 layout pixels and a labelled one every 50."""
+    """The image enlarged, with a line every 10 layout pixels and a labelled one every 50. The
+    picture begins `margin` pixels in and is `factor` times the board's size: a place is read from
+    the lines and their labels, which are the board's own pixels, never from this picture's."""
     factor = max(2, min(4, 1600 // image.shape[1]))
     big = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_NEAREST)
     margin = 34
-    canvas = np.zeros((big.shape[0] + margin, big.shape[1] + margin, 3), np.uint8)
-    canvas[margin:, margin:] = big
+    # Room on the right and below for the last labels.
+    canvas = np.zeros((big.shape[0] + margin + 16, big.shape[1] + margin + 30, 3), np.uint8)
+    canvas[margin : margin + big.shape[0], margin : margin + big.shape[1]] = big
     for axis, extent in ((0, image.shape[1]), (1, image.shape[0])):
         for value in range(0, extent, 10):
             major = value % 50 == 0
             color = (0, 200, 255) if major else (90, 90, 90)
             at = margin + value * factor
             if axis == 0:
-                cv2.line(canvas, (at, margin if not major else 20), (at, canvas.shape[0] - 1), color, 1)
+                cv2.line(canvas, (at, margin if not major else 20), (at, margin + big.shape[0] - 1), color, 1)
                 if major:
                     cv2.putText(canvas, str(value), (at + 2, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
             else:
-                cv2.line(canvas, (margin if not major else 0, at), (canvas.shape[1] - 1, at), color, 1)
+                cv2.line(canvas, (margin if not major else 0, at), (margin + big.shape[1] - 1, at), color, 1)
                 if major:
                     cv2.putText(canvas, str(value), (1, at + 13), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+    note = f"lines every 10 board pixels, labelled every 50; this picture is {factor}x"
+    cv2.putText(canvas, note, (margin, canvas.shape[0] - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 200, 255), 1)
     return canvas
 
 
-def write_summary(out, saved, samples):
+def write_summary(out, saved, samples, missed=()):
     """The contact sheets, and each pixel's brightest, mean and darkest value over the boards: from
-    (label, board) pairs of one size, with what is known of each sample for samples.json."""
+    (label, board) pairs of one size, with what is known of each sample for samples.json and the
+    times that gave no board."""
     if not saved:
         raise ValueError("no frame was sampled")
     sizes = {image.shape[:2] for _, image in saved}
@@ -128,7 +134,8 @@ def write_summary(out, saved, samples):
     cv2.imwrite(str(out / "grid.png"), grid_image(stack.max(axis=0)))
     sheets = contact_sheets(saved, out)
     height, width = stack.shape[1:3]
-    (out / "samples.json").write_text(json.dumps({"size": [width, height], "samples": samples}, indent=1) + "\n")
+    listed = {"size": [width, height], "samples": samples, "missed_seconds": list(missed)}
+    (out / "samples.json").write_text(json.dumps(listed, indent=1) + "\n")
     print(
         f"{len(saved)} boards of {width} x {height} in {out}/boards; "
         f"max.png, mean.png, min.png, grid.png, {', '.join(sheets)}"
@@ -148,7 +155,11 @@ def run(args):
 
     board = None
     saved, samples = [], []
-    for video in args.video:
+    # Two recordings of one name (a chapter in each camera's directory) keep their boards apart.
+    stems = [video.stem for video in args.video]
+    prefixes = [stem if stems.count(stem) == 1 else f"{number}-{stem}" for number, stem in enumerate(stems, start=1)]
+    for video, prefix in zip(args.video, prefixes):
+        taken = set()
         if args.times:
             times = [float(t) for t in args.times.split(",")]
         else:
@@ -162,10 +173,14 @@ def run(args):
                 continue
             if board is None:
                 board = Board((frame.shape[1], frame.shape[0]), geometry, reference)
+            name = f"{prefix}_t{seconds:09.2f}.png"
+            if name in taken:
+                # Two times before one frame: the frame is one board.
+                continue
+            taken.add(name)
             rectified = board.rectify(frame)
-            name = f"{video.stem}_t{seconds:09.2f}.png"
             cv2.imwrite(str(args.out / "boards" / name), rectified)
-            saved.append((f"{video.stem} {seconds:.1f}s" if len(args.video) > 1 else f"{seconds:.1f} s", rectified))
+            saved.append((f"{prefix} {seconds:.1f}s" if len(args.video) > 1 else f"{seconds:.1f} s", rectified))
             samples.append({"file": f"boards/{name}", "video": str(video), "seconds": round(seconds, 3)})
             print(f"{name}", flush=True)
     write_summary(args.out, saved, samples)

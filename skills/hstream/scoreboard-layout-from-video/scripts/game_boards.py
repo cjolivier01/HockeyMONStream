@@ -8,12 +8,19 @@ software, a few boards at a time, about one board a second on a desktop. The gam
 only read: a copy of its calibration files is staged under the output directory while it runs, and
 the recordings stay where they are.
 
-These boards are for surveying a whole recording: what the board shows, and when. They are one
-camera's picture of the board. Program reads the stitched picture, and where the two cameras overlap
-on the board the two can stand several pixels apart (Dublin Iceland: 6 to 9). Before measuring a
-layout on these boards, compare them with boards of program_window.py --boards (compare_boards.py).
+These boards are for surveying a whole recording: what the board shows, and when. Each part of
+the board comes from one camera. Program reads the stitched picture, which blends the two cameras
+where they overlap, and there the two can stand several pixels apart (Dublin Iceland: 6 to 7).
+Before measuring a layout on these boards, compare them with boards of program_window.py --boards
+(compare_boards.py).
 
 Writes what sample_boards.py writes: boards/, contact sheets, max.png, mean.png, min.png, grid.png.
+
+A sample can fail while the others succeed: on a busy machine the job gives up on a frame it cannot
+decode in time ("Camera preview timed out"). Each time that gave no board is tried once more at the
+end, alone, and the times that still gave none are listed in the last lines and in samples.json.
+The first sample is tried alone before the rest, and the run stops when it and the two times after
+it all fail: that is a game the job cannot read, not a busy machine.
 
     game_boards.py ~/Videos/GAME --out /tmp/GAME-survey --every 60
     game_boards.py ~/Videos/GAME --out /tmp/GAME-penalty --start 2750 --end 3090 --every 5.13
@@ -39,10 +46,10 @@ sys.dont_write_bytecode = True
 try:
     import cv2
     import yaml
-
-    from sample_boards import duration, write_summary
 except ImportError as exc:
-    raise SystemExit(f"game_boards needs NumPy, OpenCV, PyAV and PyYAML in this python3: {exc}") from exc
+    raise SystemExit(f"game_boards needs OpenCV and PyYAML in this python3: {exc}") from exc
+
+from sample_boards import duration, write_summary
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 # What the operation reads of a game's private state: its settings and the stitching generation.
@@ -127,6 +134,27 @@ def run(args):
         raise ValueError(f"{state} holds no calibration maps (mapping_*.tif): calibrate the game first")
     (args.out / "boards").mkdir(parents=True)
     roots = [(args.out / f"job-{index}").resolve() for index in range(workers)]
+    try:
+        found, missed = sample_all(args, state, names, roots, program, times, board, groups)
+    finally:
+        # The staged copy is a gigabyte: it goes when the sampling ends, however it ends.
+        if not args.keep_job:
+            for root in roots:
+                shutil.rmtree(root, ignore_errors=True)
+    saved = [
+        (f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR)) for seconds, name in found
+    ]
+    samples = [{"file": f"boards/{name}", "seconds": seconds, "game": str(game)} for seconds, name in found]
+    write_summary(args.out, saved, samples, missed=[seconds for seconds, _ in missed])
+    if missed:
+        listed = ",".join(f"{seconds:g}" for seconds, _ in missed)
+        print(f"{len(missed)} of {len(times)} times gave no board, also when tried again alone: --times {listed}")
+        print(f"  the job said, of the first: {missed[0][1]}")
+
+
+def sample_all(args, state, names, roots, program, times, board, groups):
+    """The boards of the times, as (seconds, file name), and the times that gave none with the job's
+    complaint."""
     for index, root in enumerate(roots):
         (root / "game/_hockeymon").mkdir(parents=True)
         for name in names:
@@ -179,25 +207,43 @@ def run(args):
         finally:
             free.put(root)
 
-    found = []
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        for count, (seconds, name, complaint) in enumerate(pool.map(work, enumerate(times)), start=1):
-            if name is None:
-                print(f"no board at {seconds:.1f} s ({complaint})", file=sys.stderr, flush=True)
-                if count == 1:
-                    pool.shutdown(cancel_futures=True)
-                    raise ValueError("the first request failed; nothing was sampled")
-                continue
+    found, missed, count = [], [], 0
+
+    def took(seconds, name, complaint):
+        nonlocal count
+        count += 1
+        if name is None:
+            missed.append((seconds, complaint))
+            print(f"no board at {seconds:.1f} s ({complaint})", file=sys.stderr, flush=True)
+        else:
             found.append((seconds, name))
             print(f"{name}  ({count} of {len(times)})", flush=True)
-    if not args.keep_job:
-        for root in roots:
-            shutil.rmtree(root)
-    saved = [
-        (f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR)) for seconds, name in found
-    ]
-    samples = [{"file": f"boards/{name}", "seconds": seconds, "game": str(game)} for seconds, name in found]
-    write_summary(args.out, saved, samples)
+
+    # The first times alone, one after the other, until one gives a board: a game the job cannot
+    # read fails them all the same way, and then nothing else is tried.
+    items = list(enumerate(times))
+    while items and not found:
+        took(*work(items.pop(0)))
+        if len(missed) == 3 or (not items and not found):
+            busy = all("DEADLINE_EXCEEDED" in complaint for _, complaint in missed)
+            raise ValueError(
+                f"the first {len(missed)} requests failed, each alone; nothing was sampled"
+                + (
+                    ": the job timed out on each, as it does on a busy machine. Try again when it is quiet"
+                    if busy
+                    else ""
+                )
+            )
+    with concurrent.futures.ThreadPoolExecutor(len(roots)) as pool:
+        for result in pool.map(work, items):
+            took(*result)
+    # What failed is tried once more, alone: a busy machine times a frame out, a quiet one does not.
+    again, missed[:] = list(missed), []
+    for seconds, _ in again:
+        count -= 1
+        took(*work((times.index(seconds), seconds)))
+    found.sort()
+    return found, missed
 
 
 def main():

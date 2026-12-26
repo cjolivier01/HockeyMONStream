@@ -8,12 +8,17 @@ the commonest patterns that are no numeral, named as a numeral without one segme
 one; and where the game clock's lamps were found. A segment that never lights while its box often
 fails to read is a dead segment; a numeral a box was never seen with has not been checked there.
 
-With --shift R every board is also read moved by R pixels in eight directions: a field may stop
-reading, and must never read another value. With --list each board's own readings are printed, to
-set beside the contact sheets.
+With --shift R every board is also read with its digit boxes R pixels off, in eight directions: a
+field may stop reading, and must never read another value. Where the reader found the board's lamps
+it follows the board wherever it stands, so there the digit boxes are moved against the lamps, which
+is what another game's corners do to them. Where it found none (no search radius, a clock without a
+lit lamp) the whole board is moved. With --list each board's own readings are printed, to set beside
+the contact sheets; boards that follow each other with the same readings share a line. --fields
+keeps the report to the fields named.
 
     box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json
-    box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json --shift 2 --list
+    box_census.py /tmp/GAME-work/runs/*/boards --layout draft.json --shift 2
+    box_census.py /tmp/GAME-work/runs/t001860/boards --layout draft.json --list --fields game_clock,home_score
 """
 
 import argparse
@@ -30,8 +35,16 @@ try:
     import cv2
     import numpy as np
     from read_scoreboard import Board, load_json
-    from scoreboard_digits import Layout, blank_dim_digits, digit, field_offsets, read_candidates, segment_levels
-    from scoreboard_layout_catalog import NUMERAL_SEGMENTS, SEGMENTS
+    from scoreboard_digits import (
+        Layout,
+        blank_dim_digits,
+        digit,
+        field_offsets,
+        read_candidates,
+        read_display,
+        segment_levels,
+    )
+    from scoreboard_layout_catalog import NUMERAL_SEGMENTS, SEGMENTS, Display
     from scoreboard_registration import clock_registration
 except ImportError as exc:
     raise SystemExit(f"box_census needs NumPy and OpenCV in this python3: {exc}") from exc
@@ -88,6 +101,40 @@ def read_board(board, layout):
     return offset, registered, read_candidates(board, layout, offset=offset)
 
 
+def read_moved(board, layout, offset, move):
+    """What each field can be showing with its digit boxes `move` pixels from where the lamps put
+    them, and its lamp boxes left on the lamps: scoreboard_digits.read_candidates, but for the digit
+    boxes' place. With no move it gives what that function gives."""
+    image, original = prepared(board, layout)
+    shifts = field_offsets(board, layout, offset)
+
+    def placed(rects, dx, dy):
+        return tuple((x + dx, y + dy, w, h) for x, y, w, h in rects)
+
+    fields = {}
+    for name, formats in layout.fields.items():
+        sx, sy = shifts.get(name, offset)
+        readings = []
+        for fmt in formats:
+            display = Display(
+                fmt.pattern,
+                placed(fmt.digits, sx + move[0], sy + move[1]),
+                placed(fmt.dots, sx, sy),
+                placed(fmt.dark_dots, sx, sy),
+                placed(fmt.blank_digits, sx + move[0], sy + move[1]),
+                fmt.dead_segments,
+            )
+            # A box that leaves the board makes its format unreadable, as in the reader.
+            boxes = display.digits + display.dots + display.dark_dots + display.blank_digits
+            if any(x < 0 or y < 0 or x + w > layout.size[0] or y + h > layout.size[1] for x, y, w, h in boxes):
+                continue
+            values = read_display(image, display, original)
+            if values:
+                readings.append(values)
+        fields[name] = readings[0] if len(readings) == 1 else []
+    return fields
+
+
 def census(paths, labels, layout, shift):
     cells = {}
     for name, formats in layout.fields.items():
@@ -110,6 +157,7 @@ def census(paths, labels, layout, shift):
     offsets_found, registered_count = Counter(), 0
     resampled, resamplers, listed = None, {}, []
     moved = {name: Counter() for name in layout.fields}
+    moved_against_lamps = 0
     examples = defaultdict(list)
     directions = (
         [(dx * shift, dy * shift) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)] if shift else []
@@ -187,10 +235,18 @@ def census(paths, labels, layout, shift):
                             }
                         )
 
+        moved_against_lamps += bool(registered and directions)
         for dx, dy in directions:
-            matrix = np.float32([[1, 0, dx], [0, 1, dy]])
-            other = cv2.warpAffine(board, matrix, layout.size, flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
-            for name, values in read_board(other, layout)[2].items():
+            if registered:
+                # The reader follows a board it found the lamps of: only the digit boxes can be off.
+                again = read_moved(board, layout, offset, (dx, dy))
+            else:
+                matrix = np.float32([[1, 0, dx], [0, 1, dy]])
+                other = cv2.warpAffine(
+                    board, matrix, layout.size, flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE
+                )
+                again = read_board(other, layout)[2]
+            for name, values in again.items():
                 value = shown(values)
                 kind = (
                     "same"
@@ -198,6 +254,9 @@ def census(paths, labels, layout, shift):
                     else "lost" if value is None else "appeared" if base[name] is None else "changed"
                 )
                 moved[name][kind] += 1
+                if kind == "changed" and "." in base[name] + value:
+                    # A clock in tenths: a digit caught changing shows two numerals at once.
+                    moved[name]["changed in tenths"] += 1
                 if kind in ("changed", "appeared") and len(examples[name, kind]) < 5:
                     examples[name, kind].append(f"{labels[path]} moved {dx},{dy}: {base[name]} -> {value}")
     return {
@@ -232,6 +291,7 @@ def census(paths, labels, layout, shift):
         "shift": (
             {
                 "pixels": shift,
+                "boards_moved_against_lamps": moved_against_lamps,
                 "fields": {name: dict(counts) for name, counts in moved.items()},
                 "examples": {f"{name} {kind}": found for (name, kind), found in examples.items()},
             }
@@ -241,7 +301,8 @@ def census(paths, labels, layout, shift):
     }
 
 
-def report(result, layout, each):
+def report(result, layout, each, only=None):
+    wanted = [name for name in result["fields"] if only is None or name in only]
     print(
         f"{result['boards']} boards of {layout.size[0]} x {layout.size[1]}, layout \"{layout.name}\", "
         f"clock_registration_radius {layout.clock_registration_radius}"
@@ -273,7 +334,8 @@ def report(result, layout, each):
                     + " (the board jumped, or a digit stroke was taken for a lamp)"
                 )
     print("\nfields: boards read, left between several values, not read; then the values, most frequent first")
-    for name, field in result["fields"].items():
+    for name in wanted:
+        field = result["fields"][name]
         values = sorted(field["values"].items(), key=lambda item: -item[1])
         listed = " ".join(f"{value}x{count}" for value, count in values[:8]) + (
             f" ... ({len(values)} values)" if len(values) > 8 else ""
@@ -285,6 +347,8 @@ def report(result, layout, each):
         "then, of the boards on which the box showed something, the share with each segment lit"
     )
     for cell in result["cells"]:
+        if cell["field"] not in wanted:
+            continue
         glyphs = cell["glyphs"]
         numerals = " ".join(f"{g}x{glyphs[g]}" for g in sorted(g for g in glyphs if g.isdigit()))
         never = " ".join(str(n) for n in range(10) if str(n) not in glyphs)
@@ -308,11 +372,21 @@ def report(result, layout, each):
             ]
             if never_lit:
                 print(f"      never lit: {' '.join(never_lit)}")
-            for letter in never_lit:
-                if cell["short_of"].get(letter):
+            unread = glyphs.get("unread", 0)
+            for letter, short in sorted(cell["short_of"].items()):
+                if letter in never_lit:
                     print(
-                        f"      ! {cell['short_of'][letter]} boards did not read and show a numeral without {letter}, "
+                        f"      ! {short} boards did not read and show a numeral without {letter}, "
                         "which never lit: a dead segment, or a misplaced box"
+                    )
+                elif letter not in cell["dead_segments"] and short >= 5 and 2 * short >= unread:
+                    # A dead segment is seldom at nothing: a false lock or a neighbour's glow lights it
+                    # on a few boards.
+                    share = round(100 * cell["segments"][letter] / cell["lit"])
+                    print(
+                        f"      ! {short} of the {unread} boards that did not read show a numeral without {letter}, "
+                        f"which was lit on {share} % of the boards: a dead segment where that share is small, "
+                        "a box that cuts the stroke where it is not"
                     )
             for letter in cell["dead_segments"]:
                 if cell["segments"][letter]:
@@ -324,33 +398,56 @@ def report(result, layout, each):
             )
 
     if result["shift"]:
+        against = result["shift"]["boards_moved_against_lamps"]
         print(
-            f"\nevery board moved {result['shift']['pixels']} pixels in eight directions: same, lost, changed, appeared"
+            f"\nevery board read again with its digit boxes {result['shift']['pixels']} pixels off, in eight "
+            f"directions (against the lamps on the {against} boards whose lamps were found, with the whole board "
+            f"on the other {result['boards'] - against}): same, lost, changed, appeared"
         )
         for name, counts in result["shift"]["fields"].items():
-            flag = "  ! a moved board read another value" if counts.get("changed") else ""
+            if name not in wanted:
+                continue
+            changed, tenths = counts.get("changed", 0), counts.get("changed in tenths", 0)
+            flag = ""
+            if changed > tenths:
+                flag = "  ! boxes moved read another value"
+            elif changed:
+                flag = "  (changed on a clock in tenths only: a digit caught changing, or a box edge; look at each)"
             print(
                 f"  {name:28s} {counts.get('same', 0):6d} {counts.get('lost', 0):6d} "
                 f"{counts.get('changed', 0):6d} {counts.get('appeared', 0):6d}{flag}"
             )
         for title, found in result["shift"]["examples"].items():
-            for line in found:
-                print(f"      {title}: {line}")
+            if title.rsplit(" ", 1)[0] in wanted:
+                for line in found:
+                    print(f"      {title}: {line}")
 
     if each:
-        print("\neach board, as it reads (- where a field does not read):")
+        print(
+            "\neach board, as it reads (- where a field does not read); boards that follow with the same share a line:"
+        )
+        runs = []
         for reading in result["readings"]:
             values = "  ".join(
-                f"{name} {value if value is not None else '-'}" for name, value in reading["fields"].items()
+                f"{name} {reading['fields'][name] if reading['fields'][name] is not None else '-'}" for name in wanted
             )
-            print(f"  {reading['file']}: {values}")
+            if runs and runs[-1][2] == values:
+                runs[-1][1].append(reading["file"])
+            else:
+                runs.append((reading["file"], [], values))
+        for first, more, values in runs:
+            span = f"{first} to {more[-1]} ({len(more) + 1} boards)" if more else first
+            print(f"  {span}: {values}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("boards", type=Path, nargs="+", help="directories of rectified boards (PNG)")
     parser.add_argument("--layout", type=Path, required=True, help="layout JSON to read them with")
-    parser.add_argument("--shift", type=int, default=0, metavar="R", help="also read every board moved by R pixels")
+    parser.add_argument(
+        "--shift", type=int, default=0, metavar="R", help="also read every board with its digit boxes R pixels off"
+    )
+    parser.add_argument("--fields", metavar="NAME[,NAME...]", help="report these fields only")
     parser.add_argument("--json", type=Path, metavar="NEW.json", help="also write the counts as JSON")
     parser.add_argument("--list", action="store_true", help="also print what each board reads, to check by eye")
     args = parser.parse_args()
@@ -370,8 +467,12 @@ def main():
             raise ValueError("--shift is from 0 to 32 pixels")
         if args.json and args.json.exists():
             raise ValueError(f"--json names a new file, and {args.json} exists")
+        only = args.fields.split(",") if args.fields else None
+        unknown = [name for name in only or [] if name not in layout.fields]
+        if unknown:
+            raise ValueError(f"the layout has no field {', '.join(unknown)}: it has {', '.join(layout.fields)}")
         result = census(paths, labels, layout, args.shift)
-        report(result, layout, args.list)
+        report(result, layout, args.list, only)
         if args.json:
             with args.json.open("x") as output:
                 json.dump(result, output, indent=1)
