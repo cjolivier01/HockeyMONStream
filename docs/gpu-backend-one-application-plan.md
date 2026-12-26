@@ -4322,19 +4322,19 @@ fast is the reference run and the start-up's times.
   `0717213b7`, which was in review. On the RTX 4090, ten recordings a side
   of `backend`, `bounded-run`, `low-memory`, `runtime-info`, `version`: the
   base's 50 are equal, and base and head together 100 of 100 are equal, with
-  0 set aside. `archive`, `clean`, `keys`, the other sessions that print an
-  engine's path, were recorded ten times at the head and compared with the
-  ten that unit 11 recorded of its head, which is this base's program by its
-  SHA-256: 60 of 60 equal, 0 set aside. On the Jetson, three a side of
-  `low-memory`, `runtime-info`, `version`: 18 of 18 equal. What the tool
-  reads as any value or takes out was read in the raw output and is the same
-  at base and head: the memory profile's line with the device and its memory
-  (`GPU memory profile: low (GPU 0, 24082 MiB)` on the RTX 4090, `GPU memory
-  profile: low (GPU 0, 62817 MiB)` on the Jetson), the directory and the
-  name of each engine, the runtime's version with the device's name, 300
-  pairs and pictures in every bounded run and 180 in every low-memory one.
-  The whole output of every recording was compared too: the 4 lines that
-  only one side prints on the RTX 4090, and the 3 on the Jetson, are
+  0 set aside. `archive`, `clean`, `keys`, of which the first and the last
+  print an engine's path, were recorded ten times at the head and compared
+  with the ten that unit 11 recorded of its head, which is this base's
+  program by its SHA-256: 60 of 60 equal, 0 set aside. On the Jetson, three
+  a side of `low-memory`, `runtime-info`, `version`: 18 of 18 equal. What
+  the tool reads as any value or takes out was read in the raw output and is
+  the same at base and head: the memory profile's line with the device and
+  its memory (`GPU memory profile: low (GPU 0, 24082 MiB)` on the RTX 4090,
+  `GPU memory profile: low (GPU 0, 62817 MiB)` on the Jetson), the directory
+  and the name of each engine, the runtime's version with the device's name,
+  300 pairs and pictures in every bounded run and 180 in every low-memory
+  one. The whole output of every recording was compared too: the 4 lines
+  that only one side prints on the RTX 4090, and the 3 on the Jetson, are
   progress lines that differ in their bar or their speed's second decimal.
   Over `archive`, `clean` and `keys` there are 2: a progress line, and in
   two of the head's ten recordings of `keys` the pipeline graph's answer
@@ -4356,9 +4356,10 @@ fast is the reference run and the start-up's times.
   13 launches a side that open a game on the RTX 4090, with the profile
   automatic, forced and misspelled, a device that does not exist named by
   `--gpu-id` and by its key, and CUDA told to use no device or one that does
-  not exist: the statuses and, with what differs from run to run replaced,
-  the lines are the same at base and head. A launch with an empty TensorRT
-  cache builds the engine
+  not exist: the statuses are the same at base and head in each, and so are
+  the lines, with what differs from run to run replaced, in 12 of them; in
+  the other, one line of the base's that two threads printed into each other
+  counts as two. A launch with an empty TensorRT cache builds the engine
   `hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine`
   in the directory
   `094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090` at base and
@@ -4386,21 +4387,20 @@ fast is the reference run and the start-up's times.
   had at the measured base and at the measured head, and the program of unit
   11's new `application_limit_length_test`, which links the application's
   test library. Under ROCm 8,464 of 8,467 are the same bytes at the merge
-  and this unit's 10 are the measured ones. Nothing was built again on the
-  Jetson: the merge changes no input of a compile or link action of the
+  and this unit's 10 are the measured ones. On the Jetson nothing had to be
+  built again: the merge changes no input of a compile or link action of the
   application. The compile command lines of the new base and the merge
   differ as the measured ones do, in 192 lines on x86-64 with the two of
   unit 11's new test that take the header's directory. One test of master's
-  failed at the merge, under both configurations:
-  `application_residue_test`, which holds the list of the files measured
-  together to the manifest. The new source has a `rebuilt` line and was not
-  listed. With its line in the list that test passes, and on x86-64 this
-  unit's tests, unit 11's three and the scripts' tests, 52 in all: 51 pass
-  and 1 is skipped, which is AMD's (`deepstream_mux_copies_test`). Under
-  ROCm the test set at the merge was 442 tests, of which 374 passed, 67 were
-  skipped and that one failed. The suite, the reference run, the sessions
-  and the single edits were not run again, since the application they ran is
-  the same bytes.
+  failed at the merge, `application_residue_test`, which holds the list of
+  the files measured together to the manifest: the new source has a
+  `rebuilt` line and was not listed. With its line in the list the tests
+  pass: on x86-64 this unit's tests, unit 11's three and the scripts' tests,
+  52 in all: 51 pass and 1 is skipped, which is AMD's
+  (`deepstream_mux_copies_test`); under ROCm the whole test set, 442 tests:
+  375 pass, 67 are skipped and none fails. The suite, the reference run, the
+  sessions and the single edits were not run again, since the application
+  they ran is the same bytes.
 
 Not done here: no AMD side is written. [Unit 22](#the-order) writes the one
 that refuses. The help texts of the two options still name the SDK.
