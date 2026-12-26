@@ -3,18 +3,26 @@
 // an engine for it, and whether the device is integrated.
 //
 // It runs on a host with a CUDA device and on one without. What a device answers is compared with what
-// CUDA and the identity library answer when they are asked directly, so the test holds on any device.
+// CUDA, the identity library and the runtime's library answer when they are asked directly, so the test
+// holds on any device.
 //
 // The runtime's identity is asked in a child of this program, as a launch asks it: once, in a process that
 // then ends. Its refusal has two halves, and a host with the SDK reaches only the device's. For the other the
 // child is given a library path that holds, under the runtime's name, a shared object without the runtime's
 // function, and then a file that is no shared object: argv[1] is that shared object.
+//
+// Whether the device is integrated is asked in a child too, one that CUDA gives no device: the answer is
+// then false, whatever the stack holds where the device's properties would have been written.
+//
+// CUDA keeps a cache of compiled kernels under the account's home unless it is told where. This program and
+// its children are told, and are given a home, both under the test's own directory.
 #include "BackendIdentity.h"
 
 #include "hstream/src/apps/apps-common/deepstream_app_version.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 
 #include <cuda_runtime_api.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -173,20 +181,6 @@ void test_device_name() {
   }
 }
 
-void test_integrated() {
-  int current = -1;
-  cudaDeviceProp properties{};
-  if (cudaGetDevice(&current) != cudaSuccess || cudaGetDeviceProperties(&properties, current) != cudaSuccess) {
-    std::cout << "no CUDA device: whether it is integrated is not asked\n";
-    return;
-  }
-  expect_equal(
-      hm::application::DeviceIsIntegrated(),
-      properties.integrated != 0,
-      "the device is integrated exactly when CUDA says so");
-  std::cout << "device " << current << " (" << properties.name << ") integrated=" << properties.integrated << '\n';
-}
-
 std::string read_file(const std::filesystem::path& path) {
   std::ifstream file(path);
   std::stringstream text;
@@ -194,16 +188,22 @@ std::string read_file(const std::filesystem::path& path) {
   return text.str();
 }
 
-struct Runtime {
+// How a child ended and what it printed.
+struct Child {
   bool ended = false;
   int status = -1;
   Output output;
 };
 
-// PrintInferenceRuntime in a child of this program, as a launch asks it: once, in a process that then ends.
-// With `libraries`, that directory is searched for libraries before every other; with `no_devices`, CUDA is
-// told to use none.
-Runtime inference_runtime_in_a_child(
+const char* const kInferenceRuntime = "--inference-runtime";
+const char* const kDeviceIntegrated = "--device-integrated";
+
+// One question in a child of this program, as a launch asks it: once, in a process that then ends. `question`
+// is kInferenceRuntime for PrintInferenceRuntime or kDeviceIntegrated for DeviceIsIntegrated. With
+// `libraries`, that directory is searched for libraries before every other; with `no_devices`, CUDA is told
+// to use none.
+Child asked_in_a_child(
+    const char* question,
     const std::filesystem::path& scratch,
     const std::string& libraries,
     bool no_devices = false) {
@@ -222,24 +222,74 @@ Runtime inference_runtime_in_a_child(
       setenv("CUDA_VISIBLE_DEVICES", "", 1);
     if (!std::freopen(out.c_str(), "w", stdout) || !std::freopen(err.c_str(), "w", stderr))
       _exit(125);
-    execl("/proc/self/exe", "backend_identity_test", "--inference-runtime", static_cast<char*>(nullptr));
+    execl("/proc/self/exe", "backend_identity_test", question, static_cast<char*>(nullptr));
     _exit(127);
   }
-  Runtime runtime;
+  Child answer;
   int status = 0;
-  runtime.ended = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) < 125;
-  if (runtime.ended)
-    runtime.status = WEXITSTATUS(status);
-  runtime.output.out = read_file(out);
-  runtime.output.err = read_file(err);
-  return runtime;
+  answer.ended = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) < 125;
+  if (answer.ended)
+    answer.status = WEXITSTATUS(status);
+  answer.output.out = read_file(out);
+  answer.output.err = read_file(err);
+  return answer;
+}
+
+// Ones where the frames of the calls that follow will lie, so that a value read there without having been
+// written is not zero by chance.
+[[gnu::noinline]] void fill_the_stack_below() {
+  volatile unsigned char bytes[1 << 16];
+  for (size_t index = 0; index < sizeof bytes; ++index)
+    bytes[index] = 0xff;
+}
+
+// The child's side of kDeviceIntegrated.
+int print_device_integrated() {
+  fill_the_stack_below();
+  const bool integrated = hm::application::DeviceIsIntegrated();
+  std::cout << "integrated=" << (integrated ? 1 : 0) << '\n';
+  return 0;
+}
+
+void test_integrated(const std::filesystem::path& scratch) {
+  // Without a device the query for its properties writes nothing: the answer is false, and not what the
+  // stack holds.
+  const Child none = asked_in_a_child(kDeviceIntegrated, scratch / "integrated-none", "", /*no_devices=*/true);
+  if (expect(none.ended && none.status == 0, "with CUDA told to use no device the question ends by itself"))
+    expect_equal(none.output.out, "integrated=0\n", "with CUDA told to use no device the device is not integrated");
+  int current = -1;
+  cudaDeviceProp properties{};
+  if (cudaGetDevice(&current) != cudaSuccess || cudaGetDeviceProperties(&properties, current) != cudaSuccess) {
+    std::cout << "no CUDA device: whether one is integrated was asked only of none\n";
+    return;
+  }
+  expect_equal(
+      hm::application::DeviceIsIntegrated(),
+      properties.integrated != 0,
+      "the device is integrated exactly when CUDA says so");
+  // The same in a child whose stack holds ones where the properties are written.
+  const Child host = asked_in_a_child(kDeviceIntegrated, scratch / "integrated-host", "");
+  if (expect(host.ended && host.status == 0, "the question ends by itself"))
+    expect_equal(
+        host.output.out,
+        std::string("integrated=") + (properties.integrated ? "1" : "0") + "\n",
+        "asked once in a process, the device is integrated exactly when CUDA says so");
+  std::cout << "device " << current << " (" << properties.name << ") integrated=" << properties.integrated << '\n';
+}
+
+// What the runtime's library answers for its version when this program asks it as the application does, or
+// -1 where there is no such library or function.
+long runtime_version_asked_here() {
+  void* library = dlopen("libnvds_infer.so", RTLD_NOW | RTLD_LOCAL);
+  auto version = library ? reinterpret_cast<int (*)()>(dlsym(library, "getInferLibVersion")) : nullptr;
+  return version ? version() : -1;
 }
 
 const char* const kRefusal = "Cannot inspect DeepStream TensorRT runtime and GPU 0\n";
 
 void test_inference_runtime(const std::filesystem::path& scratch) {
   // The device's half of the refusal, on any host: CUDA told to use no device.
-  const Runtime none = inference_runtime_in_a_child(scratch / "none", "", /*no_devices=*/true);
+  const Child none = asked_in_a_child(kInferenceRuntime, scratch / "none", "", /*no_devices=*/true);
   if (expect(none.ended, "with CUDA told to use no device the runtime's identity ends by itself")) {
     expect_equal(none.status, 1, "with CUDA told to use no device the status is 1");
     expect_equal(none.output.out, "", "and nothing is printed on standard output");
@@ -247,7 +297,7 @@ void test_inference_runtime(const std::filesystem::path& scratch) {
   }
   cudaDeviceProp device{};
   const bool has_device = cudaGetDeviceProperties(&device, 0) == cudaSuccess;
-  const Runtime runtime = inference_runtime_in_a_child(scratch / "host", "");
+  const Child runtime = asked_in_a_child(kInferenceRuntime, scratch / "host", "");
   if (!expect(runtime.ended, "the runtime's identity ends by itself"))
     return;
   const Output& output = runtime.output;
@@ -274,7 +324,7 @@ void test_inference_runtime(const std::filesystem::path& scratch) {
               std::regex(
                   "HSTREAM_TENSORRT_RUNTIME version=([0-9]+) gpu_uuid=([0-9a-f]{32}) gpu_name=([A-Za-z0-9_]+)\n")),
           "the record is one line of three fields:\n" + output.out)) {
-    expect(std::stol(match[1].str()) > 0, "the runtime's version is a positive number: " + match[1].str());
+    expect_equal(std::stol(match[1].str()), runtime_version_asked_here(), "the version is the runtime library's");
     expect_equal(match[2].str(), id, "the unique id is CUDA's for device 0");
     expect_equal(match[3].str(), name.ok() ? *name : std::string(), "the name is device 0's");
   }
@@ -298,7 +348,7 @@ void test_inference_runtime_without_library(const std::filesystem::path& scratch
     } else {
       std::ofstream(libraries / "libnvds_infer.so") << "not a shared object\n";
     }
-    const Runtime runtime = inference_runtime_in_a_child(libraries / "answer", libraries.string());
+    const Child runtime = asked_in_a_child(kInferenceRuntime, libraries / "answer", libraries.string());
     if (!expect(runtime.ended, which + ": the child ends by itself"))
       continue;
     expect_equal(runtime.status, 1, which + ": the status is 1");
@@ -310,8 +360,10 @@ void test_inference_runtime_without_library(const std::filesystem::path& scratch
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc == 2 && std::string(argv[1]) == "--inference-runtime")
+  if (argc == 2 && std::string(argv[1]) == kInferenceRuntime)
     return hm::application::PrintInferenceRuntime();
+  if (argc == 2 && std::string(argv[1]) == kDeviceIntegrated)
+    return print_device_integrated();
   if (argc != 2) {
     std::cerr << "expected the path of a shared object without the runtime's function\n";
     return 2;
@@ -319,10 +371,14 @@ int main(int argc, char* argv[]) {
   const char* directory = std::getenv("TEST_TMPDIR");
   const std::filesystem::path scratch = std::filesystem::path(directory && *directory ? directory : "/tmp") /
       ("identity-runtime-" + std::to_string(getpid()));
+  // Before the first question to CUDA, for this process and for the children it starts.
+  std::filesystem::create_directories(scratch / "home");
+  setenv("HOME", (scratch / "home").c_str(), 1);
+  setenv("CUDA_CACHE_PATH", (scratch / "cuda-cache").c_str(), 1);
   test_engine_path();
   test_version();
   test_device_name();
-  test_integrated();
+  test_integrated(scratch);
   test_inference_runtime(scratch);
   test_inference_runtime_without_library(scratch, argv[1]);
   std::error_code ignored;

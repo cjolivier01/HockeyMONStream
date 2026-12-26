@@ -90,7 +90,9 @@
 bool hm::application::DeviceIsIntegrated() {
   int current_device = -1;
   cudaGetDevice(&current_device);
-  struct cudaDeviceProp prop;
+  // The one statement here that is not as it stood in PipelineApp.cpp: the properties start as zeros. Where
+  // CUDA has no device the query below writes nothing, and the answer read what the stack held. It is false now.
+  struct cudaDeviceProp prop{};
   cudaGetDeviceProperties(&prop, current_device);
   return prop.integrated;
 }

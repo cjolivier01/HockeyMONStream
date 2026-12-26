@@ -954,6 +954,21 @@ cc_test(
     ],
 )
 
+# createMainLoop's question to the backend about its device, with a side of the seam whose answer the test
+# chooses: the test defines the seam's five functions itself and gives createMainLoop pipelines with no
+# element in them. It holds the one use of the seam that only a launch with a pipeline reaches, both answers,
+# and the build for aarch64, which does not ask. It needs no GPU and opens none.
+cc_test(
+    name = "backend_identity_main_loop_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["BackendIdentityMainLoopTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 cc_test(
     name = "pipeline_runtime_paths_test",
     srcs = [

@@ -6,8 +6,8 @@
 
 // What the application says of itself and of the device it runs on, as the backend the application
 // is built for has it. The application's own files ask through these five functions and name
-// nothing of a backend. Each backend's build links one definition of them: NVIDIA's is
-// DeepStreamBackendIdentity.cpp.
+// neither CUDA nor the SDK's version for it. Each backend's build links one definition of them:
+// NVIDIA's is DeepStreamBackendIdentity.cpp.
 //
 // A device's memory is not asked here. hm::inference::GpuTotalMemoryBytes of
 // common/GpuMemoryProfile.h answers that for either backend from one source.
@@ -34,6 +34,7 @@ std::string EnginePath(std::string path, const std::string& device_name);
 
 // Whether the device this thread's work runs on is an integrated one. The application asks before
 // it pauses a pipeline for the models to initialise, and only where it is not built for aarch64.
+// False where the backend has no device to ask.
 bool DeviceIsIntegrated();
 
 } // namespace hm::application

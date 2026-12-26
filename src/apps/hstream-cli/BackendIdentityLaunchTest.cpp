@@ -3,6 +3,14 @@
 // device's memory. No pipeline starts. Where the host has a CUDA device the answers are that device's, which
 // the test asks for itself; without one, and with CUDA told to use none, they are the refusals.
 //
+// The runtime's identity and an engine's path are answered before the option table is read, each for its
+// option alone, and end through the application's diagnostics as every launch does: the launch's session
+// keeps the status it ended with.
+//
+// Every launch has directories of its own for what it writes, a home among them. CUDA keeps a cache of
+// compiled kernels under the account's home unless it is told where: this program, which asks CUDA what the
+// device is, and the launches are told, under the test's own directory.
+//
 // argv: the built hstream-cli, and the baseline configuration.
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
@@ -139,6 +147,42 @@ Case run(
   return result;
 }
 
+// The statuses a launch's session keeps of how the launch ended: one line of its breadcrumbs for each time
+// the application's diagnostics were told that the process ends. The launch names the session's directory on
+// standard error.
+std::vector<std::string> ended_with(const Answer& answer) {
+  std::vector<std::string> statuses;
+  std::smatch match;
+  if (!std::regex_search(answer.err, match, std::regex("(^|\n)HStream diagnostics: ([^\n]+)\n")))
+    return statuses;
+  std::stringstream breadcrumbs(read_file(fs::path(match[2].str()) / "breadcrumbs.log"));
+  const std::regex exit_line("[0-9]+ tid=[0-9]+ process-exit (.*)");
+  for (std::string line; std::getline(breadcrumbs, line);)
+    if (std::regex_match(line, match, exit_line))
+      statuses.push_back(match[1].str());
+  return statuses;
+}
+
+// A launch that ends through the application's diagnostics. They hand the line to a thread that writes it and
+// wait a tenth of a second for it, so on a loaded host a launch can end with the line not on disk: such a
+// launch is made again, twice at most. A launch that does not end through them never leaves the line.
+Case run_to_its_end(
+    const std::vector<std::pair<const char*, std::optional<std::string>>>& environment,
+    const std::vector<std::string>& arguments,
+    const std::string& what) {
+  Case result = run(environment, arguments);
+  for (int again = 0; again < 2 && ended_with(result.answer).empty(); ++again) {
+    std::cout << what << ": the session does not hold how the launch ended; launched again\n";
+    result = run(environment, arguments);
+  }
+  const std::vector<std::string> statuses = ended_with(result.answer);
+  result.expect(
+      statuses.size() == 1 && statuses[0] == std::to_string(result.answer.status),
+      what + ": the launch's session holds, once, the status the launch ended with, and holds " +
+          std::to_string(statuses.size()) + " such lines" + (statuses.empty() ? "" : ", the first " + statuses[0]));
+  return result;
+}
+
 const char* const kApplicationLine = "deepstream-app version [0-9]+\\.[0-9]+\\.[0-9]+";
 const char* const kSdkLine = "DeepStreamSDK [0-9]+\\.[0-9]+\\.[0-9]+";
 const char* const kNoDevices = "";
@@ -181,13 +225,15 @@ void expect_engine_refused(Case& launch, const std::string& what) {
 
 void test_runtime_and_engine(const absl::StatusOr<std::string>& device) {
   const std::string path = "/models/detector_{gpu}_fp16.engine";
-  Case runtime_none = run({{"CUDA_VISIBLE_DEVICES", kNoDevices}}, {"--tensorrt-runtime-info"});
+  Case runtime_none = run_to_its_end(
+      {{"CUDA_VISIBLE_DEVICES", kNoDevices}}, {"--tensorrt-runtime-info"}, "the runtime's identity refused");
   expect_runtime_refused(runtime_none, "with CUDA told to use no device");
-  Case engine_none = run({{"CUDA_VISIBLE_DEVICES", kNoDevices}}, {"--resolve-engine-path", path});
+  Case engine_none = run_to_its_end(
+      {{"CUDA_VISIBLE_DEVICES", kNoDevices}}, {"--resolve-engine-path", path}, "an engine's path refused");
   expect_engine_refused(engine_none, "with CUDA told to use no device");
 
-  Case runtime = run({}, {"--tensorrt-runtime-info"});
-  Case engine = run({}, {"--resolve-engine-path", path});
+  Case runtime = run_to_its_end({}, {"--tensorrt-runtime-info"}, "the runtime's identity");
+  Case engine = run_to_its_end({}, {"--resolve-engine-path", path}, "an engine's path");
   if (!device.ok()) {
     expect_runtime_refused(runtime, "on a host without a CUDA device");
     expect_engine_refused(engine, "on a host without a CUDA device");
@@ -207,6 +253,27 @@ void test_runtime_and_engine(const absl::StatusOr<std::string>& device) {
   plain.expect(
       plain.answer.status == 0 && lines_like(plain.answer.out, "/models/detector\\.engine") == 1,
       "a path without {gpu} is answered as it was given");
+}
+
+// Each of the two is its option and nothing after it. With one argument more the command line is the option
+// table's, which knows neither option, and nothing is answered.
+void test_one_argument_more() {
+  const char* const refusal = "the option table refuses the command line with status 13";
+  Case runtime = run({}, {"--tensorrt-runtime-info", "more"});
+  runtime.expect(runtime.answer.status == 13, std::string("the runtime's identity with an argument more: ") + refusal);
+  runtime.expect(
+      holds(runtime.answer.err, "Unknown option --tensorrt-runtime-info\n"), "which names the option it does not know");
+  runtime.expect(
+      !holds(runtime.answer.out, "HSTREAM_TENSORRT_RUNTIME") &&
+          !holds(runtime.answer.err, "Cannot inspect DeepStream TensorRT runtime"),
+      "and the runtime's identity is neither printed nor refused");
+  Case engine = run({}, {"--resolve-engine-path", "/models/detector_{gpu}_fp16.engine", "more"});
+  engine.expect(engine.answer.status == 13, std::string("an engine's path with an argument more: ") + refusal);
+  engine.expect(
+      holds(engine.answer.err, "Unknown option --resolve-engine-path\n"), "which names the option it does not know");
+  engine.expect(
+      !holds(engine.answer.out, "/models/detector_") && !holds(engine.answer.err, "Cannot identify CUDA GPU"),
+      "and no path is printed or refused");
 }
 
 // A launch that configures and then ends for want of its calibration model: the configurator has asked for
@@ -290,6 +357,9 @@ int main(int argc, char* argv[]) {
         "config-root",
         "games/identity/_hockeymon"})
     fs::create_directories(root / name);
+  // Before this program's own questions to CUDA, and for every launch.
+  setenv("HOME", (root / "home").c_str(), 1);
+  setenv("CUDA_CACHE_PATH", (root / "cuda-cache").c_str(), 1);
   fs::copy_file(argv[2], root / "config-root" / "baseline.yaml");
   std::ofstream(root / "application.yaml") << "application: {stage: 0, complete-configuration: 1}\n"
                                            << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
@@ -304,6 +374,7 @@ int main(int argc, char* argv[]) {
 
   test_versions();
   test_runtime_and_engine(device);
+  test_one_argument_more();
   test_memory(memory);
 
   std::error_code ignored;
