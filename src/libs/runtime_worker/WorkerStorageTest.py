@@ -1,9 +1,11 @@
 """Storage accounting over a workspace whose directories are slow to read.
 
-On shared storage every read of a directory can wait on the file server. The
-worker takes a storage pass in slices of its session loop, so that a slow pass
-keeps neither a command nor the lease waiting, and the bound still ends a
-session. SlowDirectoryShim.c makes one directory slow on a local filesystem.
+On shared storage every read of a directory can wait on the file server, and
+a question about a file that is being written can wait until it is written
+out. The worker takes a storage pass in slices of its session loop and asks
+for no more than an entry's type and size, so that a slow pass keeps neither
+a command nor the lease waiting, and the bound still ends a session.
+SlowDirectoryShim.c makes one directory slow on a local filesystem.
 """
 
 import json
@@ -17,9 +19,9 @@ from pathlib import Path
 
 # The harness is the worker test's, in this directory.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from WorkerTest import WorkerTest  # noqa: E402
+from WorkerTest import WorkerTest
 
-# Makes each readdir of one directory wait: see SlowDirectoryShim.c.
+# Makes the directories of one name slow: see SlowDirectoryShim.c.
 SLOW_DIRECTORY_SHIM = Path(
     os.environ.get(
         "HSTREAM_SLOW_DIRECTORY_SHIM",
@@ -167,6 +169,85 @@ class WorkerStorageTest(WorkerTest):
         self.start(environment=environment)
         self.assertEqual(self.process.wait(timeout=30), 1)
         self.assertIn("storage allowance", self.ended()["error"])
+
+    def test_storage_pass_does_not_wait_for_a_file_to_be_written_out(self):
+        # Asked for a file's times, an NFS client first writes out what a task
+        # has written to it, and one such answer took over a second beside a
+        # pipeline. The pass asks for the type and the size alone. Here any
+        # question about more than those, of an entry of the slow directory,
+        # waits two seconds.
+        environment = self.slow(1)
+        environment["HSTREAM_SLOW_STAT_MS"] = "2000"
+        self.start(environment=environment)
+        task = self.launch("import time; time.sleep(100)")
+        slowest = 0.0
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            began = time.monotonic()
+            state = self.call("poll", task=task)["result"]
+            slowest = max(slowest, time.monotonic() - began)
+            self.assertIsNone(state["returncode"])
+        self.assertLess(slowest, 20 * self.POLL)
+        self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
+        self.finish()
+
+    def writing(self, size, bound):
+        """A session bound to `bound` bytes whose task writes `size` bytes,
+        synchronizes none of them and keeps the file open."""
+        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=bound)
+        self.start()
+        return self.launch(
+            "import time\n"
+            "handle = open('growing', 'wb', buffering=0)\n"
+            f"for _ in range({size} // 65536):\n"
+            "    handle.write(b'x' * 65536)\n"
+            "open('written', 'w').close()\n"
+            "time.sleep(100)\n"
+        )
+
+    def stored(self, *, without=()):
+        """What a full stat of every regular file of the workspace adds up to."""
+        return sum(
+            (Path(directory) / name).lstat().st_size
+            for directory, _, names in os.walk(self.workspace)
+            for name in names
+            if name not in without and not (Path(directory) / name).is_symlink()
+        )
+
+    def test_a_file_being_written_is_counted_whole(self):
+        # The bound is the file's own size, so the session's few small files
+        # take the workspace over it only when the file counts for all that
+        # the task wrote, synchronized or not.
+        size = 8 * 1024 * 1024
+        task = self.writing(size, size)
+        try:
+            self.assertEqual(self.process.wait(timeout=10), 1)
+        except subprocess.TimeoutExpired:
+            self.fail("The session went on with a file of its bound's size")
+        result = self.ended()
+        self.assertIn("storage allowance", result["error"])
+        self.assertTrue(result["tasks"][task]["stopped"])
+        self.assertLess(self.stored(without=("growing",)), 65536)
+
+    def test_a_file_being_written_is_not_counted_for_more(self):
+        # 64 kB of room for the session's own files: the workspace stays in
+        # its bound through three passes, as a full stat of every file taken
+        # after the task's writes were synchronized says it is.
+        size = 8 * 1024 * 1024
+        task = self.writing(size, size + 65536)
+        self.until(lambda: (self.workspace / "written").exists())
+        time.sleep(3.5)
+        self.assertIsNone(self.process.poll(), "The session ended within its bound")
+        descriptor = os.open(self.workspace / "growing", os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        stored = self.stored()
+        self.assertGreaterEqual(stored, size)
+        self.assertLessEqual(stored, size + 65536)
+        self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
+        self.finish()
 
 
 def load_tests(loader, standard, pattern):

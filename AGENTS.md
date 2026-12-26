@@ -52,6 +52,8 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   one read of the pass apart. Keep any walk of the workspace out of a single
   call: on NFS a pass that ran to its end, reading the lease at every entry,
   held three quarters of a run and no command was looked for meanwhile.
+  The pass asks only for an entry's type and size (`statx`): asked for a
+  file's times, an NFS client first writes out what a task wrote to it.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record

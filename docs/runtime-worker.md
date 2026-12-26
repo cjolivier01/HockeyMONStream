@@ -130,6 +130,21 @@ out during a pass is noticed by the loop's own check within that time: the pass
 makes none. A session over its bound is ended by the first pass that reaches
 the file, the one under way or the next, so within one second and two passes.
 
+The pass asks the file system for an entry's type and size and nothing else
+(`statx` with `STATX_TYPE | STATX_SIZE`). Asked for a file's times as well, an
+NFS client first writes out what a task has written to the file, and the answer
+waits for that: with a task writing 10 MB a second into the workspace it took a
+median 136 ms and up to 322 ms, and beside a pipeline one answer took over a
+second. Asked for the size alone it takes 0.01 ms and gives the same number.
+For a file written on the worker's computer that number is what its tasks have
+written, synchronized or not: every answer of a traced session lay between what
+the task had written just before and just after the question, and the last
+equalled a full `stat` taken after the file was synchronized. For a file
+another NFS client writes it is what the file server has, as a full `stat`
+gives it: at most 2.0 s behind the other computer's synchronized appends, and
+for appends that computer has not synchronized, as late as it sends them (up to
+42 s where this was measured), with either question.
+
 Until this change a pass ran to its end in one call and made the deadline
 check, with its read of the lease, at every directory entry. A local disk
 answers those in microseconds. On NFS each read of the lease is an open and a
@@ -143,7 +158,9 @@ apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
 with looks a median 50 ms apart. These are the worker's own calls under
 `strace`, with a controller made as HockeyMONWeb's is and a task that sleeps;
 `WorkerStorageTest.py` checks each bound above with a directory that a
-preloaded shim makes slow to read.
+preloaded shim makes slow to read, makes any question about more than an
+entry's type and size wait, and bounds a session at the size of a file that a
+task is writing.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
