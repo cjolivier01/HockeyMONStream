@@ -16,7 +16,7 @@ The sources of four releases, each compared whole with every file under
 | --- | --- | --- |
 | DeepStream 7.1.0 | 2024-10-04 | The `sources` directory of an installed 7.1 |
 | DeepStream 8.0.0 | 2025-08-01 | The same directory of the 8.0 package, unpacked |
-| DeepStream 9.1.1 | 2026-08-18 | The Jetson's installed SDK |
+| DeepStream 9.1.1 | 2026-08-18 | The Jetson's installed SDK when this was read; the Jetson has had 9.2.0 since December 2, 2026 |
 | DeepStream 9.2.0 | 2026-10-28 | The installed SDK the report is generated against |
 
 The second half of `docs/gpu-backend-provenance.md`, "Through earlier
@@ -44,14 +44,19 @@ What the releases state about themselves:
   The audio template is among the sources of 7.1 and 8.0 and not of the
   later two.
 
-**Which release the code was taken from.** DeepStream 7.1.0. One file says it
+**Which release the code was taken from.** DeepStream 7.1.0. One file said it
 of itself, and the repository's history, which this audit did not read at
-first, shows it for the rest: see the end of this section. What the files
-show by themselves:
+first, shows it for the rest: see the end of this section. Since December
+25, 2026 fourteen of the files this audit calls tagged are the pinned 9.2
+commit's own files and carry that commit's Apache-2.0 notice, the version
+header among them
+([unit 2 of the plan](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
+The counts below are of the 62 that were tagged before. What the files
+showed by themselves:
 
-- `src/apps/apps-common/deepstream_app_version.h` states 7.1.0. It is byte
+- `src/apps/apps-common/deepstream_app_version.h` stated 7.1.0. It was byte
   for byte 7.1's file. Each later release has that header with its own
-  version.
+  version, and the file here is now 9.2's.
 - Of the 62 tagged files, 58 have a file in 7.1 close enough to make a row,
   and each of the 58 has the same copyright years as that file. The last
   year is 2024 in 31 of the 62 and between 2019 and 2023 in the rest. The
@@ -189,6 +194,10 @@ with the 9.2 helper. Its message macro and three SDK-pattern functions
 have been removed. `common/ForcePipelineEos.cpp` implements the existing
 HStream bus message contract using GStreamer directly. Both backends
 can link that library independently of the remaining NVIDIA utilities.
+A ROCm build compiles `pipeline_utils.cpp` itself since unit 10 of
+[the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries),
+in `common:utils`. The report regenerated on December 25, 2026 does not
+list the file.
 
 **Not a descendant.** `cudaDrawText.cu` shares two lines with a kernel file
 in 7.1 and seven with another in 9.2, which the earlier releases do not have.
@@ -228,6 +237,14 @@ include the same [notice](../third_party/DeepStream-samples-MIT.txt).
 The three files marked **Held out**, the tagged files, and the other
 NVIDIA-only sources above retain their separate status until a unit of
 [the plan](gpu-backend-one-application-plan.md#the-order) changes one.
+Unit 2 changed the first fourteen on December 25, 2026. Each is now the file
+of the pinned 9.2 commit byte for byte, with that file's Apache-2.0 notice,
+and [LICENSING.md](../LICENSING.md#deepstream-application-files) lists them.
+The report follows thirteen of them through the releases since, as it does
+every untagged file it lists: each has all of its runs in its counterpart in
+all four releases, which was proprietary in 7.1 and 8.0 and is Apache-2.0 in
+9.1.1 and 9.2. The text here is 9.2's, not a descendant of the earlier one.
+The fourteenth, the version header, is too short to make a row.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

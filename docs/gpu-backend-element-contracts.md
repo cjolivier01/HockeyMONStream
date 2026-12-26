@@ -183,10 +183,12 @@ This section is written here on AMD: `NvBufSurfaceCreate`, `Destroy` and
 `gst_nvds_buffer_pool_new` with its allocator. NVIDIA publishes none of it, so
 a shared statement here rests on the suite alone: the same test runs against
 the SDK's own libraries and prints what they do, and the AMD implementation is
-held to that. It runs against DeepStream 9.2 on an RTX 3060 Ti and 9.1.1 on a
-Jetson, and the SDK differs between the two: in what its default memory and
-its default compute are, and in how it lays a surface out. A statement that
-holds only for the SDK on x86-64 says so. AMD follows x86-64.
+held to that. It was run against DeepStream 9.2 on an RTX 3060 Ti and against
+9.1.1 on a Jetson, and the SDK differed between the two: in what its default
+memory and its default compute were, and in how it laid a surface out. The
+Jetson has had 9.2.0 since December 2, 2026, and the suite has not been run
+against that. A statement that holds only for the SDK on x86-64 says so. AMD
+follows x86-64.
 
 Descriptor:
 

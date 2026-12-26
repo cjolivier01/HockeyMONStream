@@ -14,11 +14,18 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Of its units only
-[the first](#unit-1-the-manifest-and-the-tools) is built, the manifest's two
-kinds of line and the tools, and it changes no file of the application.
-Everything merged up to December 24 was built as two applications, and
-[what the ROCm build does](amd-gpu.md) is unchanged by this document.
+under "Route 1, if chosen". It is ahead of implementation. Three of its
+units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
+manifest's two kinds of line and the tools, and it changes no file of the
+application.
+[The second](#unit-2-replace-the-thirteen-and-the-version-header) makes
+fourteen files of the NVIDIA application the pinned commit's own, and with
+them `hstream-cli --version` says 9.2.0.
+[Unit 10](#unit-10-three-fenced-libraries) makes the three libraries the
+application's four shared files call build for both backends. None of the
+four shared files builds for AMD yet. Everything merged up to December 24
+was built as two applications, and [what the ROCm build does](amd-gpu.md) is
+unchanged by this document.
 
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
@@ -30,14 +37,18 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `de0d25c2f`
-when this was last changed. Nothing after `a565d5625` changes the four
-shared files, so their counts and line numbers hold there too. Of the 70
-files measured one has changed: `50b2ab7c6` of December 24, 2026 changed
-`A/WebRtcSignaling.cpp`. This document's numbers for that file are of the
-file as it was at `a565d5625`, and
+Master has moved since, to `240ab873b`
+when this was last changed, with unit 2 on top of it. Nothing after
+`a565d5625` changes the four shared files, so their counts and line numbers
+hold there too. Of the 70 files measured fifteen have changed. `50b2ab7c6`
+of December 24, 2026 changed `A/WebRtcSignaling.cpp`: this document's
+numbers for that file are of the file as it was at `a565d5625`, and
 [unit 1](#unit-1-the-manifest-and-the-tools) has what the script gives for
-it now. The other 69 are as they were. The tables stay as they were
+it now.
+[Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) replaced
+fourteen with the pinned commit's own files, and this document's numbers
+for those are of the files as they were at `a565d5625` too. The other 55
+are as they were. The tables stay as they were
 measured then, each with its commit and its rule above it; the script that
 unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under
@@ -115,6 +126,14 @@ into the repository.
 `src/gst-plugins/gst-fieldmask`. 62 are C++ sources and headers, 19,248
 lines. `docs/gpu-backend-provenance.md`, regenerated with this document, has
 each one's closest file in the installed SDK and its shares.
+
+That is the tree this plan was written from, and the tables below measure
+it. [Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) has since
+replaced the fourteen files of the table's first row. 53 files carry the tag
+now: 32 under `src/apps/apps-common`, 13 under its `deepstream-yaml`, 3
+under `src/apps/hstream-cli`, 4 config files and one under
+`src/gst-plugins/gst-fieldmask`. 48 are C++ sources and headers, 18,497
+lines, and the report was regenerated with that unit.
 
 | What happens | Files | Lines |
 | --- | ---: | ---: |
@@ -233,13 +252,17 @@ differs in all thirteen is the notice, upstream's being Apache-2.0 and five
 lines longer, and the layout: this repository's copies were reformatted. No
 difference is a behaviour.
 
-The fourteenth is `A/deepstream_app_version.h`, 20 lines. It is 7.1's file
-byte for byte and says 7.1.0. 9.2's says 9.2.0. `PipelineApp.cpp:4465` and
-`:4472` print it for `--version` and `--version-all` as `deepstream-app
-version 7.1.0`. Replacing it changes that line to 9.2.0 on every NVIDIA
-host, whatever SDK the host has installed. Nothing in the repository reads
-the line. It is the one replacement whose object changes, and the line is
-kept, reading 9.2.0 (choice 4).
+The fourteenth is `A/deepstream_app_version.h`, 20 lines. It was 7.1's file
+byte for byte and said 7.1.0. 9.2's says 9.2.0. `PipelineApp.cpp:4465` and
+`:4472` print it for `--version` and `--version-all`, and printed
+`deepstream-app version 7.1.0`. Replacing it changes that line to 9.2.0 on
+every NVIDIA host, whatever SDK the host has installed. Nothing in the
+repository reads the line. It is the one replacement whose object changes,
+and the line is kept, reading 9.2.0 (choice 4).
+
+All fourteen are replaced since unit 2, and the table above is of the files
+as they were. As upstream's files they are 968 lines, 525 of them code, and
+the residue script puts every code line in its base.
 
 ### Rebuilt on the 9.2 counterpart
 
@@ -600,8 +623,9 @@ Notices:
 
 `LICENSING.md` gains a section with two lists, the replaced files with their
 upstream paths and the rebuilt files with their bases, and its sentence
-about proprietary source in the CLI names what is still tagged. It changes
-in the unit that changes the first file, not here.
+about proprietary source in the CLI names what is still tagged. It changed
+in unit 2, the unit that changed the first files: the section has the first
+list, and the second begins with unit 3.
 
 The licence check does not change. `scripts/check_licence_tags.py` and the
 aspect in `bazel/licence.bzl` read each file a ROCm target names. A file
@@ -611,6 +635,8 @@ unit 7 five files carry the tag, and no ROCm target names any of them.
 
 Nothing reformats a replaced file: the repository has `.clang-format` and no
 script that applies it. `--check` would fail on the hash if someone did.
+[Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) looked for
+what else could change one, and lists what it found.
 
 ### Whether the replacement check is practical
 
@@ -664,8 +690,10 @@ calls are the interface of a seam as it stands. They need no change in
 NVIDIA's code. An AMD side is another definition of the same function.
 There are 106 such calls to 60 functions, 26 more to ten functions of
 `//src/libs/common:utils`, and one each into `//src/libs/camera` and
-`scoreboard:source_segment_clock`, three libraries that are fenced and not
-NVIDIA's by nature.
+`scoreboard:source_segment_clock`, three libraries that were fenced and are
+not NVIDIA's by nature. They build for both backends since
+[unit 10](#unit-10-three-fenced-libraries), which also says what the ten
+are: nine functions of the library and one of GStreamer's.
 
 *Places to cut.* A place where a shared file reaches past an interface, so
 that no AMD definition can stand behind it:
@@ -737,7 +765,7 @@ Not counted as places:
 - The structs the application holds by value: `AppCtx`, `NvDsPipeline` and
   `NvDsConfig`. `PipelineApp.cpp` names members of `AppCtx` 599 times and
   `deepstream_app.cpp` 345 times. The structs compile for AMD once units 3
-  and 10 are in, and the AMD sides fill them.
+  and 9 are in, unit 10 being built, and the AMD sides fill them.
 - The small bins inside them. The detector's and the tracker's are a `bin`
   and an element handle, and an AMD builder fills the same struct. The
   source bin and the sink bin are not like that: their members are NVIDIA's
@@ -1016,7 +1044,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the residue: by this document's table the 4 lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
-| 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
+| 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, but for an include `TempFile.h` lacked: every output of an NVIDIA build hash-equal but that header's own link | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
 | 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
 | 13. Sample features | 39 places: the broker, cloud messages, smart record, the custom messages and `nvmultiurisrcbin` leave the shared files for an NVIDIA-only source | The application gate | None | 22 |
@@ -1125,11 +1153,13 @@ the application gate before the AMD unit that met it can go on.
 
 **What unit 22 needs.** Units 1 to 14, all of them. The files, so that an
 AMD build may name them. The split and the three libraries, so that what
-the four files include builds for AMD: without unit 10, `configurator.h`
-includes `pipeline_utils.h` from a target a ROCm build leaves out, and
+the four files include builds for AMD. The libraries are done: until
+[unit 10](#unit-10-three-fenced-libraries), `configurator.h` included
+`pipeline_utils.h` from a target a ROCm build left out. The split is not:
 without unit 9's four header targets `TensorRtModelCache.h` includes the
 BF16 builder's header, and `PipelineApp.cpp` includes `HmGpuPreview.h`, from
-others. Start-up, because `main` runs it before it reads an option and
+targets a ROCm build leaves out. Start-up, because `main` runs it before it
+reads an option and
 returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts. Identity
 and the sample features, which take the CUDA calls and the SDK functions the
 pin does not hold out of what AMD links; unit 12 also leaves
@@ -1515,10 +1545,105 @@ with the include order.
 
 Checks: `--check` passes with fourteen `replaces` lines. 53 files carry the
 tag. The provenance report, regenerated, lists the fourteen with Apache-2.0
-as their own notice.
+as their own notice, as far as each makes a row.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The ROCm
 set, which compiles none of these yet. Residue to show: none.
+
+**As built**, on December 25, 2026: the three commits, each measured by
+itself, and after them commits that change no input of a compilation: the
+documents, and after review `.clang-format-ignore`, `.gitattributes` and a
+sentence of a packaging script's help. The measures came out as planned.
+What building it showed, for the units that use the same measures:
+
+- **How NVIDIA was measured.** `//...` was built at the unit's base and at
+  each of the three commits, with no disk cache, on x86-64 and natively on
+  the Jetson with its Qt applications, so every object compared was compiled
+  in that run. After each build every output on disk was hashed: 8,897 files
+  on x86-64 and 8,909 on the Jetson.
+  For each output that differs, the comparison names the action that made it
+  and says whether a changed file reaches that action. The tools are on the
+  development hosts' shared home, under `~/.hstream-parity/amdcal/w17/tools/`:
+  `snap.sh`, `gatecmp.py`, `line0.sh`.
+- **The nine headers.** No object, archive, library or program differs, in
+  either configuration. Fifteen outputs do, and no compiler or linker made
+  any of them. Nine are the headers themselves, which Bazel links into the
+  output tree under the library's include prefix. Six are the lists of files
+  of the three tests that are given the pin's files, which name nine more,
+  and they grow again with each of the next two commits. 225
+  compilations declare one of the nine as an input, and the build ran 121
+  actions again.
+- **The four sources.** With `__LINE__` fixed, each object is equal by `cmp`
+  before and after, in both forms the build makes of it, `.o` and `.pic.o`.
+  In the normal build twenty outputs differ beside those lists, the same
+  twenty in both configurations: the eight objects, the four dependency
+  lists of the two sources whose include moved, the library's two archives,
+  its shared object and the link to it, and four programs. `hstream-cli`
+  holds all four objects, and `hstream-ui`, `hstream-web-job` and
+  `uri_playlist_switch_test` hold `deepstream_dewarper_bin.o`. 39 other
+  programs name the library and are identical: 34 load its shared object,
+  and 5 hold none of the four objects.
+- **The version header.** `PipelineApp.cpp` is compiled for two targets,
+  `hstream-cli` and `pipeline_application_test_library`, so the one object is
+  three files. They differ, with `hstream-cli` and that library's two
+  archives, shared object and link, and nothing else does but the header
+  itself and the lists.
+  `hstream-cli --version` printed `deepstream-app version 7.1.0` before the
+  commit and prints `deepstream-app version 9.2.0` after it, on x86-64 and on
+  the Jetson.
+- **The Jetson's SDK has been 9.2.0** since December 2, 2026. This plan was
+  written against 9.1.1 and says so where it speaks of the Jetson. The
+  installed check therefore compares the fourteen on the Jetson too, and
+  they are the SDK's files there as on x86-64.
+- **The report** has thirteen of the fourteen as rows, with Apache-2.0 as
+  their own notice. The version header is too short to make a row. The
+  thirteen are untagged now, so the report follows them through the earlier
+  releases: each has all of its runs in its counterpart in all four.
+- **The licence check of a ROCm build reads the fourteen.** The pin's file
+  group names them for its tests, and no other ROCm target does. The check
+  passes because they no longer carry the tag, and it refuses the group by
+  name when a tagged file is put back.
+- **What could change a replaced file.** Nothing in the repository rewrites
+  one by itself: no hook, no script or test that applies `.clang-format`,
+  and the web contract fingerprints none of the fourteen. A person's tools
+  can, in three ways, and `--check` names the file in each.
+  `clang-format` with this repository's style changed thirteen of the
+  fourteen and all 72 of the pin's sources, and it is what once moved the two
+  includes in the old sources. A clone with `core.autocrlf=true` gave every
+  file the manifest hashes CR line ends: the fourteen, the pin's 73 and the
+  five patches. Since review, `.clang-format-ignore` names the fourteen and
+  the pin's sources, so `clang-format` 18 and later leaves one alone when it
+  is named on the command line, and `.gitattributes` marks those 92 files
+  `-text` and no other, so git converts no line end in them. An editor that
+  pipes a file through standard input under its name is not covered: 18.1.3
+  formats it all the same, and 21.1.8 prints nothing, so an editor that
+  writes the output back empties the file. `--check` names the file either
+  way. A file that gets a `replaces` line gets a line in each; with its line
+  taken out, the file is rewritten as before and `--check` names it. The
+  plan replaces no other file: the units after this one add `rebuilt`
+  lines, whose files keep this repository's layout and are not hashed, so
+  the two lists are complete. The third way stays: saving
+  `deepstream_preprocess.h` in an editor that follows `.vscode/settings.json`
+  adds the final newline that upstream's file does not have.
+- **What `--check` cannot name.** An edit of a replaced file that also
+  writes the file's new hash into the manifest. `--check` passes on it, and
+  so do both pin tests on a host without the SDK: the manifest is all they
+  have to compare with. `--compare` against a checkout that has the pinned
+  commit names the file, and so does the installed test on a host where
+  DeepStream 9.2.0 is installed. A change to the hash of a `replaces` line
+  is reviewed with one of those two.
+- **Residue: none.** `scripts/application_residue.py` puts every code line
+  of the thirteen in its base, before the unit and after it. The version
+  header's six code lines were 7.1's and are 9.2's.
+- **Performance**, which the owner made part of every unit's gate on
+  December 25, 2026, has one proof for each commit. The headers' commit
+  leaves every object the file it was. The sources' commit changes the line
+  numbers four objects print and nothing else in them. The version header's
+  commit changes `PipelineApp.o`, so [the reference run](reference-run.md)
+  was measured on the RTX 4090 at the unit's base and at its head, three
+  runs each: 77.336 and 77.321 frames per second at 7,216 MiB in the
+  standard memory profile, 68.666 and 68.567 at 4,876 MiB in the low one,
+  within the budget in both.
 
 ### Unit 3: rebuild the model's headers
 
@@ -1565,14 +1690,130 @@ report.
 Checks: `--check` with sixteen `rebuilt` lines. 37 files carry the tag. The
 licence check passes a scratch ROCm target that names the seventeen as its
 headers. That target cannot compile them yet: `deepstream_app.h` pulls in
-64 first-party headers, and `configurator.h` among them includes
-`pipeline_utils.h`, which a ROCm build has only after unit 10. The seven
-SDK headers the seventeen include are all pinned.
+64 first-party headers. `configurator.h` among them includes
+`pipeline_utils.h`, which a ROCm build has since unit 10, and others belong
+to the application's library, which a ROCm build leaves out until unit 9
+splits it. The seven SDK headers the seventeen include are all pinned.
 
 Gate: every NVIDIA deliverable hash-equal to base, both configurations: a
 header's notice and its line numbers reach no object. If one differs, the
 header holds code that prints a line, and that source is compared with
 `__LINE__` fixed. The ROCm set.
+
+### Unit 10: three fenced libraries
+
+Built. Files: the `BUILD.bazel` of `src/libs/common`, `src/libs/scoreboard`
+and `src/libs/camera`, three tests, and one line of `TempFile.h`. Nothing
+in a source had to change for the three libraries to build for AMD. The one
+line is the `<fstream>` include that `TempFile.h` lacked: a test that
+includes the header first needs it, and no object changes with it.
+
+**The 28 calls**, counted again at `master` `de0d25c2f` by the rule of
+[the seams](#the-seams):
+
+| Name | Calls | In |
+| --- | ---: | --- |
+| `hm::save_dot_file` | 4 | `PipelineApp.cpp` 2, `configurator.cpp` 1, `deepstream_dsfieldmask.cpp` 1 |
+| `hm::seek_element` | 4 | `configurator.cpp` |
+| `hm::getVideoInfo` | 6 | `PipelineApp.cpp` 2, `configurator.cpp` 4 |
+| `hm::getVideoBitDepth` | 1 | `configurator.cpp` |
+| `hm::gstStateToString` | 2 | `configurator.cpp` |
+| `hm::waitForPipelineStop` | 1 | `PipelineApp.cpp` |
+| `hm::connectElementsWithGhostPads` | 2 | `deepstream_dsfieldmask.cpp` |
+| `hm::get_pipeline_element` | 1 | `deepstream_dsfieldmask.cpp` |
+| `hm::parse_watchdog_budget_us` | 1 | `deepstream_app.cpp` |
+| `gst_element_request_pad_simple` | 4 | `PipelineApp.cpp` 1, `deepstream_app.cpp` 2, `deepstream_dsfieldmask.cpp` 1 |
+| `hm::camera::auto_focus_cameras` | 1 | `PipelineApp.cpp:3301` |
+| `hm::scoreboard::InstallSourceSegmentClock` | 1 | `configurator.cpp:9615` |
+
+The first ten are names of `pipeline_utils.h`. Nine are functions of
+`common:utils`, with 22 calls. The tenth is GStreamer's: the header
+defines `gst_element_request_pad_simple` only for a GStreamer before 1.20,
+and the hosts have 1.24 and 1.28, so those four calls need GStreamer alone.
+The script prints three calls of
+`auto_focus_cameras`. Two are the application's own member function of that
+name, and one is the library's.
+
+None of the eleven got an AMD body. Each does on AMD what it does on NVIDIA,
+from the same source. The nine of `common:utils` need GStreamer and GLib,
+and `getVideoInfo` needs OpenCV. The clock stamps a buffer through the
+batch library, which is the pinned one in a ROCm build.
+`auto_focus_cameras` focuses a Jetson's CSI camera with `i2cset` and
+`nvarguscamerasrc`. The application calls it only for a CSI source.
+
+What the call does without that camera was measured for one camera on a
+numbered bus, on rocky under ROCm and on meshy under CUDA. Both have
+GStreamer 1.28.2 with its plugins, no `nvarguscamerasrc` and no `i2cset`.
+There are four cases, by whether the lens write succeeds and whether
+GStreamer has any plugin:
+
+| GStreamer | The lens write | The call returns | After |
+| --- | --- | --- | ---: |
+| Its plugins, as the hosts are | fails: no `i2cset` | `INTERNAL: Could not focus camera` | 35.0 s |
+| Its plugins | succeeds: an `i2cset` that only exits 0 | `OK` | 100.0 s |
+| No plugin at all | fails | `INTERNAL: Could not focus camera` | 0.0 s |
+| No plugin at all | succeeds | `INTERNAL: Unable to open camera` | 0.0 s |
+
+The lens write comes first: where it fails the call says so and never looks
+at the capture. With plugins OpenCV spends 30 seconds on the camera's
+pipeline before that write, and where the write succeeds it reports the
+capture open, no frame comes, the library prints `Failed to capture frame.`
+at 95 seconds and returns success at 100. With no plugin, which is how the
+library's test runs it, OpenCV cannot make the pipeline and the answer comes
+at once. The two hosts gave the same answers and the same times in all four
+cases, from the one source.
+
+1. **`common:utils`** stays one library under its label, and its `srcs`,
+   `hdrs` and `deps` select on the backend. NVIDIA's branch of each is the
+   list it had, in its order, with `cuda_dependencies("utils", ...)` as it
+   was. A ROCm build compiles `pipeline_utils.cpp` and depends on
+   `application_payload_hip`, `plot_context_hip` and `render_set_hip`, which
+   already compiled the other three sources for AMD. So no source is
+   compiled twice for a backend, those three libraries are as they were, and
+   the five headers come with `common:utils` on both. Its other dependencies
+   under ROCm are NVIDIA's list with `//src/libs/dsbase:deepstream` for the
+   SDK and without the CUDA kernels and runtime, which no source of the
+   library names.
+2. **`scoreboard:source_segment_clock` and `//src/libs/camera`** lose the
+   kind and nothing else. So does `camera:auto_focus_main`: its source calls
+   the library and names nothing of NVIDIA's, which is what the rule for an
+   executable goes by. What it focuses is a Jetson's CSI camera. On either
+   backend it has to be given the bus with `-i`: without it the program ends
+   `Could not determine i2c bus for /dev/device0`, because the function that
+   should find the bus returns none on every path.
+3. **Tests.** `video_bitrate_test`, `watchdog_budget_test` and
+   `video_bit_depth_test` named `common:utils` and lose the kind with it.
+   `source_segment_clock_test` and `auto_focus_test` are new, because
+   neither library had a test that runs on AMD. The first sends buffers
+   through a pad with the clock installed and hands each to a frame with
+   `nvds_copy_gst_meta_to_frame_meta`, the function the mux uses, between
+   two items of another library's metadata, and reads the stamp in a copy of
+   the batch as well. The second gives the library an `i2cset` of its own
+   and a GStreamer without plugins, so that no host writes to a bus or opens
+   a camera. It holds the search for a bus, what is remembered of a focused
+   camera and what `force` does with it. It does not hold what a sweep over
+   pictures writes to the lens. `utils_headers_test` is new too: each of the
+   five headers of `common:utils` first in a source of its own, with the
+   library as the one dependency, so a header or a dependency missing from
+   one backend's branch fails it. All six run on both backends.
+
+Measure: `//...` built at the base and at the head in one clone and one
+output root with no cache, for x86-64, natively on the Jetson, and under
+ROCm. Every output of the base is byte-identical at the head in all three,
+but for `TempFile.h` itself, which Bazel links into the output tree.
+The head adds the three tests on NVIDIA, and under ROCm the three libraries,
+`auto_focus_main` and the six tests as well. Two builds in separate output
+roots are not comparable this way: the kernels' objects and the runfiles
+manifests, among others, differ between two roots whatever the commit.
+That nothing an NVIDIA or an AMD build ships differs is also the proof
+that nothing runs slower. The target kinds hold in both configurations. A
+scratch ROCm target that includes the three headers links all twelve names
+and runs.
+
+Not done here: in a ROCm build the stitcher and the play cropper still
+compile the clock's reading out, behind `HSTREAM_USE_HIP`, as they did.
+Nothing in a ROCm build installs the clock yet: the call is the
+configurator's.
 
 ## What ships on AMD meanwhile
 

@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 24, 2026.
+Updated December 25, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -46,12 +46,28 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. None of that is built. Until then NVIDIA keeps its
-launcher and AMD keeps its own, connected to the same video-processing
-elements. The two launchers share the settings-overlay reader, stitcher blend
+what that launcher does. The work on its files has begun and none of the
+application's four shared files builds for AMD yet. The manifest of the
+pinned DeepStream sources can hold a file of the application to the pinned
+commit, and fourteen files of the NVIDIA application are now that commit's
+own files, byte for byte, under Apache-2.0: 53 files still carry the
+proprietary tag. With them `hstream-cli --version` prints "deepstream-app
+version 9.2.0" in place of 7.1.0. That line, and the line numbers four of
+the sources print in their error messages, are all that an NVIDIA build runs
+differently. The three libraries the four shared files call build for both
+backends since December 25: `common:utils`, `scoreboard:source_segment_clock`
+and `//src/libs/camera`, with one source line changed, an include a header
+lacked. Every output an NVIDIA build or a ROCm build made before that is
+byte-identical after it, but for that header's own link in the output tree,
+and six tests of them run on both
+([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
+the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
-files for the AMD port. The NVIDIA application's sources stay outside the AMD
-build until the plan's units bring them in.
+files for the AMD port. No AMD build compiles a source of the NVIDIA
+application until the plan's units bring them in. The fourteen replaced
+files are named in a ROCm build by the pin's file group alone, for the
+manifest's check, which reads them and compiles none.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1709,6 +1725,28 @@ application replaces both:
   calibration's reference frame, both cameras are one frame later on AMD. The
   two Radeons' masks are the same bytes; the RTX 4090's differ from them in
   96 to 1,352 of two million pixels.
+- **`parseMediaCtlOutput` reads an entity's number before one is set.**
+  `src/libs/camera/MediaCtl.cpp` declares its current entity without an
+  initializer and tests `currentEntity.id != 0` at the first entity of a
+  listing (line 29) and again after the last line (line 62), which is the
+  first read for a listing with no entity, as `media-ctl` gives where there
+  is no media device. So a listing can come back with an entity nobody
+  listed. Nothing uses the answer: its one caller,
+  `findI2CBusForVideoDevice`, drops it and returns no bus on every path.
+  `auto_focus_main`, the one program that calls that, therefore ends
+  `Could not determine i2c bus for /dev/device0` with exit status 2 unless
+  it is given `-i`, on either backend. Seen while the camera library got
+  its test in unit 10 of the plan, and left: the test does not call it, and
+  a change to that source would change NVIDIA's object.
+- **`auto_focus_cameras` can return success without a camera.** On a host
+  with GStreamer's plugins, no `nvarguscamerasrc` and an `i2cset` that only
+  succeeds, OpenCV reports the capture open, no frame comes, the call prints
+  `Failed to capture frame.` at 95 seconds and returns `OK` at 100. On the
+  same host without an `i2cset` it returns `Could not focus camera` after
+  35 seconds. Measured on both backends for unit 10 of the plan, and
+  left: whether success is right there is not that unit's to settle, the
+  application calls it only for a CSI source, and a change to
+  `AutoFocus.cpp` would change NVIDIA's object.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -1832,8 +1870,9 @@ The following milestone 2 changes are on master:
   files, into one shared library. The pinned files equal what DeepStream 9.2
   installs on ripper, file for file.
 - One behaviour test of what first-party code relies on passes against
-  NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, and
-  against the pinned build on both AMD hosts.
+  NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, which
+  has had 9.2.0 since December 2, 2026, and against the pinned build on both
+  AMD hosts.
 - The mux and the demux build from the pin with the shared patches, and the
   repository's four mux and demux tests pass on AMD. The NVIDIA CLI is the
   same file, byte for byte, before and after.
@@ -1869,6 +1908,15 @@ reformatting does not hide it.
   `hmcustomlib_factory.hpp` shares 80% with the video template's header,
   `hmcustomlib_base.hpp` 58% and `CustomAlgorithmBase.cpp` 45%.
 
+Those are the numbers of December 24, 2026, which the plan was made from.
+Since December 25 the 13 and the version header are the pinned commit's own
+files and carry its Apache-2.0 notice
+([unit 2](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
+48 source files carry the tag now, 18,497 lines, with the four config files
+and the Makefile. In the regenerated report none of the 48 has 99.5% of its
+runs in one file of 9.2, 39 share more than half, and 50% of their distinct
+runs occur somewhere in the 9.2 sources.
+
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from
 upstream in the order of their includes. A comparison of tokens with string
@@ -1888,8 +1936,9 @@ DeepStream 7.1.0, and the history establishes it. Commit `eb711b13f` of
 December 20, 2024 adds the deepstream-app sample and commit `c84a55097` of
 February 28, 2025 adds 64 files of the common application sources. Of the 70
 application files the plan measures, 45 were 7.1.0's files byte for byte when
-first committed. `deepstream_app_version.h` among them still is, and 58 of
-the 62 have the copyright years of their closest file in 7.1. In 7.1
+first committed. `deepstream_app_version.h` among them still was on
+December 24, 2026, and 58 of the 62 files tagged then had the copyright
+years of their closest file in 7.1. In 7.1
 `deepstream-app`, the common application sources and `gst-dsexample` were
 proprietary. Every file the tagged files are compared with is Apache-2.0
 today: all 144 C, C++ and CUDA files under `sources/apps`, and every sample
@@ -2126,11 +2175,12 @@ met:
   which stays a separately obtained dependency.
 
 The NVIDIA build keeps taking the mux from the installed SDK's sources, which
-match the installed binaries on that host. Jetson has DeepStream 9.1.1. The
-headers and the mux sources do not differ between 9.1.1 and 9.2 in any way the
-portable sources can see: of the 32 pinned public headers, 31 are identical on
-the Jetson and `nvds_version.h` differs only in its version numbers, and the
-mux and demux sources are identical.
+match the installed binaries on that host. The Jetson had DeepStream 9.1.1
+when this was written and has had 9.2.0 since December 2, 2026. The headers and
+the mux sources do not differ between 9.1.1 and 9.2 in any way the portable
+sources can see: of the 32 pinned public headers, 31 were identical on the
+Jetson and `nvds_version.h` differed only in its version numbers, and the mux
+and demux sources were identical.
 
 **One shared library, and only one.** The glue registers the `GstMeta` that
 carries batch metadata once, under one type name and one quark, and the
