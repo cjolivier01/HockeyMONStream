@@ -533,22 +533,26 @@ code, so two things act for it:
   whose environment holds the recording's own mark, which the application
   is given and everything it starts inherits. Each is let run, in case it
   was stopped, and told to end; what is left after the grace, five seconds
-  at most, is killed. Then the guard goes. A guard that dies before its
-  recorder takes nothing with it: the recorder goes on, ends its
-  application itself and writes the recording.
+  at most, is killed. Then the guard goes: when two looks, a twentieth of a
+  second apart, find nothing. One look is not enough, because a process
+  that is replacing its program has no environment for a moment, some tens
+  of microseconds, and so no mark. A guard that dies before its recorder
+  takes nothing with it: the recorder goes on, ends its application itself
+  and writes the recording.
 
 **A guard signals a process only if it holds the recording's mark or is in
 the application's process group, and started no earlier than the guard
 itself.** The two halves rest on different things: the first on a list the
 tool makes from `/proc`, the second on the kernel's own word for when a
-process started. Nothing a recording starts is older than its guard, which
-is started before the application. So a process that was there before the
-recording gets no signal from the guard, whatever a list says of it; and
-the recorder, where it ends what the application left in a session of its
-own, is held to the same moment. A case gives the sweep a list that names a
-process older than the guard, and one that holds the mark in earnest and is
-older, and each is left as it was: not let run, not told to end, not
-killed.
+process started, which it counts in hundredths of a second: a process that
+started in the guard's own hundredth is not older. Nothing a recording
+starts is older than its guard, which is started before the application.
+So a process that was there before the recording gets no signal from the
+guard, whatever a list says of it; and the recorder, where it ends what the
+application left in a session of its own, is held to the same moment. A
+case gives the sweep a list that names a process older than the guard, and
+one that holds the mark in earnest and is older, and each is left as it
+was: not let run, not told to end, not killed.
 
 What a killed recorder leaves:
 
@@ -569,11 +573,13 @@ then stays, and still holds its claim.
 Before it touches the private game, the recorder looks for processes of an
 earlier recording that still run on that game: those whose environment
 names this scratch directory's game root, as the application's does and
-that of everything the application starts. It refuses to record while one
-is there, and names each by its number, its program and whether it is
-stopped; they are ended by their numbers. With none there, a claim that an
-earlier run left in the private game goes as the state is restored, and the
-recorder says on its standard error that it found one.
+that of everything the application starts. A look that finds none is made
+once more a moment later, for the reason the guard looks twice. It refuses
+to record while one is there, and names each by its number, its program
+and whether it is stopped; they are ended by their numbers. With none
+there, a claim that an earlier run left in the private game goes as the
+state is restored, and the recorder says on its standard error that it
+found one.
 
 The test holds itself to the same. A case that fails ends what it started
 before its directory goes, and every case has a guard of the tool's own on
@@ -1415,7 +1421,9 @@ seed, `low-memory` was recorded twice more in another directory made new,
 where its first recording is the first launch: the two are equal, and equal
 to the second of the first directory. Status 1 for the 26, and 0 for
 `low-memory` with the seed whole. No recording of the round left anything
-in its home, and none changed what it was given.
+in its home, and none changed what it was given. After the guard was held
+to its own age, `keys` was recorded twice more at that build: the two are
+equal to each other and to the two above.
 
 **A new scratch directory (round 3).** Two directories that the recorder made new,
 with the engine cache of the others: `seek` twice and then `keys` in the
@@ -1448,7 +1456,7 @@ what:
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
 | The seventh | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and that round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, what a refusal says, and three lines of the text `schema` prints, none of which is in a recording |
-| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording |
+| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, that nothing older than a recording's guard is signalled and nothing is said to be left on one look, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording. Two more of `keys` on the RTX 4090 were made after the guard was held to its own age |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
@@ -1607,13 +1615,17 @@ directory.
 
 **A recorder killed outright, with the real application (round 4).** The
 recorder of `keys`, a desktop launch, was killed by SIGKILL once the run
-played. Before: one process on the private game, holding 6,946 MiB of the
-device. Half a second after: no process on the private game, and no
-process of the recorder's on the device; the same at each look over ten
-seconds. The recording's directory held `output.log` and `timeline.log`.
-The claim's file was still in the private game. The next recording in that
-scratch directory said that it found the claim of an earlier run, and ran
-to its session's end.
+played: once before the guard was held to its own age, and once after,
+which is what follows. Before: one process on the private game, and 7,098
+MiB of the device in use. Half a second after: no process on the private
+game and 144 MiB in use; within three seconds the device was back at the
+15 MiB it had before the recorder, and no process was on the game at any
+look over ten seconds. The recording's directory held `output.log` and
+`timeline.log`. The claim's file was still in the private game. The next
+recording in that scratch directory said that it found the claim of an
+earlier run, and ran to its session's end. The first time was the same:
+6,946 MiB before, and half a second after no process on the game and none
+of the recorder's on the device.
 
 **A recorder told to end, with the real application.** A session whose last
 wait never comes. The recorder was signalled mid-session by SIGTERM, SIGHUP

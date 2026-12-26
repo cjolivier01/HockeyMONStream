@@ -3380,9 +3380,10 @@ source of the application.
    the tool reads from the parser's events: an anchor, an alias, a merge
    key, a tag or another spelling of a flag or a number is refused in one
    line, with its line and column, before it is followed or built, and
-   everything in a file has a bound. A session's arguments are a list of options the tool
-   holds by name, none of which takes a path, and three launch preferences;
-   every spelling of the game's option and every other option is refused.
+   everything in a file has a bound. A session's arguments are a list of
+   options the tool holds by name, none of which takes a path, and three
+   launch preferences; every spelling of the game's option and every other
+   option is refused.
    What a session sends is one key of a list or one command of a list with
    each argument of its kind, none of them a path or free text, and the
    recorder writes it in one spelling: the application's two commands that
@@ -3481,11 +3482,12 @@ its own. On the RTX 4090, with one recorder, which is the tool, the table
 and the sessions of one commit, the head's, record every session ten times
 with each, and `browser-seek` twenty times. Give the recorder its seeds: the
 models, and an engine cache that holds every engine the sessions use, the
-low-memory profile's among them, built with those models. Compare the base's recordings
-with each other first. Those that ran to their session's end have to be
-equal. A difference there is settled before the head is looked at: by a
-lane with its bounds or a value the rule names, with the two recordings
-that show it kept beside the test; or by a wait in the session. Then compare
+low-memory profile's among them, built with those models. Compare the
+base's recordings with each other first. Those that ran to their session's
+end have to be equal. A difference there is settled before the head is
+looked at: by a lane with its bounds or a value the rule names, with the
+two recordings that show it kept beside the test; or by a wait in the
+session. Then compare
 the base with the head, and explain each line that `compare` lists as
 printed by one side only. The base and the head are recorded under the same
 session files: after any edit of a session file both are recorded again. A
@@ -3500,17 +3502,17 @@ that is a failure to explain before the comparison counts: of the
 application or the host at the base, of the head at the head, and a head's
 that ended as no base recording did is status 1. `browser-seek` is the one,
 for a base before commit `883f9d28d`: master crashed there in about one
-such seek in ten. The table knows that crash by
-its signature: SIGSEGV at the wait for the seek's completion, after the
+such seek in ten. The table knows that crash by its signature: SIGSEGV at
+the wait for the seek's completion, after the
 seek's publication and the `Pipeline running` that follows it, before any
 `HSTREAM_SEEK_TIMING`. A recording with that signature is set aside as that
 failure whatever the base held. What the comparison of `browser-seek` then
 holds: the recordings that ran to the end are equal, the head's to the
 base's, with one or more on each side, and every recording set aside is
-that failure or ended as a base recording did. What it does
-not hold is how often the crash comes: a head that crashes twice as often
-passes nine comparisons in ten that are held to five more crashes than the
-base in twenty, and the crashes come in runs. **For a base before `883f9d28d` the
+that failure or ended as a base recording did. What it does not hold is
+how often the crash comes: a head that crashes twice as often passes nine
+comparisons in ten that are held to five more crashes than the base in
+twenty, and the crashes come in runs. **For a base before `883f9d28d` the
 comparison is no gate against more crashes of this kind in a browser's
 seek.** Master no longer has the crash from that commit on
 (https://github.com/cjolivier01/HockeyMONStream/pull/736), and a base that
