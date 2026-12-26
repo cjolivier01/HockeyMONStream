@@ -279,6 +279,12 @@ players as it processes a game. Select the remapped arena image, a generated
 scoreboard, both, or readings without an overlay. See [scoreboard layouts,
 display settings and calibration](docs/scoreboard-readings.md).
 
+A run saves its readings beside its archives unless **Keep timeline** is
+unchecked. The goals, penalties and periods are read from that file
+afterwards: Highlights adds clips of the goals, and `hstream-game-events`, in
+a source checkout, prints them all. See [the scoreboard
+timeline](docs/scoreboard-readings.md#keep-the-readings-the-scoreboard-timeline).
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,
