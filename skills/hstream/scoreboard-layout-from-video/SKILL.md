@@ -10,8 +10,9 @@ board (`docs/scoreboard-readings.md`). This skill takes a recording of a game at
 with a layout that Program's own reader reads without a wrong value, and, when asked, with that
 layout bundled in both repositories.
 
-The reader reads seven-segment digits and lamps. A dot-matrix display, a broadcast graphic or a row
-of period lamps needs another recognizer: say so and stop.
+The reader reads seven-segment digits and lamps. A dot-matrix display, a broadcast graphic or a
+period shown by indicator lamps needs another recognizer: say so, leave that display out of the
+layout, and stop if the board has nothing else.
 
 ## What a layout is held to
 
@@ -128,8 +129,8 @@ python3 $S/program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 1860 --
 It copies the game once under `--work` (links to the recordings, a copy of `_hockeymon/`), runs
 Program on the copy, pauses it every half second and saves the board the run's own reader has: the
 stitched picture inside the saved corners, untoned, at the size the corners give. No layout is
-needed yet. A stretch of 180 s takes from a minute and a half on a free GPU to four minutes on a
-busy one and gives 140 to 250 boards, in `/tmp/GAME-work/runs/t001860/` with the same summary
+needed yet. A stretch of 180 s takes from a little over a minute on a free GPU to four minutes on
+a busy one and gives 100 to 250 boards, in `/tmp/GAME-work/runs/t001860/` with the same summary
 pictures as the survey. All boards have one size. For a new arena that size is the layout's `size`.
 
 Run one stretch at a time. A run that fails, passes its `--wall-limit` or is interrupted is ended

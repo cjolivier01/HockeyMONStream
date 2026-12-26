@@ -701,6 +701,17 @@ def comparing(scratch, boards):
         "no one place: its pairs stand from +3.0 to +9.0 right" in text and "up to 3.0 pixels apart" in text,
         f"compare_boards gave one place to boards that have two:\n{text}",
     )
+
+    # Boards that stand in place at two times and 9 pixels off at two others are not in place.
+    def sometimes(board):
+        sometimes.count += 1
+        return board if sometimes.count <= 2 else moved(9, 0)(board)
+
+    sometimes.count = 0
+    text = run("compare_boards.py", timed, directory("sometimes", sometimes), status=2)
+    check(
+        "a part has no one place" in text, f"compare_boards passed boards that are in place at some times only:\n{text}"
+    )
     text = run("compare_boards.py", timed, timed)
     check("within a pixel everywhere" in text, f"compare_boards parts a directory from itself:\n{text}")
     text = run(
