@@ -46,15 +46,22 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. The work on its files has begun and nothing of the
-application builds for AMD yet. The manifest of the pinned DeepStream
-sources can hold a file of the application to the pinned commit, and
-fourteen files of the NVIDIA application are now that commit's own files,
-byte for byte, under Apache-2.0: 53 files still carry the proprietary tag.
-With them `hstream-cli --version` prints "deepstream-app version 9.2.0" in
-place of 7.1.0. That line, and the line numbers four of the sources print in
-their error messages, are all that an NVIDIA build runs differently. Until
-the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
+what that launcher does. The work on its files has begun and none of the
+application's four shared files builds for AMD yet. The manifest of the
+pinned DeepStream sources can hold a file of the application to the pinned
+commit, and fourteen files of the NVIDIA application are now that commit's
+own files, byte for byte, under Apache-2.0: 53 files still carry the
+proprietary tag. With them `hstream-cli --version` prints "deepstream-app
+version 9.2.0" in place of 7.1.0. That line, and the line numbers four of
+the sources print in their error messages, are all that an NVIDIA build runs
+differently. The three libraries the four shared files call build for both
+backends since December 25: `common:utils`, `scoreboard:source_segment_clock`
+and `//src/libs/camera`, with one source line changed, an include a header
+lacked. Every output an NVIDIA build or a ROCm build made before that is
+byte-identical after it, but for that header's own link in the output tree,
+and six tests of them run on both
+([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
@@ -1702,6 +1709,28 @@ application replaces both:
   calibration's reference frame, both cameras are one frame later on AMD. The
   two Radeons' masks are the same bytes; the RTX 4090's differ from them in
   96 to 1,352 of two million pixels.
+- **`parseMediaCtlOutput` reads an entity's number before one is set.**
+  `src/libs/camera/MediaCtl.cpp` declares its current entity without an
+  initializer and tests `currentEntity.id != 0` at the first entity of a
+  listing (line 29) and again after the last line (line 62), which is the
+  first read for a listing with no entity, as `media-ctl` gives where there
+  is no media device. So a listing can come back with an entity nobody
+  listed. Nothing uses the answer: its one caller,
+  `findI2CBusForVideoDevice`, drops it and returns no bus on every path.
+  `auto_focus_main`, the one program that calls that, therefore ends
+  `Could not determine i2c bus for /dev/device0` with exit status 2 unless
+  it is given `-i`, on either backend. Seen while the camera library got
+  its test in unit 10 of the plan, and left: the test does not call it, and
+  a change to that source would change NVIDIA's object.
+- **`auto_focus_cameras` can return success without a camera.** On a host
+  with GStreamer's plugins, no `nvarguscamerasrc` and an `i2cset` that only
+  succeeds, OpenCV reports the capture open, no frame comes, the call prints
+  `Failed to capture frame.` at 95 seconds and returns `OK` at 100. On the
+  same host without an `i2cset` it returns `Could not focus camera` after
+  35 seconds. Measured on both backends for unit 10 of the plan, and
+  left: whether success is right there is not that unit's to settle, the
+  application calls it only for a CSI source, and a change to
+  `AutoFocus.cpp` would change NVIDIA's object.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
