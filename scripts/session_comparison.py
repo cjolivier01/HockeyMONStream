@@ -102,6 +102,10 @@ AUTHORITY = "XAUTHORITY"
 # The variable by which a recording's own processes are told: the application gets it, with a value of this
 # recording alone, and everything the application starts inherits it.
 MARK = "SESSION_COMPARISON_RECORDING"
+# The seconds after which a look that found no process of a recording is made again. A process that is
+# replacing its program has neither an environment nor a command line for a moment, some tens of microseconds,
+# so one look that finds nothing does not say that nothing is there.
+LOOK_AGAIN = 0.05
 # What a session may set in the application's environment: the launch preferences the desktop exports to its
 # runner, each a flag or a list of layer names. Where the game, the output, the settings, the caches and the
 # home are is the recorder's to say, so a session that names anything else is refused before anything starts.
@@ -1435,16 +1439,19 @@ def sweep(mark, group, grace, since):
     is of the application's group, and it started at `since` or later, which is when the recording's guard
     started. Each such process is let run, in case it was stopped, and told to end; what is still there after
     `grace` seconds is killed. This goes on until nothing is left, for ten seconds past the grace at most.
-    Returns how many processes it found.
+    Nothing is left when two looks in a row find nothing: a process that is replacing its program has no
+    environment for a moment, and so no mark (`LOOK_AGAIN`). Returns how many processes it found.
     """
     found, asked = set(), set()
     began = time.monotonic()
+    nothing = 0
     while True:
         left = marked(mark) | (set(group_processes(group)) if group else set())
         left.discard(os.getpid())
         left = not_older(left, since)
         waited = time.monotonic() - began
-        if not left or waited > grace + 10.0:
+        nothing = 0 if left else nothing + 1
+        if nothing == 2 or waited > grace + 10.0:
             return len(found)
         found |= left
         for process in left:
@@ -1457,7 +1464,7 @@ def sweep(mark, group, grace, since):
                     os.kill(process, signal.SIGKILL)
             except OSError:
                 pass
-        time.sleep(0.05)
+        time.sleep(LOOK_AGAIN)
 
 
 def watch(descriptor, mark, grace):
@@ -1503,7 +1510,7 @@ class Guard:
     """
 
     def __init__(self, mark, grace):
-        source = "import os, signal, sys, time\nfrom pathlib import Path\n\n\n" + "\n\n".join(
+        source = f"import os, signal, sys, time\nfrom pathlib import Path\n\nLOOK_AGAIN = {LOOK_AGAIN!r}\n\n\n" + "\n\n".join(
             inspect.getsource(function) for function in (stat_of, group_processes, started, not_older, marked, sweep, watch))
         source += "\n\nsys.exit(0 if watch(int(sys.argv[1]), sys.argv[2], float(sys.argv[3])) >= 0 else 1)\n"
         read, self._write = os.pipe()
@@ -1608,8 +1615,18 @@ def left_running(work):
     application's does and that of everything the application starts. A recorder that ends, however it is told
     to, leaves none. One that is killed outright can: a helper in the application's own process group, which
     the kernel's signal at the recorder's death does not reach, and an application that was stopped when its
-    recorder died and has the signal still to take.
+    recorder died and has the signal still to take. A look that finds nothing is made once more a moment
+    later: a process that is replacing its program has no environment for a moment (`LOOK_AGAIN`).
     """
+    found = on_the_game(work)
+    if not found:
+        time.sleep(LOOK_AGAIN)
+        found = on_the_game(work)
+    return found
+
+
+def on_the_game(work):
+    """One look at the processes whose environment names a work directory's game root: {process: what it is}."""
     wanted = b"HM_GAME_DIR=" + os.fsencode(str(Path(work) / "games"))
     # This recorder and what started it are no earlier recording's, whatever their environment names.
     ours, process = set(), os.getpid()

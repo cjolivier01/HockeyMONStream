@@ -4727,14 +4727,17 @@ class StandIn(unittest.TestCase):
     def stop_what_is_left(self):
         """Ends every process that still runs in this case's directory or on one of its games."""
         deadline = time.monotonic() + 10
+        nothing = 0
         while time.monotonic() < deadline:
             left = set(left_of(self.directory)) | set(of_the_games_under(self.directory))
-            if not left:
+            # A process that is replacing its program has no environment for a moment: one look is not enough.
+            nothing = 0 if left else nothing + 1
+            if nothing == 2:
                 return
             for process in left:
                 with contextlib.suppress(OSError):
                     os.kill(process, signal.SIGKILL)
-            time.sleep(0.02)
+            time.sleep(sessions.LOOK_AGAIN)
 
     def guard(self, seconds):
         """Fails the case that is still running after this many seconds."""
@@ -6071,16 +6074,21 @@ class Killed(unittest.TestCase):
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             self.addCleanup(lambda: test.poll() is None and test.kill())
             deadline = time.monotonic() + 60
-            while time.monotonic() < deadline and test.poll() is None and not moment(directory):
-                time.sleep(0.005)
-            self.assertIsNone(test.poll(), "the case ended before its moment came")
-            self.assertTrue(moment(directory), "the moment did not come")
+            came = False
+            while time.monotonic() < deadline and test.poll() is None and not came:
+                # The look that finds the moment is the moment: a second look can find nothing, because the
+                # application's shell has no environment while it becomes the application.
+                came = moment(directory)
+                if not came:
+                    time.sleep(0.005)
+            self.assertTrue(came, "the case ended before its moment came" if test.poll() is not None else "the moment did not come")
             began = time.monotonic()
             test.send_signal(signal.SIGKILL)
             test.wait(10)
             deadline = began + 30
             while time.monotonic() < deadline and naming(directory):
                 time.sleep(0.05)
+            time.sleep(sessions.LOOK_AGAIN)
             left = naming(directory)
             for process in left:
                 with contextlib.suppress(OSError):
@@ -6261,6 +6269,57 @@ class Guarding(unittest.TestCase):
         # The decoy takes a signal when it is sent one: the cases above saw it get none.
         os.kill(decoy.pid, signal.SIGTERM)
         self.assertFalse(self.untouched(decoy))
+
+    def test_nothing_is_left_when_two_looks_find_nothing(self):
+        # A process that is replacing its program has no environment for a moment, so a list made from
+        # environments can miss it once. A sweep whose look finds nothing looks again, and ends what that finds.
+        def missing_at(process, *misses):
+            """A stand-in list that does not name the process at these looks, the first being 1."""
+            looks = []
+
+            def look(*_):
+                looks.append(len(looks) + 1)
+                return set() if looks[-1] in misses or process.poll() is not None else {process.pid}
+            return looks, look
+
+        late = self.start()
+        self.settle()
+        looks, look = missing_at(late, 1)
+        with unittest.mock.patch.object(sessions, "marked", side_effect=look):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+        self.assertEqual(late.wait(5), -signal.SIGTERM)
+        # One that was found, is missed once and is there again, as one that refuses to end and starts another
+        # program: the look after the miss finds it, and the kill after the grace ends it.
+        refusing = self.start("trap '' TERM INT HUP; exec sleep 60")
+        self.settle()
+        looks, look = missing_at(refusing, 2)
+        with unittest.mock.patch.object(sessions, "marked", side_effect=look):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+        self.assertEqual(refusing.wait(5), -signal.SIGKILL)
+        self.assertGreater(len(looks), 3)
+        # With nothing there, it says so after two looks, the second a moment after the first.
+        looks, look = missing_at(late)
+        began = time.monotonic()
+        with unittest.mock.patch.object(sessions, "marked", side_effect=look):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 0)
+        self.assertEqual(looks, [1, 2])
+        self.assertGreaterEqual(time.monotonic() - began, sessions.LOOK_AGAIN)
+        # The look before a recording, for what an earlier one left: the same.
+        for found, wanted, looked in (([{}, {7: "program"}], {7: "program"}, 2), ([{}, {}], {}, 2), ([{7: "program"}], {7: "program"}, 1)):
+            with self.subTest(found=found), unittest.mock.patch.object(sessions, "on_the_game", side_effect=found) as look:
+                began = time.monotonic()
+                self.assertEqual(sessions.left_running(pathlib.Path("/nowhere")), wanted)
+                self.assertEqual(look.call_count, looked)
+                if looked == 2:
+                    self.assertGreaterEqual(time.monotonic() - began, sessions.LOOK_AGAIN)
+        # And the guard's own program has the pause the tool has. (Its command line is there once it has
+        # become that program.)
+        guard = sessions.Guard(self.mark, 0.3)
+        self.addCleanup(guard.done)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and b"watch(" not in (program := pathlib.Path(f"/proc/{guard.process}/cmdline").read_bytes()):
+            time.sleep(0.01)
+        self.assertIn(f"LOOK_AGAIN = {sessions.LOOK_AGAIN!r}\n".encode(), program)
 
     def test_a_real_guard_leaves_what_is_older_than_itself_though_it_holds_the_mark(self):
         # The guard as a process, with its own word for when it started. A stand-in that holds the mark and was
