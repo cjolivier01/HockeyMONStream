@@ -108,7 +108,11 @@ files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
 files, the seventeen rebuilt headers, the nineteen rebuilt parsers and the
 thirteen other rebuilt sources are named in a ROCm build by the pin's file
-group alone, for the manifest's check, which reads them and compiles none.
+group, for the manifest's check, which reads them and compiles none, and
+since [unit 9](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)
+by the model, the parsers and the shared bins of the application's library
+too, with which a ROCm build compiles 17 of the parsers, 10 of the other
+sources and 4 of the replaced files.
 
 The two structural configuration files the NVIDIA application parses,
 `configs/ds_hockey_app_config.yaml` and
@@ -975,13 +979,20 @@ application replaces both:
   channels. Every CUDA call after it fails with `cudaErrorLaunchTimeout` and
   no frame follows. Once the run's stall watchdog ended it after a minute,
   exit status 88, and it left its claim on the game; once it ended on SIGSEGV
-  in teardown. That is two tries of two, the second after a launch into `FAKE`
-  for one second of video that ran clean, and in both the kernel lists the
-  application, the desktop's two processes and `nvpmodel` on the GPU and
-  nobody else. So the reference run has no number on the Jetson. With `FAKE`
-  in place of the archive the same command ran there eight times for 20 s of
-  video, at 7.7 to 8.8 frames per second, with no GPU error. Which stage
-  writes outside its mapping was not looked for.
+  in teardown. That is two tries of two, the second for 10 s of video
+  (`-t 10`) after a launch into `FAKE` for one second of video that ran
+  clean. In both the kernel lists the application, the desktop's two
+  processes and `nvpmodel` on the GPU, so no other task held a GPU channel;
+  another task's test program ran on the host's processors beside both. So
+  the reference run has no number on the Jetson. The launches that ran clean
+  differ from it in two things: `FAKE` in place of the archive, and the
+  cropper's scoreboard off (`pipeline.hmplaycropper.show-scoreboard=0`). With
+  both, the command ran there eight times for 20 s of video, at 7.7 to 8.8
+  frames per second, with no GPU error. One more launch asked for the
+  archive, for five seconds of video at `60c742f38`: it built the detector's
+  engine first and its stall watchdog ended it before a first batch, so it
+  says nothing of the fault. Which stage writes outside its mapping was not
+  looked for, nor which of the two differences matters.
 - **The NVIDIA runner's published MP4 carries the working file's clock.** Its
   working container is Matroska, whose tick is a millisecond, and the
   finalizer's stream copy keeps those times: 60 frames of a 60000/1001
