@@ -7,10 +7,11 @@
 # Where PowerShell 7 is found (HSTREAM_TEST_PWSH names one, else the pwsh on
 # PATH), Install-HStream and Get-WslDeepStreamPackage run from the script's own
 # text against a stand-in wsl that runs the real Debian helper: the package
-# asked of dpkg-query is the one the helper names, a selection the helper
-# refuses stops at the check and before Ubuntu is prepared, and an empty
-# selection is answered with what to select.  hstream_wsl_test_harness.ps1
-# says what such a run is and is not.
+# asked of dpkg-query is the one the helper names, an installation that leaves
+# that package absent or removed fails, a selection the helper refuses stops at
+# the check and before Ubuntu is prepared, and an empty selection is answered
+# with what to select.  hstream_wsl_test_harness.ps1 says what such a run is
+# and is not.
 #
 # Everywhere, PowerShell or not, the statements those cases rest on have to
 # stand in the script as they were run.  A host without PowerShell has nothing
@@ -51,12 +52,14 @@ ${text}"
 
 check_statements() {
   # The installed DeepStream is asked for under the name the helper reads out
-  # of the installed HStream.  The name is assigned in one place, from that
-  # call.
+  # of the installed HStream, and anything but an installed package ends the
+  # installation.  The name is assigned in one place, from that call.
   expect_statement "the DeepStream package checked after installing" \
     '    $deepStreamPackage = Get-WslDeepStreamPackage -Name $DistroName -Helper $helperLinux
     $deepStreamState = Get-WslPackageState -Name $DistroName -Package $deepStreamPackage
-    if ($deepStreamState.Status -ne "install ok installed") {'
+    if ($deepStreamState.Status -ne "install ok installed") {
+        throw "Unexpected installed DeepStream package state: $deepStreamPackage $($deepStreamState.Status) $($deepStreamState.Version)"
+    }'
   expect_equal "$(grep -cE '^[[:space:]]*\$deepStreamPackage[[:space:]]*=' "${POWERSHELL_SCRIPT}")" 1 \
     "the places the checked package's name is assigned"
   expect_statement "the question asked of the helper" \
@@ -82,11 +85,24 @@ if ($DeepStreamRelease -and $DeepStreamRelease -notmatch '"'"'^[0-9]+(\.[0-9]+)*
 if ($DeepStreamRelease) {
 throw "Select the local DeepStream $DeepStreamRelease Debian package that HStream $VersionTag requires."' \
     "the lines that read the release the installer was built for"
+  # It arrives as the script's last parameter, and anything but a release
+  # number ends the installation.
+  expect_statement "the parameter the release arrives in" \
+    '    [string]$DeepStreamRelease = ""
+)'
+  expect_statement "the test of the release the installer was built for" \
+    '    if ($DeepStreamRelease -and $DeepStreamRelease -notmatch '"'"'^[0-9]+(\.[0-9]+)*$'"'"') {
+        throw "DeepStreamRelease must be a DeepStream release number (digits and dots)."
+    }'
 
-  # The helper judges the selection, its refusal ends the installation, and
-  # Ubuntu is prepared only after it: one statement after the other, as here.
+  # The helper judges the selection, the one the user made and the HStream
+  # package just downloaded, its refusal ends the installation, and Ubuntu is
+  # prepared only after it: one statement after the other, as here.
   expect_statement "the check of the selection, and what follows it" \
-    '    Write-Stage "Checking the selected DeepStream package against HStream $VersionTag"
+    '    $helperLinux = Get-WslPath $helperWindows
+    $hstreamLinux = Get-WslPath $hstreamDeb
+    $deepstreamLinux = Get-WslPath (Resolve-Path -LiteralPath $DeepStreamDeb).Path
+    Write-Stage "Checking the selected DeepStream package against HStream $VersionTag"
     Invoke-Checked -FilePath $WslExecutable -ArgumentList @(
         "--distribution", $DistroName, "--user", "root", "--", "bash", $helperLinux,
         "--check-artifacts", "--deepstream-deb=$deepstreamLinux", "--hstream-deb=$hstreamLinux"
@@ -95,8 +111,10 @@ throw "Select the local DeepStream $DeepStreamRelease Debian package that HStrea
     Initialize-HStreamDistro
 
     Write-Stage "Installing DeepStream and HStream inside $DistroName"'
-  expect_equal "$(grep -cE '^[[:space:]]*Initialize-HStreamDistro[[:space:]]*$' "${POWERSHELL_SCRIPT}")" 1 \
-    "the places Ubuntu is prepared"
+  # Called from that one place, however a call is written: every line outside
+  # the comments that names the function, less the line that defines it.
+  expect_equal "$(grep -vE '^[[:space:]]*#' "${POWERSHELL_SCRIPT}" | grep -F 'Initialize-HStreamDistro' \
+    | grep -cvxF 'function Initialize-HStreamDistro {')" 1 "the places Ubuntu is prepared"
 
   # An empty selection is tested for before Test-Path is asked: Windows
   # PowerShell 5.1 does not bind an empty path.
@@ -165,28 +183,33 @@ for release in 9.1 9.2 10.3; do
   make_package "${work}/deepstream-${release}.deb" "deepstream-${release}" "${release}.0-1" ""
 done
 
-# PowerShell gets a home of its own and no telemetry.  The two memory settings
-# bound what it reserves, not what it uses: left alone it reserves a quarter of
-# a terabyte of address space, and a test of an edited script is run under an
-# address-space limit.
+# PowerShell gets a home and a temporary directory of its own and no telemetry:
+# its pipes and sockets, and the temporary directories dpkg-deb makes for the
+# helper under it, stay in this test's directory.  What still goes elsewhere
+# is the line PowerShell sends the system log when it starts.  The two memory
+# settings bound what it reserves, not what it uses: left alone it reserves a
+# quarter of a terabyte of address space, and a test of an edited script is
+# run under an address-space limit.
 powershell() {
-  env -i PATH=/usr/bin:/bin HOME="${work}/home" TERM=dumb LANG=C.UTF-8 \
+  env -i PATH=/usr/bin:/bin HOME="${work}/home" TMPDIR="${work}/tmp" TERM=dumb LANG=C.UTF-8 \
     POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_GCRegionRange=0x40000000 MALLOC_ARENA_MAX=2 \
     "${pwsh}" -NoLogo -NoProfile -NonInteractive "$@"
 }
-mkdir "${work}/home"
+mkdir "${work}/home" "${work}/tmp"
 powershell_version="$(powershell -Command '$PSVersionTable.PSVersion.ToString()' 2>&1)" \
   || fail "${pwsh} does not start: ${powershell_version}"
 
 # run_case NAME RELEASE-PACKAGE [HARNESS ARGUMENT...]: one run of the harness in
 # a scenario of its own.  Its RESULT line is in case_result, everything it
 # printed in ${work}/NAME.output, the calls it made in ${work}/NAME/trace.
-# Two settings, each for the next case only: case_installed is the dpkg
-# database the distribution starts with (empty: nothing installed), and
-# case_helper the helper the installer carries (the repository's).
+# Three settings, each for the next case only: case_installed is the dpkg
+# database the distribution starts with (empty: nothing installed),
+# case_helper the helper the installer carries (the repository's), and
+# case_deepstream what an installation leaves of DeepStream (installed).
 case_installed=""
 case_helper="${HELPER}"
+case_deepstream=""
 run_case() {
   local name="$1" package="$2"
   shift 2
@@ -194,6 +217,9 @@ run_case() {
   rm -rf "${scenario}"
   mkdir -p "${scenario}/admin/info" "${scenario}/admin/updates"
   printf '%s' "${case_installed}" >"${scenario}/admin/status"
+  if [[ -n "${case_deepstream}" ]]; then
+    printf '%s\n' "${case_deepstream}" >"${scenario}/deepstream-after-installation"
+  fi
   : >"${scenario}/distro-registered"
   : >"${scenario}/trace"
   powershell -File "${SCRIPT_DIR}/hstream_wsl_test_harness.ps1" \
@@ -204,6 +230,7 @@ run_case() {
   [[ -n "${case_result}" ]] || fail "${name}: the harness printed no result: $(cat "${work}/${name}.output")"
   case_installed=""
   case_helper="${HELPER}"
+  case_deepstream=""
 }
 # trace_line NAME TEXT: the number of the first line of the case's trace that
 # holds TEXT, or nothing.
@@ -321,6 +348,8 @@ while read -r name declared built_for; do
     "dpkg-query --status hstream" \
     "install-hstream-deb --print-deepstream-requirement" \
     "dpkg-query --status deepstream-${declared}" \
+    "Set-HStreamVideoImportDirectory" \
+    "wsl --terminate HStream" \
     "stage: HStream v1.2.3 is installed."
   # That package, whole, and no other.
   expect_equal "$(grep -F 'dpkg-query --status deepstream' "${work}/${name}/trace")" \
@@ -332,6 +361,26 @@ needs-9.2-built-without   9.2   none
 needs-9.2-built-for-9.1   9.2   9.1
 needs-9.1-built-for-9.1   9.1   9.1
 needs-10.3-built-without  10.3  none
+CASES
+
+# An installation that does not leave that package installed fails, and never
+# says that HStream is installed: dpkg has no record of the package, or keeps
+# it as removed with its configuration left behind.
+#   NAME | what became of DeepStream | how the script ends
+while IFS='|' read -r name outcome expected; do
+  case_deepstream="${outcome}"
+  run_case "${name}" "${work}/hstream-needs-9.2.deb" -Selected "${work}/deepstream-9.2.deb" -Release 9.2
+  expect_equal "${case_result}" "RESULT: threw: ${expected}" \
+    "an installation that leaves DeepStream ${outcome}: $(cat "${work}/${name}.output")"
+  expect_order "${name}" \
+    "stage: Installing DeepStream and HStream inside HStream" \
+    "stage: Validating installed packages and launchers" \
+    "install-hstream-deb --print-deepstream-requirement" \
+    "dpkg-query --status deepstream-9.2"
+  expect_absent "${name}" "stage: HStream v1.2.3 is installed." "Set-HStreamVideoImportDirectory" "wsl --terminate"
+done <<'CASES'
+left-absent|absent|Unable to query package deepstream-9.2 inside HStream (exit 1).
+left-removed|removed|Unexpected installed DeepStream package state: deepstream-9.2 deinstall ok config-files 9.2.0-1
 CASES
 
 check_statements
