@@ -61,6 +61,18 @@ class WebPreviewTarget {
   bool Active(GstPad* route, std::uint64_t operation) const;
   // Reset presentation clock bounds only with all routes closed and the
   // encoder/payloader stopped at READY, after retiring signaling.
+  //
+  // This is also where the encoder's device is closed and opened again, and
+  // whoever stops the target has to call it before starting the target again.
+  // An nvv4l2h264enc that has encoded must never be restarted from READY: its
+  // device stays open there, and libcuvidv4l2.so (DeepStream 9.2.0) goes on
+  // with the same NVENC context for it. After every start the library's own
+  // per-stream thread calls cuvidv4l2_reconfig_enc() once, and from then on
+  // that context's encodeConfig points into that thread's stack. Stopping the
+  // stream ends the thread and keeps the device; the next start's
+  // cuvidv4l2_init_enc_context() then writes through the pointer, into
+  // whatever that address is by then: a stack glibc has cached, one another
+  // thread is using, or nothing mapped. Only NULL closes the device.
   bool ResetMediaEpoch();
   bool SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp = {});
   std::optional<PacketFrame> PausedFrame(const std::string& channel, uint64_t operation, std::optional<uint64_t> sequence)
@@ -89,6 +101,7 @@ class WebPreviewTarget {
   bool Probe(GstElement* element, const char* pad, GstPadProbeCallback callback, gpointer data, GDestroyNotify destroy);
   GstElement* bin_{nullptr};
   GstElement* selected_{nullptr};
+  GstElement* encoder_{nullptr};
   GstElement* endpoint_{nullptr};
   GstElement* rtp_gate_{nullptr};
   struct Route {
