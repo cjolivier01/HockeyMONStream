@@ -18,6 +18,9 @@
 # at the commit third_party/deepstream/MANIFEST names; the manifest has that file's hash.
 # The changes are under HockeyMONStream's own licence, which LICENSING.md states.
 
+# This file began as a copy of configs/ds_hockey_app_config.yaml, as that file stood on March 6, 2025.
+# That file's comment says where its text came from, and LICENSING.md has the account.
+
 pretrained-assets:
   - name: ice-rink-mask2former-swin-s
     # Checkpoint redistribution is blocked pending a model-rights record.

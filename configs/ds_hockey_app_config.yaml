@@ -18,6 +18,10 @@
 # at the commit third_party/deepstream/MANIFEST names; the manifest has that file's hash.
 # The changes are under HockeyMONStream's own licence, which LICENSING.md states.
 
+# This file began as a copy of the sample configuration NVIDIA's SDK installs as
+# samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display_int8.yml
+# (DeepStream 7.1.0), which the manifest's commit does not hold. LICENSING.md has the account.
+
 # One-pass stitching can create calibration artifacts while running this main
 # pipeline, so its native calibration models are direct dependencies of this
 # config. Unrelated configs do not inherit these private assets.
