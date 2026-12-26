@@ -4302,13 +4302,23 @@ its message, and the cases after it still run.
   ends the creation.
 - `deepstream_sample_features_test` links NVIDIA's side. It holds that the
   table is registered before `main`; the three custom messages, made by
-  the SDK's own constructors, with the sensor records they add and remove;
-  the converter on the real `nvmsgconv`, by reading its properties back,
-  and its message when the link fails; the broker's sink; the nine values
-  on the real `nvmultiurisrcbin`; the consumers' start and stop through a
-  stand-in adaptor library that writes down what it is called with, where
-  the SDK would load a broker's; and the count of sources after the
-  smart-record hook. Before it stops a consumer it waits until the other
+  the SDK's own constructors, with the sensor records they add and remove,
+  which hold copies of the message's strings and are freed with them when
+  the stream is removed, the graph the application dumps for each, and the
+  performance display's lock left free; what a message that lacks its
+  source's number or its answer is taken for; the configuration's first
+  source among the RTSP sources that still try; the converter on the real
+  `nvmsgconv`, by reading its properties back, and its message when it
+  cannot be made and when the link fails; the broker's sink; the nine
+  values on the real `nvmultiurisrcbin`, with each list the configuration
+  lacks left as the element had it; the consumers' start and stop through
+  a stand-in adaptor library that writes down what it is called with,
+  where the SDK would load a broker's, and that only a consumer that was
+  started is handed to the stop; and the count of sources after the
+  smart-record hook. What the code frees is seen by its own calls of
+  `g_free`: the test's link hands those of the sources the test compiles
+  to the test (`--wrap`), and the sources are compiled as the application
+  compiles them. Before it stops a consumer it waits until the other
   threads of the process sleep. The SDK's broker library joins a
   connection's worker with a lock held that the worker takes once as it
   starts, so a stop that follows a start at once can stand still: one run
@@ -4319,25 +4329,67 @@ its message, and the cases after it still run.
   `hstream-cli` and fails unless the program defines the table, the static
   initialiser that registers it and two functions of the moved code.
 
-**Single edits.** 142. The list of 141 was written before one was run: 29
-of `deepstream_app.cpp` (a call taken out, moved before or behind its
-neighbour, its answer ignored), 34 of the header (a function that does not
-ask, asks without a table or a member, or answers wrongly) and 78 of
-NVIDIA's side (a value not set, a condition turned, a failure passed over,
-an order changed, a row of the table swapped). Each is built into the two
-function-level tests, and each fails one: 63 fail
-`sample_feature_hooks_test` and 82 `deepstream_sample_features_test`, four
-of them both; 122 of those runs end with a failed expectation and 23 in the
-edited code's own fault, a call through a null pointer. Two passed both
-tests when first run, and the test gained a case for each: the run ending
-when every RTSP source gave up although the stream had not ended, and the
-bus watch left in place when every source gave up. The 142nd is of the
-build file and came with the third test: the application's target leaves
-NVIDIA's side out. The two function-level tests pass under it and
-`sample_features_in_program_test` fails. The 141 were run at `c4cd67452`,
-where 140 fail; the last of them at `563904799`, whose tests have one case
-more; the 142nd at `363f37d73`. The list is this unit's own: the shared
-mutator the cut units are to use was not there yet.
+**Single edits.** The list is made by rule, and was made before one was
+run: 268 edits, by the script the cut units share, at `299443ea3`. Every
+place of NVIDIA's side (206 edits) and of the header (45) is edited by each
+of the script's sixteen operators that applies there: the condition of an
+`if` or of a `?:` made true and made false, an operand of `&&` or `||`
+dropped, a `!` dropped, a comparison turned, a `return` in a branch
+removed, a statement that is a call or an assignment deleted, a string
+changed, a `break` removed, a number changed. The lines of
+`deepstream_app.cpp` that this unit touched (17 edits) are edited by the
+fourteen operators the script applies by default. Each edit is built in a
+clone and the three tests are run against it, each under a time limit and
+a memory limit, four at a time at most.
+
+At `299443ea3`, 4 do not build, 204 fail a test, 2 do not end, 51 pass the
+three tests, and 7 pass them with the unedited build's bytes in
+`hstream-cli` and in both test programs. Every edit of the header that
+builds, 41, and every edit of `deepstream_app.cpp` fails
+`sample_feature_hooks_test`. The 60 that no test failed are of NVIDIA's
+side. `deepstream_sample_features_test` gained its cases for them at
+`b65141e84`, and the 53 that had passed or not ended were run again there:
+40 fail, the two that had not ended among them with a failed expectation,
+and 13 pass.
+
+So of the 264 that build, 244 fail a test: 211 with a failed expectation,
+and 33 in the edited code's own fault, which is 31 times a call through a
+null pointer or a use of an element that was not made, and twice the
+unlocking of a mutex that is not locked. The 20 that pass leave what the
+program does as it was, and no check holds them. By line of
+`DeepStreamSampleFeatures.cpp`:
+
+- `:79`, `:80`, `:128`, `:129`, `:282`, `:285`, `:288`: the compiler
+  writes the same program, the same bytes. They are the two destroy
+  functions' own tests for a null record, made false or left without
+  their `return`, which the one caller of each has made already, and
+  three `break`s that fall through to another.
+- `:81`, `:84`, `:130`, `:133`, `:136`: a record's string is freed if it
+  is not null. Made always true, `g_free` is handed a null pointer, which
+  it takes and does nothing with.
+- `:105`, `:158`: a record is taken out and destroyed if the table had it.
+  Made always true, the table is asked to remove a key it does not have,
+  and the destroy function returns at its own test.
+- `:121`: the source's number is stored into the performance display's
+  record a second time, after the whole record was copied.
+- `:238`, `:254`: the `break` after a stream added and after a stream
+  removed. Without it the message is asked whether it is one of the other
+  two, and a message has one name.
+- `:256`, `:259`: whether a message is a reconnect's, and whether the
+  SDK's parser took it. Either made always true leaves the other, and each
+  is true wherever the other is: the parser answers FALSE for a message
+  that is not a reconnect's and for no other.
+- `:343`: the count of consumers is tested before the loop over them.
+  Made always true, a count of zero does not enter the loop.
+
+Before the shared script was there, a list of 142 written by hand was run:
+141 edits of the three files at `c4cd67452` and `563904799`, and one of
+the build file at `363f37d73`. Each fails a test. Two of the 141 had passed
+when first run, and each got a case: the run ending when every RTSP source
+gave up although the stream had not ended, and the bus watch left in place
+when every source gave up. The one of the build file leaves NVIDIA's side
+out of the application's target: the two function-level tests pass under
+it and `sample_features_in_program_test` fails.
 
 **Measure.** Unit 11's head against the head, by the gate every cut shows.
 The base was `9abdec612` when the application was measured and is
@@ -4347,9 +4399,9 @@ compiles: on the RTX 4090's host and on the Jetson `hstream-cli` built at
 the new base and at the head is the same bytes as the two programs that
 the reference run, the sessions and the feature launches ran. The hashes,
 the command lines and the target kinds are of `e993b64b9` and `363f37d73`;
-the two commits after that change the two function-level tests' sources and
-two comments of the build file, and the unit's tests pass at the head on
-both architectures.
+the commits after that change the two function-level tests' sources,
+comments of the build file and one test's link, and the unit's tests pass
+at the last of them, `b65141e84`, on both architectures.
 
 - *Built.* `//...` and `configurator_guard`, at the base from nothing with
   no cache and then at the head, in one clone and one output root, every
@@ -4412,32 +4464,40 @@ both architectures.
   messages on its buses at base and head alike, among 3,263 messages: the
   hook is asked a few tens of times in a run, not once a frame. The
   reference run is the measure.
-- *Tests.* The CUDA suite on the RTX 4090's host, whole, five times as the
-  work went, beside other units' builds. At `363f37d73` 434 pass, 8 are
-  skipped and none fails, the three new tests among the passes. At the old
-  base 428 passed, 1 failed and 8 were skipped; at the code's first commit
-  428, 3 and 8; with the next case of a test 429, 2 and 8; at the merge
-  431, 2 and 8. Of the merge's two, `application_residue_test` failed for
+- *Tests.* The CUDA suite on the RTX 4090's host, whole, seven times as the
+  work went up to `299443ea3`, beside other units' builds. At `363f37d73`
+  434 pass, 8 are skipped and none fails, the three new tests among the
+  passes. At the old base 428 passed, 1 failed and 8 were skipped; at the
+  code's first commit 428, 3 and 8; with the next case of a test 429, 2 and
+  8; at the merge 431, 2 and 8; at `563904799` 433, 1 and 8; at `299443ea3`
+  432, 2 and 8. Of the merge's two, `application_residue_test` failed for
   the list of the files measured together, which the next commit completes.
-  The other failures are six tests, each in one run: `process_diagnostics_test`;
-  `hstream_ui_test`, in one case at the code's first commit and in another
-  at the merge; `stitching_workflow_test` and `runtime_worker_test`;
-  `workflow_controller_test` and `process_guard_deadline_test`. Each is the
-  same program at base and head by its hash, and each waits on a deadline.
-  Alone, five of them pass at both commits every time they were run;
-  `process_diagnostics_test` fails three times of eight at the base and
-  once of eight at the head. `clip_length_test`, the manual GPU test of
-  which frames a bounded run publishes, passes at base and head on the RTX
-  4090, and its ten cases print the same lines at both.
+  The other failures are eight tests, `process_diagnostics_test` in two
+  runs and each other in one: `hstream_ui_test`, in one case at the code's
+  first commit and in another at the merge; `stitching_workflow_test` and
+  `runtime_worker_test`; `workflow_controller_test` and
+  `process_guard_deadline_test`; `scoreboard_selector_test`; and
+  `workflow_dispatch_test`. Each is the same program at base and head by
+  its hash. Alone, seven of them pass at both commits every time they were
+  run; `process_diagnostics_test` fails six times of thirteen at the base
+  and twice of thirteen at the head. `b65141e84` changes one test's source
+  and its link: the unit's three tests and `pipeline_graceful_stop_test`
+  pass there on the RTX 4090's host and natively on the Jetson, and
+  `deepstream_sample_features_test` 200 times in a row.
+  `clip_length_test`, the manual GPU test of which frames a bounded run
+  publishes, passes at base and head on the RTX 4090, and its ten cases
+  print the same lines at both.
   NVIDIA's seven manual tests that reach the code were built at base and
   head: the programs of six are the same bytes, and the seventh,
   `configurator_scoreboard_uri_test`, does not link at either, with the
   same message.
-  Under ROCm, at `363f37d73`, 374 pass, 68 are skipped, the three new
-  tests among them, and none fails, and the target kinds hold in both
-  configurations: a ROCm build has 1,036 of the rules, as at the base, and
-  leaves out six more as NVIDIA's, which are the three tests, two rules of
-  CUDA dependencies and the stand-in library.
+  Under ROCm, at `363f37d73` and again at `b65141e84`, 374 pass, 68 are
+  skipped, the three new tests among them, and none fails, and the target
+  kinds hold in both configurations: a ROCm build has 1,036 of the rules,
+  as at the base, and leaves out six more as NVIDIA's, which are the three
+  tests, two rules of CUDA dependencies and the stand-in library. Every
+  output of the ROCm build at `b65141e84` is the same bytes as at
+  `299443ea3`.
 - *The reference run*, RTX 4090, three runs a side back to back. Standard
   profile: 77.312 fps at the base and 77.253 at the head, with 7,216 MiB of
   device memory at both. Low profile: 68.746 and 68.751, with 5,007 MiB at
@@ -4498,8 +4558,9 @@ both architectures.
   `VideoErrorInfo_OutputBufferUnavailable`, comes where `q` stops it in
   one of eleven `keys` recordings of the base and two of eleven of the
   head. No reference run and no 4K archive were made on the Jetson.
-- *Single edits.* The 142 above: each fails a test of the repository, built
-  into it under a time limit and a memory limit, three at a time.
+- *Single edits.* The 268 above: of the 264 that build, 244 fail a test of
+  the repository and 20 leave the program's behaviour as it was, each
+  named by its line.
 
 Not done here: no AMD side is written, and nothing an AMD build compiles
 changes. [Unit 22](#the-order) links the application without NVIDIA's side
