@@ -60,8 +60,17 @@ def main():
         return 2
     split = arguments.index("--")
     side_path, header_paths, source_paths = arguments[0], arguments[1:split], arguments[split + 1:]
-    side = open(side_path).read()
-    headers = [open(path).read() for path in header_paths]
+    # A file that cannot be read is a failed expectation, not an exception: the test names it and ends.
+    texts = {}
+    for path in [side_path] + header_paths + source_paths:
+        try:
+            with open(path) as file:
+                texts[path] = file.read()
+        except OSError as error:
+            print("FAILED: %s cannot be read: %s" % (path, error), file=sys.stderr)
+            return 1
+    side = texts[side_path]
+    headers = [texts[path] for path in header_paths]
     names = {}
     for answer in answers(side):
         names[answer] = "NVIDIA's side returns it"
@@ -84,7 +93,7 @@ def main():
         failures += 1
     checked = 0
     for path in source_paths:
-        for token, line in tokens(open(path).read()):
+        for token, line in tokens(texts[path]):
             checked += 1
             if token in names:
                 print("FAILED: %s:%d names %s itself (%s): it is to ask the factory table"
