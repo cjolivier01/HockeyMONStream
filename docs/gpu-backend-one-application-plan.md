@@ -2313,11 +2313,22 @@ planned, and no line took 9.2's text. What building it showed:
   sample's order, with every string as written, once the sample's names are
   put to theirs. A fourth builder, for the video-prep element then and for
   the cropper now, holds 58 of the 76 statements of `create_dewarper_bin` in
-  the same way. Those four are 351 of the first version's 936 lines. The
-  other eleven functions follow no function of the samples; one of them,
-  `link_elements`, is the macro `NVGSTDS_LINK_ELEMENT` of the sample's
-  `deepstream_common.h` written as a function. That first version arrived
-  by the move
+  the same way. Those four are 351 of the first version's 936 lines. Four
+  more of the fifteen hold text of the samples. `setup_rgb_nvvm_caps_filter`
+  is the caps block of the two base builders made a function: its five calls
+  are theirs, three of them token for token, and the earlier repository's
+  `dbbd4af` of January 31, 2025 adds it with four statements of the builder
+  that was the dewarper's. `create_hmimagemetamerger_bin` and
+  `create_hmaudio_bin` keep the builders' frame, the `ret` and `done:` lines
+  and the failure message: 9 of the 17 statements of the one and 19 of the
+  102 of the other are `create_dsexample_bin`'s in order with no renaming.
+  `link_elements` is the macro `NVGSTDS_LINK_ELEMENT` of the sample's
+  `deepstream_common.h` written as a function. The other seven, which are
+  the four ghost-pad helpers, `link_audio_pad_to_muxer` and the two pad
+  callbacks, share with the builders only what any such function has:
+  closing braces, `goto done;`, `return ret;` and one `gst_caps_unref`. The
+  base's notice covers all of this text. That first version arrived by the
+  move
   [unit 3](#unit-3-rebuild-the-models-headers) describes, and the owner's
   earlier repository shows the file being made. That repository is private,
   so a reader without it cannot follow what is cited from it. There commit
@@ -2388,7 +2399,9 @@ planned, and no line took 9.2's text. What building it showed:
   `PipelineApp.o`: each at the same address, with the same length, mnemonic
   and relocation, in one immediate operand that is 24 larger. On the Jetson
   it is 103 of 11,479, 88 of 8,616 and 18 of 148,865, each a `mov`. Those
-  are the lines the sources' messages print.
+  are the lines the sources' messages print. The programs and shared objects
+  linked from those objects differ in the same instructions and in their
+  build identifier, the note `.note.gnu.build-id`, and in nothing else.
 - **A control.** A scratch commit, never part of the branch, is the base
   with twenty-four empty lines ahead of each of the three sources and
   nothing else. Its normal build makes the head's objects, byte for byte,
@@ -2413,10 +2426,12 @@ planned, and no line took 9.2's text. What building it showed:
   `NVGSTDS_ERR_MSG_V`, `NVGSTDS_WARN_MSG_V` and `NVGSTDS_INFO_MSG_V` of
   `deepstream_common.h` (`** ERROR: <function:line>: `), through the macros
   `deepstream_dsfieldmask.cpp` makes like them, and through an `assert`
-  where one is compiled in. No file of this repository and none of
-  HockeyMONWeb's matches that shape: the readers of the runner's output
-  anchor records of their own, and where a message is kept it is kept as
-  text.
+  where one is compiled in. `deepstream_app.cpp` also hands its line to
+  GStreamer, in one `GST_CAT_DEBUG` and two `GST_ELEMENT_ERROR`, so the debug
+  text of such a bus error names a line twenty-four larger. No file of this
+  repository and none of HockeyMONWeb's matches either shape: the readers of
+  the runner's output anchor records of their own, and where a message is
+  kept it is kept as text.
 - **Residue.** The script, run on the 72 files of its list together, gives
   the same counts at the head as at the base, with every line of the three
   twenty-four lower: 294 first-commit lines, 290 in
@@ -2431,8 +2446,10 @@ planned, and no line took 9.2's text. What building it showed:
   listed when a run of ten of its tokens is in a first version and in no
   release, so a listed line can hold text that a later commit wrote, and a
   release's text too: by `git blame -w -M` through a graft of the history,
-  134 of the 290 were last written by 51 later commits. In three groups: 20
-  are lines of a
+  134 of the 290 were last written by 51 later commits. The script's tokens
+  are single characters of punctuation, so `; ppc << "" << config->` is a
+  run of ten tokens of the first version, and each later line that adds one
+  more such setting is listed. In three groups: 20 are lines of a
   sample's bin builder with the names changed, 17 of `deepstream_dsexample.c`
   and 3 of `deepstream_dewarper_bin.c`; 45 are whole lines the pinned commit
   has, `}` nineteen times among them; and 225 are the rest, most of them in
@@ -2503,8 +2520,9 @@ planned, and no line took 9.2's text. What building it showed:
 - **Performance, and what does change for NVIDIA.** In the objects of the
   three sources, 206 instructions on x86-64 and 209 on the Jetson load a
   line number that is 24 larger, for a message. Every other instruction and
-  every byte of data of an NVIDIA build is what it was. Nothing can run
-  slower or take more memory for that, and nothing was measured on a GPU.
+  every byte of data in them is what it was, and what is linked from them
+  differs besides only in its build identifier. Nothing can run slower or
+  take more memory for that, and nothing was measured on a GPU.
   The messages of the three sources name lines twenty-four larger.
   `LICENSING.md`, which a package installs as its `copyright`, lists the
   three.
