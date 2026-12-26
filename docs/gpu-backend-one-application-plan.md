@@ -4601,16 +4601,50 @@ out of the application's target: the two function-level tests pass under
 it and `sample_features_in_program_test` fails.
 
 **Measure.** Unit 11's head against the head, by the gate every cut shows.
-The base was `9abdec612` when the application was measured and is
-`e993b64b9` since, which adds unit 11's tests, the pin's hardened tools and
-this document's new layout, and changes no source the application
-compiles: on the RTX 4090's host and on the Jetson `hstream-cli` built at
-the new base and at the head is the same bytes as the two programs that
-the reference run, the sessions and the feature launches ran. The hashes,
-the command lines and the target kinds are of `e993b64b9` and `363f37d73`;
-the commits after that change the two function-level tests' sources,
-comments of the build file and one test's link, and the unit's tests pass
-at the last of them, `b65141e84`, on both architectures.
+The base was `9abdec612` when the application was measured and
+`e993b64b9` after that, which added unit 11's tests, the pin's hardened
+tools and this document's new layout, and changed no source the
+application compiles: on the RTX 4090's host and on the Jetson
+`hstream-cli` built at `e993b64b9` and at the unit's commits up to
+`b65141e84` is the same bytes as the two programs that the reference run,
+the sessions and the feature launches ran. The hashes, the command lines
+and the target kinds below are of `e993b64b9` and `363f37d73`; the commits
+after that change the two function-level tests' sources, comments of the
+build file and one test's link, and the unit's tests pass at the last of
+them, `b65141e84`, on both architectures.
+
+Two merges came after those measures. Unit 11's head moved to `8c8d15ddc`,
+with more cases of its tests and master's changes of the desktop. Master
+`de8b5d316` then brought changes of sources the application compiles: the
+browser session's reset at a seek, the Jetson's conversion for its 8-bit
+archives, and the game's storage. The unit's change against unit 11's head
+with master is the change it was, by its patch id, and on x86-64 the
+objects of its two sources are the same bytes as before the merges, at the
+merged base and at the merged head alike. Measured again there:
+
+- the outputs, in the same roots: on x86-64 9,039 of the merged base's
+  9,068 are the same bytes at the merged head, and the 29 that differ and
+  the 52 only the head has are the files they were; the 1,894 compile
+  command lines both have are identical; under ROCm 8,449 of 8,459 are the
+  same bytes, and the ten that differ are the ten below;
+- the tests: the CUDA suite, 436 pass, 8 are skipped and none fails; the
+  ROCm test set, 374 pass, 70 are skipped and none fails, with 1,037 of the
+  rules in a ROCm build at the merged base and head alike; the unit's
+  three tests and `pipeline_graceful_stop_test` natively on the Jetson;
+- the reference run, with the merged base and head launched in turn, six
+  rounds, beside other jobs on the host and on the device: the median of a
+  side's six runs is 77.24 fps at the base and 77.30 at the head in the
+  standard profile, and 67.87 and 68.82 in the low one. A side's best run
+  is 77.465 and 77.399, and 68.893 and 68.895. Eight of the 24 runs, five
+  of the base and three of the head, are 0.7 to 12.7 fps under their side's
+  best, and the other sixteen within 0.32 of it. Three runs a side back to
+  back, as the run's own comparison takes them, are within its budget in
+  both profiles: 68.671 fps and 68.658 in the low one, and 70.790 and
+  75.169 in the standard one, where another program held 8,466 MiB of the
+  device as the first run began.
+
+The Jetson's tables, the sessions and the feature launches were not made
+again: master's changes are in base and head alike there.
 
 - *Built.* `//...` and `configurator_guard`, at the base from nothing with
   no cache and then at the head, in one clone and one output root, every
@@ -4681,9 +4715,9 @@ at the last of them, `b65141e84`, on both architectures.
   8; at the merge 431, 2 and 8; at `563904799` 433, 1 and 8; at `299443ea3`
   432, 2 and 8. Of the merge's two, `application_residue_test` failed for
   the list of the files measured together, which the next commit completes.
-  The other failures are eight tests, `process_diagnostics_test` in two
-  runs and each other in one: `hstream_ui_test`, in one case at the code's
-  first commit and in another at the merge; `stitching_workflow_test` and
+  The other failures are eight tests: `process_diagnostics_test` in two
+  runs; `hstream_ui_test`, in one case at the code's first commit and in
+  another at the merge; `stitching_workflow_test` and
   `runtime_worker_test`; `workflow_controller_test` and
   `process_guard_deadline_test`; `scoreboard_selector_test`; and
   `workflow_dispatch_test`. Each is the same program at base and head by
