@@ -32,8 +32,12 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   browser controls and service database models. `common/ProcessGuard` owns each
   task's descendants; descriptor-bound execution and kernel retirement receipts
   precede artifact adoption. `compute-files-v1` resolves explicitly requested
-  installed paths on compute and exposes canonical hashes for qualification;
-  later sessions retain those exact pins across dispatcher OS differences.
+  installed paths on compute and exposes canonical hashes. The web service's
+  ordinary sessions name no computer: the one Slurm gives them resolves its own
+  installed paths, whatever OS build the dispatcher runs, and the request pins
+  only what the service admitted itself, such as the calibration baseline. A
+  frozen profile's sessions send the hashes and node set its registry names
+  instead.
   See `docs/runtime-worker.md`.
   Mailbox polling forces directory metadata revalidation at the configured poll
   rate so NFS cached misses cannot hide commands or cancellation markers.
