@@ -69,9 +69,17 @@ The `cancel` marker, a signal, expired controller lease or expired session cause
 bounded descendant retirement. The heartbeat is an execution lease, not user
 authentication. Controllers own user authorization and must keep these directories
 inaccessible to other accounts.
-Lease reads consume a stable opened snapshot across atomic replacement; token
-and increasing-sequence checks still apply. Immutable protocol documents retain
-strict pathname and inode checks.
+Lease and cancellation-watch reads take the document as it stood when they
+opened it; token and increasing-sequence checks still apply. A local filesystem
+keeps that version readable after its writer renames a new one over it. An NFS
+server may not: `open`, `fstat` or `read` of the replaced file then answers
+`ESTALE` (`ENOENT` at `open`, between the two names). It happens most when the
+controller and the worker run on one host, where a lease replaced once a second
+ended two renders in three within twelve minutes; on separate hosts it is rarer
+and still possible. Such a read is skipped, not fatal: the next poll reads the
+document that replaced it, and a lease that cannot be read at all still expires
+after `client_timeout_ms`. Immutable protocol documents retain strict pathname
+and inode checks.
 
 Operations:
 

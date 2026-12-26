@@ -88,12 +88,29 @@ void WriteAll(int descriptor, const std::string& value) {
     offset += count;
   }
 }
+// A snapshot is read from a file its writer replaces by rename. A local
+// filesystem keeps the version this reader opened. An NFS server need not:
+// once the name points at the new file, open, fstat and read on the old one
+// can answer ESTALE, and a lookup between the two names ENOENT. That read
+// saw no document at all, which is not the same as seeing a wrong one.
+struct Replaced : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+[[noreturn]] void Unreadable(bool snapshot, int error, const std::string& message) {
+  if (snapshot && (error == ESTALE || error == ENOENT))
+    throw Replaced(message);
+  throw std::runtime_error(message);
+}
 std::string Read(const fs::path& path, size_t maximum = kDocumentLimit, bool snapshot = false) {
-  Fd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+  const int descriptor = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (descriptor < 0)
+    Unreadable(snapshot, errno, std::strerror(errno));
+  Fd fd(descriptor);
   struct stat info {};
+  if (::fstat(fd.value, &info) != 0)
+    Unreadable(snapshot, errno, "Invalid bounded regular file: " + path.string());
   Require(
-      ::fstat(fd.value, &info) == 0 && S_ISREG(info.st_mode) && info.st_size >= 0 &&
-          static_cast<uint64_t>(info.st_size) <= maximum,
+      S_ISREG(info.st_mode) && info.st_size >= 0 && static_cast<uint64_t>(info.st_size) <= maximum,
       "Invalid bounded regular file: " + path.string());
   std::string result;
   std::array<char, 65536> buffer;
@@ -101,7 +118,8 @@ std::string Read(const fs::path& path, size_t maximum = kDocumentLimit, bool sna
     const auto count = ::read(fd.value, buffer.data(), buffer.size());
     if (count < 0 && errno == EINTR)
       continue;
-    Require(count >= 0, "Cannot read protocol document");
+    if (count < 0)
+      Unreadable(snapshot, errno, "Cannot read protocol document");
     if (!count)
       break;
     result.append(buffer.data(), count);
@@ -109,16 +127,26 @@ std::string Read(const fs::path& path, size_t maximum = kDocumentLimit, bool sna
   }
   struct stat after {
   }, named{};
+  if (::fstat(fd.value, &after) != 0)
+    Unreadable(snapshot, errno, "Protocol file changed while reading");
   Require(
-      ::fstat(fd.value, &after) == 0 && after.st_dev == info.st_dev && after.st_ino == info.st_ino &&
-          after.st_size == info.st_size && after.st_mtim.tv_sec == info.st_mtim.tv_sec &&
-          after.st_mtim.tv_nsec == info.st_mtim.tv_nsec &&
+      after.st_dev == info.st_dev && after.st_ino == info.st_ino && after.st_size == info.st_size &&
+          after.st_mtim.tv_sec == info.st_mtim.tv_sec && after.st_mtim.tv_nsec == info.st_mtim.tv_nsec &&
           (snapshot ||
            (::lstat(path.c_str(), &named) == 0 && after.st_ctim.tv_sec == info.st_ctim.tv_sec &&
             after.st_ctim.tv_nsec == info.st_ctim.tv_nsec && named.st_dev == info.st_dev &&
             named.st_ino == info.st_ino)),
       "Protocol file changed while reading");
   return result;
+}
+// The document as it stood when this read opened it, or nothing when the
+// file was replaced under the read. The caller reads again at its next poll.
+std::optional<std::string> Snapshot(const fs::path& path, size_t maximum) {
+  try {
+    return Read(path, maximum, true);
+  } catch (const Replaced&) {
+    return std::nullopt;
+  }
 }
 void Atomic(const fs::path& path, const Json& document) {
   const auto text = document.Dump();
@@ -561,7 +589,10 @@ class Worker {
             : Confined(name, false);
         if (!Published(path))
           continue;
-        const auto value = Json::Parse(Read(path, 4096, true));
+        const auto document = Snapshot(path, 4096);
+        if (!document)
+          continue;
+        const auto value = Json::Parse(*document);
         const auto match = watch.Get("match");
         Require(!match.Keys().empty(), "Cancellation watch needs an exact binding");
         bool matches = true;
@@ -576,14 +607,19 @@ class Worker {
     Require(Clock::now() < deadline_, "Runtime session deadline exceeded");
     if (lease_started_ && client_ms_) {
       if (Published(root_ / "client.json")) {
-        // Atomic lease replacement may unlink the opened version. Its stable
-        // bytes remain a valid snapshot; token and sequence still fence it.
-        const auto client = Json::Parse(Read(root_ / "client.json", 4096, true));
-        Require(client.Text("token") == token_, "Controller lease binding changed");
-        const auto sequence = client.Integer("sequence", 0, INT64_MAX);
-        if (sequence > client_sequence_) {
-          client_sequence_ = sequence;
-          last_client_ = Clock::now();
+        // Atomic lease replacement may unlink the opened version. Where its
+        // bytes stay readable they are a valid snapshot; token and sequence
+        // still fence it. Where they do not, this poll renews nothing: the
+        // next one reads the lease that replaced it, and a controller that
+        // has stopped writing still loses the lease below.
+        if (const auto document = Snapshot(root_ / "client.json", 4096)) {
+          const auto client = Json::Parse(*document);
+          Require(client.Text("token") == token_, "Controller lease binding changed");
+          const auto sequence = client.Integer("sequence", 0, INT64_MAX);
+          if (sequence > client_sequence_) {
+            client_sequence_ = sequence;
+            last_client_ = Clock::now();
+          }
         }
       }
       Require(Clock::now() - last_client_ < std::chrono::milliseconds(client_ms_), "Controller lease expired");

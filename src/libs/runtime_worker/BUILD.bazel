@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:defs.bzl", "py_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/runtime_worker"
@@ -21,9 +21,22 @@ cc_library(
     linkopts = ["-lcurl"],
 )
 
+# Preloaded by the test to make reads of one file answer ESTALE, as an NFS
+# server does for a file replaced under its reader.
+cc_binary(
+    name = "stale_read_shim.so",
+    testonly = True,
+    srcs = ["StaleReadShim.c"],
+    linkopts = ["-ldl"],
+    linkshared = True,
+)
+
 py_test(
     name = "runtime_worker_test",
     srcs = ["WorkerTest.py"],
     main = "WorkerTest.py",
-    data = ["//src/apps/hstream-runtime-worker:hstream-runtime-worker"],
+    data = [
+        ":stale_read_shim.so",
+        "//src/apps/hstream-runtime-worker:hstream-runtime-worker",
+    ],
 )
