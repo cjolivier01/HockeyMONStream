@@ -7397,6 +7397,23 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
       continue;
     }
     const bool mobile = type == sink_schema::kEncodeProgramMobileFile;
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+    // The Jetson's converter does not make every reduction (EncoderDimensions.h), and its refusal is a run that
+    // makes no frame. Where the Program's size is known already, a derived copy it would refuse fails the
+    // launch here, by name; the converter's CAPS probe refuses whatever is only known later.
+    if (is_enabled(sink) && (mobile || type == sink_schema::kEncodeProgram4KFile)) {
+      const auto program = pipeline["hmplaycropper"];
+      const auto refusal = hm::derived_copy_refusal(
+          get_node_value<guint>(program, "output-width", 0),
+          get_node_value<guint>(program, "output-height", 0),
+          mobile ? get_node_value<guint>(sink, "max-output-width", 0) : 3840U,
+          mobile ? get_node_value<guint>(sink, "max-output-height", 0) : 2160U);
+      if (refusal)
+        return absl::InvalidArgumentError(
+            std::string(mobile ? "video_out.program_mobile.max_width and max_height" : "The 4K Program copy") +
+            " cannot be made from this Program: " + *refusal);
+    }
+#endif
     if (!mobile && (!prefer_h264 || !is_enabled(sink)))
       continue;
     if (!mobile && type != sink_schema::kEncodeFile && type != sink_schema::kEncodeProgram4KFile)
