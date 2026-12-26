@@ -653,7 +653,7 @@ in it.
 #### What the numbers are not
 
 The lists are where a unit starts, and each is off in a known way. The
-figures are of the 72 listed files, measured with `--upstream`.
+figures are of the 73 listed files, measured with `--upstream`.
 
 - **The first-commit list holds lines the first commit did not write
   whole.** A line is counted when a run of its tokens was a first
@@ -671,12 +671,14 @@ figures are of the 72 listed files, measured with `--upstream`.
   So a first-version line whose only text that no release has is inside a
   string, or that is a comment, is not in the first-commit list: the script
   counts the one as a release's and the other not at all. The second list
-  is the script's answer, and its totals over the 72 files, measured with
-  `--upstream`, are these. 45 code lines in 10 files differ from a
+  is the script's answer, and its totals over the 73 files, measured with
+  `--upstream`, are these. 47 code lines in 11 files differ from a
   release's line only inside a string: 29 in `deepstream_dsfieldmask.cpp`,
   such as `bin->bin = gst_bin_new("hmstitcher_bin");`, 4 in
   `gstdsfieldmask.cpp`, 3 in the sink bin, 2 each in
-  `deepstream_common.cpp` and `WebRtcSignaling.cpp`, and one each in
+  `deepstream_common.cpp`, `WebRtcSignaling.cpp` and
+  `DeepStreamBackendIdentity.cpp`, whose 2 are `#include` lines, and
+  one each in
   `deepstream_dsexample_yaml.cpp`, `deepstream_primary_gie_bin.cpp`,
   `deepstream_config_yaml.h`, whose `#include "deepstream_dsfieldmask.h"`
   the review of the plan's unit 3 found, the source bin and
@@ -689,11 +691,12 @@ figures are of the 72 listed files, measured with `--upstream`.
   their statement alone, each by itself text a release has: 17 in
   `gstdsfieldmask.cpp`, 9 in `deepstream_primary_gie_bin.cpp`, where the
   caps filter's call has them, and 3 in `deepstream_dsfieldmask.cpp`. Of
-  those 91 code lines the other lists count 82 as a release's. 183 comment
-  lines in 12 files stand in a first version and in no release, 48 of them
-  in `deepstream_dsfieldmask.h` and 76 in the two configuration files, and
+  those 93 code lines the other lists count 84 as a release's. 192 comment
+  lines in 13 files stand in a first version and in no release, 48 of them
+  in `deepstream_dsfieldmask.h`, 76 in the two configuration files and
+  9 in `DeepStreamBackendIdentity.cpp`, and
   5 comment lines in 3 files hold code of a first version, as lines 86 and
-  88 of `deepstream_config.h` do. No line of the 72 files is marked for a
+  88 of `deepstream_config.h` do. No line of the 73 files is marked for a
   comment that holds such code beside code that is listed.
 
   What the second list is not. It holds text to the file's own first
