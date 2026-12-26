@@ -61,6 +61,11 @@ use those copies under the terms they received.
   `src/apps/apps-common/deepstream_dsfieldmask.cpp`. None of the three
   carried a notice. Each descends from a sample of NVIDIA's and is built on
   the sample file it came from. They are listed in the same table.
+- `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` holds the sample
+  application's optional features, which were split out of
+  `deepstream_app.cpp`. It is built on the file that source is built on,
+  the sample's `deepstream_app.c`, opens with the same notice, and is
+  listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -165,6 +170,15 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
+`DeepStreamSampleFeatures.cpp` is a fourth source built on one of those
+three files. It was split out of `deepstream_app.cpp` and holds the sample
+application's optional features that source had: the handling of the SDK's
+stream messages, the message converter and the broker's sink, the
+cloud-to-device messages, and what the application sets on
+`nvmultiurisrcbin` and tears down of smart record. Its base is
+`deepstream_app.c`, and two lines of the manifest name that file with one
+hash.
+
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
@@ -246,6 +260,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | `src/apps/common/src/deepstream_tiled_display_bin.c` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
+| `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/deepstream_app.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
