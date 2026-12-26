@@ -35,8 +35,8 @@ Master has moved since, to `1f95d3794` of December 26, 2026 when this
 paragraph was last brought up to date. A unit after that says in its own
 section what it changes in the files measured here, and this paragraph is
 not changed for it: a cut, units 11 to 21, takes lines out of one or more
-of the four shared files, and its section has a table of where a line
-stands since.
+of the four shared files, and its section, once the cut is built, has a
+table of where a line stands since.
 After `a565d5625` and up to that commit two changes reach the four shared
 files.
 [Unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
@@ -90,16 +90,17 @@ into the repository.
 ## What is built
 
 One entry for each of the 34 units, under its number in
-[the order](#the-order). This list is the one place that says which units
-are built: `AGENTS.md`, [the parity design](gpu-backend-parity-design.md)
-and [what the ROCm build does](amd-gpu.md) point here, and what the last two
+[the order](#the-order). This list says which units are built, and nothing
+else is kept up to date with them: `AGENTS.md`,
+[the parity design](gpu-backend-parity-design.md) and
+[what the ROCm build does](amd-gpu.md) point here, and what the last two
 tell of the units ends with the eight built by December 25, 2026.
 
 A unit's pull request changes its own entry, between the blank lines around
 it, and its own section under [the order](#the-order), in place of the
 paragraph that says "Not built". Two units' entries and sections merge
-without a conflict, in either order. An entry of a cut, units 11 to 21,
-names the header its seam is.
+without a conflict, in either order. The entry of a cut, units 11 to 21,
+names the header its seam is once the cut is built.
 
 So that two units do not meet anywhere else in this document, a unit from 8
 on leaves these as they are, and says what it has to say of them in its own
@@ -142,23 +143,23 @@ hand.
 
 - **Unit 4** ([rebuild the parsers](#unit-4-rebuild-the-parsers)) is built.
   It rebuilt the application's nineteen configuration parsers on the pinned
-  commit's files in the same way. Six of the parsers print line numbers in
+  commit's files, as unit 3 rebuilt the headers. Six of the parsers print line numbers in
   their messages, and those are larger now, so in an NVIDIA build their
   objects changed, and with them the archives, shared objects and programs
   that hold one, `hstream-cli` among them, and nothing else that a compiler
   or a linker makes.
 
 - **Unit 5** ([rebuild the helpers and small bins](#unit-5-rebuild-the-helpers-and-small-bins)) is built.
-  It rebuilt thirteen more sources of `src/apps/apps-common` the same way,
-  each on the sample's source of its name (three helpers, eight of the
+  It rebuilt thirteen more sources of `src/apps/apps-common` on the pinned
+  commit's files, each on the sample's source of its name (three helpers, eight of the
   sample's bins, the detector's and the tracker's bins), and took the tag
   off `WebRtcSignaling.cpp`, which was split out of the sink bin and shares
   with the sample's sink bin only lines any C file can have. That it has no
   base is the plan's own choice, not one of the ten, and the owner's to
   overrule. The line numbers that
   eleven of the thirteen print in their messages are twelve more, and
-  nothing else in an NVIDIA build's objects changed. 8 files carried the tag
-  after that.
+  nothing else in an NVIDIA build's objects changed. With units 4 and 5 both
+  built, 8 files carried the tag.
 
 - **Unit 6** ([the three application sources](#unit-6-the-three-application-sources)) is built.
   It recorded three sources of the application that carried no notice,
@@ -170,7 +171,7 @@ hand.
   `deepstream_dsfieldmask.cpp` is built on `deepstream_dsexample.c`, the bin
   builder it began as, though one of its functions follows the dewarper's
   builder and the residue script finds `deepstream_dewarper_bin.c` closest;
-  that base too is the plan's own choice, not one of the ten, and the
+  that base is the plan's own choice as well, not one of the ten, and the
   owner's to overrule.
 
 - **Unit 7** ([the structural files](#unit-7-the-structural-files)) is built.
