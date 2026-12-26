@@ -25,6 +25,16 @@ exports_files(
     visibility = ["//third_party/deepstream:__pkg__"],
 )
 
+# The application's two configuration parsers, built on NVIDIA's files and
+# recorded and exported in the same way.
+exports_files(
+    [
+        "deepstream_app_config_parser.cpp",
+        "deepstream_app_config_parser_yaml.cpp",
+    ],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)
+
 HSTREAM_CLI_SRCS = glob(
     [
         "*.cpp",

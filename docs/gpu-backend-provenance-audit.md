@@ -54,6 +54,9 @@ header among them
 Sixteen more, all headers, no longer carry the tag since
 [unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
 each is built on a file of that commit and opens with that file's notice.
+Fifteen more, all configuration parsers, no longer carry it since
+[unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers),
+in the same way.
 Fourteen more, all sources, no longer carry it since
 [unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins):
 thirteen are built on their files of that commit, and `WebRtcSignaling.cpp`
@@ -298,6 +301,20 @@ on that file. That is the plan's own choice: it is not one of the ten and
 rests on no word of the owner's, and it is his to overrule. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
+Unit 4 changed nineteen configuration parsers the same day: the sixteen
+YAML parsers of `src/apps/apps-common/deepstream-yaml`, the key-file parser
+beside them and the application's two. Each is built on its file of the
+pinned 9.2 commit in the same way, and
+[LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them. Fifteen
+were tagged and four carried no notice. Two lines of them took the pinned
+commit's text, and the report's shares move for those two files alone;
+nothing else below a notice changed. That unit's description lists what
+the history cannot show being written in the nineteen, and beside it the
+first-version lines that the report's measure cannot tell from a release's.
+There are five. One differs from a release's line only inside a string and
+two by one token. Two are a test and an assignment that no release has as
+a line; with string contents emptied, each of their tokens stands in a run
+of ten that some file of the pinned commit has.
 Unit 5 changed fourteen sources the same day. Thirteen are built on their
 files of the pinned 9.2 commit, `src/apps/common/src/NAME.c`, in the way the
 headers are, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias)

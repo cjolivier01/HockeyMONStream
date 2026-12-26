@@ -194,12 +194,16 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Forty-seven files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Thirty-three are `rebuilt`: sixteen headers and
-thirteen sources there, `src/apps/hstream-cli/deepstream_app.h`, and three
-more sources. Two of the headers are built on one base,
-`src/apps/common/includes/deepstream_dsexample.h`: the header of that name
-and `deepstream_dsfieldmask.h`. Each of the thirteen sources is built on the
+line. Sixty-eight files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Fifty-four are `rebuilt`. Seventeen of
+those are headers: sixteen there and
+`src/apps/hstream-cli/deepstream_app.h`. Two of the headers are built on
+one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
+that name and `deepstream_dsfieldmask.h`. Nineteen are configuration
+parsers: the sixteen sources of `src/apps/apps-common/deepstream-yaml`,
+`deepstream_config_file_parser.cpp` beside them, and the application's
+`deepstream_app_config_parser.cpp` and `deepstream_app_config_parser_yaml.cpp`.
+Thirteen are other sources of `src/apps/apps-common`, each built on the
 source of its name under `src/apps/common/src`.
 Three more are sources that carried no notice.
 `src/apps/apps-common/deepstream_dsfieldmask.cpp` has no file of its name
@@ -208,8 +212,18 @@ bin builder it began as, which is `deepstream_dsexample.cpp`'s base too; one
 of its functions follows the builder of `deepstream_dewarper_bin.c`, and a
 line names one base. `src/apps/hstream-cli/deepstream_app.cpp` and
 `PipelineApp.cpp` beside it are built on the sample application's
-`deepstream_app.c` and `deepstream_app_main.c`.
-`LICENSING.md` names each with its upstream path.
+`deepstream_app.c` and `deepstream_app_main.c`. `LICENSING.md` names each
+with its upstream path.
+
+The other two `rebuilt` lines are for configuration files:
+`configs/ds_hockey_app_config.yaml` and
+`configs/ds_hockey_configure_stitching.yaml`, the structural files the
+application parses. Both are recorded with one sample configuration of the
+commit, so the two lines name one upstream path and record one hash. Each
+opens with that file's notice and the comment that names it, as `#` lines.
+A third comment in each says where its text began, which is not that file:
+the check reads a file's first two comments and holds nothing of a third.
+`LICENSING.md` says why the recorded base is the plan's choice.
 
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's
@@ -316,7 +330,8 @@ whole. The first is refused where the file is still at hand, in a checkout,
 and not only where a test fails to find it. A file named there is exported
 by its own package, or Bazel does not load the test.
 `src/apps/apps-common` and `src/apps/hstream-cli` export the listed files to
-this package and to no other.
+this package and to no other. `configs` exported its files to every package
+before two of them were listed, and still does.
 
 A `replaces` file is written by `--upstream` and by nothing else. It keeps
 upstream's layout, which is not `.clang-format`'s, and upstream's last byte:
@@ -349,7 +364,7 @@ that the first is the base's notice byte for byte. Nothing holds that the
 base a file names is the right one: a file whose line and whose comment both
 name another file of the commit, with that file's hash, passes both.
 `clang-format`
-with this repository's style leaves both as they are in the thirty-three listed,
+with this repository's style leaves both as they are in the fifty-two C++ files listed,
 so a rebuilt file has no line in `.clang-format-ignore`. It has none in
 `.gitattributes` either: its line ends are not held. A checkout that
 converts them still passes `--check`, and `--compare` then names the file,

@@ -834,6 +834,8 @@ absl::Status pause_pipeline_for_model_initialization(
   constexpr auto kModelInitializationTimeout = std::chrono::minutes(15);
   constexpr auto kCancellationTimeout = std::chrono::seconds(5);
   constexpr GstClockTime kPollInterval = 100 * GST_MSECOND;
+  // get_state reports a failed preroll before the error that failed it is on the bus.
+  constexpr GstClockTime kFailureErrorWait = GST_SECOND;
   const auto initialization_budget = test_timeout_ms
       ? std::chrono::milliseconds(test_timeout_ms)
       : std::chrono::duration_cast<std::chrono::milliseconds>(kModelInitializationTimeout);
@@ -856,7 +858,7 @@ absl::Status pause_pipeline_for_model_initialization(
       return absl::CancelledError("Pipeline initialization interrupted");
     }
     if (result == GST_STATE_CHANGE_FAILURE) {
-      return hm::gst::PipelineStartupFailure(pipeline, "Pipeline failed while initializing models");
+      return hm::gst::PipelineStartupFailure(pipeline, "Pipeline failed while initializing models", kFailureErrorWait);
     }
     // Initial seek blockers can hold preroll until both decoded camera pads
     // exist. The bus watch is not dispatched until playPipelines() starts the
