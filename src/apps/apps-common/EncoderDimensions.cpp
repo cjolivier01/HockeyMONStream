@@ -176,21 +176,66 @@ std::optional<EncoderDimensionLimits> query_encoder_dimensions(GstElement* encod
   return limits;
 }
 
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+namespace {
+
+// The Jetson only. At the CAPS, before the fitting probe: a conversion that VIC does not take is refused by
+// name, as an error on the bus. EncoderDimensions.h has what VIC takes and what happens otherwise.
+GstPadProbeReturn refuse_what_vic_does_not_take(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto* state = static_cast<DimensionProbe*>(data);
+  GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
+    return GST_PAD_PROBE_OK;
+  GstCaps* input_caps = nullptr;
+  gst_event_parse_caps(event, &input_caps);
+  const GstStructure* input = gst_caps_get_structure(input_caps, 0);
+  gint width = 0;
+  gint height = 0;
+  if (!gst_structure_get_int(input, "width", &width) || !gst_structure_get_int(input, "height", &height) ||
+      width <= 0 || height <= 0)
+    return GST_PAD_PROBE_OK;
+  // A frame that does not fit the encoder at all is the fitting probe's to refuse.
+  const auto fitted = fit_encoder_dimensions(width, height, state->limits);
+  if (!fitted || vic_converts(width, height, fitted->first, fitted->second))
+    return GST_PAD_PROBE_OK;
+  GST_ELEMENT_ERROR(
+      state->caps_filter,
+      STREAM,
+      FORMAT,
+      ("Archive cannot be converted: %s", vic_refusal(width, height, fitted->first, fitted->second).c_str()),
+      ("Input %dx%d; encoder range %ux%u to %ux%u",
+       width,
+       height,
+       state->limits.min_width,
+       state->limits.min_height,
+       state->limits.max_width,
+       state->limits.max_height));
+  return GST_PAD_PROBE_DROP;
+}
+
+} // namespace
+#endif
+
 bool install_encoder_dimension_limit(
     GstElement* converter,
     GstElement* caps_filter,
     const EncoderDimensionLimits& limits,
     bool main10) {
-#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-  // Jetson's CUDA converter cannot convert RGB10A2/BGR10A2 surface arrays.
-  // VIC handles both that color conversion and the resize without CPU readback.
-  g_object_set(converter, "compute-hw", main10 ? 2 : 1, nullptr);
-#else
-  g_object_set(converter, "compute-hw", 1, nullptr);
-#endif
+  // The same converter for both depths; EncoderDimensions.h says which one each platform has, and why.
+  (void)main10;
+  g_object_set(converter, "compute-hw", archive_converter_compute_hw(kArchiveConverterOnJetson), nullptr);
   GstPad* sink = gst_element_get_static_pad(converter, "sink");
   if (!sink)
     return false;
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+  auto* refusal = new DimensionProbe{GST_ELEMENT(gst_object_ref(caps_filter)), limits};
+  gst_pad_add_probe(
+      sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, refuse_what_vic_does_not_take, refusal, [](gpointer data) {
+        auto* refusal = static_cast<DimensionProbe*>(data);
+        gst_object_unref(refusal->caps_filter);
+        delete refusal;
+      });
+#endif
   auto* state = new DimensionProbe{GST_ELEMENT(gst_object_ref(caps_filter)), limits};
   const auto probe =
       gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, update_dimensions, state, [](gpointer data) {
