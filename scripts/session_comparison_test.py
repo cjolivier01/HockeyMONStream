@@ -4857,6 +4857,12 @@ class Recorder(StandIn):
         os.environ["HSTREAM_CALIBRATION_PENDING"] = "1"
         self.addCleanup(os.environ.pop, "HM_CONFIG_ROOT")
         self.addCleanup(os.environ.pop, "HSTREAM_CALIBRATION_PENDING")
+        # Where the caller's shell looks for libraries and plugins is the caller's: the application is given none
+        # of it, so it loads the same libraries whatever shell its recorder was started from.
+        callers = {"LD_LIBRARY_PATH": "/a/callers/libraries", "GST_PLUGIN_PATH": "/a/callers/plugins", "PYTHONPATH": "/a/callers/modules"}
+        patched = unittest.mock.patch.dict(os.environ, callers)
+        patched.start()
+        self.addCleanup(patched.stop)
         session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], environment={"HSTREAM_RENDER_AUDIO_MUTED": "0"})
         value, _ = self.record(session)
         seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
@@ -4897,6 +4903,23 @@ class Recorder(StandIn):
                 self.assertNotIn(home + "/", given + "/", name)
                 self.assertNotIn(tool, given, name)
         self.assertEqual(value["environment"], {name: given for name, given in environment.items() if name not in ("PWD", "LC_CTYPE")})
+        # The recording holds the application's whole environment, name by name: the caller's library path is
+        # not in it, and nothing in it holds a word of the caller's three.
+        for name, given in callers.items():
+            self.assertNotIn(name, environment)
+            self.assertNotIn(name, value["environment"])
+            self.assertNotIn(given, json.dumps(value["environment"]))
+
+    def test_an_application_whose_recorder_is_gone_before_the_kernel_was_asked_is_not_started(self):
+        # What runs before the application asks the kernel to kill the process when its recorder dies. A
+        # recorder that died before the kernel was asked shows in the parent the process has by then: the
+        # application is not started, and the process ends with 127.
+        ran = self.directory / "ran"
+        for recorder, status, started in ((os.getpid(), 0, True), (1, 127, False)):
+            with self.subTest(recorder=recorder):
+                ran.unlink(missing_ok=True)
+                process = subprocess.Popen(["/bin/sh", "-c", f'echo ran > "{ran}"'], preexec_fn=sessions.before_the_application(recorder))
+                self.assertEqual((process.wait(10), ran.exists()), (status, started))
 
     def test_the_application_has_a_home_of_its_own_that_is_new_for_every_recording(self):
         session = self.session(self.PLAY + [{"send": "q"}, {"exit": 20}], arguments=("--enable-sinks=FAKE", "--stand-in=write-home"))
@@ -5921,13 +5944,15 @@ class ToldToEnd(StandIn):
 
     def test_a_recorder_that_is_killed_takes_its_application_with_it(self):
         # Nothing of the recorder runs after SIGKILL: the kernel ends the application, which the recorder asked
-        # it to do when it started it. The application here hangs, so nothing else would end it: it writes
-        # nothing into the pipe the recorder no longer reads, and refuses every signal it can. The recording has
-        # no recording.json, and is read as one that did not finish. The application could not give up its
-        # claim: the next recording says that it found one, and starts from the fixture.
+        # it to do when it started it. The application here hangs, and the recording's guard is killed first,
+        # as by a kill of everything a caller started, so nothing else would end it: it writes nothing into the
+        # pipe the recorder no longer reads, and refuses every signal it can. The recording has no
+        # recording.json, and is read as one that did not finish. The application could not give up its claim:
+        # the next recording says that it found one, and starts from the fixture.
         # A launch from a command line: the application asks the kernel for nothing of its own.
         steps = [{"wait": "Pipeline running$", "within": 20}, {"idle": 0.3}] + self.NEVER
-        self.assertEqual(self.killed(steps, "hang", desktop=False, said="step 2 "), [], "the application outlived the recorder")
+        self.assertEqual(self.killed(steps, "hang", desktop=False, said="step 2 ", with_its_guard=True), [],
+                         "the application outlived the recorder")
         self.assertFalse((self.directory / "out/told/1" / sessions.RECORDING).exists())
         recording, output = sessions.read_recording(self.directory / "out/told/1")
         self.assertEqual((recording["end"], recording["session"]["name"]), (sessions.UNFINISHED, "told"))

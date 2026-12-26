@@ -421,7 +421,13 @@ What every recorded application is given, whatever the session:
   a copy of the caller's authority file. Everything else is the recorder's,
   `HOME` and `PATH` among it, or one of the three preferences a session may
   set. No other variable of the caller's reaches it, and no path it is
-  given names the caller's home or where the tool lies.
+  given names the caller's home or where the tool lies. The caller's
+  `LD_LIBRARY_PATH` is such a variable, and so are `LD_PRELOAD` and the
+  search paths of GStreamer and of Python: the recorder hands none of them
+  on, so the application loads the same libraries from whatever shell its
+  recorder was started, and a build that needs the caller's library path
+  does not start under the recorder. `recording.json` holds the
+  application's whole environment, name by name.
 
 The recorder is not the desktop. It starts the application directly, so the
 application claims the game itself, as a command-line run does; the desktop
