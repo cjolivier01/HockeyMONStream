@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -13,6 +14,9 @@ struct State {
   std::timed_mutex flow;
   std::mutex state;
   bool pause_handoff{false}, skipped_while_paused{false};
+  // Until when this pause's drain gave a push that was in flight: it is given
+  // that time once.
+  std::optional<std::chrono::steady_clock::time_point> drained_until;
   std::shared_ptr<hm::preview::TransportMonitor> monitor;
   std::uint64_t peer{0};
   bool transitioning{false}, ready{false};
@@ -115,6 +119,7 @@ GstStateChangeReturn change_state(GstElement* element, GstStateChange transition
     if (state.skipped_while_paused)
       state.monitor->Recover();
     state.pause_handoff = state.skipped_while_paused = false;
+    state.drained_until.reset();
     // Playing again is a new chance for a peer to connect within a frame. A
     // stop ends an admission's wait: the encoder before this gate is stopped
     // after it, and waits for the thread that admits.
@@ -261,16 +266,19 @@ std::optional<PacketFrame> rtp_gate_pause_presented(
     return {};
   auto& state = *self->state;
   uint64_t peer;
+  std::optional<std::chrono::steady_clock::time_point> drained_until;
   {
     std::lock_guard<std::mutex> lock(state.state);
     state.pause_handoff = true;
     peer = state.peer;
+    drained_until = state.drained_until;
   }
   // A push which already passed admission can still complete while the graph
   // settles in PAUSED. Hold later packets and give that push a bounded chance
-  // to finish. A stalled or replaced peer cannot supply an exact frame.
+  // to finish: one bound a pause, which a drain that began the pause has
+  // already given. A stalled or replaced peer cannot supply an exact frame.
   std::unique_lock<std::timed_mutex> flow(state.flow, std::defer_lock);
-  if (!flow.try_lock_for(kRtpGatePauseBound))
+  if (!(drained_until ? flow.try_lock_until(*drained_until) : flow.try_lock_for(kRtpGatePauseBound)))
     return {};
   std::lock_guard<std::mutex> lock(state.state);
   if (state.peer != peer || !state.ready || state.transitioning || state.stopping)
@@ -293,6 +301,7 @@ bool rtp_gate_drain(GstElement* gate, std::chrono::steady_clock::time_point dead
     const bool drained = !state.open() || !state.monitor->pending();
     if (drained || std::chrono::steady_clock::now() >= deadline) {
       state.pause_handoff = true;
+      state.drained_until = deadline;
       return drained;
     }
     // Admitted and still in the encoder or the payloader: its packets need
@@ -302,6 +311,7 @@ bool rtp_gate_drain(GstElement* gate, std::chrono::steady_clock::time_point dead
   }
   std::lock_guard<std::mutex> lock(state.state);
   state.pause_handoff = true;
+  state.drained_until = deadline;
   return false;
 }
 

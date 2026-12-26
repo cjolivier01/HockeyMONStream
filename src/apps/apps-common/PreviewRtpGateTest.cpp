@@ -271,6 +271,13 @@ void drain_before_pause() {
         !hm::preview::rtp_gate_drain(fixture.gate, start + std::chrono::milliseconds(80)) &&
             since(start) >= std::chrono::milliseconds(80),
         "A stalled push did not bound the drain");
+    // That was the push's bound for this pause: the frame the pause presents
+    // is asked for without a second one.
+    start = Clock::now();
+    check(
+        !hm::preview::rtp_gate_pause_presented(fixture.gate, "program", 1) &&
+            since(start) < hm::preview::kRtpGatePauseBound / 2,
+        "A push that had stalled through a pause's drain was waited for a second time");
     hold.release();
     check(pushing.get() == GST_FLOW_OK, "The stalled push was lost");
   }
@@ -507,10 +514,16 @@ void pause_around_transport(bool left_out) {
     gst_element_get_state(element, &current, nullptr, 0);
     return current;
   };
-  // The stream's first frame is due at once and leaves at once.
+  // The stream's first frame is due at once and leaves at once, and its
+  // receiver says that it has shown it.
   check(
       send(1, running_time(pipeline), true) == GST_FLOW_OK && received == 1,
       "The transport did not send a frame that was due");
+  const auto sent = monitor->TakeEvents();
+  check(
+      !sent.empty() && sent.back().kind == hm::preview::TransportEvent::Kind::kPacketized &&
+          monitor->Presented({sent.back().frame, sent.back().rtp_timestamp, sent.back().ssrc}).has_value(),
+      "The transport fixture's receiver could not acknowledge the first frame");
   // The next one is due in a second: the transport holds its packet, and the pipeline pauses meanwhile.
   const auto due = Clock::now() + std::chrono::seconds(1);
   auto pushing = std::async(std::launch::async, [&] { return send(2, running_time(pipeline) + GST_SECOND, false); });
@@ -537,11 +550,22 @@ void pause_around_transport(bool left_out) {
     check(
         gst_element_sync_state_with_parent(transport) && state(transport) == GST_STATE_PAUSED,
         "The transport did not follow its pipeline once the pause was finished");
+    // Nothing is in flight in this pause: the frame its owner asks about, the
+    // one an editor's browser shows, is named at once.
+    const auto asked = Clock::now();
+    const auto shown = hm::preview::rtp_gate_pause_presented(gate, "program", 1, 1);
+    check(
+        shown && shown->sequence == 1 && since(asked) < hm::preview::kRtpGatePauseBound / 2,
+        "A pause that had sent what its transport held could not name the frame its receiver had shown");
   } else {
     check(
         !hm::preview::rtp_gate_drain(gate, start + std::chrono::milliseconds(300)) &&
             since(start) >= std::chrono::milliseconds(300),
         "The drain finished with a packet held in a paused transport");
+    // And nothing can be read past that push for as long as the pause lasts.
+    check(
+        !hm::preview::rtp_gate_pause_presented(gate, "program", 1, 1),
+        "A pause whose transport holds a push named the frame its receiver had shown");
     std::this_thread::sleep_until(due + std::chrono::milliseconds(300));
     check(
         received == 1,

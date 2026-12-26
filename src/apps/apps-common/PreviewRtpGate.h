@@ -38,7 +38,8 @@ std::optional<PacketFrame> rtp_gate_pause_presented(
 // monitor holds nothing that was admitted and not handed over, or until the
 // deadline, then hold later packets through resume as rtp_gate_pause_presented
 // does. True when everything was handed over; a closed gate has nothing to
-// hand over.
+// hand over. The deadline is all the time this pause gives a push that is in
+// flight: rtp_gate_pause_presented does not wait its own bound after it.
 bool rtp_gate_drain(GstElement* gate, std::chrono::steady_clock::time_point deadline);
 // When the gate last handed a packet to its peer; the clock's epoch if it never has.
 std::chrono::steady_clock::time_point rtp_gate_handed_over(GstElement* gate);
