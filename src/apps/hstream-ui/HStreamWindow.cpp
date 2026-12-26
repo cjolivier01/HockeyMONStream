@@ -7575,6 +7575,13 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   connect(scoreboard_reading_rate_spin_, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
     updatePresetDirtyState();
   });
+  scoreboard_timeline_check_ = new QCheckBox("Keep timeline");
+  scoreboard_timeline_check_->setObjectName("scoreboardTimelineCheck");
+  scoreboard_timeline_check_->setToolTip(
+      "On the next playback, keep the scoreboard readings Program publishes and save them with the run's archives "
+      "as a timeline. Highlights finds the game's goals in it and adds a clip for each.");
+  readings_row->addWidget(scoreboard_timeline_check_);
+  connect(scoreboard_timeline_check_, &QCheckBox::toggled, this, [this] { updatePresetDirtyState(); });
   readings_row->addStretch();
   const auto readings_changed = [this] {
     updateScoreboardControls();
@@ -12177,6 +12184,15 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     }
     if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
       args << QString("--options=rink.scoreboard.readings.per_second=%1").arg(scoreboard_reading_rate_spin_->value());
+    // A timeline is kept with a run's archives. A Play that publishes nothing, with every archive off and no
+    // telemetry recorded, is asked for none: its file would stay in the working output with nothing to go with.
+    // An exported job always has an archive.
+    const QStringList routes = enabledSinkNames(job_export);
+    const bool publishes = capture_telemetry ||
+        std::any_of(routes.begin(), routes.end(), [](const QString& sink) { return sink.startsWith("ENCODE_"); });
+    const bool keeps_timeline = scoreboard_timeline_check_->isChecked() && publishes;
+    if (keeps_timeline != saved_scoreboard_timeline_)
+      args << QString("--options=rink.scoreboard.readings.record=%1").arg(keeps_timeline ? "true" : "false");
     if (scoreboardGraphicSelected()) {
       // A job can run on a host with different account defaults.
       for (size_t i = 0; i < scoreboard_teams_.size(); ++i) {
@@ -18560,6 +18576,15 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
   updateScoreboardReadingRateRange();
   scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
+  // The reader takes true or false and refuses anything else, by the key's name: so does this.
+  const auto readings_record = board["readings"]["record"];
+  bool record = false;
+  if (!readings_record.IsDefined() || !readings_record.IsScalar() ||
+      !YAML::convert<bool>::decode(readings_record, record))
+    throw std::invalid_argument("rink.scoreboard.readings.record must be a boolean");
+  saved_scoreboard_timeline_ = record;
+  const QSignalBlocker timeline_blocker(scoreboard_timeline_check_);
+  scoreboard_timeline_check_->setChecked(saved_scoreboard_timeline_);
   for (auto& flip : scoreboard_flips_) {
     const bool baseline = baseline_layer_["rink"]["scoreboard"][flip.key].as<bool>();
     bool checked = baseline;
@@ -18646,6 +18671,7 @@ void HStreamWindow::updateScoreboardControls() {
   scoreboard_teams_button_->setEnabled(scoreboard_display_combo_->isEnabled() && scoreboardGraphicSelected());
   scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
   scoreboard_reading_rate_spin_->setEnabled(scoreboard_layout_combo_->isEnabled());
+  scoreboard_timeline_check_->setEnabled(scoreboard_layout_combo_->isEnabled());
   QString reason = scoreboard_layout_reason_;
   if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
     reason = "Select a game to manage its scoreboard layouts.";
@@ -21962,6 +21988,7 @@ void HStreamWindow::resetCameraControls() {
     // use what the row shows, as after the browser's Reset Controls. The range of the readings a second goes back
     // to the one the saved number has, and a number above it comes down to it.
     const int saved_reading_rate = saved_scoreboard_reading_rate_;
+    const bool saved_timeline = saved_scoreboard_timeline_;
     const QString saved_display = saved_scoreboard_display_, saved_layout = saved_scoreboard_layout_;
     const QString saved_position = saved_scoreboard_position_;
     const double saved_scale = saved_scoreboard_scale_;
@@ -21972,6 +21999,7 @@ void HStreamWindow::resetCameraControls() {
     loadRinkLevelingControls(baseline_config_);
     scoreboard_camera_config_ = saved_camera;
     saved_scoreboard_reading_rate_ = saved_reading_rate;
+    saved_scoreboard_timeline_ = saved_timeline;
     saved_scoreboard_display_ = saved_display;
     saved_scoreboard_layout_ = saved_layout;
     saved_scoreboard_position_ = saved_position;
@@ -22186,6 +22214,7 @@ void HStreamWindow::captureSavedControlState() {
     scoreboard_unlisted_layout_.clear();
   saved_scoreboard_reading_rate_ = scoreboard_reading_rate_spin_->value();
   updateScoreboardReadingRateRange();
+  saved_scoreboard_timeline_ = scoreboard_timeline_check_->isChecked();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
@@ -22270,6 +22299,7 @@ void HStreamWindow::updatePresetDirtyState() {
       (scoreboardLayout() != saved_scoreboard_layout_ ||
        scoreboard_display_combo_->currentData() != saved_scoreboard_display_ ||
        scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_ ||
+       scoreboard_timeline_check_->isChecked() != saved_scoreboard_timeline_ ||
        scoreboard_teams_ != saved_scoreboard_teams_);
   bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
@@ -23513,6 +23543,8 @@ bool HStreamWindow::applySavedControlConfig(
           layout.isEmpty() ? YAML::Node() : YAML::Node(layout.toStdString());
     if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
       config["rink"]["scoreboard"]["readings"]["per_second"] = scoreboard_reading_rate_spin_->value();
+    if (scoreboard_timeline_check_->isChecked() != saved_scoreboard_timeline_)
+      config["rink"]["scoreboard"]["readings"]["record"] = scoreboard_timeline_check_->isChecked();
     for (size_t i = 0; i < scoreboard_teams_.size(); ++i)
       if (!(scoreboard_teams_[i] == saved_scoreboard_teams_[i]))
         hm::ui::WriteScoreboardTeam(config["rink"]["scoreboard"], hm::ui::kScoreboardSides[i], scoreboard_teams_[i]);

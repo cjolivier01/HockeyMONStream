@@ -46,6 +46,16 @@ bool read_milliseconds(const QJsonObject& object, const QString& key, qint64* va
   return true;
 }
 
+// An event's id in the scoreboard timeline: "goal:home:2-1", with "#2" where a game has the same twice.
+bool valid_event_id(const QJsonValue& value) {
+  static const QRegularExpression pattern("\\A[a-z-]{1,32}(:[A-Za-z0-9?-]{1,32}){1,3}(#[0-9]{1,4})?\\z");
+  return value.isString() && pattern.match(value.toString()).hasMatch();
+}
+} // namespace
+bool ValidHighlightEventId(const QString& id) {
+  return valid_event_id(QJsonValue(id));
+}
+namespace {
 bool valid_base_name(const QString& name) {
   static const QRegularExpression pattern("^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$");
   return pattern.match(name).hasMatch();
@@ -435,6 +445,12 @@ bool LoadHighlightPlan(const QString& path, HighlightPlan* plan, QString* error)
     }
     interval.label = row.value("label").toString();
     interval.event_mode = row.value("event_mode").toBool();
+    // Optional, as is the list of removed events below: a plan without either is what it always was.
+    if (row.contains("event_id")) {
+      if (!valid_event_id(row.value("event_id")))
+        return fail(error, QString("Highlight %1 has an invalid scoreboard event").arg(index + 1));
+      interval.event_id = row.value("event_id").toString();
+    }
     if (!read_milliseconds(row, "event_ms", &interval.event_ms, error) ||
         !read_milliseconds(row, "duration_ms", &interval.duration_ms, error) ||
         !read_milliseconds(row, "start_ms", &interval.start_ms, error) ||
@@ -446,6 +462,15 @@ bool LoadHighlightPlan(const QString& path, HighlightPlan* plan, QString* error)
     if (!interval.is_card && loaded.playback_start_ms && interval.start_ms < *loaded.playback_start_ms)
       return fail(error, "A highlight starts before Playback start");
     loaded.intervals.push_back(std::move(interval));
+  }
+  if (root.contains("dismissed_events")) {
+    if (!root.value("dismissed_events").isArray() || root.value("dismissed_events").toArray().size() > 1000)
+      return fail(error, "Removed scoreboard events must be an array of at most 1000 events");
+    for (const auto& value : root.value("dismissed_events").toArray()) {
+      if (!valid_event_id(value))
+        return fail(error, "A removed scoreboard event is invalid");
+      loaded.dismissed_events.append(value.toString());
+    }
   }
   *plan = std::move(loaded);
   return true;
@@ -476,23 +501,39 @@ bool SaveHighlightPlan(const QString& path, const HighlightPlan& plan, QString* 
         return fail(error, "Reel exceeds 250,000 retained positions");
       annotations.append(annotation_json(a));
     }
-    rows.append(
-        QJsonObject{
-            {"is_card", interval.is_card},
-            {"card", card_json(interval.card)},
-            {"annotations", annotations},
-            {"label", interval.label},
-            {"event_mode", interval.event_mode},
-            {"event_ms", interval.event_ms},
-            {"duration_ms", interval.duration_ms},
-            {"start_ms", interval.start_ms},
-            {"end_ms", interval.end_ms},
-        });
+    QJsonObject row{
+        {"is_card", interval.is_card},
+        {"card", card_json(interval.card)},
+        {"annotations", annotations},
+        {"label", interval.label},
+        {"event_mode", interval.event_mode},
+        {"event_ms", interval.event_ms},
+        {"duration_ms", interval.duration_ms},
+        {"start_ms", interval.start_ms},
+        {"end_ms", interval.end_ms},
+    };
+    if (!interval.event_id.isEmpty()) {
+      if (!valid_event_id(interval.event_id))
+        return fail(error, QString("Highlight %1 has an invalid scoreboard event").arg(index + 1));
+      row.insert("event_id", interval.event_id);
+    }
+    rows.append(row);
   }
+  if (plan.dismissed_events.size() > 1000)
+    return fail(error, "A reel remembers at most 1000 removed scoreboard events");
   QJsonObject root{
       {"schema", 2}, {"base_name", plan.base_name}, {"archive_path", plan.archive_path}, {"intervals", rows}};
   if (plan.playback_start_ms)
     root.insert("playback_start_ms", *plan.playback_start_ms);
+  if (!plan.dismissed_events.isEmpty()) {
+    QJsonArray dismissed;
+    for (const auto& id : plan.dismissed_events) {
+      if (!valid_event_id(id))
+        return fail(error, "A removed scoreboard event is invalid");
+      dismissed.append(id);
+    }
+    root.insert("dismissed_events", dismissed);
+  }
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly))
     return fail(error, QString("Could not save highlights at %1: %2").arg(path, file.errorString()));

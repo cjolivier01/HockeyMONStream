@@ -783,6 +783,22 @@ def scoreboard_reading_rate_control(root):
     }
 
 
+def scoreboard_timeline_control(root):
+    """The Program scoreboard row's Keep timeline checkbox as Qt builds it."""
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    label = re.search(
+        r'scoreboard_timeline_check_ = new QCheckBox\("([^"\n]+)"\);', qt
+    )
+    description = re.search(
+        r"scoreboard_timeline_check_->setToolTip\(\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    if label is None or description is None:
+        raise ValueError("Qt Keep timeline control changed; review the shared control")
+    return {"label": label.group(1), "description": cpp_string(description.group(1))}
+
+
 def qt_location(key):
     if key.startswith("stitching."):
         if (
@@ -1114,6 +1130,19 @@ def generate(root, *, native_revision=None, include_revision=True):
         # rate Program plays the selected recording at, rounded up, once it has
         # read that rate; a saved value above it stays. The browser does the same.
         maximum_follows="recording_frame_rate",
+    )
+
+    timeline = scoreboard_timeline_control(root)
+    add(
+        "rink.scoreboard.readings.record",
+        "Program scoreboard",
+        label=timeline["label"],
+    )
+    fields[-1].update(
+        qt_control_id="scoreboardTimelineCheck",
+        qt_stage="program",
+        qt_tab="Runtime",
+        description=timeline["description"],
     )
 
     for key, label, identifier in (

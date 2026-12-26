@@ -234,6 +234,13 @@ int main(int argc, char** argv) {
     Check(logging.ok(), logging.status().ToString());
     const auto logging_payload = hm::program::DecodeReadingProperty(Entries(logging->text).at("scoreboard-readings"));
     Check(logging_payload.ok() && logging_payload->log_readings, "The CLI logging override did not reach the cropper");
+    Check(!payload->record_timeline, "A launch that keeps no timeline told the cropper to post its readings");
+    const auto keeping = resolve(reading, {"rink.scoreboard.readings.record=true"});
+    Check(keeping.ok(), keeping.status().ToString());
+    const auto keeping_payload = hm::program::DecodeReadingProperty(Entries(keeping->text).at("scoreboard-readings"));
+    Check(
+        keeping_payload.ok() && keeping_payload->record_timeline && !keeping_payload->log_readings,
+        "The run's choice to keep its readings did not reach the cropper");
     auto corrupt = *payload;
     corrupt.teams->away.name = " Bad";
     Check(

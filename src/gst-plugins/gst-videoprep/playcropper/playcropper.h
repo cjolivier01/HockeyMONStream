@@ -104,6 +104,13 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   absl::Status RenderScoreboardCamera(surface::Surface output, const NvDsFrameMeta* frame, cudaStream_t stream);
   void CancelScoreboardCamera();
   absl::StatusOr<GstClockTime> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
+  // Gives the reader a frame. In a run that keeps its readings, an observation the reader makes of it is posted
+  // as `hstream-scoreboard-reading`.
+  absl::Status ObserveScoreboard(
+      const gpu::Image& image,
+      const std::array<std::array<float, 2>, 4>& polygon,
+      uint64_t game_time_ns,
+      cudaStream_t stream);
   bool ShowRealScoreboard() const;
   absl::Status AppendScorebug(int width, int height);
   const std::shared_ptr<scoreboard::PausedLayoutFrame> layout_frame_ = scoreboard::PausedLayoutFrame::Create();
@@ -111,6 +118,8 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   bool layout_camera_failed_ = false;
   void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
+  // The run keeps its readings: each observation the reader makes is posted as `hstream-scoreboard-reading`.
+  bool scoreboard_record_timeline_{false};
   // Whether this frame's pixels inside the corners in force are as the cameras gave them, by what its stitcher
   // says of it (`stitching::StitchedScoreboardTone`). True for a frame that says nothing: only a stitcher that
   // tones the panorama does. False without four corners.

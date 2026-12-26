@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QVector>
 #include <optional>
 
@@ -53,6 +54,9 @@ struct HighlightInterval {
   bool is_card{false};
   HighlightCard card;
   QVector<HighlightAnnotation> annotations;
+  // The event of the game's scoreboard timeline this clip was added for, as its id there; empty for a clip the
+  // author made. It stays with the clip through edits, so the event is not added a second time.
+  QString event_id;
 };
 
 struct HighlightPlan {
@@ -63,6 +67,8 @@ struct HighlightPlan {
   // Intervals remain absolute source times; the editor presents offsets from
   // this origin. Missing in legacy plans, which inherit the main playback start.
   std::optional<qint64> playback_start_ms;
+  // Events of the scoreboard timeline whose clips the author removed. They are not added again.
+  QStringList dismissed_events;
 };
 
 // Times use the recording's logical timeline. The upper bound keeps milliseconds
@@ -70,6 +76,9 @@ struct HighlightPlan {
 bool ParseHighlightTime(const QString& text, qint64* milliseconds, QString* error = nullptr);
 QString FormatHighlightTime(qint64 milliseconds);
 bool NormalizeHighlightInterval(HighlightInterval* interval, QString* error = nullptr);
+// Whether a plan takes `id` as a clip's scoreboard event or among its removed events: "goal:home:2-1", with "#2"
+// where a game has the same twice.
+bool ValidHighlightEventId(const QString& id);
 // Move clips and authored cues together, retaining their offsets. Transactional
 // on invalid ranges; recorded-track cues require an explicit new binding.
 bool SetHighlightPlaybackStart(HighlightPlan* plan, qint64 start_ms, QString* error = nullptr);

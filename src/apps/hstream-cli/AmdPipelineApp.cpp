@@ -1579,6 +1579,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Require(offset >= 0 && offset < INT64_MAX / 2, "Audio camera start exceeds the supported clock");
     audio_source_offset = std::llround(offset);
   }
+  // The NVIDIA application collects a run's readings and publishes them as its scoreboard timeline. This launcher
+  // has no such half on either runner: it is the one application's, with its publication
+  // (docs/gpu-backend-one-application-plan.md). The streaming runner's cropper posts each reading, and nothing
+  // here takes them.
+  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+      readings.ok() && !readings->profile.empty() && readings->record_timeline)
+    g_printerr(
+        "rink.scoreboard.readings.record is set, and the AMD launcher keeps no scoreboard timeline: the run "
+        "publishes none.\n");
   if (streaming) {
     auto next_check = std::chrono::steady_clock::time_point{};
     const auto interval =

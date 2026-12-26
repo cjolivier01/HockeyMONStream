@@ -11,6 +11,7 @@ encoding alone is not successful publication.
 | --- | --- |
 | Process frames, encode video/audio, drain EOS, close containers and telemetry | `hstream-cli` |
 | Record exact output paths, identities, required telemetry, and pipeline outcome | CLI/configurator and recording plugin, through `src/libs/publication` |
+| Keep the scoreboard readings of a run that asks for it, and write them as one file when it ends well | `hstream-cli` (`scoreboard/GameTimeline`) |
 | Remux MP4 with faststart, publish telemetry and archive sidecars, resume interrupted publication, clean owned scratch | `src/libs/publication` |
 | Supervise a headless CLI process and report final job status | `hstream-finalize` |
 | Display publication progress and results after a desktop run | `hstream-ui` |
@@ -34,6 +35,7 @@ Managed runs have a private directory:
     program_4k_output-with-audio.hstream-managed-....mkv
     stitched_output-with-audio.hstream-managed-....mkv
     <game-id>_telemetry-N.db
+    <game-id>_scoreboard.jsonl   # a run that kept its scoreboard readings, written when it ends
     runtime/                     # CLI runtime staging/cache for this run
     playtracker-runtime/         # effective per-run tracker configuration
 ```
@@ -117,6 +119,8 @@ that output contract at admission. Completion requires a telemetry database and
 forbids video outputs; the producer cannot clear telemetry capture. Ordinary
 archive admissions still require video. Both modes retain exact file checks,
 completed-database validation, runner-success fencing and retryable cleanup.
+A scoreboard timeline is published with either kind of run and is neither its
+video nor its telemetry: a run that produced nothing else has not completed.
 
 Before encoding, `_hockeymon/hstream-job-<run-id>.yaml` inside the game records the
 admitted working directory and its identity. Retries follow that binding even if
@@ -169,16 +173,18 @@ legacy `HSTREAM_UI_FFMPEG` override is also accepted.
 Faststart is added during this remux, placing the MP4 index/header metadata ahead
 of the media payload for progressive playback.
 
-The finalizer prepares video, validated SQLite telemetry snapshots, and archive
-origin sidecars. It publishes each without overwriting existing files and
-synchronizes files and directories. All outputs from the run share one positive
-numeric generation, for example:
+The finalizer prepares video, validated SQLite telemetry snapshots, archive
+origin sidecars, and a copy of the run's scoreboard timeline where it kept one
+(`rink.scoreboard.readings.record`). It publishes each without overwriting
+existing files and synchronizes files and directories. All outputs from the run
+share one positive numeric generation, for example:
 
 ```text
 <game-dir>/game-42-tracking_output-with-audio-1.mp4
 <game-dir>/game-42-program_4k_output-with-audio-1.mp4
 <game-dir>/game-42-stitched_output-with-audio-1.mp4
 <game-dir>/game-42_telemetry-1.db
+<game-dir>/game-42_scoreboard-1.jsonl
 <game-dir>/<video-name>.mp4.hstream-archive.json
 <game-dir>/_hockeymon/hstream-job-<run-id>.yaml
 ```

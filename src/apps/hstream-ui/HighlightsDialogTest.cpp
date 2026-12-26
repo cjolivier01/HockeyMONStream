@@ -255,6 +255,131 @@ int main(int argc, char** argv) {
     }
   }
 
+  // A scoreboard timeline beside the plan gives the selected archive's goals as clips, once. The home score is 0
+  // for ten seconds from the archive's start and 1 from then on.
+  const QString goals_dir = QDir(game_dir).filePath("goals-plan");
+  if (!QDir().mkpath(goals_dir))
+    return 1;
+  {
+    QFile timeline(QDir(goals_dir).filePath("test-game_scoreboard-1.jsonl"));
+    if (!timeline.open(QIODevice::WriteOnly))
+      return 1;
+    timeline.write(
+        R"({"schema":"hstream-scoreboard-timeline-v1","game_id":"test-game","start_time_ms":600000})"
+        "\n");
+    for (int second = 0; second <= 40; ++second)
+      timeline.write(
+          QString(R"({"schema":"hstream-scoreboard-reading-v1","layout":"test","time_ns":%1,)"
+                  R"("fields":{"home_score":%2,"away_score":0}})"
+                  "\n")
+              .arg(qint64(600 + second) * 1000000000)
+              .arg(second < 10 ? 0 : 1)
+              .toUtf8());
+  }
+  const QString goals_plan = QDir(goals_dir).filePath("_hockeymon/highlights.json");
+  const auto saved_goals = [&](hm::ui::HighlightPlan* plan) {
+    QString error;
+    *plan = hm::ui::HighlightPlan();
+    return hm::ui::LoadHighlightPlan(goals_plan, plan, &error);
+  };
+  {
+    hm::ui::HighlightsDialog goals("test-game", goals_dir, env, archives);
+    if (!settle(&goals, 30000))
+      return 1;
+    auto* table = goals.findChild<QTableWidget*>("highlightsTable");
+    const QString added = "Ready. Added a clip for 1 goal from the scoreboard timeline test-game_scoreboard-1.jsonl.";
+    if (table->rowCount() != 1 || !cell(&goals, 0, 0).startsWith("Goal: ") || statusOf(&goals) != added) {
+      std::cerr << "The archive's scoreboard timeline did not give its goal as a clip: "
+                << statusOf(&goals).toStdString() << std::endl;
+      return 1;
+    }
+    // The goal is five seconds into the archive, and its clip would begin before the archive does: it begins with
+    // the archive, ten minutes into the recording.
+    if (cell(&goals, 0, 2) != "00:10:00") {
+      std::cerr << "A goal's clip began before its archive: " << cell(&goals, 0, 2).toStdString() << std::endl;
+      return 1;
+    }
+    // Opening alone writes nothing to the game: the clips are saved with the plan's next change.
+    if (QFile::exists(goals_plan)) {
+      std::cerr << "Opening Highlights on a game with a timeline wrote its plan" << std::endl;
+      return 1;
+    }
+    // A copy is the author's own clip; the goal's clip is the one it was made from.
+    table->setCurrentCell(0, 0);
+    goals.findChild<QPushButton*>("highlightDuplicateButton")->click();
+    hm::ui::HighlightPlan plan;
+    if (table->rowCount() != 2 || !saved_goals(&plan) || plan.intervals.size() != 2 ||
+        plan.intervals[0].event_id != "goal:home:1-0" || !plan.intervals[1].event_id.isEmpty() ||
+        !plan.dismissed_events.isEmpty()) {
+      std::cerr << "A copied goal clip kept the goal's identity, or the plan was not saved" << std::endl;
+      return 1;
+    }
+    // Removing the goal's clip is remembered; removing the copy is an ordinary removal.
+    table->setCurrentCell(0, 0);
+    goals.findChild<QPushButton*>("highlightRemoveButton")->click();
+    table->setCurrentCell(0, 0);
+    goals.findChild<QPushButton*>("highlightRemoveButton")->click();
+    if (table->rowCount() != 0 || !saved_goals(&plan) || !plan.intervals.isEmpty() ||
+        plan.dismissed_events != QStringList{"goal:home:1-0"}) {
+      std::cerr << "Removing a goal's clip did not record the goal as removed" << std::endl;
+      return 1;
+    }
+  }
+  {
+    hm::ui::HighlightsDialog reopened("test-game", goals_dir, env, archives);
+    if (!settle(&reopened, 30000))
+      return 1;
+    if (reopened.findChild<QTableWidget*>("highlightsTable")->rowCount() != 0) {
+      std::cerr << "A goal clip the operator removed was added again" << std::endl;
+      return 1;
+    }
+  }
+
+  {
+    // A plan whose playback starts three seconds into the archive: the goal's clip, which would begin before
+    // either, begins with the plan.
+    const QString late_dir = QDir(game_dir).filePath("goals-late");
+    if (!QDir().mkpath(late_dir) ||
+        !QFile::copy(QDir(goals_dir).filePath("test-game_scoreboard-1.jsonl"),
+                     QDir(late_dir).filePath("test-game_scoreboard-1.jsonl")))
+      return 1;
+    hm::ui::HighlightsDialog late("test-game", late_dir, env, archives, nullptr, 603000);
+    if (!settle(&late, 30000))
+      return 1;
+    auto* table = late.findChild<QTableWidget*>("highlightsTable");
+    if (table->rowCount() != 1 || cell(&late, 0, 2) != "00:00:00") {
+      std::cerr << "A goal's clip began before the plan's playback start: " << cell(&late, 0, 2).toStdString()
+                << std::endl;
+      return 1;
+    }
+  }
+
+  {
+    // A plan that did not load takes no goals: its file stays as it is until the author has put it right.
+    const QString broken_dir = QDir(game_dir).filePath("goals-broken");
+    const QString broken_plan = QDir(broken_dir).filePath("_hockeymon/highlights.json");
+    if (!QDir().mkpath(QDir(broken_dir).filePath("_hockeymon")) ||
+        !QFile::copy(QDir(goals_dir).filePath("test-game_scoreboard-1.jsonl"),
+                     QDir(broken_dir).filePath("test-game_scoreboard-1.jsonl")))
+      return 1;
+    {
+      QFile plan(broken_plan);
+      if (!plan.open(QIODevice::WriteOnly) || plan.write("{not a plan") != 11)
+        return 1;
+    }
+    hm::ui::HighlightsDialog broken("test-game", broken_dir, env, archives);
+    if (!settle(&broken, 30000))
+      return 1;
+    QFile plan(broken_plan);
+    if (broken.findChild<QTableWidget*>("highlightsTable")->rowCount() != 0 ||
+        !statusOf(&broken).startsWith("Could not load highlights: ") || !plan.open(QIODevice::ReadOnly) ||
+        plan.readAll() != "{not a plan") {
+      std::cerr << "A plan that did not load took the timeline's goals: " << statusOf(&broken).toStdString()
+                << std::endl;
+      return 1;
+    }
+  }
+
   hm::ui::HighlightsDialog dialog("test-game", game_dir, env, archives);
   dialog.show();
   if (!settle(&dialog, 30000))

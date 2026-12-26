@@ -203,6 +203,64 @@ int run_paused_stop() {
   return stopped && finalized ? 0 : 1;
 }
 
+// A message the application takes on the posting thread reaches it whether or not a main loop reads the bus: a
+// stop drains the bus for its end of stream alone and drops what else waits there.
+int g_taken_at_once = 0, g_left_to_the_loop = 0;
+gboolean take_at_once(AppCtx*, GstMessage* message) {
+  const GstStructure* structure = gst_message_get_structure(message);
+  if (!structure || !gst_structure_has_name(structure, "hstream-scoreboard-reading"))
+    return FALSE;
+  ++g_taken_at_once;
+  return TRUE;
+}
+gboolean left_to_the_loop(AppCtx*, GstMessage*) {
+  ++g_left_to_the_loop;
+  return TRUE;
+}
+bool synchronous_messages_survive_a_stop() {
+  g_setenv("HM_SHUTDOWN_WATCHDOG_SECONDS", "1", TRUE);
+  auto owned_app = std::make_unique<AppCtx>();
+  AppCtx& app = *owned_app;
+  app.pipeline.pipeline = gst_parse_launch("fakesrc ! queue max-size-buffers=1 ! fakesink sync=false", nullptr);
+  app.config.num_sink_sub_bins = 1;
+  app.config.sink_bin_sub_bin_config[0].enable = TRUE;
+  app.config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_ENCODE_FILE;
+  app.sync_element_message_cb = take_at_once;
+  app.element_message_cb = left_to_the_loop;
+  auto& sources = app.pipeline.multi_src_bin;
+  g_mutex_init(&sources.uri_playlist_barrier_mutex);
+  g_cond_init(&sources.uri_playlist_barrier_cond);
+  sources.uri_playlist_barrier_initialized = TRUE;
+  GstBus* bus = gst_pipeline_get_bus(GST_PIPELINE(app.pipeline.pipeline));
+  gst_bus_set_sync_handler(bus, pipeline_bus_sync_handler, &app, nullptr);
+  const auto post = [&](const char* name) {
+    gst_element_post_message(
+        app.pipeline.pipeline,
+        gst_message_new_element(GST_OBJECT(app.pipeline.pipeline), gst_structure_new_empty(name)));
+  };
+  gst_element_set_state(app.pipeline.pipeline, GST_STATE_PLAYING);
+  gst_element_get_state(app.pipeline.pipeline, nullptr, nullptr, 2 * GST_SECOND);
+  // One message of each kind while the loop would still read the bus, and one of each as the run stops.
+  post("hstream-scoreboard-reading");
+  post("another-message");
+  dispatch_pending_pipeline_bus_messages(&app);
+  const bool dispatched = g_taken_at_once == 1 && g_left_to_the_loop == 1;
+  post("hstream-scoreboard-reading");
+  post("another-message");
+  const bool stopped = stop_pipeline_gracefully(&app, 2 * GST_SECOND);
+  // The message left to the loop is the one a stop drops; the one taken at once was taken.
+  const bool kept = g_taken_at_once == 2 && g_left_to_the_loop == 1;
+  gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+  gst_object_unref(bus);
+  gst_object_unref(app.pipeline.pipeline);
+  g_cond_clear(&sources.uri_playlist_barrier_cond);
+  g_mutex_clear(&sources.uri_playlist_barrier_mutex);
+  if (!dispatched || !stopped || !kept)
+    std::cerr << "A message taken on the posting thread was lost at a stop: taken " << g_taken_at_once
+              << ", left to the loop " << g_left_to_the_loop << ", stopped " << stopped << "\n";
+  return dispatched && stopped && kept;
+}
+
 bool child_case(
     bool wedged,
     const char* seconds,
@@ -268,5 +326,6 @@ int main(int argc, char** argv) {
     std::cerr << "Graceful stop did not drain paused EOS, cover source retirement, or honor its watchdog override\n";
     return 1;
   }
-  return 0;
+  // In this process, so after every case that forks one.
+  return synchronous_messages_survive_a_stop() ? 0 : 1;
 }
