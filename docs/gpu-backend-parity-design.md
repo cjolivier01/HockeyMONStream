@@ -2510,10 +2510,14 @@ NVIDIA. Each such move:
   `HSTREAM_*` records that are acknowledgements, generations, outcomes and
   state changes, in order, with measured fields such as rates, ETA and elapsed
   times removed and progress records dropped. Reset acknowledgements stay.
-  Base against base must compare equal first, or the normal form is wrong.
+  Base against base comes first: the base's recordings that ran to their
+  session's end must compare equal, or the normal form is wrong. A recording
+  that did not run to its end, as when the application crashed, is set aside
+  and counted on both sides and never compared.
   `scripts/session_comparison.py` is that comparison, and
   [the session comparison](session-comparison.md) has its sessions, its
-  normal form and what it cannot see.
+  normal form, the procedure for a session that fails at its base, and what
+  it cannot see.
 - Keeps the order of backend operations. The seek sequence is spelled out in
   the contracts document so both backends can be checked against it.
 - Returns attachment points, such as `RouteTap` values and retained peer

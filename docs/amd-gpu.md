@@ -1175,8 +1175,10 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Nothing of it that a ROCm
-build compiles or runs is built. This
+[the plan](gpu-backend-one-application-plan.md)). Of it only unit 8 is built:
+[the session comparison](session-comparison.md), a tool that records
+sessions of the NVIDIA application. A ROCm build runs that tool's test, which
+starts no application, and compiles and ships nothing of the plan. This
 document still describes what the ROCm build does: the AMD launcher with its
 two runners, which ships until the one application does what it does. The
 remaining work below divides accordingly. What belongs to an element or an

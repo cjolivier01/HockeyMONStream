@@ -900,7 +900,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 5. Rebuild the helpers and small bins | `deepstream_common.cpp`, `deepstream_perf.cpp`, `deepstream_streammux.cpp`, eight sample bins, the detector's and tracker's bins; `WebRtcSignaling.cpp` loses the tag: 14 files. The description lists 42 residue lines in six files and the 108 of `WebRtcSignaling.cpp` | The same | The ROCm set | 9 |
 | 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records. The description lists 296 residue lines, 290 of them in `deepstream_dsfieldmask.cpp` | The same | The ROCm set | 22 |
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the 4 residue lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
-| 8. [The session comparison](#unit-8-the-session-comparison) | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
+| 8. [The session comparison](#unit-8-the-session-comparison) | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. The base's recordings that ran to their session's end compare equal with each other; one that did not is set aside and counted | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only: deliverables hash-equal. If a source has to change, the plugin gate | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
@@ -1196,7 +1196,7 @@ the eleven units that take the application gate have from it.
 Files: `scripts/session_comparison.py`, the table
 `scripts/session_normal_form.yaml`, the sixteen sessions of
 `scripts/sessions/`, `scripts/session_comparison_test.py` with its stand-in
-application and the recordings kept under
+application, the text kept for each session and the recordings kept under
 `scripts/session_comparison_testdata/`, `scripts/BUILD.bazel`, the page. No
 source of the application.
 
@@ -1205,10 +1205,14 @@ source of the application.
    with a deadline, and what to send or signal after each. It names itself
    in `HSTREAM_UI_PARENT_PID`, which is what makes the application speak the
    desktop's protocol, and gives it private settings, state, cache and
-   output directories and an environment built from nothing. It keeps the
+   output directories and an environment built from nothing, to which a
+   session may add three launch preferences and nothing else. It keeps the
    whole output, what the run did to the game's state and what it left. The
-   game's state is restored from its fixture before every run, and no
-   process of the application outlives a session.
+   game's state is restored from its fixture before every run. When a
+   session ends, the recorder ends the application's process group, and
+   what the application left in a session of its own, which the kernel
+   hands to the recorder as it does to the desktop's process guard. A
+   recorder that is itself killed outright ends nothing.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
@@ -1218,58 +1222,105 @@ source of the application.
    13, 15 and 18 name no scenario and record them all.
 3. The normal form is what two recordings are held to, and
    `scripts/session_normal_form.yaml` is its table. Every `HSTREAM_` record
-   is kept whole but for the fields that are times or counts of work, which
-   read `*`. Progress is dropped and a reset acknowledgement kept. A JSON
-   record is compared by value and the pipeline's graph element by element.
-   The lines the application prints outside a record are kept where no
-   record says the same. The run's directories read by name. A record the
-   table does not name fails the comparison until it is classified.
-4. Where two threads print, order is compared inside a lane and never
-   between two. There are six lanes. Four were found by recording one
-   session many times at master, and two are there by which thread or
-   timer prints their records.
-5. `compare` exits 0, 1 or 2 and says where two recordings part: the
-   section, the record before, and the lines of the two outputs.
+   is kept whole but for what a rule takes out, and a rule takes a field
+   out only where recordings of one session at one commit differ in it: a
+   time everywhere, a count of pictures only in the sessions that a key
+   ends. A run that ends by itself keeps its count, so one that loses a
+   picture differs. The progress record a wait found is kept with the
+   playback horizon; progress between two waits is dropped. A JSON record is
+   compared by value and the pipeline's graph element by element. The lines
+   the application prints outside a record are kept where no record says
+   the same. The run's directories read by name, and the names of the files
+   a run wrote are compared as they are. A record the table does not name,
+   and a line that begins as a record and is not one, fail the comparison
+   until they are classified.
+4. Order is compared, but for four lanes, each for a record that another
+   thread prints and that recordings of one session at master had in two
+   places. A lane has bounds, the records of the others it comes between,
+   and a record that leaves them differs.
+5. `compare` exits 0 when every recording ran to its session's end and all
+   are equal, 1 when two differ, 3 when a recording did not run to its end
+   and was set aside, and 2 for a record the table does not classify. It
+   says where two recordings part: the section, the record before, and the
+   lines of the two outputs. A recording that did not run to its end is
+   never compared and never "equal": it is named with its end and the step
+   it stopped at, and counted for its side.
+6. `keep` rewrites a recording for the repository, which is public: the
+   account, its home, the host, the scratch directories and the GPU's
+   identifier are replaced. The test's recordings come through it and are
+   read against the same list.
 
 **How a unit uses it.** Build the base and the head each in a checkout of
-its own. On the RTX 4090 record every session ten times with each. Compare
-the base's recordings with each other first. A difference there is settled
-before the head is looked at: by a lane, with the recordings that show it;
-by a wait in the session; or, where the application itself failed, by
-recording again and saying so. Then compare the base with the head. A unit
-that touches a Jetson path also records on the Jetson the sessions that host
-runs.
+its own. On the RTX 4090, with one recorder, record every session ten times
+with each, and `browser-seek` twenty times. Compare the base's recordings
+with each other first. Those that ran to their session's end have to be
+equal. A difference there is settled before the head is looked at: by a
+lane with its bounds or a count named for that session, with the recordings
+that show it; or by a wait in the session. Then compare the base with the
+head. A unit that touches a Jetson path also records on the Jetson the
+sessions that host runs.
 
-**What the recordings found at master**, none of it this unit's to change:
+**A recording that did not run to its end** is set aside on both sides,
+counted and reported: base N of M, head N of M. For every session but one
+that is a failure to explain before the comparison counts: of the
+application or the host at the base, of the head at the head.
+`browser-seek` is the one: master crashes in about one such seek in ten.
+It is a gate only under the page's procedure. Each side needs ten of its
+twenty recordings to have run to the end, and those have to be equal. Each
+recording set aside has to end as a base recording did, by the same signal
+at the same step. A head with five more set aside than its base does not
+pass: the unit records twenty more of each, and a head with seven more of
+forty fails more often than its base and does not merge until the cause is
+found. The counts find a head that crashes four times as often in seven
+comparisons of ten at twenty recordings and nine of ten at forty, and no
+smaller rise.
 
-- The application died of SIGSEGV in a seek of a browser preview, right
-  after the detector's recovery record, in 9 of 85 recordings of such a
-  seek on the RTX 4090. Units 14 and 19 work in that code and will meet it in
-  `browser-seek`: a recording that ends by a signal is the application's,
-  at base and at head alike.
-- On the RTX 4090 host every preview renderer after a launch's first fails
-  to make its GLX context current. Unit 17 moves that code.
-- On the Jetson the Stitched preview fails, the 3840x2160 Program archive
-  ends in CUDA errors from the detector, and the browser preview is refused
-  because the H.264 encoder lacks a low-latency property. So the Jetson
-  runs thirteen of the sixteen sessions.
+**What the recordings found at master**, none of it this unit's to change,
+each as the recordings have it:
 
-The page has each with its recordings.
+- The application died of SIGSEGV in a seek of a browser preview in
+  9 of the 96 recordings of the base build on the RTX 4090 that sent one,
+  after the seek's `HSTREAM_SEEK_RECREATION status=published` and the
+  `Pipeline running` that follows, before any `HSTREAM_SEEK_TIMING`. One
+  crash report with its core is kept, of a scratch build, and nobody has
+  read it. Units 14 and 19 work in that code and meet it in `browser-seek`,
+  under the procedure above.
+- On the RTX 4090 host, under the recorder's own windows, every preview
+  renderer after a launch's first failed to make its GLX context current,
+  113 of 113. No run of the desktop is in the evidence, so it is not
+  established for the desktop. Unit 17 moves that code, and no recording on
+  that host holds a first picture after a switch of channels.
+- On the Jetson the Stitched preview failed 10 of 10 times, the 3840x2160
+  Program archive ended in CUDA errors from the detector 4 of 4 times, and
+  the browser preview was refused 8 of 8 times because the H.264 encoder
+  lacks a low-latency property. So the Jetson runs thirteen of the sixteen
+  sessions. It was shared with builds while it was recorded.
+
+The page has each with its recordings, and the list of what the comparison
+cannot see: among it what the configurator wrote into the game, what an
+archive holds, and the playback horizon of a bounded run.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
-rule of the table and each behaviour of the recorder has a case, and 244
-single-edit mutants of the tool and of the table each fail one.
+rule of the table, each behaviour of the recorder and each session file has
+a case, and 1055 single edits each fail one: 210 of the tool, 192 of the
+table, every one a table the reader accepts, and 653 of the sixteen session
+files.
 
 Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
 in the Jetson configuration.
 Base against base on the RTX 4090, ten recordings of each of the sixteen
-sessions: 157 of 160 equal to their session's first, and the three others
-are `browser-seek` runs in which master crashed. Four edits of the
-application, each in a scratch build, each caught and named: two
-acknowledgements swapped, one dropped, a refusal's reason changed, and a key
-that waits for its line. On the Jetson the thirteen sessions it runs, 81
-recordings, all equal.
+sessions: 157 ran to their session's end and are equal to their session's
+first, and the three others are `browser-seek` runs in which master
+crashed, set aside. The thirteen sessions without a window again with the
+recorder as it is now, five recordings each: 65, all equal, and equal to
+the ten. Eight edits of the application, each in a
+scratch build, each caught and named: two acknowledgements swapped, one
+dropped, a refusal's reason changed, a key that waits for its line, a
+bounded run that delivers one picture fewer, another tracker configuration,
+a playback horizon one second longer, and a browser's seek answered
+`accepted` after it was completed. On the Jetson the thirteen sessions it
+runs, 81 recordings, all equal.
 
 ## What ships on AMD meanwhile
 
