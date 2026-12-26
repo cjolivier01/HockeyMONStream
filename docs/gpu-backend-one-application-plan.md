@@ -3065,10 +3065,17 @@ source of the application.
    in `HSTREAM_UI_PARENT_PID`, which is what makes the application speak the
    desktop's protocol, and gives it private settings, state, cache and
    output directories and an environment built from nothing. **The recorder
-   alone names the game.** A session's arguments are a list of options the
-   tool holds by name, none of which takes a path, and three launch
-   preferences; every spelling of the game's option and every other option
-   is refused before anything starts. The recorder checks the command line
+   alone names the game, and a session file is held to a schema.** The
+   schema is every key a file may have and every value a key takes, each a
+   closed vocabulary; `scripts/session_comparison.py schema` prints it, the
+   test keeps its text, and a file with anything else is refused before
+   anything starts. A session's arguments are a list of options the tool
+   holds by name, none of which takes a path, and three launch preferences;
+   every spelling of the game's option and every other option is refused.
+   What a session sends is one key of a list or one command of a list with
+   each argument of its kind, none of them a path or free text, and the
+   recorder writes it in one spelling: the application's two commands that
+   take a path are not on the list. The recorder checks the command line
    it built and where its private game leads before it starts the
    application, and reads the fixture's listing before and after the run. It
    keeps the whole output, what the run did to the game's state and beside
@@ -3081,16 +3088,21 @@ source of the application.
    stops the application, writes the recording with the steps it did not
    come to, and then ends. A recorder that is killed outright runs no code:
    the kernel ends the application with it, which the recorder asks for when
-   it starts it.
+   it starts it. What that can leave all the same, a helper in the
+   application's own group and in a desktop launch an application that
+   refuses SIGTERM or was stopped, the next recording names and refuses to
+   record beside.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
    `browser-preview`, `browser-seek`, and the desktop's three:
    `desktop-play`, which switches among the preview channels, and
    `desktop-stitched` and `desktop-camera`, each of which opens on one
-   channel and stays there. A seek of either kind is followed by a wait for
-   the next progress record, and the tool refuses a session file without
-   that wait. The page's table says which unit's row asks for which. Units
+   channel and stays there. A seek of either kind is followed by the wait
+   for its answer and then by a wait for the next progress record, each in
+   one spelling, and the tool refuses a session file without them. A
+   session's own line rules only keep a line that no rule of the table
+   matches. The page's table says which unit's row asks for which. Units
    13, 15 and 18 name no scenario and record them all.
 3. The normal form is what two recordings are held to, and
    `scripts/session_normal_form.yaml` is its table. Every `HSTREAM_` record
@@ -3103,13 +3115,17 @@ source of the application.
    count, so one that loses a picture differs. The progress record a wait
    found is kept with the playback horizon and the topology, and where it
    says the run is has to be no further than twenty seconds past where the
-   run landed; progress between two waits is dropped, and a form of the
-   record no recording has is not classified. A JSON record is compared by
-   value and the pipeline's graph element by element. **Of the lines the
+   run landed, or forty where the run went on after a refused seek or a
+   resume; progress between two waits is dropped, and a form of the record
+   no recording has is not classified. A JSON record is compared by value
+   and the pipeline's graph element by element. **Of the lines the
    application prints outside a record, only the kinds the table names are
    kept. Every other line is dropped, the application's own among them**,
-   and `compare` lists, without a change of status, the ones that only one
-   of its two sides prints. The run's directories read by name, and the
+   and `compare` lists, without a change of status, the lines that are not
+   compared, those a rule drops among them, that every recording of one of
+   its two sides prints and no recording of the other. A complaint of GLib's
+   or GStreamer's is kept only under the application's own process name.
+   The run's directories read by name, and the
    names of the files a run wrote are compared as they are. A record the
    table does not name, and a line that begins as a record and is not one,
    fail the comparison until they are classified.
@@ -3121,7 +3137,9 @@ source of the application.
    are equal; 3 when that holds but for recordings set aside, each a failure
    the table knows or one that ended as a base recording did; 1 when two
    differ, a head stopped in a way of its own, or a side has nothing that
-   ran to its end; and 2 for what the table does not classify. It says
+   ran to its end; and 2 for what the table does not classify and for a
+   session whose recordings were made under two session files: a recording
+   names its session file by the file's hash. It says
    where two recordings part: the section, the record before, and the lines
    of the two outputs. A recording that did not run to its end is never
    compared and never "equal": it is named with its end and the step it
@@ -3141,10 +3159,12 @@ equal. A difference there is settled before the head is looked at: by a
 lane with its bounds or a value the rule names, with the two recordings
 that show it kept beside the test; or by a wait in the session. Then compare
 the base with the head, and explain each line that `compare` lists as
-printed by one side only. A unit that touches a Jetson path also records on
-the Jetson the sessions that host runs. A unit that records the desktop
-sessions records its base under a window first: the recorder as it is has
-run under a window on the Jetson alone.
+printed by one side only. The base and the head are recorded under the same
+session files: after any edit of a session file both are recorded again. A
+unit that touches a Jetson path also records on the Jetson the sessions that
+host runs. A unit that records the desktop sessions records its base under
+a window first: the recorder as it is has run under a window on the Jetson
+alone.
 
 **A recording that did not run to its end** is set aside on both sides,
 counted and reported: base N of M, head N of M. For every session but one
@@ -3156,11 +3176,12 @@ its signature: SIGSEGV at the wait for the seek's completion, after the
 seek's publication and the `Pipeline running` that follows it, before any
 `HSTREAM_SEEK_TIMING`. A recording with that signature is set aside as that
 failure whatever the base held. What the comparison of `browser-seek` then
-holds: ten of twenty recordings a side ran to the end and are equal, and
-every recording set aside is that failure or ended as a base recording did.
-What it does not hold is how often the crash comes: a head that crashes
-twice as often passes nine comparisons in ten by any count of twenty, and
-the crashes come in runs. **Until that crash is fixed at master the
+holds: the recordings that ran to the end are equal, the head's to the
+base's, with one or more on each side, and every recording set aside is
+that failure or ended as a base recording did. What it does
+not hold is how often the crash comes: a head that crashes twice as often
+passes nine comparisons in ten that are held to five more crashes than the
+base in twenty, and the crashes come in runs. **Until that crash is fixed at master the
 comparison is no gate against more crashes of this kind in a browser's
 seek.** A separate change is being started to find and fix that crash; the
 exception goes when it lands. Units 14 and 19 change that path: until then
@@ -3171,8 +3192,9 @@ recordings and the signature of every crash.
 each as the recordings have it:
 
 - The application died of SIGSEGV in a seek of a browser preview in 9 of
-  the 96 recordings of the base build on the RTX 4090 that sent one, in 4
-  of the 32 of the edited builds, and so in 13 of 128 together, each after
+  the 100 recordings of the base build on the RTX 4090 that sent one, in 4
+  of the 39 of the builds with one edit, and so in 13 of 139 together, all
+  thirteen in round 1 (9 of its 96 and 4 of its 32), each after
   the seek's `HSTREAM_SEEK_RECREATION status=published` and the `Pipeline
   running` that follows, before any `HSTREAM_SEEK_TIMING`. One crash report
   with its core is kept, of a scratch build, and nobody has read it.
@@ -3200,9 +3222,10 @@ noon of December 25, 2026: its recordings of the three desktop sessions are
 round 1's, made by the first recorder, of `desktop-play` as it was before it
 waited for progress after its seek. No edit recorded since has a recording
 with a window there, and `desktop-stitched` and `desktop-camera` compared
-equal under each of the four edits that were recorded with one. Units 13,
-15, 17 and 18 record those sessions, and each starts with its own base
-under a window. Unit 14 has no Jetson session.
+equal under each of the four edits that were recorded with one. The
+recorder as it is has run under a window on the Jetson alone. Units 13,
+15, 17 and 18 record the desktop sessions, and each starts with its own
+base under a window. Unit 14 has no Jetson session.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
@@ -3219,17 +3242,20 @@ sessions as they were in round 1: 157 ran to their session's end and are
 equal to their session's first, and the three others are `browser-seek`
 runs in which master crashed, each with the known failure's signature, set
 aside. With the recorder and the sessions as they are, ten recordings of
-each of `keys`, `seek` and `mute`, whose steps round 2 changed, and two of
-each of the ten other sessions without a window: 50, all equal. Nine edits
-of the application, each in a scratch build, each caught and named: two
-acknowledgements swapped, one dropped, a refusal's reason changed, a key
-that waits for its line, a bounded run that delivers one picture fewer,
-another tracker configuration, a playback horizon one second longer, a
-browser's seek answered `accepted` after it was completed, and progress
-after a seek that names the topology from before it. On the Jetson the
-thirteen sessions it runs: 81 recordings in round 1, all equal, and 21 with
-the recorder and the sessions as they are, 20 equal and one that the batch's
-time limit told the recorder to end.
+each of `keys`, `seek` and `mute` and two of each of the ten other sessions
+without a window: 50, all equal; and five in two new scratch directories,
+equal to each other and to those, the first recording in each directory
+among them. Nine edits of the application, each in a scratch build, each
+caught and named: two acknowledgements swapped, one dropped, a refusal's
+reason changed, a key that waits for its line, a bounded run that delivers
+one picture fewer, another tracker configuration, a playback horizon one
+second longer, a browser's seek answered `accepted` after it was completed,
+and progress after a seek that names the topology from before it; all but
+the dropped acknowledgement, which needs a window, recorded again under the
+sessions as they are. On the Jetson the thirteen sessions it runs: 81
+recordings in round 1, all equal, 21 in round 2, 20 equal and one that the
+batch's time limit told the recorder to end, and 8 in round 3 of six
+sessions as they are, the three desktop sessions among them, all equal.
 
 ### Unit 10: three fenced libraries
 
