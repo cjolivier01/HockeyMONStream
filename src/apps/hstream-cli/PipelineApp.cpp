@@ -1,3 +1,27 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2018-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Changed by HockeyMONStream from the file NVIDIA published as
+ * src/apps/sample_apps/deepstream-app/deepstream_app_main.c
+ * at the commit third_party/deepstream/MANIFEST names; the manifest has that file's hash.
+ * The changes are under HockeyMONStream's own licence, which LICENSING.md states.
+ */
+
 #include "OutputRinkMap.h"
 #include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
@@ -810,6 +834,8 @@ absl::Status pause_pipeline_for_model_initialization(
   constexpr auto kModelInitializationTimeout = std::chrono::minutes(15);
   constexpr auto kCancellationTimeout = std::chrono::seconds(5);
   constexpr GstClockTime kPollInterval = 100 * GST_MSECOND;
+  // get_state reports a failed preroll before the error that failed it is on the bus.
+  constexpr GstClockTime kFailureErrorWait = GST_SECOND;
   const auto initialization_budget = test_timeout_ms
       ? std::chrono::milliseconds(test_timeout_ms)
       : std::chrono::duration_cast<std::chrono::milliseconds>(kModelInitializationTimeout);
@@ -832,7 +858,7 @@ absl::Status pause_pipeline_for_model_initialization(
       return absl::CancelledError("Pipeline initialization interrupted");
     }
     if (result == GST_STATE_CHANGE_FAILURE) {
-      return hm::gst::PipelineStartupFailure(pipeline, "Pipeline failed while initializing models");
+      return hm::gst::PipelineStartupFailure(pipeline, "Pipeline failed while initializing models", kFailureErrorWait);
     }
     // Initial seek blockers can hold preroll until both decoded camera pads
     // exist. The bus watch is not dispatched until playPipelines() starts the

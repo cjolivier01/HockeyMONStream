@@ -306,13 +306,19 @@ class ProcessGroupTest(unittest.TestCase):
         time.sleep(0.02)
 
   def test_external_sigint_and_sigterm_are_forwarded(self) -> None:
-    for forwarded_signal in (signal.SIGINT, signal.SIGTERM):
-      with self.subTest(signal=forwarded_signal), tempfile.TemporaryDirectory(
+    # A signal can arrive while the pipeline runs and the matrix is still on its
+    # way back from starting it. The held cases keep the matrix there until the
+    # signal has been sent: it is forwarded all the same, and no pipeline is left.
+    for forwarded_signal, held in (
+        (signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGINT, True), (signal.SIGTERM, True)
+    ):
+      with self.subTest(signal=forwarded_signal, held=held), tempfile.TemporaryDirectory(
           prefix="matrix-forward-signal-test-"
       ) as root_text:
         root = Path(root_text)
         marker = root / "forwarded"
         ready = root / "ready"
+        signalled = root / "signalled"
         pipeline_pid = root / "pipeline.pid"
         pipeline = root / "pipeline"
         pipeline.write_text(
@@ -335,9 +341,19 @@ class ProcessGroupTest(unittest.TestCase):
                 f"""
                 import argparse
                 from pathlib import Path
+                import subprocess
                 import sys
+                import time
                 sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
                 import run_stitching_calibration_matrix as matrix
+                class Held(subprocess.Popen):
+                    def __init__(self, *arguments, **keywords):
+                        super().__init__(*arguments, **keywords)
+                        deadline = time.monotonic() + 30
+                        while not Path({str(signalled)!r}).exists() and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                if {held!r}:
+                    matrix.subprocess.Popen = Held
                 args = argparse.Namespace(
                     control_point_matcher="akaze-hamming",
                     control_points=900, frame_count=4, max_live_canvas_dimension=2048,
@@ -361,8 +377,12 @@ class ProcessGroupTest(unittest.TestCase):
             time.sleep(0.02)
           self.assertTrue(ready.exists())
           os.kill(process.pid, forwarded_signal)
+          signalled.write_text("", encoding="utf-8")
           stdout, stderr = process.communicate(timeout=5)
           self.assertNotEqual(process.returncode, 0, (stdout, stderr))
+          if forwarded_signal == signal.SIGTERM:
+            # The matrix ends with the status of a forwarded SIGTERM, once: the signal is not raised a second time.
+            self.assertEqual(process.returncode, 128 + signal.SIGTERM, (stdout, stderr))
           self.assertEqual(
               marker.read_text(encoding="utf-8").strip(), "INT" if forwarded_signal == signal.SIGINT else "TERM"
           )
@@ -381,6 +401,103 @@ class ProcessGroupTest(unittest.TestCase):
               os.killpg(child_pid, signal.SIGKILL)
             except ProcessLookupError:
               pass
+
+  def test_a_failure_after_the_pipeline_started_stops_it_and_restores_the_handlers(self) -> None:
+    # The matrix starts two watchdog threads once the pipeline runs. One that cannot be started, the first or the
+    # second, must not leave the pipeline running, the forwarding handlers in place, or a signal that waited
+    # meanwhile unanswered, whether it came while the pipeline was being started or after.
+    cases = [(thread, waiting) for thread in ("matrix-timeout", "matrix-resource-watchdog")
+             for waiting in (None, "start", "popen")]
+    for failing_thread, waiting in cases:
+      with self.subTest(failing_thread=failing_thread, waiting=waiting), tempfile.TemporaryDirectory(
+          prefix="matrix-start-failure-test-"
+      ) as root_text:
+        root = Path(root_text)
+        pipeline = root / "pipeline"
+        pipeline.write_text("#!/bin/sh\ntrap 'exit 0' INT TERM\nwhile :; do sleep 0.1; done\n", encoding="utf-8")
+        pipeline.chmod(0o700)
+        game = root / "game"
+        game.mkdir()
+        (game / "_hockeymon").mkdir()
+        (game / "_hockeymon/config.yaml").write_text("{}\n", encoding="utf-8")
+        harness = root / "harness.py"
+        harness.write_text(
+            textwrap.dedent(
+                f"""
+                import argparse
+                import os
+                from pathlib import Path
+                import signal
+                import subprocess
+                import sys
+                import threading
+                sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+                import run_stitching_calibration_matrix as matrix
+                # Whatever this process was started with: a background job has SIGINT ignored.
+                signal.signal(signal.SIGINT, signal.default_int_handler)
+                started = []
+                class Recorded(subprocess.Popen):
+                    def __init__(self, *arguments, **keywords):
+                        super().__init__(*arguments, **keywords)
+                        started.append(self.pid)
+                        if {waiting!r} == "popen":
+                            os.kill(os.getpid(), signal.SIGINT)
+                matrix.subprocess.Popen = Recorded
+                start = threading.Thread.start
+                def failing_start(thread):
+                    if thread.name == {failing_thread!r}:
+                        if {waiting!r} == "start":
+                            os.kill(os.getpid(), signal.SIGINT)
+                        raise RuntimeError("can't start new thread")
+                    return start(thread)
+                threading.Thread.start = failing_start
+                before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+                args = argparse.Namespace(
+                    control_point_matcher="akaze-hamming",
+                    control_points=900, frame_count=4, max_live_canvas_dimension=2048,
+                    hstream_cli=Path({str(pipeline)!r}), workspace=Path({str(Path(__file__).resolve().parents[1])!r}),
+                    config_root=Path({str(Path(__file__).resolve().parents[1] / 'configs')!r}),
+                    pipeline_config=Path({str(Path(__file__).resolve().parents[1] / 'configs/ds_hockey_app_config.yaml')!r}),
+                    timeout=30, resource_check_interval=30,
+                    min_available_memory_gib=0, min_gpu_free_memory_gib=0, min_tmp_free_gib=0)
+                outcome = "returned"
+                try:
+                    matrix.run_state(args, Path({str(root)!r}), 'game', matrix.framing_states()[0], 1,
+                                     Path({str(root / 'run.log')!r}))
+                except RuntimeError as failure:
+                    outcome = "RuntimeError: " + str(failure)
+                except KeyboardInterrupt:
+                    outcome = "KeyboardInterrupt"
+                after = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+                print(outcome)
+                print("handlers restored" if before == after else "handlers left in place")
+                print(started[0])
+                """
+            ),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(harness)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        printed = result.stdout.splitlines()
+        self.assertEqual(len(printed), 3, (result.stdout, result.stderr))
+        pipeline_pid = int(printed[2])
+        try:
+          # A signal that could not be forwarded goes to the handler the process had: Python's raises.
+          self.assertEqual(
+              printed[:2],
+              ["RuntimeError: can't start new thread" if waiting is None else "KeyboardInterrupt",
+               "handlers restored"],
+              result.stderr,
+          )
+          with self.assertRaises(ProcessLookupError):
+            os.kill(pipeline_pid, 0)
+        finally:
+          try:
+            os.killpg(pipeline_pid, signal.SIGKILL)
+          except ProcessLookupError:
+            pass
 
 
 if __name__ == "__main__":
