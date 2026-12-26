@@ -379,6 +379,7 @@ class HStreamWindow : public QMainWindow {
   void applyScoreboardLayoutAvailability(const absl::Status& status);
   void applyScoreboardRecordingRate(quint64 revision, const std::optional<std::pair<int, int>>& rate);
   QString scoreboardReadingError() const;
+  std::array<bool, 2> savedScoreboardFlips(const YAML::Node& config, const YAML::Node& user) const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();
   void updateScoreboardReadingRateRange();
