@@ -145,6 +145,7 @@ cc_test(
 
 cc_library(
     name = "rectangle",
+    visibility = ["//src/libs/stitching:__pkg__"],
     hdrs = ["ScoreboardRectangle.h"],
     include_prefix = INCLUDE_PREFIX,
     deps = [":placement", "@opencv_linux//:opencv"],
