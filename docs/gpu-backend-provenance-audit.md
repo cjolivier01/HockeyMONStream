@@ -262,7 +262,8 @@ beside DeepStream 7.1's `deepstream_dsexample.h`: its first version opens
 with that header's notice, has its five comment lines word for word, and
 declares its structures and its function under other names. A changed name
 ends every run of ten tokens, so the measure could not see it. It is built
-on that file, as the plan's own choice and the owner's to overrule. What the
+on that file. That is the plan's own choice: it is not one of the ten and
+rests on no word of the owner's, and it is his to overrule. What the
 history cannot show being written in those seventeen is listed, line by
 line, in that unit's description.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
