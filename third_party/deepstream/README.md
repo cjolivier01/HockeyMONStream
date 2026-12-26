@@ -349,7 +349,10 @@ What the script holds of them, mode by mode:
   with what the directory holds: a file it could not remove, a file that
   was put in place, another such directory, or nothing, and then why it
   could not be removed. A directory that is gone when the script comes to
-  remove it is not named. Those stay until they are removed by hand. One
+  remove it is not named, where nothing is at its path. Where a file is at
+  its path by then, or where the directory goes after the removal failed
+  and before it is listed, the script still names it as there, with the
+  reason the removal gave. Those stay until they are removed by hand. One
   beside the manifest is, to the check, a file the manifest does not list:
   `--check` and a second `--upstream` exit 1 until it is gone. The same
   holds where the write bit goes while the files are still being written
@@ -706,24 +709,27 @@ figures are of the 72 listed files, measured with `--upstream`.
   stands in the file token for token, and is found only by the lines of it
   that stand in the first version and in no release by themselves. A line
   of it that is, by itself, text a release has is not listed. On the 72
-  files 26 such lines are known. 23 are lines of unit 6's list
+  files 25 such lines are known. 22 are lines of unit 6's list
   (https://github.com/cjolivier01/HockeyMONStream/pull/728), which pairs
   statements by their likeness, all in `deepstream_dsfieldmask.cpp`: 13 of
   a caps call whose last argument a later commit renamed (1353 to 1365), 8
   of a `gst_bin_add_many` call in which it renamed two (1369 to 1375 and
-  1378), and lines 100 and 660. Three are the first lines of the property
-  enum of `gstdsfieldmask.cpp` (47 to 49), in which later commits took
-  names out and put others in. A following by position was tried for this
-  unit and taken out again. It listed a line that the whole-line alignment
-  pairs with a first-version line of the same code where no release has the
-  statement either line is of, and nothing tied those two statements to
-  each other. It listed 24 of the 26, and with them
-  `gstdsfieldmask.cpp:218` and `:219`, which open a call that master wrote
-  on August 19, 2026, paired with the first two lines of a call the history
-  removed on December 21, 2024. A list that names such lines as
-  first-version text is worse for its purpose than one with this gap. A
-  better following needs to know which commit wrote a line, and belongs
-  with a reading of the earlier history.
+  1378), and line 100, of a call that a later commit changed and moved.
+  Three are the first lines of the property enum of `gstdsfieldmask.cpp`
+  (47 to 49), in which later commits took names out and put others in.
+  Unit 6's list has a 23rd line that the script lacks, line 660, and the
+  script is right to lack it: it opens a call that master wrote on June 7,
+  2026, which that list pairs by likeness with a call of the first version.
+  A following by position was tried for this unit and taken out again. It
+  listed a line that the whole-line alignment pairs with a first-version
+  line of the same code where no release has the statement either line is
+  of, and nothing tied those two statements to each other. It listed 24 of
+  the 25, and with them `gstdsfieldmask.cpp:218` and `:219`, which open a
+  call that master wrote on August 19, 2026, paired with the first two
+  lines of a call the history removed on December 21, 2024. A list that
+  names such lines as first-version text is worse for its purpose than one
+  with this gap. A better following needs to know which commit wrote a
+  line, and belongs with a reading of the earlier history.
 
   A statement, to the list, ends at a `;` or at a brace that no parenthesis
   holds, and a line that begins with `#` is one with the lines that

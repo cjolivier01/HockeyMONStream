@@ -17,8 +17,7 @@ This document is the plan for that. It replaces the half page the design had
 under "Route 1, if chosen". It is ahead of implementation. Eight of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
-application; [unit 1b](#unit-1b-the-two-scripts-hardened), which follows it,
-hardens the two scripts and makes the second list the script's.
+application.
 [The second](#unit-2-replace-the-thirteen-and-the-version-header) makes
 fourteen files of the NVIDIA application the pinned commit's own, and with
 them `hstream-cli --version` says 9.2.0.
@@ -690,10 +689,10 @@ manifest's own path ends in, both followed through every link. So
 a file under a directory that is one, and pass a tree that is reached
 through links as a whole, as a build's tree is. Since
 [unit 1b](#unit-1b-the-two-scripts-hardened) `--upstream`, which writes,
-refuses any link below the repository's root, a build's tree too. An
-upstream path has to be a regular file of the commit. Unit 1, items 4 and
-5, says what the rule lets through, and what `--upstream` leaves behind
-when a rename fails.
+refuses a link below the repository's root on the way to a file it holds,
+a build's tree too. An upstream path has to be a regular file of the
+commit. Unit 1, items 4 and 5, says what the rule lets through, and what
+`--upstream` leaves behind when a rename fails.
 
 An installed 9.2.0 SDK has the pinned commit's text or the text the tag
 names now, by what it was built from
@@ -2820,13 +2819,16 @@ planned, and no line took 9.2's text. What building it showed:
   release's or as a later commit's. [Unit 1b](#unit-1b-the-two-scripts-hardened)
   makes such a list the script's. Of `deepstream_dsfieldmask.cpp` it prints
   37 of the 60 code lines below, the 30 comment lines with line 1200 among
-  them, and one line more, 999, which it counts as a later commit's. The 23
-  it lacks stand in first-version statements that a later commit changed:
-  13 lines of a caps call whose last argument was renamed, 8 of a
-  `gst_bin_add_many` call in which two were, and lines 100 and 660. Each is
-  by itself text a release has, and the script finds a statement only where
-  it stands in the file token for token; the second pass below paired
-  statements by their likeness. It prints line 2248 of
+  them, and one line more, 999, which it counts as a later commit's. Of the
+  23 it lacks, 22 stand in first-version statements that a later commit
+  changed: 13 lines of a caps call whose last argument was renamed, 8 of a
+  `gst_bin_add_many` call in which two were, and line 100, of a call that
+  was changed and moved. Each is by itself text a release has, and the
+  script finds a statement only where it stands in the file token for
+  token; the second pass below paired statements by their likeness. The
+  23rd, line 660, opens a call that master wrote on June 7, 2026, which
+  that pass paired with a call of the first version: the script is right to
+  lack it. It prints line 2248 of
   `deepstream_app.cpp`, and nothing of `PipelineApp.cpp`. The list below
   was made in two passes. The first takes whole lines of the head that
   stand whole in the file's first version and in no file of the pinned
