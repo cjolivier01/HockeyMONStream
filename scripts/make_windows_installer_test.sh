@@ -151,6 +151,59 @@ done
 expect_equal "$(sed -n "s/^ *!define DEEPSTREAM_RELEASE_ARGUMENT \\(.*\\)\$/\\1/p" "${NSIS_SCRIPT}" | sed -n 2p)" '""' \
   "an installer built without the package gives the PowerShell script no release"
 
+# The installer installs LICENSING.md, which names LICENSE.md and three more
+# licence texts by their paths in the repository.  Whoever reads the installed
+# file has to find each under that path beside it, and the uninstaller has to
+# take each away again with the directories the installer made for them.
+# installed_files: what the install section takes from the repository as it
+# is, one "DESTINATION SOURCE" a line: the path under the install directory,
+# from the SetOutPath line before the File line, and the path in the repository.
+# A SetOutPath outside the install directory stays as it is written, so that a
+# file sent there matches no expectation.
+installed_files() {
+  awk '
+    /^Section "Uninstall"/ { exit }
+    /^ *SetOutPath / {
+      directory = $0
+      sub(/^ *SetOutPath "/, "", directory); sub(/"$/, "", directory)
+      if (directory == "$INSTDIR") {
+        directory = ""
+      } else if (index(directory, "$INSTDIR\\") == 1) {
+        directory = substr(directory, 10); gsub(/\\/, "/", directory)
+      }
+    }
+    /^ *File "\$\{PROJECT_ROOT\}\// {
+      source = $0
+      sub(/^ *File "\$\{PROJECT_ROOT\}\//, "", source); sub(/"$/, "", source)
+      name = source; sub(/^.*\//, "", name)
+      print (directory == "" ? "" : directory "/") name " " source
+    }
+  ' "${NSIS_SCRIPT}"
+}
+carried_texts=(LICENSE.md LICENSING.md third_party/DeepStream-Yolo-LICENSE.txt
+  third_party/DeepStream-samples-MIT.txt third_party/deepstream/LICENSE)
+installed="$(installed_files)"
+uninstall_section="$(sed -n '/^Section "Uninstall"$/,/^SectionEnd$/p' "${NSIS_SCRIPT}")"
+[[ -n "${uninstall_section}" ]] || fail "the NSIS script's uninstall section is no longer where this looks"
+# uninstall_line TEXT: the number of that whole line in the uninstall section.
+uninstall_line() {
+  grep -nxF -- "$1" <<<"${uninstall_section}" | head -n 1 | cut -d: -f1 || true
+}
+for carried in "${carried_texts[@]}"; do
+  grep -qxF "${carried} ${carried}" <<<"${installed}" \
+    || fail "the installer does not install ${carried} under that path; it installs (where, then which file): $(paste -sd, - <<<"${installed}")"
+  [[ -n "$(uninstall_line "  Delete \"\$INSTDIR\\${carried//\//\\}\"")" ]] \
+    || fail "the uninstaller does not remove ${carried}"
+done
+expect_equal "$(cut -d' ' -f1 <<<"${installed}" | sort)" "$(printf '%s\n' "${carried_texts[@]}" | sort)" \
+  "what the installer takes from the repository as it is"
+# A directory goes after what is in it, the inner one first.
+licence_line="$(uninstall_line '  Delete "$INSTDIR\third_party\deepstream\LICENSE"')"
+inner_line="$(uninstall_line '  RMDir "$INSTDIR\third_party\deepstream"')"
+outer_line="$(uninstall_line '  RMDir "$INSTDIR\third_party"')"
+[[ -n "${inner_line}" && -n "${outer_line}" && "${licence_line}" -lt "${inner_line}" && "${inner_line}" -lt "${outer_line}" ]] \
+  || fail "the uninstaller does not remove third_party\\deepstream after its file and before third_party"
+
 if ! command -v dpkg-deb >/dev/null; then
   echo "make_windows_installer_test: SKIPPING the builds (dpkg-deb unavailable)" >&2
   echo "make_windows_installer_test: PASS"
@@ -166,11 +219,10 @@ trap 'rm -rf "${work}"' EXIT
 # builder and the helper are the repository's; what the installer only
 # carries (licence texts, the icon's drawing) is a stand-in.
 tree="${work}/tree"
-mkdir -p "${tree}/scripts" "${tree}/packaging/windows" "${tree}/third_party" "${tree}/src/apps/hstream-ui"
+mkdir -p "${tree}/scripts" "${tree}/packaging/windows" "${tree}/third_party/deepstream" "${tree}/src/apps/hstream-ui"
 cp "${BUILDER}" "${HELPER}" "${tree}/scripts/"
 cp "${NSIS_SCRIPT}" "${POWERSHELL_SCRIPT}" "${tree}/packaging/windows/"
-for carried in LICENSE.md LICENSING.md third_party/DeepStream-Yolo-LICENSE.txt \
-  third_party/DeepStream-samples-MIT.txt; do
+for carried in "${carried_texts[@]}"; do
   printf 'stand-in for %s\n' "${carried}" >"${tree}/${carried}"
 done
 cat >"${tree}/src/apps/hstream-ui/hstream-ui.svg" <<'SVG'
@@ -415,6 +467,15 @@ else
     if other="$(grep -E '[Dd]eep[Ss]tream[ _-]?[0-9]' "${work}/real/for-${release}.texts" | grep -vF "${release}")"; then
       fail "the compiled installer for ${release} also names: ${other}"
     fi
+  done
+  # The compiled installer's own names, read from its shortest texts: the
+  # directory it makes for DeepStream's licence and the file it writes there.
+  # No other text of the installer is either of the two.
+  python3 "${SCRIPT_DIR}/nsis_installer_strings.py" "${work}/real/for-9.2/${installer_name}" 3 \
+    >"${work}/real/for-9.2.names" || fail "the compiled installer could not be read for its file names"
+  for name in '\third_party\deepstream' 'LICENSE'; do
+    grep -qxF -- "${name}" "${work}/real/for-9.2.names" \
+      || fail "the compiled installer has no text ${name}; of its directories and licence texts it has: $(grep -F -e third_party -e LICENS "${work}/real/for-9.2.names" | paste -sd, -)"
   done
   compiled_texts without-package
   if named="$(grep -E '[Dd]eep[Ss]tream[ _-]?[0-9]|DeepStreamRelease' "${work}/real/without-package.texts")"; then

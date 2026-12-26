@@ -160,9 +160,13 @@ Function RunHStreamProvisioning
 FunctionEnd
 
 Section "HStream WSL environment" SEC_MAIN
+  ; LICENSING.md, installed below, names these three licence texts by their
+  ; paths in the repository.  Each is installed under that path beside it.
   SetOutPath "$INSTDIR\third_party"
   File "${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt"
   File "${PROJECT_ROOT}/third_party/DeepStream-samples-MIT.txt"
+  SetOutPath "$INSTDIR\third_party\deepstream"
+  File "${PROJECT_ROOT}/third_party/deepstream/LICENSE"
   SetOutPath "$INSTDIR"
   File "${PROJECT_ROOT}/LICENSE.md"
   File "${PROJECT_ROOT}/LICENSING.md"
@@ -249,6 +253,8 @@ PreserveDistro:
   Delete "$INSTDIR\install-hstream-deb"
   Delete "$INSTDIR\third_party\DeepStream-Yolo-LICENSE.txt"
   Delete "$INSTDIR\third_party\DeepStream-samples-MIT.txt"
+  Delete "$INSTDIR\third_party\deepstream\LICENSE"
+  RMDir "$INSTDIR\third_party\deepstream"
   RMDir "$INSTDIR\third_party"
   Delete "$INSTDIR\LICENSE.md"
   Delete "$INSTDIR\LICENSING.md"
