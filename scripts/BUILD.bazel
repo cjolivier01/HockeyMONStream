@@ -636,22 +636,30 @@ py_test(
 # earlier release, in a first version in this repository's history (its own
 # or another measured file's), or in none. A source is measured by its runs
 # of tokens and a configuration file by its lines, and the files that
-# application_files.txt lists are measured together. The releases and the
-# history it reads are not in a checkout of this repository, and the test
-# makes its own list of files, so it makes a small
-# tree with git: a repository whose master holds a branch as one commit, a
-# checkout with a tagged commit, and three earlier releases. The script takes
-# the report's measure and the pin's reader from the other three scripts.
+# application_files.txt lists are measured together. Its second list has the
+# lines of a first version that differ from a release's only in a string or
+# a comment. The releases and the history it reads are not in a checkout of
+# this repository, and the test makes its own list of files, so it makes a
+# small tree with git: a repository whose master holds a branch as one
+# commit, a checkout with a tagged commit, and three earlier releases. The
+# script takes the report's measure and the pin's reader from the other three
+# scripts. The test also holds this repository's own list to the pin's
+# manifest: every file a `replaces` or a `rebuilt` line names is listed.
 py_test(
     name = "application_residue_test",
     size = "small",
+    timeout = "moderate",
     srcs = [
         "application_residue_test.py",
         "batch_contract_inventory.py",
         "sdk_provenance_report.py",
         "sync_deepstream_sources.py",
     ],
-    data = ["application_residue.py"],
+    data = [
+        "application_files.txt",
+        "application_residue.py",
+        "//third_party/deepstream:MANIFEST",
+    ],
     main = "application_residue_test.py",
 )
 
