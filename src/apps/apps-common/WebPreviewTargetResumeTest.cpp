@@ -275,6 +275,22 @@ void stand_in_encoder_init(StandInEncoder* self) {
   encoder.src = self->src;
 }
 
+// An encoder whose request can be made and not read back.
+using StandInWriteOnlyEncoder = StandIn;
+using StandInWriteOnlyEncoderClass = StandInClass;
+G_DEFINE_TYPE(StandInWriteOnlyEncoder, stand_in_write_only_encoder, GST_TYPE_ELEMENT)
+void stand_in_write_only_encoder_class_init(StandInWriteOnlyEncoderClass* klass) {
+  static const char* const names[] = {
+      "bitrate", "profile", "iframeinterval", "idrinterval", "num-B-Frames", "tuning-info-id", "gpu-id", nullptr};
+  static const char* const switches[] = {"insert-sps-pps", nullptr};
+  install(G_OBJECT_CLASS(klass), set_property, names, switches);
+  g_object_class_install_property(
+      G_OBJECT_CLASS(klass), 100, g_param_spec_boolean("force-idr", "force-idr", "", FALSE, G_PARAM_WRITABLE));
+}
+void stand_in_write_only_encoder_init(StandInWriteOnlyEncoder* self) {
+  add_pads(self, drop_frame, drop_event);
+}
+
 // The parser passes access units on.
 using StandInParser = StandIn;
 using StandInParserClass = StandInClass;
@@ -357,6 +373,26 @@ struct Sent {
   std::uint32_t rtp_timestamp;
 };
 
+// `frames` and `seconds`: the preview's rate, whose interval bounds an admission's waits.
+hm::preview::WebPreviewConfig configuration(std::uint32_t frames, std::uint32_t seconds) {
+  hm::preview::WebPreviewConfig config;
+  config.name = "web-preview";
+  config.stream_id = "resume-fixture";
+  config.eof_channel = "program";
+  config.surface = {640, 360, frames, seconds, 8, 0, 3};
+  config.conversion_pool_frames = 8;
+  config.bitrate = 1000000;
+  config.idr_interval = 600;
+  config.h264_profile = 0;
+  config.encoder_tuning = 3;
+  config.rtp_payload = 96;
+  config.pending_frames = 64;
+  config.pending_events = 64;
+  config.presentation_history = 32;
+  config.stun_server = "";
+  return config;
+}
+
 // One target in a pipeline of its own, fed at its route and watched where its packets leave the gate.
 struct Fixture {
   std::unique_ptr<hm::preview::WebPreviewTarget> target;
@@ -368,7 +404,12 @@ struct Fixture {
   GstClockTime time{GST_SECOND};
   bool started{false};
 
-  // `frames` and `seconds`: the preview's rate, whose interval bounds an admission's wait.
+  // `frames` and `seconds`: the target's configured rate. The cases that do
+  // not time a wait use four frames a second: its interval, a quarter of a
+  // second, is what an admission may wait for the gate and for the encoder to
+  // take a request, and a busy host needs more than a thirtieth for the
+  // stand-in's output thread. The frames are fed a thirtieth apart whatever
+  // the rate.
   Fixture(std::uint32_t frames, std::uint32_t seconds, unsigned answer_after) {
     {
       std::lock_guard<std::mutex> lock(encoder.mutex);
@@ -380,24 +421,11 @@ struct Fixture {
       encoder.queue.clear();
       encoder.submitted.clear();
     }
-    hm::preview::WebPreviewConfig config;
-    config.name = "web-preview";
-    config.stream_id = "resume-fixture";
-    config.eof_channel = "program";
-    config.surface = {640, 360, frames, seconds, 8, 0, 3};
-    config.conversion_pool_frames = 8;
-    config.bitrate = 1000000;
-    config.idr_interval = 600;
-    config.h264_profile = 0;
-    config.encoder_tuning = 3;
-    config.rtp_payload = 96;
-    config.pending_frames = 64;
-    config.pending_events = 64;
-    config.presentation_history = 32;
-    config.stun_server = "";
     std::string failure;
     target = hm::preview::WebPreviewTarget::Create(
-        config, [](GstBuffer*, const hm::preview::OwnedSurfaceView&) { return true; }, &failure);
+        configuration(frames, seconds),
+        [](GstBuffer*, const hm::preview::OwnedSurfaceView&) { return true; },
+        &failure);
     Check(target != nullptr, "Could not build the target on the stand-ins: " + failure);
     pipeline = gst_pipeline_new("resume-fixture");
     Check(pipeline && gst_bin_add(GST_BIN(pipeline), target->bin()), "Could not parent the target");
@@ -447,6 +475,9 @@ struct Fixture {
             gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
             target->Select(route, operation),
         "Could not start the target");
+    // The drain's gate opens on another thread. Every case starts from an open
+    // one: what a frame does at a closed gate is closed_gate's to show.
+    WaitOpen();
   }
 
   ~Fixture() {
@@ -495,14 +526,18 @@ struct Fixture {
         "The encoder's stand-in did not finish its access units");
   }
 
+  void WaitOpen() {
+    const auto deadline = Clock::now() + std::chrono::seconds(10);
+    while (!hm::preview::rtp_gate_is_open(gate)) {
+      Check(Clock::now() < deadline, "The gate did not open for the drain");
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+
   // A recovery: the disconnected drain of a newer peer generation, which the gate reopens for.
   void Recover() {
     Check(target->DetachPeer(++peer), "Could not begin a recovery");
-    const auto deadline = Clock::now() + std::chrono::seconds(10);
-    while (!hm::preview::rtp_gate_is_open(gate)) {
-      Check(Clock::now() < deadline, "The gate did not reopen for the drain");
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    WaitOpen();
   }
 
   // The pipeline's running time, which is what the transport holds a packet until.
@@ -669,7 +704,7 @@ void first_frame(Fixture& fixture, const std::string& name) {
 // `answer_after` access units have left since it: what is submitted, what is
 // sent, what the page is told and what is counted.
 void recovery(unsigned answer_after, const std::string& name) {
-  Fixture fixture(30, 1, answer_after);
+  Fixture fixture(4, 1, answer_after);
   first_frame(fixture, name);
   // Frames that need nothing are submitted once and ask for nothing.
   const auto second = fixture.Feed();
@@ -776,6 +811,24 @@ void recovery(unsigned answer_after, const std::string& name) {
   Check(times(fixture.TakeSent()) == at_frame(row, behind), name + ": the frame of a second recovery was not sent");
 }
 
+// A request is found taken by reading the property back, so an encoder whose
+// force-idr can only be written is refused when the target is built, as one
+// without the property is.
+void unreadable_request() {
+  Check(
+      gst_element_register(nullptr, "nvv4l2h264enc", GST_RANK_NONE, stand_in_write_only_encoder_get_type()),
+      "Could not register the write-only encoder");
+  std::string failure;
+  const auto target = hm::preview::WebPreviewTarget::Create(
+      configuration(4, 1), [](GstBuffer*, const hm::preview::OwnedSurfaceView&) { return true; }, &failure);
+  Check(
+      !target && failure.find("read back") != std::string::npos,
+      "A target was built on an encoder whose IDR request cannot be read back: " + failure);
+  Check(
+      gst_element_register(nullptr, "nvv4l2h264enc", GST_RANK_NONE, stand_in_encoder_get_type()),
+      "Could not register the encoder's stand-in again");
+}
+
 // A peer that has not connected: the first frame is held for the gate once, a
 // stop ends the hold, and the first frame after the gate opens is the one sent.
 void closed_gate() {
@@ -860,7 +913,7 @@ void unanswered_request() {
 
 // A pause the owner brackets leaves the endpoint playing until the owner finishes it.
 void bracketed_pause() {
-  Fixture fixture(30, 1, 1);
+  Fixture fixture(4, 1, 1);
   first_frame(fixture, "a bracketed pause");
   const auto state = [&](GstElement* element) {
     GstState current = GST_STATE_NULL;
@@ -906,7 +959,7 @@ void bracketed_pause() {
 void connected_pause() {
   using hm::preview::kRtpGatePauseBound;
   const auto slack = std::chrono::milliseconds(2);
-  Fixture fixture(30, 1, 1);
+  Fixture fixture(4, 1, 1);
   first_frame(fixture, "a connected pause");
   fixture.Connect();
   const auto state = [](GstElement* element) {
@@ -955,7 +1008,8 @@ void connected_pause() {
       finish + slack >= std::min(start, sent) + kRtpGatePauseBound,
       "The pause was finished sooner than its bound after it began, with a packet sent in it: a page would freeze its "
       "picture before the receiver has shown that packet's frame");
-  Check(finish <= start + 2 * kRtpGatePauseBound, "The pause waited longer than its bound");
+  Check(
+      finish <= start + kRtpGatePauseBound + std::chrono::milliseconds(100), "The pause was not finished at its bound");
   Check(
       state(fixture.endpoint) == GST_STATE_PAUSED && !gst_element_is_locked_state(fixture.endpoint),
       "The connected endpoint did not follow its pipeline to PAUSED once the pause was finished");
@@ -1002,6 +1056,7 @@ int main(int argc, char** argv) {
           gst_element_register(nullptr, "h264parse", GST_RANK_NONE, stand_in_parser_get_type()) &&
           gst_element_register(nullptr, "rtph264pay", GST_RANK_NONE, stand_in_payloader_get_type()),
       "Could not register the stand-ins");
+  unreadable_request();
   recovery(0, "an encoder that keys the submission it is asked with");
   recovery(1, "an encoder that takes the request when one access unit has left");
   recovery(2, "an encoder that takes the request when two access units have left");

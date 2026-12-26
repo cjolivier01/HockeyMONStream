@@ -471,8 +471,8 @@ int main(int argc, char** argv) {
       // is admitted between a peer's connection and the route change that
       // follows it here. The frame a request is made with is the frame that
       // is sent, as its carrier or as itself, so no request misses: what is
-      // rejected is a frame that was still in the encoder when its route or
-      // peer went, one in a few runs and seven at most. Submitted once, every
+      // rejected is a frame, or a frame and its carrier, still in the encoder
+      // when its route or peer went: one in a few runs. Submitted once, every
       // request but the first costs its frame: four misses and no carrier. An
       // encoder that answers no request misses every frame after the first
       // route change, and every second one of them asks again.

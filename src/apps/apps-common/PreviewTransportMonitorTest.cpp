@@ -193,8 +193,23 @@ bool missed_keyframe() {
       counters.rejected_encoded == 4 && counters.keyframe_misses == 1 && counters.carriers == 1 &&
           counters.carriers_unlisted == 0,
       "A listed frame that came back as a delta after its keyframe was asked for was not counted as one miss");
+  // A route change while a frame is carried: the carrier and the frame behind
+  // it both come back as nobody's. Two rejected access units of one frame,
+  // and no miss.
+  frame = identity("source0", 2, 5);
+  frame.presentation_pts = 50 * GST_MSECOND;
+  monitor.Admit(&frame);
+  monitor.KeyframeRequest(true);
+  passed &= expect(
+      monitor.Carry() && monitor.Select("program", 3) && !encode(monitor, 49, false) && monitor.Release() &&
+          !encode(monitor, 50, true),
+      "A carried frame outlived its route");
+  counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 6 && counters.keyframe_misses == 1 && counters.carriers == 2 &&
+          counters.carriers_unlisted == 0 && counters.carrier_frames == 0,
+      "A frame and its carrier that were in the encoder when their route went were not two rejected access units");
   // A request that was refused asked for nothing.
-  passed &= expect(monitor.Select("program", 3), "Cannot change the route");
   frame = identity("program", 3, 6);
   frame.presentation_pts = 60 * GST_MSECOND;
   monitor.Admit(&frame);

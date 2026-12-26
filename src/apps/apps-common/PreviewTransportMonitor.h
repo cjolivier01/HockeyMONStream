@@ -30,10 +30,13 @@ struct TransportCounters {
   std::uint64_t keyframe_requests{0}, keyframe_failures{0}, events_dropped{0};
   std::uint64_t probe_failures{0};
   std::uint64_t presented{0}, rejected_presented{0}, history_evicted{0};
-  // Carriers are not frames: none of the counts above includes one, except
-  // that a carrier which took its frame's place is counted there as that
-  // frame. Here: the carriers admitted, those that became their frame, and
-  // those that were sent unreported ahead of a frame that had been released.
+  // Carriers are not frames: none of the counts above includes one the
+  // ledger lists, except that a carrier which took its frame's place is
+  // counted there as that frame. A carrier that was in the encoder when its
+  // peer or route went is nobody's when it comes back, like the frame behind
+  // it, and each is one of rejected_encoded. Here: the carriers admitted,
+  // those that became their frame, and those that were sent unreported ahead
+  // of a frame that had been released.
   std::uint64_t carriers{0}, carrier_frames{0}, carriers_unlisted{0};
 };
 

@@ -321,6 +321,9 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
   if (!force_idr || G_PARAM_SPEC_VALUE_TYPE(force_idr) != G_TYPE_BOOLEAN || !(force_idr->flags & G_PARAM_WRITABLE) ||
       (force_idr->flags & G_PARAM_CONSTRUCT_ONLY))
     return fail(error, "GPU H.264 encoder cannot be asked for an IDR while it runs");
+  // A request is found taken when the property reads back false.
+  if (!(force_idr->flags & G_PARAM_READABLE))
+    return fail(error, "GPU H.264 encoder's IDR request cannot be read back");
   g_object_set(
       convert,
       "gpu-id",

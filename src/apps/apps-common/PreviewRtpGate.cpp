@@ -168,6 +168,9 @@ void reconcile_ready(GstElement* element, gpointer) noexcept {
       state.monitor->Recover();
       if (state.requested_ready)
         state.ready = state.downstream(true);
+      // Open: the next time it closes, an admission may wait for it again.
+      if (state.ready)
+        state.waited = false;
     }
     state.pending = false;
   } catch (...) {

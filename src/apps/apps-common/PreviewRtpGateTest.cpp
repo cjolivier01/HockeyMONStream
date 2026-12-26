@@ -346,8 +346,8 @@ void wait_for_open_gate() {
   check(
       !hm::preview::rtp_gate_wait_open(fixture.gate, long_bound) && since(start) < std::chrono::seconds(5),
       "A second admission waited for the same peer");
-  // Until the gate has been open again.
-  check(fixture.set_ready(2, true) && hm::preview::rtp_gate_wait_open(fixture.gate, long_bound), "Cannot reconnect");
+  // Until the gate has been open again, whether or not an admission came while it was.
+  check(fixture.set_ready(2, true), "Cannot reconnect");
   check(fixture.request_ready(2, false), "Cannot disconnect the peer a second time");
   start = Clock::now();
   check(
@@ -435,12 +435,14 @@ GstClockTime running_time(GstElement* pipeline) {
   return now - gst_element_get_base_time(pipeline);
 }
 
-// The transport the drain is for is GStreamer's clocksync, which webrtcbin puts
-// in front of each peer: it holds a packet until the packet's time, and while
-// it is PAUSED it holds it for good. A pause that takes it along keeps the
-// packet, and the drain cannot finish. A pause that leaves it out, as
-// WebPreviewTarget::BeginPause does with the endpoint, has the packet sent at
-// its time, the drain finish, and the transport follow its pipeline afterwards.
+// The transport the drain is for begins with GStreamer's clocksync, which
+// webrtcbin puts in front of each peer and which holds a packet until the
+// packet's time. Paused with its pipeline, the transport does not send that
+// packet: it leaves the clocksync at its time and stops at the sink behind
+// it, which takes nothing while it is PAUSED, and the drain cannot finish. A
+// pause that leaves the transport out, as WebPreviewTarget::BeginPause does
+// with the endpoint, has the packet sent at its time, the drain finish, and
+// the transport follow its pipeline afterwards.
 void pause_around_transport(bool left_out) {
   auto monitor = std::make_shared<hm::preview::TransportMonitor>(8, 32, 32);
   GstElement* pipeline = gst_pipeline_new("pause-fixture");
