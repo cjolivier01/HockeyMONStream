@@ -63,7 +63,8 @@ changed and this project's bins added, and it is built on that file. Nothing
 a compiler or a linker makes in an NVIDIA build changes with the headers. 22
 of its outputs do: the changed headers themselves, which the build links
 into its output tree, and the lists of files it writes for three tests. 37
-files still carry the proprietary tag. Until
+files carried the proprietary tag after it, and 34 carry it since unit 7,
+below. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
@@ -78,12 +79,17 @@ The two structural configuration files the NVIDIA application parses,
 `configs/ds_hockey_configure_stitching.yaml`, are built on that commit's
 sample configuration since
 [unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files) of
-December 25, 2026: each opens with that file's Apache-2.0 notice and says
-that it was changed here, and no key or value changed. The licence check of
-a ROCm build has no exception left, so no ROCm target names a tagged file,
-and the sample's Makefile is gone. No object, library or program an NVIDIA
-build ships changed with it, and the application resolves the same
-configuration.
+December 25, 2026: each opens with that file's Apache-2.0 notice, says that
+it was changed here and says where its text began, and no key or value
+changed. The first began as a copy of a sample configuration that
+DeepStream 7.1.0 installs and no commit of NVIDIA's repository holds, so
+the recorded base is the plan's own choice and the owner's to overrule.
+Two of its lines are 7.1.0's text and no later release's; they stay,
+because 9.2's text would change the resolved configuration. The licence
+check of a ROCm build has no exception left, so no ROCm target names a
+tagged file, and the sample's Makefile is gone. No object, library or
+program an NVIDIA build ships changed with it, and the application resolves
+the same configuration.
 
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 

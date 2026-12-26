@@ -333,11 +333,13 @@ followed through its copy into the first:
 Counted as distinct lines the first file has 179: 71, 4 and 104. The
 second has 68: 20, none and 48. The first was added by the pull request's
 first commit, `f56468fd9` of November 28, 2024, already changed from a
-sample. Its four lines are 578, 584, 588 and 594: the engine paths and
+sample. Its four lines were 578, 584, 588 and 594 then, and are 590, 596,
+600 and 606 since unit 7's comments: the engine paths and
 config names of the sample's two secondary detectors, which are off. The
 two engine paths are in 7.1's sample configs. git follows the second file
 back into the first. Both are structural configuration the application
-parses, and the first is the licence check's last exception. Unit 1's
+parses, and the first was the licence check's last exception until
+[unit 7](#unit-7-the-structural-files). Unit 1's
 script measures both by the same rule but for one thing: a copy begins a
 file, for a configuration file as for a source, so there the second file
 has first-commit lines of its own.
@@ -412,7 +414,7 @@ At `a565d5625`, against the tag's `src/`, by runs alone:
 - `configs/deepstream/config_dewarper_action1.txt` and
   `config_dewarper_null.txt`, 44 and 36 lines, are sample configs. The
   disabled `dewarper0` group of `configs/ds_hockey_app_config.yaml`, at line
-  469, names the first. Nothing reads either while that group is off. They
+  481, names the first. Nothing reads either while that group is off. They
   stay out of every AMD package, as the design already says.
 
 ### Untagged files that need the same treatment
@@ -612,7 +614,8 @@ The licence check does not change. `scripts/check_licence_tags.py` and the
 aspect in `bazel/licence.bzl` read each file a ROCm target names. A file
 that loses the tag passes. `TAGGED_ALLOWED` fails a build when its file is
 no longer tagged, so unit 7 takes its one entry out in the same change. After
-unit 7 five files carry the tag, and no ROCm target names any of them.
+units 4 to 7 five files carry the tag, and no ROCm target names any of them.
+Unit 7 was built before units 4 to 6, and by itself it leaves 34.
 
 Nothing reformats a replaced file: the repository has `.clang-format` and no
 script that applies it. `--check` would fail on the hash if someone did.
@@ -1767,7 +1770,7 @@ Files: `configs/ds_hockey_app_config.yaml`,
 1. Each of the two files opens with its base's notice and then the change
    comment, as `#` lines, and gets its `rebuilt` line and its label in the
    pin's list. `configs/BUILD.bazel` exports both already. Nothing below the
-   two comments changes: no key, no value, no order, no empty line.
+   comments changes: no key, no value, no order, no empty line.
 2. `TAGGED_ALLOWED` loses its one entry in the same commit, because the
    licence check fails a ROCm build on an exception whose file is not
    tagged.
@@ -1789,16 +1792,22 @@ it, and the ROCm set passes.
 
 **As built**, on December 25, 2026: one commit for the two files with the
 manifest, the list and `TAGGED_ALLOWED`, one for the Makefile, one for a
-licence file the package lacked, and the documents. No key or value
-changed, and the measures came out as planned. What building it showed:
+licence file the package lacked, and the documents; then, after the unit
+was first read by others, a third comment in each file and corrections to
+these documents. No key or value changed, and the measures came out as
+planned. What building it showed:
 
-- **The two comments.** Each file opens with the first comment of its base
-  as the pinned commit has it, byte for byte: 14 `#` lines where the
+- **The comments.** Each file opens with the first comment of its base as
+  the pinned commit has it, byte for byte: 14 `#` lines where the
   proprietary notice had 11. An empty line follows, and then the comment
   [unit 3](#unit-3-rebuild-the-models-headers)'s headers carry, in the same
-  words, as four `#` lines with the base's path on a line of its own. Every
-  line below moves down by eight. Unit 1's `--check` reads a YAML file's
-  comments as runs of `#` lines and needed no change.
+  words, as four `#` lines with the base's path on a line of its own. A
+  third comment follows that, of three lines in the first file and two in
+  the second: where the file's text began, which is not the file the second
+  comment names. Every line below moves down by twelve in the first file and
+  by eleven in the second. Unit 1's `--check` reads a YAML file's comments
+  as runs of `#` lines, holds the first two and accepts a third, and needed
+  no change.
 - **One base for both.** The residue script chooses
   `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml`
   for both files: of the pinned commit's 729 configuration files it has the
@@ -1809,90 +1818,163 @@ changed, and the measures came out as planned. What building it showed:
   manifest has two lines with one upstream path and one hash, which unit 1
   allows. The file is the same bytes at the pinned commit and at the commit
   upstream's `v9.2.0` names now.
-- **Where the first file came from.** Not from that file. An installed SDK
-  brings sample configurations under `samples/configs/deepstream-app/`.
-  The repository the manifest names holds no `samples/` directory at the
-  pinned commit, and the releases' `sources` do not either, so neither the
-  manifest nor the residue script can name one of them. The installed 9.2.0
-  SDK's `source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`
-  there has 70 of the 78 distinct lines of the first file's first version,
-  where the test5 file has 58, and the proprietary notice the two files
-  carried had that sample's year, 2022, where test5's notice says 2018. The
-  sample is Apache-2.0 in the 9.2.0 SDK. The test5 file is the same
-  configuration as the test5 sample keeps it, and the closest file the
-  commit has: it is the base the manifest can record. `LICENSING.md` names
-  the installed sample beside it.
-- **The residue is that sample's, not the owner's.** The script gives the
-  first file four first-commit lines, at 586, 592, 596 and 602 now: the
-  engine files and config files of the sample's two secondary detectors,
-  which are off. Two of them are lines of the installed sample as they
-  stand, and the other two are its lines but for `int8`, where 9.2.0's
-  sample says `fp16`. So [choice 1](#the-ten-choices-and-how-they-were-made)'s
-  reading of these four as the owner's text does not hold: they are
-  NVIDIA's sample text, in a file the measure does not read. Of the second
-  file's fifteen, fourteen were written into the first file by commits
-  between January 3 and March 2, 2025, before the copy, and one,
-  `configure-only: 1`, is new with the copy. Neither file has a line that
-  only an earlier release has, so no line was tried against 9.2's text.
+- **Where the first file came from.** Not from that file. An SDK installs
+  sample configurations under `samples/configs/deepstream-app/`. The
+  repository the manifest names holds no such directory at the pinned
+  commit, and the releases' `sources` do not either, so neither the manifest
+  nor the residue script can name one of them. The file began as a copy of
+  the one DeepStream 7.1.0 installs there as
+  `source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display_int8.yml`. The
+  file's first version, `f56468fd9` of November 28, 2024, is that sample
+  with 10 of its 166 lines changed and 17 put in their place. It has 72 of
+  its 78 distinct lines from the sample, where the test5 file has 58, and it
+  opens with the sample's notice byte for byte: the proprietary notice both
+  structural files carried until this unit. The 7.1.0 tree that was read
+  stands on one development host beside 9.2.0; no package owns it there any
+  more, so its file is held to no checksum. DeepStream 9.2.0 installs the
+  sample's successor as
+  `source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`. Its
+  notice is Apache-2.0, by its `SPDX-License-Identifier` line. Below the
+  notices the two differ in three engine file names, `int8` in 7.1.0 and
+  `fp16` in 9.2.0, and in one comment line that 9.2.0 adds; the 9.2.0 sample
+  has 70 of the 78.
+- **The owner's earlier repository says the same.** It is private, so a
+  reader without it cannot follow this; commit ids, dates, paths and counts
+  are all that is taken from it. Its import of the 7.1 SDK tree, `4585900`
+  of November 28, 2024, holds `hockey.yml` in that sample directory beside
+  the sample: 71 of its 78 distinct lines are the 7.1.0 sample's, it opens
+  with the sample's notice, and no later commit there changes it. This
+  repository's file was committed two hours before that import, and 73 of
+  its 78 distinct lines are `hockey.yml`'s. So the two are copies of one
+  working file made from the sample, and no commit of the earlier repository
+  carries the file over: its first commit here is not a move, as it is for
+  the application's sources. `f56468fd9` is the commit that adds the file:
+  the second of the 1,609 commits that follow the DeepStream-Yolo history
+  this repository began from, twenty minutes after `73c646329`, and the
+  202nd of the history's 1,809 counted from its root.
+- **The recorded base is this plan's choice, and the owner's to overrule.**
+  The manifest records the test5 file, and each file's second comment names
+  it, although the first file did not begin as that file. The reason: a
+  `rebuilt` line can record only a file of the pinned commit, whose hash the
+  check then holds, and the sample the file began as is in no commit of
+  NVIDIA's repository: none of the 430 commits of its 22 refs, as cloned on
+  December 25, 2026, holds a sample directory. The test5 file is the closest
+  file the commit has, and it is the same configuration as the test5 sample
+  keeps it, so its notice is the one a file built on NVIDIA's published text
+  can carry. This is not one of the ten choices and was not made on the
+  owner's word. The alternative is his: to record no base of the commit for
+  these two files, and to take them out of the manifest and give them the
+  notice of the installed 9.2.0 sample, which nothing in the repository
+  could then hold to its source. So that the files' own words and these
+  documents agree, each file's third comment says where its text began, and
+  `LICENSING.md` has the account.
+- **The four lines are NVIDIA's sample text, not the owner's.** The script
+  gives the first file four first-commit lines, at 590, 596, 600 and 606
+  now: the engine files and config files of the sample's two secondary
+  detectors, which are off. All four are lines of the 7.1.0 sample as they
+  stand, its lines 146, 152, 156 and 162. So
+  [choice 1](#the-ten-choices-and-how-they-were-made)'s reading of these
+  four as the owner's text does not hold. Two of them, 596 and 606, the
+  config files' names, are lines of the 9.2.0 sample too.
+- **Two lines are an earlier release's and not 9.2's, and stay.** Lines 590
+  and 600 of `configs/ds_hockey_app_config.yaml`:
+  `model-engine-file: ../../models/Secondary_VehicleTypes/resnet18_vehicletypenet_pruned.onnx_b16_gpu0_int8.engine`
+  and
+  `model-engine-file: ../../models/Secondary_VehicleMake/resnet18_vehiclemakenet_pruned.onnx_b16_gpu0_int8.engine`.
+  They are 7.1.0's text. No file of the pinned commit, of the 8.0 and 9.1.1
+  `sources` or of the installed 9.2.0 tree has them: 9.2.0's sample has
+  `fp16` where they have `int8`. The script counts them as first-commit
+  lines and none as earlier only, because it reads no sample directory.
+  Given each release together with the sample configurations it installs,
+  the same script counts the two as earlier only, of 7.1.0, and leaves the
+  first file no first-commit line at all: the other two of the four are the
+  9.2.0 sample's lines as they stand, and that sample is then the base the
+  script names. By [choice 2](#the-ten-choices-and-how-they-were-made) such
+  a line takes 9.2's text where NVIDIA's result stays equal, and stays where
+  it would not. Here 9.2's text would change the resolved configuration, at
+  its lines 715 and 724 in the standard profile, which this unit's measure
+  forbids. So the two stay as they are and are listed as earlier only, here
+  and in the unit's description. They are the names of the engine files of
+  two detectors that are off. A later change that may alter the resolved
+  configuration can take 9.2's text for them.
+- **The second file's fifteen.** Fourteen were written into the first file
+  by commits between January 3 and March 2, 2025, before the copy, and one,
+  `configure-only: 1`, is new with the copy. Every one of those commits is
+  this repository's: the earlier repository holds no version of either file
+  but `hockey.yml`. With the installed samples read the script counts
+  thirteen: `num-surfaces-per-frame: 1` and `num-output-buffers: 4` are
+  lines of a sample that both SDKs install.
 - **Comments, which the script does not measure.** A configuration file is
-  measured by its lines that are not comments, each whole with its value,
-  so no line that says something is left out, and every line that begins
-  with `#` is. Five comment lines of the first file stand in its first
-  version and in no file of the pinned commit or of the three earlier
-  releases: four of them are lines of the installed samples, and one,
-  `# width: 2048`, is not. The second file has 68 such lines: two were in
-  the first file's first version, and 66 were written into the first file
-  by later commits before the copy. The unit's description lists all of
-  them.
-- **Nothing below the comments changed.** The bytes below the two comments
+  measured by its lines that are not comments, each whole with its value, so
+  no line that says something is left out, and every line that begins with
+  `#` is. Five comment lines of the first file stand in its first version
+  and in no file of the pinned commit or of the three earlier releases'
+  `sources`: four of them are lines of the 7.1.0 sample itself, and one,
+  `# width: 2048`, is in no file of NVIDIA's that was read. The second file
+  has 68 such lines: two were in the first file's first version, and 66 were
+  written into the first file by later commits before the copy. The unit's
+  description lists all of them.
+- **Nothing below the comments changed.** The bytes below the three comments
   are the bytes that were below the old notice. yaml-cpp, the parser the
   application loads the file with, gives the same nodes in the same order
-  with the same tags, styles and scalars, each eight lines lower: 573 nodes
-  for the first file and 191 for the second, and the same emitted document.
-  PyYAML gives the same tokens, the same node graph and the same values,
-  key order included.
+  with the same tags, styles and scalars, each twelve lines lower in the
+  first file and eleven in the second: 573 nodes for the first file and 191
+  for the second, and the same emitted document. PyYAML gives the same
+  tokens, the same node graph and the same values, key order included.
 - **The configurator comparison is equal.** `scripts/configurator_guard.py`
-  on the RTX 4090, with the reference calibration and its fourteen
-  chapters: the base twice and then the head, each in the standard and in
-  the low memory profile, with a setting it accepts and one it refuses. All
-  twelve launches agree: the resolved configuration is the same file in
-  base and head, 1,575 lines in the standard profile and 1,588 in the low
-  one, and so are the generated inference and tracker configurations, the
-  ordered `HSTREAM_` records, the exit statuses and the inventories of the
-  game and output trees. The guard binary is the same file at both commits.
-  With one value of the head's file changed, the comparison fails and names
-  the resolved configuration.
+  on the RTX 4090, with the reference calibration and its fourteen chapters:
+  the base twice and then the head, each in the standard and in the low
+  memory profile, with a setting it accepts and one it refuses. All twelve
+  launches agree: the resolved configuration is the same file in base and
+  head, 1,575 lines in the standard profile and 1,588 in the low one, and so
+  are the generated inference and tracker configurations, the ordered
+  `HSTREAM_` records, the exit statuses and the inventories of the game and
+  output trees. The guard binary is the same file at both commits. With one
+  value of the head's file changed, the comparison fails and names the
+  resolved configuration.
+- **It reads the first file only.** The guard starts the application with
+  one configuration file. The second file is read by a two-stage launch, and
+  one was made with both files when the unit was read by others: the
+  document resolved for stage -1 is the same bytes from the base's second
+  file and from the head's, 1,361 lines.
 - **The guard could not compare the base with itself.** It makes a launch
   repeatable by pointing the detector's parser at a fixed private copy in
   `config_infer_yolov8_hockey.yaml` and its FP16 file. Since `21a134a7f` of
   December 6, 2026 the baseline's detector is
-  `config_infer_yolov8m_hockey_roles.yaml`, which the guard does not pin,
-  so its second launch of the base differs from the first in the parser's
-  path, which holds a process id. For this unit both config directories
-  were given the same pin in the two hockey-roles files before the guard
-  read them, and nothing else. The guard's script is not changed here.
+  `config_infer_yolov8m_hockey_roles.yaml`, which the guard does not pin, so
+  its second launch of the base differs from the first in the parser's path,
+  which holds a process id. For this unit both config directories were given
+  the same pin in the two hockey-roles files before the guard read them, and
+  nothing else. The guard's script is not changed here. The pin takes
+  nothing from the comparison's worth: it is the same text in both
+  directories, a changed value still fails the comparison, and without the
+  pin the base differs from the head exactly as it differs from itself, in
+  that process id and the digest it feeds.
 - **How NVIDIA was measured.** As in units 2 and 3: `//...` at the unit's
-  base from nothing with no cache, then each commit on top of it in the
-  same clone and output root, on x86-64 and natively on the Jetson with its
-  Qt applications, and every output on disk hashed, 8,897 files and 8,909.
+  base from nothing with no cache, then each commit on top of it in the same
+  clone and output root, on x86-64 and natively on the Jetson with its Qt
+  applications, and every output on disk hashed, 8,897 files and 8,909.
   Nothing a compiler or a linker made differs for the two files, the
   manifest, the list or the Makefile. Six outputs do, the same six in both
   configurations: the lists of files of the three tests that are given the
   pin's files, which name two more. A configuration file is data: no
   compilation, link or rule's command reads either one. Each is an input of
-  runfiles trees alone, 23 for the first and 4 for the second, and a
-  runfiles tree is links to the sources. The step that patches the SDK's mux
-  reads the manifest, ran again and made the same six files. The commit for
-  the package's licence file changes a test's source, and with it that
-  test's object and program and nothing else. A query of every action of
-  `//...` before and after says the same from the other side: 18 of 13,547
-  outputs on x86-64, and 18 of 13,554 on the Jetson, are made by an action
-  whose description changed, all of them the runfiles of those three tests.
+  runfiles trees and of Python zips that are not built, and of nothing else:
+  23 trees and 4 zips for the first, 4 and 3 for the second. A runfiles tree
+  is links to the sources. The step that patches the SDK's mux reads the
+  manifest, ran again and made the same six files. The commit for the
+  package's licence file changes a test's source, and with it that test's
+  object and program and nothing else. A query of every action of `//...`
+  before and after says the same from the other side: 18 of 13,547 outputs
+  on x86-64, and 18 of 13,554 on the Jetson, are made by an action whose
+  description changed, all of them the runfiles of those three tests. The
+  third comment came after these builds and nothing was built again for it:
+  it changes the two files, which no action reads but those trees and zips.
 - **The packages.** The desktop package was built for Ubuntu 24.04 and for
   26.04 at the unit's base and at its first documents commit, as a
   deployment builds it, in build caches of the comparison's own: the base
-  from nothing, the head on top of it. The head's build ran one action
-  again in the sandbox, the step that patches the SDK's mux, and took every
+  from nothing, the head on top of it. The head's build ran one action again
+  in the sandbox, the step that patches the SDK's mux, and took every
   compilation and link from the base's. Unpacked, a package has 429 files at
   the base and 430 at the head. In each release 424 of them are the same
   bytes at both commits, the 14 programs and 9 libraries among them. Five
@@ -1904,49 +1986,53 @@ changed, and the measures came out as planned. What building it showed:
   list of its files. So "the packaged trees are equal but for the two files'
   comments" holds with those named additions. Staging rewrites one model
   path in each of the two files, at the base and at the head alike. The
-  commit that adds this paragraph changes three documents, none of which a
-  package holds. No Jetson package was built: its builder keeps one build
-  root on the Jetson that every deployment shares, and the same script
-  stages the same files there.
+  third comment came after these packages: a package built now has the two
+  files with four and three comment lines more, and the copyright file as
+  `LICENSING.md` reads now. No Jetson package was built: its builder keeps
+  one build root on the Jetson that every deployment shares, and the same
+  script stages the same files there.
 - **The browser service's contract does not move.** It was expected to: it
   carries checksums of installed configs. It fingerprints `baseline.yaml`
   and the sixteen detector inference files, and lists the seven scoreboard
   layouts with them, and neither structural file. Generated from the base
   and from the head with one revision string, the contract and its checksum
-  list are the same bytes, and HockeyMONWeb's own check passes against
-  both. The web repository is not changed.
-- **The licence check has no exception.** `TAGGED_ALLOWED` is empty, and
-  the mechanism stays. Thirteen ROCm targets name the first file: the
-  twelve the exception listed, and the pin's file group, which alone names
-  the second. All of `//...` builds under ROCm with the check, and a
-  scratch file group that names the two passes it and is refused, with both
-  files named, when the two are put back as they were. 34 files carry the
-  tag after this unit by itself, where 37 did: the 32 sources and headers,
-  and the two dewarper sample configs. Units 4 and 5 take 29 of the 32,
-  which leaves the five this document counts.
+  list are the same bytes, and HockeyMONWeb's own check passes against both.
+  The web repository is not changed.
+- **The licence check has no exception.** `TAGGED_ALLOWED` is empty, and the
+  mechanism stays. Thirteen ROCm targets name the first file: the twelve the
+  exception listed, and the pin's file group, which alone names the second.
+  All of `//...` builds under ROCm with the check, and a scratch file group
+  that names the two passes it and is refused, with both files named, when
+  the two are put back as they were. 34 files carry the tag after this unit
+  by itself, where 37 did: the 32 sources and headers, and the two dewarper
+  sample configs. Units 4 and 5 take 29 of the 32, which leaves the five
+  this document counts.
 - **Both AMD runners load the file.** The standard ROCm CLI opens
   `configs/ds_hockey_app_config.yaml` once and
   `configs/amd_streaming_archive.yaml` not at all, under its default runner
-  and when `HSTREAM_AMD_PROGRAM_RUNNER` asks for the shared graph, and
-  plays the pair it is asked for on the Radeon 780M. The lifecycle
-  harness's one-pair case passes for both.
+  and when `HSTREAM_AMD_PROGRAM_RUNNER` asks for the shared graph, and plays
+  the pair it is asked for on the Radeon 780M. The lifecycle harness's
+  one-pair case passes for both.
 - **The Makefile** named `apps-common/src` and `apps-common/includes`,
   directories this repository does not have, and a DeepStream 7.1
-  installation. No build file, script, package or test names it, and no
-  glob takes it. Removing it changes no output and no action.
-- **A licence file the package lacked.** The package installs
-  `LICENSING.md` as its copyright file. Since unit 2 that file says the
-  application's replaced and rebuilt files are under Apache-2.0 and names
+  installation. No build file, script, package or test names it, and no glob
+  takes it. Removing it changes no output and no action.
+- **A licence file the package lacked.** The package installs `LICENSING.md`
+  as its copyright file. Since unit 2 that file says the application's
+  replaced and rebuilt files are under Apache-2.0 and names
   `third_party/deepstream/LICENSE` for the text, and the package carried no
   such file. With this unit the package ships such files as they are, the
   two configs, so `scripts/make_deb.sh` installs that licence file beside
   the copyright file, under the path it is named by, as the two MIT notices
   already are, for the desktop and the Jetson packages alike. The packaging
-  policy test fails without it. The Windows installer's bootstrapper
-  installs `LICENSING.md` too and is not changed here.
+  policy test holds the script's text: it fails when that command is removed
+  or its destination changed, and it cannot tell a command that is there and
+  disabled. That the file is staged is what the unpacked packages show. The
+  Windows installer's bootstrapper installs `LICENSING.md` too and is not
+  changed here.
 - **Performance.** Every object, archive, library and program an NVIDIA
-  build ships is the file it was, on x86-64 and on the Jetson. The two
-  files are the documents they were, and the application resolves the same
+  build ships is the file it was, on x86-64 and on the Jetson. The two files
+  are the documents they were, and the application resolves the same
   configuration from them. So nothing can run slower or take more memory,
   and nothing was measured on a GPU for speed.
 

@@ -48,14 +48,19 @@ use those copies under the terms they received.
   `configs/ds_hockey_app_config.yaml` and
   `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
   configuration NVIDIA publishes under Apache-2.0. Each opens with that
-  file's notice and then says that HockeyMONStream changed it. Both carried
-  the tag. They are listed under
-  [Files built on NVIDIA's](#files-built-on-nvidias) too.
+  file's notice, says that HockeyMONStream changed it, and then says where
+  its text began, which is not that file. Both carried the tag. They are
+  listed under [Files built on NVIDIA's](#files-built-on-nvidias) too, with
+  that account.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
   depend on the distribution's Hugin tools. Consult the notices accompanying
   older releases that bundled Hugin.
+- In a Debian or Jetson package this file is
+  `/usr/share/doc/hstream/copyright`. `LICENSE.md` is beside it, and so are
+  three texts it names, at the same paths under that directory:
+  `third_party/deepstream/LICENSE` and the two MIT notices.
 
 ## DeepStream application files
 
@@ -164,14 +169,39 @@ Fifteen of the sixteen upstream files are the same bytes at `2a77198174`, the
 commit upstream's tag `v9.2.0` names now. `deepstream_streammux.h` has one
 more struct member there. The manifest records the pinned commit's file.
 
-The two configuration files are built on one file, which is the same bytes
-at both commits: the second file began as a copy of the first. Both also
-hold lines of a sample configuration that an installed SDK brings and that
-NVIDIA's repository does not hold at the pinned commit,
-`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`.
-DeepStream 9.2.0 installs it under Apache-2.0. The file named in the table
-is the closest one the pinned commit has, the same configuration as the
-test5 sample keeps it.
+The two configuration files are recorded with one base, which is the same
+bytes at both commits. Neither began as that file, and each says so in a
+third comment. `configs/ds_hockey_app_config.yaml` began as a copy of the
+sample configuration DeepStream 7.1.0 installs as
+`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display_int8.yml`,
+which carried NVIDIA's proprietary notice in that release: the notice both
+files carried until they were rebuilt.
+`configs/ds_hockey_configure_stitching.yaml` began as a copy of the first
+file. The repository NVIDIA publishes holds no sample directory, at the
+pinned commit or at any other, so the manifest cannot record that sample.
+DeepStream 9.2.0 installs its successor as
+`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`,
+whose `SPDX-License-Identifier` line says Apache-2.0. Below their notices
+the two samples differ in three engine file names and one comment line.
+
+Recording the test5 file as the two files' base is a choice of
+[the plan](docs/gpu-backend-one-application-plan.md#unit-7-the-structural-files).
+It is not one of the plan's ten choices and rests on no word of the
+owner's, and it is his to overrule. The reason for it: a `rebuilt` line can
+record only a file of the pinned commit, and the test5 file is the closest
+one that commit has, the same configuration as the test5 sample keeps it.
+The notice the two files open with is therefore that file's. Its first
+line reads `Copyright (c) 2018-2026`, where the installed 9.2.0 sample's
+reads `2022-2026`; the other thirteen lines of the two notices are the
+same.
+
+Two lines of `configs/ds_hockey_app_config.yaml` are DeepStream 7.1.0's
+text and no later release's: the `model-engine-file` lines of
+`secondary-gie0` and `secondary-gie1`, two detectors that are off. They
+name `int8` engine files where the 9.2.0 sample names `fp16` ones. Taking
+9.2.0's text would change the configuration the application resolves, so
+they stay as they are until a change that may do that, and the plan lists
+them.
 
 ## DeepStream MIT sample material
 

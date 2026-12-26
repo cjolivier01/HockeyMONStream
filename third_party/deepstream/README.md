@@ -186,19 +186,22 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Thirty-one files are listed. Fourteen are `replaces` files, all of
+line. Thirty-three files are listed. Fourteen are `replaces` files, all of
 them under `src/apps/apps-common`. Seventeen are `rebuilt`: sixteen headers
 there and `src/apps/hstream-cli/deepstream_app.h`. Two of the seventeen are
 built on one base, `src/apps/common/includes/deepstream_dsexample.h`: the
 header of that name and `deepstream_dsfieldmask.h`. `LICENSING.md` names each
 with its upstream path.
 
-Two more `rebuilt` lines are for configuration files:
+The other two `rebuilt` lines are for configuration files:
 `configs/ds_hockey_app_config.yaml` and
 `configs/ds_hockey_configure_stitching.yaml`, the structural files the
-application parses. Both are built on one sample configuration of the
+application parses. Both are recorded with one sample configuration of the
 commit, so the two lines name one upstream path and record one hash. Each
 opens with that file's notice and the comment that names it, as `#` lines.
+A third comment in each says where its text began, which is not that file:
+the check reads a file's first two comments and holds nothing of a third.
+`LICENSING.md` says why the recorded base is the plan's choice.
 
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's
