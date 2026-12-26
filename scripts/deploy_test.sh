@@ -17,6 +17,50 @@ expect_equal() {
   [[ "${actual}" == "${expected}" ]] || fail "${label}: expected '${expected}', got '${actual}'"
 }
 
+# scratch_directory: makes a directory of this test's own with mktemp -d and
+# names it in scratch_made, resolved as readlink -f gives it.  It fails and
+# names nothing unless what mktemp printed is a directory named tmp.* in
+# ${TMPDIR:-/tmp} that is no link and shows nothing in it, and readlink -f
+# gives that same directory back by an absolute name.  A test removes what
+# this names when it ends, and with uutils coreutils readlink -f of an empty
+# name is the current directory.
+scratch_directory() {
+  local made resolved same=1
+  made="$(mktemp -d)" || return 1
+  [[ "${made}" == */* ]] || return 1
+  [[ "${made##*/}" == tmp.?* ]] || return 1
+  [[ -d "${made}" ]] || return 1
+  [[ ! -L "${made}" ]] || return 1
+  [[ "${made%/*}" -ef "${TMPDIR:-/tmp}" ]] || return 1
+  [[ -z "$(shopt -s nullglob dotglob && printf '%s' "${made}"/*)" ]] || return 1
+  resolved="$(readlink -f -- "${made}")" || same=0
+  [[ "${resolved}" == /* ]] || same=0
+  [[ "${resolved}" -ef "${made}" ]] || same=0
+  if [[ "${same}" -eq 0 ]]; then
+    # What mktemp made is new and empty: it goes, and nothing is named.
+    rmdir -- "${made}"
+    return 1
+  fi
+  scratch_made="${resolved}"
+}
+
+# remove_scratch_directory DIRECTORY: removes what bears the name that
+# scratch_directory recorded in this run, when DIRECTORY is that directory by
+# whatever name and it is a directory and no link.  It never removes the
+# current directory or one that holds it, and nothing where it cannot tell.
+remove_scratch_directory() {
+  local made="${scratch_made:-}" above
+  [[ "${1:-}" -ef "${made}" ]] || return 0
+  [[ -d "${made}" ]] || return 0
+  [[ ! -L "${made}" ]] || return 0
+  above="$(pwd -P)" || return 0
+  while [[ -n "${above}" ]]; do
+    [[ ! "${above}" -ef "${made}" ]] || return 0
+    above="${above%/*}"
+  done
+  rm -rf -- "${made}"
+}
+
 expect_equal "$(classify_target ubuntu 24.04 x86_64 desktop)" "desktop-ubuntu24.04-amd64" \
   "Ubuntu 24 desktop classification"
 expect_equal "$(classify_target ubuntu 26.04 x86_64 desktop)" "desktop-ubuntu26.04-amd64" \
@@ -865,6 +909,285 @@ installer_rejection="$(bash "${SCRIPT_DIR}/install_deb.sh" --hstream-deb=/dev/nu
 expect_equal "${installer_rejection}" \
   'ERROR: --hstream-deb and --deepstream-deb are required.' \
   "the installer still requires a DeepStream artifact by default"
+
+# Two requests of the installer change nothing on the host; all either writes
+# is dpkg-deb's own temporary directory.  --print-deepstream-requirement
+# says which DeepStream an HStream package requires: the Windows installer's
+# build asks it for the package it will download, and the Windows installer
+# asks it, inside WSL, for the HStream it has just installed.
+# --check-artifacts judges the artifacts against each other and this host and
+# stops, which is how the Windows installer refuses a wrong DeepStream package
+# before it prepares Ubuntu.  Neither may need root, reach APT or the network,
+# answer for a package that states no release, or take an option it would then
+# ignore.
+if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
+  echo "deploy_test: SKIPPING the installer's two requests that change nothing (dpkg unavailable)" >&2
+else
+  # Resolved: the installer prints the paths it was given as readlink -f gives
+  # them, and the cases below compare whole messages.
+  scratch_directory \
+    || fail "no directory to work in: mktemp -d made no new directory in ${TMPDIR:-/tmp}, or readlink -f did not give it back"
+  request_root="${scratch_made}"
+  trap 'remove_scratch_directory "${request_root}"' EXIT
+  request_arch="$(dpkg --print-architecture)"
+  # The release the installer will take this host for, or nothing where it
+  # would refuse the host itself: the cases that pass a host check need one.
+  request_release="$(
+    # shellcheck disable=SC1091
+    source /etc/os-release 2>/dev/null || exit 0
+    if [[ "${ID:-}" == ubuntu && ( "${VERSION_ID:-}" == 24.04 || "${VERSION_ID:-}" == 26.04 ) ]]; then
+      printf '%s' "${VERSION_ID}"
+    fi
+  )"
+  # make_request_package PATH PACKAGE VERSION ARCHITECTURE DEPENDS [TARGET-UBUNTU]
+  make_request_package() {
+    local path="$1" package="$2" version="$3" architecture="$4" depends="$5" target="${6:-}"
+    local root
+    root="${request_root}/build/$(basename "${path}")"
+    mkdir -p "${root}/DEBIAN"
+    {
+      printf 'Package: %s\nVersion: %s\nArchitecture: %s\n' "${package}" "${version}" "${architecture}"
+      printf 'Maintainer: test <test@example.invalid>\nDescription: deploy_test fixture\n'
+      if [[ -n "${depends}" ]]; then printf 'Depends: %s\n' "${depends}"; fi
+      if [[ -n "${target}" ]]; then printf 'X-HStream-Target-Ubuntu: %s\n' "${target}"; fi
+    } >"${root}/DEBIAN/control"
+    dpkg-deb --build --root-owner-group "${root}" "${path}" >/dev/null
+  }
+  needs_92="libc6 (>= 2.38), deepstream-9.2 (>= 9.2.0-1), deepstream-9.2 (<< 9.3~), hugin-tools"
+  make_request_package "${request_root}/hstream-92.deb" hstream 1.2.3 "${request_arch}" \
+    "${needs_92}" "${request_release:-24.04}"
+  make_request_package "${request_root}/hstream-91.deb" hstream 1.2.3 "${request_arch}" \
+    "deepstream-9.1 (>= 9.1.0-1), deepstream-9.1 (<< 9.2~)" "${request_release:-24.04}"
+  make_request_package "${request_root}/hstream-none.deb" hstream 1.2.3 "${request_arch}" \
+    "libc6 (>= 2.38)" "${request_release:-24.04}"
+  make_request_package "${request_root}/hstream-two.deb" hstream 1.2.3 "${request_arch}" \
+    "deepstream-9.1 (>= 9.1.0-1), deepstream-9.2 (<< 9.3~)" "${request_release:-24.04}"
+  make_request_package "${request_root}/deepstream-92.deb" deepstream-9.2 9.2.0-1 "${request_arch}" ""
+  make_request_package "${request_root}/deepstream-91.deb" deepstream-9.1 9.1.1-1 "${request_arch}" ""
+  make_request_package "${request_root}/deepstream-92-early.deb" deepstream-9.2 9.1.9-1 "${request_arch}" ""
+  foreign_arch=arm64
+  if [[ "${request_arch}" == arm64 ]]; then foreign_arch=amd64; fi
+  make_request_package "${request_root}/deepstream-92-foreign.deb" deepstream-9.2 9.2.0-1 "${foreign_arch}" ""
+
+  # Anything that would change this host or reach the network goes through
+  # one of these.  Each stand-in records that it was started and fails.
+  mkdir "${request_root}/bin"
+  for forbidden in apt-get apt-cache apt curl sudo; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s/touched"\nexit 99\n' "${forbidden}" "${request_root}" \
+      >"${request_root}/bin/${forbidden}"
+    chmod +x "${request_root}/bin/${forbidden}"
+  done
+  # A dpkg database of this test's own, so that "the HStream installed here"
+  # is what a case says it is and not whatever this machine has.
+  request_admin="${request_root}/admin"
+  mkdir -p "${request_admin}/info" "${request_admin}/updates"
+  write_installed_packages() {
+    local hstream_status="$1" hstream_depends="$2"
+    : >"${request_admin}/status"
+    if [[ -n "${hstream_status}" ]]; then
+      printf 'Package: hstream\nStatus: %s\nArchitecture: %s\nVersion: 1.2.3\nDepends: %s\n' \
+        "${hstream_status}" "${request_arch}" "${hstream_depends}" >>"${request_admin}/status"
+      printf 'Maintainer: test <test@example.invalid>\nDescription: fixture\n\n' >>"${request_admin}/status"
+    fi
+    printf 'Package: deepstream-9.2\nStatus: install ok installed\nArchitecture: %s\nVersion: 9.2.0-1\n' \
+      "${request_arch}" >>"${request_admin}/status"
+    printf 'Maintainer: test <test@example.invalid>\nDescription: fixture\n\n' >>"${request_admin}/status"
+  }
+  # installer_request ARGUMENT...: the installer's stdout, stderr and status in
+  # request_stdout, request_stderr and request_status.
+  installer_request() {
+    request_status=0
+    request_stdout="$(PATH="${request_root}/bin:${PATH}" DPKG_ADMINDIR="${request_admin}" \
+      bash "${SCRIPT_DIR}/install_deb.sh" "$@" 2>"${request_root}/stderr")" || request_status=$?
+    request_stderr="$(cat "${request_root}/stderr")"
+    if [[ -e "${request_root}/touched" ]]; then
+      fail "an installer request that changes nothing ($*) started: $(cat "${request_root}/touched")"
+    fi
+  }
+  # expect_request_refused REASON LABEL ARGUMENT...: the installer fails, writes
+  # nothing to stdout and gives REASON as its one reason: a whole line, and its
+  # only line that begins "ERROR:".  A second reason after the first would be
+  # the installer going on past what it refused.
+  expect_request_refused() {
+    local expected="$1" label="$2" reasons
+    shift 2
+    installer_request "$@"
+    [[ "${request_status}" -ne 0 ]] || fail "${label}: the installer accepted it and said '${request_stdout}'"
+    [[ -z "${request_stdout}" ]] || fail "${label}: a refusal wrote to stdout: ${request_stdout}"
+    reasons="$(grep '^ERROR: ' <<<"${request_stderr}" || true)"
+    [[ "${reasons}" == "${expected}" ]] \
+      || fail "${label}: expected the one reason '${expected}', got '${request_stderr}'"
+  }
+
+  write_installed_packages "" ""
+  for declared in 92 91; do
+    installer_request --print-deepstream-requirement --hstream-deb="${request_root}/hstream-${declared}.deb"
+    expect_equal "${request_status}" 0 "reading what an HStream artifact requires succeeds (${declared})"
+    case "${declared}" in
+      92) expected_requirement="deepstream-9.2 9.2.0-1 9.3~" ;;
+      91) expected_requirement="deepstream-9.1 9.1.0-1 9.2~" ;;
+    esac
+    # Exactly this and nothing else: two callers split it into three words.
+    expect_equal "${request_stdout}" "${expected_requirement}" \
+      "the installer prints the package and both versions an HStream artifact declares (${declared})"
+  done
+  # A package that states no release, or two, is refused by its own name with
+  # the field that was read.  Under errexit the bare call this replaced ended
+  # the installer with status 1 and no message at all.
+  for unstated in none two; do
+    for request in print check; do
+      case "${request}" in
+        print) request_arguments=(--print-deepstream-requirement) ;;
+        check) request_arguments=(--check-artifacts "--deepstream-deb=${request_root}/deepstream-92.deb") ;;
+      esac
+      expect_request_refused \
+        "ERROR: ${request_root}/hstream-${unstated}.deb does not declare which DeepStream release it needs." \
+        "an HStream artifact declaring ${unstated} DeepStream release, asked to ${request}" \
+        "${request_arguments[@]}" --hstream-deb="${request_root}/hstream-${unstated}.deb"
+      [[ "${request_stderr}" == *"Depends: "* ]] \
+        || fail "the refusal of hstream-${unstated}.deb does not show the Depends field it read"
+    done
+  done
+  expect_request_refused "ERROR: not an hstream package: ${request_root}/deepstream-92.deb" \
+    "a requirement asked of a package that is not HStream" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/deepstream-92.deb"
+  expect_request_refused "ERROR: Debian artifact not found: ${request_root}/missing.deb" \
+    "a requirement asked of a file that is not there" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/missing.deb"
+  # The question is about one package.  An option that asks for more is
+  # refused, not dropped: dropping --deepstream-deb would read as checking it.
+  for extra in "--deepstream-deb=${request_root}/deepstream-92.deb" --no-deepstream --check-artifacts \
+    --simulate --force-hstream; do
+    expect_request_refused "ERROR: --print-deepstream-requirement takes --hstream-deb and no other option." \
+      "a requirement asked together with ${extra%%=*}" \
+      --print-deepstream-requirement --hstream-deb="${request_root}/hstream-92.deb" "${extra}"
+  done
+
+  # dpkg-deb unpacks a package's control data into a temporary directory of its
+  # own to answer.  A file it cannot read, or a temporary directory it cannot
+  # make, is not "another package": dpkg-deb says what went wrong and the
+  # installer says which file.
+  printf 'not a package\n' >"${request_root}/text.deb"
+  expect_request_refused "ERROR: dpkg-deb could not read ${request_root}/text.deb." \
+    "a requirement asked of a file that is no package" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/text.deb"
+  TMPDIR="${request_root}/no-such-directory" expect_request_refused \
+    "ERROR: dpkg-deb could not read ${request_root}/hstream-92.deb." \
+    "a requirement asked where dpkg-deb cannot make its temporary directory" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/hstream-92.deb"
+
+  # Without an artifact the question is about the HStream installed here.  An
+  # option given an empty value is not that: it names no artifact, and the
+  # installed HStream must not answer in its place.
+  write_installed_packages "install ok installed" "${needs_92}"
+  expect_request_refused "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." \
+    "a requirement asked of an artifact with an empty name" --print-deepstream-requirement --hstream-deb=
+  expect_request_refused "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." \
+    "a requirement asked of an artifact with an empty name, in two words" --print-deepstream-requirement --hstream-deb ""
+  # The same for the option the question does not take: given empty, in either
+  # spelling, it is still given, and the answer must not come without a word
+  # about it.  HStream is installed here, so there is an answer to give.
+  for artifact in "" "--hstream-deb=${request_root}/hstream-92.deb"; do
+    for spelling in "one word" "two words"; do
+      case "${spelling}" in
+        "one word") empty_deepstream=(--deepstream-deb=) ;;
+        "two words") empty_deepstream=(--deepstream-deb "") ;;
+      esac
+      expect_request_refused "ERROR: --print-deepstream-requirement takes --hstream-deb and no other option." \
+        "a requirement asked together with an empty --deepstream-deb in ${spelling}${artifact:+, of an artifact}" \
+        --print-deepstream-requirement ${artifact:+"${artifact}"} "${empty_deepstream[@]}"
+    done
+  done
+  installer_request --print-deepstream-requirement
+  expect_equal "${request_status}" 0 "reading what the installed HStream requires succeeds"
+  expect_equal "${request_stdout}" "deepstream-9.2 9.2.0-1 9.3~" \
+    "the installer prints what the installed HStream declares"
+  write_installed_packages "install ok installed" "libc6 (>= 2.38)"
+  expect_request_refused \
+    "ERROR: the hstream package installed here does not declare which DeepStream release it needs." \
+    "an installed HStream that declares no DeepStream release" --print-deepstream-requirement
+  # dpkg still answers for a package that was removed with its configuration
+  # left behind.  Its dependencies are not this host's any more.
+  write_installed_packages "deinstall ok config-files" "${needs_92}"
+  expect_request_refused "ERROR: hstream is not installed here; name an artifact with --hstream-deb." \
+    "an HStream that was removed, its configuration left behind" --print-deepstream-requirement
+  write_installed_packages "" ""
+  expect_request_refused "ERROR: hstream is not installed here; name an artifact with --hstream-deb." \
+    "a host without HStream" --print-deepstream-requirement
+
+  # A check ends where the installer would start changing things, and refuses
+  # what the installation would refuse, in the installation's own words.  The
+  # two options that steer an installation have nothing to act on in a check,
+  # so they are refused beside it, not dropped.
+  for extra in --simulate --force-hstream; do
+    expect_request_refused \
+      "ERROR: --check-artifacts takes neither --simulate nor --force-hstream: it stops before either applies." \
+      "a check asked together with ${extra}" \
+      --check-artifacts "${extra}" --deepstream-deb="${request_root}/deepstream-92.deb" \
+      --hstream-deb="${request_root}/hstream-92.deb"
+    # The other way a check is asked, of the DeepStream installed here.
+    expect_request_refused \
+      "ERROR: --check-artifacts takes neither --simulate nor --force-hstream: it stops before either applies." \
+      "a check of the installed DeepStream asked together with ${extra}" \
+      --check-artifacts --no-deepstream "${extra}" --hstream-deb="${request_root}/hstream-92.deb"
+  done
+  # An installation reads an empty --deepstream-deb= beside --no-deepstream as
+  # the option left out.  A check would then be dropping an option, so it says
+  # what the two options are to each other.
+  for spelling in "one word" "two words"; do
+    case "${spelling}" in
+      "one word") empty_deepstream=(--deepstream-deb=) ;;
+      "two words") empty_deepstream=(--deepstream-deb "") ;;
+    esac
+    expect_request_refused "ERROR: --no-deepstream and --deepstream-deb request opposite things." \
+      "a check of the installed DeepStream asked together with an empty --deepstream-deb in ${spelling}" \
+      --check-artifacts --no-deepstream "${empty_deepstream[@]}" --hstream-deb="${request_root}/hstream-92.deb"
+  done
+  expect_request_refused \
+    "ERROR: ${request_root}/hstream-92.deb needs deepstream-9.2, but this is deepstream-9.1: ${request_root}/deepstream-91.deb" \
+    "a DeepStream artifact of another release than the HStream artifact declares" \
+    --check-artifacts --deepstream-deb="${request_root}/deepstream-91.deb" --hstream-deb="${request_root}/hstream-92.deb"
+  expect_request_refused "ERROR: deepstream-9.2 >= 9.2.0-1, << 9.3~ is required: ${request_root}/deepstream-92-early.deb" \
+    "a DeepStream artifact older than the HStream artifact declares" \
+    --check-artifacts --deepstream-deb="${request_root}/deepstream-92-early.deb" \
+    --hstream-deb="${request_root}/hstream-92.deb"
+  if [[ -z "${request_release}" ]]; then
+    echo "deploy_test: SKIPPING the checks past the installer's host test (not Ubuntu 24.04 or 26.04)" >&2
+  else
+    expect_request_refused \
+      "ERROR: ${request_root}/deepstream-92-foreign.deb targets ${foreign_arch}, but this host is ${request_arch}." \
+      "a DeepStream artifact for another architecture" \
+      --check-artifacts --deepstream-deb="${request_root}/deepstream-92-foreign.deb" \
+      --hstream-deb="${request_root}/hstream-92.deb"
+    installer_request --check-artifacts --deepstream-deb="${request_root}/deepstream-92.deb" \
+      --hstream-deb="${request_root}/hstream-92.deb"
+    expect_equal "${request_status}" 0 "artifacts that match pass the check: ${request_stderr}"
+    expect_equal "${request_stdout}" \
+      "Checked: ${request_root}/deepstream-92.deb is deepstream-9.2 9.2.0-1, which ${request_root}/hstream-92.deb needs (>= 9.2.0-1, << 9.3~)." \
+      "a passed check says what it compared"
+    # The same check for an installation that keeps this host's DeepStream.
+    installer_request --check-artifacts --no-deepstream --hstream-deb="${request_root}/hstream-92.deb"
+    expect_equal "${request_status}" 0 "an installed DeepStream that matches passes the check: ${request_stderr}"
+    expect_equal "${request_stdout}" \
+      "Checked: this host's deepstream-9.2 9.2.0-1 is what ${request_root}/hstream-92.deb needs (>= 9.2.0-1, << 9.3~)." \
+      "a passed check of the installed DeepStream says what it compared"
+    expect_request_refused "ERROR: --no-deepstream needs deepstream-9.1 >= 9.1.0-1, << 9.2~ installed here." \
+      "an installed DeepStream of another release than the HStream artifact declares" \
+      --check-artifacts --no-deepstream --hstream-deb="${request_root}/hstream-91.deb"
+  fi
+  # Only the two requests that read are exempt from root.
+  if [[ "${EUID}" -ne 0 ]]; then
+    expect_request_refused "ERROR: run this installer as root (for example, with sudo)." \
+      "an installation asked for without root" \
+      --deepstream-deb="${request_root}/deepstream-92.deb" --hstream-deb="${request_root}/hstream-92.deb"
+    # An installation is as it was: an empty --deepstream-deb= beside
+    # --no-deepstream is not refused as a request, and gets this far.
+    expect_request_refused "ERROR: run this installer as root (for example, with sudo)." \
+      "an installation that keeps DeepStream, given an empty --deepstream-deb= as well" \
+      --no-deepstream --deepstream-deb= --hstream-deb="${request_root}/hstream-92.deb"
+  fi
+  remove_scratch_directory "${request_root}"
+fi
 
 # Installing deepstream-9.2 over deepstream-9.1 means taking paths dpkg still
 # records as 9.1's, which it refuses without a Replaces.  NVIDIA's artifacts

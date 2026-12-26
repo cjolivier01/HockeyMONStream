@@ -456,6 +456,46 @@ sh_test(
         # Read directly: the test pins the Windows installer's hard-coded
         # Ubuntu 24.04 package name to the ubuntu24 exclusion rule.
         "//packaging/windows:hstream-wsl.ps1",
+        # Read directly: the release hands the installer's build its Ubuntu
+        # 24.04 package through this file's windows-installer target.
+        "//:Makefile",
+    ],
+)
+
+sh_test(
+    name = "make_windows_installer_test",
+    size = "small",
+    srcs = ["make_windows_installer_test.sh"],
+    data = [
+        "install_deb.sh",
+        "make_windows_installer.sh",
+        # Run where NSIS is installed, to read a compiled installer's texts and
+        # the file commands in it and in its uninstaller.
+        "nsis_installer_strings.py",
+        # Read directly: the release's make invocation is run as it stands,
+        # through the windows-installer target.
+        "publish_release.sh",
+        "//:Makefile",
+        "//packaging/windows:HStreamWslInstaller.nsi",
+        "//packaging/windows:hstream-wsl.ps1",
+    ],
+)
+
+# deploy_test, make_windows_installer_test and hstream_wsl_test each make a
+# directory with mktemp and remove it when they end.  This starts them where
+# mktemp makes none or answers wrongly, with a readlink that answers an empty
+# name as uutils coreutils does, and holds that they fail there and remove
+# nothing.  It starts deploy_test's script five times, which is most of its
+# time.
+sh_test(
+    name = "test_scratch_directory_test",
+    size = "medium",
+    srcs = ["test_scratch_directory_test.sh"],
+    data = [
+        # The three tests, each with what it reads.
+        ":deploy_test",
+        ":make_windows_installer_test",
+        "//packaging/windows:hstream_wsl_test",
     ],
 )
 

@@ -21,6 +21,30 @@ SetCompressorDictSize 32
 !define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
 
+; Which DeepStream release to ask for is stated by the HStream package this
+; installer downloads, in its Depends field. scripts/make_windows_installer.sh
+; --hstream-deb reads it from that package with the bundled Linux helper and
+; defines the four DEEPSTREAM_* symbols; built without the package, the texts
+; name no release. No release is written in this file.
+!ifdef DEEPSTREAM_RELEASE
+  !ifndef DEEPSTREAM_PACKAGE
+    !error "DEEPSTREAM_RELEASE needs DEEPSTREAM_PACKAGE, DEEPSTREAM_MIN_VERSION and DEEPSTREAM_MAX_VERSION."
+  !endif
+  !ifndef DEEPSTREAM_MIN_VERSION
+    !error "DEEPSTREAM_RELEASE needs DEEPSTREAM_PACKAGE, DEEPSTREAM_MIN_VERSION and DEEPSTREAM_MAX_VERSION."
+  !endif
+  !ifndef DEEPSTREAM_MAX_VERSION
+    !error "DEEPSTREAM_RELEASE needs DEEPSTREAM_PACKAGE, DEEPSTREAM_MIN_VERSION and DEEPSTREAM_MAX_VERSION."
+  !endif
+  !define DEEPSTREAM_SELECT_TEXT "Select NVIDIA DeepStream ${DEEPSTREAM_RELEASE} for AMD64: package ${DEEPSTREAM_PACKAGE}, version ${DEEPSTREAM_MIN_VERSION} or newer and below ${DEEPSTREAM_MAX_VERSION}. It remains local and is not embedded or uploaded."
+  !define DEEPSTREAM_MISSING_TEXT "Select the DeepStream ${DEEPSTREAM_RELEASE} Debian package that HStream ${VERSION_TAG} requires."
+  !define DEEPSTREAM_RELEASE_ARGUMENT ' -DeepStreamRelease "${DEEPSTREAM_RELEASE}"'
+!else
+  !define DEEPSTREAM_SELECT_TEXT "Select NVIDIA DeepStream for AMD64 in the release that HStream ${VERSION_TAG} requires. The HStream package of that release states which DeepStream release it needs. It remains local and is not embedded or uploaded."
+  !define DEEPSTREAM_MISSING_TEXT "Select the DeepStream Debian package that HStream ${VERSION_TAG} requires."
+  !define DEEPSTREAM_RELEASE_ARGUMENT ""
+!endif
+
 Name "${PRODUCT_NAME} ${VERSION_TAG}"
 OutFile "${OUTPUT_FILE}"
 Icon "${ICON_FILE}"
@@ -97,7 +121,8 @@ Function DeepStreamPage
     Abort
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 0 100% 30u "Select NVIDIA DeepStream 9.1 for AMD64 (version 9.1.0-1 or newer in the 9.1 series). It remains local and is not embedded or uploaded."
+  ; Tall enough for four lines: the text without a release is the longer one.
+  ${NSD_CreateLabel} 0 0 100% 38u "${DEEPSTREAM_SELECT_TEXT}"
   Pop $0
   ${NSD_CreateFileRequest} 0 42u 77% 13u "$DeepStreamDeb"
   Pop $DeepStreamInput
@@ -121,7 +146,7 @@ FunctionEnd
 Function DeepStreamPageLeave
   ${NSD_GetText} $DeepStreamInput $DeepStreamDeb
   ${If} $DeepStreamDeb == ""
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Select the required DeepStream 9.1 Debian package."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "${DEEPSTREAM_MISSING_TEXT}"
     Abort
   ${EndIf}
   IfFileExists "$DeepStreamDeb" +3 0
@@ -130,14 +155,18 @@ Function DeepStreamPageLeave
 FunctionEnd
 
 Function RunHStreamProvisioning
-  nsExec::ExecToLog '"$PowerShellExe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\hstream-wsl.ps1" -Action Install -VersionTag "${VERSION_TAG}" -Repository "${REPOSITORY}" -DistroName "HStream" -DeepStreamDeb "$DeepStreamDeb"'
+  nsExec::ExecToLog '"$PowerShellExe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\hstream-wsl.ps1" -Action Install -VersionTag "${VERSION_TAG}" -Repository "${REPOSITORY}" -DistroName "HStream" -DeepStreamDeb "$DeepStreamDeb"${DEEPSTREAM_RELEASE_ARGUMENT}'
   Pop $ExitCode
 FunctionEnd
 
 Section "HStream WSL environment" SEC_MAIN
+  ; LICENSING.md, installed below, names these three licence texts by their
+  ; paths in the repository.  Each is installed under that path beside it.
   SetOutPath "$INSTDIR\third_party"
   File "${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt"
   File "${PROJECT_ROOT}/third_party/DeepStream-samples-MIT.txt"
+  SetOutPath "$INSTDIR\third_party\deepstream"
+  File "${PROJECT_ROOT}/third_party/deepstream/LICENSE"
   SetOutPath "$INSTDIR"
   File "${PROJECT_ROOT}/LICENSE.md"
   File "${PROJECT_ROOT}/LICENSING.md"
@@ -224,6 +253,8 @@ PreserveDistro:
   Delete "$INSTDIR\install-hstream-deb"
   Delete "$INSTDIR\third_party\DeepStream-Yolo-LICENSE.txt"
   Delete "$INSTDIR\third_party\DeepStream-samples-MIT.txt"
+  Delete "$INSTDIR\third_party\deepstream\LICENSE"
+  RMDir "$INSTDIR\third_party\deepstream"
   RMDir "$INSTDIR\third_party"
   Delete "$INSTDIR\LICENSE.md"
   Delete "$INSTDIR\LICENSING.md"

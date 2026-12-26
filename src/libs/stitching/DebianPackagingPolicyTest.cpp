@@ -1,3 +1,5 @@
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -17,6 +19,40 @@ bool expect(bool condition, const char* message) {
   if (!condition)
     std::cerr << "FAIL: " << message << '\n';
   return condition;
+}
+
+// Whether a text names a DeepStream release, in any spelling of the name. Two shapes, the ones
+// make_windows_installer_test looks for: the name, at most one separator, a digit ("DeepStream 9",
+// "deepstream-10"); and the name, at most 16 other characters on the same line, then N.M
+// ("DeepStream release 9.2", `$DeepStreamRelease = "9.1"`). The licence identifier Apache-2.0 is no
+// release: a copy of DeepStream's licence can join the installer's file list under a name with it.
+bool names_deepstream_release(const std::string& text) {
+  const auto digit = [&text](std::size_t at) {
+    return at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) != 0;
+  };
+  std::string lowered = text;
+  for (char& character : lowered)
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  const std::size_t name_length = std::strlen("deepstream");
+  for (std::size_t at = lowered.find("deepstream"); at != std::string::npos; at = lowered.find("deepstream", at + 1)) {
+    const std::size_t after = at + name_length;
+    if (digit(after))
+      return true;
+    if (after < text.size() && (text[after] == ' ' || text[after] == '-' || text[after] == '_') && digit(after + 1))
+      return true;
+    std::size_t number = after;
+    while (number < text.size() && number - after < 16 && !digit(number) && text[number] != '\n')
+      ++number;
+    std::size_t dot = number;
+    while (digit(dot))
+      ++dot;
+    const std::size_t licence_length = std::strlen("apache-");
+    const bool licence_identifier =
+        number >= licence_length && lowered.compare(number - licence_length, licence_length + 3, "apache-2.0") == 0;
+    if (dot > number && dot < text.size() && text[dot] == '.' && digit(dot + 1) && !licence_identifier)
+      return true;
+  }
+  return false;
 }
 } // namespace
 
@@ -285,5 +321,43 @@ int main(int argc, char** argv) {
           contains(windows_powershell, "Package: hstream-wsl-libcuda") &&
           !contains(windows_powershell, "nvidia-driver") && !contains(windows_powershell, "cuda-drivers"),
       "WSL provisioning must verify downloads, isolate HStream, and use only the Windows-projected CUDA driver");
+  // An HStream package depends on the DeepStream release it was built against. The Windows installer asks for a
+  // DeepStream package before it has that HStream package, so its build is given the package and its texts follow;
+  // what it installed is checked against the installed HStream's own dependency. make_windows_installer_test
+  // builds it both ways, deploy_test asks the helper both questions, and //packaging/windows:hstream_wsl_test
+  // holds what the PowerShell script does with the answers.
+  // What the scan finds and what it lets through. The two texts about CUDA and Ubuntu name no release and are
+  // refused all the same, which is the scan's cost; a release apart from the name is not seen.
+  ok &= expect(
+      names_deepstream_release("Select NVIDIA DeepStream 9.2 for AMD64") && names_deepstream_release("deepstream-10") &&
+          names_deepstream_release("Select the local DeepStream release 9.2 Debian package") &&
+          names_deepstream_release("[string]$DeepStreamRelease = \"9.1\"") &&
+          !names_deepstream_release("Select the DeepStream ${DEEPSTREAM_RELEASE} Debian package") &&
+          !names_deepstream_release("File \"${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt\"") &&
+          !names_deepstream_release("File \"${PROJECT_ROOT}/third_party/DeepStream-Apache-2.0.txt\"") &&
+          names_deepstream_release("DeepStream needs CUDA 13.2") &&
+          names_deepstream_release("DeepStream on Ubuntu 24.04") &&
+          !names_deepstream_release("The selected package does not exist; select version 9.2.0-1."),
+      "the scan for a DeepStream release must find one close behind the name and let a licence identifier through");
+  ok &= expect(
+      !names_deepstream_release(windows_nsis) && !names_deepstream_release(windows_powershell) &&
+          contains(windows_nsis, "!ifdef DEEPSTREAM_RELEASE") &&
+          contains(windows_nsis, "\"${DEEPSTREAM_SELECT_TEXT}\"") &&
+          contains(windows_nsis, "\"${DEEPSTREAM_MISSING_TEXT}\"") &&
+          contains(windows_nsis, "-DeepStreamDeb \"$DeepStreamDeb\"${DEEPSTREAM_RELEASE_ARGUMENT}'") &&
+          contains(windows_builder, "--print-deepstream-requirement --hstream-deb=\"${HSTREAM_DEB}\"") &&
+          contains(windows_builder, "-DDEEPSTREAM_RELEASE=\"${deepstream_release}\"") &&
+          contains(windows_builder, "${deepstream_defines[@]+\"${deepstream_defines[@]}\"}") &&
+          contains(
+              publisher,
+              "WINDOWS_INSTALLER_HSTREAM_DEB=\"${build_dir}/ubuntu24.04/hstream_${package_version}_amd64.deb\"") &&
+          contains(windows_powershell, "bash $Helper --print-deepstream-requirement)") &&
+          contains(windows_powershell, "Get-WslPackageState -Name $DistroName -Package $deepStreamPackage") &&
+          contains(windows_powershell, "\"--check-artifacts\", \"--deepstream-deb=$deepstreamLinux\"") &&
+          contains(installer, "--print-deepstream-requirement) PRINT_REQUIREMENT=1 ;;") &&
+          contains(installer, "--check-artifacts) CHECK_ARTIFACTS=1 ;;") &&
+          contains(installer, "if ! read_deepstream_requirement \"${HSTREAM_DEPENDS}\"; then"),
+      "the Windows installer must take the DeepStream release from the HStream package: no release in its texts or "
+      "its check, the release build compiles it from the Ubuntu 24.04 package, and the helper answers for it");
   return ok ? 0 : 1;
 }
