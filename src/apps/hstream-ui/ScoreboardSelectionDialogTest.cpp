@@ -61,14 +61,18 @@ class SelectorServer {
         if (response_status_ == 0)
           return;
         QByteArray body = response_body_;
-        if (request_.startsWith("GET /alignment?token="))
+        int status = response_status_;
+        if (request_.startsWith("GET /alignment?token=") && legacyStatus) {
+          status = legacyStatus;
+          body = status == 403 ? "Invalid mutation origin\n" : "Not found";
+        } else if (request_.startsWith("GET /alignment?token="))
           body =
               R"({"layout":"old-run","profile":{"name":"Run profile"},"alignment":{"layout":"old-run","bounds":[2,2,50,20]},"flipHorizontal":true,"flipVertical":false})";
         else if (body.isEmpty())
           body = response_status_ == 200 ? "saved\n" : "invalid test selection\n";
-        const QByteArray reason = response_status_ == 200 ? "OK" : "Bad Request";
+        const QByteArray reason = status == 200 ? "OK" : "Bad Request";
         socket->write(
-            "HTTP/1.1 " + QByteArray::number(response_status_) + " " + reason + "\r\nContent-Length: " +
+            "HTTP/1.1 " + QByteArray::number(status) + " " + reason + "\r\nContent-Length: " +
             QByteArray::number(body.size()) + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n" + body);
         socket->flush();
         socket->disconnectFromHost();
@@ -76,6 +80,8 @@ class SelectorServer {
       });
     });
   }
+
+  int legacyStatus = 0;
 
   bool listen() {
     return server_.listen(QHostAddress::LocalHost, 0);
@@ -326,6 +332,34 @@ bool test_successful_submission(const QString& image_path) {
   return ok;
 }
 
+bool test_points_only_selector(const QString& image_path, int status, bool fitted) {
+  SelectorServer server;
+  server.legacyStatus = status;
+  if (!server.listen())
+    return false;
+  ScoreboardSelectionDialog dialog(server.url(), image_path, {{10, 10}, {90, 10}, {90, 70}, {10, 70}});
+  dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+  bool checked = false;
+  dialog.pointsOnlySaveError = [&] {
+    checked = true;
+    return fitted ? QString("Choose an installation with scoreboard alignment support.") : QString{};
+  };
+  dialog.reviewAlignment = [](const auto&, const auto&, auto&) { return false; };
+  dialog.show();
+  auto* save = dialog.findChild<QPushButton*>("scoreboardSaveButton");
+  save->click();
+  if (fitted)
+    return expect(
+        wait_until([&] { return checked && save->isEnabled(); }) && dialog.isVisible() &&
+            dialog.findChild<QLabel*>("scoreboardStatusMessage")->text().contains("installation") &&
+            server.request().startsWith("GET /alignment"),
+        "Older selector submitted a fitted game without review");
+  return expect(
+      wait_until([&] { return dialog.result() == QDialog::Accepted; }) && checked &&
+          server.request().startsWith("POST /save") && !server.request().contains("\"alignment\""),
+      "Older selector could not save ordinary corners");
+}
+
 bool test_failed_submission_remains_open(const QString& image_path) {
   SelectorServer server(400);
   if (!expect(server.listen(), "failure test selector server must listen"))
@@ -448,6 +482,7 @@ int main(int argc, char** argv) {
       test_proposal_draft(image_path, false, true) && test_canvas_controls(image_path) &&
       test_large_image_viewport_cache(large_image_path, large_image_size) &&
       test_absurd_source_dimensions_are_rejected(absurd_dimension_path) && test_successful_submission(image_path) &&
+      test_points_only_selector(image_path, 403, false) && test_points_only_selector(image_path, 404, true) &&
       test_failed_submission_remains_open(image_path) && test_cancel_success(image_path) &&
       test_cancel_failure_escapes_modal(image_path, false) && test_cancel_failure_escapes_modal(image_path, true) &&
       test_cancel_backend_disappears(image_path);

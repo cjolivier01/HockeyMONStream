@@ -113,6 +113,7 @@ class ScoreboardSelectionDialog : public QDialog {
   void closeAfterBackendCompletion();
 
   std::function<void(const QString&)> cancellationFailed;
+  std::function<QString()> pointsOnlySaveError;
   std::function<bool(const ScoreboardSelectionCanvas&, const QJsonObject&, QJsonObject&)> reviewAlignment;
 
  protected:

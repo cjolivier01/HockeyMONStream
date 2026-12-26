@@ -19075,6 +19075,15 @@ void HStreamWindow::handleScoreboardSelectorOutput(const QString& line) {
     }
     auto* dialog = new ScoreboardSelectionDialog(QUrl(url_text), image_path, initial_points, this);
     if (!active_hockeymon_program_) {
+      dialog->pointsOnlySaveError = [config_path]() -> QString {
+        const auto config = load_desktop_game_config(config_path.toStdString());
+        if (!config.ok())
+          return QString::fromStdString(config.status().ToString());
+        YAML::Node fit;
+        if (*config && lookup_yaml_path(**config, "rink.scoreboard.layout_alignment", &fit) && !fit.IsNull())
+          return "This HStream installation cannot review the game's saved alignment. Stop playback and choose an installation with scoreboard alignment support.";
+        return {};
+      };
       dialog->reviewAlignment =
           [this, game_dir, dialog](
               const ScoreboardSelectionCanvas& canvas, const QJsonObject& snapshot, QJsonObject& body) {

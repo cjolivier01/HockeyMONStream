@@ -873,11 +873,23 @@ void ScoreboardSelectionDialog::submit(Submission submission) {
         pending_reply_.clear();
         if (backend_completed_)
           return;
-        const auto response = QJsonDocument::fromJson(reply->readAll());
+        const auto bytes = reply->readAll();
+        const auto response = QJsonDocument::fromJson(bytes);
         if (reply->error() != QNetworkReply::NoError || !response.isObject()) {
+          QString error = "Retry Save Selection to check the current scoreboard alignment.";
+          const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+          // Older selectors return this 403 for an unknown GET. Other errors must remain visible.
+          if (pointsOnlySaveError &&
+              (status == 404 || (status == 403 && bytes.trimmed() == "Invalid mutation origin"))) {
+            error = pointsOnlySaveError();
+            if (error.isEmpty()) {
+              postSubmission(Submission::kSave, body);
+              return;
+            }
+          }
           submitting_ = false;
           status_title_->setText("Could not load the running layout");
-          status_message_->setText("Retry Save Selection to check the current scoreboard alignment.");
+          status_message_->setText(error);
           refreshSelectionUi();
           return;
         }
