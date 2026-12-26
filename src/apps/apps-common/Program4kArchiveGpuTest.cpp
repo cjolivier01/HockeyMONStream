@@ -34,6 +34,18 @@ constexpr int kArchiveComputeHw = 2;
 #else
 constexpr int kArchiveComputeHw = 1;
 #endif
+// The hardware encoders' output-io-mode: the Jetson's import the converter's frames (5), x86-64 and ARM64/SBSA
+// keep mmap (2). Written out here too.
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+constexpr int kArchiveEncoderIoMode = 5;
+#else
+constexpr int kArchiveEncoderIoMode = 2;
+#endif
+// The picture is red with its last rows blue, so that an archive can be asked whether its last rows are the
+// picture's: an encoder that is handed a frame spread over the height its codec codes shows the picture's
+// last rows nowhere, and 1080 and 2160 rows are not what HEVC codes (1088 and 2176).
+constexpr int kBandRows = 16;
+constexpr int kTailRows = 32;
 std::pair<int, int> fitted(std::pair<int, int> size, int max_width, int max_height) {
   const double scale = std::min({1.0, double(max_width) / size.first, double(max_height) / size.second});
   return {int(size.first * scale) & ~1, int(size.second * scale) & ~1};
@@ -156,7 +168,11 @@ int main(int argc, char** argv) {
 #endif
     gchar* description = g_strdup_printf(
         "videotestsrc num-buffers=3 pattern=red ! video/x-raw,format=I420,width=%d,height=%d,framerate=1/1 "
+        "! videobox bottom=-%d fill=blue ! video/x-raw,format=I420,width=%d,height=%d "
         "! nvvideoconvert %s ! video/x-raw(memory:NVMM),format=RGBA ! identity name=program",
+        size.first,
+        size.second - kBandRows,
+        kBandRows,
         size.first,
         size.second,
         upload_properties);
@@ -192,6 +208,13 @@ int main(int argc, char** argv) {
       ok &= caps && gst_structure_get_int(gst_caps_get_structure(caps, 0), "width", &width) &&
           gst_structure_get_int(gst_caps_get_structure(caps, 0), "height", &height) && width == expected.first &&
           height == expected.second && gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM");
+      gint io_mode = -1;
+      g_object_get(G_OBJECT(sinks.sub_bins[i].encoder), "output-io-mode", &io_mode, NULL);
+      if (io_mode != kArchiveEncoderIoMode) {
+        std::cerr << "Archive " << i << " encoder output-io-mode " << io_mode << ", expected " << kArchiveEncoderIoMode
+                  << '\n';
+        ok = false;
+      }
       GstPad* encoded_pad = gst_element_get_static_pad(sinks.sub_bins[i].encoder, "src");
       GstCaps* encoded_caps = gst_pad_get_current_caps(encoded_pad);
       ok &= encoded_caps &&
@@ -206,8 +229,10 @@ int main(int argc, char** argv) {
       gst_object_unref(pad);
     }
     gst_element_set_state(pipeline, GST_STATE_NULL);
-    // Decode a bounded 32x32 sample in this hardware test to reject blank frames.
-    for (const auto path : paths) {
+    // Decode a bounded 32x32 sample in this hardware test to reject blank frames, and the last rows to
+    // reject a picture that does not end where the source's does.
+    for (int archive = 0; archive < 3; ++archive) {
+      gchar* const path = paths[archive];
       gchar* pixels = nullptr;
       gsize length = 0;
       gchar* sample_path = nullptr;
@@ -236,9 +261,58 @@ int main(int argc, char** argv) {
       ok &= g_spawn_sync(
                 nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, &status, nullptr) &&
           status == 0 && g_file_get_contents(sample_path, &pixels, &length, nullptr) && length == 32 * 32 * 3;
-      for (gsize i = 0; i + 2 < length; i += 3)
+      // The sample's last row holds the blue band; the 31 above it are the picture's red.
+      for (gsize i = 0; length == 32 * 32 * 3 && i + 2 < length - 32 * 3; i += 3)
         ok &= static_cast<unsigned char>(pixels[i]) > 180 && static_cast<unsigned char>(pixels[i + 1]) < 70 &&
             static_cast<unsigned char>(pixels[i + 2]) < 70;
+      g_free(pixels);
+      pixels = nullptr;
+      length = 0;
+      // The last kTailRows rows, one pixel of each: blue for as many rows as the band has at this archive's
+      // height, red above them.
+      gchar* tail = g_strdup_printf("crop=iw:%d:0:ih-%d,scale=1:%d:flags=neighbor", kTailRows, kTailRows, kTailRows);
+      gchar* tail_argv[] = {
+          const_cast<gchar*>("ffmpeg"),
+          const_cast<gchar*>("-v"),
+          const_cast<gchar*>("error"),
+          const_cast<gchar*>("-i"),
+          path,
+          const_cast<gchar*>("-vf"),
+          tail,
+          const_cast<gchar*>("-frames:v"),
+          const_cast<gchar*>("1"),
+          const_cast<gchar*>("-pix_fmt"),
+          const_cast<gchar*>("rgb24"),
+          const_cast<gchar*>("-f"),
+          const_cast<gchar*>("rawvideo"),
+          const_cast<gchar*>("-y"),
+          sample_path,
+          nullptr};
+      status = -1;
+      const bool read_tail =
+          g_spawn_sync(
+              nullptr, tail_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, &status, nullptr) &&
+          status == 0 && g_file_get_contents(sample_path, &pixels, &length, nullptr) && length == kTailRows * 3;
+      g_free(tail);
+      const auto archive_size = archive == 0 ? size : archive == 1 ? copy_size : mobile_size;
+      const double band = double(kBandRows) * archive_size.second / size.second;
+      int blue = 0;
+      int red = 0;
+      for (gsize i = 0; read_tail && i + 2 < length; i += 3) {
+        const auto r = static_cast<unsigned char>(pixels[i]);
+        const auto b = static_cast<unsigned char>(pixels[i + 2]);
+        blue += b > 150 && r < 100;
+        red += r > 150 && b < 100;
+      }
+      // A resized band ends inside a row, 4:2:0 chroma inside a pair of rows, and a filter spreads the edge
+      // over the rows beside it: up to three rows less of blue and four less of red. A picture spread over
+      // the coded height has eight rows less of the band at 1080 rows and none of it at 2160.
+      if (!read_tail || blue < band - 3 || blue > band + 1 || red < kTailRows - band - 4) {
+        std::cerr << "Archive " << archive << " (" << archive_size.first << 'x' << archive_size.second << "): its last "
+                  << kTailRows << " rows hold " << blue << " blue and " << red << " red rows; the picture's band is "
+                  << band << " rows there\n";
+        ok = false;
+      }
       g_free(pixels);
       unlink(sample_path);
       g_free(sample_path);

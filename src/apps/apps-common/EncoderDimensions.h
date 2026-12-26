@@ -30,6 +30,20 @@ inline constexpr bool kArchiveConverterOnJetson = true;
 inline constexpr bool kArchiveConverterOnJetson = false;
 #endif
 
+// nvv4l2h264enc's and nvv4l2h265enc's output-io-mode for an archive's hardware encoder: how the frames the
+// converter made reach it. 2 is mmap, 5 is dmabuf-import. x86-64 and ARM64/SBSA keep mmap, which the sink bin
+// always asked for. The Jetson's encoders import: there, on Jetson Linux 39.2.2, a frame handed to an encoder
+// in mmap mode came out of the stream spread over the height the codec codes, a multiple of 32 rows for HEVC
+// and of 16 for H.264, and cut at its own height, so a 2160-row HEVC picture showed its first 2144 rows over
+// 2160, one row repeated every 136, and never its last 16. An imported frame, or one handed over in the
+// element's default mode, came out row for row. See docs/stitched-archive-resolution.md.
+constexpr int archive_encoder_io_mode(bool jetson) {
+  return jetson ? 5 : 2;
+}
+// This build's. The sink bin asks for it wherever a sink's configuration names no mode or names mmap, so on
+// the Jetson every hardware file encoder imports.
+inline constexpr int kArchiveEncoderIoMode = archive_encoder_io_mode(kArchiveConverterOnJetson);
+
 // What the Jetson's VIC takes of an archive's conversion, as measured on Jetson Linux 39.2.2 with VIC alone,
 // the same for every filter and for packed 10-bit as for 8-bit: a source of at most 16384 on a side
 // (16384x16384 is converted; 16385 on either side is refused), reduced by at most 16 to 1 on each axis by

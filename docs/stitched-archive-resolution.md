@@ -42,6 +42,22 @@ ceiling of 320x180 from a 5792x3258 Program), otherwise at the first CAPS of
 the archive's converter, as an error on the bus. x86-64 and ARM64/SBSA have no
 such check.
 
+On the Jetson the hardware encoder of every file archive, the Program master's
+too, imports the converter's frames (`output-io-mode=dmabuf-import`). x86-64
+and ARM64/SBSA keep `mmap`, which the sink bin asked of every platform before.
+On Jetson Linux 39.2.2 a frame handed to `nvv4l2h265enc` in `mmap` mode came
+out of the stream spread over the height the encoder codes and cut at its own:
+a 3840x2160 archive, coded as 3840x2176, showed the picture's first 2,144 rows
+over its 2,160, one row repeated every 136, and its last 16 rows nowhere; a
+5792x3258 one, coded as 3264 rows, lost its last 6; Main10 did the same. So
+did `nvv4l2h264enc` at a height that is not a multiple of 16 (1920x1080, coded
+as 1088 rows, lost its last 8), and not at 2160. An imported frame, and one
+handed over in the element's default mode, came out row for row, with the last
+row repeated only in the rows the stream crops, as on x86-64 in either mode.
+`gst-launch-1.0` shows it with the SDK's elements alone: a picture whose rows
+all differ, through `nvvideoconvert` into `nvv4l2h265enc output-io-mode=2`, and
+the same with `output-io-mode=5`.
+
 The limit is queried for the selected codec and GPU at startup:
 
 - Discrete NVIDIA GPUs and ARM64/SBSA use `NvEncGetEncodeCaps` for minimum/maximum width
@@ -85,12 +101,15 @@ bazelisk run --config=opt //src/apps/apps-common:archive_converter_compute_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- h264
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- main10
+bazelisk run --config=opt //src/apps/apps-common:program_4k_archive_gpu_test
+bazelisk run --config=opt //src/apps/apps-common:program_h264_archive_gpu_test
 ```
 
 `archive_converter_compute_test` needs no GPU: it holds which converter an
-archive gets on each platform, that the limit's installer sets it for both
-bit depths, VIC's bounds on each side of each, and the error the Jetson's
-build puts on the bus at the CAPS.
+archive gets on each platform and how its encoder is handed the frames, that
+the limit's installer sets the converter for both bit depths, VIC's bounds on
+each side of each, and the error the Jetson's build puts on the bus at the
+CAPS.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM
@@ -98,6 +117,11 @@ input and a sibling branch's unchanged NVMM canvas.
 It uses `ffmpeg` to decode one test frame to 32x32 RGB and checks its expected
 color: unsupported NVIDIA transforms can emit nonempty encoded buffers containing
 blank pixels. This bounded CPU decode exists only in the manual test.
+The two Program archive tests, manual too, build the master, the 4K copy and
+the mobile copy from a red picture whose last 16 rows are blue, as HEVC and as
+H.264. Besides that 32x32 sample they decode each archive's last 32 rows and
+hold them to the band: an archive spread over its coded height shows 8 rows of
+it at 1080 rows and none at 2160.
 On Jetson, add `--config=jetson` to these commands. For headless SSH checks,
 unset a forwarded `DISPLAY` so NVIDIA EGL uses the local device.
 
