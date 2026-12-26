@@ -1178,7 +1178,7 @@ On December 24, 2026 the owner chose one application for both backends
 [the plan](gpu-backend-one-application-plan.md)). Of the plan units 1 to 3
 are built: the manifest's two kinds of line and the tools, fourteen files of
 the NVIDIA application that are now the pinned DeepStream commit's own, and
-sixteen of its headers that are built on that commit's files and say so.
+seventeen of its headers that are built on that commit's files and say so.
 None of them changes anything an AMD build compiles or runs. This document
 still describes what the ROCm build does: the AMD launcher with its two
 runners, which ships until the one application does what it does. The

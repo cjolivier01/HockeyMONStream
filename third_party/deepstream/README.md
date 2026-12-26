@@ -186,10 +186,12 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Thirty files are listed. Fourteen are `replaces` files, all of them
-under `src/apps/apps-common`. Sixteen are `rebuilt`: fifteen headers there
-and `src/apps/hstream-cli/deepstream_app.h`. `LICENSING.md` names each with
-its upstream path.
+line. Thirty-one files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Seventeen are `rebuilt`: sixteen headers
+there and `src/apps/hstream-cli/deepstream_app.h`. Two of the seventeen are
+built on one base, `src/apps/common/includes/deepstream_dsexample.h`: the
+header of that name and `deepstream_dsfieldmask.h`. `LICENSING.md` names each
+with its upstream path.
 
 Two more `rebuilt` lines are for configuration files:
 `configs/ds_hockey_app_config.yaml` and
@@ -304,7 +306,7 @@ A file that gets a `replaces` line gets a line in each of the two.
 A `rebuilt` file is this repository's, and is edited and laid out as its
 other files are. What is held of it is its first two comments: the base's
 notice, byte for byte, and the comment that names the base. `clang-format`
-with this repository's style leaves both as they are in the sixteen listed,
+with this repository's style leaves both as they are in the seventeen listed,
 so a rebuilt file has no line in `.clang-format-ignore`. It has none in
 `.gitattributes` either: its line ends are not held. A checkout that
 converts them still passes `--check`, and `--compare` then names the file,

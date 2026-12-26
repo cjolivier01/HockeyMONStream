@@ -40,10 +40,10 @@ use those copies under the terms they received.
 - Fourteen files of the NVIDIA application are NVIDIA's published
   Apache-2.0 files and no longer carry the tag. They are listed under
   [DeepStream application files](#deepstream-application-files).
-- Sixteen headers of the NVIDIA application are built on NVIDIA's published
-  Apache-2.0 files. Each opens with its upstream file's notice and then says
-  that HockeyMONStream changed it. Fifteen of them carried the tag. They are
-  listed under [Files built on NVIDIA's](#files-built-on-nvidias).
+- Seventeen headers of the NVIDIA application are built on NVIDIA's
+  published Apache-2.0 files. Each opens with its upstream file's notice and
+  then says that HockeyMONStream changed it. Sixteen of them carried the tag.
+  They are listed under [Files built on NVIDIA's](#files-built-on-nvidias).
 - The two structural configuration files the application parses,
   `configs/ds_hockey_app_config.yaml` and
   `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
@@ -110,9 +110,25 @@ it is built on. NVIDIA's text in it is under Apache-2.0, and
 `third_party/deepstream/LICENSE` is that licence. HockeyMONStream's changes
 are under this repository's default licence, so the file as a whole is
 `Apache-2.0 AND GPL-3.0-or-later`. `third_party/deepstream/MANIFEST` records
-each with a `rebuilt` line and the SHA-256 of its upstream file, and
-`scripts/sync_deepstream_sources.py --check` holds each file to those two
-comments. The upstream paths are from the root of NVIDIA's repository.
+each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
+paths are from the root of NVIDIA's repository.
+
+A script holds less of such a file than the file says.
+`scripts/sync_deepstream_sources.py --check`, which a test runs in every
+build configuration, holds that the file's first comment states Apache-2.0,
+that the comment after it names the upstream path, and that the proprietary
+tag is nowhere in the file. `--compare`, which is run by hand against a
+checkout of NVIDIA's repository and by no test, holds that the first comment
+is the upstream file's first comment byte for byte and that the recorded hash
+is that file's. Nothing holds the sentence that says HockeyMONStream changed
+the file, or the words about the changes' licence: a second comment cut down
+to the path passes both. Nothing holds that the file named is the right one
+either. Sixteen of the seventeen are built on the file of the pinned commit
+that shares the most code with them, by the measure of
+`scripts/application_residue.py`, and that was read off its output by hand.
+`deepstream_dsfieldmask.h` shares almost none with any file by that measure.
+It is built on the sample header it was written from, which was found by
+reading the two side by side.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
@@ -124,6 +140,7 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 | `src/apps/apps-common/deepstream_config_file_parser.h` | `src/apps/common/includes/deepstream_config_file_parser.h` |
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
+| `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
 | `src/apps/apps-common/deepstream_perf.h` | `src/apps/common/includes/deepstream_perf.h` |
 | `src/apps/apps-common/deepstream_primary_gie.h` | `src/apps/common/includes/deepstream_primary_gie.h` |
@@ -135,9 +152,17 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
 
-Fifteen of the sixteen upstream files are the same bytes at the commit
-upstream's `v9.2.0` names now. `deepstream_streammux.h` has one more struct
-member there. The manifest records the pinned commit's file.
+Two of the seventeen are built on one upstream file,
+`deepstream_dsexample.h`: the header of that name, and
+`deepstream_dsfieldmask.h`, whose first version was that sample header with
+its names changed and this project's own bins added. One part of
+`deepstream_dsfieldmask.h` follows `deepstream_dewarper.h` in the same way.
+That file opens with the same notice at the pinned commit, byte for byte, and
+a line of the manifest names one file.
+
+Fifteen of the sixteen upstream files are the same bytes at `2a77198174`, the
+commit upstream's tag `v9.2.0` names now. `deepstream_streammux.h` has one
+more struct member there. The manifest records the pinned commit's file.
 
 The two configuration files are built on one file, which is the same bytes
 at both commits: the second file began as a copy of the first. Both also
