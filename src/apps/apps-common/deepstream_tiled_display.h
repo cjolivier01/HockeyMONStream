@@ -1,13 +1,18 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2018-2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ * SPDX-FileCopyrightText: Copyright (c) 2018-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
  *
- * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
- * property and proprietary rights in and to this material, related
- * documentation and any modifications thereto. Any use, reproduction,
- * disclosure or distribution of this material and related documentation
- * without an express license agreement from NVIDIA CORPORATION or
- * its affiliates is strictly prohibited.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 #ifndef __NVGSTDS_TILED_DISPLAY_H__
@@ -17,16 +22,19 @@
 #include "nvll_osd_struct.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-typedef struct {
-  GstElement* bin;
-  GstElement* queue;
-  GstElement* tiler;
+typedef struct
+{
+  GstElement *bin;
+  GstElement *queue;
+  GstElement *tiler;
 } NvDsTiledDisplayBin;
 
-typedef enum {
+typedef enum
+{
   NV_DS_TILED_DISPLAY_DISABLE = 0,
   NV_DS_TILED_DISPLAY_ENABLE = 1,
   /** When user sets tiler group enable=2,
@@ -38,7 +46,8 @@ typedef enum {
   NV_DS_TILED_DISPLAY_ENABLE_WITH_PARALLEL_DEMUX = 2
 } NvDsTiledDisplayEnable;
 
-typedef struct {
+typedef struct
+{
   NvDsTiledDisplayEnable enable;
   guint rows;
   guint columns;
@@ -69,7 +78,9 @@ typedef struct {
  *
  * @return true if bin created successfully.
  */
-gboolean create_tiled_display_bin(NvDsTiledDisplayConfig* config, NvDsTiledDisplayBin* bin);
+gboolean
+create_tiled_display_bin (NvDsTiledDisplayConfig * config,
+                          NvDsTiledDisplayBin * bin);
 
 #ifdef __cplusplus
 }

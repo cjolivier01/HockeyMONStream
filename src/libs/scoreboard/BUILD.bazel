@@ -413,10 +413,17 @@ cc_library(
     srcs = ["SourceSegmentClock.cpp"],
     hdrs = ["SourceSegmentClock.h"],
     include_prefix = INCLUDE_PREFIX,
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
+)
+
+# The stamp and its reading on either backend: buffers through a pad the test
+# feeds, each handed to a frame by the function the stream mux hands it with.
+cc_test(
+    name = "source_segment_clock_test",
+    size = "small",
+    srcs = ["SourceSegmentClockTest.cpp"],
+    deps = [":source_segment_clock", "//src/libs/dsbase:deepstream", "@gstreamer"],
 )
 
 cc_library(

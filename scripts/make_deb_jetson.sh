@@ -19,7 +19,7 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/make_deb_jetson.sh [--host=HOST] [--version=vX.Y.Z] [--output-dir=DIR]
 
-The host must be a Jetson Linux 39 / Ubuntu 24.04 arm64 Jetson with DeepStream 9.1.
+The host must be a Jetson Linux 39 / Ubuntu 24.04 arm64 Jetson with DeepStream 9.1 or later.
 The source is transferred as an immutable git archive; local tracked changes
 are never included.
 Set JETSON_QT=1 to include the desktop UI and web adapter (default: 0).

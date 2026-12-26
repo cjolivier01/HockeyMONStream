@@ -307,14 +307,34 @@ int main(int argc, char** argv) {
     commands.push_back(command);
     return true;
   });
+  // Refresh has nothing to read until a pipeline runs and announces its
+  // inspector session, and its tooltip says which of the two is missing.
+  auto* refresh = require_child<QPushButton>(&inspector, "pipelineInspectorRefreshButton");
+  if (!refresh)
+    return 1;
+  bool ok = expect(
+      !refresh->isEnabled() && refresh->toolTip() == "Start the pipeline to inspect its live graph.",
+      "Refresh must be disabled, and say why, while no pipeline is running");
   inspector.setPipelineRunning(true);
+  ok &= expect(
+      !refresh->isEnabled() && refresh->toolTip() == QStringLiteral("Waiting for the live pipeline inspector session…"),
+      "Refresh must stay disabled, and say why, until the running pipeline announces its inspector session");
   inspector.requestRefresh();
-  bool ok = expect(commands.empty(), "inspector must not issue unbound requests before the session is announced");
+  ok &= expect(commands.empty(), "inspector must not issue unbound requests before the session is announced");
+  ok &= expect(
+      inspector.handleBackendLine(QStringLiteral(
+          "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"session\",\"requestId\":0,\"status\":\"error\","
+          "\"stage\":-1,\"generation\":7}")) &&
+          !refresh->isEnabled() && commands.empty(),
+      "an invalid session must leave Refresh disabled");
 
   const QString initial_session = QStringLiteral(
       "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"session\",\"requestId\":0,\"status\":\"ok\","
       "\"stage\":-1,\"generation\":7}");
   ok &= expect(inspector.handleBackendLine(initial_session), "session response must be consumed");
+  ok &= expect(
+      refresh->isEnabled() && refresh->toolTip().isEmpty(),
+      "Refresh must be enabled, without a reason, once the running pipeline has an inspector session");
   ok &= expect(
       commands.size() == 1 && commands.back() == "@inspect-pipeline 1 -1 7\n",
       "session-bound refresh command mismatch");
@@ -732,8 +752,12 @@ int main(int argc, char** argv) {
       inspector.handleBackendLine("HSTREAM_PIPELINE_INSPECTOR {not-json") && status &&
           status->text().contains("Malformed"),
       "malformed protocol lines must be contained and reported");
+  ok &= expect(refresh->isEnabled(), "Refresh must stay enabled through the session's requests and errors");
   inspector.setPipelineRunning(false);
   ok &= expect(inspector.nodeCount() == 0, "stopped inspector must clear stale live topology");
+  ok &= expect(
+      !refresh->isEnabled() && refresh->toolTip() == "Start the pipeline to inspect its live graph.",
+      "Refresh must be disabled again when the pipeline stops");
   ok &= test_large_graph_navigation();
   return ok ? 0 : 1;
 }

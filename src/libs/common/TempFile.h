@@ -3,6 +3,7 @@
 #include "hstream/src/libs/common/ManagedObject.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <sstream>

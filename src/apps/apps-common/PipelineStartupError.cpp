@@ -4,12 +4,12 @@
 
 namespace hm::gst {
 
-absl::Status PipelineStartupFailure(GstElement* pipeline, const char* fallback) {
+absl::Status PipelineStartupFailure(GstElement* pipeline, const char* fallback, GstClockTime wait) {
   std::string description(fallback);
   GstBus* bus = pipeline ? gst_element_get_bus(pipeline) : nullptr;
   if (!bus)
     return absl::InternalError(description);
-  GstMessage* message = gst_bus_timed_pop_filtered(bus, 0, GST_MESSAGE_ERROR);
+  GstMessage* message = gst_bus_timed_pop_filtered(bus, wait, GST_MESSAGE_ERROR);
   gst_object_unref(bus);
   if (!message)
     return absl::InternalError(description);

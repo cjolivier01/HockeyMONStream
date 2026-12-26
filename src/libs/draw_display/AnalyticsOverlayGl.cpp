@@ -78,6 +78,9 @@ void main() {
   gl_Position = vec4(position.x * 2.0 / extent.x - 1.0, 1.0 - position.y * 2.0 / extent.y, 0.0, 1.0);
 }
 )GLSL";
+// `exact_pixel` is the fragment's centre in the commands' units, from its window position. `pixel` is that point
+// interpolated: across a canvas 20457 units wide an RTX 5090 gave it about 0.06 of a unit off at one fragment, which
+// is 6% of the one-unit ramp at the edge of a line or a disc.
 constexpr char kFragmentShader[] = R"GLSL(#version 120
 uniform sampler2D atlas;
 uniform sampler2D sprites;
@@ -119,17 +122,17 @@ void main() {
     return;
   }
   float coverage = 0.0;
+  vec2 exact_pixel = vec2(gl_FragCoord.x-viewport_mapping.x,viewport_mapping.y-gl_FragCoord.y)*viewport_mapping.zw;
   if (params.x > 4.5) {
-    vec2 exact_pixel = vec2(gl_FragCoord.x-viewport_mapping.x,viewport_mapping.y-gl_FragCoord.y)*viewport_mapping.zw;
     coverage = inside_edge(ends.xy,ends.zw,exact_pixel) && inside_edge(ends.zw,point3,exact_pixel) &&
                inside_edge(point3,ends.xy,exact_pixel) ? 1.0 : 0.0;
   } else if (params.x < 0.5) {
     vec2 d = ends.zw - ends.xy;
     float length2 = dot(d,d);
-    float u = length2 > 0.0 ? clamp(dot(pixel-ends.xy,d)/length2, 0.0, 1.0) : 0.0;
-    coverage = clamp(params.y + 0.5 - length(pixel-ends.xy-u*d), 0.0, 1.0);
+    float u = length2 > 0.0 ? clamp(dot(exact_pixel-ends.xy,d)/length2, 0.0, 1.0) : 0.0;
+    coverage = clamp(params.y + 0.5 - length(exact_pixel-ends.xy-u*d), 0.0, 1.0);
   } else if (params.x < 1.5) {
-    coverage = clamp(params.y + 0.5 - length(pixel-ends.xy), 0.0, 1.0);
+    coverage = clamp(params.y + 0.5 - length(exact_pixel-ends.xy), 0.0, 1.0);
   } else {
     if (pixel.x < ends.x || pixel.y < ends.y || pixel.x >= ends.z || pixel.y >= ends.w) discard;
     if (params.x < 2.5) {

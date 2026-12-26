@@ -183,10 +183,12 @@ This section is written here on AMD: `NvBufSurfaceCreate`, `Destroy` and
 `gst_nvds_buffer_pool_new` with its allocator. NVIDIA publishes none of it, so
 a shared statement here rests on the suite alone: the same test runs against
 the SDK's own libraries and prints what they do, and the AMD implementation is
-held to that. It runs against DeepStream 9.2 on an RTX 3060 Ti and 9.1.1 on a
-Jetson, and the SDK differs between the two: in what its default memory and
-its default compute are, and in how it lays a surface out. A statement that
-holds only for the SDK on x86-64 says so. AMD follows x86-64.
+held to that. It was run against DeepStream 9.2 on an RTX 3060 Ti and against
+9.1.1 on a Jetson, and the SDK differed between the two: in what its default
+memory and its default compute were, and in how it laid a surface out. The
+Jetson has had 9.2.0 since December 2, 2026, and the suite has not been run
+against that. A statement that holds only for the SDK on x86-64 says so. AMD
+follows x86-64.
 
 Descriptor:
 
@@ -352,7 +354,7 @@ path allocates device memory per frame. Each pool and what bounds it:
 | VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | `maximum_output_surfaces` caps each negotiated pool. The shared graph setting is `runtime.amd.graph_reader_pool_frames`, eight per camera. Legacy pull pipelines use the driver's allocation policy |
 | Converter output, in the graph | `output-buffers` | Default 4 compiled into the element; moves to the baseline |
 | Converter output, at the decode position | `pre-converter-output-buffers`, as NVIDIA bounds its source-position converter | From the memory profile, where it is 1. The mux takes up to three buffers from a camera before it blocks, so the converter's pool is the bound in front of it, not the mux's queue |
-| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline, with a default of four compiled into the element. The play tracker runs in place and has no output pool |
+| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the structural YAML, which carried the tag until unit 7 of [the plan](gpu-backend-one-application-plan.md#unit-7-the-structural-files), and was to get a first-party home at milestone 5; the second is in the baseline, with a default of four compiled into the element. The play tracker runs in place and has no output pool |
 | VA output surfaces at sinks | `VaOutputPool`'s configured size | In the baseline under `runtime.amd` |
 
 The videoprep algorithm base builds an output pool from the negotiated caps,

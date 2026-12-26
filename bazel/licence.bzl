@@ -29,26 +29,13 @@ A target tagged `manual` is read when it is built.
 """
 
 # The tagged files a ROCm build may still name, and the targets that may name
-# each. The one left is structural configuration that the AMD application and
-# the desktop read today. Nothing compiles it. docs/gpu-backend-parity-design.md
-# says when the exception ends. A target listed here that stops naming its
-# file fails the check, as does a file listed here that loses its tag.
-TAGGED_ALLOWED = {
-    "configs/ds_hockey_app_config.yaml": [
-        "//src/apps/hstream-cli:hstream-cli",
-        "//src/apps/hstream-job:hstream-job",
-        "//src/apps/hstream-ui:canvas_renderer_control_test",
-        "//src/apps/hstream-ui:defaults_preset_test",
-        "//src/apps/hstream-ui:hstream_ui_test",
-        "//src/apps/hstream-ui:player_analytics_window_test",
-        "//src/apps/hstream-ui:scoreboard_controls_test",
-        "//src/libs/program:amd_program_admission_test",
-        "//src/libs/program:archive_config_test",
-        "//src/libs/program:audio_config_test",
-        "//src/libs/program:launch_config_test",
-        "//src/libs/program:scoreboard_config_test",
-    ],
-}
+# each: a file's path from the repository's root, and the labels. There is
+# none. The last was configs/ds_hockey_app_config.yaml, the structural
+# configuration the AMD application and the desktop read: it is built on
+# NVIDIA's published file since and carries no tag (third_party/deepstream/
+# MANIFEST). A target listed here that stops naming its file fails the check,
+# as does a file listed here that loses its tag.
+TAGGED_ALLOWED = {}
 
 # An attribute that looks like a file and need not be one: a Python rule's `main` picks
 # one of its sources by base name, and nothing may exist where the label points.

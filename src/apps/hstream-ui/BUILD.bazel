@@ -120,6 +120,7 @@ filegroup(
         "RuntimeOptions.h",
         "RinkFramingControls.cpp",
         "RinkFramingControls.h",
+        "SavedCalibrationState.h",
         "TelemetryReplayControls.cpp",
         "TelemetryReplayControls.h",
         "PreviewDialogWindow.h",
@@ -157,6 +158,14 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = ["@qt//:qt_widgets"],
+)
+
+cc_library(
+    name = "saved_calibration_state",
+    hdrs = ["SavedCalibrationState.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = ["//src/libs/stitching:transaction_state", "@qt//:qt_core", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1010,6 +1019,7 @@ cc_library(
         ":highlight_reel_pipeline",
         ":highlight_item_editor",
         ":highlights_encode_settings",
+        ":log_text_edit",
         "@qt//:qt_widgets",
     ],
 )
@@ -1138,6 +1148,7 @@ cc_library(
         ":highlight_plan",
         ":pipeline_inspector_widget",
         ":player_analytics_controls",
+        ":saved_calibration_state",
         ":projection_crop_dialog",
         ":rink_leveling_dialog",
         ":rink_mask_paint_dialog",
@@ -1210,7 +1221,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+    deps = [":action_icons", ":saved_calibration_state", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1347,9 +1358,11 @@ cc_test(
     name = "hstream_ui_test",
     srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h", "ScrollAreaReveal.h"],
     # Drives the whole window through several thousand assertions, including
-    # fake pipeline processes and crop-dialog round trips; the medium default
-    # implied by size is not enough.
-    timeout = "long",
+    # fake pipeline processes and crop-dialog round trips. It takes about 500
+    # seconds in a whole suite on an idle host, 590 with a build beside the
+    # suite and 880 with sixteen busy loops beside it: the 900 of "long" are
+    # not enough for a host that is doing anything else.
+    timeout = "eternal",
     data = [
         "//src/apps/hstream-cli:hstream-cli",
         "//src/apps/hstream-job:hstream-job",
@@ -1953,6 +1966,9 @@ sh_test(
     data = [":hstream-web-job", "//src/libs/playtracker_replay:playtracker_replay_test"],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     tags = ["local", "nvidia-only"],
+    # Forty seconds on an idle host, of which the dense recording's serializer is most; several times that beside
+    # the rest of the suite. The test takes its deadline for the native adapter from this.
+    timeout = "long",
 )
 
 sh_test(

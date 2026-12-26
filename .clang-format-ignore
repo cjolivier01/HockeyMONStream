@@ -1,0 +1,23 @@
+# Files that are held byte for byte to the pinned DeepStream commit keep
+# upstream's layout: clang-format leaves them alone. They are the files
+# third_party/deepstream/MANIFEST names with a `replaces` line, and the pin's
+# own copies. A file that gets a `replaces` line gets its line here and in
+# .gitattributes. scripts/sync_deepstream_sources.py --check names a file that
+# was reformatted all the same.
+src/apps/apps-common/deepstream_app_version.h
+src/apps/apps-common/deepstream_c2d_msg.h
+src/apps/apps-common/deepstream_c2d_msg_util.h
+src/apps/apps-common/deepstream_dewarper.h
+src/apps/apps-common/deepstream_dewarper_bin.cpp
+src/apps/apps-common/deepstream_dsanalytics.cpp
+src/apps/apps-common/deepstream_dsanalytics.h
+src/apps/apps-common/deepstream_image_save.h
+src/apps/apps-common/deepstream_osd.h
+src/apps/apps-common/deepstream_preprocess.cpp
+src/apps/apps-common/deepstream_preprocess.h
+src/apps/apps-common/deepstream_segvisual.h
+src/apps/apps-common/deepstream_segvisual_bin.cpp
+src/apps/apps-common/deepstream_tiled_display.h
+third_party/deepstream/includes/*
+third_party/deepstream/src/*/*/*
+third_party/deepstream/src/*/*/*/*
