@@ -220,15 +220,21 @@ expected_writes="$(
 # by the name it is written under; "uninstaller:" before the uninstall
 # section's.  A File has the file it takes after a tab.  A command written in
 # another form than this script's own (a flag, another spelling of the
-# command) stays as it is behind "?", which no expectation matches.
+# command) stays as it is behind "?", which no expectation matches, and so
+# does one inside a function: a function runs where it is called, and this
+# reads the commands in the order they are written.
 file_commands() {
   awk '
     /^Section "Uninstall"$/ { print "uninstaller:" }
+    tolower($1) == "function" { in_function = 1 }
+    tolower($1) == "functionend" { in_function = 0 }
     tolower($1) ~ /^(setoutpath|createdirectory|file|writeuninstaller|delete|rmdir)$/ {
       line = $0; sub(/^[ \t]+/, "", line)
       command = $1
       rest = substr(line, length(command) + 2)
-      if (command !~ /^(SetOutPath|CreateDirectory|File|WriteUninstaller|Delete|RMDir)$/) {
+      if (in_function) {
+        print "? in a function: " line
+      } else if (command !~ /^(SetOutPath|CreateDirectory|File|WriteUninstaller|Delete|RMDir)$/) {
         print "? " line
       } else if (command == "File" && rest ~ /^"[^"]*\/[^"\/]+"$/) {
         from = substr(rest, 2, length(rest) - 2); name = from; sub(/^.*\//, "", name)
@@ -304,6 +310,22 @@ file_list_problem() {
     echo "a path the installer uses when it runs is written with a /: $(paste -sd, - <<<"${found}")"
     return
   fi
+  # The model below has the installer make things and the uninstaller remove
+  # them, each file under the name it was written by.  What NSIS would do and
+  # the model would not is refused: something the uninstaller makes, something
+  # the installer removes outside the Start menu, and a File written under a
+  # name with a directory in it, which NSIS does not make.
+  found="$(awk -F '\t' '
+    $1 == "uninstaller:" { uninstalling = 1; next }
+    { command = $1; sub(/ .*$/, "", command); path = substr($1, length(command) + 2) }
+    uninstalling && command ~ /^(SetOutPath|CreateDirectory|File|WriteUninstaller)$/ { print "the uninstaller makes it: " $1 }
+    !uninstalling && command ~ /^(Delete|RMDir)$/ && index(path, "$SMPROGRAMS\\") != 1 { print "the installer removes it: " $1 }
+    command == "File" && index(path, "\\") { print "a File under a name with a directory in it: " $1 }
+  ' <<<"${commands}")"
+  if [[ -n "${found}" ]]; then
+    echo "a command this cannot follow as NSIS runs it: $(paste -sd, - <<<"${found}")"
+    return
+  fi
   installed="$(installation <<<"${commands}" | LC_ALL=C sort)"
   if ! found="$(diff <(LC_ALL=C sort <<<"${expected_writes}") <(grep '^writes ' <<<"${installed}"))"; then
     echo "the installer does not write the files it should, each from its own (< expected, > the script's): $(grep '^[<>]' <<<"${found}" | paste -sd, -)"
@@ -315,10 +337,74 @@ file_list_problem() {
 }
 problem="$(file_list_problem "${NSIS_SCRIPT}")"
 [[ -z "${problem}" ]] || fail "${problem}"
-# The case of the /: one character of the new directory's path.
-problem="$(file_list_problem <(sed 's|^  SetOutPath "$INSTDIR\\third_party\\deepstream"$|  SetOutPath "$INSTDIR\\third_party/deepstream"|' "${NSIS_SCRIPT}"))"
-[[ "${problem}" == 'a path the installer uses when it runs is written with a /: SetOutPath $INSTDIR\third_party/deepstream' ]] \
-  || fail "a / in the path of the licence's directory is not refused: ${problem:-no problem found}"
+
+# The cases: the script with one edit each, and the problem that has to be
+# named for it.  An edit that changes nothing ends the test by the case's
+# name: the case would then say nothing of the script as it is written now.
+# edited WHAT SED-ARGUMENT...: the script with that edit, on standard output.
+edited() {
+  local what="$1" text
+  shift
+  text="$(sed "$@" "${NSIS_SCRIPT}")"
+  [[ "${text}" != "$(cat "${NSIS_SCRIPT}")" ]] \
+    || fail "the case of ${what} no longer finds the line of the NSIS script it edits"
+  printf '%s\n' "${text}"
+}
+# expect_problem WHAT EXPECTED SED-ARGUMENT...: EXPECTED is how the problem begins.
+expect_problem() {
+  local what="$1" expected="$2" text
+  shift 2
+  text="$(edited "${what}" "$@")"
+  problem="$(file_list_problem <(printf '%s\n' "${text}"))"
+  [[ "${problem}" == "${expected}"* ]] || fail "${what} is not refused as it should be: ${problem:-no problem found}"
+}
+expect_problem "a / in the path of the licence's directory" \
+  'a path the installer uses when it runs is written with a /: SetOutPath $INSTDIR\third_party/deepstream' \
+  -e 's|^\([[:space:]]*SetOutPath "$INSTDIR\\third_party\)\\deepstream"$|\1/deepstream"|'
+expect_problem "an uninstaller that writes a file after its removals" \
+  'a command this cannot follow as NSIS runs it: the uninstaller makes it: SetOutPath $INSTDIR,the uninstaller makes it: File LICENSE.md' \
+  -e '/^[[:space:]]*RMDir "$INSTDIR"$/a\  SetOutPath "$INSTDIR"\n  File "${PROJECT_ROOT}/LICENSE.md"'
+expect_problem "an uninstaller that makes the install directory its current one" \
+  'a command this cannot follow as NSIS runs it: the uninstaller makes it: SetOutPath $INSTDIR' \
+  -e '/^[[:space:]]*Delete "$INSTDIR\\hstream-wsl.ps1"$/i\  SetOutPath "$INSTDIR"'
+expect_problem "an installer that deletes the licence by another name" \
+  'a command this cannot follow as NSIS runs it: the installer removes it: Delete $OUTDIR\LICENSE' \
+  -e '/^[[:space:]]*File "${PROJECT_ROOT}\/third_party\/deepstream\/LICENSE"$/a\  Delete "$OUTDIR\\LICENSE"'
+expect_problem "a licence written under a name with a directory in it" \
+  'a command this cannot follow as NSIS runs it: a File under a name with a directory in it: File deepstream\LICENSE' \
+  -e '/^[[:space:]]*SetOutPath "$INSTDIR\\third_party\\deepstream"$/d' \
+  -e 's|^\([[:space:]]*\)File "${PROJECT_ROOT}/third_party/deepstream/LICENSE"$|\1File /oname=deepstream\\LICENSE "${PROJECT_ROOT}/third_party/deepstream/LICENSE"|'
+expect_problem "a Delete of the licence in a function" \
+  'a command that writes or removes a file is not written as this test reads them: in a function: Delete "$INSTDIR\third_party\deepstream\LICENSE"' \
+  -e '/^Function RunHStreamProvisioning$/a\  Delete "$INSTDIR\\third_party\\deepstream\\LICENSE"'
+# An RMDir removes a directory that is empty and no other: with a notice
+# deleted after its directory, the directory and the one that holds it stay.
+expect_problem "a notice deleted after the directory it is in" \
+  'the uninstaller leaves what the installer wrote: leaves $INSTDIR,leaves $INSTDIR\third_party' \
+  -e '/^[[:space:]]*Delete "$INSTDIR\\third_party\\DeepStream-samples-MIT.txt"$/d' \
+  -e '/^[[:space:]]*RMDir "$INSTDIR\\third_party"$/a\  Delete "$INSTDIR\\third_party\\DeepStream-samples-MIT.txt"'
+
+# compiled_differences LISTING: where the file commands a compiled installer
+# holds (scripts/nsis_installer_strings.py --files, in the file LISTING) are
+# not the script's: the commands under the install directory, the
+# uninstaller's among them, line for line and in order.  The Start menu's
+# commands are on neither side: the compiler stores their paths otherwise
+# than the script writes them.
+under_install_directory() { grep -E '^(uninstaller:$|File [^$]|.*\$INSTDIR)' || true; }
+compiled_differences() {
+  diff <(file_commands "${NSIS_SCRIPT}" | cut -f1 | under_install_directory) <(under_install_directory <"$1") \
+    | grep '^[<>]' | paste -sd, - || true
+}
+# The comparison's own cases, on listings made from the script's: its own is
+# the same, one with two lines the other way round is not, and neither is one
+# that lacks the uninstaller's last line.
+script_listing="$(file_commands "${NSIS_SCRIPT}" | cut -f1)"
+[[ -z "$(compiled_differences <(printf '%s\n' "${script_listing}"))" ]] \
+  || fail "the script's own file commands compare as different from themselves"
+[[ -n "$(compiled_differences <(sed -e '/^RMDir \$INSTDIR\\third_party\\deepstream$/{h;d}' -e '/^RMDir \$INSTDIR\\third_party$/G' <<<"${script_listing}"))" ]] \
+  || fail "file commands in another order compare as the same"
+[[ -n "$(compiled_differences <(sed '$d' <<<"${script_listing}"))" ]] \
+  || fail "file commands that lack the uninstaller's last line compare as the same"
 
 if ! command -v dpkg-deb >/dev/null; then
   echo "make_windows_installer_test: SKIPPING the builds (dpkg-deb unavailable)" >&2
@@ -591,13 +677,11 @@ else
   # them, line for line.  So what holds for the script's text above holds for
   # the installer as far as the compiler goes.  A command that a jump skips
   # when the installer runs is compiled all the same.
-  under_install_directory() { grep -E '^(uninstaller:$|File [^$]|.*\$INSTDIR)' || true; }
-  compiled_commands="$(python3 "${SCRIPT_DIR}/nsis_installer_strings.py" --files "${work}/real/for-9.2/${installer_name}")" \
-    || fail "the compiled installer's file commands could not be read"
-  if ! differences="$(diff <(file_commands "${NSIS_SCRIPT}" | cut -f1 | under_install_directory) \
-    <(under_install_directory <<<"${compiled_commands}"))"; then
-    fail "the compiled installer's file commands are not the script's (< the script's, > the compiled): $(grep '^[<>]' <<<"${differences}" | paste -sd, -)"
-  fi
+  python3 "${SCRIPT_DIR}/nsis_installer_strings.py" --files "${work}/real/for-9.2/${installer_name}" \
+    >"${work}/real/for-9.2.files" || fail "the compiled installer's file commands could not be read"
+  differences="$(compiled_differences "${work}/real/for-9.2.files")"
+  [[ -z "${differences}" ]] \
+    || fail "the compiled installer's file commands are not the script's (< the script's, > the compiled): ${differences}"
   compiled_texts without-package
   if named="$(grep -E '[Dd]eep[Ss]tream[ _-]?[0-9]|DeepStreamRelease' "${work}/real/without-package.texts")"; then
     fail "the installer compiled without the package names a release: ${named}"
