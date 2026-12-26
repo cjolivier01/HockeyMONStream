@@ -830,6 +830,35 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
 )
 
+# NVIDIA's side of the start-up, with the helpers it calls, started as a launch from a made-up Bazel output
+# tree: no GPU and no GStreamer. Linked statically so that the copy the test makes of itself runs there.
+cc_test(
+    name = "application_startup_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "ApplicationStartup.h",
+        "ApplicationStartupTest.cpp",
+        "DeepStreamApplicationStartup.cpp",
+        "InputPoll.h",
+        "PipelineRuntimeEnvironment.cpp",
+        "PipelineRuntimeEnvironment.h",
+        "PipelineRuntimePaths.cpp",
+        "PipelineRuntimePaths.h",
+        "RunningExecutablePath.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    linkstatic = True,
+    deps = [
+        "//src/libs/common:utils_base",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@gstreamer",
+    ],
+)
+
 cc_test(
     name = "pipeline_runtime_paths_test",
     srcs = [

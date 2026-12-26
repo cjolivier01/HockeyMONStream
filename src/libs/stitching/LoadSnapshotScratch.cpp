@@ -87,8 +87,8 @@ bool keeps_nanoseconds(int directory) {
 
 // The first 16 hexadecimal digits of the SHA-256 of the host's name, or
 // nothing when it cannot be computed. A launch's native library staging is
-// named with the same key (runtime_host_key in PipelineApp.cpp and
-// HStreamWindow.cpp, docs/user-storage.md). HM_TEST_STITCH_SCRATCH_HOST names
+// named with the same key (runtime_host_key in DeepStreamApplicationStartup.cpp
+// and HStreamWindow.cpp, docs/user-storage.md). HM_TEST_STITCH_SCRATCH_HOST names
 // another host for a test, which runs on one.
 std::string host_key() {
   std::string name;

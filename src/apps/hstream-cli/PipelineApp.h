@@ -404,8 +404,7 @@ class PipelineApplication {
   gboolean stitch_rotate_degrees_set_{FALSE};
   gboolean show_bbox_text_;
   gboolean print_dependencies_version_;
-  // Stop conditions
-  gint time_limit_seconds_{0};
+  // Stop conditions. The time limit is time_limit_ns_, the class's last member.
   uint64_t clip_end_time_ns_{0};
   // The clip end and the start read to the nearest nanosecond, where clip_end_time_ns_ and start_time_ns_ are
   // cut at it: a run's length comes from these two, and it seeks and reports with the other two.
@@ -532,4 +531,8 @@ class PipelineApplication {
   // SIGINT reaches handle_intr through this, from _intr_setup until the
   // destructor closes it.
   hm::InterruptRoute interrupt_route_{this, _intr_handler};
+  // A bounded run's time limit as a length in nanoseconds, and zero for none. The command line gives it in
+  // the backend's form (ApplicationStartup.h), and a clip end without a limit sets its watchdog here. It is
+  // the last member so that it moved no other one when it took the place of a count of whole seconds.
+  uint64_t time_limit_ns_{0};
 };
