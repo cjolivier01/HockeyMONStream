@@ -3,6 +3,23 @@
 # `patch` is a patch, its SHA-256 and the pinned file or directory it applies to;
 # patches are named from the repository's root and applied in this order. `notice`
 # is what the first line of a changed copy becomes.
+# A file of the application is held to the same commit where it stands, by a line
+# that names it from the repository's root and then by its path in NVIDIA's
+# repository. `replaces HASH LOCAL UPSTREAM`: the file at LOCAL is the commit's file
+# UPSTREAM byte for byte, and HASH is its SHA-256. `rebuilt HASH LOCAL UPSTREAM`: the
+# file at LOCAL is built on UPSTREAM, and HASH is the SHA-256 that file has at the
+# commit. The base is not copied here: LOCAL opens with its base's notice, and then
+# a comment that names UPSTREAM. Two spaces part the hash and the paths, as in `patch`.
+# The pin is `commit`. `tag` is the tag that named that commit in the checkout the pin was
+# made from, and it names the release whose installed SDK is compared. Upstream has moved
+# the tag since: it is now 2a77198174b5d815a57c9ebd1bfd89ca7700ccb2, a commit of November 5,
+# 2026, 15 commits later. A checkout is held to the commit wherever its tag points. Every
+# file listed here is the same bytes at both.
+# Six files that files of the application are built on are not:
+# src/apps/common/includes/deepstream_streammux.h, and under src/apps/common/src/
+# deepstream_streammux.c, deepstream_config_file_parser.c and deepstream_secondary_gie_bin.c,
+# and under src/apps/sample_apps/deepstream-app/ deepstream_app_config_parser.c and
+# deepstream_app_config_parser_yaml.cpp. A `rebuilt` line's hash is the commit's.
 # Checked, refreshed and applied by scripts/sync_deepstream_sources.py. See README.md.
 repository https://github.com/NVIDIA/DeepStream
 tag v9.2.0
@@ -105,3 +122,18 @@ db64b7575b1ece3c94e0582701ea083c50d759555ec2b7976081ab6c8b2b3197  src/utils/nvds
 945e1dc5e3f8a84b80afeb4e5bad1add625a98ca92b61b2aafacc023a0dfaf6b  src/utils/nvstreammux/nvstreammux.cpp
 14f11e3355a11630546e0e4eeb985cdfd06a87d1efa088c49a9da0416d1e2cc0  src/utils/nvstreammux/nvstreammux_batch.cpp
 c877b61760bd7e587f950f8354137dad7596ac3b70b7325fb1bc5544895c2d6a  src/utils/nvstreammux/nvstreammux_pads.cpp
+
+replaces 5daf636596582ba452263fe67db5471617ea6891024b245ebadeb648c7f51930  src/apps/apps-common/deepstream_app_version.h  src/apps/common/includes/deepstream_app_version.h
+replaces 60ab0e48ddb69596b831620c453ba20e2fb45365b75b7846381816cc8a7bc4db  src/apps/apps-common/deepstream_c2d_msg.h  src/apps/common/includes/deepstream_c2d_msg.h
+replaces b67248cb9b567f81f81d54653b006a0474b753b5f3f2a1498cc8183173b5fc32  src/apps/apps-common/deepstream_c2d_msg_util.h  src/apps/common/includes/deepstream_c2d_msg_util.h
+replaces a12364deb41172a5133d604418427fb4924e4bbb1be331de992f12c990f4c2b5  src/apps/apps-common/deepstream_dewarper.h  src/apps/common/includes/deepstream_dewarper.h
+replaces 8ebda44cfd09951c25fb097e9fa9d000e056dea715534de1958570981c678e92  src/apps/apps-common/deepstream_dewarper_bin.cpp  src/apps/common/src/deepstream_dewarper_bin.c
+replaces 5b22e15268a374696a2de8c0dd00cd27ae0e879bacadf1ce4e4c464c41e19c62  src/apps/apps-common/deepstream_dsanalytics.cpp  src/apps/common/src/deepstream_dsanalytics.c
+replaces e2850d35a564352777e04e76bd2ae914b426d319aa2f65032f879e2bf5f160c0  src/apps/apps-common/deepstream_dsanalytics.h  src/apps/common/includes/deepstream_dsanalytics.h
+replaces 03c737fd2f13cfa7607c020e39e547a6dd598df48cad020cec77f429309ebdef  src/apps/apps-common/deepstream_image_save.h  src/apps/common/includes/deepstream_image_save.h
+replaces 6ff347205391cf8ff3ae3e3f7552662b992a7f9812327171e58f2e52aeca38ed  src/apps/apps-common/deepstream_osd.h  src/apps/common/includes/deepstream_osd.h
+replaces ae559bf8a34c5be605449f53a96c0d7fae696ff1fee554fee0676054ec22b354  src/apps/apps-common/deepstream_preprocess.cpp  src/apps/common/src/deepstream_preprocess.c
+replaces 9deb8d8e0d06e452da8517baf1fd9449f7bfd6bc556a5f8f2474f7dacc98e86e  src/apps/apps-common/deepstream_preprocess.h  src/apps/common/includes/deepstream_preprocess.h
+replaces 879bf66a0b2a0f018effddc7a98831446305aefe92f4dca16e7560ee8d26ae69  src/apps/apps-common/deepstream_segvisual.h  src/apps/common/includes/deepstream_segvisual.h
+replaces a1d237f93813156c8bfc6177931bbe3fabd75ccbaee4c2299de832b7133e452d  src/apps/apps-common/deepstream_segvisual_bin.cpp  src/apps/common/src/deepstream_segvisual_bin.c
+replaces 6d3989e9f3db1bd6853ba62fc4e41014cfbe760762977a34e39a02ae6a372a62  src/apps/apps-common/deepstream_tiled_display.h  src/apps/common/includes/deepstream_tiled_display.h

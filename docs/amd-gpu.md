@@ -956,7 +956,7 @@ three in between. The mux's patches are applied by the build from the list in
 the pin's `MANIFEST`, with no fuzz, and a patched copy says so in its first
 line. `deepstream_mux_copies_test` compares the copies the build made with what
 the manifest's patches make of the pinned files.
-The pinned files are copies of `github.com/NVIDIA/DeepStream` at the tag
+The pinned files are copies of `github.com/NVIDIA/DeepStream` at the commit
 `third_party/deepstream/MANIFEST` names, never edited here; see that
 directory's `README.md` for how the copy is checked and moved.
 
@@ -1205,12 +1205,16 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). One unit of it is built:
-the three libraries the application's four shared files call build for both
-backends, as [Implemented paths](#implemented-paths) says of `common:utils`.
-None of the four shared files builds for AMD yet. This
-document still describes what the ROCm build does: the AMD launcher with its
-two runners, which ships until the one application does what it does. The
+[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2 and
+10 are built. Units 1 and 2 are the manifest's two kinds of line and the
+tools, and fourteen files of the NVIDIA application that are now the pinned
+DeepStream commit's own. Neither changes anything an AMD build compiles or
+runs. With unit 10 the three libraries the application's four shared files
+call build for both backends, as [Implemented paths](#implemented-paths)
+says of `common:utils`. None of the four shared files builds for AMD yet.
+This document still describes what the ROCm build does: the AMD launcher
+with its two runners, which ships until the one application does what it
+does. The
 remaining work below divides accordingly. What belongs to an element or an
 owner under the launcher continues: codecs, devices, numerical qualification,
 appearance reassociation. What is the launcher's own stops, and comes from

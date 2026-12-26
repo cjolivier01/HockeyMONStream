@@ -1,0 +1,88 @@
+# The application's files that scripts/application_residue.py measures together.
+#
+# A file's first-commit lines can be another file's, so its counts depend on the files measured with it:
+# the script always measures these, whichever of them it is asked to print. One path to a line, from the
+# repository's root. A unit of docs/gpu-backend-one-application-plan.md that renames or removes one of
+# them changes its line here in the same commit.
+
+# Replaced by upstream's text, and the version header with them.
+src/apps/apps-common/deepstream_c2d_msg.h
+src/apps/apps-common/deepstream_c2d_msg_util.h
+src/apps/apps-common/deepstream_dewarper.h
+src/apps/apps-common/deepstream_dewarper_bin.cpp
+src/apps/apps-common/deepstream_dsanalytics.cpp
+src/apps/apps-common/deepstream_dsanalytics.h
+src/apps/apps-common/deepstream_image_save.h
+src/apps/apps-common/deepstream_osd.h
+src/apps/apps-common/deepstream_preprocess.cpp
+src/apps/apps-common/deepstream_preprocess.h
+src/apps/apps-common/deepstream_segvisual.h
+src/apps/apps-common/deepstream_segvisual_bin.cpp
+src/apps/apps-common/deepstream_tiled_display.h
+src/apps/apps-common/deepstream_app_version.h
+
+# Rebuilt on the 9.2 counterpart.
+src/apps/apps-common/deepstream_c2d_msg.cpp
+src/apps/apps-common/deepstream_osd_bin.cpp
+src/apps/hstream-cli/deepstream_app_config_parser.cpp
+src/apps/apps-common/deepstream_secondary_preprocess.cpp
+src/apps/apps-common/deepstream_tiled_display_bin.cpp
+src/apps/apps-common/deepstream_c2d_msg_util.cpp
+src/apps/apps-common/deepstream_dsexample.cpp
+src/apps/apps-common/deepstream_secondary_gie_bin.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp
+src/apps/apps-common/deepstream_config_file_parser.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp
+src/apps/apps-common/deepstream_secondary_preprocess.h
+src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp
+src/apps/apps-common/deepstream_secondary_gie.h
+src/apps/apps-common/deepstream_streammux.cpp
+src/apps/apps-common/deepstream_audio_classifier_bin.cpp
+src/apps/apps-common/deepstream_common.h
+src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp
+src/apps/apps-common/deepstream_tracker.h
+src/apps/apps-common/deepstream_streammux.h
+src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp
+src/apps/apps-common/deepstream_primary_gie.h
+src/apps/apps-common/deepstream_config_file_parser.h
+src/apps/apps-common/deepstream_common.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp
+src/apps/apps-common/deepstream_gie.h
+src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp
+src/apps/apps-common/deepstream_perf.h
+src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp
+src/apps/apps-common/deepstream_config.h
+src/apps/apps-common/deepstream_dsexample.h
+src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp
+src/apps/apps-common/deepstream_audio_classifier.h
+src/apps/apps-common/deepstream_perf.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp
+src/apps/apps-common/deepstream_primary_gie_bin.cpp
+src/apps/apps-common/deepstream_tracker_bin.cpp
+src/apps/apps-common/deepstream_sinks.h
+src/apps/apps-common/deepstream_config_yaml.h
+src/apps/hstream-cli/deepstream_app.h
+
+# Neither: these stay as they are, or lose the tag.
+src/apps/apps-common/deepstream_source_bin.cpp
+src/apps/apps-common/deepstream_sink_bin.cpp
+src/gst-plugins/gst-fieldmask/gstdsfieldmask.cpp
+src/apps/apps-common/WebRtcSignaling.cpp
+src/apps/apps-common/deepstream_dsfieldmask.h
+
+# Untagged files that are rebuilt as a tagged one is.
+src/apps/hstream-cli/deepstream_app.cpp
+src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp
+src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp
+src/apps/apps-common/deepstream_sources.h
+src/apps/apps-common/deepstream_dsfieldmask.cpp
+src/apps/hstream-cli/PipelineApp.cpp
+
+# The two structural configuration files, measured by the line.
+configs/ds_hockey_app_config.yaml
+configs/ds_hockey_configure_stitching.yaml
