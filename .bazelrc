@@ -32,6 +32,16 @@ build --noincompatible_strict_action_env
 # more longer each, 38 in the median.
 test --test_env=HOME
 
+# An OpenMP team waits for its next parallel region by spinning unless it is
+# told otherwise: GNU's for a few milliseconds, LLVM's for 200, and a shell that
+# has an LLVM lib directory on LD_LIBRARY_PATH gives a test LLVM's. The play
+# tracker opens a region for every frame it clusters, so a test that replays a
+# recording kept every processor busy waiting. playtracker_replay_test takes
+# 3 seconds by itself; in a whole suite it took 171, and with sixteen busy loops
+# beside the suite it ran into its 300-second limit. Tests wait asleep, and it
+# takes 9 seconds in the suite.
+test --test_env=OMP_WAIT_POLICY=passive
+
 # A target's tags are its own, as before. Bazel 9 hands them to the target's
 # actions too, so a test tagged "local" would also be compiled and linked
 # outside the sandbox. There a repository made of /usr is /usr itself: its

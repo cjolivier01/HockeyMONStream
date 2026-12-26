@@ -70,9 +70,22 @@ struct BufferGate {
   }
 };
 
+// get_state reports an asynchronous failure when the pipeline has seen the
+// error message, and the message reaches the bus after that, through the bus's
+// synchronous handler. The application has such a handler, and this one holds
+// each error back the way a slow one does.
+GstBusSyncReply HoldError(GstBus*, GstMessage* message, gpointer) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
+    g_usleep(50 * G_TIME_SPAN_MILLISECOND);
+  return GST_BUS_PASS;
+}
+
 void PrerollFailure() {
   BufferGate gate;
   Pipeline pipeline;
+  auto* bus = gst_element_get_bus(pipeline.value);
+  gst_bus_set_sync_handler(bus, HoldError, nullptr, nullptr);
+  gst_object_unref(bus);
   auto* source = pipeline.Add("fakesrc", "source");
   auto* failure = pipeline.Add("identity", "failed_model_preroll");
   auto* sink = pipeline.Add("fakesink", "sink");
@@ -87,7 +100,7 @@ void PrerollFailure() {
       gst_element_get_state(pipeline.value, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_FAILURE,
       "Test pipeline did not report its preroll failure through get_state");
   CheckFailure(
-      hm::gst::PipelineStartupFailure(pipeline.value, "Pipeline failed while initializing models"),
+      hm::gst::PipelineStartupFailure(pipeline.value, "Pipeline failed while initializing models", GST_SECOND),
       "Pipeline failed while initializing models",
       "failed_model_preroll",
       "Failed after iterations as requested.");
