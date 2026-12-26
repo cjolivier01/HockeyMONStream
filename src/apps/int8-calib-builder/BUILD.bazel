@@ -1,6 +1,16 @@
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
+# The BF16 builder's declarations, for a file both backends compile. The
+# builder itself is TensorRT and CUDA and is NVIDIA's, and keeps the header
+# among its own.
+cc_library(
+    name = "bf16_engine_headers",
+    hdrs = ["Bf16Engine.h"],
+    deps = ["@com_google_absl//absl/status"],
+    visibility = ["//visibility:public"],
+)
+
 cc_library(
     name = "bf16_engine",
     tags = ["nvidia-only"],

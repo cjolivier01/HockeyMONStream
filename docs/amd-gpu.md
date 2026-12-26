@@ -370,6 +370,31 @@ camera, it has to be given the bus with `-i`, and
 [the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
 says what the library's call does on a host without that camera.
 
+Since
+[unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)
+the NVIDIA application's common library,
+`//src/apps/apps-common:deepstream_apps_common`, is four targets, and a ROCm
+build has three of them. `deepstream_apps_model` is the configuration and bin
+structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
+parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
+six helpers, ten builders of the sample's bins, which make their elements by
+name, and the cloud messages' parser. The fourth keeps the library's name and
+NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
+pinned batch library has. Four NVIDIA-only libraries also have a target beside
+them that a ROCm build can name, for the header a shared file takes from
+each: `encoder_dimensions_headers`, `detector_preprocessing_check_headers`,
+`hm_gpu_preview_headers` and `bf16_engine_headers`. Nothing a ROCm build ships
+links any of this yet: three tests and one test program do, until the one
+application does at the plan's unit 22. `deepstream_apps_parts_test` includes
+every header of the model and the four headers, links both compiled parts as
+shared objects, parses one stream mux group as YAML and as a key file and
+gives it to `hstreamlosslessmux` through the shared helper.
+`application_header_test` compiles `deepstream_app.h` with `configurator.h`
+behind it. `sink_interpolation_parser_test` and
+`player_analytics_routing_test` needed only the parsers and the model, and
+run on both backends now.
+
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
 Panorama, Laplacian blending, pitched/batched images, and packed RGB10 remapping
