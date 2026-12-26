@@ -6,6 +6,7 @@
 #include <QtCore/QString>
 #include <QtWidgets/QDialog>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -18,6 +19,7 @@ QJsonObject scoreboardLayoutCatalog(const QString& tool, QString* error);
 struct PausedScoreboardFrame {
   QByteArray png;
   QString label;
+  std::optional<std::array<bool, 2>> flips;
 };
 std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
     const QString& directory,
@@ -42,6 +44,7 @@ class ScoreboardLayoutDialog final : public QDialog {
   bool libraryChanged() const;
   // The selector reviews a new board image before it submits corners.
   QJsonObject gameAlignment() const;
+  std::optional<std::array<bool, 2>> savedGameFlips;
   std::function<QString(const QJsonObject&, const QString&)> saveGameAlignment;
   void addBoardImages(const QStringList& files);
   void reject() override;

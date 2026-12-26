@@ -100,6 +100,8 @@ struct HStreamWindowTestAccess {
                                  {"version", 1},
                                  {"generation", QString::number(window.process_pause_generation_)},
                                  {"source", "stitched"},
+                                 {"flip_horizontal", true},
+                                 {"flip_vertical", false},
                                  {"width", board.width()},
                                  {"height", board.height()},
                                  {"time_ns", "1230000000"}})
@@ -128,6 +130,9 @@ struct HStreamWindowTestAccess {
     manage->click();
     const auto gen = window.pending_process_pause_generation_;
     ok &= gen != 0 && window.scoreboard_manage_pause_ == gen && publish();
+    QString frameError;
+    const auto captured = readPausedScoreboardFrame(frames.path(), gen, &frameError);
+    ok &= captured && captured->flips == std::optional(std::array{true, false});
     QTimer::singleShot(100, &window, closeEditor);
     window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(gen));
     ok &= QTest::qWaitFor([&] { return window.pending_process_resume_generation_ == gen && sawFrame; });

@@ -271,7 +271,8 @@ void Exercise(const fs::path& root, int width, int height) {
   auto good = Receipt(root);
   Check(
       good.Text("generation") == "7" && good.Text("source") == "stitched" && good.Text("time_ns") == "1600000000" &&
-          good.Integer("width", 1, 8192) == 692 && good.Integer("height", 1, 8192) == 177,
+          good.Integer("width", 1, 8192) == 692 && good.Integer("height", 1, 8192) == 177 &&
+          good.Boolean("flip_horizontal") && !good.Boolean("flip_vertical"),
       "wrong frame identity");
   const auto png = cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED);
   Check(

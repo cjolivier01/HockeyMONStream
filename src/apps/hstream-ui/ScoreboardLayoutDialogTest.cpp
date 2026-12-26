@@ -734,15 +734,44 @@ int main(int argc, char** argv) {
       savedBoard["layout_alignment"] = YAML::Load(QJsonDocument(saved).toJson().toStdString());
       auto runningProfile = owned["home-arena"].toObject();
       runningProfile["name"] = "Frozen run profile";
+      QFile sample(lit);
+      check(sample.open(QIODevice::ReadOnly), "Cannot read paused test frame");
+      PausedScoreboardFrame mirrored{sample.readAll(), "Mirrored playback", std::array{true, false}};
       ScoreboardLayoutDialog review(
-          helper, installed, "managed:home-arena", {}, game, savedBoard, nullptr, {}, {}, runningProfile);
-      review.addBoardImages({lit});
+          helper, installed, "managed:home-arena", {}, game, savedBoard, nullptr, {}, mirrored, runningProfile);
+      review.savedGameFlips = std::array{false, false};
       check(
           review.gameAlignment() == saved && widget<QLineEdit>(review, "layoutName")->text() == "Frozen run profile" &&
               !widget<QComboBox>(review, "layoutLibrary")->isEnabled(),
           "Review must show the running layout from the selector");
+      widget<QPushButton>(review, "layoutSave")->click();
+      check(
+          review.result() != QDialog::Accepted &&
+              widget<QLabel>(review, "layoutStatus")->text().contains("saved flips"),
+          "Corner review saved a fit from a mirrored run");
       widget<QPushButton>(review, "layoutResetAlignment")->click();
-      check(review.gameAlignment().isEmpty(), "Reset did not restore the catalog geometry");
+      widget<QPushButton>(review, "layoutSave")->click();
+      check(
+          review.result() == QDialog::Accepted && review.gameAlignment().isEmpty(),
+          "A mirrored run must still be able to reset the alignment");
+
+      auto flippedBoard = YAML::Clone(savedBoard);
+      flippedBoard["flip_vertical"] = true;
+      ScoreboardLayoutDialog flipped(helper, installed, "managed:home-arena", {}, game, flippedBoard);
+      flipped.savedGameFlips = std::array{false, false};
+      check(
+          QTest::qWaitFor([&] { return widget<QComboBox>(flipped, "layoutFrames")->count() == 1; }),
+          "Did not receive the stopped game's vertically flipped frame");
+      widget<QPushButton>(flipped, "layoutSave")->click();
+      check(
+          flipped.result() != QDialog::Accepted &&
+              widget<QLabel>(flipped, "layoutStatus")->text().contains("Save the flip settings"),
+          "Unsaved game flips were used to persist an alignment");
+      flipped.addBoardImages({lit});
+      widget<QPushButton>(flipped, "layoutSave")->click();
+      check(
+          flipped.result() == QDialog::Accepted && flipped.gameAlignment() == saved,
+          "Importing an upright image must allow a game fit independently of draft flips");
       QJsonObject pinned{
           {"layouts", QJsonObject{{"home-arena", runningProfile}}},
           {"rinks", QJsonObject{{"sharks-ice", "managed:home-arena"}}}};

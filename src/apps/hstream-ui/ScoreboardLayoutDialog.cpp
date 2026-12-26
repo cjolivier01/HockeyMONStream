@@ -169,7 +169,10 @@ std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
     return {};
   error->clear();
   const QString title = source == "camera" ? "Paused scoreboard camera" : "Paused stitched frame";
-  return PausedScoreboardFrame{std::move(png), QString("%1 · %2 s").arg(title).arg(ns / 1e9, 0, 'f', 3)};
+  std::optional<std::array<bool, 2>> flips;
+  if (record["flip_horizontal"].isBool() && record["flip_vertical"].isBool())
+    flips = std::array{record["flip_horizontal"].toBool(), record["flip_vertical"].toBool()};
+  return PausedScoreboardFrame{std::move(png), QString("%1 · %2 s").arg(title).arg(ns / 1e9, 0, 'f', 3), flips};
 }
 
 struct ScoreboardLayoutDialog::Editor {
@@ -183,6 +186,8 @@ struct ScoreboardLayoutDialog::Editor {
   }
   QMap<QString, QJsonObject> installedProfiles;
   QSize reference;
+  // Only frames captured by Program or the game reader have an entry. Imports are upright images for the saved game.
+  QMap<int, std::optional<std::array<bool, 2>>> capturedFlips;
   QComboBox *profiles, *frames, *field, *format, *role, *cell, *illumination;
   QLineEdit *name, *time;
   QCheckBox *useForRink, *implicitDecimal;
@@ -260,6 +265,7 @@ struct ScoreboardLayoutDialog::Editor {
       load->hide();
       time->hide();
       const QSignalBlocker blocker(frames);
+      capturedFlips.insert(frames->count(), pausedFrame->flips);
       frames->addItem(pausedFrame->label, file);
       frames->setCurrentIndex(frames->count() - 1);
       showFrame();
@@ -1109,6 +1115,8 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
               break;
           }
           const auto label = QString("%1 · %2 s").arg(source).arg(still->time_ns / 1e9, 0, 'f', 3);
+          capturedFlips.insert(
+              index, std::array{scoreboard["flip_horizontal"].as<bool>(), scoreboard["flip_vertical"].as<bool>()});
           frames->addItem(label, path);
           if (requestedFrame == frameSelection) {
             frames->setCurrentIndex(index);
@@ -1274,6 +1282,17 @@ void ScoreboardLayoutDialog::Editor::publish() {
   if (canvas->alignGame) {
     if (canvas->board.isNull()) {
       status->setText("Load a scoreboard frame before saving the alignment.");
+      return;
+    }
+    const auto orientation = capturedFlips.constFind(frames->currentIndex());
+    if (!alignment().isEmpty() && dialog->savedGameFlips && orientation != capturedFlips.cend() &&
+        orientation.value() != dialog->savedGameFlips) {
+      status->setText(
+          !orientation.value()
+              ? "This playback did not report the frame’s scoreboard flips. Import an upright board image or stop playback and reopen the editor."
+              : alignmentReview
+              ? "This frame’s scoreboard flips differ from the saved game. Reset alignment, or cancel and restart playback with the saved flips."
+              : "This frame’s scoreboard flips differ from the saved game. Save the flip settings and reopen the editor, or import an upright board image.");
       return;
     }
     if (invalidFit) {
