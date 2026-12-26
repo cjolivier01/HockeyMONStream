@@ -560,7 +560,7 @@ absl::Status check_saved_orientation(const YAML::Node& board, const ScoreboardLa
     for (size_t i = 0; i < flips.size(); ++i) {
       const auto key = keys[i];
       const auto game = board.IsMap() ? board[key] : YAML::Node(YAML::NodeType::Undefined);
-      if (game.IsScalar()) {
+      if (game.IsDefined() && game.IsScalar()) {
         flips[i] = game.as<bool>();
         continue;
       }

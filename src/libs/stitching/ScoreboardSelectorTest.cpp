@@ -204,7 +204,8 @@ bool exercise_http_selector(
     bool invalid_proposal = false,
     const std::optional<hm::stitching::ScoreboardSelector::Polygon>& expected_saved = std::nullopt,
     bool explicit_request = false,
-    const hm::stitching::ScoreboardLayoutSource* layout = nullptr) {
+    const hm::stitching::ScoreboardLayoutSource* layout = nullptr,
+    bool accept_fit = false) {
   const std::string authority_host = remote ? "scoreboard.test" : "127.0.0.1";
   cv::Mat image(32, 96, CV_8UC3, cv::Scalar(255, 255, 255));
   if (!cv::imwrite((saved_state(directory) / "s.png").string(), image))
@@ -240,6 +241,10 @@ bool exercise_http_selector(
       ::unsetenv("HM_SCOREBOARD_PUBLIC_HOST");
     }
     ::setenv("HM_SCOREBOARD_CLIENT_TIMEOUT_MS", cancel_mode ? "60000" : expected_saved ? "5000" : "250", 1);
+    if (accept_fit) {
+      ::setenv("HOME", directory.c_str(), 1);
+      ::unsetenv("HSTREAM_USER_CONFIG_SNAPSHOT");
+    }
     reject_proposal = invalid_proposal;
     bool cancelled = false;
     const auto status = hm::stitching::ScoreboardSelector::Run(
@@ -393,6 +398,8 @@ bool exercise_http_selector(
           "The active profile is available with or without saved bounds");
       if (!fitted) {
         save_body += "}";
+      } else if (accept_fit) {
+        save_body += R"(,"alignment":{"layout":"test","bounds":[4,2,7,11]}})";
       } else {
         const auto post = [&](const std::string& path, const std::string& end) {
           return http_request(port, path, true, authority_host, save_body + end);
@@ -646,6 +653,19 @@ int main() {
     ok &= expect(
         exercise_http_selector(directory, false, 0, false, saved_corners, true, &layout),
         "After a reset the selector supplies the live profile but saves corners directly");
+    const auto defaults = directory / ".config/hstream-ui";
+    std::filesystem::create_directories(defaults);
+    std::ofstream(defaults / "defaults.yaml") << "rink: {scoreboard: {flip_horizontal: true}}";
+    fitted["rink"]["scoreboard"].remove("flip_horizontal");
+    fitted["rink"]["scoreboard"].remove("flip_vertical");
+    std::ofstream(saved_state(directory) / "config.yaml") << fitted;
+    ok &= expect(
+        exercise_http_selector(directory, false, 0, false, saved_corners, true, &layout, true),
+        "Game alignments honor an inherited horizontal flip and the default vertical orientation");
+    const auto moved = YAML::LoadFile((saved_state(directory) / "config.yaml").string());
+    ok &= expect(
+        moved["rink"]["scoreboard"]["layout_alignment"]["bounds"][0].as<int>(-1) == 4,
+        "Reviewed alignment must be published against inherited flips");
   }
   for (const char* bag : {"", "properties", "private-properties"}) {
     for (const char* key : {"scoreboard-perspective-polygon", "scoreboard_perspective_polygon"}) {
