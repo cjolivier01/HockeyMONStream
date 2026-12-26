@@ -6,20 +6,25 @@ file that is to be replaced by, or rebuilt on, the file DeepStream publishes
 under Apache-2.0 has five kinds of code line, and this script counts them:
 
 - **In the base**: every token of the line is in a run that the file's base
-  has. The base is its closest file at the pinned commit, the one
-  third_party/deepstream/MANIFEST names.
+  has. The base of a file that third_party/deepstream/MANIFEST holds to the
+  pinned commit is the file its `replaces` or `rebuilt` line names. The
+  base of any other file is its closest file at the pinned commit, the one
+  such a line would name.
 - **Elsewhere in 9.2**, named for the pinned release: every token is in a
   run that a file of the pinned commit has, and one is in no run of the base.
 - **Earlier only**: a token is in a run that an earlier release has and no
   file of the pinned commit has.
-- **First commit**: a token is in no release, and was in the file's own
-  first version in this repository's history, or in the first version of
-  another of the files measured with it. Such text was in a file when it was
-  first committed, and the history cannot show it being written. This is the
-  residue. A file that began outside the history, as one master made
-  after it, is measured from the commit where it began, less what that
-  commit carried in from another measured file: that is the other file's
-  text.
+- **First commit**: a token is in no release, and a run that holds it was in
+  the file's own first version in this repository's history, or in the
+  first version of another of the files measured with it. This is the
+  residue. The history cannot show such text being written, except in a
+  file that began as a copy, where it can show a line being written in the
+  file that was copied. A line is of this kind when one token of it is, so
+  such a line can also hold text that a later commit wrote: the list is
+  larger than what the first commits wrote. A file that began outside the
+  history, as one master made after it, is measured from the commit where
+  it began, less what that commit carried in from another measured file:
+  that is the other file's text.
 - **Later commits**: the rest. No release has the text, and a commit after
   the file's first one wrote it.
 
@@ -35,12 +40,18 @@ Runs do not tell a short line by itself. A line of fewer than ten tokens is
 known only with its neighbours, so one that a later commit wrote beside it
 makes a line of the first version look like a later commit's. A line the
 runs give to a later commit is therefore looked at whole, all its tokens as
-one line, where it still stands as the file's first version had it: the
-first version's code lines and the file's are aligned, as a diff aligns
-them, and a line the alignment pairs with an equal one is such a line. It is
-then counted as its base's when the base has that whole line, as text
-elsewhere in the pinned commit or of an earlier release when one of those
-has it, and otherwise as the first commit's. These lines are listed. A line
+one line, where an alignment of the file with its first version pairs it
+with an equal line: the first version's code lines and the file's are
+aligned as a diff aligns them, no line left out for being frequent. Such a
+line is taken to stand where the first version had it. It is then counted as
+its base's when the base has that whole line, as text elsewhere in the
+pinned commit or of an earlier release when one of those has it, and
+otherwise as the first commit's. These lines are listed. Three things this
+cannot tell. Of two equal lines the alignment can pair one that a later
+commit wrote and leave the first version's own unpaired. A whole line is its
+code tokens with string contents emptied, as a run is, so a line counted
+this way as a release's can differ from the release's inside a string. And
+only a line that the runs give to a later commit is looked at whole. A line
 of the first version that is no longer where it was is not told this way: a
 line as short as `}` is a line of every file, and only its place says whose
 it is. Where such a line is, whole, a line of the file's own first version
@@ -51,25 +62,78 @@ line where a source is by the run: a line with its comment lines and blank
 lines left out and its white space collapsed is in the base, elsewhere in
 the pinned commit, in an earlier release only, in a first version or in none
 of them, against the configuration files of the pinned commit, of the
-earlier releases and of the history. Its base is the configuration file of
-the pinned commit that has the most of its lines. A file of any other kind
-is refused by name: nothing is measured as what it is not.
+earlier releases and of the history. Its base is the one the manifest
+records, or the configuration file of the pinned commit that has the most
+of its lines. A file of any other kind is refused by name: nothing is
+measured as what it is not.
 
 For each file it prints a row: the file's lines, its base, the share of its
 runs the base has and the share of the base's runs it has, and the five
-counts. Then, for each file, where its first version is and the lines
-outside its base: for text elsewhere in 9.2 the file that holds most of the
-line, for earlier only the releases, and the first-commit lines by whether
-the file's own first version has them or another measured file's. Then the
-lines that were counted by the whole line, each with what it was counted as.
-For a file that began outside the history, the later commits' lines whose
-text its first commit carried in from another measured file. Last come the
-lines that only an upper bound counts. A later commit wrote them, and a run
-of their text is also in the first version of some file the history added,
-whatever the file is: text does get copied out of a file into a new one. Or
-the line is, whole, a line of the file's own first version that no release
-has, and it stands elsewhere than that version had it. These are given apart
-and are not residue. The upper bound is the first-commit lines and these.
+counts. Where the base is the one the manifest records the row says so, and
+names the closest file where that is another. Then, for each file, where its
+first version is and the lines outside its base: for text elsewhere in 9.2
+the file that holds most of the line, for earlier only the releases, and the
+first-commit lines by whether the file's own first version has them or
+another measured file's. Then the lines that were counted by the whole line,
+each with what it was counted as. For a file that began outside the history,
+the later commits' lines whose text its first commit carried in from another
+measured file. Then the lines that only an upper bound counts. A later
+commit wrote them, and a run of their text is also in the first version of
+some file the history added, whatever the file is: text does get copied out
+of a file into a new one. Or the line is, whole, a line of the file's own
+first version that no release has, and it stands elsewhere than that version
+had it. These are given apart and are not residue. The upper bound is the
+first-commit lines and these.
+
+Last comes the second list: what those lists cannot hold. The measure
+empties string literals and leaves comments out. So a line of a first
+version that differs from a release's only inside a string is counted as the
+release's, and a comment is not counted at all. The second list reads the
+same files with strings and comments kept, as runs of tokens: code tokens,
+each literal whole, each word of a comment. A run stands in a text that has
+those tokens next to each other, wherever either breaks its lines. It looks
+for the first version's text that no source of the pinned commit or of an
+earlier release has, in two units.
+
+- A line of the file as it is, which is listed when it stands in the first
+  version and in no release: as a line that differs from a release's only
+  inside a string, with that release's line named; as a line whose code is a
+  release's and whose comment is not; as another code line; or as a comment
+  line.
+- A statement of the first version whose code no release has. Every line of
+  the file whose code is all of such statements is listed for its statement,
+  however the lines were broken since the first version, and though the line
+  by itself is text a release has. Where a later commit made such a
+  statement a comment, the comment's lines are listed.
+
+No line of the first-commit lists is listed again. A code line is given
+with its text and with what the lists above counted it as: a line they count
+as a later commit's can be in it, where the first version has the same text.
+A comment line is given by its number. A line whose comment holds code of
+the first version is listed once. Where it is listed for its code, among the
+first commit's lines or in this list, it is marked there. Only where it is
+neither is it listed with the comments that hold code. For a file that began
+outside the history, text its first commit carried in from another measured
+file is looked for where that file's first version has it, with the file
+named. Of a configuration file, whose comment lines the measure leaves out,
+the list has the comment lines that stand in its first version and in no
+configuration file of a release.
+
+What the second list cannot tell. It holds text to the file's own first
+version, and to the releases' files of the same kind: sources to sources. A
+statement of the first version that a later commit changed is found only by
+the lines of it that still stand in the first version and in no release by
+themselves. A statement, here, ends at a `;` or at a brace that no
+parenthesis holds, and a line that begins with `#` is one with the lines
+that continue it: that is not the language's grammar. An initializer in
+braces is cut at its braces, a `#` line inside a statement cuts it, and a
+label is read with the statement after it. And a statement is a release's
+where a release has its tokens next to each other, whether or not as a
+statement of its own. For a file that began outside the history a
+statement is whose its code is, and a line is whose its text with its
+comments is. And a comment is its words: one that a later commit reworded is
+not in it, and a short comment line is a release's where a release's
+comments have its words next to each other, though no release has the line.
 
     git fetch origin tag history/pre-squash-pull-2
     scripts/application_residue.py --upstream ~/src/DeepStream \\
@@ -82,21 +146,37 @@ on which files are measured with it. The files are therefore measured
 together, always the same ones: those scripts/application_files.txt lists,
 and any other named on the command line. The files named are the ones
 printed, and with none named every listed file is. --together names another
-list. The output says how many files were measured together.
+list. The output says how many files were measured together. A name is one
+file however it is spelled: `./x` and `a//x` are `x` and `a/x`, in a list
+and on the command line, and a list that names a file twice is refused. The
+repository's list names every file the manifest holds to the pinned commit:
+the script stops where it lacks one. Another list is its caller's choice.
 
---upstream is a checkout of the repository the manifest names; every source
-and configuration file of the pinned commit is read from it, wherever the
-checkout stands and wherever in the commit's tree the file is. The pin is
-the commit: the manifest's tag named it in the checkout the pin was made
-from and gives the release its name, and where a checkout's tag points is
-not looked at. A
+--upstream is a checkout of the repository the manifest names, by the top of
+its work tree: every source and configuration file of the pinned commit is
+read from it, wherever in the commit's tree the file is. A directory below
+the top is refused, because git would list only the part of the commit that
+is under it. The pin is the commit, which the manifest names by its full id:
+the manifest's tag named it in the checkout the pin was made from and gives
+the release its name, and where a checkout's tag points is not looked at. A
 checkout that does not have the commit is refused. Each --earlier is the
 `sources` directory of an earlier release, with the `version` file an
 installation keeps beside it. --sdk-sources reads sources in a directory in
 place of the pinned commit, as the provenance report does: an installed
 SDK's samples are not the pinned commit's throughout, and a 9.2.0
 installation's sources have no copy of the public headers, so its counts
-differ.
+differ. A base the manifest records is a path of the pinned commit, so
+against sources in a directory every file is measured against its closest
+file.
+
+Git is asked for the checkout's and this repository's own objects: replace
+refs and a grafts file are not followed, and the variables that name another
+repository to git are not handed on. A graft of the history, as one made
+for `git blame`, would otherwise put every file's first commit elsewhere. A
+git command that fails stops the script and is named: none is read as an
+empty answer. So does a git that cannot be started. A shallow clone of this
+repository is refused, because git shows every file as added where the
+history is cut.
 
 --history is the last commit of the history in which the files came into
 this repository, where the branch read holds that history as one commit: a
@@ -136,7 +216,7 @@ import collections
 import difflib
 import hashlib
 import pathlib
-import subprocess
+import re
 import sys
 
 # The report and the pin's reader are beside this file. Python does not always look there: a Bazel test starts
@@ -144,7 +224,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import sdk_provenance_report as report  # noqa: E402
-from sync_deepstream_sources import pinned_commit, read_manifest  # noqa: E402
+from sync_deepstream_sources import KINDS, git_ran, pinned_commit, read_manifest, refuse_below_top, run_git  # noqa: E402
 
 # The tag that names the head of pull request 2 (https://github.com/cjolivier01/HockeyMONStream/pull/2),
 # 0e383deeb: the last of the 1,609 commits in which the application came into this repository. Master holds them
@@ -165,30 +245,54 @@ MOVE_FLOOR = 0.5
 BASE, ELSEWHERE, EARLIER, OWN, MOVED, LATER = range(6)
 # The order in which a line with tokens of several kinds is counted: as the first of these.
 COUNTED = (EARLIER, OWN, MOVED, LATER, ELSEWHERE, BASE)
+# The second list reads a source with its strings and comments kept. What a piece of it is: a code token, a
+# string or character literal, or a word of a comment.
+CODE, LITERAL, COMMENT = "code", "literal", "comment"
+# A code token or the end of a line, in the code between two comments or literals: the report's tokens, and the
+# line breaks to count the lines by.
+STEP = re.compile(r"\n|" + report.TOKEN.pattern)
+# What follows a backslash that ends a line.
+CONTINUES = re.compile(r"[ \t\r]*\n")
+# What opens a comment on a line of one, or begins a line of a block comment; and what ends a block comment.
+COMMENT_START, COMMENT_END = re.compile(r"^\s*(//+|/\*+|\*+/|\*+)?"), re.compile(r"\*+/\s*$")
+# What a line of the second list is: one that differs from a release's only inside a literal, one whose code
+# is a release's and whose comment is not, or another; one that is listed for the statement it is of; and a
+# comment line that holds code of the first version.
+STRING, COMMENTED, OTHER, WITHIN, FORMER = "string", "commented", "other", "within", "former"
+# What marks a line that is listed for its code and whose comment holds code of the first version.
+HOLDS_CODE = "its comment holds code of the first version"
+# What the second list has of a file it lists nothing of.
+NOTHING = ((), (), (), ())
 
 
-def git(repository, *arguments, **how):
-    return subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, **how)
+def git(repository, *arguments, feed=None):
+    """What a git command prints in a repository, as bytes.
+
+    Git is run as the pin's reader runs it (run_git): a command that fails
+    stops the script and is named, so that no failure is read as an empty
+    answer; replace refs and a grafts file are not followed, so that the
+    history and the files read are the repository's own; and the
+    repository is the one named, whatever the environment says of another.
+    """
+    return run_git(repository, *arguments, feed=feed)[0]
 
 
 def said(repository, *arguments):
     """What a git command prints, as text."""
-    return git(repository, *arguments).stdout.decode("utf-8", "replace")
+    return git(repository, *arguments).decode("utf-8", "replace")
 
 
 def blobs(repository, identities):
     """The bytes of each object named, in order, read by one process."""
-    batch = git(repository, "cat-file", "--batch", input=b"".join(identity + b"\n" for identity in identities))
-    if batch.returncode != 0:
-        sys.exit(f"{repository} cannot read its objects: {batch.stderr.decode(errors='replace').strip()}")
+    batch = git(repository, "cat-file", "--batch", feed=b"".join(identity + b"\n" for identity in identities))
     at = 0
     for identity in identities:
         # Each answer is a line `<object> blob <size>`, the bytes, and a newline.
-        end = batch.stdout.find(b"\n", at)
-        answer = batch.stdout[at:end].split() if end >= 0 else []
+        end = batch.find(b"\n", at)
+        answer = batch[at:end].split() if end >= 0 else []
         if len(answer) != 3 or answer[:2] != [identity, b"blob"] or not answer[2].isdigit():
             sys.exit(f"{repository} does not have the file {identity.decode()}")
-        yield batch.stdout[end + 1 : end + 1 + int(answer[2])]
+        yield batch[end + 1 : end + 1 + int(answer[2])]
         at = end + 1 + int(answer[2]) + 1
 
 
@@ -241,13 +345,18 @@ def whole_lines(tokens):
 
 
 def kept_lines(first, mine):
-    """The lines of a file that stand where its first version had them: those an alignment of the two pairs with an equal line.
+    """The lines of a file that an alignment with its first version pairs with an equal line: taken for the lines that stand where that version had them.
 
     `first` is the first version's code lines in order, each as its hash,
     and `mine` the file's, each as (number, hash). The alignment is
     difflib's: the longest stretch of equal lines, then the same on either
-    side of it. A line is paired at most once, so no more lines are kept
-    than the first version has.
+    side of it, with no line left out for being frequent. A line is paired
+    at most once, so no more lines are kept than the first version has.
+
+    What it cannot tell: of two equal lines it can pair one that a later
+    commit wrote and leave the first version's own unpaired. And a line's
+    hash is of its code tokens, with string contents emptied, so two lines
+    that differ only inside a string are equal here.
     """
     matcher = difflib.SequenceMatcher(None, first, [whole for _, whole in mine], autojunk=False)
     return {mine[block.b + offset][0] for block in matcher.get_matching_blocks() for offset in range(block.size)}
@@ -256,10 +365,8 @@ def kept_lines(first, mine):
 def files_at(repository, commit):
     """Each file of a commit that the script measures, as (path, kind, bytes): by its suffix, and no link, whose text is where it points."""
     listing = git(repository, "ls-tree", "-r", "-z", commit)
-    if listing.returncode != 0:
-        sys.exit(f"{repository} cannot list commit {commit}: {listing.stderr.decode(errors='replace').strip()}")
     wanted = []
-    for record in listing.stdout.split(b"\0"):
+    for record in listing.split(b"\0"):
         if not record:
             continue
         # `<mode> <type> <object>`, a tab, and the path.
@@ -272,21 +379,23 @@ def files_at(repository, commit):
         yield name, kind_of(name), data
 
 
-def release_of(where, version, files, digests, text_of):
+def release_of(where, version, files, digests):
     """A release as the script measures against it, from its files as (name, kind, bytes).
 
     For each kind, each file's units and the files that hold each unit, as
-    the report's reader gives a release's runs. For the sources also the
-    whole code lines, each with the first file by name that has it.
-    `text_of` gives one file's text again, for the whole lines of a base.
+    the report's reader gives a release's runs, and each file's text, which
+    the second list is held to and a base's whole lines are read from. For
+    the sources also the whole code lines, each with the first file by name
+    that has it.
     """
-    release = {"sources": where, "version": version, "whole": {}, "text": text_of}
+    release = {"sources": where, "version": version, "whole": {}}
     for kind in (SOURCE, CONFIG):
-        release[kind] = {"runs": {}, "owners": collections.defaultdict(list)}
+        release[kind] = {"runs": {}, "owners": collections.defaultdict(list), "texts": {}}
     for name, kind, data in sorted(files, key=lambda file: file[0]):
         text = data.decode("utf-8", "replace")
         tokens, units, _ = read(kind, text)
         release[kind]["runs"][name] = set(units)
+        release[kind]["texts"][name] = text
         if kind == SOURCE:
             for _, whole in whole_lines(tokens):
                 release["whole"].setdefault(whole, name)
@@ -302,18 +411,17 @@ def read_pinned(checkout, fields, digests):
     """The release that is the pinned commit.
 
     Every source and configuration file of the commit, wherever in its
-    tree. Nothing is written out: the files are read from the checkout's
-    objects. The report knows a release by the version it states, and the
-    pin's is the one the manifest's tag names: the tag is the name the
-    commit had in the checkout it was pinned from, and nothing is read from
-    where a tag points.
+    tree: the checkout is named by the top of its work tree, and one named
+    by a directory below it is refused, because git would list only what
+    is under that directory. Nothing is written out: the files are read
+    from the checkout's own objects, with no replace ref followed. The
+    report knows a release by the version it states, and the pin's is the
+    one the manifest's tag names: the tag is the name the commit had in
+    the checkout it was pinned from, and nothing is read from where a tag
+    points.
     """
     pinned_commit(checkout, fields)
-
-    def text_of(name):
-        return git(checkout, "cat-file", "blob", f"{fields['commit']}:{name}").stdout.decode("utf-8", "replace")
-
-    release = release_of(f"commit {fields['commit'][:12]} of {checkout}", fields["tag"].removeprefix("v"), files_at(checkout, fields["commit"]), digests, text_of)
+    release = release_of(f"commit {fields['commit'][:12]} of {checkout}", fields["tag"].removeprefix("v"), files_at(checkout, fields["commit"]), digests)
     if not release[SOURCE]["runs"]:
         sys.exit(f"No sources in {checkout} at {fields['commit']}")
     return release
@@ -332,9 +440,9 @@ def read_directory(sources, digests):
         kind = kind_of(path.name)
         if kind and path.is_file():
             files.append((path.relative_to(sources).as_posix(), kind, path.read_bytes()))
-    release = release_of(sources, told["version"], files, digests, lambda name: (sources / name).read_text(errors="replace"))
+    release = release_of(sources, told["version"], files, digests)
     # The runs of the sources are the report's, read its way.
-    release[SOURCE] = {"runs": told["runs"], "owners": told["owners"]}
+    release[SOURCE].update(runs=told["runs"], owners=told["owners"])
     return release
 
 
@@ -349,13 +457,19 @@ class History:
 
     def __init__(self, root, name):
         self.root = root
-        found = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", name + "^{commit}")
-        if found.returncode != 0:
+        refuse_below_top(root, "This repository's history is read from its root, which --root names")
+        if said(root, "rev-parse", "--is-shallow-repository").strip() != "false":
             sys.exit(
-                f"{root} does not have commit {name}. The script reads this repository's history, which an export or a shallow "
-                f"clone lacks; `git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
+                f"{root} is a shallow clone: its history is cut short, and where it is cut git shows every file as added, so a file's "
+                "first version would be read there. `git fetch --unshallow` brings the rest"
             )
-        self.tip = found.stdout.decode().strip()
+        found, status, told = git_ran(root, "rev-parse", "--verify", "--end-of-options", name + "^{commit}")
+        if status != 0:
+            sys.exit(
+                f"{root} does not show commit {name}: {told}. The script reads this repository's history, which an export or a shallow "
+                f"clone lacks; if the commit is missing, `git fetch origin tag history/pre-squash-pull-2` brings the history the default names"
+            )
+        self.tip = found.decode().strip()
         tree = said(root, "rev-parse", self.tip + "^{tree}").strip()
         same = [line.split()[0] for line in said(root, "log", "--format=%H %T", "HEAD", "^" + self.tip).splitlines() if line.split()[1] == tree]
         if not same:
@@ -371,9 +485,7 @@ class History:
         a rename or a copy.
         """
         listing = git(self.root, command, "-z", "--format=@%H", "--name-status", *arguments)
-        if listing.returncode != 0:
-            sys.exit(f"{self.root} cannot read its history: {listing.stderr.decode(errors='replace').strip()}")
-        items, commit, index = listing.stdout.split(b"\0"), None, 0
+        items, commit, index = listing.split(b"\0"), None, 0
         while index < len(items):
             item = items[index].lstrip(b"\n").decode("utf-8", "replace")
             if item.startswith("@"):
@@ -394,12 +506,17 @@ class History:
         A first version read as empty would count every line of the file
         as a later commit's, in silence.
         """
-        shown = git(self.root, "cat-file", "blob", f"{commit}:{path}")
-        if shown.returncode == 0:
-            return shown.stdout
+        shown, status, told = git_ran(self.root, "cat-file", "blob", f"{commit}:{path}")
+        if status == 0:
+            return shown
+        # Git gave no file. Either the commit has none at the path, which a caller may take for an empty one, or
+        # the commit has one and git could not read it, which nobody may: the listing says which.
+        listed = git(self.root, "ls-tree", "-z", commit, "--", path).split(b"\0")
+        if any(record.partition(b"\t")[2].decode("utf-8", "replace") == path and record.split()[1:2] == [b"blob"] for record in listed):
+            sys.exit(f"{self.root} has a file `{path}` in commit {commit[:12]}, and git could not read it there: {told}")
         if missing is not None:
             return missing
-        sys.exit(f"{self.root} cannot read `{path}` as commit {commit[:12]} has it: {shown.stderr.decode(errors='replace').strip() or 'git gave nothing'}")
+        sys.exit(f"{self.root} cannot read `{path}` as commit {commit[:12]} has it: the commit has no file there")
 
     def moved_from(self, commit, path):
         """Where a file a commit adds was before it, when the commit deletes exactly one file of the same name and kind and the two share enough.
@@ -460,7 +577,8 @@ class History:
         """The path a file had at a commit that HEAD reaches, from its name today: each rename the commit lacks is undone."""
         path = name
         for renamed, before in self.since(name)[2]:
-            if git(self.root, "merge-base", "--is-ancestor", renamed, commit).returncode == 0:
+            # Git ends this with 0 for an ancestor and 1 for none; anything else is a failure, and stops the script.
+            if run_git(self.root, "merge-base", "--is-ancestor", renamed, commit, allowed=(0, 1))[1] == 0:
                 break
             path = before
         return path
@@ -517,11 +635,9 @@ class History:
         for _, kind, data in files_at(self.root, self.tip):
             at_tip[kind].update(read(kind, data.decode("utf-8", "replace"))[1])
         log = git(self.root, "log", "--reverse", "-M", "-l0", "--diff-filter=A", "--raw", "-z", "--no-abbrev", "--format=@%H", self.tip, "^" + self.squash)
-        if log.returncode != 0:
-            sys.exit(f"{self.root} cannot read the history of {self.tip}: {log.stderr.decode(errors='replace').strip()}")
         # A commit is `@<commit>`; each file it adds is `:<old mode> <new mode> <old object> <new object> A` and then its path.
         added, commit, fields = [], None, None
-        for item in log.stdout.split(b"\0"):
+        for item in log.split(b"\0"):
             if fields:
                 path = item.decode("utf-8", "replace")
                 if fields[1] != b"120000" and kind_of(path) and not self.moved_from(commit, path):
@@ -558,27 +674,42 @@ def closest_config(shared):
     return name, count, True
 
 
-def measure(name, kind, text, pinned, earlier, own, holders, whole):
+def measure(name, kind, text, pinned, earlier, own, holders, whole, recorded=None):
     """One file against the pinned commit, the earlier releases and the first versions: its row, and where its lines are found.
+
+    `recorded` is the base the manifest records for the file, by its path
+    in the pinned commit, or None. A file with one is measured against it:
+    the base of a file that is rebuilt is the file it was rebuilt on, and
+    the closest file by runs can be another. Without one the base is the
+    closest file.
 
     `own` is what the file's first version gives: its `units`, for a source
     its `lines` in order, and for a file that began outside the history the
     `carried` units and lines its first commit took from another measured
     file. `holders` maps each unit of a first version to the measured files
     whose first version has it, and `whole` is the text of every file the
-    history added whole. Returns the base, which is the closest file of the
-    pinned commit, as the report chooses it for a source, or None, with the
-    two shares; how many lines are of each kind; each line outside the base
-    with its kind and what holds it; how many earlier-only lines the file's
-    own first version already had; the lines counted by the whole line,
-    each with its kind; the lines that only the upper bound counts; and a
-    later commit's lines whose text the first commit carried in.
+    history added whole. Returns the base, which is the recorded one or
+    the closest file of the pinned commit, as the report chooses it for a
+    source, or None, with the two shares, whether it is the recorded one
+    and which file is the closest; how many lines are of each kind; each
+    code line's kind; each line outside the base with its kind and what
+    holds it; how many earlier-only lines the file's own first version
+    already had; the lines counted by the whole line, each with its kind;
+    the lines that only the upper bound counts; and a later commit's lines
+    whose text the first commit carried in.
     """
     tokens, units, span = read(kind, text)
     ours = set(units)
     release = pinned[kind]
     shared, _ = report.shared_with(ours, release)
-    best = (report.closest(shared, ours, release) if kind == SOURCE else closest_config(shared)) if ours else None
+    closest = (report.closest(shared, ours, release) if kind == SOURCE else closest_config(shared)) if ours else None
+    best = closest
+    if recorded is not None:
+        if recorded not in release["runs"]:
+            sys.exit(f"The manifest records `{recorded}` as the base of {name}, and the pinned commit has no {kind} of that name to measure it against")
+        # Held to the report's thresholds as any file is, for the same row; a file that shares no run with its base still has that base.
+        chosen = report.closest(shared, ours, release, lambda other: other == recorded) if kind == SOURCE and ours else None
+        best = chosen or (recorded, shared.get(recorded, 0), kind == CONFIG)
     others = Others(holders, name)
     places = (release["runs"][best[0]] if best else (), release["owners"], set().union(*(one[kind]["owners"] for one in earlier)), own["units"], others)
     kinds, held, of_first, bounded, brought = {}, {}, set(), set(), set()
@@ -611,7 +742,7 @@ def measure(name, kind, text, pinned, earlier, own, holders, whole):
         # release has is the upper bound's.
         mine = whole_lines(tokens)
         kept = kept_lines(own["lines"], mine)
-        base = {line for _, line in whole_lines(report.tokens_of(pinned["text"](best[0])))} if best else set()
+        base = {line for _, line in whole_lines(report.tokens_of(release["texts"][best[0]]))} if best else set()
         firsts = set(own["lines"]) - own["carried_lines"]
         for line, text_of_line in mine:
             if kinds[line] != LATER:
@@ -646,10 +777,13 @@ def measure(name, kind, text, pinned, earlier, own, holders, whole):
         "kind": kind,
         "lines": report.line_count(text),
         "base": best[0] if best else None,
+        "recorded": recorded is not None,
+        "closest": closest[0] if closest else None,
         "row": bool(best and best[2]),
-        "of_ours": best[1] / len(ours) if best else 0.0,
+        "of_ours": best[1] / len(ours) if best and ours else 0.0,
         "of_theirs": best[1] / max(len(release["runs"][best[0]]), 1) if best else 0.0,
         "counts": {one: sum(1 for line in kinds.values() if line == one) for one in COUNTED},
+        "kinds": kinds,
         "found": found,
         "of_first": sum(1 for line in of_first if kinds[line] == EARLIER),
         "told": told,
@@ -669,19 +803,394 @@ def ranges_of(found, kind):
     return ", ".join(report.ranges(range(first, last + 1)) + (f" ({holds})" if holds else "") for first, last, holds in spans)
 
 
+def pieces(text):
+    """A source as the second list reads it: every code token, every string or character literal whole, and every line of a comment.
+
+    Returns the pieces, each as (line, what it is, its text), and the lines
+    that end in a backslash, which continues them. The code tokens are the
+    report's, and a literal or a comment is what the report takes for one:
+    a line with its literals emptied and its comments left out is the line
+    the measure counted. The backslash that ends a line is left out,
+    because where a line is broken is not text. A comment is given line by
+    line, without what opens or ends it and without the `*` that a line of
+    a block comment begins with, and a line of it that says nothing is
+    left out.
+    """
+    found, continued, line, at = [], set(), 1, 0
+    for noise in [*report.NOISE.finditer(text), None]:
+        for step in STEP.finditer(text, at, noise.start() if noise else len(text)):
+            word = step.group()
+            if word == "\n":
+                line += 1
+            elif word == "\\" and CONTINUES.match(text, step.end()):
+                continued.add(line)
+            else:
+                found.append((line, CODE, word))
+        if noise is None:
+            break
+        literal = noise.group()
+        if literal.startswith("/"):
+            for offset, part in enumerate(literal.split("\n")):
+                said = COMMENT_END.sub("", COMMENT_START.sub("", part)).strip()
+                if said:
+                    found.append((line + offset, COMMENT, said))
+        else:
+            found.append((line, LITERAL, literal))
+        line += literal.count("\n")
+        at = noise.end()
+    return found, continued
+
+
+class Tokens:
+    """One character for each token that the files printed hold, as they are and as their first versions were, so that a run of tokens is a string and is looked for in a text as one.
+
+    A token that none of them holds becomes the one character none has. The
+    word of a comment is not the code token of the same letters.
+    """
+
+    def __init__(self):
+        self.known = {}
+
+    def of(self, what, text, learn):
+        key = "\0" + text if what == COMMENT else text
+        if learn and key not in self.known:
+            # Every character but the first, which stands for a token that is not looked for, and the surrogates, which are no characters.
+            number = len(self.known) + 1
+            self.known[key] = chr(number if number < 0xD800 else number + 0x800)
+        return self.known.get(key, "\0")
+
+
+WHOLE, KEPT, EMPTIED = range(3)
+
+
+class Reading:
+    """A source as three strings of tokens, each with the line every token is on.
+
+    WHOLE has every piece in order, a comment as its words. KEPT has the
+    code and the literals. EMPTIED has the code with each literal emptied
+    to its two quotes, as the measure empties it. `former` is the code
+    that the comments hold, read as code is read: a line that was code
+    once and is a comment now is found there. Comments on lines that
+    follow each other are read as one text, and a character that no line
+    has stands between two that do not.
+    """
+
+    def __init__(self, tokens, text, learn=False, former=False):
+        found, self.continued = pieces(text)
+        strings, self.lines = ([], [], []), ([], [], [])
+        # The text of each token of KEPT that is code, and nothing for a literal.
+        self.words, self.former, self.former_lines, last = [], [], [], None
+        for line, what, piece in found:
+            if what == COMMENT:
+                for word in piece.split():
+                    strings[WHOLE].append(tokens.of(COMMENT, word, learn))
+                    self.lines[WHOLE].append(line)
+                if former:
+                    if last is not None and line > last + 1:
+                        self.former.append("\0")
+                        self.former_lines.append(line)
+                    for _, kind, word in pieces(piece)[0]:
+                        if kind != COMMENT:
+                            self.former.append(tokens.of(kind, word, False))
+                            self.former_lines.append(line)
+                    last = line
+                continue
+            one = tokens.of(what, piece, learn)
+            self.words.append(piece if what == CODE else "")
+            emptied = one if what == CODE else 2 * tokens.of(CODE, piece[-1], learn)
+            for which, added in ((WHOLE, one), (KEPT, one), (EMPTIED, emptied)):
+                strings[which].append(added)
+                self.lines[which].extend([line] * len(added))
+        self.strings = tuple("".join(string) for string in strings)
+        self.former = "".join(self.former)
+
+    def by_line(self):
+        """Each line that holds anything, with its three strings."""
+        found = collections.defaultdict(lambda: ["", "", ""])
+        for which in range(3):
+            for one, line in zip(self.strings[which], self.lines[which]):
+                found[line][which] += one
+        return found
+
+    def statements(self):
+        """The statements of the code, each as its KEPT string: its code and its literals, without its comments.
+
+        A statement ends with a `;` or a brace that is in no parentheses,
+        and a line that begins with `#` is one, with the lines it is
+        continued on. What follows the last of them is no statement.
+        """
+        bounds, start, depth, at, count = [], 0, 0, 0, len(self.words)
+        lines = self.lines[KEPT]
+        while at < count:
+            word = self.words[at]
+            if word == "#" and (at == 0 or lines[at - 1] != lines[at]):
+                last = lines[at]
+                while last in self.continued:
+                    last += 1
+                stop = at
+                while stop < count and lines[stop] <= last:
+                    stop += 1
+                bounds += [(start, at), (at, stop)]
+                start, at, depth = stop, stop, 0
+                continue
+            depth = depth + 1 if word in ("(", "[") else max(0, depth - 1) if word in (")", "]") else depth
+            at += 1
+            if depth == 0 and word in (";", "{", "}"):
+                bounds.append((start, at))
+                start = at
+        return [self.strings[KEPT][first:stop] for first, stop in bounds if first != stop]
+
+
+class Texts:
+    """The releases' sources, to look a run of tokens up in: each as its three strings, and for each character the texts that hold it.
+
+    A run is looked for only in the texts that hold the rarest of its
+    tokens, in the order the texts were added.
+    """
+
+    def __init__(self):
+        self.names, self.strings, self.holding = [], [], [collections.defaultdict(list) for _ in range(3)]
+
+    def add(self, name, strings):
+        for which, string in enumerate(strings):
+            for one in set(string):
+                self.holding[which][one].append(len(self.names))
+        self.names.append(name)
+        self.strings.append(strings)
+
+    def find(self, which, needle, first=None):
+        """The first text that holds a run of tokens, by its number, or None: the text numbered `first` is looked at before the others."""
+        if first is not None and needle in self.strings[first][which]:
+            return first
+        rarest = min((self.holding[which].get(one, ()) for one in set(needle)), key=len)
+        return next((index for index in rarest if needle in self.strings[index][which]), None)
+
+
+def comment_lines(text):
+    """A configuration file's comment lines that say something, each with its number: white space collapsed, as the measure collapses its other lines."""
+    found = []
+    for number, line in enumerate(text.split("\n"), 1):
+        line = " ".join(line.split())
+        if line.startswith("#") and line.strip("# "):
+            found.append((line, number))
+    return found
+
+
+def second_list(printed, results, now, firsts, before, givers, releases):
+    """What the first-commit lists cannot hold: text that stands in a first version with its strings and comments, and that no release has as that text.
+
+    The measure empties string literals and leaves comments out. So a line
+    of a first version that differs from a release's only inside a string
+    is counted as the release's, and a comment is not counted at all:
+    neither is in the first-commit lists. This reads the same files with
+    strings and comments kept, as runs of tokens: code tokens, each literal
+    whole, each word of a comment. A run stands in a text that has those
+    tokens next to each other, wherever either breaks its lines.
+
+    What is looked for is the first version's own text that no source of
+    the pinned commit or of an earlier release has, in two units. Its
+    statements, by their code: a line of the file is listed when all its
+    code is of statements whose code no release has, where they stand in
+    the file today, however their lines were broken since, so a line of
+    such a statement is listed though the line by itself is text a release
+    has; and a comment's lines are listed when such a statement stands in
+    them, read as code: code that a later commit made a comment. And the
+    file's lines as they are: a line is listed when it stands in the first
+    version and in no release, which finds the lines of a statement that a
+    later commit changed elsewhere, the comments, and a comment on a
+    release's code. No line of the first-commit lists is listed again: one
+    whose comment holds a statement of the first version is returned apart,
+    for the first-commit list to mark, and a code line of this list whose
+    comment holds one is marked here and not listed with the comments.
+
+    For a file that began outside the history, text that another measured
+    file had just before is that file's, as it is for the first-commit
+    lists: it is looked for where it stands in the first version of a file
+    that gives others one, with that file named, and not otherwise.
+
+    Each listed line that has code is one of these, the first three for a
+    line that stands in the first version and in no release by itself:
+
+    - STRING: with its comments left out and its literals emptied the line
+      is a release's text, and with them kept it is not. The release's line
+      is named: the base's if the base has it, else the first by name in
+      the pinned commit, else in the newest earlier release that has it.
+    - COMMENTED: its code, literals kept, is a release's, and its comment
+      is not.
+    - OTHER: neither of those holds.
+    - WITHIN: the line is listed for its statement alone: all its code is
+      of statements of the first version whose code no release has.
+
+    A statement or a line whose code is a release's and that has no
+    comment is not looked for, though a release has a comment inside that
+    code: nothing of it is text no release has.
+
+    A configuration file is measured by the line, comment lines left out,
+    so what the lists cannot hold of it is its comment lines: one is
+    listed when it stands in the file's first version, by the same rule,
+    and in no configuration file of a release, as that line with its white
+    space collapsed.
+
+    `now`, `firsts` and `before` are the texts of the files measured: as
+    they are, as their first versions had them, and for a file that began
+    outside the history the other measured files' texts just before.
+    `givers` are the files whose first version gives others one. Returns,
+    for each printed file that has such lines, four lists: the code lines
+    as (line, class, where a release has it, the file whose first version
+    it stands in if that is another, whether its comment holds code of the
+    first version); the comment lines that hold code of the first version
+    and the other comment lines, each as (line, that file); and the lines
+    of the first-commit lists whose comment holds such code.
+    """
+    found = collections.defaultdict(lambda: ([], [], [], []))
+    sources = [name for name in printed if results[name]["kind"] == SOURCE]
+    tokens = Tokens()
+    # The printed sources' first versions, then the sources as they are: what they hold is all that is looked for. A
+    # file's comments are read as code with the tokens its first version gave, so the first versions come first.
+    first = {name: Reading(tokens, firsts[name], learn=True) for name in sources}
+    head = {name: Reading(tokens, now[name], learn=True, former=True) for name in sources}
+    first.update({name: Reading(tokens, firsts[name]) for name in givers[SOURCE] if name not in first})
+    carried = {name: [Reading(tokens, text).strings for text in before[name]] for name in sources if name in before}
+
+    def origin(name, which, run):
+        """Whose first version a run of the file's own first version is: the file's (None), another's (its name), or no first version's (False)."""
+        if not any(run in strings[which] for strings in carried.get(name, ())):
+            return None
+        return next((giver for giver in givers[SOURCE] if giver != name and run in first[giver].strings[which]), False)
+
+    # What is looked for in the releases: each statement of a first version, by its code, and each line of a file that stands in its first version.
+    statements = {name: [(code, origin(name, KEPT, code)) for code in dict.fromkeys(first[name].statements())] for name in sources}
+    lines = {}
+    for name in sources:
+        lines[name] = [
+            (line, tuple(strings), origin(name, WHOLE, strings[WHOLE]))
+            for line, strings in sorted(head[name].by_line().items())
+            if strings[WHOLE] in first[name].strings[WHOLE]
+        ]
+    texts, of_base, begins = Texts(), {}, {}
+    if any(statements.values()) or any(lines.values()):
+        for release in releases:
+            for other, text in release[SOURCE]["texts"].items():
+                if release is releases[0]:
+                    of_base[other] = len(texts.names)
+                texts.add((release, other), Reading(tokens, text).strings)
+
+    def against(name, strings):
+        """What a line of a first version is against the releases: None where one has it, or its class and where a release has it with its literals emptied."""
+        if texts.find(WHOLE, strings[WHOLE]) is not None:
+            return None
+        if not strings[KEPT]:
+            return COMMENT, None
+        if texts.find(KEPT, strings[KEPT]) is not None:
+            return (COMMENTED, None) if strings[KEPT] != strings[WHOLE] else None
+        at = texts.find(EMPTIED, strings[EMPTIED], of_base.get(results[name]["base"]))
+        if at is None:
+            return OTHER, None
+        # The line of the release's text on which those tokens begin.
+        release, holder = texts.names[at]
+        if at not in begins:
+            begins[at] = Reading(tokens, release[SOURCE]["texts"][holder]).lines[EMPTIED]
+        return STRING, (release, holder, begins[at][texts.strings[at][EMPTIED].find(strings[EMPTIED])])
+
+    for name in sources:
+        counted, kept = results[name]["kinds"], head[name].strings[KEPT]
+        # Each token of the file's code that is of a statement of the first version whose code no release has, with whose first version that is.
+        of_statement, was_code = {}, {}
+        for code, other in statements[name]:
+            # A statement whose code a release has is the release's wherever it stands: a comment of its own is found on the line that has it.
+            if other is False or texts.find(KEPT, code) is not None:
+                continue
+            at = kept.find(code)
+            while at >= 0:
+                for index in range(at, at + len(code)):
+                    of_statement.setdefault(index, other)
+                at = kept.find(code, at + 1)
+            at = head[name].former.find(code)
+            while at >= 0:
+                for line in head[name].former_lines[at : at + len(code)]:
+                    was_code.setdefault(line, other)
+                at = head[name].former.find(code, at + 1)
+        whole_lines = collections.defaultdict(list)
+        for index, line in enumerate(head[name].lines[KEPT]):
+            whole_lines[line].append(index)
+        listed, comments = {}, {}
+        for line, strings, other in lines[name]:
+            what = against(name, strings) if other is not False else None
+            if what is None:
+                continue
+            if what[0] == COMMENT:
+                comments[line] = other
+            else:
+                listed[line] = (*what, other)
+        for line, indexes in whole_lines.items():
+            if line not in listed and all(index in of_statement for index in indexes):
+                listed[line] = (WITHIN, None, of_statement[indexes[0]])
+        # A line whose comment holds code of the first version is listed once: with its code where it is listed
+        # for that, among the first commit's lines or here, and otherwise with the comments that hold code.
+        for line, (kind, where, other) in sorted(listed.items()):
+            if counted.get(line) not in (OWN, MOVED):
+                found[name][0].append((line, kind, where, other, line in was_code))
+        with_code = {line for line, *_ in found[name][0]}
+        for line, other in sorted(was_code.items()):
+            if counted.get(line) in (OWN, MOVED):
+                found[name][3].append(line)
+            elif line not in with_code:
+                found[name][1].append((line, other))
+        found[name][2].extend(sorted((line, other) for line, other in comments.items() if line not in was_code))
+    # The configuration files, by the line.
+    configs = [name for name in printed if results[name]["kind"] == CONFIG]
+    theirs = {line for release in releases for text in release[CONFIG]["texts"].values() for line, _ in comment_lines(text)} if configs else set()
+    said = {name: {line for line, _ in comment_lines(firsts[name])} for name in firsts if kind_of(name) == CONFIG}
+    for name in configs:
+        elsewhere = {line for text in before.get(name, ()) for line, _ in comment_lines(text)}
+        for line, number in comment_lines(now[name]):
+            if line in theirs or line not in said[name]:
+                continue
+            other = None
+            if line in elsewhere:
+                other = next((giver for giver in givers[CONFIG] if giver != name and line in said[giver]), None)
+                if other is None:
+                    continue
+            found[name][2].append((number, other))
+    return {name: lists for name, lists in found.items() if any(lists)}
+
+
+def spelled(name, where):
+    """A file's name from the repository's root in the one spelling names are compared by: `./x`, `a//x` and `a/./x` are `x` and `a/x`.
+
+    A file measured twice under two spellings would be counted twice, and
+    would be another measured file to itself. A name that is no path from
+    the root, or that leaves it, stops the script: `where` says who named it.
+    """
+    pure = pathlib.PurePosixPath(name)
+    if pure.is_absolute() or ".." in pure.parts or not pure.parts:
+        sys.exit(f"{where} names `{name}`, which is not a path from the repository's root that stays under it")
+    return pure.as_posix()
+
+
 def listed(path):
-    """The files a list names, one to a line from the repository's root: no blank line and no line that begins with `#`."""
+    """The files a list names, one to a line from the repository's root, each in its one spelling: no blank line and no line that begins with `#`."""
     if not path.is_file():
         sys.exit(
             f"No list of the files measured together at {path}. A file's counts depend on the files measured with it, so the "
             f"script measures the ones {TOGETHER} lists; --together names another list"
         )
     names = [line.strip() for line in path.read_text().splitlines()]
-    names = [name for name in names if name and not name.startswith("#")]
+    names = [spelled(name, path) for name in names if name and not name.startswith("#")]
     twice = sorted({name for name in names if names.count(name) > 1})
     if twice:
-        sys.exit(f"{path} lists {', '.join(twice)} more than once")
+        sys.exit(f"{path} lists {', '.join(twice)} more than once, however each line spells it")
     return names
+
+
+def recorded_bases(application):
+    """The base the manifest records for each file it holds to the pinned commit: the upstream path of its `replaces` or `rebuilt` line, by the file's name in its one spelling."""
+    return {pathlib.PurePosixPath(local).as_posix(): upstream for kind in KINDS for local, _, upstream in application[kind]}
+
+
+def unlisted(application, names):
+    """The files the manifest holds to the pinned commit that a list of the files measured together lacks."""
+    return sorted(set(recorded_bases(application)) - set(names))
 
 
 def main():
@@ -696,8 +1205,9 @@ def main():
     parser.add_argument("files", nargs="*", metavar="FILE", help="a file of this repository to print, named from its root; every listed file if none is named")
     arguments = parser.parse_args()
     together = listed(arguments.together or arguments.root / TOGETHER)
-    beside = [name for name in dict.fromkeys(arguments.files) if name not in together]
-    measured, printed = together + beside, list(dict.fromkeys(arguments.files)) or together
+    asked = list(dict.fromkeys(spelled(name, "The command line") for name in arguments.files))
+    beside = [name for name in asked if name not in together]
+    measured, printed = together + beside, asked or together
     missing = [name for name in measured if not (arguments.root / name).is_file()]
     if missing:
         sys.exit(f"No file {', '.join(missing)} under {arguments.root}")
@@ -707,7 +1217,14 @@ def main():
             f"{', '.join(unknown)}: not measured. The script measures a source ({', '.join(sorted(report.SUFFIXES))}) by its runs of code "
             f"tokens and a configuration file ({', '.join(CONFIGS)}) by its lines, and takes a file of another kind for neither"
         )
-    fields = read_manifest(arguments.root / "third_party/deepstream/MANIFEST")[0]
+    fields, _, _, _, application = read_manifest(arguments.root / "third_party/deepstream/MANIFEST")
+    # The repository's own list names every file the manifest holds to the pinned commit: a file with a line is
+    # one of the files measured together. Another list is whoever names it's own choice.
+    lacking = [] if arguments.together else unlisted(application, together)
+    if lacking:
+        sys.exit(f"{TOGETHER} lacks {', '.join(lacking)}: the manifest holds each to the pinned commit with a `replaces` or a `rebuilt` line, and the list names every such file")
+    # The base the manifest records for a file is a path of the pinned commit: sources in a directory are other files under other names.
+    bases = recorded_bases(application) if arguments.upstream else {}
     # Which releases have a file with these bytes: a first version that is a release's file says where it was taken from.
     digests = collections.defaultdict(set)
 
@@ -736,13 +1253,21 @@ def main():
         + (f" and {len(beside):,} named beside them" if beside else "")
         + f". Printed: {len(printed):,}."
     )
+    if arguments.upstream:
+        held = sum(1 for name in printed if name in bases)
+        print(f"Bases: the manifest records one for {held:,} of the {len(printed):,} files printed, and each of those is measured against it; the others against their closest file.")
+    else:
+        print("Bases: every file is measured against its closest file. The manifest records a base by its path in the pinned commit, and these are sources in a directory.")
     versions = [one["version"] for one in earlier] + [pinned["version"]]
     firsts, where, outside, copies = {}, {}, {}, set()
+    # The texts the second list reads: each file's first version, and for a file that began outside the history the others' just before.
+    first_texts, before_texts = {}, {}
     for name in measured:
         kind = kind_of(name)
         commit, path, apart, copied = history.first_version(name)
         data = history.text(commit, path) if path else b""
-        tokens, units, _ = read(kind, data.decode("utf-8", "replace"))
+        first_texts[name] = data.decode("utf-8", "replace")
+        tokens, units, _ = read(kind, first_texts[name])
         firsts[name] = {"units": set(units), "lines": [line for _, line in whole_lines(tokens)] if kind == SOURCE else [], "carried": set(), "carried_lines": set()}
         same = [version for version in versions if version in digests.get(hashlib.sha256(data).hexdigest(), ())] if path else []
         if apart:
@@ -761,9 +1286,11 @@ def main():
     # that file stood just before under the name it had then, is that file's text and not new with this one.
     for name, commit in outside.items():
         parent, before, lines = commit + "^", set(), set()
+        before_texts[name] = []
         for other in measured:
             if other != name and kind_of(other) == kind_of(name):
-                tokens, units, _ = read(kind_of(other), history.text(parent, history.path_at(other, parent), missing=b"").decode("utf-8", "replace"))
+                before_texts[name].append(history.text(parent, history.path_at(other, parent), missing=b"").decode("utf-8", "replace"))
+                tokens, units, _ = read(kind_of(other), before_texts[name][-1])
                 before.update(units)
                 if kind_of(other) == SOURCE:
                     lines.update(line for _, line in whole_lines(tokens))
@@ -774,14 +1301,15 @@ def main():
     # Nor does a file that a commit made as a copy of another: its first version is that file as it then stood,
     # with what later commits had written there, which is not text that came with a first commit.
     holders = {SOURCE: collections.defaultdict(list), CONFIG: collections.defaultdict(list)}
+    givers = {SOURCE: [], CONFIG: []}
     for name in sorted(measured):
         if name not in outside and name not in copies:
+            givers[kind_of(name)].append(name)
             for unit in firsts[name]["units"]:
                 holders[kind_of(name)][unit].append(name)
-    results = {
-        name: measure(name, kind_of(name), (arguments.root / name).read_text(errors="replace"), pinned, earlier, firsts[name], holders[kind_of(name)], whole)
-        for name in printed
-    }
+    now = {name: (arguments.root / name).read_text(errors="replace") for name in printed}
+    results = {name: measure(name, kind_of(name), now[name], pinned, earlier, firsts[name], holders[kind_of(name)], whole, bases.get(name)) for name in printed}
+    second = second_list(printed, results, now, first_texts, before_texts, givers, [pinned] + earlier[::-1])
     # The second count is named for the release: `Elsewhere in 9.2` against 9.2.0.
     elsewhere = "Elsewhere in " + ".".join(pinned["version"].split(".")[:2])
     named = {BASE: "in the base", ELSEWHERE: elsewhere.lower(), EARLIER: "earlier only", OWN: "first commit"}
@@ -802,7 +1330,14 @@ def main():
         print(f"| File | Lines | Its base at {what} | Of ours | Of theirs | In the base | {elsewhere} | Earlier only | First commit | Later commits |")
         print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for name, one in rows.items():
-            base = "none" if one["base"] is None else f"`{one['base']}`" + ("" if one["row"] else ", which makes no row of the report")
+            if one["base"] is None:
+                base = "none"
+            elif one["recorded"]:
+                # A recorded base is held to the report's thresholds as any base is, and the cell says where it makes no row there.
+                other = one["closest"] if one["closest"] != one["base"] else None
+                base = f"`{one['base']}`, which the manifest records" + ("" if one["row"] else " and which makes no row of the report") + (f"; the closest file is `{other}`" if other else "")
+            else:
+                base = f"`{one['base']}`" + ("" if one["row"] else ", which makes no row of the report")
             print(f"| `{name}` | {one['lines']:,} | {base} | {one['of_ours']:.0%} | {one['of_theirs']:.0%} | " + " | ".join(f"{number:,}" for number in count(one)) + " |")
         if len(rows) > 1:
             totals = " | ".join(f"**{sum(count(one)[index] for one in rows.values()):,}**" for index in range(5))
@@ -815,15 +1350,67 @@ def main():
         print(f"- `{name}`: {where[name]}")
         print(f"  - {elsewhere.lower()}, {counts[ELSEWHERE]:,} lines: {ranges_of(one['found'], ELSEWHERE) or 'none'}")
         print(f"  - earlier only, {counts[EARLIER]:,} lines, {one['of_first']:,} of them with a token of the file's first version: {ranges_of(one['found'], EARLIER) or 'none'}")
-        print(f"  - first commit, in its own first version, {counts[OWN]:,} lines: {ranges_of(one['found'], OWN) or 'none'}")
-        print(f"  - first commit, in another measured file's first version, {counts[MOVED]:,} lines: {ranges_of(one['found'], MOVED) or 'none'}")
+        # A first-commit line whose comment holds code of the first version says so here: the second list does not list it again.
+        found = dict(one["found"])
+        for line in second.get(name, NOTHING)[3]:
+            found[line] = (found[line][0], f"{found[line][1]}; {HOLDS_CODE}" if found[line][1] else HOLDS_CODE)
+        print(f"  - first commit, in its own first version, {counts[OWN]:,} lines: {ranges_of(found, OWN) or 'none'}")
+        print(f"  - first commit, in another measured file's first version, {counts[MOVED]:,} lines: {ranges_of(found, MOVED) or 'none'}")
         if one["kind"] == SOURCE:
             told = {line: (0, named[kind]) for line, kind in one["told"].items()}
             print(f"  - counted by the whole line, where the first version had it, {len(told):,} lines: {ranges_of(told, 0) or 'none'}")
         if name in outside:
             print(f"  - later commits', with text its first commit carried in from another measured file, {len(one['carried']):,} lines: {report.ranges(one['carried']) or 'none'}")
         print(f"  - by the upper bound alone, {len(one['bound']):,} lines, which makes it {counts[OWN] + counts[MOVED] + len(one['bound']):,}: {report.ranges(one['bound']) or 'none'}")
-
+    # The second list: what the lists above cannot hold, because the measure empties strings and leaves comments out.
+    counted = {BASE: "in the base", ELSEWHERE: elsewhere.lower(), EARLIER: "earlier only", LATER: "as a later commit's"}
+    print()
+    print(
+        "The second list: text that stands in a first version with its strings and comments, that no file of "
+        f"{what} or of an earlier release has as that text, and that is not among the first commit's lines above. "
+        "A source is read by its tokens, wherever lines are broken: a line is listed when all its code is of statements of the first version "
+        "that no release has, or when the line itself stands in the first version and in no release. A configuration file's comment line is held by the line. "
+        "A code line is given with its text and with what the lists above counted it as, and a comment line by its number. "
+        f"A line whose comment holds code of the first version is listed once: where it is listed for its code, here or among the first commit's lines above, it says `{HOLDS_CODE}` there."
+    )
+    print()
+    totals, files, as_release, marked = collections.Counter(), collections.Counter(), 0, [0, 0]
+    for name in printed:
+        code, former, comments, first = second.get(name, NOTHING)
+        marked[1] += len(first)
+        if not (code or former or comments):
+            continue
+        print(f"- `{name}`: {len(code):,} code lines and {len(comments):,} comment lines" + (f", and {len(former):,} comment lines that hold code of the first version" if former else ""))
+        lines = now[name].split("\n")
+        for line, kind, place, other, holds in code:
+            totals[kind] += 1
+            marked[0] += holds
+            how = counted[results[name]["kinds"][line]]
+            as_release += how != counted[LATER]
+            if kind == STRING:
+                release, holder, at = place
+                version = what if release is pinned else f"DeepStream {release['version']}"
+                said = f"only a string differs from `{holder}:{at}` of {version}"
+            else:
+                said = {COMMENTED: "its code is a release's and its comment is not", OTHER: "other", WITHIN: "of a statement that no release has"}[kind]
+            print(f"  - {line:,}, counted {how}" + (f", in the first version of `{other}`" if other else "") + f"; {said}" + (f", and {HOLDS_CODE}" if holds else "") + f": `{lines[line - 1].strip()}`")
+        for kind in {kind for _, kind, *_ in code}:
+            files[kind] += 1
+        for kind, title, held in ((FORMER, "comment lines that hold code of the first version", former), (COMMENT, "comment lines", comments)):
+            if held:
+                totals[kind] += len(held)
+                files[kind] += 1
+                print(f"  - {title}, {len(held):,}: {ranges_of({line: (0, other) for line, other in held}, 0)}")
+    if not totals:
+        print("- none")
+    print()
+    print(
+        f"Second list, {len(printed):,} files printed: {totals[STRING]:,} code lines in {files[STRING]:,} files differ from a release's only in a string, "
+        f"{totals[COMMENTED]:,} in {files[COMMENTED]:,} have a release's code and a comment that is not one's, {totals[OTHER]:,} in {files[OTHER]:,} are other, "
+        f"{totals[WITHIN]:,} in {files[WITHIN]:,} are listed for their statement alone; {as_release:,} of those code lines are counted above as a release's. "
+        f"{totals[COMMENT]:,} comment lines in {files[COMMENT]:,} files, and {totals[FORMER]:,} in {files[FORMER]:,} that hold code of a first version. "
+        f"{sum(marked):,} lines more hold such code in their comment and are listed for their code, {marked[0]:,} here and {marked[1]:,} among the first commit's lines above, each marked."
+    )
 
 if __name__ == "__main__":
     main()
