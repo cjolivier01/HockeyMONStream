@@ -5,6 +5,7 @@ the web service and matching HStream distribution together.
 """
 
 import argparse
+import bisect
 import hashlib
 import json
 import math
@@ -134,14 +135,630 @@ def camera_experiment_defaults(specs, value):
 
 
 STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "'": "'"}
 
 
 def cpp_string(text):
     """One C++ string, including the adjacent literals a long one is split into."""
     return "".join(
-        part.replace('\\"', '"').replace("\\\\", "\\")
+        re.sub(r"\\(.)", lambda match: ESCAPES.get(match[1], match[0]), part)
         for part in STRING_LITERAL.findall(text)
     )
+
+
+def qt_text(text):
+    """The words Qt draws for a text in which '&' marks a mnemonic.
+
+    A tab, a button and a check box underline the letter after one '&' and
+    draw '&&' as one ampersand, so "Color && Precision" reads
+    "Color & Precision".
+    """
+    return re.sub(r"&(.)", r"\1", text)
+
+
+LITERAL = r'"(?:[^"\\]|\\.)*"'
+LITERALS = rf"(?:{LITERAL}\s*)+"
+# A widget as its source writes it: a local, a member, a field, an element.
+TARGET = r"(?P<target>[A-Za-z_]\w*(?:(?:->|\.)[A-Za-z_]\w*|\[[^\]\n]+\])*)"
+
+
+class QtSource:
+    """What one Qt source file gives its named widgets: label and hover help.
+
+    Read statement by statement, the way the reviewed controls are written:
+    `x = new QCheckBox("Text")`, `x->setObjectName("name")`,
+    `label->setBuddy(x)`, `form->addRow("Text", x)`, `x->setToolTip("…")`,
+    `set_control_help(x, "…")` and, for help set by object name,
+    `help("name", "…")`. A local name belongs to the function it is in and
+    a member to the file. Whatever the source builds another way raises
+    when it is asked for, so a shared text is never guessed.
+    """
+
+    RULES = {
+        "name": rf"{TARGET}->setObjectName\(\s*(?P<text>{LITERAL})\s*\)\s*;",
+        "new": rf"{TARGET}\s*=\s*new\s+(?P<cls>Q\w+)\((?P<args>[^;]*?)\)\s*;",
+        "tip": rf"{TARGET}->setToolTip\(\s*(?P<text>{LITERALS})\)\s*;",
+        "help": rf"set_control_help\(\s*{TARGET}\s*,\s*(?P<text>{LITERALS})\)\s*;",
+        "set": rf"(?:{TARGET}->setToolTip|set_control_help)\(\s*(?P<helped>[\w.\->\[\]]+)?",
+        "buddy": rf"{TARGET}->setBuddy\(\s*(?P<widget>[\w.\->\[\]]+)\s*\)\s*;",
+        "row": rf"->addRow\(\s*(?P<text>{LITERAL})\s*,\s*{TARGET}\s*\)\s*;",
+        "accessible": rf"{TARGET}->setAccessibleName\(\s*(?P<text>{LITERAL})\s*\)\s*;",
+        "placeholder": rf"{TARGET}->setPlaceholderText\(\s*(?P<text>{LITERAL})\s*\)\s*;",
+        "placed": rf"(?P<layout>\w+)->addWidget\(\s*(?:new QLabel\(\s*(?P<text>{LITERAL})\s*\)|{TARGET})\s*[,)]",
+    }
+    TEXT_CLASSES = ("QCheckBox", "QPushButton", "QRadioButton", "QLabel", "QGroupBox")
+
+    def __init__(self, path):
+        self.path = path
+        # What the NVIDIA application compiles, without comments.
+        source = re.sub(
+            r"^#ifdef HSTREAM_USE_HIP\n.*?^(?:#else|#endif)[^\n]*\n",
+            "",
+            path.read_text(),
+            flags=re.DOTALL | re.MULTILINE,
+        )
+        source = re.sub(
+            rf"""R"(\w*)\(.*?\)\1"|{LITERAL}|'(?:[^'\\\n]|\\.)+'|//[^\n]*|/\*.*?\*/""",
+            lambda match: "" if match[0].startswith("/") else match[0],
+            source,
+            flags=re.DOTALL,
+        )
+        ends = [match.start() for match in re.finditer(r"^}", source, re.MULTILINE)]
+        events = sorted(
+            (match.start(), kind, match)
+            for kind, rule in self.RULES.items()
+            for match in re.finditer(rule, source)
+        )
+
+        def function(position):
+            return bisect.bisect_left(ends, position)
+
+        def scope(position, target):
+            member = target.endswith("_") or "." in target or "->" in target
+            return -1 if member else function(position)
+
+        widgets, pending, first = {}, {}, {}
+        # How often help is set on a member, whatever expression reaches it:
+        # `s.rink` where a dialog is built and `rink` inside its methods.
+        self.member_sets = {}
+
+        def widget(position, target):
+            return widgets.setdefault(
+                (scope(position, target), target),
+                {"help": [], "set": 0, "member": re.split(r"->|\.", target)[-1]},
+            )
+
+        for position, kind, match in events:
+            target = match.group("target")
+            if kind == "new":
+                key = (scope(position, target), target)
+                if key[0] != -1:
+                    widgets.pop(key, None)  # a local name used for another widget
+                found = widget(position, target)
+                found["class"] = match["cls"]
+                texts = re.findall(LITERAL, match["args"])
+                if match["cls"] in self.TEXT_CLASSES and texts:
+                    found["text"] = qt_text(cpp_string(texts[-1]))
+            elif kind == "name":
+                found = widget(position, target)
+                found["name"] = cpp_string(match["text"])
+                found["function"] = function(position)
+                found["local"] = scope(position, target) != -1
+            elif kind in ("tip", "help"):
+                widget(position, target)["help"].append(
+                    (function(position), cpp_string(match["text"]))
+                )
+            elif kind == "set":
+                found = widget(position, target or match["helped"])
+                found["set"] += 1
+                self.member_sets[found["member"]] = (
+                    self.member_sets.get(found["member"], 0) + 1
+                )
+            elif kind == "buddy":
+                label = widgets.get((scope(position, target), target), {})
+                if "text" in label:
+                    widget(position, match["widget"])["label"] = label["text"]
+            elif kind == "row":
+                # A form row's label names its field, or the first widget of
+                # the layout that is its field.
+                field = first.get((function(position), target), target)
+                widget(position, field)["label"] = cpp_string(match["text"])
+            elif kind == "placed":
+                # A label placed in a layout names the widget placed after it.
+                layout = (function(position), match["layout"])
+                if match["text"]:
+                    pending[layout] = cpp_string(match["text"])
+                else:
+                    first.setdefault(layout, target)
+                    if layout in pending:
+                        widget(position, target).setdefault(
+                            "label", pending.pop(layout)
+                        )
+            else:
+                widget(position, target)[kind] = cpp_string(match["text"])
+        self.widgets = {}
+        for found in widgets.values():
+            if "name" in found:
+                self.widgets.setdefault(found["name"], []).append(found)
+        self.table = {
+            cpp_string(name): cpp_string(text)
+            for name, text in re.findall(
+                rf"\bhelp\(\s*({LITERAL})\s*,\s*({LITERALS})\)\s*;", source
+            )
+        }
+
+    def widget(self, name):
+        found = self.widgets.get(name, [])
+        if len(found) != 1:
+            raise ValueError(
+                f"Qt control {name} is named {len(found)} times in "
+                f"{self.path.name}; review the shared control"
+            )
+        return found[0]
+
+    def label(self, name):
+        """The words on the control, or beside it, exactly: a colon Qt shows is kept."""
+        found = self.widget(name)
+        text = found.get("text") if found.get("class") != "QLabel" else None
+        text = text or found.get("label") or found.get("accessible")
+        if not text:
+            raise ValueError(
+                f"Qt control {name} has no label in {self.path.name}; "
+                "review the shared control"
+            )
+        return text
+
+    def help(self, name, *, built=False):
+        """The one text the control shows on hover.
+
+        Help set by object name is set last and wins. Otherwise the control
+        must be given exactly one text, where it is built: a control whose
+        help changes with its state has no single text to share. `built`
+        asks for the text such a control is built with, the first of its
+        states.
+        """
+        if name in self.table:
+            return self.table[name]
+        found = self.widget(name)
+        texts = [text for where, text in found["help"] if where == found["function"]]
+        given = found["set"] if found["local"] else self.member_sets[found["member"]]
+        if len(texts) != 1 or (given != 1 and not built):
+            raise ValueError(
+                f"Qt control {name} is given {given} hover texts in "
+                f"{self.path.name}, {len(texts)} of them fixed where it is built; "
+                "review the shared control"
+            )
+        return texts[0]
+
+
+UI = "src/apps/hstream-ui/"
+
+
+def qt_literals(source, pattern, what):
+    """The texts a reviewed Qt statement holds, one for each group of `pattern`."""
+    match = re.search(pattern, source, re.DOTALL)
+    if match is None:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return [cpp_string(group) for group in match.groups()]
+
+
+def qt_literal(source, pattern, what):
+    return qt_literals(source, pattern, what)[0]
+
+
+def slider_row_help(root, specs):
+    """Hover help of the main window's slider rows, as it builds each one.
+
+    Play-tracking help is the shared description; tone, precision and
+    rotation have the window's own. Each row adds the sentence that says
+    when its value applies, and the four Color controls mirrored in
+    Stitched > Color & Precision add another there. Returns id -> the
+    Program row's help, and id -> the mirror's.
+    """
+    qt = (root / (UI + "HStreamWindow.cpp")).read_text()
+    body = qt.split("void HStreamWindow::configureControlHelp() {", 1)[1]
+    body = body.split("\n}\n", 1)[0]
+    own = re.search(r"camera_help\.insert\(\{(.*?)\n  \}\);", body, re.DOTALL)
+    mirrored = re.search(r"\n    if \((id == [^)]*)\) \{", body)
+    if own is None or mirrored is None:
+        raise ValueError("Qt slider row help changed; review the shared control")
+    described = {identifier: spec["description"] for identifier, spec in specs.items()}
+    described.update(
+        (identifier, cpp_string(text))
+        for identifier, text in re.findall(
+            rf'\{{\s*"(\w+)"\s*,\s*({LITERALS})\}}', own[1]
+        )
+    )
+    applies = qt_literal(
+        body, rf"const QString full = description \+ ({LITERAL});", "slider row help"
+    )
+    mirrors = qt_literal(
+        body,
+        rf"stitched_object_name,\s*description \+ ({LITERALS})\);",
+        "mirrored Color help",
+    )
+    return (
+        {identifier: text + applies for identifier, text in described.items()},
+        {
+            identifier: described[identifier] + mirrors
+            for identifier in re.findall(r'id == "(\w+)"', mirrored[1])
+        },
+    )
+
+
+def lens_controls(root):
+    """The five numbers of the camera lens correction: object name, label, help."""
+    source = (root / (UI + "InputLensWidget.cpp")).read_text()
+    arrays = [
+        re.search(rf"const char\* {name}\[\] = \{{(.*?)\}};", source, re.DOTALL)
+        for name in ("names", "labels")
+    ]
+    tips = re.search(
+        rf"spin->setToolTip\(\s*i < 3\s*\?\s*({LITERALS}):\s*({LITERALS})\);", source
+    )
+    if None in arrays or tips is None:
+        raise ValueError("Qt lens correction controls changed; review the shared control")
+    names, labels = (re.findall(r'"([^"\n]+)"', found[1]) for found in arrays)
+    if len(names) != 5 or len(labels) != 5:
+        raise ValueError("Expected three distortion and two center controls")
+    return [
+        {
+            "qt_control_id": name,
+            "label": label,
+            "help": cpp_string(tips[1 if index < 3 else 2]),
+        }
+        for index, (name, label) in enumerate(zip(names, labels))
+    ]
+
+
+def control_help(root, specs):
+    """The hover help hstream-ui gives the controls it shares with the browser.
+
+    By Qt object name, and exactly the words of the Qt source: the browser
+    shows them as the control's title and description. Only help that does
+    not change with the control's state is here; `state_help` has the rest.
+    """
+    window = QtSource(root / (UI + "HStreamWindow.cpp"))
+    lens = QtSource(root / (UI + "InputLensWidget.cpp"))
+    players = QtSource(root / (UI + "PlayerAnalyticsControls.cpp"))
+    pipeline = QtSource(root / (UI + "PipelineInspectorWidget.cpp"))
+    stitching = QtSource(root / (UI + "StitchingExperimentDialog.cpp"))
+    camera = QtSource(root / (UI + "CameraExperimentDialog.cpp"))
+    scoreboard_camera = QtSource(root / (UI + "ScoreboardCameraDialog.cpp"))
+    result = {}
+    for source, names in (
+        (
+            window,
+            """
+            runModeCombo renderVideoCheck realtimePlaybackCheck
+            showPlayerTrackingCheck showPlayTrackingCheck showRinkMaskCheck
+            drivegptCsvCheck cameraExperimentsButton stitchingExperimentsButton
+            startPipelineButton pausePipelineButton restartStageButton
+            resetCameraButton resetDefaultsButton stopPipelineButton
+            playbackStartTimeEdit applyCameraButton clearLogButton
+            programControlsToggle stitchedControlsToggle
+            browseVideoButton addVideoButton removeVideoButton
+            videoRole_auto videoRole_left videoRole_center videoRole_right
+            outputLabelEdit outputToggle_archive-file
+            outputToggle_archive-program-4k outputToggle_archive-program-mobile
+            outputToggle_archive-stitched outputToggle_youtube-primary
+            outputToggle_rtsp-local outputToggle_spare-rtmp
+            redirectYoutubeButton addRtspButton
+            scoreboardCameraButton scoreboardPositionCombo scoreboardScaleSpin
+            scoreboardReadingRateSpin gpuMemoryProfileCombo tiledDetectionCheck
+            gyroSyncCheck controlPointsSpin calibrationFrameCountSpin
+            stitchFrameTimeEdit controlPointMatcherCombo
+            controlPointSelectionCombo mappingBackendCombo canvasRendererCombo
+            runAutooptimizerCheck epipolarRansacCheck homographyConsistencyCheck
+            cleanStitchingButton stitchCameraConfigurationCombo
+            cameraAutoFovCheck cameraHorizontalFovSpin cameraVerticalFovSpin
+            stitchProjectionCombo projectionAutoFovCheck
+            projectionAutoCanvasCheck projectionAutoCropCheck projectionCropButton
+            stitchMaxOutputWidthSpin showCropDialogCheck showLevelingDialogCheck
+            paintRinkMaskCheck selectRinkMapButton showRinkMiniMapCheck
+            rinkMiniMapSizeCombo rinkMiniMapPositionCombo outputRinkMapCheck
+            blendModeCombo blendFeatherFractionSpin
+            """,
+        ),
+        (
+            lens,
+            "inputLensAutoCheck inputLensProjectionCombo inputLensOptimizationCombo",
+        ),
+        (players, "playerPoseRate"),
+        (
+            pipeline,
+            """
+            pipelineInspectorZoomOutButton pipelineInspectorZoomInButton
+            pipelineInspectorFitButton pipelineInspectorActualSizeButton
+            pipelineInspectorFocusSelectionButton
+            """,
+        ),
+        (
+            stitching,
+            """
+            stitchExperimentControlPoints stitchExperimentStartFrames
+            stitchExperimentControlPointMatcher
+            stitchExperimentControlPointSelection
+            stitchExperimentCameraConfiguration stitchExperimentCameraAutoFov
+            stitchExperimentEpipolarRansac stitchExperimentHomographyConsistency
+            stitchExperimentPreferPlayerFrames stitchExperimentBlendFeather
+            """,
+        ),
+        (
+            camera,
+            """
+            experimentTrajectoryMode experimentRealtimePlayback
+            experimentDrawPlayers experimentDrawPlayTracking
+            """,
+        ),
+        (scoreboard_camera, "scoreboardCameraOffset"),
+    ):
+        for name in names.split():
+            result[name] = source.help(name)
+    # Its other text is the reason the blend settings could not be read.
+    result["stitchExperimentBlendMode"] = stitching.help(
+        "stitchExperimentBlendMode", built=True
+    )
+    source = (root / (UI + "CameraExperimentDialog.cpp")).read_text()
+    layers = re.search(r"kPlotLayers\[kPlotLayerCount\] = \{(.*?)\n\};", source, re.DOTALL)
+    times = re.findall(r'time_control\(\s*"(\w+)"', source)
+    boxes = re.findall(r'std::pair\{s\.(\w+), "(\w+)"\}', source)
+    if layers is None or len(times) != 4 or len(boxes) != 2:
+        raise ValueError("Qt camera experiment controls changed; review the shared control")
+    for identifier, text in re.findall(
+        rf'\{{\s*"(\w+)",\s*{LITERAL},\s*{LITERAL},\s*({LITERALS})\}}', layers[1]
+    ):
+        result["experimentPlotLayer_" + identifier] = cpp_string(text)
+    # The time fields share one text; Playback start is then given its own.
+    for name in times:
+        result[name] = qt_literal(
+            source, rf"value->setToolTip\(({LITERALS})\);", "experiment time help"
+        )
+    result["experimentPlaybackStart"] = qt_literal(
+        source, rf"s\.playback_start->setToolTip\(({LITERALS})\);", "experiment start help"
+    )
+    # The two box choices explain themselves with the shared description.
+    for member, identifier in boxes:
+        result[camera_member_name(source, member)] = specs[identifier]["description"]
+    result.update(
+        (control["qt_control_id"], control["help"]) for control in lens_controls(root)
+    )
+    qt = (root / (UI + "HStreamWindow.cpp")).read_text()
+    # Built through a function that names them: the flips, and the two selectors.
+    flip = qt_literal(
+        qt, rf"control\.check->setToolTip\(({LITERALS})\);", "scoreboard flip help"
+    )
+    flips = re.findall(r'add_flip\(scoreboard_flips_\[\d\], "[^"\n]+", "(\w+)"\);', qt)
+    choices = re.findall(
+        rf'= add_choice\(\s*"[^"\n]+",\s*"(\w+)",\s*({LITERALS})\);', qt
+    )
+    if len(flips) != 2 or len(choices) != 2:
+        raise ValueError("Qt scoreboard row changed; review the shared control")
+    result.update((name, flip) for name in flips)
+    result.update((name, cpp_string(text)) for name, text in choices)
+    # The native backend's words; the HockeyMON backend has its own.
+    result["selectScoreboardButton"] = qt_literal(
+        qt,
+        rf"scoreboard_select_button_->setToolTip\(\s*backend_\.isHockeyMon\(\)\s*\?\s*{LITERALS}:\s*({LITERALS})\);",
+        "scoreboard selection help",
+    )
+    seek = qt_literal(qt, rf"\n    seek->setToolTip\(\s*({LITERALS})\);", "camera seek help")
+    count = re.search(r"for \(int camera_index = 0; camera_index < (\d+);", qt)
+    if count is None:
+        raise ValueError("Qt camera tabs changed; review the shared control")
+    for camera in range(1, int(count[1]) + 1):
+        result[f"camera{camera}SeekSlider"] = seek
+    source = (root / (UI + "PlayerAnalyticsControls.cpp")).read_text()
+    for function, pattern in (
+        ("addFlag", r'addFlag\(\s*[^;]*?"(player\w+)",\s*"[^"\n]+",'),
+        ("addModel", r'addModel\(\s*[^;]*?"(player\w+)",\s*"[^"\n]+",'),
+    ):
+        text = qt_literal(
+            source,
+            rf"void PlayerAnalyticsControls::{function}\(.*?editor->setToolTip\(({LITERALS})\);",
+            "player analytics help",
+        )
+        names = re.findall(pattern, source.split("void PlayerAnalyticsControls::addFlag(")[0])
+        if not names:
+            raise ValueError("Qt player analytics controls changed; review the shared control")
+        result.update((name, text) for name in names)
+    # A check box whose help is set after it is added.
+    for name, text in re.findall(
+        rf'"(player\w+)",\s*"[^"\n]+",\s*\w+(?:,\s*\w+)?\);\s*fields_\.back\(\)\.editor->setToolTip\(\s*({LITERALS})\);',
+        source,
+    ):
+        result[name] = cpp_string(text)
+    return result
+
+
+def control_labels(root):
+    """The words Qt shows on or beside shared controls that are not fields.
+
+    By Qt object name, read where each control is built. The browser's form
+    for the same control, and its dialogs, take their label from here.
+    """
+    result = {}
+    for file, names in (
+        (
+            "HStreamWindow.cpp",
+            """
+            renderVideoCheck realtimePlaybackCheck showPlayerTrackingCheck
+            showPlayTrackingCheck showRinkMaskCheck drivegptCsvCheck
+            playbackStartTimeEdit outputLabelEdit detectorModelCombo
+            detectorPrecisionCombo blendModeCombo stitchFrameTimeEdit
+            showCropDialogCheck showLevelingDialogCheck paintRinkMaskCheck
+            cameraAutoFovCheck showRinkMiniMapCheck rinkMiniMapSizeCombo
+            rinkMiniMapPositionCombo
+            """,
+        ),
+        (
+            "TelemetryReplayControls.cpp",
+            "telemetryReplayMode telemetryReplayDatabase telemetryReplayRun",
+        ),
+        ("InputLensWidget.cpp", "inputLensAutoCheck"),
+        (
+            "CameraOpticsWidget.cpp",
+            """
+            cameraProfileCombo sourceCameraAutoFovCheck
+            sourceCameraHorizontalFovSpin sourceCameraVerticalFovSpin
+            """,
+        ),
+        (
+            "StitchingExperimentDialog.cpp",
+            """
+            stitchExperimentControlPoints stitchExperimentFrameCounts
+            stitchExperimentStartFrames stitchExperimentControlPointMatcher
+            stitchExperimentControlPointSelection
+            stitchExperimentControlPointResolution stitchExperimentEpipolarRansac
+            stitchExperimentHomographyConsistency stitchExperimentRotations
+            stitchExperimentPreferPlayerFrames stitchExperimentCameraConfiguration
+            stitchExperimentCameraAutoFov stitchExperimentCameraHorizontalFov
+            stitchExperimentCameraVerticalFov stitchExperimentBlendMode
+            stitchExperimentBlendFeather clearStitchExperimentBatchButton
+            """,
+        ),
+        (
+            "CameraExperimentDialog.cpp",
+            """
+            experimentRunId experimentRecordingVersion experimentTrajectoryMode
+            experimentSourceMode experimentComparison experimentLoop
+            experimentRealtimePlayback experimentDrawPlayers
+            experimentDrawPlayTracking experimentDrawRinkMask experimentFastBox
+            experimentFollowerBox
+            """,
+        ),
+    ):
+        source = QtSource(root / (UI + file))
+        for name in names.split():
+            result[name] = source.label(name)
+    return result
+
+
+def camera_member_name(source, member):
+    """The object name the Camera Experiments dialog gives one of its members."""
+    name = re.search(rf's\.{member}->setObjectName\("(\w+)"\);', source)
+    if name is None:
+        raise ValueError("Qt camera experiment controls changed; review the shared control")
+    return name[1]
+
+
+def state_help(root):
+    """Help a control shows only in one of its states, by `<control>.<state>`.
+
+    Each interface reaches these states by its own conditions and shows the
+    same words in them; `{}` stands for what Qt inserts. The other states of
+    these controls keep each interface's own words.
+    """
+    qt = (root / (UI + "HStreamWindow.cpp")).read_text()
+    choice = rf"\s*\?\s*({LITERALS}):\s*({LITERALS})\);"
+    result = {
+        "playbackSeek.stopped": qt_literal(
+            qt, rf"QString reason;\s*if \(!running\) \{{\s*reason = ({LITERAL});", "seek help"
+        )
+    }
+    for name, states, pattern in (
+        (
+            "highlightsButton",
+            ("available", "unpublished"),
+            r"highlights_button_->setToolTip\(\s*have_published_archives_" + choice,
+        ),
+        (
+            "sourceCameraPlay",
+            ("available", "unavailable"),
+            r"source_camera_play_\[camera\]->setToolTip\(enabled" + choice,
+        ),
+        (
+            "controlsToggle",
+            ("expanded", "collapsed"),
+            r"set_control_help\(\s*toggle,\s*expanded" + choice,
+        ),
+        (
+            "submitProgramButton",
+            ("watch", "status", "submit"),
+            rf"submit_program_button_->setToolTip\(\s*watch\s*\?\s*({LITERAL})\s*: monitoring\s*\?\s*({LITERAL})\s*:\s*({LITERAL})\);",
+        ),
+        (
+            "controlPointResolutionCombo",
+            ("selectable", "fixed"),
+            rf"control_point_resolution_combo_->setToolTip\(\s*({LITERALS})\);\s*\}} else \{{.*?"
+            rf'control_point_resolution_combo_->setToolTip\(({LITERAL} \+ size \+ {LITERAL})\);',
+        ),
+    ):
+        texts = qt_literals(qt, pattern, name + " help")
+        result.update((f"{name}.{state}", text) for state, text in zip(states, texts))
+    stitching = (root / (UI + "StitchingExperimentDialog.cpp")).read_text()
+    texts = qt_literals(
+        stitching,
+        rf"control_point_resolution->setToolTip\(\s*({LITERALS})\);\s*\}} else \{{.*?"
+        rf'control_point_resolution->setToolTip\(({LITERAL} \+ fixed \+ {LITERAL})\);',
+        "experiment image size help",
+    )
+    result.update(
+        zip(
+            (
+                "stitchExperimentControlPointResolution.selectable",
+                "stitchExperimentControlPointResolution.fixed",
+            ),
+            texts,
+        )
+    )
+    # "… size: " + size + "." in the source: the two literals around the size.
+    for name in ("controlPointResolutionCombo", "stitchExperimentControlPointResolution"):
+        before, after = re.fullmatch(r"(.*: )(\.)", result[name + ".fixed"]).groups()
+        result[name + ".fixed"] = before + "{}" + after
+    camera = root / (UI + "CameraExperimentDialog.cpp")
+    result["experimentDrawRinkMask.unprepared"] = QtSource(camera).help(
+        "experimentDrawRinkMask", built=True
+    )
+    result["experimentDrawRinkMask.available"] = qt_literal(
+        camera.read_text(),
+        rf"draw_rink->setToolTip\(\s*rink_mask \? ({LITERAL})",
+        "experiment rink mask help",
+    )
+    return result
+
+
+def camera_experiment_text(root):
+    """Words the Camera Experiments dialog and the browser's dialog both show.
+
+    The names of the two views every experiment starts with, which the
+    native session gives the browser, and the Rink framing status line of a
+    reviewed map that matches the recording; then the dialog's own texts
+    that have no control to belong to: its title, the status line before
+    anything is prepared, the paragraph above the trial controls as the
+    main window opens the dialog, and the paragraph that ends the Rink
+    framing tab.
+    """
+    source = (root / (UI + "CameraExperimentSource.h")).read_text()
+    result = {
+        key: qt_literal(
+            source,
+            rf"kCameraExperiment{constant}\[\] =\s*({LITERALS});",
+            "camera experiment words",
+        )
+        for key, constant in (
+            ("recorded_view", "RecordedView"),
+            ("baseline_view", "BaselineView"),
+            ("rink_map_matches", "RinkMapMatches"),
+        )
+    }
+    dialog = (root / (UI + "CameraExperimentDialog.cpp")).read_text()
+    for key, pattern in (
+        ("title", rf"auto\* title = new QLabel\(({LITERAL})\);"),
+        ("unprepared_status", rf"s\.status = new QLabel\(\s*({LITERALS})\);"),
+        ("rink_framing_help", rf"auto\* rink_help = new QLabel\(\s*({LITERALS})\);"),
+    ):
+        result[key] = qt_literal(dialog, pattern, "camera experiment " + key)
+    # With the main window's controls, which is how a recording page opens it.
+    result["controls_help"] = "".join(
+        qt_literals(
+            dialog,
+            rf"auto\* help = new QLabel\(\s*QString\(\s*camera_controls\.empty\(\)\s*\?\s*{LITERALS}"
+            rf":\s*({LITERALS})\)\s*\+\s*({LITERALS})\);",
+            "camera experiment controls help",
+        )
+    )
+    return result
 
 
 def camera_presentation(root):
@@ -503,12 +1120,19 @@ def qt_layout(root):
         source,
     )
     rotation = source.index("control_tabs->addTab(add_slider_tab(rotation_controls")
-    program = re.findall(
-        r'control_tabs->addTab\([^\n]*, "([^"\n]+)"\);', source[:rotation]
-    )
-    stitched = re.findall(
-        r'control_tabs->addTab\([^\n]*, "([^"\n]+)"\);', source[rotation:]
-    )
+    # A tab's text marks mnemonics; the contract has the words the tab shows.
+    program = [
+        qt_text(label)
+        for label in re.findall(
+            r'control_tabs->addTab\([^\n]*, "([^"\n]+)"\);', source[:rotation]
+        )
+    ]
+    stitched = [
+        qt_text(label)
+        for label in re.findall(
+            r'control_tabs->addTab\([^\n]*, "([^"\n]+)"\);', source[rotation:]
+        )
+    ]
     stitched.extend(re.findall(r'add_stitching_tab\("[^"\n]+", "([^"\n]+)"\)', source))
     if (
         len(main) != 3
@@ -534,6 +1158,14 @@ def qt_layout(root):
         raise ValueError("Every native workspace tab must name its shared action icon.")
     return {
         "main_tabs": main,
+        # Hover help of a tab itself, by its label.
+        "tab_help": {
+            "Pipeline": qt_literal(
+                source,
+                rf"setTabToolTip\(\s*pipeline_inspector_tab_index_,\s*({LITERALS})\);",
+                "Pipeline tab help",
+            )
+        },
         "camera_experiment_previews": re.findall(
             r's\.preview_tabs->addTab\(tab_icon\("[^"\n]+"\), "([^"\n]+)"\);',
             (root / "src/apps/hstream-ui/CameraExperimentDialog.cpp").read_text(),
@@ -764,7 +1396,7 @@ def scoreboard_reading_rate_control(root):
     from the reader's header, so the browser restates none of them.
     """
     qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
-    label = re.search(r'reading_rate_label = new QLabel\("([^"\n]+):"\);', qt)
+    label = re.search(r'reading_rate_label = new QLabel\("([^"\n]+)"\);', qt)
     description = re.search(
         r"scoreboard_reading_rate_spin_->setToolTip\(\s*"
         r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
@@ -1125,16 +1757,22 @@ def generate(root, *, native_revision=None, include_revision=True):
             qt_control_id=identifier, qt_stage="program", qt_tab="Runtime"
         )
 
+    # The matcher, the selection and the backend list their choices in the
+    # order of the Qt selectors, so both interfaces read the same from the top.
+    policies = stitching_control_policies(root)
+    if (
+        set(policies["matcher_labels"])
+        != {"akaze-hamming", "superpoint-lightglue", "dedode-lightglue", "loftr"}
+        or list(policies["selection_labels"]) != ["quality-coverage", "legacy"]
+        or list(policies["backend_labels"])
+        != ["nona", "opencv-magsac", "opencv-affine-ransac"]
+    ):
+        raise ValueError("Qt stitching choices changed; review the browser validation")
     for key, choices in {
-        "control_point_matcher": [
-            "akaze-hamming",
-            "superpoint-lightglue",
-            "dedode-lightglue",
-            "loftr",
-        ],
-        "control_point_selection": ["quality-coverage", "legacy"],
+        "control_point_matcher": list(policies["matcher_labels"]),
+        "control_point_selection": list(policies["selection_labels"]),
         "control_point_resolution": ["auto", "native", "1k", "2k"],
-        "mapping_backend": ["nona", "opencv-magsac", "opencv-affine-ransac"],
+        "mapping_backend": list(policies["backend_labels"]),
         "projection": re.findall(
             r'\{StitchProjection::\w+,\s*"([^"]+)"',
             (root / "src/libs/stitching/StitchingAlgorithms.cpp").read_text(),
@@ -1565,6 +2203,119 @@ def generate(root, *, native_revision=None, include_revision=True):
             field["qt_stage"], field["qt_tab"] = qt_location(field["key"])
         if field.get("qt_control_id") in dependencies:
             field["enabled_when"] = dependencies[field["qt_control_id"]]
+    # The Qt control that edits each of these fields. A field that names a Qt
+    # control takes its label from the words Qt shows on or beside that
+    # control, read where the control is built and kept exactly (a row whose
+    # label ends in a colon keeps it), so that either interface's label can
+    # be checked against this contract.
+    window = QtSource(root / (UI + "HStreamWindow.cpp"))
+    lens = QtSource(root / (UI + "InputLensWidget.cpp"))
+    shown_by = {
+        "rink.scoreboard.position": (window, "scoreboardPositionCombo"),
+        "rink.scoreboard.scoreboard_scale": (window, "scoreboardScaleSpin"),
+        "output.rink-map.enable": (window, "outputRinkMapCheck"),
+        "output.rink-map.size": (window, "outputRinkMapSizeCombo"),
+        "output.rink-map.position": (window, "outputRinkMapPositionCombo"),
+        "stitching.control_point_matcher": (window, "controlPointMatcherCombo"),
+        "stitching.control_point_selection": (window, "controlPointSelectionCombo"),
+        "stitching.control_point_resolution": (window, "controlPointResolutionCombo"),
+        "stitching.mapping_backend": (window, "mappingBackendCombo"),
+        "stitching.projection": (window, "stitchProjectionCombo"),
+        "stitching.camera_config": (window, "stitchCameraConfigurationCombo"),
+        "stitching.canvas_renderer": (window, "canvasRendererCombo"),
+        "stitching.rink_config": (window, "stitchRinkConfigurationCombo"),
+        "stitching.control_point_limit": (window, "controlPointsSpin"),
+        "stitching.calibration_frame_count": (window, "calibrationFrameCountSpin"),
+        "stitching.run_autooptimizer": (window, "runAutooptimizerCheck"),
+        "stitching.control_point_filtering.epipolar_ransac": (
+            window,
+            "epipolarRansacCheck",
+        ),
+        "stitching.control_point_filtering.homography_consistency": (
+            window,
+            "homographyConsistencyCheck",
+        ),
+        "stitching.camera_fov.horizontal_fov": (window, "cameraHorizontalFovSpin"),
+        "stitching.camera_fov.vertical_fov": (window, "cameraVerticalFovSpin"),
+        "stitching.input_lens.projection": (lens, "inputLensProjectionCombo"),
+        "stitching.input_lens.optimization": (lens, "inputLensOptimizationCombo"),
+        "stitching.blend_feather_fraction": (window, "blendFeatherFractionSpin"),
+        "stitching.projection_framing.auto_fov": (window, "projectionAutoFovCheck"),
+        "stitching.projection_framing.horizontal_fov": (
+            window,
+            "projectionHorizontalFovSpin",
+        ),
+        "stitching.projection_framing.auto_canvas": (
+            window,
+            "projectionAutoCanvasCheck",
+        ),
+        "stitching.projection_framing.auto_crop": (window, "projectionAutoCropCheck"),
+        "stitching.max_output_width": (window, "stitchMaxOutputWidthSpin"),
+        # One check box in Qt for a three-valued key: checked is imu or auto.
+        "stitching.sync_method": (window, "gyroSyncCheck"),
+        "runtime.gpu_memory_profile": (window, "gpuMemoryProfileCombo"),
+        "pipeline.primary-gie.tiled-inference.enable": (window, "tiledDetectionCheck"),
+    }
+    by_field = {field["key"]: field for field in fields}
+    for key, (source, identifier) in shown_by.items():
+        by_field[key].update(qt_control_id=identifier, label=source.label(identifier))
+    # The scoreboard row builds these four through a function that names them.
+    qt = (root / (UI + "HStreamWindow.cpp")).read_text()
+    built = dict(
+        (identifier, label)
+        for label, identifier in re.findall(
+            r'add_(?:choice|flip)\(\s*(?:scoreboard_flips_\[\d\], )?"([^"\n]+)",\s*"(\w+)"',
+            qt,
+        )
+    )
+    for key in ("display", "readings.layout", "flip_horizontal", "flip_vertical"):
+        field = by_field["rink.scoreboard." + key]
+        if field["qt_control_id"] not in built:
+            raise ValueError("Qt scoreboard row changed; review the shared control")
+        field["label"] = built[field["qt_control_id"]]
+    # The path a custom arena layout is typed into, beside its selector.
+    by_field["rink.scoreboard.readings.layout"]["custom_path"] = {
+        "qt_control_id": "scoreboardLayoutPath",
+        "label": window.label("scoreboardLayoutPath"),
+    }
+    # The Qt control of each number of the two lens vectors: name, label, help.
+    lens_numbers = lens_controls(root)
+    by_field["stitching.input_lens.distortion"]["controls"] = lens_numbers[:3]
+    by_field["stitching.input_lens.center_offset"]["controls"] = lens_numbers[3:]
+    crop_source = (root / (UI + "PlayerAnalyticsControls.cpp")).read_text()
+    crops = {
+        selected: label
+        for label, selected in re.findall(
+            r'roi->addItem\("([^"\n]+)", "([^"\n]+)"\);', crop_source
+        )
+    }
+    crop = by_field["pipeline.player-analytics.jersey.roi-mode"]
+    if list(crops) != crop["choices"]:
+        raise ValueError("Qt jersey crop choices changed; review the shared control")
+    crop["choice_labels"] = crops
+    # Hover help, exactly as Qt shows it: a slider row's with the sentence the
+    # main window appends, a mirrored Color control's for each of its two
+    # places, any other control's by its object name.
+    row_help, mirror_help = slider_row_help(root, specs)
+    shared_help = control_help(root, specs)
+    for group in (specs.values(), tones, rotations):
+        for control in group:
+            control["help"] = row_help[control["id"]]
+            if control["id"] in mirror_help:
+                control["mirror_help"] = mirror_help[control["id"]]
+    for field in fields:
+        identifier = field.get("qt_control_id")
+        if identifier in row_help:
+            field["help"] = row_help[identifier]
+            if identifier in mirror_help:
+                field["mirror_help"] = mirror_help[identifier]
+        elif identifier in shared_help:
+            field["help"] = shared_help[identifier]
+    experiment_help = qt_literal(
+        (root / (UI + "CameraExperimentDialog.cpp")).read_text(),
+        rf"const QString help = QString::fromLatin1\(presentation\.description\) \+\s*({LITERALS});",
+        "camera experiment override help",
+    )
     sources = [
         "configs/baseline.yaml",
         "src/libs/common/RuntimeControlConfig.h",
@@ -1709,7 +2460,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "stitching_camera_profiles": baseline["stitching"]["camera_configs"],
         "stitching_input_cameras": baseline["stitching"]["input_cameras"],
         "stitching_input_start_times": baseline["stitching"]["input_start_times"],
-        "stitching_control_policies": stitching_control_policies(root),
+        "stitching_control_policies": policies,
         "stitching_camera_automation": {
             **baseline["stitching"]["camera_automation"],
             "implicit_automatic_configuration": implicit_policies[0],
@@ -1721,6 +2472,8 @@ def generate(root, *, native_revision=None, include_revision=True):
         "camera_experiment_controls": [
             {
                 **item,
+                # The dialog's own sentence follows the shared description.
+                "help": item["description"] + experiment_help,
                 "group": (
                     "Players"
                     if item["id"].startswith(("Ignore_", "Oversized_"))
@@ -1763,6 +2516,10 @@ def generate(root, *, native_revision=None, include_revision=True):
         },
         "qt_layout": qt_layout(root),
         "qt_dependencies": dependencies,
+        "control_labels": control_labels(root),
+        "control_help": shared_help,
+        "state_help": state_help(root),
+        "camera_experiment_text": camera_experiment_text(root),
         "qt_sources": {
             name: hashlib.sha256((root / name).read_bytes()).hexdigest()
             for name in (
@@ -1785,6 +2542,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/SourceCameraTrack.h",
                 "src/apps/hstream-ui/CameraOpticsWidget.cpp",
                 "src/apps/hstream-ui/CameraOpticsWidget.h",
+                "src/apps/hstream-ui/InputLensWidget.cpp",
                 "src/apps/hstream-ui/ValueControlWheel.cpp",
                 "src/apps/hstream-ui/ValueControlWheel.h",
                 "src/apps/hstream-ui/main.cpp",
@@ -1808,6 +2566,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/HighlightItemEditor.cpp",
                 "src/apps/hstream-ui/StitchingExperimentDialog.cpp",
                 "src/apps/hstream-ui/CameraExperimentDialog.cpp",
+                "src/apps/hstream-ui/CameraExperimentSource.h",
                 "src/apps/hstream-ui/StitchingWorkflow.cpp",
                 "src/apps/hstream-ui/WorkflowSetupDialog.cpp",
                 "src/apps/hstream-ui/LogTextEdit.h",

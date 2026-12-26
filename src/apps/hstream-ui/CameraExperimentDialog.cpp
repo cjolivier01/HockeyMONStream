@@ -981,7 +981,10 @@ struct CameraExperimentDialog::Impl {
     const QString help = QString::fromLatin1(presentation.description) +
         " Enable this override to change it at the selected start frame; unchecked controls retain their recorded "
         "value.";
-    for (QWidget* widget : {static_cast<QWidget*>(enabled), control.field}) {
+    // A slider sits in a row of its own widgets: the slider is what a screen reader lands on.
+    for (QWidget* widget : {static_cast<QWidget*>(enabled), control.field, static_cast<QWidget*>(control.slider)}) {
+      if (!widget)
+        continue;
       widget->setToolTip(help);
       widget->setWhatsThis(help);
       widget->setAccessibleDescription(help);

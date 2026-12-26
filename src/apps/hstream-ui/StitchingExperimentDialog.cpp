@@ -4889,7 +4889,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.blend_feather_row->setObjectName("stitchExperimentBlendFeatherRow");
   auto* feather_layout = new QHBoxLayout(s.blend_feather_row);
   feather_layout->setContentsMargins(0, 0, 0, 0);
-  auto* feather_label = new QLabel("Feather width");
+  auto* feather_label = new QLabel("Seam feather width");
   feather_label->setObjectName("stitchExperimentBlendFeatherLabel");
   feather_label->setBuddy(s.blend_feather);
   feather_layout->addWidget(feather_label);
