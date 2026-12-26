@@ -404,6 +404,10 @@ bool exercise_http_selector(
         ok &= expect(
             post(save_path, R"(,"alignment":{"layout":"test","bounds":[500,2,8,10]}})").rfind("HTTP/1.1 400", 0) == 0,
             "The server must validate the fit against the actual profile before saving corners");
+        const auto mirrored = post(save_path, R"(,"alignment":{"layout":"test","bounds":[2,2,7,11]}})");
+        ok &= expect(
+            mirrored.rfind("HTTP/1.1 400", 0) == 0 && mirrored.find("flip settings") != std::string::npos,
+            "The standalone picker cannot save a fit from a differently flipped crop");
         save_body += ",\"alignment\":{}}";
       }
     }
@@ -609,6 +613,8 @@ int main() {
   const Selector::Polygon saved_corners{{{10, 5}, {80, 5}, {80, 25}, {10, 25}}};
   {
     auto fitted = YAML::Clone(remote_fixture_config);
+    fitted["rink"]["scoreboard"]["flip_horizontal"] = false;
+    fitted["rink"]["scoreboard"]["flip_vertical"] = false;
     fitted["rink"]["scoreboard"]["layout_alignment"] = YAML::Load("{layout: test, bounds: [2, 2, 7, 11]}");
     fitted["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[10,5],[80,5],[80,25],[10,25]]");
     std::ofstream(saved_state(directory) / "config.yaml") << fitted;

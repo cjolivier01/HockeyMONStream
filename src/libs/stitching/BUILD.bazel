@@ -327,6 +327,7 @@ cc_library(
     "//src/libs/common:step_timing",
     "//src/libs/common:runtime_control_config",
     "//src/libs/common:game_storage",
+    "//src/libs/common:user_config",
     "//src/libs/runtime_worker:json",
     "//src/libs/scoreboard:reading_fields",
     "//src/libs/scoreboard:rectangle",

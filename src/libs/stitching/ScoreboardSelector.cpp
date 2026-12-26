@@ -1,6 +1,8 @@
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
 #include "ScoreboardAlignmentPage.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/runtime_worker/Json.h"
 #include "hstream/src/libs/scoreboard/ReadingFields.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
@@ -548,6 +550,42 @@ std::string selection_state(const YAML::Node& config) {
   return YAML::Dump(state);
 }
 
+// The running reader can have command-line flip overrides. A game fit must describe
+// the orientation that will be used on the next ordinary launch.
+absl::Status check_saved_orientation(const YAML::Node& board, const ScoreboardLayoutSource& layout) {
+  try {
+    const char* keys[] = {"flip_horizontal", "flip_vertical"};
+    std::array<bool, 2> flips;
+    YAML::Node baseline, preferences;
+    for (size_t i = 0; i < flips.size(); ++i) {
+      const auto key = keys[i];
+      const auto game = board.IsMap() ? board[key] : YAML::Node(YAML::NodeType::Undefined);
+      if (game.IsScalar()) {
+        flips[i] = game.as<bool>();
+        continue;
+      }
+      if (baseline.IsNull()) {
+        const auto base = baseline_config::load();
+        if (!base.ok())
+          return base.status();
+        baseline = saved_board(base->values);
+        const auto user = user_config::load_snapshot();
+        if (!user.ok())
+          return user.status();
+        preferences = saved_board(user->values);
+      }
+      const auto value = child(preferences, key);
+      flips[i] = (!game.IsDefined() && value.IsScalar() ? value : baseline[key]).as<bool>();
+    }
+    if (flips[0] != layout.flip_horizontal || flips[1] != layout.flip_vertical)
+      return absl::FailedPreconditionError(
+          "Save the game's flip settings and reopen the selector before saving this alignment. Reset is available.");
+    return absl::OkStatus();
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
 hm::runtime_worker::Json alignment_review(const ScoreboardLayoutSource* layout, const YAML::Node& saved) {
   using hm::runtime_worker::Json;
   Json review;
@@ -1084,7 +1122,7 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> capture_canvas(
       std::move(bytes),
       std::move(inspected.generation),
       inspected.configured_selection,
-      child(saved_board(inspected.config), "layout_alignment"),
+      saved_board(inspected.config),
       selection_state(inspected.config)};
 }
 
@@ -1214,7 +1252,7 @@ absl::Status ScoreboardSelector::Run(
   auto initial = canvas.configured_selection;
   hm::runtime_worker::Json review;
   try {
-    review = alignment_review(layout, canvas.saved_alignment);
+    review = alignment_review(layout, child(canvas.scoreboard, "layout_alignment"));
   } catch (const std::exception& e) {
     return absl::InvalidArgumentError("Cannot open the game alignment: " + std::string(e.what()));
   }
@@ -1397,6 +1435,8 @@ absl::Status ScoreboardSelector::Run(
         else
           valid = scoreboard::AlignedReadingProfile(layout->profile, (*alignment)["bounds"].as<scoreboard::LayoutBox>())
                       .status();
+        if (valid.ok())
+          valid = check_saved_orientation(canvas.scoreboard, *layout);
       }
       if (!valid.ok()) {
         respond_to_client(client, 400, "Bad Request", "text/plain", std::string(valid.message()), client_deadline);

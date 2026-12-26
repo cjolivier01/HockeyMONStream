@@ -40,7 +40,7 @@ class ScoreboardSelector {
     std::string png_bytes;
     CanvasGeneration generation;
     std::optional<Polygon> configured_selection;
-    YAML::Node saved_alignment;
+    YAML::Node scoreboard;
     std::string selection_state;
   };
 
