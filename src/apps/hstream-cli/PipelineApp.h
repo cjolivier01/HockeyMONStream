@@ -34,13 +34,13 @@
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
 
 // Application and common headers.
+#include "BrowserSession.h"
 #include "Int8FrameSampler.h"
 #include "InterruptRoute.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
 #include "TerminalProgressUi.h"
-#include "WebPreviewSession.h"
 #include "WebRotationTransaction.h"
 #include "configurator.h"
 #include "deepstream_app.h"
@@ -376,7 +376,7 @@ class PipelineApplication {
   hm::preview::RouteOwner preview_routes_;
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;
-  std::unique_ptr<hm::preview::WebPreviewSession> web_preview_;
+  std::unique_ptr<hm::preview::BrowserSession> web_preview_;
   absl::Status prepare_web_preview(HmApp& app);
   void publish_web_preview_capability();
   hm::pipeline_internal::PreviewOverlayRuntimeState preview_overlay_state_;
