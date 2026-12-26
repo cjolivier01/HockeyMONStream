@@ -9257,6 +9257,13 @@ bool HStreamWindow::playWritesArchive() const {
   return std::any_of(routes.begin(), routes.end(), [](const QString& sink) { return sink.startsWith("ENCODE_"); });
 }
 
+QString HStreamWindow::plannedCameraConflict() const {
+  // The planned camera takes the follower's place, which rink-aware framing adjusts: the runner refuses both.
+  return telemetry_replay_controls_ && rink_framing_controls_
+      ? telemetry_replay_controls_->cameraConflict(rink_framing_controls_->arguments())
+      : QString();
+}
+
 QStringList HStreamWindow::enabledSinkNames(bool job_export) const {
   QStringList sinks;
   for (const auto& [id, toggle] : output_toggles_) {
@@ -12870,6 +12877,12 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
     if (!error.isEmpty()) {
       appendLog("pipeline not started: " + error);
       preview_status_->setText(error);
+      return;
+    }
+    const QString both = plannedCameraConflict();
+    if (!both.isEmpty()) {
+      appendLog("pipeline not started: " + both);
+      preview_status_->setText(both);
       return;
     }
   }
@@ -21411,6 +21424,8 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
       return "Submission cancelled.";
     if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
       return "Check the Program settings.";
+    if (const QString both = plannedCameraConflict(); !both.isEmpty())
+      return both;
     if (rink_framing_controls_) {
       rink_framing_controls_->setGameDirectory(game);
       const auto error = rink_framing_controls_->validateForRun();
@@ -21490,6 +21505,11 @@ void HStreamWindow::saveJobScript() {
   }
   if (!stitched_only && !validateProgramControlsForRun())
     return;
+  // A job saved with both the planned camera and rink framing would be refused only where it runs.
+  if (const QString both = stitched_only ? QString() : plannedCameraConflict(); !both.isEmpty()) {
+    QMessageBox::warning(this, "Save job script", both);
+    return;
+  }
   if (!stitched_only && rink_framing_controls_) {
     rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
     const auto error = rink_framing_controls_->validateForRun();

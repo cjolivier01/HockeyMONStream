@@ -11029,6 +11029,202 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   return asynchronous_failure_clean;
 }
 
+// Settings written by hand can ask for a planned camera beside another observation source. The window loads them
+// with the box checked and off, and the next save of the game writes the key as off.
+bool test_planned_camera_written_by_hand() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_id = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  if (!game_id || !create)
+    return false;
+  game_id->setText("ui-planned-camera-by-hand");
+  activate(create);
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* planned = require_child<QCheckBox>(&window, "lookAheadCameraCheck");
+  auto* label = require_child<QLineEdit>(&window, "outputLabelEdit");
+  if (!source || !planned || !label)
+    return false;
+  QString error;
+  if (!expect(
+          HStreamWindowTestAccess::savePreset(&window, false, &error),
+          "The new game's settings must save: " + error.toStdString()))
+    return false;
+  const std::string path = QDir(window.gameDirectoryText()).filePath("_hockeymon/config.yaml").toStdString();
+  for (const char* other : {"off", "detections"}) {
+    const std::string which = std::string(" (source ") + other + ")";
+    YAML::Node by_hand = YAML::LoadFile(path);
+    by_hand["telemetry"]["reuse"]["mode"] = other;
+    by_hand["rink"]["camera"]["look_ahead"]["enabled"] = true;
+    std::ofstream(path) << YAML::Dump(by_hand) << '\n';
+    HStreamWindowTestAccess::reloadSavedControls(&window);
+    if (!expect(
+            source->currentData().toString() == other && planned->isChecked() && !planned->isEnabled(),
+            "A planned camera written by hand beside another source must load checked and off" + which))
+      return false;
+    // The game is saved for another reason: its output label.
+    label->setText(QString("by-hand-") + other);
+    if (!expect(
+            HStreamWindowTestAccess::savePreset(&window, false, &error),
+            "The game must save after another change: " + error.toStdString() + which))
+      return false;
+    const YAML::Node saved = YAML::LoadFile(path);
+    if (!expect(
+            saved["telemetry"]["reuse"]["mode"].as<std::string>() == other &&
+                saved["rink"]["camera"]["look_ahead"]["enabled"].IsScalar() &&
+                !saved["rink"]["camera"]["look_ahead"]["enabled"].as<bool>(),
+            "The next save must write a planned camera without its recording as off" + which))
+      return false;
+  }
+  return true;
+}
+
+// A save can leave the game's settings visible with their durability unconfirmed: the window keeps Save enabled for
+// a retry and loads nothing. The save after it still writes the planned camera for what the screen shows: an uncheck
+// is saved, and another observation source is saved without a planned camera.
+bool test_planned_camera_after_an_unconfirmed_save() {
+  for (const char* change : {"uncheck", "off", "detections"}) {
+    const std::string which = std::string(" (") + change + ")";
+    HStreamWindow window;
+    window.show();
+    if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+      return false;
+    auto* game_id = require_child<QLineEdit>(&window, "gameIdEdit");
+    auto* create = require_child<QPushButton>(&window, "createGameButton");
+    if (!game_id || !create)
+      return false;
+    game_id->setText(QString("ui-planned-camera-unconfirmed-") + change);
+    activate(create);
+    auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+    auto* planned = require_child<QCheckBox>(&window, "lookAheadCameraCheck");
+    if (!source || !planned)
+      return false;
+    source->setCurrentIndex(source->findData("tracks"));
+    planned->setChecked(true);
+    QString error;
+    qputenv("HSTREAM_UI_TEST_FAIL_PRESET_CONFIG_POST_COMMIT", "1");
+    const bool confirmed = HStreamWindowTestAccess::savePreset(&window, false, &error);
+    qunsetenv("HSTREAM_UI_TEST_FAIL_PRESET_CONFIG_POST_COMMIT");
+    const std::string path = QDir(window.gameDirectoryText()).filePath("_hockeymon/config.yaml").toStdString();
+    const auto holds = [&](const char* mode, bool plans) {
+      const YAML::Node saved = YAML::LoadFile(path);
+      return saved["telemetry"]["reuse"]["mode"].as<std::string>("") == mode &&
+          saved["rink"]["camera"]["look_ahead"]["enabled"].IsScalar() &&
+          saved["rink"]["camera"]["look_ahead"]["enabled"].as<bool>() == plans;
+    };
+    if (!expect(
+            !confirmed && holds("tracks", true) && planned->isChecked(),
+            "A save whose durability goes unconfirmed must leave the planned camera visible in the file" + which))
+      return false;
+    const bool uncheck = std::string(change) == "uncheck";
+    if (uncheck)
+      planned->setChecked(false);
+    else
+      source->setCurrentIndex(source->findData(change));
+    if (!expect(
+            HStreamWindowTestAccess::savePreset(&window, false, &error),
+            "The game must save after the change: " + error.toStdString() + which))
+      return false;
+    if (!expect(
+            holds(uncheck ? "tracks" : change, false) && !planned->isChecked(),
+            "The save after one whose durability went unconfirmed must write the planned camera as off" + which))
+      return false;
+  }
+  return true;
+}
+
+// A Play and a job that plan the camera over a recording beside rink framing are refused, by the reason that names
+// both, before either validates the rink map or asks where to save.
+bool test_planned_camera_conflict() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_id = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* archive = require_child<QCheckBox>(&window, "outputToggle_archive-file");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* action = require_child<QAction>(&window, "saveJobScriptAction");
+  if (!game_id || !create || !archive || !mode || !action)
+    return false;
+  game_id->setText("ui-planned-camera");
+  activate(create);
+  auto* rink_framing = require_child<QCheckBox>(&window, "rinkFramingEnable");
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* database = require_child<QComboBox>(&window, "telemetryReplayDatabase");
+  auto* planned = require_child<QCheckBox>(&window, "lookAheadCameraCheck");
+  if (!rink_framing || !source || !database || !planned)
+    return false;
+  QFile recording(QDir(window.gameDirectoryText()).filePath("recorded.db"));
+  if (!recording.open(QIODevice::WriteOnly))
+    return false;
+  recording.close();
+  mode->setCurrentIndex(mode->findData("program"));
+  source->setCurrentIndex(source->findData("tracks"));
+  database->setEditText("recorded.db");
+  planned->setChecked(true);
+  rink_framing->setChecked(true);
+  archive->setChecked(true);
+  const QString both = "The look-ahead camera and rink-aware framing both decide the Program frame";
+  activate(require_child<QPushButton>(&window, "startPipelineButton"));
+  if (!expect(
+          window.logText().contains("pipeline not started: " + both) && window.pipelineStateText() == "STOPPED",
+          "Play must refuse the planned camera beside rink framing"))
+    return false;
+  QString refusal;
+  bool file_dialog_shown = false;
+  QTimer dialogs;
+  QObject::connect(&dialogs, &QTimer::timeout, [&] {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+      refusal += message->text();
+      message->accept();
+    } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+      file_dialog_shown = true;
+      file->reject();
+    } else if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+      // The export's own questions come after its checks: one that is asked was not refused.
+      file_dialog_shown = true;
+      input->reject();
+    }
+  });
+  dialogs.start(20);
+  action->trigger();
+  if (!expect(
+          refusal.contains(both) && !file_dialog_shown,
+          "A job must refuse the planned camera beside rink framing before it asks where to save"))
+    return false;
+  // A job that saves the stitched archive alone runs no Program stage and plans no camera: nothing to refuse.
+  auto* stitched = require_child<QCheckBox>(&window, "outputToggle_archive-stitched");
+  if (!stitched)
+    return false;
+  archive->setChecked(false);
+  stitched->setChecked(true);
+  refusal.clear();
+  action->trigger();
+  if (!expect(
+          !refusal.contains(both) && file_dialog_shown,
+          "A job of the stitched archive alone plans no camera and is not refused for one"))
+    return false;
+  file_dialog_shown = false;
+  stitched->setChecked(false);
+  archive->setChecked(true);
+  // With another observation source the box keeps its state and plans nothing: rink framing's own check is the
+  // one that answers, for Play and for a job.
+  source->setCurrentIndex(source->findData("off"));
+  refusal.clear();
+  activate(require_child<QPushButton>(&window, "startPipelineButton"));
+  action->trigger();
+  dialogs.stop();
+  return expect(
+      planned->isChecked() && window.logText().count("pipeline not started: " + both) == 1 &&
+          window.logText().contains("pipeline not started: Rink-aware framing cannot start") &&
+          refusal.contains("Rink-aware framing cannot start") && !refusal.contains(both),
+      "A camera that is not planned does not conflict with rink framing");
+}
+
 bool test_job_export() {
   HStreamWindow window;
   window.show();
@@ -13037,15 +13233,23 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   auto* reframe_stop = require_child<QPushButton>(window, "stopPipelineButton");
   if (!reframe_start || !reframe_stop)
     return false;
-  const int clean_commands_before_reframe = window->logText().count("stitching calibration invalidation ");
-  // Through the play() helper, written ::play because this case has a button of that name, here
-  // and at the two Plays below: the save restarted the window's readers, and a Play clicked while
-  // one of them holds the admission's lock opens the ownership dialog, which nothing here would
-  // answer.
-  if (!::play(window, reframe_start))
-    return false;
-  for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
-    QTest::qWait(10);
+  // Whether this Play cleans is read from what the Play itself logs, in the window's complete log. The log view
+  // keeps its newest 2,000 lines, so a count of its lines taken before the Play can fall while the Play appends its
+  // own: the planned camera's option is one line more for every launch, and this count fell by one here.
+  bool reframe_cleaned = false;
+  {
+    const auto reframe_log = HStreamWindowTestAccess::captureCompleteLog(window);
+    const auto log_start = window->completeLogText().size();
+    // Through the play() helper, written ::play because this case has a button of that name, here
+    // and at the two Plays below: the save restarted the window's readers, and a Play clicked while
+    // one of them holds the admission's lock opens the ownership dialog, which nothing here would
+    // answer.
+    if (!::play(window, reframe_start))
+      return false;
+    for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
+      QTest::qWait(10);
+    reframe_cleaned = window->completeLogText().mid(log_start).contains("stitching calibration invalidation ");
+  }
   const auto launched_reframe = YAML::LoadFile(config_path.string());
   const auto launched_intent = launched_reframe["hstream_ui"]["stitching_calibration"]["reframe"];
   const bool reframe_launched = expect(
@@ -13054,7 +13258,7 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
           launched_intent["source_generation"].as<std::string>() ==
               saved_intent["source_generation"].as<std::string>() &&
           YAML::Dump(launched_intent["source_image_sha256"]) == YAML::Dump(saved_intent["source_image_sha256"]) &&
-          window->logText().count("stitching calibration invalidation ") == clean_commands_before_reframe &&
+          !reframe_cleaned &&
           HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_RINK_LEVELING_FLOW").isEmpty() &&
           HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_PROJECTION_CROP_FLOW").isEmpty(),
       "Play must rebind the saved view request to a fresh owner without cleaning or reopening accepted geometry");
@@ -27859,6 +28063,11 @@ int main(int argc, char** argv) {
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_JOB_EXPORT_ONLY"))
     return test_job_export() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PLANNED_CAMERA_ONLY"))
+    return test_planned_camera_conflict() && test_planned_camera_written_by_hand() &&
+            test_planned_camera_after_an_unconfirmed_save()
+        ? 0
+        : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PAUSED_PREVIEW_ONLY"))
     return test_paused_preview_command_order() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_RUNTIME_LOG_ONLY"))
@@ -27946,6 +28155,19 @@ int main(int argc, char** argv) {
   const bool crop_flow_only = qEnvironmentVariableIsSet("HSTREAM_UI_TEST_CROP_FLOW_ONLY");
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_cleanup_transaction_protocol()) {
     std::cerr << "test_cleanup_transaction_protocol failed\n";
+    return 1;
+  }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_conflict()) {
+    std::cerr << "test_planned_camera_conflict failed\n";
+    return 1;
+  }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_written_by_hand()) {
+    std::cerr << "test_planned_camera_written_by_hand failed\n";
+    return 1;
+  }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only &&
+      !test_planned_camera_after_an_unconfirmed_save()) {
+    std::cerr << "test_planned_camera_after_an_unconfirmed_save failed\n";
     return 1;
   }
   HStreamWindow window;
