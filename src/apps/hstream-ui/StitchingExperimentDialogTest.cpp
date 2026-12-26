@@ -1647,6 +1647,102 @@ void answer_close_guard(StitchingExperimentDialog& dialog, const char* choice, b
   require(saw_guard && correct_state, "Close guard must default to Cancel and enforce selected-candidate readiness");
 }
 
+// The main window imports a recording by linking to it where it is, so a game
+// it filled holds links under _hockeymon/hstream-ui/<role>/. Add queues such a
+// game's candidates; the same link from anywhere else in private state is not
+// an import, and its refusal names the video and offers no batch.
+void exercise_imported_recordings(const QString& root) {
+  const QString recordings = root + "/imported-recordings";
+  write(recordings + "/left.mp4", "left");
+  write(recordings + "/right.mp4", "right");
+  const QString right = "_hockeymon/hstream-ui/right/right.mp4";
+  const auto imported_game = [&](const QString& name, const QString& left) {
+    const QString game = root + "/" + name;
+    write(
+        game + "/_hockeymon/config.yaml",
+        QString("game:\n  videos:\n    left: [%1]\n    right: [%2]\n").arg(left, right).toUtf8());
+    for (const QString& alias : {left, right}) {
+      require(QDir().mkpath(QFileInfo(game + "/" + alias).absolutePath()), "Cannot create an imported role directory");
+      require(
+          QFile::link(recordings + "/" + QFileInfo(alias).fileName(), game + "/" + alias),
+          "Cannot link an imported recording");
+    }
+    return game;
+  };
+  const auto open = [&](const QString& game) {
+    auto dialog = std::make_unique<StitchingExperimentDialog>(
+        game,
+        "/bin/false",
+        root,
+        root + "/_hockeymon/config.yaml",
+        QProcessEnvironment::systemEnvironment(),
+        100,
+        1,
+        "00:00:00");
+    dialog->show();
+    widget<QCheckBox>(*dialog, "stitchExperimentPreferPlayerFrames")->setChecked(false);
+    return dialog;
+  };
+  {
+    const QString left = "_hockeymon/hstream-ui/left/left.mp4";
+    const QString game = imported_game("imported-recordings-game", left);
+    const auto dialog = open(game);
+    auto* status = widget<QLabel>(*dialog, "stitchExperimentStatus");
+    auto* table = widget<QTableWidget>(*dialog, "stitchExperimentCandidates");
+    const auto queued = [&] {
+      const auto* state = table->rowCount() == 1 ? table->item(0, 5) : nullptr;
+      return state && state->text() == "Queued" &&
+          widget<QLineEdit>(*dialog, "stitchExperimentControlPoints")->isEnabled() &&
+          widget<QPushButton>(*dialog, "startStitchExperimentBatchButton")->isEnabled();
+    };
+    widget<QPushButton>(*dialog, "addStitchExperimentsToBatchButton")->click();
+    // A refusal says why in the status line; either outcome ends the wait.
+    wait_until([&] { return queued() || status->text().startsWith("Could not persist the queued candidates"); }, 30000);
+    // HSTREAM_TEST_SCREENSHOT_DIR keeps a picture of the dialog as Add left it.
+    if (const QString pictures = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR"); !pictures.isEmpty()) {
+      QCoreApplication::processEvents();
+      require(
+          dialog->grab().save(pictures + "/stitch-imported-recordings.png"), "Cannot keep the imported game's picture");
+    }
+    if (!queued())
+      std::cerr << status->text().toStdString() << '\n';
+    require(queued(), "Add must queue a candidate of recordings the main window imported and offer its batch");
+    const auto store = OpenStitchingExperimentStore(game.toStdString());
+    require(store.ok(), "Cannot open the imported game's experiment store");
+    const auto saved = LoadStitchingExperimentStore(*store);
+    require(saved.ok() && saved->experiments.size() == 1, "The imported game's candidate must persist");
+    const auto candidate = saved->experiments[0].workspace.game_directory;
+    for (const QString& alias : {left, right}) {
+      require(
+          std::filesystem::read_symlink(candidate / alias.toStdString()) ==
+              std::filesystem::canonical((recordings + "/" + QFileInfo(alias).fileName()).toStdString()),
+          "A queued candidate must link to the imported recording itself");
+    }
+    dialog->reject();
+    require(wait_until([&] { return !dialog->isVisible(); }, 1000), "The imported game's dialog did not close");
+  }
+  {
+    const QString game = imported_game("linked-elsewhere-game", "_hockeymon/inputs/left.mp4");
+    const auto dialog = open(game);
+    auto* status = widget<QLabel>(*dialog, "stitchExperimentStatus");
+    // A refused Add leaves the editor as it is; the status line says why.
+    widget<QPushButton>(*dialog, "addStitchExperimentsToBatchButton")->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Could not persist the queued candidates"); }, 30000),
+        "A refused Add must report that nothing was queued");
+    require(
+        status->text().contains("must be inside the selected game: _hockeymon/inputs/left.mp4") &&
+            !widget<QPushButton>(*dialog, "startStitchExperimentBatchButton")->isEnabled(),
+        "A link out of the game that the import did not make must be refused by name, with no batch offered");
+    const auto store = OpenStitchingExperimentStore(game.toStdString());
+    require(store.ok(), "Cannot open the refused game's experiment store");
+    const auto saved = LoadStitchingExperimentStore(*store);
+    require(saved.ok() && saved->experiments.empty(), "A refused game must persist no candidate");
+    dialog->reject();
+    require(wait_until([&] { return !dialog->isVisible(); }, 1000), "The refused game's dialog did not close");
+  }
+}
+
 void exercise_queued_reopen(const QString& game, const QString& root) {
   const auto environment = QProcessEnvironment::systemEnvironment();
   {
@@ -5981,6 +6077,11 @@ int main(int argc, char** argv) {
         std::cout << "Stitching experiment source-change checks passed\n";
         return 0;
       }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_IMPORTED_RECORDINGS_ONLY") != 0) {
+        exercise_imported_recordings(fixture.path());
+        std::cout << "Stitching imported-recording checks passed\n";
+        return 0;
+      }
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_MOVED_HISTORY_ONLY") != 0) {
         exercise_moved_history(make_game("moved-history"), fixture.path());
         exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
@@ -5999,6 +6100,7 @@ int main(int argc, char** argv) {
       exercise_generated_matcher(make_game("generated-matcher"), fixture.path());
       exercise_player_queue(make_game("queue"), fixture.path());
       exercise_queued_reopen(make_game("queued-reopen"), fixture.path());
+      exercise_imported_recordings(fixture.path());
       exercise_moved_history(make_game("moved-history"), fixture.path());
       exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
       exercise_restart_remaining_failures(make_game("restart-failures"), fixture.path());
