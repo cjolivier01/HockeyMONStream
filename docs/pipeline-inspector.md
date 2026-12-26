@@ -5,6 +5,12 @@ Refresh to update topology and live state. Refresh preserves your zoom,
 position, and selected node if it still exists in the same pipeline session;
 a new stage or generation clears the old selection and fits the new graph.
 
+Refresh is enabled while a pipeline runs and has announced its inspector
+session. Until then the button is disabled and its tooltip says which of the
+two is missing: "Start the pipeline to inspect its live graph." while nothing
+runs, "Waiting for the live pipeline inspector session…" while a pipeline
+starts. The browser's Refresh follows the same rule.
+
 Click a node or bin background to select it. A bright blue outline and lighter
 fill identify the selection, and the properties pane immediately shows its
 name and path while live values load. Connection lines do not block clicks on

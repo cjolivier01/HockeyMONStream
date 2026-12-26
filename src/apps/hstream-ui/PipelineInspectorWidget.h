@@ -73,6 +73,7 @@ class PipelineInspectorWidget : public QWidget {
   void selectNextSearchMatch();
   void setGraphMaximized(bool maximized);
   void updatePropertyEditor();
+  void updateRefreshAvailability();
   void updateStatus(const QString& text, bool error = false);
   static QByteArray encodeToken(const QString& value);
 
@@ -103,5 +104,6 @@ class PipelineInspectorWidget : public QWidget {
   QTableWidget* property_table_{nullptr};
   QComboBox* property_editor_{nullptr};
   QPushButton* apply_button_{nullptr};
+  QPushButton* refresh_button_{nullptr};
   QToolButton* graph_maximize_button_{nullptr};
 };
