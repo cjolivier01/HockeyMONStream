@@ -28,8 +28,8 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. 20 files carry the tag: 18 C++ sources
-  under `src/apps/apps-common`, `src/apps/hstream-cli` and
+  own license terms. 5 files carry the tag: 3 C++ sources
+  under `src/apps/apps-common` and
   `src/gst-plugins/gst-fieldmask`, and two sample configuration files under
   `configs/deepstream/`. The NVIDIA build compiles
   the tagged sources into the CLI and into what links the same libraries.
@@ -44,18 +44,16 @@ use those copies under the terms they received.
   published Apache-2.0 files. Each opens with its upstream file's notice and
   then says that HockeyMONStream changed it. Sixteen of them carried the tag.
   They are listed under [Files built on NVIDIA's](#files-built-on-nvidias).
-- The two structural configuration files the application parses,
-  `configs/ds_hockey_app_config.yaml` and
-  `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
-  configuration NVIDIA publishes under Apache-2.0. Each opens with that
-  file's notice, says that HockeyMONStream changed it, and then says where
-  its text began, which is not that file. Both carried the tag. They are
-  listed under [Files built on NVIDIA's](#files-built-on-nvidias) too, with
-  that account.
-- Thirteen sources of the NVIDIA application are built on NVIDIA's published
-  Apache-2.0 files in the same way: three helpers, eight of the sample's
-  bins, and the detector's and the tracker's bins. All thirteen carried the
-  tag. They are listed in the same table.
+- Nineteen configuration parsers of the NVIDIA application are built on
+  NVIDIA's published Apache-2.0 sources in the same way: the sixteen YAML
+  parsers and the key-file parser of `src/apps/apps-common`, and the
+  application's own two. Fifteen of them carried the tag and four carried
+  no notice. They are listed with the headers under
+  [Files built on NVIDIA's](#files-built-on-nvidias).
+- Thirteen more sources of the NVIDIA application are built on NVIDIA's
+  published Apache-2.0 files in the same way: three helpers, eight of the
+  sample's bins, and the detector's and the tracker's bins. All thirteen
+  carried the tag. They are listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -68,6 +66,14 @@ use those copies under the terms they received.
   idiom. As far as these comparisons can tell the file holds no text of
   NVIDIA's, so it is taken to be HockeyMONStream's own: it carries no notice
   and the default license applies.
+- The two structural configuration files the application parses,
+  `configs/ds_hockey_app_config.yaml` and
+  `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
+  configuration NVIDIA publishes under Apache-2.0. Each opens with that
+  file's notice, says that HockeyMONStream changed it, and then says where
+  its text began, which is not that file. Both carried the tag. They are
+  listed under [Files built on NVIDIA's](#files-built-on-nvidias) too, with
+  that account.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
@@ -134,7 +140,8 @@ are under this repository's default licence, so the file as a whole is
 each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
 paths are from the root of NVIDIA's repository.
 
-A script holds less of such a file than the file says.
+A script holds less of such a file than the file says, and that is so of
+every file listed here, header and source alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
 build configuration, holds that the file's first comment states Apache-2.0,
 that the comment after it names the upstream path, and that the proprietary
@@ -144,23 +151,42 @@ comment is the upstream file's first comment byte for byte and that the
 recorded hash is that file's. Nothing holds the sentence that says
 HockeyMONStream changed the file, or the words about the changes' licence: a
 second comment cut down to the path passes both. Nothing holds that the file
-named is the right one either. Sixteen of the seventeen headers are built on the file
-of the pinned commit
-that shares the most code with them, by the measure of
+named is the right one either: a file whose comment and whose line of the
+manifest both name another file of the pinned commit, with that file's hash,
+passes both. Sixteen of the seventeen headers are built on the file of the
+pinned commit that shares the most code with them, by the measure of
 `scripts/application_residue.py`, and that was read off its output by hand.
 `deepstream_dsfieldmask.h` shares almost none with any file by that measure.
 It is built on the sample header it was written from, which was found by
-reading the two side by side. Each of the thirteen sources is built on the
-file of the pinned commit that has its name. By the same measure that is the
-file that shares the most code with it, and it is the file the source came
-from: the source's first version in this repository's history is DeepStream
-7.1.0's file of that name, byte for byte for eight of the thirteen and with
-the owner's first changes for five, which was found by comparing the files.
+reading the two side by side. Each of the nineteen parsers and of the
+thirteen other sources is built on the file of the pinned commit that has
+its name. By the same measure that is the file that shares the most code
+with it, and it is the file the source came from: the source's first version
+in this repository's history is DeepStream 7.1.0's file of that name, byte
+for byte for fifteen of the nineteen and for eight of the thirteen, and with
+the owner's first changes for the other four and five, which was found by
+comparing the files.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
 | `configs/ds_hockey_app_config.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `configs/ds_hockey_configure_stitching.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_image_save_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_image_save_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_msgconsumer_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_msgconv_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_msgconv_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_osd_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_osd_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_segvisual_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_segvisual_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_streammux_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_streammux_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` |
+| `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` |
 | `src/apps/apps-common/deepstream_audio_classifier.h` | `src/apps/common/includes/deepstream_audio_classifier.h` |
 | `src/apps/apps-common/deepstream_audio_classifier_bin.cpp` | `src/apps/common/src/deepstream_audio_classifier_bin.c` |
 | `src/apps/apps-common/deepstream_c2d_msg.cpp` | `src/apps/common/src/deepstream_c2d_msg.c` |
@@ -168,6 +194,7 @@ the owner's first changes for five, which was found by comparing the files.
 | `src/apps/apps-common/deepstream_common.cpp` | `src/apps/common/src/deepstream_common.c` |
 | `src/apps/apps-common/deepstream_common.h` | `src/apps/common/includes/deepstream_common.h` |
 | `src/apps/apps-common/deepstream_config.h` | `src/apps/common/includes/deepstream_config.h` |
+| `src/apps/apps-common/deepstream_config_file_parser.cpp` | `src/apps/common/src/deepstream_config_file_parser.c` |
 | `src/apps/apps-common/deepstream_config_file_parser.h` | `src/apps/common/includes/deepstream_config_file_parser.h` |
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
 | `src/apps/apps-common/deepstream_dsexample.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
@@ -191,6 +218,8 @@ the owner's first changes for five, which was found by comparing the files.
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
+| `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` |
 
 Two of the seventeen headers are built on one upstream file,
 `deepstream_dsexample.h`: the header of that name, and
@@ -205,8 +234,15 @@ Fifteen of the headers' sixteen upstream files are the same bytes at
 `deepstream_streammux.h` has one more struct member there. The manifest
 records the pinned commit's file.
 
-The thirteen sources are built on files that are C upstream and are compiled
-here as C++. Eleven of those upstream files are the same bytes at
+Sixteen of the nineteen parsers' upstream files are the same bytes at both
+commits too. `deepstream_config_file_parser.c` has 6 lines more at
+`2a77198174`, and `deepstream_app_config_parser.c` and
+`deepstream_app_config_parser_yaml.cpp` 13 each. The manifest records the
+pinned commit's files. The two key-file parsers are C upstream and are
+compiled here as C++.
+
+The thirteen other sources are built on files that are C upstream and are
+compiled here as C++. Eleven of those upstream files are the same bytes at
 `2a77198174`. `deepstream_streammux.c` sets one more property of the mux
 there, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
 detector. The manifest records the pinned commit's files.
