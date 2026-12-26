@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Five of its
+under "Route 1, if chosen". It is ahead of implementation. Six of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -47,10 +47,10 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `722dd9af8`
+Master has moved since, to `3f82ecd2f`
 when this was last changed, with unit 4 on top of it. Nothing after
 `a565d5625` changes the four shared files, so their counts and line numbers
-hold there too. Of the 70 files measured fifty-one have changed, counted
+hold there too. Of the 70 files measured sixty-four have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
 of December 24, 2026 changed `A/WebRtcSignaling.cpp`: this document's
@@ -70,8 +70,11 @@ counts for the nineteen hold but for those two lines, which the tables
 count as earlier-only and which are the base's text now, and each of
 their lines stands twelve lines lower than it did, twenty-four in the four
 that carried no notice, and thirteen between the two places of the
-declaration that moved in the consumer's parser. The other 19 are as they
-were. The tables stay as they were
+declaration that moved in the consumer's parser.
+[Unit 5](#unit-5-rebuild-the-helpers-and-small-bins) gave thirteen more
+sources the two comments and took the notice off `A/WebRtcSignaling.cpp`;
+its section says what that changed in them. The other 6 are as they were.
+The tables stay as they were
 measured then, each with its commit and its rule above it; the script that
 unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under
@@ -1973,8 +1976,9 @@ by `cmp`. Then a normal build: the outputs that hold a changed object
 differ and no other, and a changed object differs in immediates alone.
 
 Checks: `--check` with 36 `rebuilt` lines, unit 3's seventeen and these
-nineteen. 22 files carry the tag. The licence check passes scratch ROCm
-targets that name the nineteen.
+nineteen, and 49 with unit 5's thirteen beside them. 22 files carry the
+tag after this unit alone, and 8 with unit 5. The licence check passes
+scratch ROCm targets that name the nineteen.
 
 Gate: as measured above, on x86-64 and in the Jetson configuration. The
 ROCm set, which compiles none of these yet.

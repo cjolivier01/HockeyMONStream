@@ -54,10 +54,10 @@ use those copies under the terms they received.
   application's own two. Fifteen of them carried the tag and four carried
   no notice. They are listed with the headers under
   [Files built on NVIDIA's](#files-built-on-nvidias).
-- Thirteen sources of the NVIDIA application are built on NVIDIA's published
-  Apache-2.0 files in the same way: three helpers, eight of the sample's
-  bins, and the detector's and the tracker's bins. All thirteen carried the
-  tag. They are listed in the same table.
+- Thirteen more sources of the NVIDIA application are built on NVIDIA's
+  published Apache-2.0 files in the same way: three helpers, eight of the
+  sample's bins, and the detector's and the tracker's bins. All thirteen
+  carried the tag. They are listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -133,7 +133,7 @@ each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
 paths are from the root of NVIDIA's repository.
 
 A script holds less of such a file than the file says, and that is so of
-every file listed here, header and parser alike.
+every file listed here, header and source alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
 build configuration, holds that the file's first comment states Apache-2.0,
 that the comment after it names the upstream path, and that the proprietary
@@ -150,12 +150,14 @@ pinned commit that shares the most code with them, by the measure of
 `scripts/application_residue.py`, and that was read off its output by hand.
 `deepstream_dsfieldmask.h` shares almost none with any file by that measure.
 It is built on the sample header it was written from, which was found by
-reading the two side by side. Each of the thirteen sources is built on the
-file of the pinned commit that has its name. By the same measure that is the
-file that shares the most code with it, and it is the file the source came
-from: the source's first version in this repository's history is DeepStream
-7.1.0's file of that name, byte for byte for eight of the thirteen and with
-the owner's first changes for five, which was found by comparing the files.
+reading the two side by side. Each of the nineteen parsers and of the
+thirteen other sources is built on the file of the pinned commit that has
+its name. By the same measure that is the file that shares the most code
+with it, and it is the file the source came from: the source's first version
+in this repository's history is DeepStream 7.1.0's file of that name, byte
+for byte for fifteen of the nineteen and for eight of the thirteen, and with
+the owner's first changes for the other four and five, which was found by
+comparing the files.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
@@ -229,8 +231,8 @@ commits too. `deepstream_config_file_parser.c` has 6 lines more at
 pinned commit's files. The two key-file parsers are C upstream and are
 compiled here as C++.
 
-The thirteen sources are built on files that are C upstream and are compiled
-here as C++. Eleven of those upstream files are the same bytes at
+The thirteen other sources are built on files that are C upstream and are
+compiled here as C++. Eleven of those upstream files are the same bytes at
 `2a77198174`. `deepstream_streammux.c` sets one more property of the mux
 there, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
 detector. The manifest records the pinned commit's files.
