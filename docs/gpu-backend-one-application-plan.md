@@ -1238,14 +1238,24 @@ batch library, which is the pinned one in a ROCm build.
 What the call does without that camera was measured for one camera on a
 numbered bus, on rocky under ROCm and on meshy under CUDA. Both have
 GStreamer 1.28.2 with its plugins, no `nvarguscamerasrc` and no `i2cset`.
-As the hosts are, it returns `INTERNAL: Could not focus camera` after 35.0
-seconds: OpenCV spends 30 of them on the camera's pipeline, and then the
-lens write fails. With an `i2cset` that only succeeds, it returns `OK` after
-100.0 seconds: OpenCV reports the capture open, no frame comes, the library
-prints `Failed to capture frame.` and returns success. The two hosts gave
-the same lines and the same times, from the one source. `Unable to open
-camera` is what it returns where GStreamer has no plugin at all, which is
-how its test runs it.
+There are four cases, by whether the lens write succeeds and whether
+GStreamer has any plugin:
+
+| GStreamer | The lens write | The call returns | After |
+| --- | --- | --- | ---: |
+| Its plugins, as the hosts are | fails: no `i2cset` | `INTERNAL: Could not focus camera` | 35.0 s |
+| Its plugins | succeeds: an `i2cset` that only exits 0 | `OK` | 100.0 s |
+| No plugin at all | fails | `INTERNAL: Could not focus camera` | 0.0 s |
+| No plugin at all | succeeds | `INTERNAL: Unable to open camera` | 0.0 s |
+
+The lens write comes first: where it fails the call says so and never looks
+at the capture. With plugins OpenCV spends 30 seconds on the camera's
+pipeline before that write, and where the write succeeds it reports the
+capture open, no frame comes, the library prints `Failed to capture frame.`
+at 95 seconds and returns success at 100. With no plugin, which is how the
+library's test runs it, OpenCV cannot make the pipeline and the answer comes
+at once. The two hosts gave the same answers and the same times in all four
+cases, from the one source.
 
 1. **`common:utils`** stays one library under its label, and its `srcs`,
    `hdrs` and `deps` select on the backend. NVIDIA's branch of each is the
@@ -1261,7 +1271,10 @@ how its test runs it.
 2. **`scoreboard:source_segment_clock` and `//src/libs/camera`** lose the
    kind and nothing else. So does `camera:auto_focus_main`: its source calls
    the library and names nothing of NVIDIA's, which is what the rule for an
-   executable goes by. What it focuses is a Jetson's CSI camera.
+   executable goes by. What it focuses is a Jetson's CSI camera. On either
+   backend it has to be given the bus with `-i`: without it the program ends
+   `Could not determine i2c bus for /dev/device0`, because the function that
+   should find the bus returns none on every path.
 3. **Tests.** `video_bitrate_test`, `watchdog_budget_test` and
    `video_bit_depth_test` named `common:utils` and lose the kind with it.
    `source_segment_clock_test` and `auto_focus_test` are new, because
@@ -1284,8 +1297,9 @@ ROCm. Every output of the base is byte-identical at the head in all three,
 but for `TempFile.h` itself, which Bazel links into the output tree.
 The head adds the three tests on NVIDIA, and under ROCm the three libraries,
 `auto_focus_main` and the six tests as well. Two builds in separate output
-roots are not comparable this way: they differ in objects whatever the
-commit. That nothing an NVIDIA or an AMD build ships differs is also the proof
+roots are not comparable this way: the kernels' objects and the runfiles
+manifests, among others, differ between two roots whatever the commit.
+That nothing an NVIDIA or an AMD build ships differs is also the proof
 that nothing runs slower. The target kinds hold in both configurations. A
 scratch ROCm target that includes the three headers links all twelve names
 and runs.

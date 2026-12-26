@@ -1704,17 +1704,22 @@ application replaces both:
 - **`parseMediaCtlOutput` reads an entity's number before one is set.**
   `src/libs/camera/MediaCtl.cpp` declares its current entity without an
   initializer and tests `currentEntity.id != 0` at the first entity of a
-  listing, so a listing can come back with an entity nobody listed in front.
-  Nothing uses the answer: its one caller, `findI2CBusForVideoDevice`, drops
-  it and returns no bus, and only `auto_focus_main` calls that. Seen while
-  the camera library got its test in unit 10 of the plan, and left: the test
-  does not call it, and a change to that source would change NVIDIA's object.
+  listing (line 29) and again after the last line (line 62), which is the
+  first read for a listing with no entity, as `media-ctl` gives where there
+  is no media device. So a listing can come back with an entity nobody
+  listed. Nothing uses the answer: its one caller,
+  `findI2CBusForVideoDevice`, drops it and returns no bus on every path.
+  `auto_focus_main`, the one program that calls that, therefore ends
+  `Could not determine i2c bus for /dev/device0` with exit status 2 unless
+  it is given `-i`, on either backend. Seen while the camera library got
+  its test in unit 10 of the plan, and left: the test does not call it, and
+  a change to that source would change NVIDIA's object.
 - **`auto_focus_cameras` can return success without a camera.** On a host
   with GStreamer's plugins, no `nvarguscamerasrc` and an `i2cset` that only
-  succeeds, OpenCV reports the capture open, no frame comes, and after 100
-  seconds the call prints `Failed to capture frame.` and returns `OK`. On
-  the same host without an `i2cset` it returns `Could not focus camera`
-  after 35 seconds. Measured on both backends for unit 10 of the plan, and
+  succeeds, OpenCV reports the capture open, no frame comes, the call prints
+  `Failed to capture frame.` at 95 seconds and returns `OK` at 100. On the
+  same host without an `i2cset` it returns `Could not focus camera` after
+  35 seconds. Measured on both backends for unit 10 of the plan, and
   left: whether success is right there is not that unit's to settle, the
   application calls it only for a CSI source, and a change to
   `AutoFocus.cpp` would change NVIDIA's object.

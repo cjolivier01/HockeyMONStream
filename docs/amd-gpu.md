@@ -366,8 +366,9 @@ application does, at the plan's unit 22. `watchdog_budget_test`,
 and so do `source_segment_clock_test` and `auto_focus_test`, which came with
 the unit. `camera:auto_focus_main` builds for both as well: its source calls
 the library and names nothing of NVIDIA's. What it focuses is a Jetson's CSI
-camera, and [the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
-says what the library's call does on a host without one.
+camera, it has to be given the bus with `-i`, and
+[the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
+says what the library's call does on a host without that camera.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
