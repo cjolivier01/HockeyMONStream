@@ -45,7 +45,7 @@ repository is under two licences, then the Creative Commons Attribution 4.0
 text; the Apache License 2.0, under which NVIDIA publishes the DeepStream
 files the application is built on, starts at its line 404. The
 Debian package carries the same three beside its copyright file. The
-uninstaller deletes every file the installer wrote: the three under
+uninstaller deletes every file the installer wrote there: the three under
 `third_party` before it removes `third_party\deepstream` and then
 `third_party`, and all of them before it removes the install directory, which
 goes only when nothing else is in it.
@@ -143,8 +143,9 @@ make windows-installer WINDOWS_INSTALLER_VERSION=v0.2.0 \
 ```
 
 `scripts/nsis_installer_strings.py INSTALLER.exe` prints the texts compiled
-into an installer. With `--files` it prints the commands that write or remove
-a file instead, as the compiler stored them, for the installer and for the
+into an installer. With `--files` it prints instead the `SetOutPath`,
+`CreateDirectory`, `File`, `WriteUninstaller`, `Delete` and `RMDir`
+instructions as the compiler stored them, for the installer and for the
 uninstaller it carries.
 
 The output is written under `dist/windows/`. A build signs and timestamps the
@@ -199,20 +200,28 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
 - `//scripts:make_windows_installer_test` runs the builder with stand-ins for
   its tools, both ways of writing each option and the release's own `make`
   invocation, and reads the texts of both branches of the NSIS block. It also
-  runs the script's file commands over an empty directory, as text. The
-  installer has to write its nine files and no other, each from its own
-  source, the five licence texts each under its path in the repository. The
-  uninstaller's `Delete` and `RMDir` lines, run over that, have to leave
-  nothing, the install directory included. A path written with a `/` is
-  refused, because NSIS takes the `/` out of a directory's name, and so is a
-  command written with a flag. Where `makensis`, `rsvg-convert` and `icotool`
-  are installed the test also compiles the installer, reads its texts back,
-  and compares the file commands the compiler stored, the uninstaller's too,
-  with the script's. So a line the compiler leaves out (inside `!if 0` or a
-  comment, or in a function nothing calls) fails only where the test
-  compiles. A line that a jump skips when the installer runs (`Goto`, an
-  `${If}` that is false) passes everywhere: only running the installer shows
-  it.
+  runs the script's file commands over an empty directory, as text:
+  `SetOutPath`, `CreateDirectory`, `File`, `WriteUninstaller`, `Delete` and
+  `RMDir`. The installer has to write its nine files and no other, each from
+  its own source, the five licence texts each under its path in the
+  repository. The uninstaller's `Delete` and `RMDir` lines, run over that,
+  have to leave nothing, the install directory included. What the test cannot
+  follow as NSIS runs it is refused, sound or not: a path written with a `/`,
+  because NSIS takes the `/` out of a directory's name; a file command in
+  another form than the script's own, `RMDir /r` among them, or inside a
+  function; anything the uninstaller makes; anything the installer removes
+  outside the Start menu; a `File` under a name with a directory in it. Where
+  `makensis`, `rsvg-convert` and `icotool` are installed the test also
+  compiles the installer, reads its texts back, and compares the file commands
+  under the install directory that the compiler stored, the uninstaller's
+  too, with the script's. So a line the compiler leaves out (inside `!if 0` or
+  a comment) fails only where the test compiles: run it where NSIS is
+  installed after a change to the script's file commands. Three things pass
+  everywhere. A line that a jump skips when the installer runs (`Goto`,
+  `Return`, an `${If}` that is false, a section nothing selects): only
+  running the installer shows it. A file made by another command (`Rename`,
+  `CopyFiles`, `FileOpen`). And the Start menu's `Delete`, `CreateDirectory`
+  and `RMDir` lines, which are read and held by nothing.
 - `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
   `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
   Debian installer's own `--check-artifacts` and
