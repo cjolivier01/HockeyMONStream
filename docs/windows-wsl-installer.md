@@ -222,10 +222,12 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
   that case's name, and the case is then rewritten with the line.
 
   It does not follow everything NSIS can spell, and is not meant to: a file
-  command in a function or a macro that is not its line's first word; what an
-  `!include` brings; the order in which sections run and whether one runs; a
-  line that is skipped when the installer runs (an `${If}` that is false, a
-  `MessageBox` that jumps).
+  command in a function or a macro that is not its line's first word; a
+  command there that is none of the six and moves or makes a file all the
+  same (`Rename`, `CopyFiles`, `FileOpen`); what an `!include` brings; the
+  order in which sections run and whether one runs; a line that is skipped
+  when the installer runs (an `${If}` that is false, a `MessageBox` that
+  jumps).
 
   Where `makensis`, `rsvg-convert` and `icotool` are installed the test also
   compiles the installer, reads its texts back, and compares what the
@@ -236,10 +238,12 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
   a change to the script's file commands. A command with another path is on
   neither side: one under `$OUTDIR` or `$TEMP`, and the Start menu's. So a
   `Delete "$OUTDIR\LICENSING.md"` written in quotes in a function that the
-  install section calls passes both halves. Of the Start menu's `Delete`,
-  `CreateDirectory` and `RMDir` lines the first half holds the form: a flag,
-  a function and a `CreateDirectory` in the uninstaller are refused. Neither
-  half holds that they are there, or where.
+  install section calls passes both halves. So does a
+  `Rename "$INSTDIR\LICENSING.md" "$INSTDIR\LICENSING.txt"` there, whatever
+  its path: the compiled half reads the six commands and no other. Of the
+  Start menu's `Delete`, `CreateDirectory` and `RMDir` lines the first half
+  holds the form: a flag, a function and a `CreateDirectory` in the
+  uninstaller are refused. Neither half holds that they are there, or where.
 - `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
   `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
   Debian installer's own `--check-artifacts` and

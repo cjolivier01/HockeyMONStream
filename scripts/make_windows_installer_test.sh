@@ -221,15 +221,18 @@ expected_writes="$(
 # section named "Uninstall".  A File has the file it takes after a tab.
 #
 # This reads the script a line at a time, in the order the lines are written,
-# and takes a command for a line's first word.  What it cannot read that way
-# stays behind a mark that no expectation matches.  Behind "?": one of the six
-# in another form than this script's own (a flag, another spelling of the
-# command), and one inside a function or a macro, which runs where it is
-# called or inserted.  Behind "!": a line of a section that begins with none
-# of the six and with no word of the list below.  The list is what the two
-# sections hold besides the six, and no line that begins so carries a file
-# command.  A label in front of a command, a command in quotes or behind a
-# symbol or ${IfThen}, !insertmacro and !if do not begin so.
+# and takes a command for a line's first word.  Two kinds of line stay behind
+# a mark that no expectation matches, and no other line is marked.  Behind
+# "?": a line whose first word is one of the six, when it is in another form
+# than this script's own (a flag, another spelling of the command) or stands
+# inside a function or a macro, which runs where it is called or inserted.
+# Behind "!": a line of a section whose first word is none of the six and no
+# word of the list below.  The list is what the two sections hold besides the
+# six, and no line that begins so carries a file command.  A label in front
+# of a command, a command in quotes or behind a symbol or ${IfThen},
+# !insertmacro and !if do not begin so: in a section they are marked.  In a
+# function or a macro they get no mark, and neither does a command there
+# that is none of the six, such as Rename: this does not see those.
 file_commands() {
   awk '
     BEGIN {
