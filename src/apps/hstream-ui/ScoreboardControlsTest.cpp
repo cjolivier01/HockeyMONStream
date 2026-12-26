@@ -661,7 +661,7 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
     Check(
         home->currentData() == "HOME" && home->findData(club) >= 0 &&
             Find<QComboBox>(picker, "scoreboardAwayTeam")->currentData() == "AWAY",
-        "Game switch kept the previous game’s draft or lost the global catalog");
+        "Game switch kept the previous game’s draft or lost the saved teams");
     DialogButton(picker, QDialogButtonBox::Cancel)->click();
   });
   Write(catalog, "not JSON");

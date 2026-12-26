@@ -130,7 +130,8 @@ struct HStreamWindowTestAccess {
         w.preview_tabs_->setCurrentIndex(i);
     for (auto* tabs : w.findChildren<QTabWidget*>())
       for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->tabText(i) == controls)
+        // A tab that shows an ampersand holds two: "Color && Precision".
+        if (tabs->tabText(i).replace("&&", "&") == controls)
           tabs->setCurrentIndex(i);
     QTest::qWait(100);
   }
