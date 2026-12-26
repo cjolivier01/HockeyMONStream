@@ -3208,8 +3208,9 @@ Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
 rule of the table, each behaviour of the recorder and each session file has
 a case; everything the table lets through has two kept recordings that show
-why; and single edits of the tool, of the table and of every session file
-are each run against the test, under the host's limits.
+why; and 1,144 single edits each fail a case: 305 of the tool, 219 of the
+table, every one a table the reader accepts, and 620 of the sixteen session
+files, beside 39 more that the tool refuses to read.
 
 Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
 in the Jetson configuration.
