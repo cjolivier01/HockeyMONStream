@@ -178,7 +178,9 @@ class QtSource:
     given help anywhere else, and a table line whose control it never sees
     built. It reads statements, not the program: help reached through a
     variable, a loop or a lookup, a statement under a condition and a label
-    changed later with setText are not seen. The comparison of what Qt
+    changed later with setText are not seen, and a control that a function
+    builds and names from its arguments is taken from the help table as it
+    stands, whatever that function gives it. The comparison of what Qt
     shows with what the browser shows is what finds those.
     """
 
@@ -196,7 +198,8 @@ class QtSource:
     }
     TEXT_CLASSES = ("QCheckBox", "QPushButton", "QRadioButton", "QLabel", "QGroupBox")
     # Controls of the help table that a function builds and names from its
-    # arguments, where no statement of the file names them.
+    # arguments, where no statement of the file names them: their table line
+    # is taken unchecked.
     NAMED_BY_FUNCTION = re.compile(r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle")
 
     def __init__(self, path):

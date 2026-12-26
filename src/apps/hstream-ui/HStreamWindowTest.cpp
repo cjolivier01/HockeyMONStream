@@ -27482,8 +27482,9 @@ int main(int argc, char** argv) {
     }
     if (!expect(count >= 19, "The main and both stage tab bars must be checked"))
       return 1;
-    // A tab is drawn without its mnemonic marks. The Stitched tab that shows an ampersand holds two; this
-    // run, which starts nothing, holds what test_pipeline_buttons holds after a whole session.
+    // A tab is drawn without its mnemonic marks. The Stitched tab that shows an ampersand holds two. This
+    // mode ends here, before the stop-protocol checks and the session in which test_pipeline_buttons
+    // holds the same text; the seek, scoreboard proposal and telemetry admission checks above still run.
     if (!expect(shown.count("Color & Precision") == 1, "The Stitched tab must read Color & Precision as displayed"))
       return 1;
     const QString screenshot = qEnvironmentVariable("HSTREAM_UI_ICON_SCREENSHOT");
