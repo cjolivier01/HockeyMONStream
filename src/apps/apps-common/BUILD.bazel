@@ -1,7 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
-load("//bazel:source_partition.bzl", "source_partition_test")
+load("//bazel:source_partition.bzl", "source_partition")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 
@@ -1027,26 +1027,15 @@ APPS_COMMON_NVIDIA = [
     "deepstream_tracker_bin.cpp",
 ]
 
-# The directory's sources that the library had.
+# The directory's sources that the library had. Each is in the srcs of
+# exactly one of the three targets that hold sources: source_partition, below
+# them, stops the load otherwise.
 APPS_COMMON_SOURCES = glob([
     "deepstream-yaml/*.cpp",
     "deepstream_*.cpp",
 ]) + [
     "NativeSinkSchema.cpp",
     "ProgramTrackColors.cpp",
-]
-
-# Each of them is in exactly one of the three lists. A link does not say so:
-# it takes the first of two definitions, and nothing asks for a source that
-# defines no symbol. This holds the lists, on either backend and before
-# anything is built; :deepstream_apps_sources_test holds the targets.
-[
-    fail("%s is in %d of the three lists of deepstream_apps_common's sources: it belongs in one" % (source, len(lists)))
-    for source, lists in [
-        (source, [name for name in APPS_COMMON_PARSERS + APPS_COMMON_BINS + APPS_COMMON_NVIDIA if name == source])
-        for source in APPS_COMMON_SOURCES
-    ]
-    if len(lists) != 1
 ]
 
 # The library's headers, in the order it named them. The old label publishes
@@ -1215,24 +1204,17 @@ cc_library(
     ]),
 )
 
-# What the lists say, read from the targets as Bazel configured them: a source
-# in the srcs of two of them or of none, or one a target compiles beside its
-# list, fails this test. A ROCm build has the two parts that hold sources and
-# leaves NVIDIA's six alone.
-source_partition_test(
-    name = "deepstream_apps_sources_test",
+# A source of the library is in the srcs of exactly one of the three, as the
+# rules above were given them and on either backend. A link does not say so:
+# it takes the first of two definitions, and nothing asks for a source that
+# defines no symbol.
+source_partition(
     parts = [
-        ":deepstream_apps_parsers",
-        ":deepstream_apps_bins",
-    ] + select({
-        "//:use_hip": [],
-        "//conditions:default": [":deepstream_apps_common"],
-    }),
+        "deepstream_apps_parsers",
+        "deepstream_apps_bins",
+        "deepstream_apps_common",
+    ],
     sources = APPS_COMMON_SOURCES,
-    elsewhere = select({
-        "//:use_hip": APPS_COMMON_NVIDIA,
-        "//conditions:default": [],
-    }),
 )
 
 cc_binary(
