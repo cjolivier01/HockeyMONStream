@@ -1806,9 +1806,11 @@ line took 9.2's text. What building it showed:
   of the sixteen, and 119 in `deepstream_dsfieldmask.h`. The unit's
   description lists each by file and line. Three things are to be read
   with that list. It over-counts: a listed line holds a token of the
-  file's first version, and by `git blame` through the joined history 25 of
-  the 131 were last written by a later commit, 22 of them in
-  `deepstream_dsfieldmask.h`, so 106 are the first commit's by blame. Of
+  file's first version, and by `git blame` with its default options,
+  through the joined history, 25 of the 131 were last written by a later
+  commit, 22 of them in `deepstream_dsfieldmask.h`, so 106 are the first
+  commit's by blame. With `-w -M`, the options the pin's README counts
+  with, they are 23 and 21. Of
   the header's 119, 28 are a sample header's declarations with the names
   changed, 31 are whole lines the pinned commit has, `};` twelve times
   among them, and 60 are the rest. And the script sees no comment and no
