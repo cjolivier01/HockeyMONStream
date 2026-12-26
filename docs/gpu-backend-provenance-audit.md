@@ -51,6 +51,14 @@ first, shows it for the rest: see the end of this section. Since December
 commit's own files and carry that commit's Apache-2.0 notice, the version
 header among them
 ([unit 2 of the plan](gpu-backend-one-application-plan.md#unit-2-replace-the-thirteen-and-the-version-header)).
+Sixteen more, all headers, no longer carry the tag since
+[unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
+each is built on a file of that commit and opens with that file's notice.
+Fourteen more, all sources, no longer carry it since
+[unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins):
+thirteen are built on their files of that commit, and `WebRtcSignaling.cpp`
+carries no notice, because it was found to share with NVIDIA's sample only
+lines any C file can have.
 The counts below are of the 62 that were tagged before. What the files
 showed by themselves:
 
@@ -245,6 +253,57 @@ every untagged file it lists: each has all of its runs in its counterpart in
 all four releases, which was proprietary in 7.1 and 8.0 and is Apache-2.0 in
 9.1.1 and 9.2. The text here is 9.2's, not a descendant of the earlier one.
 The fourteenth, the version header, is too short to make a row.
+Unit 3 changed seventeen headers the same day. Each is built on a file of
+the pinned 9.2 commit: it opens with that file's Apache-2.0 notice,
+unchanged, and then says that it was changed here and from which file, and
+[LICENSING.md](../LICENSING.md#files-built-on-nvidias) lists them. Sixteen
+of the seventeen were tagged and one, `deepstream_sources.h`, carried no
+notice. Their text is what it was: the report's shares for them do not
+move, and it follows the ones that were tagged through the releases now.
+The report gives Apache-2.0 as such a file's own notice, which is the notice
+it opens with. The file as a whole is `Apache-2.0 AND GPL-3.0-or-later`, and
+`LICENSING.md` is where that is stated.
+Sixteen of the seventeen are built on the file this audit's measure finds
+closest. The seventeenth, `deepstream_dsfieldmask.h`, is not. The closest
+file of the pinned commit shares 2% of its runs, so the measure, and the
+plan after it, took it to have no upstream file. Unit 3's review read it
+beside DeepStream 7.1's `deepstream_dsexample.h`: its first version opens
+with that header's notice, has its five comment lines word for word, and
+declares its structures and its function under other names. A changed name
+ends every run of ten tokens, so the measure could not see it. It is built
+on that file. That is the plan's own choice: it is not one of the ten and
+rests on no word of the owner's, and it is his to overrule. What the
+history cannot show being written in those seventeen is listed, line by
+line, in that unit's description.
+Unit 5 changed fourteen sources the same day. Thirteen are built on their
+files of the pinned 9.2 commit, `src/apps/common/src/NAME.c`, in the way the
+headers are, and [LICENSING.md](../LICENSING.md#files-built-on-nvidias)
+lists them. All thirteen were tagged. Each came into this repository as
+7.1.0's file of that name, eight of them byte for byte and five with the
+owner's first changes, so each is built on the file it came from, which is
+also the file this audit's measure finds closest. The commit that brought
+them, `c84a55097` of February 28, 2025, is a move out of the owner's earlier
+repository, which is private. Its history shows each of the thirteen
+arriving with its import of the 7.1 SDK on November 28, 2024, byte for byte
+the release's file, and nine commits of his changing the five before the
+move. The fourteenth,
+`WebRtcSignaling.cpp`, was split out of the sink bin on master and took the
+sink bin's notice with it. After what unit 3's review found in
+`deepstream_dsfieldmask.h`, it was read beside the sample's sink bin in all
+four releases, by whole lines with strings and comments kept and with every
+name replaced by one placeholder. Besides the notice it had been given, it
+shares with that file only lines any C file can have: `}`, `} else {`,
+`else`, `#endif`, `#else`, `return TRUE;`, `return FALSE;`, `NULL);` and
+`break;`, with one `(void)user_data;` in its first version and one
+`#include <unistd.h>` now. Two passages follow a sample's shape without its
+lines, the end of `Start` and a JSON-GLib parse; the plan's unit 5 says how.
+The earlier repository has no file of that name in any commit, and its tree
+mentions WebRTC nowhere, at the move or at its tip. The file lost the tag
+and carries no notice of its own, as the plan's own choice and the owner's
+to overrule. What
+the history cannot show being written in those fourteen is listed, line by
+line, in that unit's description, with the lines the measure cannot see
+because it empties strings and reads no comment.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

@@ -437,6 +437,45 @@ exports_files(
     visibility = ["//third_party/deepstream:__pkg__"],
 )
 
+# This repository's files that are built on NVIDIA's: third_party/deepstream/MANIFEST
+# records each one's base at the pinned commit with a `rebuilt` line, and the file
+# opens with its base's notice and then a comment that names the base. The pin's
+# file group names them so that its check can read them.
+exports_files(
+    [
+        "deepstream_audio_classifier.h",
+        "deepstream_audio_classifier_bin.cpp",
+        "deepstream_c2d_msg.cpp",
+        "deepstream_c2d_msg_util.cpp",
+        "deepstream_common.cpp",
+        "deepstream_common.h",
+        "deepstream_config.h",
+        "deepstream_config_file_parser.h",
+        "deepstream_config_yaml.h",
+        "deepstream_dsexample.cpp",
+        "deepstream_dsexample.h",
+        "deepstream_dsfieldmask.h",
+        "deepstream_gie.h",
+        "deepstream_osd_bin.cpp",
+        "deepstream_perf.cpp",
+        "deepstream_perf.h",
+        "deepstream_primary_gie.h",
+        "deepstream_primary_gie_bin.cpp",
+        "deepstream_secondary_gie.h",
+        "deepstream_secondary_gie_bin.cpp",
+        "deepstream_secondary_preprocess.cpp",
+        "deepstream_secondary_preprocess.h",
+        "deepstream_sinks.h",
+        "deepstream_sources.h",
+        "deepstream_streammux.cpp",
+        "deepstream_streammux.h",
+        "deepstream_tiled_display_bin.cpp",
+        "deepstream_tracker.h",
+        "deepstream_tracker_bin.cpp",
+    ],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)
+
 # The SDK's demux source with this repository's patch: from the installed SDK
 # on NVIDIA, from the pinned copy on AMD.
 cc_library(
