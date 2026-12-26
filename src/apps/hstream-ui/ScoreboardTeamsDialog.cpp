@@ -429,7 +429,7 @@ std::optional<ScoreboardTeams> PickScoreboardTeams(
   auto* add = new QPushButton(action_icon(ActionIcon::Add), "Add team…");
   add->setObjectName("scoreboardAddTeamButton");
   add->setAutoDefault(false);
-  add->setToolTip("Save a new name, text color and optional logo in the global team catalog.");
+  add->setToolTip("Save a new name, text color and optional logo in the catalog shared by all games.");
   catalogActions->addWidget(add);
   auto* edit = new QPushButton(action_icon(ActionIcon::Apply), "Edit team…");
   edit->setObjectName("scoreboardEditTeamButton");
