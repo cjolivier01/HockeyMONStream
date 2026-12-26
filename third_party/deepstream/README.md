@@ -523,9 +523,10 @@ commit wrote as the first version has it elsewhere. For a file that began
 outside the history, text its first commit carried in from another measured
 file is looked for where that file's first version has it, and that file is
 named. Of a configuration file, whose comment lines the measure leaves out,
-the list has the comment lines that stand in the file's first version and
-in no configuration file of a release. A unit of the plan gives both lists
-in its pull request's description.
+the list has the comment lines that say something, that stand in the file's
+first version and that no configuration file of a release has as a comment
+line. A unit of the plan gives both lists in its pull request's
+description.
 
 **A source** is measured by runs of ten code tokens, the measure of
 `scripts/sdk_provenance_report.py`, whose tokenizer the script imports. A
@@ -696,13 +697,21 @@ figures are of the 72 listed files, measured with `--upstream`.
   in it only for a file that began outside the history, whose first commit
   carried the line in. It holds a source to the releases' sources and a
   configuration file's comment lines to the releases' configuration files,
-  and to no file of another kind. A statement of the first version that a
-  later commit changed is followed only by the lines the commit left where
-  they were. A line of it that was also moved, or laid out otherwise, is
-  found only if it stands in the first version and in no release by itself:
-  `GST_ELEMENT_NAME(elem2),` at `deepstream_dsfieldmask.cpp:100` is not, in
-  a call that a later commit changed and moved to the head of the file,
-  and a list that pairs statements by their likeness has it.
+  and to no file of another kind. Of a configuration file it takes the
+  comment lines that say something, and it holds one to the releases'
+  comment lines alone. So a row of `#` is in no list, and a release's line
+  behind a `#`, as `# rows: 2` is, is listed though a release has the line
+  without the `#`. A list made by hand can decide both otherwise: unit 7's
+  list of `ds_hockey_configure_stitching.yaml` has six rows of `#` that
+  are not here, and sets aside six lines of the second kind that are here.
+
+  A statement of the first version that a later commit changed is followed
+  only by the lines the commit left where they were. A line of it that was
+  also moved, or laid out otherwise, is found only if it stands in the
+  first version and in no release by itself: `GST_ELEMENT_NAME(elem2),` at
+  `deepstream_dsfieldmask.cpp:100` is not, in a call that a later commit
+  changed and moved to the head of the file, and a list that pairs
+  statements by their likeness has it.
 
   A statement, to the list, ends at a `;` or at a brace that no parenthesis
   holds, and a line that begins with `#` is one with the lines that

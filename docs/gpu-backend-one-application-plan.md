@@ -3039,16 +3039,21 @@ planned. What building it showed:
   measured by its lines that are not comments, each whole with its value, so
   no line that says something is left out, and every line that begins with
   `#` is. Since [unit 1b](#unit-1b-the-two-scripts-hardened) the script's
-  second list has a configuration file's comment lines that stand in its
-  first version and in no configuration file of a release: eight of the
-  first file, which are the five here and the three the description sets
-  aside, and the 68 of the second. Five comment lines of the first file
-  stand in its first version and in no file of the pinned commit or of the
-  three earlier releases' `sources`: four of them are lines of the 7.1.0
-  sample itself, and one, `# width: 2048`, is in no file of NVIDIA's that
-  was read. The second file has 68 such lines: two were in the first file's
-  first version, and 66 were written into the first file by later commits
-  before the copy. The unit's description lists all of them.
+  second list has a configuration file's comment lines that say something,
+  that stand in its first version and that no configuration file of a
+  release has as a comment: eight of the first file, which are the five
+  here and the three the description sets aside, and 68 of the second,
+  which are 62 of the description's 68 and the six it sets aside. A line
+  set aside is a release's line behind a `#`, the same text once the `#` is
+  taken out, and no release has it as a comment. The six of the
+  description's 68 that the script leaves out are rows of `#` alone, which
+  say nothing. Five comment lines of the first file stand in its first
+  version and in no file of the pinned commit or of the three earlier
+  releases' `sources`: four of them are lines of the 7.1.0 sample itself,
+  and one, `# width: 2048`, is in no file of NVIDIA's that was read. The
+  second file has 68 such lines: two were in the first file's first
+  version, and 66 were written into the first file by later commits before
+  the copy. The unit's description lists all of them.
 - **Nothing below the comments changed.** The bytes below the three comments
   are the bytes that were below the old notice. yaml-cpp, the parser the
   application loads the file with, gives the same nodes in the same order
