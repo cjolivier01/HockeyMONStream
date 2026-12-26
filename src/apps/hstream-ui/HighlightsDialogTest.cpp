@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
   const QString game_dir = temporary.filePath("test-game");
   if (!QDir().mkpath(game_dir))
     return 1;
-  const QString program_archive = QDir(game_dir).filePath("test-game-tracking_output-with-audio-1.mp4");
+  const QString program_archive = QDir(game_dir).filePath("test-game-tracking_output-with-audio-7.mp4");
   const QString reduced_archive = QDir(game_dir).filePath("test-game-program_4k_output-with-audio-1.mp4");
   if (!publishArchive(program_archive, "red", "blue", 320) || !publishArchive(reduced_archive, "green", "white", 160) ||
       !writeSidecar(program_archive, "test-game", "program", 600000) ||
@@ -245,10 +245,14 @@ int main(int argc, char** argv) {
     }
     if (!addRange(&offsets, "Long offset", "90:23", "5424.125"))
       return 1;
+    offsets.show();
+    offsets.findChild<QPushButton*>("highlightCloseButton")->click();
+    if (offsets.isVisible() || offsets.result() != QDialog::Accepted)
+      return 1;
   }
   {
     hm::ui::HighlightsDialog restored("test-game", offset_dir, env, archives, nullptr, 300000);
-    if (!settle(&restored, 30000) ||
+    if (!settle(&restored, 30000) || cell(&restored, 1, 0) != "Long offset" ||
         restored.findChild<QLineEdit*>("highlightPlaybackStartEdit")->text() != "00:10:00.125") {
       std::cerr << "The edited Highlights playback origin was not retained\n";
       return 1;
@@ -323,6 +327,7 @@ int main(int argc, char** argv) {
         "highlightLoopButton",
         "highlightExportSelectedButton",
         "highlightExportAllButton",
+        "highlightCloseButton",
         "highlightStopButton"}) {
     auto* button = dialog.findChild<QPushButton*>(name);
     if (!button || button->icon().isNull()) {
@@ -374,7 +379,7 @@ int main(int argc, char** argv) {
   dialog.findChild<QPushButton*>("highlightExportAllButton")->click();
   if (!settle(&dialog, 180000))
     return 1;
-  const QString output = QDir(game_dir).filePath("test-game-highlights-program-1.mp4");
+  const QString output = QDir(game_dir).filePath("test-game-highlights-program-7-1.mp4");
   if (!QFileInfo::exists(output) || !statusOf(&dialog).contains("Highlights saved")) {
     std::cerr << "Export did not publish: " << statusOf(&dialog).toStdString() << std::endl;
     std::cerr << dialog.findChild<QTextEdit*>("highlightLog")->toPlainText().toStdString() << std::endl;
@@ -413,12 +418,18 @@ int main(int argc, char** argv) {
   dialog.findChild<QPushButton*>("highlightExportAllButton")->click();
   if (!settle(&dialog, 180000))
     return 1;
-  if (!QFileInfo::exists(QDir(game_dir).filePath("test-game-highlights-program-2.mp4"))) {
+  if (!QFileInfo::exists(QDir(game_dir).filePath("test-game-highlights-program-7-2.mp4"))) {
     std::cerr << "A second export did not take the next generation" << std::endl;
     return 1;
   }
   if (log->verticalScrollBar()->value() != log->verticalScrollBar()->maximum()) {
     std::cerr << "Highlights log did not follow the newest line" << std::endl;
+    return 1;
+  }
+  // The log scrolls sideways like the main runtime log: its lines are not
+  // wrapped, and two exports' output left the view at the left edge.
+  if (log->lineWrapMode() != QTextEdit::NoWrap || log->horizontalScrollBar()->value() != 0) {
+    std::cerr << "Highlights log wrapped its lines or moved sideways with its output" << std::endl;
     return 1;
   }
 
@@ -428,7 +439,7 @@ int main(int argc, char** argv) {
   dialog.findChild<QPushButton*>("highlightExportSelectedButton")->click();
   if (!settle(&dialog, 180000))
     return 1;
-  const QString single = QDir(game_dir).filePath("test-game-highlights-program-3.mp4");
+  const QString single = QDir(game_dir).filePath("test-game-highlights-program-7-3.mp4");
   QByteArray single_probe;
   if (!QFileInfo::exists(single) ||
       !run("ffprobe", {"-v", "error", "-show_streams", "-show_format", "-of", "json", single}, &single_probe))

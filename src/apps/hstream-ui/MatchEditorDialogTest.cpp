@@ -14,6 +14,7 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
+#include <QtGui/QAccessible>
 #include <QtGui/QImage>
 #include <QtGui/QImageReader>
 #include <QtGui/QKeyEvent>
@@ -194,6 +195,10 @@ int main(int argc, char** argv) {
       require(dialog.grab().save(screenshot), "Cannot save editor screenshot");
     auto* save = widget<QPushButton>(dialog, "matchEditorSave");
     require(save->isEnabled(), "16-bit camera images should load");
+    // What the button shows, not the text it was given: one '&' would be a mnemonic mark.
+    require(
+        QAccessible::queryAccessibleInterface(save)->text(QAccessible::Name) == "Save & recalibrate",
+        "Save must show its ampersand");
     auto* left = widget<QGraphicsView>(dialog, "matchEditorLeft");
     auto* right = widget<QGraphicsView>(dialog, "matchEditorRight");
     const auto original = dialog.editedSet();

@@ -3,6 +3,11 @@
 Open **Stitched → Rink → Rink map and goals…** after applying leveling and completing
 stitching calibration. Save staged angles and finish calibration first; changing
 leveling later invalidates the map. Explicitly accepted zero angles are supported.
+The button is disabled until the game's saved calibration is complete (or lacks
+only its rink mask), with the tooltip "Complete and save stitching calibration
+before mapping the rink.", for a game that was never calibrated and while a
+saved change waits for its calibration alike; the browser's button follows the
+same rule.
 The editor reads the two saved camera stills. Only missing or stale ice-mask
 preparation launches a bounded native calibration run; it adds no live frame readback. It currently requires a NONA calibration;
 RANSAC and MAGSAC++ maps do not provide the calibrated source rays it needs.

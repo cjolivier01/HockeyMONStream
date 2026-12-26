@@ -218,7 +218,11 @@ It is listed only against 9.2.
 
 The heading was written under the design's route 2, which gave AMD an
 application of its own. The rest of the untagged files the report lists were
-not on the path to an AMD build then, and no AMD build compiles them today:
+not on the path to an AMD build then, and no AMD build compiles them today,
+but for the three `deepstream-yaml` parsers and `deepstream_sources.h`:
+since [unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)
+a ROCm build has them in the parsers and the model of the application's
+library, which only tests link:
 
 - the application: `deepstream_app.cpp` (53% of it in the sample, which was
   proprietary in 7.1 and 8.0), `deepstream_app_config_parser_yaml.cpp`, the

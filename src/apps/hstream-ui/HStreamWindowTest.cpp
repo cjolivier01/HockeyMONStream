@@ -19,6 +19,7 @@
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
+#include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/CameraOpticsWidget.h"
 #include "src/apps/hstream-ui/InputLensWidget.h"
@@ -28,6 +29,7 @@
 #include "src/apps/hstream-ui/RinkMaskPaintDialog.h"
 #include "src/apps/hstream-ui/SavedViewEditE2E.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
+#include "src/apps/hstream-ui/ScrollAreaReveal.h"
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
@@ -48,6 +50,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QAccessible>
 #include <QtGui/QImage>
 #include <QtGui/QRegion>
 #include <QtGui/QScreen>
@@ -2683,6 +2686,15 @@ T* require_child(HStreamWindow* window, const char* name) {
     std::cerr << "Missing child: " << name << '\n';
   }
   return child;
+}
+
+// The words a tab shows. tabText() is what the tab was given, in which '&' marks a mnemonic:
+// "Color & Precision" is drawn "Color _Precision" and "Color && Precision" as its reader
+// expects. The accessible name is the text without those marks, as a screen reader says it.
+QString shown_tab_text(const QTabWidget* tabs, int index) {
+  QAccessibleInterface* bar = QAccessible::queryAccessibleInterface(tabs->tabBar());
+  QAccessibleInterface* tab = bar ? bar->child(index) : nullptr;
+  return tab ? tab->text(QAccessible::Name) : QString();
 }
 
 // A poll during an exclusive transaction, or before an owner releases its
@@ -5373,6 +5385,82 @@ bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
     return false;
   }
 
+  // Remove acts on the highlighted row however it was highlighted. An
+  // assistive tool selects a row through the list's accessibility interface,
+  // which highlights it and leaves the current row where it was; the keyboard
+  // moves the current row and the highlight together.
+  game_id->setText("ui-highlighted-remove-game");
+  activate(create);
+  const QString highlighted_left = source_dir + "/GX010021.MP4";
+  const QString highlighted_right = source_dir + "/GX010022.MP4";
+  if (!write_fake_video(highlighted_left) || !write_fake_video(highlighted_right))
+    return false;
+  const auto import_highlighted = [&](QRadioButton* role, const QString& path) {
+    activate(role);
+    video_path->setText(path);
+    activate(add_video);
+  };
+  import_highlighted(left, highlighted_left);
+  import_highlighted(right, highlighted_right);
+  const fs::path highlighted_game = fs::path(window->gameDirectoryText().toStdString());
+  const fs::path highlighted_left_link = highlighted_game / "_hockeymon/hstream-ui/left/GX010021.MP4";
+  const fs::path highlighted_right_link = highlighted_game / "_hockeymon/hstream-ui/right/GX010022.MP4";
+  auto* accessible_rows = QAccessible::queryAccessibleInterface(list);
+  auto* accessible_table = accessible_rows ? accessible_rows->tableInterface() : nullptr;
+  if (!expect(
+          list->count() == 2 && list->item(1)->text().contains("GX010022.MP4") && list->selectedItems().isEmpty() &&
+              accessible_table != nullptr && fs::is_symlink(highlighted_left_link) &&
+              fs::is_symlink(highlighted_right_link),
+          "Two imported video sets are listed, unselected, behind an accessible table"))
+    return false;
+  if (!expect(
+          accessible_table->selectRow(1) && list->selectedItems().size() == 1 &&
+              list->row(list->selectedItems().front()) == 1 && list->currentRow() != 1,
+          "A row selected through the accessibility interface is highlighted without becoming the current row"))
+    return false;
+  activate(remove_video);
+  if (!expect(
+          list->count() == 1 && list->item(0)->text().contains("GX010021.MP4") &&
+              fs::is_symlink(highlighted_left_link) && !fs::is_symlink(highlighted_right_link),
+          "Remove must take the video set an assistive tool selected, and only that one"))
+    return false;
+  // With nothing highlighted Remove has nothing to act on.
+  activate(remove_video);
+  if (!expect(
+          list->count() == 1 && fs::is_symlink(highlighted_left_link),
+          "Remove with no highlighted or current row must leave the video sets alone"))
+    return false;
+  import_highlighted(right, highlighted_right);
+  // The keyboard alone: arrows on the list, then Space on Remove.
+  QTest::keyClick(list, Qt::Key_Down);
+  QTest::keyClick(list, Qt::Key_Down);
+  if (!expect(
+          list->count() == 2 && list->currentRow() == 1 && list->selectedItems().size() == 1 &&
+              list->row(list->selectedItems().front()) == 1,
+          "Arrow keys in the Video Sets list highlight a row and make it current"))
+    return false;
+  QTest::keyClick(remove_video, Qt::Key_Space);
+  if (!expect(
+          list->count() == 1 && list->item(0)->text().contains("GX010021.MP4") &&
+              fs::is_symlink(highlighted_left_link) && !fs::is_symlink(highlighted_right_link),
+          "Remove must be reachable with the keyboard alone"))
+    return false;
+  // A combo box is moved with the keyboard too, and the choice counts as the
+  // operator's: the wheel guard keeps wheels from it, not keys.
+  auto* keyed_mode = require_child<QComboBox>(window, "runModeCombo");
+  if (!keyed_mode)
+    return false;
+  const int keyed_mode_before = keyed_mode->currentIndex();
+  QSignalSpy keyed_mode_choices(keyed_mode, qOverload<int>(&QComboBox::activated));
+  QTest::keyClick(keyed_mode, keyed_mode_before == 0 ? Qt::Key_Down : Qt::Key_Up);
+  const int keyed_mode_after = keyed_mode->currentIndex();
+  QTest::keyClick(keyed_mode, keyed_mode_before == 0 ? Qt::Key_Up : Qt::Key_Down);
+  if (!expect(
+          keyed_mode->count() > 1 && keyed_mode_after != keyed_mode_before &&
+              keyed_mode->currentIndex() == keyed_mode_before && keyed_mode_choices.count() == 2,
+          "An arrow key on a focused combo box must choose its neighbouring item"))
+    return false;
+
   game_id->setText("ui-standalone-auto-game");
   activate(create);
   activate(automatic);
@@ -7326,7 +7414,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               alignment_page->isAncestorOf(run_autooptimizer) && program_control_tabs->count() == 8 &&
               program_control_tabs->tabText(5) == "Runtime" && program_control_tabs->tabText(6) == "Detection" &&
               program_control_tabs->tabText(7) == "Players" && program_control_tabs->tabText(2) == "Rink framing" &&
-              stitched_control_tabs->count() == 5 && stitched_control_tabs->tabText(1) == "Color & Precision" &&
+              stitched_control_tabs->count() == 5 && shown_tab_text(stitched_control_tabs, 1) == "Color & Precision" &&
               stitched_control_tabs->tabText(2) == "Alignment" && stitched_control_tabs->tabText(3) == "Projection" &&
               stitched_control_tabs->tabText(4) == "Rink" &&
               program_controls_splitter->orientation() == Qt::Horizontal &&
@@ -7416,6 +7504,42 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               controls_drawer_reclaims_preview_space(
                   1, stitched_controls_splitter, stitched_controls, stitched_controls_toggle, "Stitched"),
           "Collapsing Program or Stitched controls should return the side-pane width to the preview")) {
+    return false;
+  }
+  // The fold buttons are action buttons: each shows the artwork the browser's
+  // drawer buttons carry beside its disclosure arrow, folded or not, and keeps
+  // its name when folding hides the text.
+  auto controls_drawer_keeps_icon_and_name = [&](int tab_index, QToolButton* toggle, const QString& label) {
+    preview_tabs->setCurrentIndex(tab_index);
+    QApplication::processEvents();
+    const int extent = toggle->iconSize().height();
+    const auto pixels = [](const QPixmap& pixmap) {
+      return pixmap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    };
+    const QImage artwork = pixels(action_icon(ActionIcon::Inspect).pixmap(extent, extent));
+    const auto shown = [&] { return pixels(toggle->icon().pixmap(toggle->iconSize())); };
+    const auto carries_artwork = [&](const QImage& image) {
+      return image.size() == disclosure_icon_size(extent) &&
+          image.copy(extent + extent / 4, 0, extent, extent) == artwork;
+    };
+    const QImage unfolded = shown();
+    const bool expanded = toggle->isChecked() && toggle->arrowType() == Qt::NoArrow &&
+        toggle->iconSize() == disclosure_icon_size(extent) && carries_artwork(unfolded) && toggle->text() == label &&
+        toggle->accessibleName() == label;
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QApplication::processEvents();
+    const QImage folded = shown();
+    const bool collapsed = !toggle->isChecked() && toggle->arrowType() == Qt::NoArrow && carries_artwork(folded) &&
+        folded != unfolded && toggle->text().isEmpty() && toggle->accessibleName() == label;
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QApplication::processEvents();
+    return expanded && collapsed && toggle->isChecked() && shown() == unfolded && toggle->text() == label;
+  };
+  if (!expect(
+          controls_drawer_keeps_icon_and_name(0, program_controls_toggle, "Program Controls") &&
+              controls_drawer_keeps_icon_and_name(1, stitched_controls_toggle, "Stitched Controls"),
+          "The Program and Stitched fold buttons should show the Inspect artwork beside their arrow and keep their "
+          "accessible name while folded")) {
     return false;
   }
   preview_tabs->setCurrentIndex(0);
@@ -12283,6 +12407,36 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   if (!expect(
           HStreamWindowTestAccess::rinkLevelingInputsUnchanged(window), "Saved calibration controls permit leveling"))
     return false;
+  // Level rink and Adjust crop open on a completed calibration's images, and
+  // this game's calibration is pending throughout. Each round trip below marks
+  // it complete on disk, as a finished Play leaves it, and puts the pending
+  // state back before anything is saved.
+  const auto saved_config_text = [&] {
+    QFile file(QString::fromStdString(config_path.string()));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+  };
+  const auto write_saved_config = [&](const QByteArray& text) {
+    QFile file(QString::fromStdString(config_path.string()));
+    const bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
+    file.close();
+    HStreamWindowTestAccess::refreshRunControls(window);
+    return written;
+  };
+  const auto complete_saved_calibration = [&] {
+    YAML::Node completed = YAML::LoadFile(config_path.string());
+    completed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    completed["hstream_ui"]["stitching_calibration"].remove("stale_from");
+    return write_saved_config(QByteArray::fromStdString(YAML::Dump(completed)) + '\n');
+  };
+  // What the crop and leveling editors say without a completed calibration, pending or never made.
+  const QString pending_calibration_help = "Complete and save stitching calibration before adjusting its geometry.";
+  const QByteArray pending_leveling_config = saved_config_text();
+  auto* level_rink = require_child<QPushButton>(window, "selectRinkLevelingButton");
+  if (!expect(
+          level_rink && !level_rink->isEnabled() && level_rink->toolTip() == pending_calibration_help,
+          "Level rink waits for the pending calibration and says so") ||
+      !expect(complete_saved_calibration(), "The saved calibration can be marked complete"))
+    return false;
   auto* gyro_sync = require_child<QCheckBox>(window, "gyroSyncCheck");
   if (!expect(gyro_sync, "Gyroscope synchronization control should be available"))
     return false;
@@ -12298,8 +12452,9 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   if (!expect(
           !HStreamWindowTestAccess::rinkLevelingInputsUnchanged(window), "Unsaved camera/FOV changes reject leveling"))
     return false;
-  auto* level_rink = require_child<QPushButton>(window, "selectRinkLevelingButton");
-  if (!expect(level_rink && level_rink->isEnabled(), "Level rink remains available to explain changed settings"))
+  if (!expect(
+          level_rink->isEnabled() && level_rink->toolTip().isEmpty(),
+          "Level rink remains available to explain changed settings"))
     return false;
   bool leveling_message_seen = false;
   QTimer dismiss_leveling_message;
@@ -12317,6 +12472,11 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   activate(level_rink);
   dismiss_leveling_message.stop();
   if (!expect(leveling_message_seen, "Clicking Level rink with changed inputs shows an actionable message"))
+    return false;
+  if (!expect(
+          write_saved_config(pending_leveling_config) && !level_rink->isEnabled() &&
+              level_rink->toolTip() == pending_calibration_help,
+          "Level rink is unavailable again once the calibration is pending"))
     return false;
   HStreamWindowTestAccess::stageTestLeveling(window);
   const std::string before_rejected_leveling = YAML::Dump(YAML::LoadFile(config_path.string()));
@@ -12414,7 +12574,15 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
       "Editing a projection control must preserve the game's calibrated rotation and explicit crop");
 
   auto* crop_button = require_child<QPushButton>(window, "projectionCropButton");
-  if (!expect(crop_button && crop_button->isEnabled(), "The crop editor is available for a stopped NONA game"))
+  const QByteArray pending_crop_config = saved_config_text();
+  if (!expect(
+          crop_button && !crop_button->isEnabled() && crop_button->toolTip() == pending_calibration_help,
+          "The crop editor waits for the pending calibration and says so") ||
+      !expect(
+          complete_saved_calibration() && crop_button->isEnabled() &&
+              crop_button->toolTip() ==
+                  "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.",
+          "The crop editor is available for a stopped NONA game with a completed calibration"))
     return false;
   bool crop_dialog_seen = false;
   with_projection_crop_dialog(
@@ -12438,6 +12606,8 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
         dialog->findChild<QPushButton*>("acceptProjectionCropButton")->click();
       });
   if (!expect(save->isEnabled(), "A manual crop selection marks the preset dirty"))
+    return false;
+  if (!expect(write_saved_config(pending_crop_config), "The pending calibration can be put back"))
     return false;
   activate(save);
   const auto cropped = YAML::LoadFile(config_path.string())["stitching"]["projection_framing"];
@@ -23388,16 +23558,28 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         return field && drawer->isChecked() && control_tabs->currentIndex() == players_index && field->isVisible() &&
             field->isEnabled() && QRegion(field->rect()).subtracted(field->visibleRegion()).isEmpty();
       };
+      // While it renders, the window gives this pane less height than its
+      // Drawing group has, so the page scrolls like the other setup pages and
+      // no position shows all five boxes. An operator brings each one into
+      // view; so does this, a line at a time with the scroll bar's own keys.
+      int drawing_scroll_steps = 0;
+      const auto drawing_reachable = [&](QCheckBox* field) {
+        return reveal_in_scroll_area(players_scroll, field, &drawing_scroll_steps) && drawing_visible(field);
+      };
       for (const auto* id : drawing_ids)
         if (!expect(
-                drawing_visible(require_child<QCheckBox>(window, id)),
-                "All five Drawing fields are visible and enabled"))
+                drawing_reachable(require_child<QCheckBox>(window, id)),
+                "All five Drawing fields can be brought into view and are enabled"))
           return false;
+      report += QString("drawing-pane viewport-height=%1 page-height=%2 scroll-steps=%3\n")
+                    .arg(players_scroll->viewport()->height())
+                    .arg(players_scroll->widget()->height())
+                    .arg(drawing_scroll_steps);
       if (!layout_capture("players-open", true))
         return false;
       const auto click_drawing = [&](const char* id, bool checked) {
         auto* field = require_child<QCheckBox>(window, id);
-        if (!expect(drawing_visible(field), "Drawing mouse input requires a fully visible enabled checkbox"))
+        if (!expect(drawing_reachable(field), "Drawing mouse input requires a fully visible enabled checkbox"))
           return false;
         if (field->isChecked() != checked) {
           QStyleOptionButton option;
@@ -23422,7 +23604,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         unsigned layers = 0;
         for (unsigned i = 0; i < drawing_ids.size(); ++i) {
           auto* field = require_child<QCheckBox>(window, drawing_ids[i]);
-          if (!drawing_visible(field))
+          if (!drawing_reachable(field))
             return false;
           layers |= field->isChecked() ? 1U << i : 0;
           report += QString("drawing-dom label=%1 control=%2 checked=%3 enabled=%4 visible=1 in-view=1\n")
@@ -26433,6 +26615,103 @@ bool test_live_rotation_rink_mask() {
   return expect(!progress_window(), "The report of a failure before the rink model must close on OK");
 }
 
+// Adjust crop, Level rink, Rink map and goals and Check map again work on a
+// completed calibration. Without one each is disabled and says what to do
+// first, in the words the browser uses, and the File and Tools menu entries are
+// what their buttons are before any menu has been opened.
+bool test_calibration_editors_follow_saved_calibration() {
+  const QString game = "calibration-editors";
+  const fs::path directory = fs::path(qgetenv("HM_GAME_DIR").toStdString()) / game.toStdString();
+  const fs::path config_path = directory / "_hockeymon/config.yaml";
+  fs::create_directories(directory);
+  HStreamWindow window;
+  window.openGame(game, false);
+  window.show();
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* save = require_child<QPushButton>(&window, "savePresetButton");
+  auto* crop = require_child<QPushButton>(&window, "projectionCropButton");
+  auto* level = require_child<QPushButton>(&window, "selectRinkLevelingButton");
+  auto* map = require_child<QPushButton>(&window, "selectRinkMapButton");
+  auto* check = require_child<QPushButton>(&window, "rinkFramingCheckMap");
+  auto* pitch = require_child<QDoubleSpinBox>(&window, "rinkPitchSpin");
+  auto* save_action = require_child<QAction>(&window, "menuAction_savePresetButton");
+  auto* crop_action = require_child<QAction>(&window, "menuAction_projectionCropButton");
+  auto* level_action = require_child<QAction>(&window, "menuAction_selectRinkLevelingButton");
+  if (!create || !save || !crop || !level || !map || !check || !pitch || !save_action || !crop_action || !level_action)
+    return false;
+  const QString geometry = "Complete and save stitching calibration before adjusting its geometry.";
+  const QString mapping = "Complete and save stitching calibration before mapping the rink.";
+  const QString checking = "Complete and save stitching calibration before checking its rink map.";
+  const QString crop_help = "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.";
+  const QString map_help =
+      "Use detected landmarks or manual marks to map the rink. Sparse evidence can be saved as a partial map.";
+  const auto menus_follow = [&] {
+    return crop_action->isEnabled() == crop->isEnabled() && level_action->isEnabled() == level->isEnabled() &&
+        save_action->isEnabled() == save->isEnabled();
+  };
+  const auto editors_wait = [&](const QString& editor, const QString& rink_map) {
+    return !crop->isEnabled() && !level->isEnabled() && !map->isEnabled() && crop->toolTip() == editor &&
+        crop->accessibleDescription() == editor && level->toolTip() == editor && map->toolTip() == rink_map &&
+        !check->isEnabled() && check->toolTip() == checking && menus_follow();
+  };
+  const auto editors_open = [&] {
+    return crop->isEnabled() && level->isEnabled() && map->isEnabled() && crop->toolTip() == crop_help &&
+        level->toolTip().isEmpty() && map->toolTip() == map_help && check->isEnabled() && check->toolTip().isEmpty() &&
+        menus_follow();
+  };
+  const auto write = [&](const std::string& settings) {
+    fs::create_directories(config_path.parent_path());
+    std::ofstream(config_path) << settings;
+  };
+  const auto load = [&](const std::string& settings) {
+    write(settings);
+    activate(create);
+    QApplication::processEvents();
+  };
+  if (!expect(
+          editors_wait(geometry, mapping),
+          "A game that was never calibrated has no image for the crop, leveling and rink-map editors, and no "
+          "calibration to check a map against"))
+    return false;
+  load("stitching: {mapping_backend: nona}\nhstream_ui: {stitching_calibration: {control_points: 450}}\n");
+  if (!expect(editors_wait(geometry, mapping), "Saved calibration settings alone are not a calibration"))
+    return false;
+  load(
+      "stitching: {mapping_backend: nona}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, stale_from: canvas}}\n");
+  if (!expect(
+          editors_wait(geometry, mapping),
+          "A pending calibration has no current image to edit, and says what a missing one says"))
+    return false;
+  load("stitching: {mapping_backend: nona}\nhstream_ui: {stitching_calibration: {status: complete}}\n");
+  if (!expect(editors_open(), "A completed calibration opens its editors, with their ordinary help"))
+    return false;
+  load(
+      "stitching: {mapping_backend: nona}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, stale_from: rink-mask}}\n");
+  if (!expect(editors_open(), "A calibration that only lacks its rink mask has its images"))
+    return false;
+  // No reload: what a finished run, a save or Clean Stitching leaves on disk is
+  // read with the next refresh of the preset's state, here an edit.
+  write(
+      "stitching: {mapping_backend: nona}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, stale_from: input}}\n");
+  pitch->setValue(pitch->value() + 1);
+  if (!expect(
+          editors_wait(geometry, mapping) && save->isEnabled() && save_action->isEnabled(),
+          "The editors follow the saved calibration without a reload, and Save Preset's menu entry its button"))
+    return false;
+  write("stitching: {mapping_backend: nona}\nhstream_ui: {stitching_calibration: {status: complete}}\n");
+  HStreamWindowTestAccess::refreshRunControls(&window);
+  if (!expect(crop->isEnabled() && level->isEnabled() && map->isEnabled() && menus_follow(), "A finished run is seen"))
+    return false;
+  load("stitching: {mapping_backend: opencv-magsac}\nhstream_ui: {stitching_calibration: {status: complete}}\n");
+  return expect(
+      !crop->isEnabled() && !level->isEnabled() && !map->isEnabled() && crop->toolTip() == crop_help &&
+          level->toolTip().isEmpty() && map->toolTip() == map_help && menus_follow(),
+      "Another mapping backend keeps the editors unavailable, with their ordinary help");
+}
+
 bool test_rink_map_with_late_render() {
   if (QGuiApplication::platformName() != "xcb")
     return expect(false, "Late Render mini-map regression requires the X11 embedded-preview path");
@@ -27431,6 +27710,8 @@ int main(int argc, char** argv) {
     return HStreamWindowTestAccess::finishedArchiveWaitsForRotationChecks() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_STILL_ONLY"))
     return test_stitching_still() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_CALIBRATION_EDITORS_ONLY"))
+    return test_calibration_editors_follow_saved_calibration() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_LATE_RENDER_RINK_MAP_ONLY"))
     return test_rink_map_with_late_render() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_OPTICS_ONLY") ||
@@ -27466,9 +27747,11 @@ int main(int argc, char** argv) {
     if (!expect_application_identity(&window))
       return 1;
     int count = 0;
+    QStringList shown;
     for (auto* tabs : window.findChildren<QTabWidget*>()) {
       for (int index = 0; index < tabs->count(); ++index) {
         const QString text = tabs->tabText(index);
+        shown.append(shown_tab_text(tabs, index));
         if (!expect(!tabs->tabIcon(index).isNull(), "Every tab must preserve its semantic icon: " + text.toStdString()))
           return 1;
         const auto identity = tabs->tabIcon(index).cacheKey();
@@ -27480,6 +27763,11 @@ int main(int argc, char** argv) {
       }
     }
     if (!expect(count >= 19, "The main and both stage tab bars must be checked"))
+      return 1;
+    // A tab is drawn without its mnemonic marks. The Stitched tab that shows an ampersand holds two. This
+    // mode ends here, before the stop-protocol checks and the session in which test_pipeline_buttons
+    // holds the same text; the seek, scoreboard proposal and telemetry admission checks above still run.
+    if (!expect(shown.count("Color & Precision") == 1, "The Stitched tab must read Color & Precision as displayed"))
       return 1;
     const QString screenshot = qEnvironmentVariable("HSTREAM_UI_ICON_SCREENSHOT");
     if (!screenshot.isEmpty() && !window.grab().save(screenshot))
@@ -27552,6 +27840,10 @@ int main(int argc, char** argv) {
     return 0;
   if (!test_realtime_playback_selection())
     return 1;
+  if (!test_calibration_editors_follow_saved_calibration()) {
+    std::cerr << "test_calibration_editors_follow_saved_calibration failed\n";
+    return 1;
+  }
   if (!test_stitch_rotation_launch_draft() || !test_stitch_rotation_export_inheritance())
     return 1;
   if (!test_live_rotation_rink_mask()) {

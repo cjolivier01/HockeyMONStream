@@ -67,7 +67,7 @@ Uncheck **Open crop dialog automatically** and/or **Open leveling dialog
 automatically** to skip those setup prompts independently. Saved framing and
 leveling remain in use; normal automatic framing still applies if no manual
 selection exists. **Adjust crop…** and **Level rink…** remain available
-for manual edits. Leveling defaults to selecting four corners where the red
+for manual edits once the game has a completed calibration. Leveling defaults to selecting four corners where the red
 goal lines meet the boards at ice level, two in each camera image. Select the
 same side board first in both images. Check **Mark vertical posts** inside the
 leveling dialog to use posts instead; switching methods preserves their separate

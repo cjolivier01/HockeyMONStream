@@ -41,6 +41,7 @@
 #ifndef HSTREAM_USE_HIP
 #include "src/apps/hstream-ui/HighlightsDialog.h"
 #endif
+#include <QtCore/QBuffer>
 #include "src/apps/hstream-ui/CameraOpticsWidget.h"
 #include "src/apps/hstream-ui/GameOwnershipDialog.h"
 #include "src/apps/hstream-ui/InputLensWidget.h"
@@ -538,6 +539,30 @@ void set_control_help(QWidget* control, const QString& description) {
   control->setWhatsThis(description);
   control->setAccessibleDescription(description);
 }
+
+// What the crop and rink-map editors say while they can be opened. Without a
+// completed calibration each says what to do first instead: see
+// HStreamWindow::updateCalibrationEditors().
+constexpr const char* kProjectionCropHelp =
+    "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.";
+constexpr const char* kRinkMapHelp =
+    "Use detected landmarks or manual marks to map the rink. Sparse evidence can be saved as a partial map.";
+
+// Runs a callback when the widget it filters is enabled or disabled.
+class EnabledChangeFilter : public QObject {
+ public:
+  EnabledChangeFilter(QObject* parent, std::function<void()> changed) : QObject(parent), changed_(std::move(changed)) {}
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::EnabledChange)
+      changed_();
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  std::function<void()> changed_;
+};
 
 class WheelPassthroughSlider : public QSlider {
  public:
@@ -4102,13 +4127,6 @@ YAML::Node merge_yaml_maps(const YAML::Node& input_base, const YAML::Node& input
   return result;
 }
 
-YAML::Node scoreboard_layout_config(const QString& game, const YAML::Node& baseline) {
-  const auto path = QDir(game).filePath("_hockeymon/config.yaml");
-  if (!QFileInfo::exists(path))
-    return YAML::Clone(baseline["rink"]["scoreboard"]);
-  return merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString()))["rink"]["scoreboard"];
-}
-
 // One recording's frame rate, as its header states it. A header that was read is remembered by the file's
 // path, size and modification time: the check that asks is repeated when the window is raised and when the
 // playback start is edited, and then costs no more than the file's status. A file that changed is read again.
@@ -4349,6 +4367,26 @@ bool lookup_yaml_path_at(const YAML::Node& node, const QStringList& parts, int i
 bool lookup_yaml_path(YAML::Node root, const QString& dotted_path, YAML::Node* value) {
   const QStringList parts = dotted_path.split('.', Qt::SkipEmptyParts);
   return lookup_yaml_path_at(root, parts, 0, value);
+}
+
+// Limit the optimistic check to the game inputs which define the frame, layout and alignment being saved.
+std::string scoreboard_alignment_revision(const YAML::Node& config) {
+  YAML::Node snapshot(YAML::NodeType::Map);
+  for (const char* path :
+       {"rink.scoreboard.layout_alignment",
+        "rink.scoreboard.readings.layout",
+        "rink.scoreboard.readings.catalog",
+        "rink.scoreboard.perspective_polygon",
+        "rink.scoreboard.camera",
+        "rink.scoreboard.flip_horizontal",
+        "rink.scoreboard.flip_vertical",
+        "rink.stitched_output_generation",
+        "stitching.rink_config"}) {
+    YAML::Node value;
+    if (lookup_yaml_path(config, path, &value))
+      snapshot[path] = value;
+  }
+  return YAML::Dump(snapshot);
 }
 
 void remove_stitch_max_output_width_native_aliases(YAML::Node config) {
@@ -5990,11 +6028,17 @@ void HStreamWindow::buildUi() {
     auto* action = menu->addAction(button->icon(), button->text());
     action->setObjectName("menuAction_" + name);
     connect(action, &QAction::triggered, button, &QPushButton::click);
-    connect(menu, &QMenu::aboutToShow, action, [action, button]() {
+    const auto follow = [action, button]() {
       action->setEnabled(button->isEnabled());
       action->setText(button->text());
       action->setIcon(button->icon());
-    });
+    };
+    connect(menu, &QMenu::aboutToShow, action, follow);
+    // The entry is its button under another name, and what reads it without
+    // opening the menu (an assistive tool does) must not find it enabled while
+    // the button is not: follow the button when it changes, too.
+    button->installEventFilter(new EnabledChangeFilter(action, follow));
+    follow();
   };
   button_action(file_menu, "savePresetButton");
   button_action(file_menu, "createGameButton");
@@ -6129,10 +6173,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   control_points_spin_->setEnabled(true);
   control_points_spin_->setPrefix("CP ");
   control_points_spin_->setMinimumWidth(96);
-  control_points_spin_->setToolTip(
-      "Control-point limit per synchronized frame pair; 100 with 2 frames gives up to 200 total. "
-      "Changing this in Program mode recalibrates stitching before "
-      "the full pipeline continues.");
   connect(control_points_spin_, &QSpinBox::valueChanged, this, [this]() { updatePresetDirtyState(); });
 
   control_point_resolution_combo_ = new QComboBox();
@@ -6434,8 +6474,8 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   projection_fov_spin_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   set_control_help(
       projection_fov_spin_,
-      "Fixed horizontal field of view used when Auto FOV is off. Most projections accept up to 360 degrees; "
-      "Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
+      "Fixed horizontal field of view used when Fit panorama to camera coverage is off. Most projections accept up "
+      "to 360 degrees; Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
   projection_auto_canvas_check_ = new QCheckBox("Auto projection canvas");
   projection_auto_canvas_check_->setObjectName("projectionAutoCanvasCheck");
   projection_auto_canvas_check_->setChecked(default_projection_framing_.auto_canvas);
@@ -6464,8 +6504,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   connect(projection_auto_crop_check_, &QCheckBox::toggled, this, [this]() { updatePresetDirtyState(); });
   projection_crop_button_ = new QPushButton(action_icon(ActionIcon::Crop), "Adjust crop…");
   projection_crop_button_->setObjectName("projectionCropButton");
-  set_control_help(
-      projection_crop_button_, "Preview Auto cropping, retain the full canvas, or drag a manual crop rectangle.");
+  set_control_help(projection_crop_button_, kProjectionCropHelp);
   connect(projection_crop_button_, &QPushButton::clicked, this, [this]() { selectProjectionCrop(); });
   rink_configuration_combo_ = new QComboBox();
   rink_configuration_combo_->setObjectName("stitchRinkConfigurationCombo");
@@ -6511,8 +6550,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   rink_leveling_button_->setObjectName("selectRinkLevelingButton");
   rink_map_button_ = new QPushButton(action_icon(ActionIcon::Inspect), "Rink map and goals…");
   rink_map_button_->setObjectName("selectRinkMapButton");
-  rink_map_button_->setToolTip(
-      "Use detected landmarks or manual marks to map the rink. Sparse evidence can be saved as a partial map.");
+  set_control_help(rink_map_button_, kRinkMapHelp);
   connect(rink_map_button_, &QPushButton::clicked, this, [this] { selectRinkMap(); });
   rink_map_preview_check_ = new QCheckBox("Show rink mini-map during playback");
   rink_map_preview_check_->setObjectName("showRinkMiniMapCheck");
@@ -6546,7 +6584,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       throw std::runtime_error("Invalid baseline preview rink mini-map preference");
     const auto value = QSettings(ui_settings_path(), QSettings::IniFormat).value(key, fallback).toString();
     set_combo_to_data(option.first, option.first->findData(value) >= 0 ? value : fallback);
-    option.first->setToolTip("Applies on the next playback. Changes only the desktop mini-map display.");
     connect(option.first, &QComboBox::currentIndexChanged, this, [combo = option.first, key] {
       QSettings(ui_settings_path(), QSettings::IniFormat).setValue(key, combo->currentData());
     });
@@ -6636,10 +6673,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   stitch_frame_time_edit_ = new QLineEdit(default_stitch_frame_time_);
   stitch_frame_time_edit_->setObjectName("stitchFrameTimeEdit");
   stitch_frame_time_edit_->setMinimumWidth(110);
-  stitch_frame_time_edit_->setToolTip(
-      "First calibration frame: HH:MM:SS[.mmm], or a negative time relative to the synchronized recording end. "
-      "Zero uses Playback start. Additional samples wrap to Playback start. "
-      "Playback resumes there after calibration.");
   connect(stitch_frame_time_edit_, &QLineEdit::textChanged, this, [this] {
     stitch_frame_time_inherits_playback_ = parse_calibration_reference(stitch_frame_time_edit_->text().trimmed()) ==
         QString::fromLatin1(kZeroStitchFrameTime);
@@ -6652,8 +6685,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   render_video_toggle_ = new QCheckBox("Render video");
   render_video_toggle_->setObjectName("renderVideoCheck");
   render_video_toggle_->setChecked(true);
-  render_video_toggle_->setToolTip(
-      "Show the active GPU preview and play local monitor audio; this can be changed while the pipeline is running");
   connect(render_video_toggle_, &QCheckBox::toggled, this, [this](bool enabled) {
     if (realtime_playback_toggle_)
       realtime_playback_toggle_->setEnabled(
@@ -6698,10 +6729,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   drivegpt_csv_toggle_ = new QCheckBox("DriveGPT database");
   drivegpt_csv_toggle_->setObjectName("drivegptCsvCheck");
   drivegpt_csv_toggle_->setChecked(default_drivegpt_database_enabled_);
-  drivegpt_csv_toggle_->setToolTip(
-      "Save detections, tracks, cameras, replay state, settings and rink masks in one database. "
-      "Copy the completed database to the game directory, using the saved video's suffix when available. "
-      "Capture disables seeking for this run.");
 
   start_button_ = new QPushButton(style()->standardIcon(QStyle::SP_MediaPlay), "Play");
   start_button_->setObjectName("startPipelineButton");
@@ -7387,21 +7414,28 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
         toggle->setObjectName(object_name);
         toggle->setCheckable(true);
         toggle->setChecked(true);
-        toggle->setArrowType(Qt::DownArrow);
+        // Every action button has an icon, and this one also says which way
+        // its drawer folds: the disclosure arrow and the artwork the browser's
+        // drawer buttons carry are one icon, wider than the default.
+        const int icon_extent = toggle->iconSize().height();
+        toggle->setIconSize(disclosure_icon_size(icon_extent));
+        toggle->setIcon(disclosure_icon(ActionIcon::Inspect, true, icon_extent));
         toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         toggle->setText(label);
+        // The folded button shows no text; it keeps its name.
+        toggle->setAccessibleName(label);
         toggle->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         set_control_help(
             toggle,
             "Show or hide the controls associated with this video stage to trade control space for a larger preview.");
-        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label](bool expanded) {
+        connect(toggle, &QToolButton::toggled, controls, [toggle, controls, label, icon_extent](bool expanded) {
           QWidget* controls_column = controls ? controls->parentWidget() : nullptr;
           auto* splitter = controls_column ? qobject_cast<QSplitter*>(controls_column->parentWidget()) : nullptr;
           const QList<int> previous_sizes = splitter ? splitter->sizes() : QList<int>();
           if (!expanded && controls_column && previous_sizes.size() >= 2 && previous_sizes.at(1) > 0)
             controls_column->setProperty("hstreamExpandedControlsWidth", previous_sizes.at(1));
 
-          toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+          toggle->setIcon(disclosure_icon(ActionIcon::Inspect, expanded, icon_extent));
           toggle->setToolButtonStyle(expanded ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
           toggle->setText(expanded ? label : QString());
           controls->setVisible(expanded);
@@ -7983,7 +8017,8 @@ void HStreamWindow::configureControlHelp() {
       "Program recalibrate stale stitching before continuing.");
   help(
       "stitchFrameTimeEdit",
-      "First calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the synchronized recording end.");
+      "Choose the first calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the "
+      "synchronized recording end; additional samples wrap around the recording.");
   help(
       "renderVideoCheck",
       "Show GPU video previews and local monitor audio. This can be toggled while running without stopping the processing pipeline.");
@@ -8057,10 +8092,25 @@ void HStreamWindow::configureControlHelp() {
       "canvas. Work is written below the configured output root, then "
       "a successful run is losslessly finalized as a fast-start MP4 in the game directory.");
   help(
+      "outputToggle_archive-program-4k",
+      "Save an HEVC Program MP4 with audio for YouTube upload, scaled to fit 3840x2160 while "
+      "preserving aspect ratio. Select independently of Encode 8K Program. "
+      "Telemetry refers to the full-size Program video. "
+      "Available in Program mode.");
+  help(
+      "outputToggle_archive-program-mobile",
+      "Save an H.264 Program MP4 with audio, scaled to fit the size in "
+      "video_out.program_mobile while preserving aspect ratio, at its own bitrate and with a "
+      "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, but "
+      "at the shipped 4K size and 59.94 fps some phones that manage 4K HEVC still refuse H.264; "
+      "a smaller size in video_out.program_mobile widens the set of devices that take it. "
+      "Select independently of Encode 8K Program and Encode 4K Program. "
+      "Telemetry refers to the full-size Program video. "
+      "Available in Program mode.");
+  help(
       "outputToggle_archive-stitched",
       "Encode the full stitched canvas with audio in Program or Stitching Calibration mode. "
-      "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise the stitched archive remains 8-bit. "
-      "The completed work file is losslessly finalized as a fast-start MP4 in the game directory.");
+      "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise it remains 8-bit.");
   help(
       "outputToggle_spare-rtmp",
       "Enable the spare RTMP destination for the next Program run. Changes made while playing apply on the next run.");
@@ -8069,6 +8119,8 @@ void HStreamWindow::configureControlHelp() {
   help("addRtspButton", "Add another local RTSP mount and enable it for the next Program run.");
   help("clearLogButton", "Clear the visible runtime log. This does not stop or otherwise change the running pipeline.");
 
+  help("rinkMiniMapSizeCombo", "Applies on the next playback. Changes only the mini-map shown in the previews.");
+  help("rinkMiniMapPositionCombo", "Applies on the next playback. Changes only the mini-map shown in the previews.");
   help(
       "programFocusButton",
       "Expand the Program preview to fill the application; click again to restore the normal layout.");
@@ -8489,7 +8541,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       blend_mode_combo_->setToolTip(
           "Laplacian mixes the cameras across every scale in the overlap, which hides exposure\n"
           "differences but softens detail the detector uses. Alpha crossfades over a narrow band\n"
-          "at the seam and leaves the rest of the overlap untouched. Takes effect on the next run.");
+          "at the seam and leaves the rest of the overlap untouched. Hard seam does not blend.\n"
+          "Takes effect on the next run.");
       blend_mode_combo_->addItem("Laplacian", "laplacian");
       blend_mode_combo_->addItem("Alpha", "alpha");
       blend_mode_combo_->addItem("Hard seam", "gpu-hard-seam");
@@ -8502,7 +8555,7 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       blend_feather_row_->setObjectName("blendFeatherRow");
       auto* feather_layout = new QHBoxLayout(blend_feather_row_);
       feather_layout->setContentsMargins(0, 0, 0, 0);
-      auto* feather_label = new QLabel("Feather width");
+      auto* feather_label = new QLabel("Seam feather width");
       feather_label->setObjectName("blendFeatherLabel");
       blend_feather_spin_ = new QDoubleSpinBox();
       blend_feather_spin_->setObjectName("blendFeatherFractionSpin");
@@ -8558,7 +8611,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     color_layout->addStretch(1);
     color_scroll->setWidget(color_content);
     color_page_layout->addWidget(color_scroll, 1);
-    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color & Precision");
+    // A tab bar reads one '&' as a mnemonic marker and draws "Color _Precision"; two show one.
+    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color && Precision");
 
     const auto add_stitching_tab = [control_tabs](const QString& name, const QString& title) {
       auto* scroll = new QScrollArea();
@@ -8782,7 +8836,6 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   title->setFont(title_font);
   auto* clear = new QPushButton(action_icon(ActionIcon::Delete), "Clear Log");
   clear->setObjectName("clearLogButton");
-  clear->setToolTip("Clear the visible runtime log");
   header->addWidget(title);
   header->addStretch(1);
   header->addWidget(clear);
@@ -9861,14 +9914,45 @@ void HStreamWindow::updateRinkLevelingControls() {
       spin->setEnabled(enabled);
   if (rink_default_button_)
     rink_default_button_->setEnabled(enabled && !loaded_projection_framing_.rotation_inherited);
-  if (rink_leveling_button_)
-    rink_leveling_button_->setEnabled(enabled && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
-  if (rink_map_button_)
-    rink_map_button_->setEnabled(enabled && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
+  updateCalibrationEditors();
   if (rink_map_preview_check_)
     rink_map_preview_check_->setEnabled(enabled);
   updateRinkMapControls();
   updateCropRotationControls();
+}
+
+// Adjust crop, Level rink and Rink map and goals edit the images of a completed
+// calibration. Until the selected game has one, each button is disabled and
+// says what to do first, in the words the browser uses for its own: one
+// sentence for a game that was never calibrated and for one whose saved change
+// waits for a Play, which the browser cannot tell apart as the settings file
+// does. The other conditions (NONA, nothing running or finalizing, a selected
+// game) are as they were, and keep the button's ordinary help. This runs with
+// every refresh of the preset's state, so a finished run, a saved preset, Clean
+// Stitching and another game are all seen.
+void HStreamWindow::updateCalibrationEditors() {
+  const bool idle =
+      !isArchiveFinalizing() && (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning);
+  const QString game = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
+  const bool available = mappingBackend() == "nona" && idle && !game.isEmpty();
+  const bool editable = available && saved_calibration_.complete(gameDirectory(game));
+  const auto update = [&](QPushButton* button, const QString& help, const QString& missing) {
+    if (!button)
+      return;
+    button->setEnabled(editable);
+    const QString description = !available || editable ? help : missing;
+    if (button->toolTip() != description)
+      set_control_help(button, description);
+  };
+  const QString geometry = QStringLiteral("Complete and save stitching calibration before adjusting its geometry.");
+  update(projection_crop_button_, kProjectionCropHelp, geometry);
+  update(rink_leveling_button_, QString(), geometry);
+  update(
+      rink_map_button_,
+      kRinkMapHelp,
+      QStringLiteral("Complete and save stitching calibration before mapping the rink."));
+  if (rink_framing_controls_)
+    rink_framing_controls_->refreshCheckAvailability();
 }
 
 void HStreamWindow::updateRinkMapControls() {
@@ -10418,8 +10502,9 @@ void HStreamWindow::updateProjectionFramingControls() {
     const QString maximum_text = QString::number(maximum_fov, 'f', 2);
     const QString description =
         QString(
-            "Fixed horizontal field of view used when Auto FOV is off. %1 supports up to %2 degrees with the "
-            "current projection parameters; values above that limit are not representable by Hugin.")
+            "Fixed horizontal field of view used when Fit panorama to camera coverage is off. %1 supports up to "
+            "%2 degrees with the current projection parameters; values above that limit are not representable by "
+            "Hugin.")
             .arg(projection_display_name, maximum_text);
     set_control_help(projection_fov_spin_, description);
     if (auto* label = findChild<QLabel*>("projectionHorizontalFovLabel")) {
@@ -10433,9 +10518,8 @@ void HStreamWindow::updateProjectionFramingControls() {
     projection_auto_canvas_check_->setEnabled(nona && !running && !finalizing);
   if (projection_auto_crop_check_)
     projection_auto_crop_check_->setEnabled(nona && !running && !finalizing);
-  if (projection_crop_button_)
-    projection_crop_button_->setEnabled(
-        nona && !running && !finalizing && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
+  // The crop editor's button is set with the other editors of a completed
+  // calibration's images, which this reaches.
   updateRinkLevelingControls();
 }
 
@@ -18439,7 +18523,16 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
       ? gameDirectory(game_id_edit_->text().trimmed())
       : QString();
   try {
-    auto board = scoreboard_layout_config(game, baseline_config_);
+    const auto path = fs::path(game.toStdString()) / "_hockeymon/config.yaml";
+    const auto savedConfig = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+    const auto revision = scoreboard_alignment_revision(savedConfig);
+    std::optional<QJsonObject> pinnedCatalog;
+    YAML::Node savedCatalog;
+    if (lookup_yaml_path(savedConfig, "rink.scoreboard.readings.catalog", &savedCatalog))
+      pinnedCatalog = savedCatalog.IsScalar()
+          ? QJsonDocument::fromJson(QByteArray::fromStdString(savedCatalog.Scalar())).object()
+          : QJsonObject{};
+    auto board = merge_yaml_maps(baseline_config_, savedConfig)["rink"]["scoreboard"];
     for (const auto& flip : scoreboard_flips_)
       board[flip.key] = flip.check->isChecked();
     const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
@@ -18454,7 +18547,46 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
         board,
         this,
         qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000,
-        std::move(paused));
+        std::move(paused),
+        {},
+        pinnedCatalog);
+    if (!game.isEmpty()) {
+      const auto user = hm::user_config::load_snapshot();
+      if (!user.ok())
+        throw std::runtime_error(user.status().ToString());
+      dialog.savedGameFlips = savedScoreboardFlips(savedConfig, user->values);
+    }
+    dialog.saveGameAlignment = [&](const QJsonObject& fit, const QString& selection) -> QString {
+      const fs::path directory(game.toStdString());
+      auto lock = hm::stitching::GameConfigTransactionLock::TryAcquire(directory);
+      if (!lock.ok())
+        return QString::fromStdString(lock.status().ToString());
+      try {
+        auto config = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+        if (scoreboard_alignment_revision(config) != revision)
+          return "The game's scoreboard changed. Reopen the layout editor to review it.";
+        if (!fit.isEmpty()) {
+          const auto user = hm::user_config::load_snapshot();
+          if (!user.ok())
+            return QString::fromStdString(user.status().ToString());
+          if (savedScoreboardFlips(config, user->values) != dialog.savedGameFlips)
+            return "The game's saved flip settings changed. Reopen the layout editor to review the frame.";
+        }
+        auto scoreboard = config["rink"]["scoreboard"];
+        if (fit.isEmpty())
+          scoreboard.remove("layout_alignment");
+        else
+          scoreboard["layout_alignment"] = YAML::Load(QJsonDocument(fit).toJson(QJsonDocument::Compact).toStdString());
+        scoreboard["readings"]["layout"] = selection.toStdString();
+        const auto status = publish_yaml_config(path, config);
+        if (!status.ok())
+          return QString::fromStdString(status.ToString());
+        saved_scoreboard_layout_ = selection;
+        return {};
+      } catch (const std::exception& e) {
+        return QString::fromUtf8(e.what());
+      }
+    };
     const auto accepted = dialog.exec() == QDialog::Accepted;
     if (accepted || dialog.libraryChanged()) {
       const auto selected = accepted ? dialog.selection() : previous;
@@ -18501,6 +18633,21 @@ QString HStreamWindow::scoreboardReadingError() const {
         return QString("Choose a valid %1 team in Teams… %2").arg(hm::ui::kScoreboardSides[i], error);
   }
   return {};
+}
+
+std::array<bool, 2> HStreamWindow::savedScoreboardFlips(const YAML::Node& config, const YAML::Node& user) const {
+  std::array<bool, 2> flips;
+  for (size_t i = 0; i < flips.size(); ++i) {
+    const auto key = scoreboard_flips_[i].key;
+    const bool baseline = baseline_layer_["rink"]["scoreboard"][key].as<bool>();
+    flips[i] = baseline;
+    for (const auto& layer : {user, config}) {
+      YAML::Node value;
+      if (lookup_yaml_path(layer, QStringLiteral("rink.scoreboard.") + key, &value))
+        flips[i] = value.IsNull() ? baseline : value.as<bool>();
+    }
+  }
+  return flips;
 }
 
 void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
@@ -18560,17 +18707,12 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
   updateScoreboardReadingRateRange();
   scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
-  for (auto& flip : scoreboard_flips_) {
-    const bool baseline = baseline_layer_["rink"]["scoreboard"][flip.key].as<bool>();
-    bool checked = baseline;
-    for (const auto& layer : {user_layer_, config}) {
-      YAML::Node value;
-      if (lookup_yaml_path(layer, QStringLiteral("rink.scoreboard.") + flip.key, &value))
-        checked = value.IsNull() ? baseline : value.as<bool>();
-    }
-    const QSignalBlocker flip_blocker(flip.check);
-    flip.check->setChecked(checked);
-    flip.saved = checked;
+  const auto flips = savedScoreboardFlips(config, user_layer_);
+  for (size_t i = 0; i < flips.size(); ++i) {
+    auto& flip = scoreboard_flips_[i];
+    const QSignalBlocker blocker(flip.check);
+    flip.check->setChecked(flips[i]);
+    flip.saved = flips[i];
   }
   const auto layout = board["readings"]["layout"];
   saved_scoreboard_layout_ = layout.IsNull() ? QString{} : QString::fromStdString(layout.as<std::string>());
@@ -18960,6 +19102,68 @@ void HStreamWindow::handleScoreboardSelectorOutput(const QString& line) {
       scoreboard_selection_dialog_ = nullptr;
     }
     auto* dialog = new ScoreboardSelectionDialog(QUrl(url_text), image_path, initial_points, this);
+    if (!active_hockeymon_program_) {
+      dialog->pointsOnlySaveError = [config_path]() -> QString {
+        const auto config = load_desktop_game_config(config_path.toStdString());
+        if (!config.ok())
+          return QString::fromStdString(config.status().ToString());
+        YAML::Node fit;
+        if (*config && lookup_yaml_path(**config, "rink.scoreboard.layout_alignment", &fit) && !fit.IsNull())
+          return "This HStream installation cannot review the game's saved alignment. Stop playback and choose an installation with scoreboard alignment support.";
+        return {};
+      };
+      dialog->reviewAlignment =
+          [this, game_dir, config_path, dialog](
+              const ScoreboardSelectionCanvas& canvas, const QJsonObject& snapshot, QJsonObject& body) {
+            try {
+              const auto key = snapshot["layout"].toString();
+              const auto fit = snapshot["alignment"].toObject();
+              const auto profile = snapshot["profile"].toObject();
+              if (key.isEmpty() || fit["layout"].toString() != key || profile.isEmpty() ||
+                  !snapshot["flipHorizontal"].isBool() || !snapshot["flipVertical"].isBool())
+                throw std::runtime_error("The running scoreboard layout is unavailable.");
+              YAML::Node board;
+              board["layout_alignment"] = YAML::Load(QJsonDocument(fit).toJson(QJsonDocument::Compact).toStdString());
+              const auto image =
+                  canvas.rectifiedBoard(snapshot["flipHorizontal"].toBool(), snapshot["flipVertical"].toBool());
+              QByteArray png;
+              QBuffer buffer(&png);
+              buffer.open(QIODevice::WriteOnly);
+              if (image.isNull() || !image.save(&buffer, "PNG"))
+                throw std::runtime_error("Choose four distinct corners around the scoreboard.");
+              ScoreboardLayoutDialog editor(
+                  scoreboardLayoutTool(development_runtime_root_),
+                  QDir(baseline_config_root_).filePath("scoreboard-layouts"),
+                  key,
+                  {},
+                  game_dir,
+                  board,
+                  this,
+                  {},
+                  PausedScoreboardFrame{
+                      png,
+                      "New scoreboard selection",
+                      std::array{snapshot["flipHorizontal"].toBool(), snapshot["flipVertical"].toBool()}},
+                  profile);
+              const auto config = load_desktop_game_config(config_path.toStdString());
+              if (!config.ok())
+                throw std::runtime_error(config.status().ToString());
+              const auto user = hm::user_config::load_snapshot();
+              if (!user.ok())
+                throw std::runtime_error(user.status().ToString());
+              editor.savedGameFlips =
+                  savedScoreboardFlips(config->value_or(YAML::Node(YAML::NodeType::Map)), user->values);
+              connect(dialog, &QDialog::finished, &editor, [&editor] { editor.done(QDialog::Rejected); });
+              if (editor.exec() != QDialog::Accepted)
+                return false;
+              body["alignment"] = editor.gameAlignment();
+              return true;
+            } catch (const std::exception& error) {
+              QMessageBox::warning(this, "Scoreboard alignment", QString::fromUtf8(error.what()));
+              return false;
+            }
+          };
+    }
     if (run_scoped)
       dialog->setRunScopedSelection();
     dialog->loadProposal();
@@ -20902,40 +21106,19 @@ void HStreamWindow::updateRunControls() {
   }
   if (archive_toggle != output_toggles_.end() && archive_toggle->second)
     archive_toggle->second->setEnabled(!isCalibrationRun());
-  if (const auto copy = output_toggles_.find("archive-program-4k"); copy != output_toggles_.end() && copy->second) {
+  if (const auto copy = output_toggles_.find("archive-program-4k"); copy != output_toggles_.end() && copy->second)
     copy->second->setEnabled(!running && !finalizing && !isCalibrationRun());
-    set_control_help(
-        copy->second,
-        "Save an HEVC Program MP4 with audio for YouTube upload, scaled to fit 3840x2160 while "
-        "preserving aspect ratio. Select independently of Encode 8K Program. "
-        "Telemetry refers to the full-size Program video. "
-        "Available in Program mode.");
-  }
   if (const auto mobile = output_toggles_.find("archive-program-mobile");
       mobile != output_toggles_.end() && mobile->second) {
     mobile->second->setEnabled(!backend_.isHockeyMon() && !running && !finalizing && !isCalibrationRun());
-    set_control_help(
-        mobile->second,
-        backend_.isHockeyMon()
-            ? QStringLiteral("The HockeyMON backend has its own archive routes and does not write this copy.")
-            : QStringLiteral(
-                  "Save an H.264 Program MP4 with audio, scaled to fit the size in "
-                  "video_out.program_mobile while preserving aspect ratio, at its own bitrate and with a "
-                  "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, but "
-                  "at the shipped 4K size and 59.94 fps some phones that manage 4K HEVC still refuse H.264; "
-                  "a smaller size in video_out.program_mobile widens the set of devices that take it. "
-                  "Select independently of Encode 8K Program and Encode 4K Program. "
-                  "Telemetry refers to the full-size Program video. "
-                  "Available in Program mode."));
+    // Its own help is in configureControlHelp(); this backend never writes the copy.
+    if (backend_.isHockeyMon())
+      set_control_help(
+          mobile->second, "The HockeyMON backend has its own archive routes and does not write this copy.");
   }
   if (const auto stitched_archive = output_toggles_.find("archive-stitched");
-      stitched_archive != output_toggles_.end() && stitched_archive->second) {
+      stitched_archive != output_toggles_.end() && stitched_archive->second)
     stitched_archive->second->setEnabled(!running && !finalizing);
-    set_control_help(
-        stitched_archive->second,
-        "Encode the full stitched canvas with audio in Program or Stitching Calibration mode. "
-        "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise it remains 8-bit.");
-  }
   if (control_points_spin_) {
     control_points_spin_->setEnabled(!running && !finalizing);
   }
@@ -22170,10 +22353,6 @@ void HStreamWindow::updateStitchFrameTimeAvailability() {
   stitch_frame_time_edit_->setEnabled(enabled);
   if (auto* label = findChild<QLabel*>("stitchFrameTimeLabel"))
     label->setEnabled(enabled);
-  set_control_help(
-      stitch_frame_time_edit_,
-      "Choose the first calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the "
-      "synchronized recording end; additional samples wrap around the recording.");
 }
 
 void HStreamWindow::captureSavedControlState() {
@@ -22256,6 +22435,9 @@ void HStreamWindow::updatePresetDirtyState() {
   updateStitchingStillPreview();
   // Refresh after both interactive edits and signal-blocked preset loads.
   updateCameraControlDependencies();
+  // A save, a finished run and Clean Stitching change what the editors of a
+  // completed calibration can open; all of them end here.
+  updateCalibrationEditors();
   if (!save_preset_button_)
     return;
   const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
@@ -24699,7 +24881,13 @@ void HStreamWindow::removeSelectedVideoSet() {
   if (!video_set_list_) {
     return;
   }
-  const int row = video_set_list_->currentRow();
+  // Remove acts on the highlighted row. A click or an arrow key highlights a
+  // row and makes it current at once; an assistive tool selects a row through
+  // the accessibility interface, which highlights it and leaves the current
+  // row where it was. The current row answers only when nothing is selected,
+  // as after a Tab into the list.
+  const auto selected = video_set_list_->selectedItems();
+  const int row = selected.isEmpty() ? video_set_list_->currentRow() : video_set_list_->row(selected.front());
   if (row < 0) {
     appendLog("select a video set before removing");
     return;

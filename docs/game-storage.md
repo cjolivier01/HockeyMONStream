@@ -118,7 +118,7 @@ that qualifies:
 1. `HSTREAM_RUNTIME_CACHE_DIR`, the launch's runtime cache: the directory a
    supervisor gave the run, or the one the desktop or the NVIDIA `hstream-cli`
    chose for the launch and exported (`select_runtime_cache_root` in
-   `PipelineApp.cpp`). An ordinary launch chooses `~/.hstream`
+   `DeepStreamApplicationStartup.cpp`). An ordinary launch chooses `~/.hstream`
    (`docs/user-storage.md`), which qualifies when the home is on local disk.
    The AMD `hstream-cli` exports none, so it has this candidate only when its
    launcher set it.
@@ -273,7 +273,15 @@ dependencies and transaction identities; the index does not rehash large files.
 and preserves explicitly registered root outputs and input references.
 `RegisterPublished` registers an exact output path after publication.
 `RegisterInput` records an explicitly imported recording/directory/alias without
-claiming ownership of its target. Arbitrary
+claiming ownership of its target. `RegisteredInputLinkProducer` answers which
+producer registered a path as such a reference, when the inventory lists it as
+one and it was a symbolic link then. It reads the published inventory without
+the writers' lock, which a complete document renamed into place allows, and
+creates nothing; a game without private state lists nothing. Stitching
+Experiments asks it about a link that leads out of the game, to tell the main
+window's import from a link somebody dropped there and from a candidate's own
+(`docs/stitching-experiments.md`). It says who made a name, not where the name
+leads: the caller inspects the link it is about to follow. Arbitrary
 root files and original recordings are never inferred to be owned from their
 names. Removed entries disappear on refresh. Directory entries and child files
 are both recorded; apparent file sizes are not deduplicated disk-usage totals.

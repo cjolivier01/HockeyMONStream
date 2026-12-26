@@ -472,6 +472,9 @@ bool PausedLayoutFrame::Publish(
         throw std::runtime_error(std::string("Cannot read the paused scoreboard frame: ") + cudaGetErrorString(status));
       time = p.samples[selected].game_time;
       source = p.samples[selected].source;
+      // A changed warp clears the frame history, so its orientation applies to every retained sample.
+      receipt.Set("flip_horizontal", p.flip.horizontal);
+      receipt.Set("flip_vertical", p.flip.vertical);
     }
     cv::cvtColor(rgba, rgba, cv::COLOR_RGBA2BGRA);
     std::vector<uint8_t> png;

@@ -1343,7 +1343,7 @@ static gboolean create_encode_file_bin(
   if ((stitched_output || program_4k_output || program_mobile_output) && config->enc_type == NV_DS_ENCODER_TYPE_HW) {
     auto limits = hm::query_encoder_dimensions(bin->encoder, config->codec == NV_DS_ENCODER_H265, config->gpu_id);
     if (limits && program_4k_output) {
-      // Scale only this GPU branch, preserving Program/telemetry geometry and aspect ratio.
+      // Scale only this branch, preserving Program/telemetry geometry and aspect ratio.
       limits->max_width = std::min(limits->max_width, 3840U);
       limits->max_height = std::min(limits->max_height, 2160U);
     }

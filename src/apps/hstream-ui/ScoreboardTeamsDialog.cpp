@@ -422,13 +422,14 @@ std::optional<ScoreboardTeams> PickScoreboardTeams(
   form->addRow("Away:", combos[1]);
   auto* managed = new QComboBox;
   managed->setObjectName("scoreboardCatalogTeam");
-  managed->setToolTip("Choose a saved team to edit or delete from the global catalog.");
+  // "Shared by all games" is true of the desktop's catalog and of an account's list in the web service.
+  managed->setToolTip("Choose a saved team to edit or delete from the catalog shared by all games.");
   form->addRow("Saved team:", managed);
   auto* catalogActions = new QHBoxLayout;
   auto* add = new QPushButton(action_icon(ActionIcon::Add), "Add team…");
   add->setObjectName("scoreboardAddTeamButton");
   add->setAutoDefault(false);
-  add->setToolTip("Save a new name, text color and optional logo in the global team catalog.");
+  add->setToolTip("Save a new name, text color and optional logo in the catalog shared by all games.");
   catalogActions->addWidget(add);
   auto* edit = new QPushButton(action_icon(ActionIcon::Apply), "Edit team…");
   edit->setObjectName("scoreboardEditTeamButton");
@@ -438,7 +439,7 @@ std::optional<ScoreboardTeams> PickScoreboardTeams(
   auto* remove = new QPushButton(action_icon(ActionIcon::Delete), "Delete team…");
   remove->setObjectName("scoreboardDeleteTeamButton");
   remove->setAutoDefault(false);
-  remove->setToolTip("Delete the selected saved team from the global catalog.");
+  remove->setToolTip("Delete the selected saved team from the catalog shared by all games.");
   catalogActions->addWidget(remove);
   form->addRow(QString(), catalogActions);
   auto* message = new QLabel;

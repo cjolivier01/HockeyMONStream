@@ -1,4 +1,5 @@
 #include "ScoreboardBoxCanvas.h"
+#include "hstream/src/libs/scoreboard/ReadingFields.h"
 
 #include <QtCore/QJsonArray>
 #include <QtGui/QKeyEvent>
@@ -26,17 +27,22 @@ void ScoreboardBoxCanvas::setBoxes(const QJsonObject& fields, ScoreboardBoxId id
   label_ = std::move(label);
   setAccessibleDescription(label_);
   boxes_.clear();
+  defaultBounds = {};
   for (auto f = fields.begin(); f != fields.end(); ++f) {
     const auto formats = f.value().toObject();
     for (auto v = formats.begin(); v != formats.end(); ++v) {
+      if (editable && !alignGame && (f.key() != selected_.field || v.key() != selected_.format))
+        continue;
       const auto roles = v.value().toObject();
       for (auto r = roles.begin(); r != roles.end(); ++r) {
         const auto cells = r.value().toArray();
         for (int i = 0; i < cells.size(); ++i) {
           const auto a = cells[i].toArray();
-          if (a.size() == 4)
+          if (a.size() == 4) {
             boxes_.push_back(
                 {{f.key(), v.key(), r.key(), i}, {a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt()}});
+            defaultBounds |= boxes_.back().rect;
+          }
         }
       }
     }
@@ -73,6 +79,8 @@ QRectF ScoreboardBoxCanvas::screenRect(QRect r) const {
   return {a.x() + r.x() * sx, a.y() + r.y() * sy, r.width() * sx, r.height() * sy};
 }
 QRect ScoreboardBoxCanvas::selectedRect() const {
+  if (alignGame)
+    return gameBounds.isEmpty() ? defaultBounds : gameBounds;
   for (const auto& box : boxes_)
     if (box.id == selected_)
       return box.rect;
@@ -140,12 +148,20 @@ void ScoreboardBoxCanvas::paintEvent(QPaintEvent*) {
     p.drawRect(screenRect(r));
   };
   QRect current = selectedRect();
-  for (const auto& b : boxes_) {
-    if (b.id == selected_)
-      continue;
-    const bool group = b.id.field == selected_.field && b.id.format == selected_.format;
-    draw(b.rect, group ? QColor("#5de7cb") : QColor(130, 185, 200, 160), group ? 2 : 1);
-  }
+  if (alignGame && !defaultBounds.isEmpty()) {
+    const auto target = gesture_ ? gesture_->preview : current;
+    const auto box = [](QRect r) { return hm::scoreboard::LayoutBox{r.x(), r.y(), r.width(), r.height()}; };
+    for (const auto& b : boxes_) {
+      const auto r = hm::scoreboard::MapLayoutBox(box(b.rect), box(defaultBounds), box(target));
+      draw({r[0], r[1], r[2], r[3]}, QColor("#5de7cb"), 1);
+    }
+  } else
+    for (const auto& b : boxes_) {
+      if (b.id == selected_)
+        continue;
+      const bool group = b.id.field == selected_.field && b.id.format == selected_.format;
+      draw(b.rect, group ? QColor("#5de7cb") : QColor(130, 185, 200, 160), group ? 2 : 1);
+    }
   if (gesture_ && gesture_->moved && gesture_->action != Action::Draw)
     current = gesture_->preview;
   if (!current.isEmpty()) {
@@ -179,6 +195,13 @@ void ScoreboardBoxCanvas::mousePressEvent(QMouseEvent* e) {
     return;
   setFocus(Qt::MouseFocusReason);
   const auto pos = e->position();
+  if (alignGame) {
+    const auto bounds = selectedRect();
+    const auto edges = handleAt(pos);
+    if (!bounds.isEmpty() && (edges || bounds.contains(boardPixel(pos))))
+      gesture_ = Gesture{edges ? Action::Resize : Action::Move, pos, boardPixel(pos), bounds, bounds, edges, {}, {}};
+    return;
+  }
   const bool forceDraw = editable && e->modifiers().testFlag(Qt::ShiftModifier);
   const auto edges = forceDraw ? Qt::Edges{} : handleAt(pos);
   if (!edges && !area().contains(pos))
@@ -239,8 +262,12 @@ void ScoreboardBoxCanvas::mouseReleaseEvent(QMouseEvent* e) {
   gesture_.reset();
   if (g.moved) {
     last_hits_.clear();
-    if (editable && (g.action == Action::Draw || g.preview != g.original))
-      commit(g.preview, g.action == Action::Draw);
+    if (editable && (g.action == Action::Draw || g.preview != g.original)) {
+      if (alignGame)
+        align(g.preview);
+      else
+        commit(g.preview, g.action == Action::Draw);
+    }
   } else if (!g.hits.empty()) {
     if (last_hits_ == g.hits && (last_click_ - g.press).manhattanLength() <= 3) {
       const auto it = std::find(g.hits.begin(), g.hits.end(), selected_);
@@ -268,10 +295,10 @@ void ScoreboardBoxCanvas::updateCursor(QPointF pos) {
     setCursor(Qt::SizeHorCursor);
   else if (e)
     setCursor(Qt::SizeVerCursor);
-  else if (!hitsAt(pos).empty())
+  else if (alignGame ? selectedRect().contains(boardPixel(pos)) : !hitsAt(pos).empty())
     setCursor(editable ? Qt::SizeAllCursor : Qt::PointingHandCursor);
   else
-    setCursor(editable && area().contains(pos) ? Qt::CrossCursor : Qt::ArrowCursor);
+    setCursor(editable && !alignGame && area().contains(pos) ? Qt::CrossCursor : Qt::ArrowCursor);
 }
 void ScoreboardBoxCanvas::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape && gesture_) {
@@ -279,7 +306,7 @@ void ScoreboardBoxCanvas::keyPressEvent(QKeyEvent* e) {
     e->accept();
     return;
   }
-  if (e->key() == Qt::Key_Delete && editable && selected_.index >= 0) {
+  if (e->key() == Qt::Key_Delete && editable && !alignGame && selected_.index >= 0) {
     if (!gesture_ && !e->isAutoRepeat())
       remove();
     e->accept();

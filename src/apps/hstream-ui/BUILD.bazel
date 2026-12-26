@@ -120,6 +120,7 @@ filegroup(
         "RuntimeOptions.h",
         "RinkFramingControls.cpp",
         "RinkFramingControls.h",
+        "SavedCalibrationState.h",
         "TelemetryReplayControls.cpp",
         "TelemetryReplayControls.h",
         "PreviewDialogWindow.h",
@@ -157,6 +158,14 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = ["@qt//:qt_widgets"],
+)
+
+cc_library(
+    name = "saved_calibration_state",
+    hdrs = ["SavedCalibrationState.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = ["//src/libs/stitching:transaction_state", "@qt//:qt_core", "@yaml-cpp"],
 )
 
 cc_test(
@@ -828,6 +837,7 @@ cc_test(
     deps = [
         ":stitching_experiment_backend",
         ":stitching_experiment_store",
+        "//src/libs/common:game_storage",
         "//src/libs/stitching:calibration_matches",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
@@ -1009,6 +1019,7 @@ cc_library(
         ":highlight_reel_pipeline",
         ":highlight_item_editor",
         ":highlights_encode_settings",
+        ":log_text_edit",
         "@qt//:qt_widgets",
     ],
 )
@@ -1137,6 +1148,7 @@ cc_library(
         ":highlight_plan",
         ":pipeline_inspector_widget",
         ":player_analytics_controls",
+        ":saved_calibration_state",
         ":projection_crop_dialog",
         ":rink_leveling_dialog",
         ":rink_mask_paint_dialog",
@@ -1209,7 +1221,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+    deps = [":action_icons", ":saved_calibration_state", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1344,7 +1356,7 @@ cc_test(
 
 cc_test(
     name = "hstream_ui_test",
-    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h"],
+    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h", "ScrollAreaReveal.h"],
     # Drives the whole window through several thousand assertions, including
     # fake pipeline processes and crop-dialog round trips. It takes about 500
     # seconds in a whole suite on an idle host, 590 with a build beside the
@@ -1541,11 +1553,17 @@ cc_library(
 
 cc_test(
     name = "player_analytics_controls_test",
-    srcs = ["PlayerAnalyticsControlsTest.cpp"],
+    srcs = ["PlayerAnalyticsControlsTest.cpp", "ScrollAreaReveal.h"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":player_analytics_controls", "//src/libs/player_analytics:types", "@qt//:qt_widgets", "@yaml-cpp"],
+    deps = [
+        ":player_analytics_controls",
+        "//src/libs/player_analytics:types",
+        "@qt//:qt_test",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
 )
 
 cc_test(
@@ -2141,6 +2159,7 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":hstream_window",
+        ":scoreboard_layout_dialog",
         ":source_camera_track",
         ":value_control_wheel",
         "//src/libs/common:baseline_config",

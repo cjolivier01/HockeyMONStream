@@ -410,6 +410,38 @@ cc_test(
     deps = ["@com_google_absl//absl/status:statusor"],
 )
 
+# deepstream_app.h compiles for either backend: the model, the three libraries
+# configurator.h calls, and the four headers of NVIDIA's libraries.
+cc_test(
+    name = "application_header_test",
+    srcs = [
+        "ApplicationHeaderTest.cpp",
+        "configurator.h",
+        "deepstream_app.h",
+    ],
+    copts = HSTREAM_CLI_COPTS + ["-Isrc/apps/hstream-cli"],
+    deps = [
+        "//src/apps/apps-common:deepstream_apps_model",
+        "//src/apps/apps-common:detector_preprocessing_check_headers",
+        "//src/apps/apps-common:encoder_dimensions_headers",
+        "//src/apps/apps-common:hm_gpu_preview_headers",
+        "//src/apps/apps-common:player_analytics_bin",
+        "//src/apps/int8-calib-builder:bf16_engine_headers",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:fs",
+        "//src/libs/common:utils",
+        "//src/libs/recording:telemetry_replay",
+        "//src/libs/stitching:calibration_failure",
+        "//src/libs/stitching:calibration_playlists",
+        "//src/libs/stitching:rink_segmentation",
+        "//src/libs/stitching:stitching",
+        "//src/libs/stitching:video_discovery",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
 cc_test(
     name = "archive_nfs_fallback_test",
     tags = ["nvidia-only"],
@@ -828,6 +860,63 @@ cc_test(
         "PipelineRuntimeEnvironmentTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
+)
+
+# NVIDIA's side of the start-up, with the helpers it calls, started as a launch from a made-up Bazel output
+# tree: no GPU and no GStreamer. Linked statically so that the copy the test makes of itself runs there.
+cc_test(
+    name = "application_startup_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "ApplicationStartup.h",
+        "ApplicationStartupTest.cpp",
+        "DeepStreamApplicationStartup.cpp",
+        "InputPoll.h",
+        "PipelineRuntimeEnvironment.cpp",
+        "PipelineRuntimeEnvironment.h",
+        "PipelineRuntimePaths.cpp",
+        "PipelineRuntimePaths.h",
+        "RunningExecutablePath.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    linkstatic = True,
+    deps = [
+        "//src/libs/common:utils_base",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@gstreamer",
+    ],
+)
+
+# The built hstream-cli, launched in trees the test makes: the two sides of the start-up's seam together.
+# It needs no GPU, builds no pipeline and opens no game. Where a host has an NVIDIA device, the first launch
+# that reaches GStreamer opens it for a moment: the plugin scanner loads DeepStream's plugins.
+py_test(
+    name = "application_launch_test",
+    size = "medium",
+    srcs = ["ApplicationLaunchTest.py"],
+    main = "ApplicationLaunchTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The limit as a length in the application's own file, with a side of the seam whose limit is not whole
+# seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
+# the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
+# that is not whole seconds.
+cc_test(
+    name = "application_limit_length_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationLimitLengthTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
 )
 
 cc_test(

@@ -4,6 +4,7 @@
 #include "src/apps/hstream-ui/AnsiLogFormat.h"
 #include "src/apps/hstream-ui/HighlightItemEditor.h"
 #include "src/apps/hstream-ui/HighlightReelPipeline.h"
+#include "src/apps/hstream-ui/LogTextEdit.h"
 #include "src/apps/hstream-ui/NativePreviewSurface.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
 
@@ -129,7 +130,8 @@ HighlightsDialog::HighlightsDialog(
   auto* root = new QVBoxLayout(this);
   auto* intro = new QLabel(
       "Highlights are cut from a published archive of this game. Enter nonnegative offsets from Playback start. "
-      "Use seconds (12.5), MM:SS (90:23), or HH:MM:SS. Event clips use 75% of the duration before the event.");
+      "Use seconds (12.5), MM:SS (90:23), or HH:MM:SS. Event clips use 75% of the duration before the event. "
+      "Use Add or Apply changes to save clip edits.");
   intro->setWordWrap(true);
   auto* heading = new QHBoxLayout();
   heading->addWidget(intro, 1);
@@ -328,6 +330,12 @@ HighlightsDialog::HighlightsDialog(
   export_row->addWidget(export_selected_button_);
   export_row->addWidget(export_all_button_);
   export_row->addStretch();
+  auto* close_button = new QPushButton(action_icon(ActionIcon::Close), "Close", this);
+  close_button->setObjectName("highlightCloseButton");
+  close_button->setAutoDefault(false);
+  close_button->setToolTip("Close keeps the saved reel and stops any active job.");
+  export_row->addWidget(close_button);
+  connect(close_button, &QPushButton::clicked, this, &QDialog::accept);
   root->addLayout(export_row);
   connect(base_name_edit_, &QLineEdit::editingFinished, this, [this] {
     if (isBusy())
@@ -344,7 +352,7 @@ HighlightsDialog::HighlightsDialog(
   status_->setObjectName("highlightStatus");
   status_->setWordWrap(true);
   root->addWidget(status_);
-  log_ = new QTextEdit(this);
+  log_ = new RichLogTextEdit(this);
   log_->setObjectName("highlightLog");
   log_->setReadOnly(true);
   log_->setAcceptRichText(true);
@@ -1091,9 +1099,8 @@ void HighlightsDialog::duplicateItem() {
 void HighlightsDialog::beginExport(bool selected) {
   if (isBusy() || !plan_load_error_.isEmpty())
     return;
-  frozen_plan_ = plan_;
-  frozen_plan_.base_name = base_name_edit_->text().trimmed();
-  if (safeFileComponent(frozen_plan_.base_name).isEmpty()) {
+  const QString base_name = base_name_edit_->text().trimmed();
+  if (safeFileComponent(base_name).isEmpty()) {
     status_->setText("Enter a base name for the video.");
     return;
   }
@@ -1104,7 +1111,7 @@ void HighlightsDialog::beginExport(bool selected) {
     return;
   }
   const QString previous_base_name = plan_.base_name;
-  plan_.base_name = frozen_plan_.base_name;
+  plan_.base_name = base_name;
   if (!savePlan()) {
     plan_.base_name = previous_base_name;
     return;
@@ -1119,7 +1126,11 @@ void HighlightsDialog::beginExport(bool selected) {
   work.setAutoRemove(false);
   work_dir_ = work.path();
   queue_ = clips;
-  current_route_ = selectedArchive() ? selectedArchive()->kind : "cards";
+  const ArchiveEntry* archive = selectedArchive();
+  export_prefix_ = QString("%1-%2-%3").arg(
+      safeFileComponent(game_id_), safeFileComponent(base_name), archive ? archive->kind : "cards");
+  if (archive && archive->generation > 0)
+    export_prefix_ += "-" + QString::number(archive->generation);
   published_path_.clear();
   encode_total_ms_ = 0;
   for (const Clip& clip : queue_)
@@ -1136,7 +1147,7 @@ void HighlightsDialog::beginExport(bool selected) {
   updateControls();
   final_partial_path_ = QDir(work_dir_).filePath("reel.mp4");
   HighlightReelPipeline::Request request;
-  if (const auto* archive = selectedArchive())
+  if (archive)
     request.archive_path = archive->path;
   request.asset_root = game_dir_;
   request.output_path = final_partial_path_;
@@ -1257,11 +1268,9 @@ void HighlightsDialog::processFinished(int code, QProcess::ExitStatus status) {
   }
 }
 
-QString HighlightsDialog::finalOutputPath(const QString& route) const {
-  const QString game = safeFileComponent(game_id_);
-  const QString prefix = QString("%1-%2-%3").arg(game, safeFileComponent(frozen_plan_.base_name), route);
+QString HighlightsDialog::finalOutputPath() const {
   for (int generation = 1; generation <= 10000; ++generation) {
-    const QString path = QDir(game_dir_).filePath(QString("%1-%2.mp4").arg(prefix).arg(generation));
+    const QString path = QDir(game_dir_).filePath(QString("%1-%2.mp4").arg(export_prefix_).arg(generation));
     if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())
       return path;
   }
@@ -1274,7 +1283,7 @@ void HighlightsDialog::publishEncode() {
     finishJob(false, "Native reel pipeline produced no finalized video.");
     return;
   }
-  QString destination = finalOutputPath(current_route_);
+  QString destination = finalOutputPath();
   if (destination.isEmpty()) {
     finishJob(false, "No unused highlights filename is available.");
     return;
@@ -1291,7 +1300,7 @@ void HighlightsDialog::publishEncode() {
   ::close(fd);
   int published = -1;
   for (int attempt = 0; attempt < 10000; ++attempt) {
-    destination = finalOutputPath(current_route_);
+    destination = finalOutputPath();
     if (destination.isEmpty())
       break;
     published = ::link(source.constData(), QFile::encodeName(destination).constData());

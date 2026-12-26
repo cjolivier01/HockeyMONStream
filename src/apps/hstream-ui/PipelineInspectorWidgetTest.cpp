@@ -173,14 +173,18 @@ bool test_large_graph_navigation() {
   auto* view = require_child<QGraphicsView>(&inspector, "pipelineInspectorGraphView");
   auto* fit = require_child<QPushButton>(&inspector, "pipelineInspectorFitButton");
   auto* zoom_in = require_child<QPushButton>(&inspector, "pipelineInspectorZoomInButton");
+  auto* zoom_out = require_child<QPushButton>(&inspector, "pipelineInspectorZoomOutButton");
   auto* actual = require_child<QPushButton>(&inspector, "pipelineInspectorActualSizeButton");
   auto* focus = require_child<QPushButton>(&inspector, "pipelineInspectorFocusSelectionButton");
   auto* zoom_label = require_child<QLabel>(&inspector, "pipelineInspectorZoomLabel");
   auto* selected_label = require_child<QLabel>(&inspector, "pipelineInspectorSelectedNode");
   auto* search = require_child<QLineEdit>(&inspector, "pipelineInspectorNodeSearch");
-  if (!view || !fit || !zoom_in || !actual || !focus || !zoom_label || !selected_label || !search) {
+  if (!view || !fit || !zoom_in || !zoom_out || !actual || !focus || !zoom_label || !selected_label || !search) {
     return false;
   }
+  ok &= expect(
+      zoom_out->accessibleName() == "Zoom out" && zoom_in->accessibleName() == "Zoom in",
+      "the zoom buttons, whose text is a glyph, must be named for what they do");
   const qreal overview = view->transform().m11();
   ok &= expect(overview < 0.08, "large graph must reproduce a fit below the old 8% zoom limit");
   ok &= expect(!focus->isEnabled(), "focus must be disabled without a selection");
@@ -307,14 +311,34 @@ int main(int argc, char** argv) {
     commands.push_back(command);
     return true;
   });
+  // Refresh has nothing to read until a pipeline runs and announces its
+  // inspector session, and its tooltip says which of the two is missing.
+  auto* refresh = require_child<QPushButton>(&inspector, "pipelineInspectorRefreshButton");
+  if (!refresh)
+    return 1;
+  bool ok = expect(
+      !refresh->isEnabled() && refresh->toolTip() == "Start the pipeline to inspect its live graph.",
+      "Refresh must be disabled, and say why, while no pipeline is running");
   inspector.setPipelineRunning(true);
+  ok &= expect(
+      !refresh->isEnabled() && refresh->toolTip() == QStringLiteral("Waiting for the live pipeline inspector session…"),
+      "Refresh must stay disabled, and say why, until the running pipeline announces its inspector session");
   inspector.requestRefresh();
-  bool ok = expect(commands.empty(), "inspector must not issue unbound requests before the session is announced");
+  ok &= expect(commands.empty(), "inspector must not issue unbound requests before the session is announced");
+  ok &= expect(
+      inspector.handleBackendLine(QStringLiteral(
+          "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"session\",\"requestId\":0,\"status\":\"error\","
+          "\"stage\":-1,\"generation\":7}")) &&
+          !refresh->isEnabled() && commands.empty(),
+      "an invalid session must leave Refresh disabled");
 
   const QString initial_session = QStringLiteral(
       "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"session\",\"requestId\":0,\"status\":\"ok\","
       "\"stage\":-1,\"generation\":7}");
   ok &= expect(inspector.handleBackendLine(initial_session), "session response must be consumed");
+  ok &= expect(
+      refresh->isEnabled() && refresh->toolTip().isEmpty(),
+      "Refresh must be enabled, without a reason, once the running pipeline has an inspector session");
   ok &= expect(
       commands.size() == 1 && commands.back() == "@inspect-pipeline 1 -1 7\n",
       "session-bound refresh command mismatch");
@@ -732,8 +756,12 @@ int main(int argc, char** argv) {
       inspector.handleBackendLine("HSTREAM_PIPELINE_INSPECTOR {not-json") && status &&
           status->text().contains("Malformed"),
       "malformed protocol lines must be contained and reported");
+  ok &= expect(refresh->isEnabled(), "Refresh must stay enabled through the session's requests and errors");
   inspector.setPipelineRunning(false);
   ok &= expect(inspector.nodeCount() == 0, "stopped inspector must clear stale live topology");
+  ok &= expect(
+      !refresh->isEnabled() && refresh->toolTip() == "Start the pipeline to inspect its live graph.",
+      "Refresh must be disabled again when the pipeline stops");
   ok &= test_large_graph_navigation();
   return ok ? 0 : 1;
 }
