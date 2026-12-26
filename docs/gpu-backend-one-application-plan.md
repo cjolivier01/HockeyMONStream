@@ -3583,13 +3583,29 @@ base under a window. Unit 14 has no Jetson session.
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
 rule of the table, each behaviour of the recorder, each key of a session
-file's schema and each session file has a case; everything the table lets
-through has two kept recordings of one build and one session file that show
-why; and 1,322 single edits each fail the test: 578 of the tool, 299
-of them made on its syntax tree for the lines the third review round
-changed and 279 written by hand, 223 of the table, every one a table
-the reader accepts, and 521 of the sixteen session files, beside
-138 more that the tool refuses to read.
+file's schema, each kind of file outside the file's language and each
+session file has a case; everything the table lets through has two kept
+recordings of one build and one session file that show why; and single edits
+fail the test. Of the tool as it is, 791 were made on its syntax tree, one
+for each comparison, condition, raise, call and number on the lines the
+fourth review round changed and on every line of the fifteen functions that
+list, signal or end a recording's processes. Each was run in a process
+namespace of its own, where it sees and can signal only what it started,
+beside two processes older than every guard of the test. They fail the test,
+but 47 that change nothing a case can see, each named by its line in the
+unit's pull request: the length at which a refusal cuts a long text, an
+argument `prctl` does not read, a bound on elapsed time moved between `>`
+and `>=`, the pause of a loop that looks again, a branch that is not
+reached, and a default of the same effect. Under each of the 104 edits of
+the eleven functions that list or signal, the fifteen cases that call those
+functions or kill a recorder or a test in the middle of a recording were run
+whatever failed, and under none did either of the two older processes get a
+signal. The 172 edits of the table as it is, every one a table the reader
+accepts, fail the test too. Of the files as they were in the third round,
+1,322 edits each failed the test: 578 of the tool, 299 of them made on its
+syntax tree and 279 written by hand, 223 of the table, every one a table
+the reader accepts, and 521 of the sixteen session files, beside 138 more
+that the tool refuses to read.
 
 Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
 in the Jetson configuration. The row's "Base against base compares equal"
@@ -3599,7 +3615,7 @@ Base against base on the RTX 4090, ten recordings of each of the sixteen
 sessions as they were in round 1: 157 ran to their session's end and are
 equal to their session's first, and the three others are `browser-seek`
 runs in which master crashed, each with the known failure's signature, set
-aside. With the recorder and the sessions as they are, ten recordings of
+aside. With the recorder and the sessions of round 3, ten recordings of
 each of `keys`, `seek` and `mute` and two of each of the ten other sessions
 without a window: 50, all equal; and five in two new scratch directories,
 equal to each other and to those, the first recording in each directory
@@ -3609,19 +3625,20 @@ reason changed, a key that waits for its line, a bounded run that delivers
 one picture fewer, another tracker configuration, a playback horizon one
 second longer, a browser's seek answered `accepted` after it was completed,
 and progress after a seek that names the topology from before it; all but
-the dropped acknowledgement, which needs a window, recorded again under the
-sessions as they are. On the Jetson the thirteen sessions it runs: 81
-recordings in round 1, all equal, 21 in round 2, 20 equal and one that the
-batch's time limit told the recorder to end, and 9 in round 3 of six
-sessions as they are, the three desktop sessions among them, all equal.
-With the recorder as it is, which gives the application a home of its own
-and its models and engines as seeds, and a build of master `f2235f946`: two
+the dropped acknowledgement, which needs a window, recorded again in round
+3 under the sessions as they then were. On the Jetson the thirteen sessions
+it runs: 81 recordings in round 1, all equal, 21 in round 2, 20 equal and
+one that the batch's time limit told the recorder to end, and 9 in round 3
+of six sessions, the three desktop sessions among them, all equal.
+With round 4's recorder, which gives the application a home of its own and
+its models and engines as seeds, and a build of master `f2235f946`: two
 recordings of each of the thirteen sessions without a window in a scratch
 directory made new, equal in twelve sessions, the directory's first launch
 among them. The thirteenth, `low-memory`, built an engine its seed did not
 hold in its first recording; with that engine in the seed, two more in
 another new directory are equal. The refusal's changed reason and the lost
-picture were recorded again at that master and caught. On the Jetson, two
+picture were recorded again at that master and caught, and `keys` twice
+more with the tool as it is, equal to the round's two. On the Jetson, two
 recordings each of `keys`, `seek` and `desktop-play`: equal but for the
 first of `keys`, which built an engine in the same way, and two more of
 `keys` with the seed whole, equal.
