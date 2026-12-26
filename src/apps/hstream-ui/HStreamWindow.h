@@ -618,6 +618,8 @@ class HStreamWindow : public QMainWindow {
       bool require_matching_pending,
       bool* applied = nullptr);
   QStringList enabledSinkNames(bool job_export = false) const;
+  // Why this Play or job cannot start: it plans the camera and frames by the rink map. Empty when it can.
+  QString plannedCameraConflict() const;
   bool isCalibrationRun() const;
   bool activeRunSkipsRinkMask() const;
   // Re-reads the game directory for published archives. Highlights has nothing

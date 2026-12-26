@@ -59,7 +59,7 @@ the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
 Master has moved since, to `59c364032`
 when this was last changed, with unit 6 on top of it.
-After `a565d5625` three changes reach the four shared files.
+After `a565d5625` four changes reach the four shared files.
 [Unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
 comment at the head of three of them, `PipelineApp.cpp`,
 `deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`, and changes nothing
@@ -72,15 +72,17 @@ constant, and gives one call a third argument. The scoreboard timeline
 `PipelineApp.cpp` 71 lines longer, changed in seven places from its line 43
 on, `configurator.cpp` 15 lines longer, in two places from its line 6284
 on, and `deepstream_app.cpp` four lines longer, in three places from its
-line 335 on. This document's counts and
+line 335 on. The look-ahead camera (`rink.camera.look_ahead.enabled`,
+another row there) leaves `PipelineApp.cpp` 38 lines longer again, in two
+places from its line 49 on. This document's counts and
 line numbers for the four are of the files as they were at `a565d5625`. No
-count moves with the first change, and none was made again for the second
-or the third.
+count moves with the first change, and none was made again for the other
+three.
 Outside unit 6's own section, a line number given for one of the three
 stands twenty-four lower in the file now, and one given for
 `PipelineApp.cpp` past its line 812 twenty-six lower. Below a place the
-timeline changes, a line number stands lower again by as many lines as the
-timeline made the file longer above it.
+timeline or the look-ahead camera changes, a line number stands lower
+again by as many lines as the two made the file longer above it.
 Of the 70 files measured sixty-seven have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
@@ -3233,6 +3235,7 @@ carries its AMD half, and its row at unit 32's gate:
 | Feature | Seam | Unit | Row at unit 32's gate |
 | --- | --- | --- | --- |
 | The scoreboard timeline (`rink.scoreboard.readings.record`, `docs/scoreboard-readings.md`) | The application takes the play cropper's `hstream-scoreboard-reading` messages in the bus's synchronous handler (`deepstream_app.cpp`), keeps them, writes one file when the run ends well and registers it for publication (`PipelineApp.cpp`); the configurator names the directory. The cropper's message, the file's format and the publication's `scoreboard` kind are shared and built for both | 26, with publication | A managed run with the key set publishes `<game-id>_scoreboard-N.jsonl` under its archives' number, holding the readings its `HSTREAM_SCOREBOARD_READING` records show |
+| The look-ahead camera (`rink.camera.look_ahead.enabled`, `docs/look-ahead-camera.md`) | The application asks the shared `ResolveLookAheadLaunch` whether the run plans, makes the plan once it has opened the recording the run replays, and tells the play tracker that the run plans (`PipelineApp.cpp`, `configureInstances`). The launch check, the planner, the reader's plan, the planned-camera metadata, the replacement tracking element and the play tracker's use of it are shared and built for both | 31, with telemetry and rink framing | A Program run that replays a recording's tracks with the key set prints `HSTREAM_LOOK_AHEAD_CAMERA status=planned`, and the `program` frames it records are, to a hundredth of a pixel, the ones `look_ahead_camera_plan` gives for that recording, where the run has the bundled baseline's look-ahead settings, which are the ones the tool plans with |
 
 No AMD package ships from the launcher before unit 33 (choice 9). Nothing
 in the plan needs one.

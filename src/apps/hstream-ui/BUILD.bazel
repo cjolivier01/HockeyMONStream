@@ -1155,6 +1155,7 @@ cc_library(
         ":source_camera_player",
         ":source_camera_track",
         "//src/libs/media:stereo_frame_plan",
+        "//src/libs/tracking:look_ahead_camera",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/libs/publication",
         "//src/libs/program:tone_controls",
@@ -1254,7 +1255,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", ":value_control_wheel", "//src/libs/common:baseline_config", "//src/libs/recording", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+    deps = [":action_icons", ":value_control_wheel", "//src/libs/common:baseline_config", "//src/libs/recording", "//src/libs/tracking:look_ahead_camera", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(

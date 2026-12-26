@@ -44,6 +44,10 @@ class TestPlayTrackerPriv : public hm::playtracker::PlayTrackerPriv {
     return play_tracker_effective_config_contents_;
   }
 
+  bool plansCamera() const {
+    return init_params_.look_ahead_camera;
+  }
+
   size_t retainedRuntimeTuningCount() const {
     return runtime_tuning_history_.size();
   }
@@ -565,6 +569,20 @@ int main() {
     }
   }
 
+  {
+    // The planned camera is a choice for the next run: a boolean before the tracker exists.
+    TestPlayTrackerPriv planned(/*gpu_id=*/0, /*batch_size=*/1);
+    if (planned.plansCamera() || planned.SetProperty(hm::Property("look-ahead-camera", "2")) ||
+        planned.SetProperty(hm::Property("look-ahead-camera", "")) || planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "true")) || !planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "0")) || planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "1")) || !planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "false")) || planned.plansCamera()) {
+      std::cerr << "look-ahead-camera must take 0, 1, true and false, and nothing else\n";
+      return 94;
+    }
+  }
+
   absl::Status status = priv.PreCapsInit(&params);
   if (!status.ok()) {
     std::cerr << "PreCapsInit failed: " << status << std::endl;
@@ -615,6 +633,11 @@ int main() {
   if (!context) {
     std::cerr << "vpplaytracker context missing after initialization\n";
     return 3;
+  }
+  if (priv.SetProperty(hm::Property("look-ahead-camera", "1")) || priv.plansCamera() ||
+      context->initParams.look_ahead_camera) {
+    std::cerr << "A running play tracker took the planned camera, which is made before its first frame\n";
+    return 95;
   }
 
   NvDsBatchMeta* initial_batch = nvds_create_batch_meta(1);

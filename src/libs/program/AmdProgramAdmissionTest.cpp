@@ -57,7 +57,8 @@ int main(int argc, char** argv) {
           "pipeline.hmplaycropper.private-properties.plot-play-tracking=1",
           "pipeline.secondary-gie0.enable=1",
           "pipeline.hmplaycropper.properties.plot-player-tracking=1",
-          "pipeline.ds-playtracker.private-properties.rink-camera-enable=true"})
+          "pipeline.ds-playtracker.private-properties.rink-camera-enable=true",
+          "rink.camera.look_ahead.enabled=true"})
       Check(!check({video, unsupported}).ok(), std::string("Unsupported request accepted: ") + unsupported);
     // A managed launch may turn off capture over a saved recording directory.
     // The launcher resolves that choice before it selects the graph.
@@ -110,6 +111,15 @@ int main(int argc, char** argv) {
     // telemetry does not admit it.
     const std::string framing = "pipeline.ds-playtracker.private-properties.rink-camera-enable=true";
     Check(!recording(framing).ok(), "Recording telemetry admitted rink framing");
+    // The look-ahead camera is refused by name on either runner: neither plans one.
+    {
+      const auto planned = recording("rink.camera.look_ahead.enabled=true");
+      Check(
+          !planned.ok() && planned.message().find("look-ahead camera") != std::string::npos &&
+              planned.message().find("rink.camera.look_ahead.enabled") != std::string::npos,
+          "The look-ahead camera was admitted, or refused without its name: " + planned.ToString());
+      Check(recording("rink.camera.look_ahead.enabled=false").ok(), "A launch that follows the play was refused");
+    }
     {
       auto config = hm::config::ResolveProgramConfiguration(
           baseline, YAML::Node(YAML::NodeType::Map), YAML::Node(YAML::NodeType::Map), native, {video, framing});

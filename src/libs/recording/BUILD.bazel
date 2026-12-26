@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 genrule(
     name = "schema_header",
@@ -21,7 +21,26 @@ cc_library(
     hdrs = ["TelemetryReplay.h"],
     include_prefix = "hstream/src/libs/recording",
     visibility = ["//visibility:public"],
-    deps = [":recording", "//src/libs/media:stereo_frame_plan", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+    deps = [
+        ":recording",
+        "//src/libs/media:stereo_frame_plan",
+        "//src/libs/tracking:look_ahead_camera",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_binary(
+    name = "look_ahead_camera_plan",
+    srcs = ["LookAheadCameraPlan.cpp"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":recording",
+        ":telemetry_replay",
+        "//src/libs/common:baseline_config",
+        "//src/libs/tracking:look_ahead_camera",
+        "@yaml-cpp",
+    ],
 )
 
 cc_test(
@@ -34,7 +53,13 @@ cc_library(
     name = "telemetry_replay_fixture",
     testonly = True,
     hdrs = ["TelemetryReplayFixture.h"],
+    data = ["//configs:baseline.yaml"],
     include_prefix = "hstream/src/libs/recording",
     visibility = ["//visibility:public"],
-    deps = [":telemetry_replay", ":recording"],
+    deps = [
+        ":recording",
+        ":telemetry_replay",
+        "//src/libs/common:baseline_config",
+        "//src/libs/tracking:look_ahead_camera",
+    ],
 )

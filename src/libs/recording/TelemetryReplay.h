@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/tracking/LookAheadCamera.h"
 
 namespace hm::recording {
 
@@ -43,11 +44,18 @@ struct ReplayObject {
   uint64_t id;
 };
 
+// A Program frame planned for a sample, in the recording's stitched pixels.
+struct ReplayCamera {
+  float left, top, width, height;
+};
+
 struct ReplaySample {
   uint64_t sample_id;
   bool inferred;
   std::vector<ReplayObject> detections;
   std::vector<ReplayObject> tracks;
+  // After PlanCamera: the sample's planned frame. None for a sample the recording has no play target for.
+  std::optional<ReplayCamera> camera;
 };
 
 // One read transaction pins the selected completed run. Two replacement
@@ -63,6 +71,15 @@ class TelemetryReplay {
   // First rebased frame PTS outside the requested range, after ConfigureClock.
   std::optional<uint64_t> end_pts_ns() const;
   absl::StatusOr<ReplaySample> Read(uint64_t pts_ns);
+  // Plans the Program camera over the whole recording, for Read to give each sample its frame. The play target is
+  // the recording's `fast` camera; the plan keeps the average width of its `program` camera, over the samples of
+  // active play, times `settings.zoom`. Each stretch of samples that have a play target is planned by itself. A
+  // recording of a play tracker with rink framing, whose `program` is not the follower's, is planned the same.
+  // Refuses a recording without camera rows, without its camera arena, or whose Program frame changes shape.
+  absl::Status PlanCamera(const tracking::LookAheadSettings& settings);
+  bool camera_planned() const;
+  // The plan, by the recording's frame number. Empty before PlanCamera.
+  std::vector<std::optional<ReplayCamera>> camera_plan() const;
   const std::string& run_id() const;
   const std::string& mask_sha256() const;
   const std::string& output_generation() const;

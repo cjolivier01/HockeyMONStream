@@ -40,6 +40,9 @@ struct DsPlayTrackerInitParams {
   bool color_players{false};
   // Prepared once before frames; absent means zero map work in the frame path.
   hm::playtracker_replay::RinkCameraSetup rink_camera;
+  // The run shows a camera planned over a recording (rink.camera.look_ahead): every frame the policy has a
+  // Program box for carries its planned frame, attached upstream by the telemetry replay element.
+  bool look_ahead_camera{false};
   // // The class id we will set for the play box
   static constexpr inline int kPlayBoxClassIdBase = 99;
 };

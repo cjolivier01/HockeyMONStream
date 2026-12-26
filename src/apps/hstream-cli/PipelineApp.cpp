@@ -46,6 +46,7 @@
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/tracking/CameraSeekState.h"
+#include "hstream/src/libs/tracking/LookAheadCamera.h"
 /* clang-format off */
 #include "src/libs/common/Status.h"
 /* clang-format on */
@@ -1971,6 +1972,43 @@ absl::Status PipelineApplication::configureInstances(
             "HSTREAM_TELEMETRY_REPLAY mode=%s run=%s\n",
             replay_selection.mode == hm::recording::ReplayMode::kTracks ? "tracks" : "detections",
             app_ctx->telemetry_replay->run_id().c_str());
+      }
+      // The look-ahead camera is planned over the recording this run replays, before a frame is read. It takes
+      // the follower's place, so it does not run with rink framing, which adjusts the follower.
+      bool look_ahead = false;
+      HM_ASSIGN_OR_RETURN(
+          look_ahead,
+          hm::tracking::ResolveLookAheadLaunch(
+              config,
+              !stitching_calibration_only_ && !stitching_player_scan_output_ &&
+                  !stitching_materialize_selected_frames_ && !int8_sample_output_,
+              app_ctx->telemetry_replay && replay_selection.mode == hm::recording::ReplayMode::kTracks));
+      // The play tracker takes the property under either spelling; only a launch that planned sets it. A play
+      // tracker section that is no map is the configurator's to refuse.
+      if (auto tracker = config["pipeline"]["ds-playtracker"]; tracker.IsMap()) {
+        if (auto properties = tracker["private-properties"]; properties.IsMap()) {
+          properties.remove("look-ahead-camera");
+          properties.remove("look_ahead_camera");
+        }
+      }
+      if (look_ahead) {
+        hm::tracking::LookAheadSettings look_ahead_settings{};
+        HM_ASSIGN_OR_RETURN(look_ahead_settings, hm::tracking::ResolveLookAheadSettings(config));
+        // Reading a game's camera rows takes seconds from local disk and most of a minute over NFS. The desktop
+        // shows this under the stage that follows, model preparation; no start-up stage of its own is timed.
+        if (g_getenv("HSTREAM_UI_PARENT_PID")) {
+          g_print("HSTREAM_STARTUP stage=models message=Planning the camera over the recording\n");
+          std::fflush(stdout);
+        }
+        const auto planning = std::chrono::steady_clock::now();
+        HM_RETURN_IF_ERROR(app_ctx->telemetry_replay->PlanCamera(look_ahead_settings));
+        config["pipeline"]["ds-playtracker"]["private-properties"]["look-ahead-camera"] = 1;
+        g_print(
+            "HSTREAM_LOOK_AHEAD_CAMERA status=planned run=%s ms=%lld\n",
+            app_ctx->telemetry_replay->run_id().c_str(),
+            static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - planning)
+                    .count()));
       }
       HM_RETURN_IF_ERROR(
           ensure_effective_inference_assets(config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path()));
