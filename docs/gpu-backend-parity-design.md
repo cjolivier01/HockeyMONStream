@@ -63,12 +63,19 @@ changed and this project's bins added, and it is built on that file. Nothing
 a compiler or a linker makes in an NVIDIA build changes with the headers. 22
 of its outputs do: the changed headers themselves, which the build links
 into its output tree, and the lists of files it writes for three tests. 37
-files carried the proprietary tag after them. Thirteen of its sources are
+files carried the proprietary tag after them.
+Nineteen of its configuration parsers are built on that commit's files in
+the same way. Their notices are longer, so the line numbers that six of them
+print in their messages are twelve or twenty-four larger. 34 outputs of an
+NVIDIA build change with the parsers: the 16 objects of those six sources,
+the 12 archives, shared objects and programs that hold one, `hstream-cli`
+among them, and the 6 lists of files of the same three tests.
+Thirteen more of its sources are
 built on that commit's files in the same way, each on the sample's source of
 its name, and `WebRtcSignaling.cpp`, which shares with the sample's sink bin
 only lines any C file can have, lost the tag. The line numbers that eleven
 of the thirteen print in their messages are twelve more, and no other
-instruction of an NVIDIA build changed. 23 files still carry the tag.
+instruction of an NVIDIA build changed with them. 8 files still carry the tag.
 The three libraries the four shared files call build for both
 backends since December 25: `common:utils`, `scoreboard:source_segment_clock`
 and `//src/libs/camera`, with one source line changed, an include a header
@@ -81,9 +88,9 @@ the same video-processing elements. The two launchers share the settings-overlay
 rules and saved sink numbers. The provenance audit admits ten MIT sample
 files for the AMD port. No AMD build compiles a source of the NVIDIA
 application until the plan's units bring them in. The fourteen replaced
-files, the seventeen rebuilt headers and the thirteen rebuilt sources are
-named in a ROCm build by the pin's file group alone, for the manifest's
-check, which reads them and compiles none.
+files, the seventeen rebuilt headers, the nineteen rebuilt parsers and the
+thirteen other rebuilt sources are named in a ROCm build by the pin's file
+group alone, for the manifest's check, which reads them and compiles none.
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -1941,13 +1948,21 @@ the tag then, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated with that unit, 27 of the 32 share more than half
 their runs with one file of 9.2, and 51% of their distinct runs occur
 somewhere in the 9.2 sources.
+[Unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers)
+rebuilt nineteen configuration parsers on their 9.2 files the same day,
+fifteen of them tagged.
 [Unit 5](gpu-backend-one-application-plan.md#unit-5-rebuild-the-helpers-and-small-bins)
 took the tag off fourteen sources the same day: thirteen are built on their
 9.2 files and open with those files' notice, and `WebRtcSignaling.cpp`
-carries none. 18 source files carry the tag now, 12,635 lines, with
-the four config files and the Makefile. In the report regenerated again, 15
-of the 18 share more than half their runs with one file of 9.2, and 47% of
-their distinct runs occur somewhere in the 9.2 sources.
+carries none. With unit 5 alone 18 source files carried the tag, 12,635
+lines, and in the report regenerated with it 15 of the 18 share more than
+half their runs with one file of 9.2, and 47% of their distinct runs occur
+somewhere in the 9.2 sources. With both units 3 source files carry the tag
+now, 8,639 lines, with the four config files and the Makefile: the bins of
+the sources and of the sinks, and the field mask's plugin. In the report
+regenerated from the two together, none of the 3 shares more than half its
+runs with one file of 9.2, and 26% of their distinct runs occur somewhere in
+the 9.2 sources.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from
