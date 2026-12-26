@@ -1750,9 +1750,11 @@ planned, and no line took 9.2's text. What building it showed:
   notice's. The longest shared stretch is 18 tokens, where the sink bin
   itself, in that commit's parent, shares 610 with 7.1.0's sample and 343
   with the pinned commit's. None of its 22 functions has a name of the
-  sample's eleven. One line is worded after the sample: it announces the
-  server with `*** HStream: WebRTC preview signaling on ... ***` where the
-  sample announces `*** DeepStream: Launched RTSP Streaming at ... ***`.
+  sample's eleven, and none of its string literals, 40 then and 56 now
+  outside the viewer's page, is one of the sample sink bins' 111. One line
+  is worded after the sample: it announces the server with `*** HStream:
+  WebRTC preview signaling on ... ***` where the sample announces `***
+  DeepStream: Launched RTSP Streaming at ... ***`.
   The 40 lines the script counts as the pinned commit's text in the file as
   it is are nine `#include` lines, the two ends of the page's raw string,
   seventeen lines that are `}`, `};` or a bare `return`, and twelve lines of
@@ -1822,6 +1824,19 @@ planned, and no line took 9.2's text. What building it showed:
   commented-out lines. 42 more lines of the detector's bin stand in its
   first version and in no release as whole lines, and are a release's
   statements laid out otherwise.
+- **The second list was held against another count.** The review of unit 1
+  counted such lines over all the measured sources by a rule of its own.
+  Joined line by line for the fourteen, the five string lines are the same
+  five, and every other difference is one of rule. That count takes only
+  code lines that the script counts as a release's, so it has none of the
+  seventeen comment lines: sixteen have no code, and the code of the
+  seventeenth is counted as a later commit's. It reads a line by itself
+  where this list reads it with its statement, so eight lines of the caps
+  filter's `gst_caps_new_simple` call are a release's text to it, one of
+  them but for its comment. And it has two `g_printerr` lines of
+  `WebRtcSignaling.cpp` that this list leaves out: the file's first commit
+  carried them in from the sink bin, where master's `8c5380100` had written
+  them, so the history shows them being written.
 - **Earlier only: nine lines, and none took 9.2's text.** Each line that
   has a text at the pinned commit was tried with it in its place: the
   library was built with `__LINE__` fixed, and the source's two objects were
@@ -1836,6 +1851,21 @@ planned, and no line took 9.2's text. What building it showed:
   last two, the first lines of the message "gpu-id: %u in primary-gie group
   is ignored", are 7.1's alone: 8.0 already dropped the message, so there is
   no text to take. All nine stay and are listed.
+- **What holds a rebuilt source, and what does not.** `--check`, which the
+  pin's test runs in every build configuration, holds that the source's
+  first comment states Apache-2.0, that the comment after it names the
+  base's path, that the tag is nowhere in the file, and that its `rebuilt`
+  line and the pin's list name it. `--compare`, which is run by hand against
+  a checkout of NVIDIA's repository and by no test, holds that the first
+  comment is the base's first comment byte for byte and that the recorded
+  hash is the base's. Neither holds the rest of the second comment: cut
+  down to the path, it passes both. Neither holds that the base is the right
+  file: a source given another file's notice, path and hash passes both.
+  Both were tried on `deepstream_perf.cpp`. That each of the thirteen is
+  built on the file it came from is the comparison above, made by hand.
+  `WebRtcSignaling.cpp` has no line, so nothing holds it to carrying no tag
+  but the licence check of a ROCm build, and only once a ROCm target names
+  it.
 - **Two bases are another text upstream now.** At the commit upstream's
   `v9.2.0` names now, `deepstream_streammux.c` sets one more property of the
   mux, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
