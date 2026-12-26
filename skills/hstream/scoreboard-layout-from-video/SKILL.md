@@ -305,11 +305,11 @@ among the numerals pasted, give it the boards of a stretch whose ones digit is a
 in the tens box was not tried. Every numeral should read at the box and for a few pixels either
 side, and none as another value there. Put the box in the middle of the range that reads. With a
 wide `--span` the far rows stop reading the copy: on Vallco's home score (pitch 52) fewer than half
-the boards read it from 9 pixels right of the box, the rest `unread`, and one board of 546 reads
-another value from 16 pixels right. A row whose four counts add up to fewer boards than the first
-line names leaves the others out: on those the copy would begin outside the board, and it is not
-tried (Vallco's home score from 14 pixels left: at 17 left 229 read it, 109 do not and 208 are not
-tried). That is the far end of the table, not a fault of the box.
+the boards read it from 9 pixels right of the box, the rest `unread` or `not seen`, and one board
+of 546 reads another value from 16 pixels right. A row whose four counts add up to fewer boards
+than the first line names leaves the others out: on those the copy would begin outside the board,
+and it is not tried (Vallco's home score from 14 pixels left: at 17 left 229 read it, 109 do not
+and 208 are not tried). That is the far end of the table, not a fault of the box.
 
 ## 5. Look at boards yourself
 
