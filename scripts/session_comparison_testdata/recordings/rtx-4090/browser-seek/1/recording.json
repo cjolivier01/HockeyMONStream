@@ -2,12 +2,12 @@
   "format": 2,
   "session": {
     "name": "browser-seek",
-    "sha256": "2ac344f34b31e035128ba74397679380c5ddb26543cb58c77d0d7a1eb2d73ff6",
+    "sha256": "28fcea5c3b876d40ef208d54921d6a88b6501e44c165dd3e0c17413a3f9d3701",
     "description": "A seek in a browser preview, with no browser connected: the command's answer, the seek's phases, its completion with the new topology, and a stop once the pipeline has played on."
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-26T04:31:51Z",
+  "started": "2026-12-26T09:02:50Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -18,7 +18,7 @@
     "session",
     "--enable-sources=URI-MULTIPLE",
     "--enable-sinks=WEBRTC",
-    "--options=pipeline.sink4.webrtc-port=40697",
+    "--options=pipeline.sink4.webrtc-port=35315",
     "--web-preview-run-id=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10",
     "--options=telemetry.enabled=0",
     "--start-time=60"
@@ -41,7 +41,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2671826"
+    "HSTREAM_UI_PARENT_PID": "1276397"
   },
   "roots": {
     "game": "/work/games/session",
@@ -57,55 +57,55 @@
     "home": "/home/user"
   },
   "per_run": {
-    "port": "40697"
+    "port": "35315"
   },
   "window_ids": {},
-  "process": 2671828,
+  "process": 1276415,
   "steps": [
     {
       "step": "wait /^HSTREAM_PREVIEW_PRESENTATION / within 300 s",
       "outcome": "matched",
       "line": 134,
-      "seconds": 4.351
+      "seconds": 4.338
     },
     {
       "step": "wait /^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*\"operation\":\"1\"/ within 120 s",
       "outcome": "matched",
       "line": 181,
-      "seconds": 6.087
+      "seconds": 6.124
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 183,
-      "seconds": 7.845
+      "seconds": 7.861
     },
     {
       "step": "send \"@preview-seek {\\\"version\\\":1,\\\"run\\\":\\\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\\\",\\\"stage\\\":0,\\\"topology\\\":\\\"1\\\",\\\"requestId\\\":\\\"7\\\",\\\"positionNs\\\":\\\"20000000000\\\"}\\n\"",
       "outcome": "sent",
-      "seconds": 7.845
+      "seconds": 7.861
     },
     {
       "step": "wait /^HSTREAM_PREVIEW_SEEK (?=.*\"requestId\":\"7\")(?=.*\"status\":\"(completed|failed)\")/ within 120 s",
       "outcome": "matched",
-      "line": 248,
-      "seconds": 9.737
+      "line": 246,
+      "seconds": 9.733
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
-      "line": 252,
-      "seconds": 13.576
+      "line": 250,
+      "seconds": 13.609
     },
     {
       "step": "send \"q\"",
       "outcome": "sent",
-      "seconds": 13.576
+      "seconds": 13.609
     },
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 14.192
+      "seconds": 14.36
     }
   ],
   "end": "status 0",

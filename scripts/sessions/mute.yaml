@@ -18,21 +18,21 @@ steps:
     within: 300
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@set-render-audio-muted 1\n"
+  - send: '@set-render-audio-muted 1'
   - wait: '^HSTREAM_RENDER_AUDIO muted=1 '
     within: 30
-  - send: "@seek 10000000000 1\n"
+  - send: '@seek 10000000000 1'
   - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
     within: 120
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@set-render-audio-muted 0\n"
+  - send: '@set-render-audio-muted 0'
   - wait: '^HSTREAM_RENDER_AUDIO muted=0 '
     within: 30
-  - send: "@set-render-audio-muted 2\n"
+  - send: '@set-render-audio-muted 2'
   - wait: '^runtime command failed: set-render-audio-muted'
     within: 30
-  - send: "@inspect-pipeline 9 0 2\n"
+  - send: '@inspect-pipeline 9 0 2'
   - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]'
     within: 30
   - send: "q"

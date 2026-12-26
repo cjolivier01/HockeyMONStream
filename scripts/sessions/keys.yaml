@@ -21,13 +21,14 @@ steps:
   - send: "r"
   - wait: 'Pipeline running$'
     within: 30
-  - send: "@seek 10000000000 1\n"
+  - send: '@seek 300000000000 1'
   - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
     within: 30
-  # The sink refuses the seek and the run goes on where it was: the progress after it says so.
+  # The sink refuses the seek, which asks for five minutes in, and the run goes on where it was. The answer says
+  # the first. The progress after it says the second: it is held to forty seconds past where the run started.
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@inspect-pipeline 9 0 1\n"
+  - send: '@inspect-pipeline 9 0 1'
   - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]'
     within: 30
   - send: "q"

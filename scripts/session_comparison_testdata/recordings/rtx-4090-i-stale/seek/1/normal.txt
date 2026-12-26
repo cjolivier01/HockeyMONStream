@@ -112,7 +112,7 @@ records
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK_TIMING generation=1 elapsed_ms=* source_pts_ns=0
   HSTREAM_SEEK status=ok generation=1 position_ns=20000000000
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5162369420838 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5162452837505 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
   HSTREAM_SEEK_PHASE phase=sources-stop
   HSTREAM_SEEK_PHASE phase=sources-create
   gstnvtracker: Successfully removed stream from low level tracker with Id 0.
@@ -131,7 +131,7 @@ records
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK_TIMING generation=2 elapsed_ms=* source_pts_ns=0
   HSTREAM_SEEK status=ok generation=2 position_ns=0
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5182502887505 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=2
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5182486204171 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=2
   HSTREAM_SEEK_PHASE phase=sources-stop
   HSTREAM_SEEK_PHASE phase=sources-create
   gstnvtracker: Successfully removed stream from low level tracker with Id 0.
@@ -150,7 +150,7 @@ records
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK_TIMING generation=3 elapsed_ms=* source_pts_ns=0
   HSTREAM_SEEK status=ok generation=3 position_ns=30000000000
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5152436154172 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=0.006751 stage=0 instance=aggregate instances=1 generation=0 topology=3
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5152419470839 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=3
   HSTREAM_SEEK_PHASE phase=sources-stop
   HSTREAM_SEEK_PHASE phase=sources-create
   gstnvtracker: Successfully removed stream from low level tracker with Id 0.
@@ -169,11 +169,11 @@ records
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK_TIMING generation=4 elapsed_ms=* source_pts_ns=0
   HSTREAM_SEEK status=ok generation=4 position_ns=720000000000
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=4461785504172 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=0.139890 stage=0 instance=aggregate instances=1 generation=0 topology=4
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=4461718770838 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=0.139903 stage=0 instance=aggregate instances=1 generation=0 topology=4
   ** INFO: <*>: Pipeline paused
   HSTREAM_SEEK status=rejected generation=5 reason=pipeline-not-playing
   ** INFO: <*>: Pipeline running
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=4454945337505 eta_ns=* speed_x=* fps=* fps_avg=* fraction=0.141208 stage=0 instance=aggregate instances=1 generation=0 topology=4
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=4454878604172 eta_ns=* speed_x=* fps=* fps_avg=* fraction=0.141221 stage=0 instance=aggregate instances=1 generation=0 topology=4
   nvstreammux: Successfully handled EOS for source_id=0
   nvstreammux: Successfully handled EOS for source_id=1
   HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0

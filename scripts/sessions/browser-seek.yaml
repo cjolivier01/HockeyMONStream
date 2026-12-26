@@ -19,7 +19,7 @@ steps:
     within: 120
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@preview-seek {\"version\":1,\"run\":\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\",\"stage\":0,\"topology\":\"1\",\"requestId\":\"7\",\"positionNs\":\"20000000000\"}\n"
+  - send: '@preview-seek {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"7","positionNs":"20000000000"}'
   - wait: '^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"7")(?=.*"status":"(completed|failed)")'
     within: 120
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'

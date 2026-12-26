@@ -182,9 +182,9 @@ py_test(
     name = "session_comparison_test",
     size = "small",
     # Sessions of a stand-in application, with real processes, signals and deadlines: every session
-    # file, each of them again for nine ways the stand-in can be broken, and a recorder that is told
-    # to end at each of three moments by each of three signals. About a minute and a half on an idle
-    # desktop, more on a loaded Jetson.
+    # file, each of them again for ten ways the stand-in can be broken, a recorder that is told to
+    # end at each of five moments by each of three signals, and one that is killed outright. About
+    # two minutes on an idle desktop, more on a loaded Jetson.
     timeout = "moderate",
     srcs = ["session_comparison.py", "session_comparison_test.py"],
     data = [

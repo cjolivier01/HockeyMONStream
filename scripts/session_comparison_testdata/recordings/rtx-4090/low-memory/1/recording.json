@@ -7,7 +7,7 @@
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-26T04:28:53Z",
+  "started": "2026-12-26T09:01:38Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -42,7 +42,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2632273"
+    "HSTREAM_UI_PARENT_PID": "1270256"
   },
   "roots": {
     "game": "/work/games/session",
@@ -59,18 +59,18 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2632276,
+  "process": 1270257,
   "steps": [
     {
       "step": "wait /^Bounded run: the cameras deliver \\d+ pairs$/ within 300 s",
       "outcome": "matched",
       "line": 68,
-      "seconds": 3.019
+      "seconds": 2.347
     },
     {
       "step": "exit within 300 s",
       "outcome": "ended",
-      "seconds": 9.582
+      "seconds": 9.144
     }
   ],
   "end": "status 0",

@@ -8,8 +8,9 @@
 # Conditions:
 #   when                  a pattern found in the record.
 #   found_by_a_wait       the record is the line a wait of the session found.
-#   ended_by_the_session  the session ends the run: its last step before the exit is a key, a command or a
-#                         signal. Such a run ends when the host comes to that step.
+#   ended_by_the_session  the session ends the run: its last step before the exit is the key `q` or the signal
+#                         INT or TERM. Such a run ends when the host comes to that step. A run whose last step
+#                         is anything else ends by itself, and its counts are compared.
 #
 # What a rule says. A kept record keeps all of its text but what the rule takes out, and a rule may take a
 # value out for one of two reasons, which scripts/session_comparison_test.py holds it to.
@@ -41,7 +42,8 @@
 #   why       why a record is dropped, a value taken out, a lane named or a rule holds for some recordings only.
 #
 # `lines` keeps what the application prints outside a record. A line no rule matches is dropped, the
-# application's own among them: `compare` lists the dropped lines that only one of its two sides has. A kept
+# application's own among them: `compare` lists the lines that are not compared, those no rule matches and
+# those a rule drops, that every recording of one of its two sides has and none of the other. A kept
 # line keeps all of its text but the values its pattern names as `{kind}`: `{pid}`, a process's number;
 # `{time}`, the time of day; `{duration}`; `{run}`, the directory the application names for a run's
 # diagnostics; and `{source}`, the function and line of the source that print one of the application's own
@@ -108,11 +110,12 @@ records:
         The progress record a wait of the session found, where the run has no speed to give yet: the first
         one with time played at a start and after a seek of either kind. How fast the pictures came is the
         host's. Where the run says it is, is the host's only by how much it played before its first record:
-        that record came 0.02 to 6.5 s of playback past where the run had landed in the 532 such records of
-        the recordings on both hosts, 440 at a start and 92 after a seek, so a position no further than twenty
-        seconds past the landing reads `*`, and one before the landing or further on is compared. Twenty and
-        no more: the seek back to the start in `seek` comes from more than twenty seconds in, and a run that
-        stayed there would say so. What is left of the horizon and the fraction are that position again, by
+        that record came 0.17 to 5.8 s of playback past where the run had landed in the 223 such records of
+        round 2's base recordings on both hosts and round 3's on the RTX 4090, 90 at a start and 133 after a
+        seek. So a position no further than twenty seconds past the landing, about three times the furthest,
+        reads `*`, and one before the landing or further on is compared. Twenty and no more: the seek back
+        to the start in `seek` comes from more than twenty seconds in, and a run that stayed there would say
+        so. What is left of the horizon and the fraction are that position again, by
         subtraction and by division, in every one of them. The rest is the application's and was one text in
         every recording of a session on both hosts: the playback horizon, the stage, the instances, the
         generation, the topology, and that there is no speed and no time left to give (`speed_x=0.000000`,
@@ -121,7 +124,7 @@ records:
       found_by_a_wait: true
       keep: true
       position: processed_ns
-      within_ns: 120000000000
+      within_ns: 40000000000
       derived:
         remaining_ns: [difference, total_ns, processed_ns]
         fraction: [ratio, processed_ns, total_ns]
@@ -131,9 +134,11 @@ records:
         was, after a seek that was refused (`keys`) and after the resume that follows one (`seek`). The
         speed and the time left are the host's, as the rates are: the recordings of `seek` kept here differ
         in both. How far the run has come by then follows how long the session's steps took: 0.7 to 12.7 s
-        past the landing in the 27 such records. So the position reads `*` within two minutes past the landing,
-        which holds that the run is still where it landed and not before it, and no more. Whether the run
-        has a speed there is compared, by which of the two rules reads the record.
+        past the landing in the 52 such records of the same recordings. So the position reads `*` within
+        forty seconds past the landing, about three times the furthest again. That tells a run that went on
+        where it was from one that took the seek it refused: `keys` asks for five minutes in, and `seek`,
+        paused twelve minutes in, for ten seconds.
+        Whether the run has a speed there is compared, by which of the two rules reads the record.
     - when: '^HSTREAM_PROGRESS processed_ns=\d+ total_ns=\d+ remaining_ns=\d+ (?:eta_ns=unknown speed_x=0\.000000|eta_ns=\d+ speed_x=\d+\.\d+) fps=\d+\.\d+ fps_avg=\d+\.\d+ fraction=\d+\.\d+ stage=\d+ instance=\S+ instances=\d+ generation=\d+ topology=\d+$'
       keep: false
       why: >-
@@ -148,7 +153,7 @@ records:
       counted: [renders, launches, upload-bytes]
       why: >-
         Counts of the pictures the run drew. A run that the session ends drew as many as the host got to:
-        the two recordings of `keys` kept here differ in them. A run that ends by itself drew the pictures
+        the three recordings of `keys` kept here differ in them. A run that ends by itself drew the pictures
         its command line asks for, and its counts are compared: 300, 300, 180 and 826 in `bounded-run`,
         `archive`, `low-memory` and `source-error`.
     - keep: true
@@ -186,9 +191,10 @@ records:
       why: >-
         Printed only when the detector answers its first input after a seek with the result it had before
         the flush, which its own worker decides: `seek` makes four seeks that succeed, and its recordings
-        have the record after two, three or four of them: after four in three of the recordings kept here
-        and after two in the fourth. The seek's answer follows either way, and a session waits for that. Only this one text comes and goes: the record with another element or
-        another result is kept.
+        have the record after two, three or four of them; `browser-seek` makes one, and of its two
+        recordings kept here one has the record and the other has not. The seek's answer follows either
+        way, and a session waits for that. Only this one text comes and goes: the record with another
+        element or another result is kept.
     - keep: true
   HSTREAM_SEEK_TIMING:
     keep: true
@@ -313,16 +319,27 @@ lines:
       thread for each chapter it opens, and the main loop prints it between the records of a start, a seek
       or a chapter's handoff and the `Pipeline running` that ends them: before the cameras' positions at
       every seek but one of the Jetson's twelve, where it came after them.
-  - match: '^\([\w.-]+:{pid}\): GStreamer-CRITICAL \*\*: {time}: gst_segment_clip: assertion ''segment->format == format'' failed$'
+  - match: '^\(hstream-cli:{pid}\): GStreamer-CRITICAL \*\*: {time}: gst_segment_clip: assertion ''segment->format == format'' failed$'
     keep: false
     why: >-
-      This one complaint of GStreamer's comes and goes at one build: in two of the four recordings of
-      `seek` kept here and not in the other two, and in 55 of the 1,728 recordings made. Every other one is
-      kept by the next rule.
-  - match: '^\([\w.-]+:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
+      This one complaint of GStreamer's in the application's process comes and goes at one build: of the two
+      recordings of `mute` kept here one has it and the other has not, and docs/session-comparison.md
+      counts it over every recording made. It is dropped however often it comes. Every other complaint of
+      the application's process is kept by the next rule.
+  - match: '^\(hstream-cli:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
     why: >-
-      What GLib and GStreamer complain of in the application's process: a programming error there, or a
-      property an element does not have. The process's number and the time of day are not the complaint.
+      What GLib and GStreamer complain of in the application's process, which they name `hstream-cli`: a
+      programming error there, or a property an element does not have. The process's number and the time of
+      day are not the complaint. Another process's complaint is none of this rule's.
+  - match: '^\(gst-plugin-scanner:{pid}\): [\w-]+-(?:CRITICAL|WARNING) \*\*: {time}: '
+    keep: false
+    why: >-
+      What GStreamer's plugin scanner complains of. The scanner is a process of GStreamer's own, which runs
+      when GStreamer builds its registry of plugins or builds it again, and not otherwise: the first launch
+      in a new work directory has it, and names the plugins of the host's SDK that do not load there. Of the
+      recordings of `seek` kept here, the one made first in a new work directory has two such lines and the
+      others have none. What the scanner says is none of the application's: it is dropped, and `compare`
+      lists it when one side alone has it.
   - match: '^Source file error: '
     why: Which camera's file the error is about.
   - match: '^runtime '
@@ -367,9 +384,9 @@ lines:
     adjacent_in_any_order: true
     why: >-
       The end of the stream reached the mux from a camera. The two cameras' lines come one right after the
-      other, and which camera's comes first differs from one recording to the next: the two recordings of
-      `browser-seek` kept here have them the other way round. Which cameras ended, and where among the other
-      records, is compared.
+      other, and which camera's comes first differs from one recording to the next: two of the three
+      recordings of `keys` kept here have them the other way round. Which cameras ended, and where among
+      the other records, is compared.
   - match: '^ \*\*\* HStream: WebRTC preview signaling on http://\S+/ \*\*\*$'
     why: >-
       The browser session's signalling server started, and where it listens. The port is the launch's own

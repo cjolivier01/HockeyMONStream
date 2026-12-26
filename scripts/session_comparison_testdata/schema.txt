@@ -1,0 +1,106 @@
+A session file is one YAML mapping of the keys below. A key that is not below is refused, and so is a
+key given twice, a value of another form and a value that its pattern does not match whole. A pattern
+is read in ASCII: a digit is one of ten.
+
+description  text. It changes nothing.
+launch       a mapping:
+  desktop      true or false. True: launched as the desktop launches, with the recorder as the parent
+               the desktop's protocol names.
+  game         true or false. True: the recorder puts its private game, `-g session`, first on the
+               command line. No argument names a game.
+  port         true or false. True: the recorder chooses a free port for the `{port}` of an argument.
+  windows      a list of channel names ([a-z][a-z0-9]{0,31}), each once: the recorder makes a
+               window for each, for the `{windows}` of an argument.
+  arguments    a list of these options, each at most once:
+                 --version-all
+                 --tensorrt-runtime-info
+                 --benchmark-backend
+                 --clean
+                 --show
+                 --headless-render-video
+                 --enable-sources=VALUE                      the kind of source the sessions play, URI-MULTIPLE     URI-MULTIPLE
+                 --enable-sinks=VALUE                        sinks of FAKE, RENDER, WEBRTC, ENCODE_PROGRAM_4K_FILE  (?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE)(?:,(?:FAKE|RENDER|WEBRTC|ENCODE_PROGRAM_4K_FILE))*
+                 --start-time=VALUE                          a time in seconds or as H:MM:SS                        [0-9]+(?:\.[0-9]+)?|[0-9]+:[0-5][0-9](?::[0-5][0-9])?(?:\.[0-9]+)?
+                 --ui-preview-windows=VALUE                  the recorder's windows, {windows}                      \{windows\}
+                 --ui-preview-active=VALUE                   a channel's name                                       [a-z][a-z0-9]{0,31}
+                 --web-preview-run-id=VALUE                  a run's identifier                                     [0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}
+                 -t VALUE                                    whole seconds, as the next argument                    [0-9]{1,9}
+                 --options=telemetry.enabled=VALUE           0 or 1                                                 [01]
+                 --options=pipeline.hmaudio.enable=VALUE     0 or 1                                                 [01]
+                 --options=runtime.gpu_memory_profile=VALUE  a memory profile                                       auto|low|standard
+                 --options=pipeline.sink4.webrtc-port=VALUE  the recorder's port, {port}                            \{port\}
+  environment  a mapping of these names to strings:
+                 HSTREAM_RENDER_AUDIO_MUTED   0 or 1                   [01]
+                 HSTREAM_UI_PREVIEW_OVERLAYS  layer names, or nothing  (?:[a-z]+(?:,[a-z]+)*)?
+                 HSTREAM_UI_PREVIEW_RINK_MAP  0 or 1                   [01]
+lines        a list of rules, each `match: PATTERN` and `why: TEXT` and no other key. A line of the
+             output that no rule of the table matches and PATTERN is found in is kept, whole, where
+             it came. PATTERN names no `{kind}`: nothing is taken out, nothing is dropped, nothing
+             moves, and such a line is no bound of a lane.
+steps        a list of steps. Each is a mapping of one of these keys:
+  wait: PATTERN   with `within: SECONDS`, above 0 and at most 3600. Waits for the next line of the
+                  output that PATTERN, a regular expression of Python's, is found in. A pattern reads
+                  the output and does nothing else. One that backtracks without end on a line holds
+                  the recorder for as long: its deadline and a signal to the recorder wait with it.
+  send: KEY       one key, written to the application as its byte:
+                    p  pauses the pipeline
+                    r  resumes it
+                    q  ends the run
+                    h  prints the keys
+  send: COMMAND   one command, in this one spelling, written to the application with a line end after it.
+                  `moves` marks a command that changes where the run is:
+                    @seek POSITION-NS GENERATION    moves
+                    @seek-relative DELTA-NS GENERATION    moves
+                    @process-pause GENERATION
+                    @process-resume GENERATION
+                    @reset-progress-rate GENERATION
+                    @set-render-audio-muted MUTED
+                    @set-preview-active CHANNEL GENERATION
+                    @set-preview-overlays GENERATION PLAYERS PLAY RINK
+                    @set-player-drawing GENERATION LAYERS
+                    @inspect-pipeline REQUEST STAGE GENERATION
+                    @set-property ELEMENT PROPERTY=VALUE
+                    @preview-seek {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"positionNs":DIGITS}    moves
+                    @preview-route {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"operation":DIGITS,"channel":CHANNEL}
+                    @preview-overlays {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST,"generation":DIGITS,"players":BOOLEAN,"play":BOOLEAN,"rink":BOOLEAN}
+                    @preview-overlays-query {"version":VERSION,"run":RUN,"stage":STAGE,"topology":DIGITS,"requestId":REQUEST}
+                  The kinds of an argument:
+                    GENERATION, LAYERS, MUTED, PLAY, PLAYERS, POSITION-NS, REQUEST, RINK  a whole number                                [0-9]{1,19}
+                    DELTA-NS, STAGE                                                       a whole number, with a minus sign or without  -?[0-9]{1,19}
+                    CHANNEL                                                               a channel's name                              [a-z][a-z0-9]{0,31}
+                    ELEMENT                                                               an element's name                             [a-z][a-z0-9_]{0,63}
+                  PROPERTY=VALUE is one of:
+                    exposure=VALUE                         a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    shadow-lift=VALUE                      a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    shadow-lift-black-point=VALUE          a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle=VALUE        a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle-left=VALUE   a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    fixed-edge-rotation-angle-right=VALUE  a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    dynamic-acceleration-scaling=VALUE     a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    draw=VALUE                             a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    player-drawing-layers=VALUE            a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    show-player-tracking=VALUE             a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    show-play-tracking=VALUE               a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    show-rink-mask=VALUE                   a decimal number                         -?[0-9]{1,9}(?:\.[0-9]{1,9})?
+                    scoreboard-position=VALUE              upper-left, upper-center or upper-right  upper-(?:left|center|right)
+                  A JSON object has exactly its fields, in their order, and no blank. The kinds of a field:
+                    VERSION  the number 1                           1
+                    STAGE    a whole number                         -?[0-9]{1,9}
+                    RUN      a run's identifier, in quotes          [0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}
+                    DIGITS   a whole number as a string, in quotes  [0-9]{1,19}
+                    REQUEST  a request's name, in quotes            [A-Za-z0-9-]{1,32}
+                    CHANNEL  a channel's name, in quotes            [a-z][a-z0-9]{0,31}
+                    BOOLEAN  true or false
+  signal: NAME    one of INT, TERM, STOP, CONT, to the application's process group.
+  idle: SECONDS   above 0 and at most 60.
+  remove: NAME    the name of one of the game's chapters, with no `/` in it, which is then taken out of the
+                  private game. A chapter is removed once.
+  close: stdin    closes the application's input. Once, and no send follows it.
+  exit: SECONDS   above 0 and at most 3600: the application has that long to end. The last step,
+                  and the only exit.
+The step after a command that moves is the wait for its answer, in this spelling, with the command's own
+argument or field of that name where the braces are:
+  @seek           wait: '^HSTREAM_SEEK status=\w+ generation={generation} '
+  @seek-relative  wait: '^HSTREAM_SEEK status=\w+ generation={generation} '
+  @preview-seek   wait: '^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"{requestId}")(?=.*"status":"(completed|failed)")'
+and `wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'` follows before the next command that moves and before the exit.

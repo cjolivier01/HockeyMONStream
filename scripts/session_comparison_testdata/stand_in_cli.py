@@ -6,13 +6,17 @@ the application prints: the launches that answer and end, a clean, a bounded run
 and the `@` commands at their line's end, a seek and its phases, the mute command, the desktop's pause and
 preview channels, a browser preview with its status timer, and a camera's chapter that is gone. It refuses a
 parent that is not its own, claims its game, prints other times on every start, and ends as the application
-ends. Every launch argument a session gives changes something it prints or leaves.
+ends. Every launch argument a session gives changes something it prints or leaves. The first launch on a game
+in a new runtime cache prints what GStreamer's plugin scanner complains of while the registry is built, as the
+application's first launch in a new work directory does, and a desktop launch asks the kernel for SIGTERM at
+its parent's death, as the application does.
 
 `--stand-in=WHAT` makes it behave as an application that a change broke. A case of the test names it:
     key-at-line-end      a key is acted on only when its line ends
     swap-seek-records    the seek prints its timing record after its answer
     drop-pause-answer    a process pause is not acknowledged
     seek-answer          the refused seek gives another reason
+    take-refused-seek    a seek that the discard sink refuses, and is answered so, moves the run all the same
     seek-generation      a seek's records name another generation than the command's
     lose-a-picture       a bounded run draws one picture fewer than its pairs
     other-tracker        the tracker's settings are another document
@@ -35,10 +39,13 @@ ends. Every launch argument a session gives changes something it prints or leave
     ignore-interrupt     SIGINT is ignored
     slow-interrupt       it takes a second from SIGINT to its end
     slow-start           it takes a second before it does anything
-    hang                 once it has reported progress it hangs: it prints nothing, reads nothing and takes no signal it can refuse
+    hang                 once it has reported progress, or plays where it reports none, it hangs: it prints nothing, reads
+                         nothing and takes no signal it can refuse
     die-of-interrupt     SIGINT ends it as a signal, with no handler of its own
     leave-child          a child process outlives it, keeps its output open and ignores an interrupt
     leave-session-child  the same child, in a session and a process group of its own
+    leave-stopped-child  a child in a session of its own that is stopped, and that says so when an interrupt ends it
+    helper-complains     a helper process of its own complains as GLib does, under the helper's name
     no-newline           its last line has no line end
     exit=N               it ends with status N as soon as it plays
     no-claim-release     it ends without giving up its claim on the game
@@ -46,6 +53,7 @@ ends. Every launch argument a session gives changes something it prints or leave
     crash                it dies of a signal as soon as it plays, a moment after its output has closed
     crash-slowly         its output closes as soon as it plays, and it dies of that signal only when it is interrupted
 """
+import ctypes
 import hashlib
 import json
 import os
@@ -72,6 +80,13 @@ def emit(text, error=False):
         stream = sys.stderr if error else sys.stdout
         stream.write(("\n" if text.startswith("HSTREAM_") else "") + text + "\n")
         stream.flush()
+
+
+def complaint(library, text, process=None, level="CRITICAL"):
+    """What GLib and GStreamer print of a programming error: the process, the library, the time of day."""
+    now = time.time()
+    emit(f"\n({process or f'hstream-cli:{os.getpid()}'}): {library}-{level} **: "
+         f"{time.strftime('%H:%M:%S', time.localtime(now))}.{int(now * 1000) % 1000:03d}: {text}", error=True)
 
 
 def milliseconds():
@@ -101,6 +116,9 @@ parent = os.environ.get("HSTREAM_UI_PARENT_PID")
 if parent is not None and parent != str(os.getppid()):
     fail("hstream-cli refused a stale or invalid HSTREAM_UI_PARENT_PID", 78)
 desktop = parent is not None
+if desktop:
+    # The application asks for this itself in a desktop launch, in place of what its starter asked for.
+    ctypes.CDLL(None).prctl(1, int(signal.SIGTERM), 0, 0, 0)
 
 if [argument for argument in arguments if not argument.startswith("--stand-in=")] == ["--benchmark-backend"]:
     print("nvidia")
@@ -148,6 +166,16 @@ def release():
     except FileNotFoundError:
         pass
 
+
+registry = os.path.join(os.environ.get("HSTREAM_RUNTIME_CACHE_DIR", ""), "stand-in-registry.bin")
+if os.environ.get("HSTREAM_RUNTIME_CACHE_DIR") and not os.path.exists(registry):
+    # The registry of plugins is built once in a runtime cache. The scanner that builds it is another process,
+    # and complains of the plugins of the host's SDK that do not load.
+    for plugin in ("/opt/sdk/lib/gst-plugins/libnvdsgst_inferserver.so", "/usr/lib/gstreamer-1.0/sdk/libnvdsgst_inferserver.so"):
+        complaint("GStreamer", f"Failed to load plugin '{plugin}': libgrpcclient.so: cannot open shared object file: "
+                  "No such file or directory", process=f"gst-plugin-scanner:{os.getpid() + 1}", level="WARNING")
+    with open(registry, "w") as stream:
+        stream.write("registry\n")
 
 emit(f"HSTREAM_TIMING scope=startup step=process ms={milliseconds()}")
 emit(f"HSTREAM_TIMING scope=startup step=runtime-init ms={milliseconds()}")
@@ -344,11 +372,6 @@ def state(name):
     emit(f"** INFO: <{where}>: Pipeline {name}")
 
 
-def complaint(library, text):
-    """What GLib and GStreamer print of a programming error: the process, the library, the time of day."""
-    now = time.time()
-    emit(f"\n(hstream-cli:{os.getpid()}): {library}-CRITICAL **: {time.strftime('%H:%M:%S', time.localtime(now))}."
-         f"{int(now * 1000) % 1000:03d}: {text}", error=True)
 
 
 state("ready")
@@ -386,6 +409,27 @@ if "leave-session-child" in behaviours:
                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
     with open(os.path.join(state_home, "stand-in-helper"), "w") as stream:
         stream.write(str(helper.pid))
+if "leave-stopped-child" in behaviours:
+    # A helper in a session of its own that the application left stopped. It says so when an interrupt ends it,
+    # which it can take only once something lets it run again.
+    said = os.path.join(state_home, "stand-in-helper-said")
+    helper = subprocess.Popen([sys.executable, "-c", (
+        "import os, signal, sys, time\n"
+        "def ended(*_):\n"
+        "    open(sys.argv[1], 'w').write('interrupted')\n"
+        "    os._exit(0)\n"
+        "signal.signal(signal.SIGINT, ended)\n"
+        "os.kill(os.getpid(), signal.SIGSTOP)\n"
+        "time.sleep(600)\n"), said], start_new_session=True)
+    while True:
+        with open(f"/proc/{helper.pid}/stat") as stream:
+            if stream.read().rsplit(")", 1)[1].split()[0] == "T":
+                break
+        time.sleep(0.01)
+    with open(os.path.join(state_home, "stand-in-helper"), "w") as stream:
+        stream.write(str(helper.pid))
+if "helper-complains" in behaviours:
+    complaint("GLib", "g_strdup: assertion 'str != NULL' failed", process=f"stand-in-helper:{os.getpid() + 2}")
 if "crash" in behaviours or "crash-slowly" in behaviours:
     # A crashing application's output closes before its status can be read.
     emit("*** SIGSEGV received ***", error=True)
@@ -440,6 +484,14 @@ landed_ns = 0  # where the run last landed: its start, or a seek's position
 reported = 0  # how many progress records it has printed since it landed there
 speedless = "speed-at-once" not in behaviours  # the next progress record has no speed to give yet
 sought = False  # a seek has landed
+
+
+def hang():
+    """An application that hangs: it takes no signal it can refuse, and does nothing more."""
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+        signal.signal(number, signal.SIG_IGN)
+    while True:
+        time.sleep(3600)
 
 
 def stood_still():
@@ -567,7 +619,7 @@ def request_of(text):
 
 def run(line):
     """One `@` command, as the application answers it."""
-    global generation, route, operation, layers, shown, muted, longest_gap, ticked, topology
+    global generation, route, operation, layers, shown, muted, longest_gap, ticked, topology, landed_ns, reported
     name, _, rest = line.partition(" ")
     words = rest.split()
     if name in ("seek", "seek-relative") and len(words) == 2:
@@ -578,6 +630,9 @@ def run(line):
         if "RENDER" not in sinks:
             reason = "local-render-required" if "seek-answer" in behaviours else "nonlocal-output-active"
             emit(f"HSTREAM_SEEK status=rejected generation={number} reason={reason}")
+            if "take-refused-seek" in behaviours:
+                # It says that it refused the seek, and goes where the seek asked all the same.
+                landed_ns, reported = int(target), 0
         elif not playing:
             emit(f"HSTREAM_SEEK status=rejected generation={number} reason=pipeline-not-playing")
         else:
@@ -710,10 +765,10 @@ while True:
                  f"topology={topology - 1 if sought and 'stale-progress' in behaviours else topology}"
                  + (" stalled=0" if "new-progress" in behaviours else ""))
             if "hang" in behaviours:
-                for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-                    signal.signal(number, signal.SIG_IGN)
-                while True:
-                    time.sleep(3600)
+                hang()
+        if "hang" in behaviours and not desktop and frames:
+            # A launch that is not the desktop's reports no progress: it hangs once it plays.
+            hang()
         if limit and frames >= limit * 60:
             finish()
         if HANDOFF is not None and frames >= HANDOFF and not handed_off:

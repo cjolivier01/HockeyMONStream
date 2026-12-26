@@ -14,7 +14,7 @@ steps
   4 wait /Pipeline paused$/ within 30 s: matched
   5 send "r": sent
   6 wait /Pipeline running$/ within 30 s: matched
-  7 send "@seek 10000000000 1\n": sent
+  7 send "@seek 300000000000 1\n": sent
   8 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 30 s: matched
   9 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
   10 send "@inspect-pipeline 9 0 1\n": sent
@@ -82,11 +82,11 @@ records
   WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
   ** INFO: <*>: Pipeline running
   HSTREAM_TIMING scope=startup step=first-batch ms=*
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5185122170838 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5185072120838 eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
   ** INFO: <*>: Pipeline paused
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK status=rejected generation=1 reason=nonlocal-output-active
-  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5178365420838 eta_ns=* speed_x=* fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
+  HSTREAM_PROGRESS processed_ns=* total_ns=5188457837505 remaining_ns=5178315370838 eta_ns=* speed_x=* fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
   HSTREAM_PIPELINE_INSPECTOR {"elements":86,"generation":1,"kind":"graph","links":68,"requestId":9,"stage":0,"status":"ok","version":1}
     element pipeline appIndex=0 bin=true factory=pipeline state=PLAYING type=GstPipeline
     element pipeline/common_analytics_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee

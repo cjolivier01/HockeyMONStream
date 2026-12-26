@@ -22,7 +22,7 @@ steps:
     within: 300
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@inspect-pipeline 7 0 1\n"
+  - send: '@inspect-pipeline 7 0 1'
   - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]'
     within: 30
   - send: "q"

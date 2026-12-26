@@ -14,7 +14,7 @@ steps
   4 wait /Pipeline paused$/ within 30 s: timed out
   5 send "r": not reached
   6 wait /Pipeline running$/ within 30 s: not reached
-  7 send "@seek 10000000000 1\n": not reached
+  7 send "@seek 300000000000 1\n": not reached
   8 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 30 s: not reached
   9 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: not reached
   10 send "@inspect-pipeline 9 0 1\n": not reached

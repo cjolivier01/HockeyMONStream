@@ -7,7 +7,7 @@
   },
   "lines": [],
   "host": "host",
-  "started": "2026-12-26T04:31:15Z",
+  "started": "2026-12-26T09:02:13Z",
   "cli": {
     "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
@@ -39,7 +39,7 @@
     "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
     "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "2668845"
+    "HSTREAM_UI_PARENT_PID": "1270953"
   },
   "roots": {
     "game": "/work/games/session",
@@ -56,29 +56,29 @@
   },
   "per_run": {},
   "window_ids": {},
-  "process": 2669781,
+  "process": 1271371,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 148,
-      "seconds": 4.601
+      "seconds": 4.097
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 156,
-      "seconds": 8.139
+      "seconds": 7.635
     },
     {
       "step": "remove GX020106.MP4",
       "outcome": "done",
-      "seconds": 8.139
+      "seconds": 7.635
     },
     {
       "step": "exit within 300 s",
       "outcome": "ended",
-      "seconds": 16.918
+      "seconds": 16.855
     }
   ],
   "end": "status 13",

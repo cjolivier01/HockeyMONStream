@@ -14,7 +14,7 @@ steps
   4 wait /Pipeline paused$/ within 30 s: matched
   5 send "r": sent
   6 wait /Pipeline running$/ within 30 s: matched
-  7 send "@seek 10000000000 1\n": sent
+  7 send "@seek 300000000000 1\n": sent
   8 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 30 s: matched
   9 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
   10 send "@inspect-pipeline 9 0 1\n": sent
@@ -38,7 +38,7 @@ records
   HSTREAM_TIMING scope=startup step=sync ms=* detail=reused
   HSTREAM_TIMING scope=startup step=source-format ms=*
   HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
-  HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=probed 14
+  HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=header
   Enabled bins:
     ds-fieldmask
     ds-playtracker
@@ -52,7 +52,7 @@ records
     tracker
   HSTREAM_TIMING scope=startup step=stitching ms=*
   HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
-  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-468cc9a7003a933a-Orin/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_Orin.onnx_b2_gpu0_fp32.engine"
+  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
   HSTREAM_TIMING scope=startup step=models ms=*
   HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
   Lowest common ancestor is: pipeline
@@ -87,7 +87,7 @@ records
   ** INFO: <*>: Pipeline running
   HSTREAM_SEEK status=rejected generation=1 reason=nonlocal-output-active
   HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=* speed_x=* fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
-  HSTREAM_PIPELINE_INSPECTOR {"elements":85,"generation":1,"kind":"graph","links":67,"requestId":9,"stage":0,"status":"ok","version":1}
+  HSTREAM_PIPELINE_INSPECTOR {"elements":86,"generation":1,"kind":"graph","links":68,"requestId":9,"stage":0,"status":"ok","version":1}
     element pipeline appIndex=0 bin=true factory=pipeline state=PLAYING type=GstPipeline
     element pipeline/common_analytics_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/demuxer appIndex=0 bin=false factory=hstreambatchdemux state=PLAYING type=GstHStreamBatchDemux
@@ -102,7 +102,7 @@ records
     element pipeline/hmstitcher_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
     element pipeline/hmstitcher_bin/hmstitcher0 appIndex=0 bin=false factory=hmstitcher state=PLAYING type=GstVideoPrep
     element pipeline/hmstitcher_bin/hmstitcher_caps appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
-    element pipeline/hmstitcher_bin/hmstitcher_conv0 appIndex=0 bin=false factory=dsxvideoconvert state=PLAYING type=GstDsxVideoConvert
+    element pipeline/hmstitcher_bin/hmstitcher_conv0 appIndex=0 bin=false factory=nvvideoconvert state=PLAYING type=Gstnvvideoconvert
     element pipeline/hmstitcher_bin/hmstitcher_queue appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
     element pipeline/multi_src_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
     element pipeline/multi_src_bin/src_bin_muxer appIndex=0 bin=false factory=hstreamlosslessmux state=PLAYING type=GstHStreamLosslessMux
@@ -169,6 +169,7 @@ records
     element pipeline/processing_bin_0/sink_bin/sink_bin_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/processing_bin_0/sink_bin/sink_sub_bin1 appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
     element pipeline/processing_bin_0/sink_bin/sink_sub_bin1/render_queue1 appIndex=0 bin=false factory=queue state=PLAYING type=GstQueue
+    element pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_cap_filter1 appIndex=0 bin=false factory=capsfilter state=PLAYING type=GstCapsFilter
     element pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_sink1 appIndex=0 bin=false factory=fakesink state=PLAYING type=GstFakeSink
     element pipeline/tiler_tee appIndex=0 bin=false factory=tee state=PLAYING type=GstTee
     element pipeline/tracking_bin appIndex=0 bin=true factory=bin state=PLAYING type=GstBin
@@ -238,7 +239,8 @@ records
     link pipeline/processing_bin_0/hmaudio_bin/hmaudio_tee:src_0 -> pipeline/processing_bin_0/hmaudio_bin/hmaudio_branch_sink0_queue:sink
     link pipeline/processing_bin_0/sink_bin/sink_bin_queue:src -> pipeline/processing_bin_0/sink_bin/sink_bin_tee:sink
     link pipeline/processing_bin_0/sink_bin/sink_bin_tee:src_0 -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1:sink
-    link pipeline/processing_bin_0/sink_bin/sink_sub_bin1/render_queue1:src -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_sink1:sink
+    link pipeline/processing_bin_0/sink_bin/sink_sub_bin1/render_queue1:src -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_cap_filter1:sink
+    link pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_cap_filter1:src -> pipeline/processing_bin_0/sink_bin/sink_sub_bin1/sink_sub_bin_sink1:sink
     link pipeline/tracking_bin:src -> pipeline/dsplaytracker_bin:sink
   nvstreammux: Successfully handled EOS for source_id=0
   nvstreammux: Successfully handled EOS for source_id=1

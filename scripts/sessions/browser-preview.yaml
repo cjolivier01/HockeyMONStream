@@ -22,22 +22,22 @@ steps:
     within: 120
   - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
     within: 120
-  - send: "@preview-route {\"version\":1,\"run\":\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\",\"stage\":0,\"topology\":\"1\",\"requestId\":\"route-1\",\"operation\":\"2\",\"channel\":\"stitched\"}\n"
+  - send: '@preview-route {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"route-1","operation":"2","channel":"stitched"}'
   - wait: '^HSTREAM_PREVIEW_ROUTE .*"requestId":"route-1"'
     within: 30
   - wait: '^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*"operation":"2"'
     within: 60
-  - send: "@preview-overlays {\"version\":1,\"run\":\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\",\"stage\":0,\"topology\":\"1\",\"requestId\":\"overlay-1\",\"generation\":\"1\",\"players\":true,\"play\":false,\"rink\":true}\n"
+  - send: '@preview-overlays {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"overlay-1","generation":"1","players":true,"play":false,"rink":true}'
   - wait: '^HSTREAM_PREVIEW_OVERLAY_STATE .*"requestId":"overlay-1"'
     within: 30
   - wait: '^HSTREAM_PREVIEW_OVERLAY_ARTIFACT (?=.*"operation":"2")(?=.*"artifact":"rink-mask")'
     within: 60
-  - send: "@preview-overlays-query {\"version\":1,\"run\":\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\",\"stage\":0,\"topology\":\"1\",\"requestId\":\"query-1\"}\n"
+  - send: '@preview-overlays-query {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"query-1"}'
   - wait: '^HSTREAM_PREVIEW_OVERLAY_STATE .*"requestId":"query-1"'
     within: 30
   - wait: '^HSTREAM_PREVIEW_OVERLAY_ARTIFACT (?=.*"operation":"2")(?=.*"artifact":"rink-mini-map")'
     within: 30
-  - send: "@inspect-pipeline 9 0 1\n"
+  - send: '@inspect-pipeline 9 0 1'
   - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]'
     within: 30
   - send: "q"

@@ -1,29 +1,29 @@
-HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798259526211183913-hstream-cli-a08GrT
+HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798275784935990640-hstream-cli-46GuEt
 
-HSTREAM_TIMING scope=startup step=process ms=274.9
+HSTREAM_TIMING scope=startup step=process ms=279.8
 
-HSTREAM_TIMING scope=startup step=runtime-init ms=228.0
+HSTREAM_TIMING scope=startup step=runtime-init ms=234.7
 
 HSTREAM_STARTUP stage=assets message=Checking pretrained assets
 
-HSTREAM_TIMING scope=startup step=assets ms=137.1
+HSTREAM_TIMING scope=startup step=assets ms=146.0
 
 HSTREAM_STARTUP stage=configuration message=Loading game configuration and saved Left/Right video assignments
 
-HSTREAM_TIMING scope=startup step=configuration ms=240.4
+HSTREAM_TIMING scope=startup step=configuration ms=263.8
 
 HSTREAM_STARTUP stage=stitching message=Discovering source chapters and validating saved stitching artifacts
 Auto: using the saved experiment optics snapshot.
 
 HSTREAM_TIMING scope=startup step=optics ms=0.5
 
-HSTREAM_TIMING scope=startup step=artifacts ms=1041.4
+HSTREAM_TIMING scope=startup step=artifacts ms=1094.8
 
-HSTREAM_TIMING scope=startup step=roles ms=26.5 detail=reused
+HSTREAM_TIMING scope=startup step=roles ms=71.2 detail=reused
 
 HSTREAM_TIMING scope=startup step=sync ms=0.0 detail=reused
 
-HSTREAM_TIMING scope=startup step=source-format ms=110.5
+HSTREAM_TIMING scope=startup step=source-format ms=112.6
 
 HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
 
@@ -40,7 +40,7 @@ Enabled bins:
   source1
   tracker
 
-HSTREAM_TIMING scope=startup step=stitching ms=1388.9
+HSTREAM_TIMING scope=startup step=stitching ms=1517.2
 
 HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
 TensorRT engine cache hit: "/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
@@ -48,7 +48,7 @@ Warning: Unrecognized key in YAML: subtle_event_drawing
 Warning: Unrecognized key in YAML: complete_configuration
 Warning: Unrecognized key in YAML: plugin_type
 
-HSTREAM_TIMING scope=startup step=models ms=188.4
+HSTREAM_TIMING scope=startup step=models ms=193.1
 
 HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
@@ -76,19 +76,19 @@ plugin_type: playcropper
 plugin_type: vpplaytracker
 plugin_type: hmstitcher
 
- *** HStream: WebRTC preview signaling on http://0.0.0.0:54359/ ***
+ *** HStream: WebRTC preview signaling on http://0.0.0.0:39647/ ***
 
 
-HSTREAM_TIMING scope=startup step=pipeline ms=195.9
+HSTREAM_TIMING scope=startup step=pipeline ms=186.7
 
 HSTREAM_STARTUP stage=video message=Opening video sources and preparing output branches
 Opening in BLOCKING MODE 
 
-HSTREAM_TIMING scope=stitcher step=load-source-check ms=222.7
+HSTREAM_TIMING scope=stitcher step=load-source-check ms=207.2
 
-HSTREAM_TIMING scope=stitcher step=load-snapshot ms=11.9 detail=pinned files
+HSTREAM_TIMING scope=stitcher step=load-snapshot ms=37.8 detail=pinned files
 
-HSTREAM_TIMING scope=stitcher step=load-masks ms=318.8
+HSTREAM_TIMING scope=stitcher step=load-masks ms=327.0
 
 HSTREAM_TIMING scope=stitcher step=load-verify ms=0.1
 hmstitcher: using RGB10A2 input with fp16 stitch compute (fused unpack/remap)
@@ -96,15 +96,15 @@ Stitched canvas size: 12348 x 3258
 
 HSTREAM_STITCHER class=CudaStitchPano cameras=2
 
-HSTREAM_TIMING scope=stitcher step=load-gpu ms=340.8
+HSTREAM_TIMING scope=stitcher step=load-gpu ms=339.5
 Stitched canvas size: 12348 x 3258
 gstnvtracker: Loading low-level lib at /opt/nvidia/deepstream/deepstream-9.2/lib/libnvds_nvmultiobjecttracker.so
 [NvMultiObjectTracker] Initialized
-0:00:03.678544795 [36m2673191[00m 0x57551b933ea0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
-0:00:03.678590845 [36m2673191[00m 0x57551b933ea0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
-0:00:03.685240511 [36m2673191[00m 0x57551b933ea0 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles.6a5f3d9759884db04b54cd3c770fdcfd40ee11054dec99dcfe0618530b8c71f4.runtime.yaml sucessfully
-0:00:03.883045297 [36m2673191[00m 0x78a150004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:03.883057107 [36m2673191[00m 0x78a150004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:03.919568347 [36m1278599[00m 0x65088e11bcf0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+0:00:03.919620298 [36m1278599[00m 0x65088e11bcf0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+0:00:03.926053976 [36m1278599[00m 0x65088e11bcf0 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles.032038dc8fbe89804558dac52aa9c1e958b65ab89ceb179f71b5be2efd7a03ab.runtime.yaml sucessfully
+0:00:04.127585701 [36m1278599[00m 0x7989a8004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:04.127605851 [36m1278599[00m 0x7989a8004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 INFO: [FullDims Engine Info]: layers num: 2
 0   INPUT  kFLOAT input           3x736x1984      min: 1x3x736x1984    opt: 2x3x736x1984    Max: 2x3x736x1984    
 1   OUTPUT kFLOAT output          29946x6         min: 0               opt: 0               Max: 0               
@@ -115,13 +115,13 @@ Opening in BLOCKING MODE
 Opening in BLOCKING MODE 
 URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
-0:00:04.065047913 [36m2673191[00m 0x78a150004220 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:04.065060743 [36m2673191[00m 0x78a150004220 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:04.320312623 [36m1278599[00m 0x7989a8003d90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:04.320324743 [36m1278599[00m 0x7989a8003d90 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
 
-HSTREAM_TIMING scope=startup step=video ms=1704.4
+HSTREAM_TIMING scope=startup step=video ms=1784.2
 
 HSTREAM_STARTUP stage=decoding message=Starting decoders and waiting for the first frame
 
@@ -172,18 +172,18 @@ WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
 ** INFO: <bus_callback:509>: Pipeline running
 
-0:00:04.154510058 [36m2673191[00m 0x78a150004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:04.154532998 [36m2673191[00m 0x78a150004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:04.396844897 [36m1278599[00m 0x7989a8004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:04.396864697 [36m1278599[00m 0x7989a8004fd0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
-HSTREAM_TIMING scope=startup step=first-batch ms=785.0
+HSTREAM_TIMING scope=startup step=first-batch ms=790.0
 Scoreboard overlay disabled by config reload
 
 HSTREAM_PREVIEW_OVERLAY_ARTIFACT {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","operation":"1","channel":"program","generation":"0","artifact":"rink-mini-map","status":"unavailable","reason":"Review and save a rink map for this calibration before restarting playback."}
 
-HSTREAM_PROGRESS processed_ns=2302300000 total_ns=5187457837505 remaining_ns=5185155537505 eta_ns=unknown speed_x=0.000000 fps=85.432306 fps_avg=85.325874 fraction=0.000444 stage=0 instance=aggregate instances=1 generation=0 topology=1
+HSTREAM_PROGRESS processed_ns=2035366667 total_ns=5187457837505 remaining_ns=5185422470838 eta_ns=unknown speed_x=0.000000 fps=87.129230 fps_avg=86.385379 fraction=0.000392 stage=0 instance=aggregate instances=1 generation=0 topology=1
 
 **PERF:  Output FPS (Avg)	Progress	Remaining	ETA	Speed	
-**PERF:  85.43 (85.33)	 | Video 00:00:02/01:26:27 | Left 01:26:25 | ETA --:--:-- | warming up | [------------------------] 0.0%
+**PERF:  87.13 (86.39)	 | Video 00:00:02/01:26:27 | Left 01:26:25 | ETA --:--:-- | warming up | [------------------------] 0.0%
 
 
 HSTREAM_PREVIEW_SEEK {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"7","status":"accepted","reason":"","resultTopology":"1","positionNs":null,"sourcePtsNs":null}
@@ -200,10 +200,10 @@ HSTREAM_SEEK_TRACKER source=last-position
 max_fps_dur 8.33333e+06 min_fps_dur 2e+08
 Opening in BLOCKING MODE 
 
-HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=347
+HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=342
 Opening in BLOCKING MODE 
 
- *** HStream: WebRTC preview signaling on http://0.0.0.0:54359/ ***
+ *** HStream: WebRTC preview signaling on http://0.0.0.0:39647/ ***
 
 
 HSTREAM_SEEK_RECREATION status=published generation=7
@@ -223,25 +223,25 @@ WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin0/GstURIDecodeBin:src_elem
 WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
 Debug info: ../gst/playback/gsturidecodebin.c(1003): unknown_type_cb (): /GstPipeline:pipeline/GstBin:multi_src_bin/GstBin:src_sub_bin1/GstURIDecodeBin:src_elem
-0:00:08.215879960 [36m2673191[00m 0x78a1500046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:08.215894260 [36m2673191[00m 0x78a1500046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.343771229 [36m1278599[00m 0x7989a80046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.343785619 [36m1278599[00m 0x7989a80046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 0 reset NVIDIA decoder after preroll seek
 URI-playlist source 0 selected chapter 0 at local position 0:01:20.017729161
-0:00:08.416618827 [36m2673191[00m 0x78a150007a20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:08.416641417 [36m2673191[00m 0x78a150007a20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.520697290 [36m1278599[00m 0x7989a8007a20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.520718270 [36m1278599[00m 0x7989a8007a20 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 Opening in BLOCKING MODE 
 URI-playlist source 1 reset NVIDIA decoder after preroll seek
 URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
 ** INFO: <bus_callback:509>: Pipeline running
 
-0:00:08.499111644 [36m2673191[00m 0x78a1500046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
-0:00:08.499122935 [36m2673191[00m 0x78a1500046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.605665692 [36m1278599[00m 0x7989a80046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
+0:00:08.605678032 [36m1278599[00m 0x7989a80046b0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!
 
 HSTREAM_SEEK_INFERENCE element=primary_gie first-buffer-result=ok
 Encoder received V4L2_CID_MPEG_VIDEO_CUDA_GPU_ID. Must be set before setting formats
 
-HSTREAM_SEEK_TIMING generation=7 elapsed_ms=1664 source_pts_ns=0
+HSTREAM_SEEK_TIMING generation=7 elapsed_ms=1639 source_pts_ns=0
 
 HSTREAM_SEEK status=ok generation=7 position_ns=20000000000
 
@@ -249,12 +249,12 @@ HSTREAM_PREVIEW_SEEK {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","
 
 HSTREAM_PREVIEW_OVERLAY_ARTIFACT {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"2","operation":"3","channel":"program","generation":"0","artifact":"rink-mini-map","status":"unavailable","reason":"Review and save a rink map for this calibration before restarting playback."}
 
-HSTREAM_PROGRESS processed_ns=25021683333 total_ns=5187457837505 remaining_ns=5162436154172 eta_ns=unknown speed_x=0.000000 fps=52.489202 fps_avg=74.895096 fraction=0.004823 stage=0 instance=aggregate instances=1 generation=0 topology=2
-**PERF:  52.49 (74.90)	 | Video 00:00:25/01:26:27 | Left 01:26:02 | ETA --:--:-- | warming up | [------------------------] 0.5%
+HSTREAM_PROGRESS processed_ns=25055050000 total_ns=5187457837505 remaining_ns=5162402787505 eta_ns=unknown speed_x=0.000000 fps=53.055609 fps_avg=75.289799 fraction=0.004830 stage=0 instance=aggregate instances=1 generation=0 topology=2
+**PERF:  53.06 (75.29)	 | Video 00:00:25/01:26:27 | Left 01:26:02 | ETA --:--:-- | warming up | [------------------------] 0.5%
 
 
-HSTREAM_PREVIEW_TRANSPORT run=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10 topology=2 admitted=173 encoded=172 packetized=172 presented=0 rejected-presented=0 probe-failures=0
+HSTREAM_PREVIEW_TRANSPORT run=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10 topology=2 admitted=166 encoded=166 packetized=166 presented=0 rejected-presented=0 probe-failures=0
 nvstreammux: Successfully handled EOS for source_id=0
 nvstreammux: Successfully handled EOS for source_id=1
-HSTREAM_PLAYER_OVERLAY renders=484 launches=484 upload-bytes=2137984 device-bytes=6586368 suppressed=0 rejected-commands=0
+HSTREAM_PLAYER_OVERLAY renders=470 launches=470 upload-bytes=2084672 device-bytes=6586368 suppressed=0 rejected-commands=0
 App run successful
