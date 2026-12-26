@@ -194,12 +194,14 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Thirty-one files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Seventeen are `rebuilt`: sixteen headers
-there and `src/apps/hstream-cli/deepstream_app.h`. Two of the seventeen are
-built on one base, `src/apps/common/includes/deepstream_dsexample.h`: the
-header of that name and `deepstream_dsfieldmask.h`. `LICENSING.md` names each
-with its upstream path.
+line. Forty-four files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Thirty are `rebuilt`: sixteen headers and
+thirteen sources there, and `src/apps/hstream-cli/deepstream_app.h`. Two of
+the headers are built on one base,
+`src/apps/common/includes/deepstream_dsexample.h`: the header of that name
+and `deepstream_dsfieldmask.h`. Each of the sources is built on the source of
+its name under `src/apps/common/src`. `LICENSING.md` names each with its
+upstream path.
 
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's
@@ -336,7 +338,7 @@ other files are. What is held of it is in its first two comments. `--check`
 holds that the first states the manifest's licence and that the second names
 the base's path, and no other word of the second. `--compare` alone holds
 that the first is the base's notice byte for byte. `clang-format`
-with this repository's style leaves both as they are in the seventeen listed,
+with this repository's style leaves both as they are in the thirty listed,
 so a rebuilt file has no line in `.clang-format-ignore`. It has none in
 `.gitattributes` either: its line ends are not held. A checkout that
 converts them still passes `--check`, and `--compare` then names the file,
