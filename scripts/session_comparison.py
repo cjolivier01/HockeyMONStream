@@ -1484,13 +1484,16 @@ class Guard:
         return self._process.pid
 
     def application(self, group):
-        """Tells the guard the application's process group."""
-        os.write(self._write, f"{group}\n".encode())
+        """Tells the guard the application's process group. A guard that is gone is told nothing: the recording
+        goes on without it, and the recorder ends what it started itself."""
+        with contextlib.suppress(OSError):
+            os.write(self._write, f"{group}\n".encode())
 
     def done(self):
         """The recording is over and the recorder has ended what it started: the guard goes without a sweep."""
         try:
-            os.write(self._write, b"done\n")
+            with contextlib.suppress(OSError):
+                os.write(self._write, b"done\n")
         finally:
             os.close(self._write)
         try:

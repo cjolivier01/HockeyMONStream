@@ -736,6 +736,26 @@ class SessionFile(Files):
                     if stray:
                         self.refused({"launch": {"arguments": []}, "steps": [{kind: stray}, {"exit": 1}]}, "")
 
+    def test_a_session_has_a_launch_and_a_rule_of_its_own_is_a_mapping(self):
+        self.refused("steps:\n  - exit: 1\n", "line 1, column 1: a session has a launch")
+        self.refused("description: A case.\nsteps:\n  - exit: 1\n", "a session has a launch")
+        # A rule of a recording's, which a hand can write in any shape, is held to the same.
+        for entry in (5, None, "match", ["match", "why"]):
+            with self.subTest(entry=entry):
+                with self.assertRaises(sessions.Refused) as refusal:
+                    sessions.session_line(entry, "here")
+                self.assertEqual(str(refusal.exception), "here: a rule is a mapping")
+        self.assertEqual(sessions.session_line({"match": "^x", "why": "y"}, "here"), {"match": "^x", "why": "y"})
+
+    def test_a_value_a_refusal_shows_is_clipped_at_sixty_characters(self):
+        self.assertEqual(sessions.clipped("x" * 58), "'" + "x" * 58 + "'")
+        self.assertEqual(sessions.clipped("x" * 59), "'" + "x" * 59 + "...")
+        self.assertEqual(sessions.clipped("x" * 500, 10), "'xxxxxxxxx...")
+        self.assertEqual(sessions.clipped(5), "5")
+        said = self.refused(LAUNCH.replace("[]", "[--start-time=" + "9" * 300 + "]") + "steps:\n  - exit: 1\n", "--start-time takes")
+        self.assertIn("and '" + "9" * 59 + "... is not that", said)
+        self.assertNotIn("9" * 60, said)
+
     def test_what_a_session_may_send_is_this_by_name(self):
         # Held by name: one more key, command, property or kind is one more thing a session may do to its
         # application, and none of these takes a path.
@@ -5975,6 +5995,29 @@ class ToldToEnd(StandIn):
         # A process of another work directory, and the recorder itself, are none of this one's.
         self.assertEqual(sessions.left_running(self.directory / "another-work"), {})
 
+    def test_a_recording_whose_guard_is_gone_goes_on_and_is_written(self):
+        # The guard is for a recorder that dies. A guard that dies first, killed by whatever kills processes, takes
+        # nothing with it: the recorder goes on, ends its application itself and writes the recording.
+        steps = self.PLAY + [{"idle": 1.5}, {"send": "q"}, {"exit": 20}]
+        recorder = self.recorder(steps, "leave-session-child")
+        self.until("step 2 ")
+        guard = guards(recorder.pid)
+        self.assertEqual(len(guard), 1)
+        os.kill(guard[0], signal.SIGKILL)
+        self.assertEqual(recorder.wait(60), 0)
+        recording, _ = sessions.read_recording(self.directory / "out/told/1")
+        self.assertEqual((recording["end"], [step["outcome"] for step in recording["steps"]]),
+                         ("status 0", ["matched", "matched", "done", "sent", "ended"]))
+        self.assertTrue(sessions.complete(recording))
+        self.assertEqual((self.gone(), guards(recorder.pid)), ([], []))
+        self.assertNotIn("Traceback", (self.directory / "recorder.log").read_text())
+        # A guard that was gone before the application was started is told nothing either.
+        gone = sessions.Guard(f"{sessions.MARK}={os.getpid()}.{time.time_ns()}", 0.5)
+        os.kill(gone.process, signal.SIGKILL)
+        os.waitpid(gone.process, 0)
+        gone.application(os.getpid())
+        gone.done()
+
     def test_a_recording_that_ends_leaves_no_guard(self):
         value, _ = self.record(self.session(self.PLAY + [{"send": "q"}, {"exit": 20}]))
         self.assertEqual((value["end"], guards(os.getpid())), ("status 0", []))
@@ -6126,6 +6169,18 @@ class Guarding(unittest.TestCase):
         self.assertLess(took, 4.0)
         self.assertIsNone(unmarked.poll())
         self.assertEqual(sessions.sweep(self.mark, None, 1.0), 0)
+
+    def test_a_sweep_leaves_the_process_that_sweeps(self):
+        # A process that carries the mark itself and sweeps does not end itself: it ends the others and says how many.
+        name, _, value = self.mark.partition("=")
+        other = self.start()
+        self.settle()
+        sweeper = subprocess.run(
+            [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import session_comparison as tool; "
+                                          "print(tool.sweep(sys.argv[2], None, 0.5))", str(HERE), self.mark],
+            env={"PATH": "/usr/bin:/bin", name: value}, capture_output=True, text=True, timeout=60)
+        self.assertEqual((sweeper.returncode, sweeper.stdout, sweeper.stderr), (0, "1\n", ""))
+        self.assertEqual(other.wait(5), -signal.SIGTERM)
 
     def test_a_sweep_ends_the_applications_process_group_whatever_its_environment(self):
         leader = self.start("sleep 60 & sleep 60 & wait", mark=False)
