@@ -1,0 +1,20 @@
+description: >-
+  A source error: Program plays towards the end of the cameras' first chapter, and one camera's second
+  chapter is taken away before the reader comes to it.
+launch:
+  desktop: true
+  game: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=FAKE
+    - --options=telemetry.enabled=0
+    - --start-time=755
+steps:
+  - wait: 'Pipeline running$'
+    within: 300
+  # The start reads the chapters' headers once more as it begins to play. The link goes after that, and
+  # long before the reader comes to the chapter's end.
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - remove: GX020106.MP4
+  - exit: 300

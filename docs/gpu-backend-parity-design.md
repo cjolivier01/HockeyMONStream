@@ -2686,8 +2686,16 @@ NVIDIA. Each such move:
   preview route switch, stop. The two are compared in a normal form: the
   `HSTREAM_*` records that are acknowledgements, generations, outcomes and
   state changes, in order, with measured fields such as rates, ETA and elapsed
-  times removed and progress records dropped. Reset acknowledgements stay.
-  Base against base must compare equal first, or the normal form is wrong.
+  times removed and progress records dropped but for the one each wait of a
+  session finds, at a start and after every seek. Reset acknowledgements stay.
+  Base against base comes first: the base's recordings that ran to their
+  session's end must compare equal, or the normal form is wrong. A recording
+  that did not run to its end, as when the application crashed, is set aside
+  and counted on both sides and never compared.
+  `scripts/session_comparison.py` is that comparison, and
+  [the session comparison](session-comparison.md) has its sessions, its
+  normal form, the one failure at master its table knows, and what it
+  cannot see.
 - Keeps the order of backend operations. The seek sequence is spelled out in
   the contracts document so both backends can be checked against it.
 - Returns attachment points, such as `RouteTap` values and retained peer
@@ -3174,7 +3182,7 @@ ripper's sysroot directory is empty.
 | Structural configuration | The harness or application that reads the file loads it and runs its test, on each backend that reads it. A file NVIDIA reads is byte-equal to the base's, or the PR takes the plugin gate. Once a package exists for the backend, which for AMD is milestone 8, the packaging gate as well |
 | Packaging | The package builds for each backend it changes, and the staged tree of a backend that is not meant to change equals the base's. From the installed package: version, a short run, a managed run that publishes. The scan for tagged files on the AMD package |
 | Portable kernel | Equal object from nvcc, base against head, with nvcc keeping its intermediate files in both builds, and with the object its device payload: the whole fat binary section, which is three native images and one PTX on x86 and one PTX on the Jetson. Both kernel suites pass |
-| Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
+| Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, [the session comparison](session-comparison.md) where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
 
 "The ROCm test set" is `make test-rocm`, which is `bazel test --config=rocm
 //...`, on `rocky`: the tests `//...` names, which leaves out those tagged
@@ -3592,9 +3600,11 @@ delivered, were built under two applications and stand.
   NVIDIA.** Eleven units do, for 322 places a search of the four shared
   files finds, and eleven is a floor: a place the search cannot see is one
   more cut. The
-  configurator guard and the budgets exist. The session comparison does not:
-  no script records or compares a session, and unit 8 of the plan writes it
-  before the first cut.
+  configurator guard, the budgets and
+  [the session comparison](session-comparison.md) exist: unit 8 of the plan
+  wrote the last before the first cut. It holds what the application prints
+  and leaves behind, and no picture; its page lists, unit by unit, what a
+  recording shows of a cut and what it does not.
 - **Residue.** By the plan's tables, which are of `a565d5625`, against the
   pinned commit's `src/` and by runs alone, 356 lines of the 51 files to
   rebuild came with a file's first commit and are in no release read: 290

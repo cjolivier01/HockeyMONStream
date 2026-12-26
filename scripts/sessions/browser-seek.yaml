@@ -1,0 +1,28 @@
+description: >-
+  A seek in a browser preview, with no browser connected: the command's answer, the seek's phases, its
+  completion with the new topology, and a stop once the pipeline has played on.
+launch:
+  desktop: true
+  game: true
+  port: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=WEBRTC
+    - --options=pipeline.sink4.webrtc-port={port}
+    - --web-preview-run-id=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10
+    - --options=telemetry.enabled=0
+    - --start-time=60
+steps:
+  - wait: '^HSTREAM_PREVIEW_PRESENTATION '
+    within: 300
+  - wait: '^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*"operation":"1"'
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@preview-seek {"version":1,"run":"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10","stage":0,"topology":"1","requestId":"7","positionNs":"20000000000"}'
+  - wait: '^HSTREAM_PREVIEW_SEEK (?=.*"requestId":"7")(?=.*"status":"(completed|failed)")'
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: "q"
+  - exit: 120

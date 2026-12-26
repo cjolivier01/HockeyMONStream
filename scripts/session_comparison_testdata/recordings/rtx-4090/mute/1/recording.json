@@ -1,0 +1,167 @@
+{
+  "format": 2,
+  "session": {
+    "name": "mute",
+    "sha256": "43811a921df675f6825b543833ee4009dc8de48557f97cda5837b8fd42cbe656",
+    "description": "The mute command under a render sink without a window: mute, a seek, and the sound back on; then a value the command does not take, and the pipeline's graph as the seek left it."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-26T09:05:00Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=RENDER",
+    "--headless-render-video",
+    "--options=pipeline.hmaudio.enable=1",
+    "--options=telemetry.enabled=0",
+    "--start-time=60"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "1294906",
+    "HSTREAM_RENDER_AUDIO_MUTED": "0"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 1294919,
+  "steps": [
+    {
+      "step": "wait /Pipeline running$/ within 300 s",
+      "outcome": "matched",
+      "line": 151,
+      "seconds": 4.36
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 159,
+      "seconds": 7.86
+    },
+    {
+      "step": "send \"@set-render-audio-muted 1\\n\"",
+      "outcome": "sent",
+      "seconds": 7.86
+    },
+    {
+      "step": "wait /^HSTREAM_RENDER_AUDIO muted=1 / within 30 s",
+      "outcome": "matched",
+      "line": 165,
+      "seconds": 7.902
+    },
+    {
+      "step": "send \"@seek 10000000000 1\\n\"",
+      "outcome": "sent",
+      "seconds": 7.902
+    },
+    {
+      "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
+      "outcome": "matched",
+      "line": 209,
+      "seconds": 9.768
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 211,
+      "seconds": 13.642
+    },
+    {
+      "step": "send \"@set-render-audio-muted 0\\n\"",
+      "outcome": "sent",
+      "seconds": 13.642
+    },
+    {
+      "step": "wait /^HSTREAM_RENDER_AUDIO muted=0 / within 30 s",
+      "outcome": "matched",
+      "line": 215,
+      "seconds": 13.683
+    },
+    {
+      "step": "send \"@set-render-audio-muted 2\\n\"",
+      "outcome": "sent",
+      "seconds": 13.683
+    },
+    {
+      "step": "wait /^runtime command failed: set-render-audio-muted/ within 30 s",
+      "outcome": "matched",
+      "line": 217,
+      "seconds": 13.722
+    },
+    {
+      "step": "send \"@inspect-pipeline 9 0 2\\n\"",
+      "outcome": "sent",
+      "seconds": 13.722
+    },
+    {
+      "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":9[,}]/ within 30 s",
+      "outcome": "matched",
+      "line": 220,
+      "seconds": 13.763
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 13.764
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 14.365
+    }
+  ],
+  "end": "status 0",
+  "told": null,
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
+}

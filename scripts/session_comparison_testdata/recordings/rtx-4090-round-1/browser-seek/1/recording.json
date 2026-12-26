@@ -1,0 +1,121 @@
+{
+  "format": 1,
+  "session": {
+    "name": "browser-seek",
+    "sha256": "6c711174bc54c684edcc77fd0c65ecd3a4e822cdf112580b2d82334d2825c3ee",
+    "description": "A seek in a browser preview, with no browser connected: the command's answer, the seek's phases, its completion with the new topology, and a stop once the pipeline has played on."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-25T21:31:04Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=WEBRTC",
+    "--options=pipeline.sink4.webrtc-port=56553",
+    "--web-preview-run-id=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10",
+    "--options=telemetry.enabled=0",
+    "--start-time=60"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "2212743"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {
+    "port": "56553"
+  },
+  "window_ids": {},
+  "process": 2216620,
+  "steps": [
+    {
+      "step": "wait /^HSTREAM_PREVIEW_PRESENTATION / within 300 s",
+      "outcome": "matched",
+      "line": 134,
+      "seconds": 7.492
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*\"operation\":\"1\"/ within 120 s",
+      "outcome": "matched",
+      "line": 181,
+      "seconds": 9.21
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 183,
+      "seconds": 9.759
+    },
+    {
+      "step": "send \"@preview-seek {\\\"version\\\":1,\\\"run\\\":\\\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\\\",\\\"stage\\\":0,\\\"topology\\\":\\\"1\\\",\\\"requestId\\\":\\\"7\\\",\\\"positionNs\\\":\\\"20000000000\\\"}\\n\"",
+      "outcome": "sent",
+      "seconds": 9.759
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW_SEEK (?=.*\"requestId\":\"7\")(?=.*\"status\":\"(completed|failed)\")/ within 120 s",
+      "outcome": "matched",
+      "line": 248,
+      "seconds": 11.794
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 252,
+      "seconds": 15.565
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 15.565
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 16.13
+    }
+  ],
+  "end": "status 0",
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "output": []
+}

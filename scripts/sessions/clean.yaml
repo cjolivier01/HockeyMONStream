@@ -1,0 +1,8 @@
+description: >-
+  A clean: `--clean` removes the game's stitching artifacts and ends without a pipeline.
+launch:
+  game: true
+  arguments:
+    - --clean
+steps:
+  - exit: 120

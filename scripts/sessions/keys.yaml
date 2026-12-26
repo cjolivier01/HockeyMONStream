@@ -1,0 +1,35 @@
+description: >-
+  The three keys, each at its byte: `p` pauses, `r` resumes and `q` ends the run, and none of them is
+  followed by a line end. Program plays into the discard sink, where a seek is refused. The pipeline's graph
+  is asked for before the end.
+launch:
+  desktop: true
+  game: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=FAKE
+    - --options=telemetry.enabled=0
+    - --start-time=60
+steps:
+  - wait: 'Pipeline running$'
+    within: 300
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: "p"
+  - wait: 'Pipeline paused$'
+    within: 30
+  - send: "r"
+  - wait: 'Pipeline running$'
+    within: 30
+  - send: '@seek 300000000000 1'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
+    within: 30
+  # The sink refuses the seek, which asks for five minutes in, and the run goes on where it was. The answer says
+  # the first. The progress after it says the second: it is held to forty seconds past where the run started.
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@inspect-pipeline 9 0 1'
+  - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":9[,}]'
+    within: 30
+  - send: "q"
+  - exit: 120

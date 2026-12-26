@@ -1,0 +1,19 @@
+description: >-
+  An archive: the reference run's command for five seconds, into the 3840x2160 Program archive with the
+  recording's sound. It ends by itself and leaves the working file.
+launch:
+  desktop: true
+  game: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=ENCODE_PROGRAM_4K_FILE
+    - --options=telemetry.enabled=0
+    - --start-time=60
+    - -t
+    - "5"
+steps:
+  - wait: '^Bounded run: the cameras deliver \d+ pairs$'
+    within: 300
+  - wait: 'Pipeline running$'
+    within: 300
+  - exit: 300
