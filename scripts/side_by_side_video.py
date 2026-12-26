@@ -25,8 +25,9 @@ import sys
 
 
 # An FFmpeg before 7.1 does not stop for -shortest while the padded audio has no end: it goes on writing padding.
-# 4.4, 5.1, 6.0, 6.1 and 7.0 were tried. FFmpeg 7.1 and 8.0 end the output with the video. Versions before this one
-# are given an end for the padding where no --duration ends the output.
+# 4.4, 5.1, 6.0, 6.1 and 7.0 were tried. FFmpeg 7.1 and 8.0 end the output with the video, unless the start is
+# past the end of the selected audio: then they do not return either, and nothing here changes that. Versions
+# before this one are given an end for the padding where no --duration ends the output.
 FIRST_FFMPEG_THAT_ENDS_PADDED_AUDIO = (7, 1)
 # Seconds past the end of the shorter video at which that padding ends. A probed end can be short of what FFmpeg
 # decodes, so the padding ends later than that; FFmpeg 6.1 cuts the audio back to the video's end only within the
@@ -252,14 +253,15 @@ def run(args) -> None:
   duration = args.duration
   if has_audio:
     command += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-shortest"]
-    # -shortest ends the output with the shorter video, and from FFmpeg 7.1 on that is all the command needs. An
-    # older FFmpeg does not stop for it while the padded audio has no end, so without a --duration the command
-    # does not return there. Then the padding gets an end, a little past the video's where both ends are known.
-    # From FFmpeg 6.0 on -shortest still ends the output with the video, on a whole picture; an end named at the
-    # video's own would be the audio's last sample, and -shortest drops a picture that ends after it. The end
-    # bounds the pictures too: an input whose probed end is more than the margin short of what FFmpeg decodes is
-    # cut there. A --duration is left as it was given: the command returns with it, and it may reach past a
-    # probed end that is short.
+    # -shortest ends the output with the shorter video. From FFmpeg 7.1 on the command stays as it was: it
+    # returns, except for a start past the end of the selected audio. An older FFmpeg does not stop for
+    # -shortest while the padded audio has no end, so without a --duration the command does not return there;
+    # for a few starts at the very end of the audio or of the video it fails instead. Then the padding gets an
+    # end, a little past the video's where both ends are known. From FFmpeg 6.0 on -shortest still ends the
+    # output with the video, on a whole picture; an end named at the video's own would be the audio's last
+    # sample, and -shortest drops a picture that ends after it. The end bounds the pictures too: an input whose
+    # probed end is more than the margin short of what FFmpeg decodes is cut there. A --duration is left as it
+    # was given: the command returns with it, and it may reach past a probed end that is short.
     ends = [video.end_time for video in videos]
     if duration is None and all(end is not None for end in ends):
       version = ffmpeg_version()

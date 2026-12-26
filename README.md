@@ -297,6 +297,8 @@ ends the padding itself, five seconds past the shorter video's probed end. A
 recording whose probed length is more than that short of its pictures, such as
 transport streams joined end to end, is cut there unless a duration is given,
 and with FFmpeg 5.1 and 4.4 the audio runs those five seconds past the video.
+With FFmpeg 7.1 or later and no duration, a start past the end of the selected
+audio does not return at all.
 Equal-sized panes preserve aspect ratios with black padding and no upscaling.
 The canvas is at most 7680×4320: two 4K 16:9 inputs produce 7680×2160. Use
 `--max-size 3840x2160` for a smaller limit.
