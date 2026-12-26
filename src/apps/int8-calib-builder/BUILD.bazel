@@ -2,7 +2,8 @@ load("//bazel:backend.bzl", "NVIDIA_ONLY")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 # The BF16 builder's declarations, for a file both backends compile. The
-# builder itself is TensorRT and CUDA and is NVIDIA's.
+# builder itself is TensorRT and CUDA and is NVIDIA's, and keeps the header
+# among its own.
 cc_library(
     name = "bf16_engine_headers",
     hdrs = ["Bf16Engine.h"],
@@ -15,11 +16,10 @@ cc_library(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["Bf16Engine.cpp"],
-    hdrs = ["EnginePrecision.h"],
+    hdrs = ["Bf16Engine.h", "EnginePrecision.h"],
     copts = ["-std=c++17", "-Wno-error=deprecated-declarations"],
     linkopts = ["-ldl"],
     deps = [
-        ":bf16_engine_headers",
         "@player_tensorrt//:sdk",
         "@local_cuda//:cuda",
         "//toolchains/jetson:cuda_runtime",

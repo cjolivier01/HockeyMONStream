@@ -1,6 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
+load("//bazel:source_partition.bzl", "source_partition_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 
@@ -49,7 +50,10 @@ cc_test(
 )
 
 # The check's declaration, for a file both backends compile. The check itself
-# loads CUDA and the SDK's inference library and is NVIDIA's.
+# loads CUDA and the SDK's inference library and is NVIDIA's. It keeps the
+# header among its own, as each of the four libraries with such a target does:
+# what an NVIDIA build compiles against the library is then run as it was,
+# directory for directory.
 cc_library(
     name = "detector_preprocessing_check_headers",
     hdrs = ["DetectorPreprocessingCheck.h"],
@@ -63,10 +67,11 @@ cc_library(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectorPreprocessingCheck.cpp"],
+    hdrs = ["DetectorPreprocessingCheck.h"],
+    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-ldl"],
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("detector_preprocessing_check", [
-        ":detector_preprocessing_check_headers",
         "//toolchains/jetson:cuda_runtime",
         "@local_cuda//:cuda_headers",
         "@com_google_absl//absl/cleanup",
@@ -383,7 +388,8 @@ cc_library(
 )
 
 # The encoder probe's declarations, for a file both backends compile. The
-# probe itself asks NVENC through CUDA and is NVIDIA's.
+# probe itself asks NVENC through CUDA and is NVIDIA's, and keeps the header
+# among its own.
 cc_library(
     name = "encoder_dimensions_headers",
     visibility = ["//src/apps/hstream-cli:__pkg__", "//src/apps/hstream-ui:__pkg__"],
@@ -401,9 +407,10 @@ cc_library(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensions.cpp"],
+    hdrs = ["EncoderDimensions.h"],
+    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-ldl"],
     deps = [
-        ":encoder_dimensions_headers",
         ":encoder_dimension_fit",
         "//toolchains/jetson:cuda_runtime",
         "@gstreamer",
@@ -866,7 +873,8 @@ cc_test(
 )
 
 # The preview sink's declarations, for a file both backends compile. The sink
-# itself is CUDA, GL and X11 and is NVIDIA's.
+# itself is CUDA, GL and X11 and is NVIDIA's, and keeps the header among its
+# own.
 cc_library(
     name = "hm_gpu_preview_headers",
     hdrs = ["HmGpuPreview.h"],
@@ -884,11 +892,12 @@ cc_library(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["HmGpuPreview.cpp"],
+    hdrs = ["HmGpuPreview.h"],
     copts = ["-std=c++17"],
+    include_prefix = INCLUDE_PREFIX,
     linkopts = ["-lGL", "-lX11"],
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("hm_gpu_preview", [
-        ":hm_gpu_preview_headers",
         ":preview_texture_cuda",
         ":preview_capture_receipt",
         "//src/libs/draw_display:rink_mini_map_options",
@@ -944,6 +953,15 @@ cc_test(
 # backends: the model, the parsers and the shared bins. The fourth is NVIDIA's
 # sides, and it keeps the name the library had, so every dependent of
 # :deepstream_apps_common gets what it got.
+#
+# What it got includes its compile line. A source that names the old label, and
+# each of NVIDIA's six sources in it, is compiled by the action that compiled it
+# before the split: the old label publishes the library's headers under its own
+# name and names the library's dependencies in the library's order, and the two
+# parts that hold sources stand ahead of them with implementation_deps, which
+# hands a dependent their objects and no directory. Only the 34 sources that
+# moved into the parts are compiled by another action, against what a part
+# depends on. The parts keep the library's options word for word.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1009,74 +1027,91 @@ APPS_COMMON_NVIDIA = [
     "deepstream_tracker_bin.cpp",
 ]
 
-# A source of the library is in exactly one of the three lists. A link does
-# not say so: it takes the first of two definitions, and nothing asks for a
-# source that defines no symbol.
+# The directory's sources that the library had.
+APPS_COMMON_SOURCES = glob([
+    "deepstream-yaml/*.cpp",
+    "deepstream_*.cpp",
+]) + [
+    "NativeSinkSchema.cpp",
+    "ProgramTrackColors.cpp",
+]
+
+# Each of them is in exactly one of the three lists. A link does not say so:
+# it takes the first of two definitions, and nothing asks for a source that
+# defines no symbol. This holds the lists, on either backend and before
+# anything is built; :deepstream_apps_sources_test holds the targets.
 [
     fail("%s is in %d of the three lists of deepstream_apps_common's sources: it belongs in one" % (source, len(lists)))
     for source, lists in [
         (source, [name for name in APPS_COMMON_PARSERS + APPS_COMMON_BINS + APPS_COMMON_NVIDIA if name == source])
-        for source in glob([
-            "deepstream-yaml/*.cpp",
-            "deepstream_*.cpp",
-        ]) + [
-            "NativeSinkSchema.cpp",
-            "ProgramTrackColors.cpp",
-        ]
+        for source in APPS_COMMON_SOURCES
     ]
     if len(lists) != 1
 ]
 
+# The library's headers, in the order it named them. The old label publishes
+# all of them; the model publishes all but NVIDIA's.
+APPS_COMMON_HEADERS = [
+    "HmStitcherRotation.h",
+    "ProgramTrackColors.h",
+    "PlayerAnalyticsRouting.h",
+    "UriPlaylistDiscovery.h",
+    "deepstream_app_version.h",
+    "deepstream_audio_classifier.h",
+    "deepstream_c2d_msg.h",
+    "deepstream_c2d_msg_util.h",
+    "deepstream_common.h",
+    "deepstream_config.h",
+    "deepstream_config_file_parser.h",
+    "deepstream_config_yaml.h",
+    "deepstream_dewarper.h",
+    "deepstream_dsanalytics.h",
+    "deepstream_dsexample.h",
+    "deepstream_dsfieldmask.h",
+    "deepstream_gie.h",
+    "deepstream_image_save.h",
+    "deepstream_osd.h",
+    "deepstream_perf.h",
+    "deepstream_preprocess.h",
+    "deepstream_primary_gie.h",
+    "deepstream_secondary_gie.h",
+    "deepstream_secondary_preprocess.h",
+    "deepstream_segvisual.h",
+    "deepstream_sinks.h",
+    "deepstream_sources.h",
+    "deepstream_streammux.h",
+    "deepstream_tiled_display.h",
+    "deepstream_tracker.h",
+    "gst_plugin_properties.h",
+]
+
+# The URI playlist's discovery, which the source bin alone implements.
+APPS_COMMON_NVIDIA_HEADERS = [
+    "UriPlaylistDiscovery.h",
+]
+
 # The model: the configuration structs the parsers fill and the bin structs
-# the builders fill, with the declarations of both. Headers only.
+# the builders fill, with the declarations of both. Headers only. Its
+# dependencies, and the two parts', are named in the order the library met them
+# in, so that a moved source finds the directories it keeps in the order it had
+# them.
 cc_library(
     name = "deepstream_apps_model",
-    hdrs = [
-        "HmStitcherRotation.h",
-        "ProgramTrackColors.h",
-        "PlayerAnalyticsRouting.h",
-        "deepstream_app_version.h",
-        "deepstream_audio_classifier.h",
-        "deepstream_c2d_msg.h",
-        "deepstream_c2d_msg_util.h",
-        "deepstream_common.h",
-        "deepstream_config.h",
-        "deepstream_config_file_parser.h",
-        "deepstream_config_yaml.h",
-        "deepstream_dewarper.h",
-        "deepstream_dsanalytics.h",
-        "deepstream_dsexample.h",
-        "deepstream_dsfieldmask.h",
-        "deepstream_gie.h",
-        "deepstream_image_save.h",
-        "deepstream_osd.h",
-        "deepstream_perf.h",
-        "deepstream_preprocess.h",
-        "deepstream_primary_gie.h",
-        "deepstream_secondary_gie.h",
-        "deepstream_secondary_preprocess.h",
-        "deepstream_segvisual.h",
-        "deepstream_sinks.h",
-        "deepstream_sources.h",
-        "deepstream_streammux.h",
-        "deepstream_tiled_display.h",
-        "deepstream_tracker.h",
-        "gst_plugin_properties.h",
-    ],
+    hdrs = [header for header in APPS_COMMON_HEADERS if header not in APPS_COMMON_NVIDIA_HEADERS],
     include_prefix = INCLUDE_PREFIX,
     includes = [
         ".",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "@yaml-cpp",
+        "@gstreamer",
+        "@glib",
+        "//src/libs/program:video_converter",
+        "//src/libs/program:archive_interpolation",
+        "//src/libs/dsbase:deepstream",
         ":gst_plugin_properties",
         "//src/libs/common:fs",
-        "//src/libs/dsbase:deepstream",
-        "//src/libs/program:archive_interpolation",
-        "//src/libs/program:video_converter",
-        "@glib",
-        "@gstreamer",
-        "@yaml-cpp",
     ],
 )
 
@@ -1085,14 +1120,14 @@ cc_library(
     srcs = APPS_COMMON_PARSERS,
     copts = APPS_COMMON_COPTS,
     visibility = ["//visibility:public"],
-    deps = [
+    implementation_deps = [
+        "@com_google_absl//absl/status:status",
         ":deepstream_apps_model",
+        "//src/libs/detection:tile_inference_config",
         "//src/libs/common:config_yaml",
         "//src/libs/common:fs",
-        "//src/libs/detection:tile_inference_config",
         "//src/libs/dsbase:deepstream",
         "//src/libs/program:archive_interpolation",
-        "@com_google_absl//absl/status:status",
         "@glib",
         "@gstreamer",
         "@yaml-cpp",
@@ -1104,15 +1139,15 @@ cc_library(
     srcs = APPS_COMMON_BINS,
     copts = APPS_COMMON_COPTS,
     visibility = ["//visibility:public"],
-    deps = [
+    implementation_deps = [
         ":deepstream_apps_model",
+        "@json_glib",
         ":hstream_lossless_nvstreammux",
-        "//src/libs/dsbase:deepstream",
         "//src/libs/program:sink_schema",
+        "//src/libs/dsbase:deepstream",
         "//src/libs/program:video_converter",
         "@glib",
         "@gstreamer",
-        "@json_glib",
     ],
 )
 
@@ -1121,9 +1156,7 @@ cc_library(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = APPS_COMMON_NVIDIA,
-    hdrs = [
-        "UriPlaylistDiscovery.h",
-    ],
+    hdrs = APPS_COMMON_HEADERS,
     copts = APPS_COMMON_COPTS,
     include_prefix = INCLUDE_PREFIX,
     includes = [
@@ -1138,7 +1171,6 @@ cc_library(
     }),
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("deepstream_apps_common", [
-        ":deepstream_apps_model",
         ":deepstream_apps_parsers",
         ":deepstream_apps_bins",
         ":native_preview_resolution",
@@ -1181,6 +1213,26 @@ cc_library(
         "@libsoup",
         "@opencv_linux//:opencv",
     ]),
+)
+
+# What the lists say, read from the targets as Bazel configured them: a source
+# in the srcs of two of them or of none, or one a target compiles beside its
+# list, fails this test. A ROCm build has the two parts that hold sources and
+# leaves NVIDIA's six alone.
+source_partition_test(
+    name = "deepstream_apps_sources_test",
+    parts = [
+        ":deepstream_apps_parsers",
+        ":deepstream_apps_bins",
+    ] + select({
+        "//:use_hip": [],
+        "//conditions:default": [":deepstream_apps_common"],
+    }),
+    sources = APPS_COMMON_SOURCES,
+    elsewhere = select({
+        "//:use_hip": APPS_COMMON_NVIDIA,
+        "//conditions:default": [],
+    }),
 )
 
 cc_binary(
@@ -1228,6 +1280,7 @@ cc_test(
     name = "sink_interpolation_parser_test",
     srcs = ["SinkInterpolationParserTest.cpp"],
     deps = [
+        ":deepstream_apps_model",
         ":deepstream_apps_parsers",
         "//src/libs/dsbase:deepstream",
         "@gstreamer",
