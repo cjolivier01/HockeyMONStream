@@ -28,7 +28,7 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. 22 files carry the tag: 17 C++ sources
+  own license terms. 8 files carry the tag: 3 C++ sources
   under `src/apps/apps-common` and
   `src/gst-plugins/gst-fieldmask`, four configuration files under
   `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
@@ -54,6 +54,22 @@ use those copies under the terms they received.
   application's own two. Fifteen of them carried the tag and four carried
   no notice. They are listed with the headers under
   [Files built on NVIDIA's](#files-built-on-nvidias).
+- Thirteen sources of the NVIDIA application are built on NVIDIA's published
+  Apache-2.0 files in the same way: three helpers, eight of the sample's
+  bins, and the detector's and the tracker's bins. All thirteen carried the
+  tag. They are listed in the same table.
+- `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
+  does. It was split out of the sink bin, which descends from a sample of
+  NVIDIA's. Read beside that sample in four releases, it shares with it only
+  lines that any C file can have. Two passages follow a sample's shape and
+  hold none of its lines: the end of `Start`, which unlocks, announces the
+  server in the frame of the sample's banner and returns as the sample's
+  `start_rtsp_streaming` does, and a parse that makes JSON-GLib's calls in
+  the order and with the variable names of the sample's
+  `nvds_c2d_parse_cloud_message`, which is also that library's documented
+  idiom. As far as these comparisons can tell the file holds no text of
+  NVIDIA's, so it is taken to be HockeyMONStream's own: it carries no notice
+  and the default license applies.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
@@ -129,14 +145,17 @@ HockeyMONStream changed the file, or the words about the changes' licence: a
 second comment cut down to the path passes both. Nothing holds that the file
 named is the right one either: a file whose comment and whose line of the
 manifest both name another file of the pinned commit, with that file's hash,
-passes both. Thirty-five of the thirty-six are built on the file of the
+passes both. Sixteen of the seventeen headers are built on the file of the
 pinned commit that shares the most code with them, by the measure of
-`scripts/application_residue.py`, and that was read off its output by hand:
-sixteen of the seventeen headers, and each of the nineteen parsers, whose
-upstream file is also the sample's file of its own name.
+`scripts/application_residue.py`, and that was read off its output by hand.
 `deepstream_dsfieldmask.h` shares almost none with any file by that measure.
 It is built on the sample header it was written from, which was found by
-reading the two side by side.
+reading the two side by side. Each of the thirteen sources is built on the
+file of the pinned commit that has its name. By the same measure that is the
+file that shares the most code with it, and it is the file the source came
+from: the source's first version in this repository's history is DeepStream
+7.1.0's file of that name, byte for byte for eight of the thirteen and with
+the owner's first changes for five, which was found by comparing the files.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
@@ -157,22 +176,35 @@ reading the two side by side.
 | `src/apps/apps-common/deepstream-yaml/deepstream_tiled_display_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tiled_display_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` |
 | `src/apps/apps-common/deepstream_audio_classifier.h` | `src/apps/common/includes/deepstream_audio_classifier.h` |
+| `src/apps/apps-common/deepstream_audio_classifier_bin.cpp` | `src/apps/common/src/deepstream_audio_classifier_bin.c` |
+| `src/apps/apps-common/deepstream_c2d_msg.cpp` | `src/apps/common/src/deepstream_c2d_msg.c` |
+| `src/apps/apps-common/deepstream_c2d_msg_util.cpp` | `src/apps/common/src/deepstream_c2d_msg_util.c` |
+| `src/apps/apps-common/deepstream_common.cpp` | `src/apps/common/src/deepstream_common.c` |
 | `src/apps/apps-common/deepstream_common.h` | `src/apps/common/includes/deepstream_common.h` |
 | `src/apps/apps-common/deepstream_config.h` | `src/apps/common/includes/deepstream_config.h` |
 | `src/apps/apps-common/deepstream_config_file_parser.cpp` | `src/apps/common/src/deepstream_config_file_parser.c` |
 | `src/apps/apps-common/deepstream_config_file_parser.h` | `src/apps/common/includes/deepstream_config_file_parser.h` |
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
+| `src/apps/apps-common/deepstream_dsexample.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
+| `src/apps/apps-common/deepstream_osd_bin.cpp` | `src/apps/common/src/deepstream_osd_bin.c` |
+| `src/apps/apps-common/deepstream_perf.cpp` | `src/apps/common/src/deepstream_perf.c` |
 | `src/apps/apps-common/deepstream_perf.h` | `src/apps/common/includes/deepstream_perf.h` |
 | `src/apps/apps-common/deepstream_primary_gie.h` | `src/apps/common/includes/deepstream_primary_gie.h` |
+| `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | `src/apps/common/src/deepstream_primary_gie_bin.c` |
 | `src/apps/apps-common/deepstream_secondary_gie.h` | `src/apps/common/includes/deepstream_secondary_gie.h` |
+| `src/apps/apps-common/deepstream_secondary_gie_bin.cpp` | `src/apps/common/src/deepstream_secondary_gie_bin.c` |
+| `src/apps/apps-common/deepstream_secondary_preprocess.cpp` | `src/apps/common/src/deepstream_secondary_preprocess.c` |
 | `src/apps/apps-common/deepstream_secondary_preprocess.h` | `src/apps/common/includes/deepstream_secondary_preprocess.h` |
 | `src/apps/apps-common/deepstream_sinks.h` | `src/apps/common/includes/deepstream_sinks.h` |
 | `src/apps/apps-common/deepstream_sources.h` | `src/apps/common/includes/deepstream_sources.h` |
+| `src/apps/apps-common/deepstream_streammux.cpp` | `src/apps/common/src/deepstream_streammux.c` |
 | `src/apps/apps-common/deepstream_streammux.h` | `src/apps/common/includes/deepstream_streammux.h` |
+| `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | `src/apps/common/src/deepstream_tiled_display_bin.c` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
+| `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
 | `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` |
 | `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` |
@@ -196,6 +228,12 @@ commits too. `deepstream_config_file_parser.c` has 6 lines more at
 `deepstream_app_config_parser_yaml.cpp` 13 each. The manifest records the
 pinned commit's files. The two key-file parsers are C upstream and are
 compiled here as C++.
+
+The thirteen sources are built on files that are C upstream and are compiled
+here as C++. Eleven of those upstream files are the same bytes at
+`2a77198174`. `deepstream_streammux.c` sets one more property of the mux
+there, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
+detector. The manifest records the pinned commit's files.
 
 ## DeepStream MIT sample material
 
