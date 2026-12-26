@@ -1239,6 +1239,14 @@ came from and say that they were changed here. An AMD build still compiles
 none of them. The pin's file group names them, for the manifest's check,
 which reads them.
 
+Unit 11 is built too, the first cut of the four shared files: what
+`PipelineApp.cpp` did to prepare an NVIDIA process before it read an option
+is NVIDIA's side of a seam of five functions
+([the plan's section](gpu-backend-one-application-plan.md#unit-11-the-start-up)).
+No AMD side of it exists and no AMD build compiles any of it. Of what an
+AMD build reads, one comment in a header of the stitching library changed,
+and every object, library and program of a ROCm build is the same bytes.
+
 Both columns describe the default ROCm CLI, which plays a launch on one of two
 runners: the shared graph when the launch records telemetry, when its stitched
 output is rotated after stitching, when it draws or reads a scoreboard without

@@ -95,6 +95,12 @@ lacked. Every output an NVIDIA build or a ROCm build made before that is
 byte-identical after it, but for that header's own link in the output tree,
 and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+The first of the plan's eleven cuts of the four shared files is made: what
+`PipelineApp.cpp` did to prepare the process before it read an option is
+NVIDIA's side of a seam of five functions, in a source only the NVIDIA
+application compiles, and the file asks through them. Nothing the NVIDIA
+application does changed with it
+([unit 11 of the plan](gpu-backend-one-application-plan.md#unit-11-the-start-up)).
 Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample

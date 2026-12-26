@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Eight of its
+under "Route 1, if chosen". It is ahead of implementation. Nine of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -42,7 +42,11 @@ configuration and takes the last exception out of the licence check of a
 ROCm build. No key or value changes, and no object, library or program an
 NVIDIA build ships changes with it.
 [Unit 10](#unit-10-three-fenced-libraries) makes the three libraries the
-application's four shared files call build for both backends. None of the
+application's four shared files call build for both backends.
+[Unit 11](#unit-11-the-start-up) is the first of the eleven cuts: what
+`PipelineApp.cpp` did to prepare the process before it read an option is
+NVIDIA's side of a seam of five functions, and the file asks through
+them. None of the
 four shared files builds for AMD yet. Everything merged up to December 24
 was built as two applications, and [what the ROCm build does](amd-gpu.md) is
 unchanged by this document.
@@ -72,6 +76,8 @@ count moves with the first change, and none was made again for the second.
 Outside unit 6's own section, a line number given for one of the three
 stands twenty-four lower in the file now, and one given for
 `PipelineApp.cpp` past its line 812 twenty-six lower.
+[Unit 11](#unit-11-the-start-up) then takes 354 lines out of
+`PipelineApp.cpp`, and its section has a table of where a line stands since.
 Of the 70 files measured sixty-seven have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
@@ -841,8 +847,9 @@ Two such places are in sight now and are put into the units they fit:
   uses behind functions of the audio seam.
 - *The backend's name.* `main` answers `--benchmark-backend` with "nvidia"
   before it does anything else (`PipelineApp.cpp:11062-11064`), and
-  `scripts/benchmark_stitching.py` checks the answer. Unit 11 moves it
-  behind the start-up call.
+  `scripts/benchmark_stitching.py` checks the answer.
+  [Unit 11](#unit-11-the-start-up) put it behind `BackendName`, a function
+  beside the start-up's call in the same header.
 
 Choice 7 keeps the six places where the two applications differ on purpose,
 and five of them are decided in the shared code today. Each gets a place in
@@ -1026,8 +1033,11 @@ The interface of each seam:
 4. One call that prepares the launch's models and returns what the
    detector's bin needs, and a sampler behind an abstract class.
 5. A builder that takes the route owner and returns `PreviewRouteGraph` taps,
-   the per-sink operations `HmGpuPreview.h` declares, one call before
-   GStreamer starts, which also names the backend, and the browser session
+   the per-sink operations `HmGpuPreview.h` declares, the start-up's five
+   functions of `ApplicationStartup.h` ([unit 11](#unit-11-the-start-up): one
+   call that prepares the process before GStreamer starts and may end the
+   launch, the backend's name, the time limit's option and its length, and
+   a command's byte), and the browser session
    behind an abstract class with its 22 methods, a factory in place of the
    static `Prepare`, and no CUDA type in its header.
 6. `create_primary_gie_bin`, `create_dsfieldmask_bin`, `create_tracking_bin`,
@@ -1144,7 +1154,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
 | 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, but for an include `TempFile.h` lacked: every output of an NVIDIA build hash-equal but that header's own link | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
-| 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
+| 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line. Built as five functions of one header: [its section](#unit-11-the-start-up) says why each of the three is a function | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
 | 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
 | 13. Sample features | 39 places: the broker, cloud messages, smart record, the custom messages and `nvmultiurisrcbin` leave the shared files for an NVIDIA-only source | The application gate | None | 22 |
 | 14. The browser session | 48 calls go through an abstract class and a factory: 47 to 22 methods, and the static `Prepare`. No CUDA type is left in `PipelineApp.h` | The application gate, with a browser preview in the session | None | 22 |
@@ -1259,7 +1269,8 @@ without unit 9's four header targets `TensorRtModelCache.h` includes the
 BF16 builder's header, and `PipelineApp.cpp` includes `HmGpuPreview.h`, from
 targets a ROCm build leaves out. Start-up, because `main` runs it before it
 reads an option and
-returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts. Identity
+returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts; it is
+behind its seam since [unit 11](#unit-11-the-start-up). Identity
 and the sample features, which take the CUDA calls and the SDK functions the
 pin does not hold out of what AMD links; unit 12 also leaves
 `TensorRtGpuIdentity.h` where a ROCm build can name it. The browser session,
@@ -3159,6 +3170,290 @@ compile the clock's reading out, behind `HSTREAM_USE_HIP`, as they did.
 Nothing in a ROCm build installs the clock yet: the call is the
 configurator's.
 
+### Unit 11: the start-up
+
+Built. It is the first of the eleven cuts. Files: `ApplicationStartup.h`,
+`DeepStreamApplicationStartup.cpp` and `RunningExecutablePath.h`, new, beside
+`PipelineApp.cpp` in `src/apps/hstream-cli`; `PipelineApp.cpp` and
+`PipelineApp.h`; `ApplicationStartupTest.cpp` with its target; and two
+comments in `src/libs/stitching/LoadSnapshotScratch.h` and `.cpp` that said
+where two of the moved functions were.
+
+**The seam** is one header, `ApplicationStartup.h`, with five functions of
+`hm::application`. It names GLib's `GOptionEntry` and nothing of NVIDIA's.
+It stands beside `PipelineApp.cpp` because its three callers are that
+file's: `main`, the option table and the key handler.
+
+| Function | What the application's file asks | NVIDIA's side, which is today's code |
+| --- | --- | --- |
+| `BackendName()` | The word `--benchmark-backend` answers with | `"nvidia"` |
+| `StartUp(argc, argv)` | To prepare the process before it reads an option. A value is the status the launch ends with, and `main` returns it | What `main` did there: the preparation unless this process made it, `hstream-cli runtime setup failed: ...` and 78 where it fails, and the execution of the process again. It returns 78 or nothing |
+| `TimeLimitOption()` | The entry of `--time-limit` for the option table | The entry the table had: GLib's integer option, with its help |
+| `TimeLimitNanoseconds()` | What that option read, as a length. Zero is no limit | The seconds times `GST_SECOND` where they are positive, and zero otherwise |
+| `TakeCommandByte(out)` | One byte of the input, once the command it belongs to may be acted on | `hm::TakeReadyByte(STDIN_FILENO, out)`: the byte as it arrives |
+
+The row above has it as one call that also says three things. It is five
+functions, for two reasons.
+
+- `main` answers `--benchmark-backend` before it asks for the proof of its
+  descendants' cleanup and checks its parent, and prepares the process after
+  them. One call that gave the name and prepared would have to change that
+  order: a launch with `--benchmark-backend` under a stale
+  `HSTREAM_UI_PARENT_PID` answers `nvidia` today, and a launch refused for
+  its parent has chosen no runtime cache. So the preparation is the one call,
+  and the name is a function beside it.
+- Each of the three differences that are kept here
+  ([choice 7](#the-ten-choices-and-how-they-were-made)) is a function, not
+  an answer the shared file branches on. A branch would hold the other
+  backend's behaviour in the shared file, where NVIDIA never takes it and no
+  NVIDIA test reaches it, and a unit of AMD code could not change it. As a
+  function, NVIDIA's side is the code that was there and AMD's side is
+  written with the AMD units, with no further cut:
+  - *A launch may end in the start-up.* `StartUp` returns the status. AMD's
+    cleans return theirs from it.
+  - *The form of a time limit.* The option's entry is the backend's, so
+    GLib reads NVIDIA's whole seconds and words their refusals as before,
+    and an AMD side can give an entry that reads `SECONDS` or `HH:MM:SS`.
+    The limit travels as a length: `time_limit_seconds_` is
+    `time_limit_ns_`, set once after the table is read, and the 27 lines of
+    `PipelineApp.cpp` that named the seconds name the length. Every one of
+    them tested the seconds against zero or multiplied them by `GST_SECOND`
+    behind such a test, so nothing NVIDIA does changes: a limit of zero or
+    less is no limit, as it was. The player scan still takes whole seconds
+    from 1 to 300, and a length that is not whole seconds is out of its
+    range.
+  - *Where a command ends.* The key handler's two readers, the key and the
+    rest of an `@` command, take their bytes through `read_stdin_char`,
+    which asks `TakeCommandByte`. NVIDIA's hands a byte out as it arrives.
+    A side that ends a command at its line holds the bytes until the line
+    is complete.
+
+`time_limit_ns_` is the class's last member. The four bytes of the seconds
+were followed by a member eight bytes wide, so taking them out moved
+nothing, and a member after the last moves nothing: only functions that name
+the limit change.
+
+**What moved**, by line of `PipelineApp.cpp` at master `6994a8a76`:
+
+| Lines | What | Where it is |
+| --- | --- | --- |
+| `:678-707`, 30 | `host_arch_name`, `bazel_solib_directory_name`, `runtime_host_key`, `runtime_launch_key` | `DeepStreamApplicationStartup.cpp:46-75` |
+| `:892-910`, 19 | `prepend_env_path` | `:77-95` |
+| `:912-921`, 10 | `running_executable_path` | `RunningExecutablePath.h`, an inline function of `hm::pipeline_internal` |
+| `:923-1189`, 267 | `select_runtime_cache_root`, `stage_bazel_gst_plugins`, `validate_bazel_runtime_artifacts`, `stage_bazel_runtime_libraries`, `configure_pipeline_runtime_environment` | `:97-363` |
+| `:11112-11132`, 21 | The block of `main` that ran them | The body of `StartUp`, `:377-397` |
+| `:4225-4231`, 7 | The entry of `--time-limit` | `TimeLimitOption` |
+| `:5566` | `hm::TakeReadyByte(STDIN_FILENO, out)` | `TakeCommandByte` |
+| `:11089` | `"nvidia\n"` | `BackendName` |
+
+The 298 lines of the row are `:892-1189`. The four helpers and the block of
+`main` are 51 more that the row did not count: only the start-up called the
+helpers, and the block is where a launch ends with 78 and where the process
+is executed again, which a side that prepares otherwise must not inherit.
+By tokens, with comments left out and strings kept, the four runs of
+`:678-707`, `:892-910`, `:923-1189` and `:11112-11132`, 2,662 tokens, stand
+whole in NVIDIA's side. What that file holds beyond them is its includes, a
+`using` line, the integer the option reads into, and the five functions'
+own lines. `running_executable_path` gained `inline`, its namespace and an
+alias for `std::filesystem`: the application also calls it at `:4570`,
+where it finds its default configuration file, so it could not go to
+NVIDIA's side. `PipelineApp.cpp` without the runs differs from the head's
+in 40 places, which are the lines this section names and four `#include`
+lines.
+
+**Whose text moved.** `PipelineApp.cpp` is built on the sample's
+`deepstream_app_main.c`
+([unit 6](#unit-6-the-three-application-sources)), so the new files were
+measured for that file's text. By the provenance report's measure, 703 of
+the file's 11,235 lines hold part of a run of ten tokens that the sample
+has, and of the 356 lines that moved four do: the edges of the
+`--time-limit` entry, whose braces, commas and emptied strings continue the
+neighbouring entries of the option table. No line of the start-up's
+functions or of `main`'s block does. `scripts/application_residue.py` at
+the head, with the new files named beside its list, gives
+`DeepStreamApplicationStartup.cpp` 295 lines that this commit carried in
+from `PipelineApp.cpp` and that later commits of this repository wrote, 38
+of its own, and 14 that some file of the pinned commit also has, which are
+`#include` lines and the option's entry. So the new files carry no notice,
+and `scripts/application_files.txt` is as it was: the unit renames and
+removes no file of the list. `docs/gpu-backend-provenance.md` is the
+script's output at this tree: the row of `PipelineApp.cpp` reads 10,881
+lines where it read 11,235, no share moves, and no new file makes a row.
+
+What the preparation does is in the order it was, and the head of
+`DeepStreamApplicationStartup.cpp` says it: the replacement `nvstreammux`
+is selected, which is the mux's choice of [seam 7](#the-seams); a launch
+from a Bazel output tree has to find the six artifacts built with its
+executable, and ends with 78 without one; a runtime cache and a GStreamer
+registry are chosen and exported; the plugin and loader paths get the
+installation's and DeepStream's directories; and a Bazel tree's plugins and
+runtime libraries are staged under the runtime cache. Then the process
+executes itself again, once, because the loader has read its path by then.
+`HSTREAM_RUNTIME_ENV_READY` says that an environment was prepared and
+`HSTREAM_RUNTIME_ENV_PID` by which process. Nothing but the application
+sets them: the desktop prepares the same environment for its runner in
+`HStreamWindow.cpp` and the installed `run.sh` in shell, and the runner
+still prepares its own and is executed again under both. Neither names the
+moved code, and neither changed.
+
+`StartUp` is marked cold. It runs once in a process. While `main` alone
+called this code the compiler saw that and compiled it for size, and for a
+function of another file it does not: without the mark the same statements
+are 48,848 bytes more of `hstream-cli`'s code on x86-64. With
+it the code is 1,520 bytes smaller there than it was, and
+264 bytes larger on the Jetson.
+
+**NVIDIA's side is a source, not a library.**
+`DeepStreamApplicationStartup.cpp` is among the sources the NVIDIA
+application compiles from its directory, as `DeepStreamPlayerFrameScan.cpp`
+and `TensorRtModelCache.cpp` are, and no ROCm target names it: the AMD
+application's sources are a list. A library of its own would need
+`select_runtime_paths`, which both applications compile among their own
+sources, so it would reach back into the program that links it. The build
+file gains the test's target and nothing else.
+
+**Places the count did not have.**
+
+- The four helpers and the block of `main`, above. Cut.
+- `running_executable_path`, called from the start-up and from the shared
+  `:4570`, which is `:4236` now. It is portable and is a header's now.
+- `main` gives one more answer by itself: `--program-batch-capabilities`
+  prints `program-headless-v1`. It is left where it is. The word names the
+  application's own batch capability and nothing of NVIDIA's. The AMD
+  launcher does not know the option, and the workflow's setup asks an
+  installed CLI for it (`scripts/hstream_workflow/setup_runtime.py`), which
+  on AMD is the one application from the cutover on, when `--encode-job`
+  runs there.
+- `hm::gpu_preview::initialize_process()`, which `main` calls after
+  diagnostics and the query modes. It is a call through `HmGpuPreview.h`
+  already, a call an AMD side answers, and moving it into `StartUp` would
+  change when it runs.
+
+**Where the lines of `PipelineApp.cpp` stand.** The file is 10,881 lines,
+354 fewer. A line that master `6994a8a76` has at L stands at:
+
+| L | Stands at |
+| --- | --- |
+| 1 to 677 | L, but for the `#include` lines 52 to 60, one off |
+| 709 to 891 | L - 31 |
+| 1191 to 1685 | L - 330 |
+| 1690 to 4224 | L - 332 |
+| 4232 to 4361 | L - 338 |
+| 4362 to 4423 | L - 337 |
+| 4426 to 9999 | L - 334 |
+| 10002 to 11111 | L - 335 |
+| 11133 to 11235 | L - 354 |
+
+A line number this document gives for the file, which is of `a565d5625`,
+is 24 lower than L up to its line 812 and 26 lower after. So the key
+handler's `:5537-5541` and `:9669` stand at `:5229-5233` and `:9361`, and
+`main`'s answer at `:11062-11064` stands at `:10753-10755`.
+
+**The test.** `application_startup_test` is NVIDIA's side and the helpers
+it calls, linked without the application. It copies itself into a made-up
+Bazel output tree and starts the copy as a launch, with a script for
+`argv[0]` that writes down what it is executed with. It holds what the
+start-up exports and stages and in which order, the exit and its words for
+each of the six artifacts, that a process which finds its own number
+prepares nothing, that one which finds the mark is not executed again, what
+a command that cannot be executed leaves, the forms of the time limit that
+are read and refused, and that a key is taken at its byte. It needs no GPU.
+
+**Measure.** Master `6994a8a76` against the head, by the gate every cut shows.
+
+- *Built.* `//...` and `configurator_guard`, at the base from nothing with
+  no cache and then at the head, in one clone and one output root, every
+  output hashed. On x86-64, 8,942 of the base's 8,965 outputs are the same
+  bytes at the head; natively on the Jetson 8,954 of 8,977; under ROCm
+  8,457 of 8,458, where the one is the build's copy of
+  `LoadSnapshotScratch.h`. The 23 that differ on NVIDIA are the same on both
+  hosts: the objects of `PipelineApp.cpp` and of the three tests that
+  include `PipelineApp.h`, and what links them, which is `hstream-cli`,
+  `configurator_guard`, the application's test library and its three tests.
+  The desktop, every plugin and every other program are the same bytes.
+- *By symbol.* The objects are compared, the base's `PipelineApp.o` against
+  the head's and `DeepStreamApplicationStartup.o`, with every place the
+  assembler left to the linker named by its relocation. Compiled without
+  optimisation and with `__LINE__` fixed, 12,731 of the base's 12,750
+  functions have the same instructions at the head, on x86-64 and on the
+  Jetson alike. The 18 that differ are
+  `configure_pipeline_runtime_environment`, in its one call to
+  `running_executable_path` under the new name, the twelve functions that
+  name the limit, `run`, the constructor's two symbols, `read_stdin_char`
+  and `main`. The optimised objects differ in more, 73 of 1,100 functions
+  on x86-64 and 61 of 969 on the Jetson, because GCC decides for a whole
+  file what it inlines, clones and splits, and the file is 354 lines
+  shorter. None of the unedited functions among them runs per frame.
+  `hstream-cli`'s code is 1,520 bytes smaller on x86-64 and 264 bytes
+  larger on the Jetson.
+- *Tests.* The CUDA suite on the RTX 4090's host: 428 pass and 8 are skipped
+  at the base, 429 and 8 at the head, the one more being the new test.
+  `hstream_ui_test`, which holds the desktop's launch, passes at both.
+  `clip_length_test`, the manual GPU test of which frames a bounded run
+  publishes, passes at both, and its ten cases print the same counts at
+  both. Under ROCm 374 pass and 63 are skipped at the head, and the target
+  kinds hold in both configurations.
+- *The reference run*, RTX 4090, three runs a side. Standard profile:
+  77.293 fps at the base and 77.318 at the head, with 7,347 MiB of device
+  memory at both. Low profile: 69.007 and 69.111, with 5,007 MiB at both.
+  Every run delivers 3,597 pairs.
+- *Start-up.* The step the moved code is in is `process`, from the kernel's
+  start of the process to the first stage: the preparation, the execution
+  again and the loader twice. Ten recordings a side on the RTX 4090, medians
+  at the base and at the head: `bounded-run` 278 ms and 273 ms, and 5.00 s
+  and 4.97 s from the process's start to the first batch; `keys` 257 ms and
+  259 ms, 4.88 s and 4.84 s; `low-memory` 253 ms and 255 ms, 4.93 s and 4.96
+  s. `scripts/calibration_timeline.py` gives the same steps. The ten
+  `archive` recordings do not agree, 5.24 s and 5.55 s: they were ten of the
+  base and then ten of the head, on a host that other builds share. With
+  base and head launched in turn, seven rounds, `archive` is 5.33 s and 5.16
+  s and `bounded-run` 4.75 s and 4.77 s, with `process` at 263 ms and 256
+  ms, and 262 ms at both. Without the GPU, 150 rounds in turn of
+  `--version`, which goes through the whole start-up and ends at the option
+  table: 460.0 ms and 461.4 ms from fork to exit, the head 1.8 ms shorter by
+  round with a standard error of 1.7 ms.
+- *Sessions*, with the session comparison of
+  https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
+  `f4101e257`, which was in review. On the
+  RTX 4090, ten recordings a side of `bounded-run`, `keys`, `clean`,
+  `version`, `backend`, `runtime-info`, `low-memory` and `archive`: the
+  base's ten are equal in every session, and the head's ten are equal to
+  them, with no recording set aside. `version` is counted from a second
+  set: the first launch in a new scratch directory builds the GStreamer
+  registry and prints the plugin scanner's two warnings, at base and head
+  alike. On the Jetson, three a side of the seven without `archive`: the
+  same. What the tool reads as any value was read in the raw output: 300
+  pairs and 300 pictures in every bounded run, 180 in every low-memory
+  one, and in `keys` 6 to 7 pictures between the last progress record and
+  the end that `q` makes, at base and head. The whole output of every
+  recording was compared too: the lines only one side prints are a
+  GStreamer complaint the tool's page knows to come and go and progress
+  lines that differ in their bar or their speed's second decimal.
+- *What no session does.* 64 launches of the built application a side, each
+  with an environment made from nothing and no pipeline started: the query
+  modes, `--help`, an unknown option, fifteen forms of `-t`, a limit under
+  the player scan, the sampler and the detection benchmark, the environment
+  and arguments handed to the process that is executed again, under eight
+  environments, and the exit in a scratch Bazel tree without each of the six
+  artifacts. Standard output, standard error, the status and the names of
+  what each launch left are the same at base and head, on x86-64 and on the
+  Jetson, but for the line number in the application's own error prefix.
+- *Single edits.* Sixteen, each failing a check named for it: ten of
+  NVIDIA's side fail `application_startup_test` (two orders of the paths,
+  the artifacts checked after the cache is chosen, an argument dropped,
+  two early returns, and four wrong answers); four of `PipelineApp.cpp`
+  fail the comparison of what no session does; a clip end's watchdog in
+  the wrong unit fails a run that a clip end bounds, whose progress record
+  then reads a horizon of 8 ns; and a key handler that takes no byte
+  fails the `keys` session at its wait for `Pipeline paused`.
+
+Not done here: the desktop's own copy of the staging in `HStreamWindow.cpp`
+and the installed `run.sh` are as they were, and so is everything an AMD
+build compiles. No AMD side is written: [unit 22](#the-order) writes the
+one that refuses, and unit 23 puts the launcher's cleans behind `StartUp`.
+`--time-limit` still reads whole seconds on NVIDIA and nothing reads
+another form.
+
 ## What ships on AMD meanwhile
 
 The ROCm build's `hstream-cli` is the AMD launcher, with its default runner
@@ -3325,7 +3620,9 @@ the end, and about 10,700 kept as AMD sides.
   `//src/gst-plugins:hstream_runtime_plugins` and refuses to start in a
   Bazel tree without six of them. The AMD launcher links its elements in,
   and the desktop stages none for it (`HStreamWindow.cpp:5034`). Unit 11
-  puts that behind the start-up call, and the package follows.
+  put the CLI's staging and its refusal behind the start-up call. The
+  desktop's own copy of the staging and the package's `run.sh` are as they
+  were, and the package follows.
 - **The desktop, the job exporter and the web.** The desktop starts its
   build's CLI and reads its records; it has 10 branches by backend and its
   test 17. `hstream-job` exports `--encode-job`, which only the application
@@ -3402,10 +3699,10 @@ overrule, and the first stays in front of him unit by unit.
    | Difference | Where it is kept | Unit |
    | --- | --- | --- |
    | A start between two frames: AMD takes the pair at or after it, NVIDIA the frame that holds it | Inside each source's own positioning. No shared line | 24 |
-   | A command at its line's end on AMD, at its byte on NVIDIA | The key handler reads a byte and acts on it (`PipelineApp.cpp:5537-5541`, `:9669`). The start-up call says where a command ends | 11 |
-   | A time limit as `SECONDS` or `HH:MM:SS`, fractions included, on AMD; as whole seconds on NVIDIA | `--time-limit` is an integer option (`:4199-4205`) held in `time_limit_seconds_`, which 28 lines name. The start-up call says which form the option takes, and the limit travels as a length | 11 |
+   | A command at its line's end on AMD, at its byte on NVIDIA | The key handler reads a byte and acts on it (`PipelineApp.cpp:5537-5541`, `:9669`). The start-up's seam says where a command ends: since [unit 11](#unit-11-the-start-up) the handler takes its byte through `TakeCommandByte` | 11 |
+   | A time limit as `SECONDS` or `HH:MM:SS`, fractions included, on AMD; as whole seconds on NVIDIA | `--time-limit` was an integer option (`:4199-4205`) held in `time_limit_seconds_`, which 28 lines named. Since [unit 11](#unit-11-the-start-up) the start-up's seam gives the option's entry in the backend's form (`TimeLimitOption`), and the limit travels as a length, `time_limit_ns_` | 11 |
    | FP32 on AMD where NVIDIA's low-memory profile takes the FP16 detector | The profile's upgrade at `configurator.cpp:4939-4948` asks model preparation | 16 |
-   | AMD's cleans start no runtime | The start-up call is given the command line and may finish the launch | 11 |
+   | AMD's cleans start no runtime | The start-up call is given the command line and may finish the launch: `StartUp` returns the status `main` ends with ([unit 11](#unit-11-the-start-up)) | 11 |
    | A seek in any run that writes nothing on AMD, only under render sinks on NVIDIA | The test of a sink's type at `PipelineApp.cpp:7666-7674` becomes a call of the sinks seam | 19 |
 
    For the sixth, the AMD side keeps admitting a seek in any run that
