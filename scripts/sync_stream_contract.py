@@ -176,12 +176,16 @@ class QtSource:
     widgets, several texts where a control is built, a member's help set in
     several statements, a control with a line in the help table that is
     given help anywhere else, and a table line whose control it never sees
-    built. It reads statements, not the program: help reached through a
-    variable, a loop or a lookup, a statement under a condition and a label
-    changed later with setText are not seen, and a control that a function
-    builds and names from its arguments is taken from the help table as it
-    stands, whatever that function gives it. The comparison of what Qt
-    shows with what the browser shows is what finds those.
+    built. It reads statements, not the program. A statement that gives a
+    member help is counted wherever it stands and whatever text it holds;
+    help given to a member through another name (a local or loop variable,
+    a lookup, an array element), the condition a statement stands under and
+    a label changed later with setText are not seen. A control that a
+    function builds and names from its arguments is never seen built: its
+    line of the help table is taken as it stands, whatever that function
+    gives it, if NAMED_BY_FUNCTION lists it, and refused otherwise. The
+    comparison of what Qt shows with what the browser shows is what finds
+    the rest.
     """
 
     RULES = {
@@ -197,9 +201,11 @@ class QtSource:
         "placed": rf"(?P<layout>\w+)->addWidget\(\s*(?:new QLabel\(\s*(?P<text>{LITERAL})\s*\)|{TARGET})\s*[,)]",
     }
     TEXT_CLASSES = ("QCheckBox", "QPushButton", "QRadioButton", "QLabel", "QGroupBox")
-    # Controls of the help table that a function builds and names from its
-    # arguments, where no statement of the file names them: their table line
-    # is taken unchecked.
+    # The controls of the help table that a function builds and names from
+    # its arguments, where no statement of the file names them: their table
+    # line is taken unchecked, whatever else that function gives them. A new
+    # control of this kind is added here; any other name the file never
+    # gives a widget is refused.
     NAMED_BY_FUNCTION = re.compile(r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle")
 
     def __init__(self, path):
@@ -337,8 +343,9 @@ class QtSource:
         Help set by object name, in the help table, is set last when the
         window is built. A control of the table that a statement of the
         file gives help anywhere else, a text that a later state sets
-        included, is refused; one that a function builds and names is taken
-        from the table as it stands. Any other control must be given
+        included, is refused; one that NAMED_BY_FUNCTION lists is taken
+        from the table as it stands, and any other that the file never
+        names is refused. A control outside the table must be given
         exactly one text: where it is built, or, for a member, in the one
         statement of the file that sets its help at all. A control whose
         help changes with its state has no single text to share. `built`
