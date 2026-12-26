@@ -850,6 +850,17 @@ ten recordings of each of the three, and two of each of the ten other
 sessions without a window. All 50 ran to their session's end, and each is
 equal to its session's first. Status 0.
 
+**At the merged head.** Master has changed what one session answers since
+`de0d25c2f`: with unit 2 of the plan, `--version-all` says `deepstream-app
+version 9.2.0` where the base said 7.1.0. `version`, `runtime-info` and
+`backend` were recorded again, twice each, with the build of this branch's
+head after it merged master with units 1 to 7 and 10. The comparison says
+of `version`: status 1, one line `only base: deepstream-app version 7.1.0`
+and `only head: deepstream-app version 9.2.0`. That is what a difference a
+unit means to make looks like: the unit states it and explains it. The
+other two are equal to the base's. The recordings kept beside the test are
+the base's.
+
 The recorder changed five times that day. Which recorder made what:
 
 | Recorder | What changed | What it recorded |
