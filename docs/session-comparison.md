@@ -1383,8 +1383,9 @@ way, the item says how.
 All of it with the reference game. Rounds 1 to 3 are of master `de0d25c2f`
 on both hosts: rounds 1 and 2 were recorded on December 25, 2026, and
 round 3 on December 26, between 09:00 and 10:34 UTC. Round 4 was recorded
-on December 26 between 15:20 and 15:49 UTC: on the RTX 4090 of master
-`f2235f946`, and on the Jetson of the build of the earlier rounds. Every
+on December 26 between 15:20 and 15:49 UTC, and its four later recordings
+of `keys` at 18:33 and 19:54 UTC: on the RTX 4090 of master `f2235f946`,
+and on the Jetson of the build of the earlier rounds. Every
 comparison here was computed again with the table and the tool as they
 are: the 59 of rounds 1 to 3 say what they said, but for one that the tool
 no longer makes, as below.

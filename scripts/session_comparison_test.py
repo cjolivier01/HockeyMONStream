@@ -234,6 +234,12 @@ class SessionFile(Files):
         said = self.refused(LAUNCH + "steps:\n  - exit: 1\n" + "".join(f"k{number}: v\n" for number in range(50)),
                             "a session: unknown key k0, k1, k2, k3 and 46 more")
         self.assertLess(len(said), 200)
+        # Four are all named, and nothing more is said to follow them.
+        said = self.refused(LAUNCH + "steps:\n  - exit: 1\n" + "".join(f"k{number}: v\n" for number in range(4)),
+                            "a session: unknown key k0, k1, k2, k3")
+        self.assertTrue(said.endswith("unknown key k0, k1, k2, k3"), said)
+        self.refused(LAUNCH + "steps:\n  - exit: 1\n" + "".join(f"k{number}: v\n" for number in range(5)),
+                     "a session: unknown key k0, k1, k2, k3 and 1 more")
 
     def test_a_signal_is_one_the_desktop_sends(self):
         self.refused(LAUNCH + "steps:\n  - signal: KILL\n  - exit: 1\n", "signal is one of")
@@ -283,7 +289,9 @@ class SessionFile(Files):
                           ["--clean", "--game-id=/somewhere/Videos/owner-game"]):
             with self.subTest(arguments=arguments):
                 self.refused(self.launch(arguments), "names the game. The recorder names it")
-        self.refused(self.launch(["--enable-sinks={game}"]), "holds {game}")
+        # What is refused is said whole, as it was written.
+        self.refused(self.launch(["--game-id=session"]), "launch.arguments: --game-id=session names the game. The recorder names it")
+        self.refused(self.launch(["--enable-sinks={game}"]), "launch.arguments: --enable-sinks={game} holds {game}. The recorder names the game")
 
     def test_a_session_gives_only_the_options_the_recorder_allows(self):
         # An option whose value is a path or a URI, and every option that is not on the list, is refused by name.
@@ -297,7 +305,7 @@ class SessionFile(Files):
                 (["-p", "paths.game-root=/somewhere"], "-p is not an option"),
                 (["--options=paths.game-root=/somewhere"], "is not a setting a session may give"),
                 (["--options=paths.output-root=/somewhere"], "is not a setting a session may give"),
-                (["--options=telemetry.enabled"], "is not a setting a session may give"),
+                (["--options=telemetry.enabled"], "launch.arguments: --options=telemetry.enabled is not a setting a session may give"),
                 (["--options=telemetry.enabled=0,paths.game-root=/somewhere"], "--options=telemetry.enabled takes 0 or 1"),
                 (["--options=pipeline.sink4.webrtc-port=8080"], "takes the recorder's port, {port}"),
                 (["--options=runtime.gpu_memory_profile=/somewhere"], "takes a memory profile"),
@@ -401,8 +409,12 @@ class SessionFile(Files):
                 self.assertEqual(sessions.answer_of(self.session(self.steps(send, answer, progress))["steps"][0]), pattern)
                 self.session(self.steps(send, answer, progress, key))
                 # The answer alone, or a wait for another record, is not where the run says it is.
-                self.refused(self.steps(send, answer, key),
-                             "step 1 changes where the run is, and no wait for the next progress record")
+                said = self.refused(self.steps(send, answer, key),
+                                    "step 1 changes where the run is, and no wait for the next progress record")
+                # The refusal is at the step that moved the run: the line it names is the file's first step.
+                lines = (self.directory / "case.yaml").read_text().splitlines()
+                at = int(re.search(r"case\.yaml: line (\d+), column 5: step 1 changes", said).group(1))
+                self.assertEqual((lines[at - 2].strip(), lines[at - 1][:9]), ("steps:", "  - send:"))
                 self.refused(self.steps(send, answer, {"wait": "^HSTREAM_PROGRESS status=reset", "within": 5}),
                              "step 1 changes where the run is")
                 # The wait for progress has one spelling. One that only begins so can find any line.
@@ -472,9 +484,10 @@ class SessionFile(Files):
     def test_what_the_recorder_makes_for_a_launch_is_asked_for_and_used_together(self):
         # A port nothing uses, and windows no argument takes, are a session that says more than it does.
         port, windows = "--options=pipeline.sink4.webrtc-port={port}", "--ui-preview-windows={windows}"
-        self.refused(self.launch([], "  port: true\n"), "launch.port and {port} in an argument go together")
+        self.refused(self.launch([], "  port: true\n"), "launch.port and {port} in an argument go together: the recorder makes a port for")
         self.refused(self.launch([port]), "launch.port and {port} in an argument go together")
-        self.refused(self.launch([], "  windows: [program]\n"), "launch.windows and {windows} in an argument go together")
+        self.refused(self.launch([], "  windows: [program]\n"),
+                     "launch.windows and {windows} in an argument go together: the recorder makes windows for")
         self.refused(self.launch([windows]), "launch.windows and {windows} in an argument go together")
         session = self.session(self.launch([port, windows], "  port: true\n  windows: [program, stitched]\n"))
         self.assertEqual((session["port"], session["windows"]), (True, ["program", "stitched"]))
@@ -654,7 +667,7 @@ class SessionFile(Files):
                 (request(channel="Program"), "channel is a channel"), (request(channel="source128"), "channel is a channel"),
                 (request(run="/somewhere/x"), "run is a run's identifier"), (request(run=7), "run is a run's identifier"),
                 (request(run=self.RUN.upper()), "run is a run's identifier, in small letters"),
-                (request(version=2), "version is the number 1"), (request(version="1"), "version is the number 1"),
+                (request(version=2), "@preview-route: version is the number 1, and 2 is not that"), (request(version="1"), "version is the number 1"),
                 (request(version=True), "version is the number 1"), (request(version=1.0), "version is the number 1"),
                 (request(stage="0"), "stage is a whole number"), (request(stage=0.5), "stage is a whole number"),
                 (request(stage=False), "stage is a whole number"), (request(stage=None), "stage is a whole number"),
@@ -1286,6 +1299,9 @@ class TableFile(unittest.TestCase):
                     ("an anchor", b"records: &all {}\nlines: []\n", "line 1: a table uses no anchor and no alias"),
                     ("deep", b"[" * 100000, f"a table nests at most {sessions.TABLE_DEPTH} deep"),
                     ("deep in blocks", "".join("  " * n + "a:\n" for n in range(40)).encode(), "line 13: a table nests at most 12 deep"),
+                    # How deep is counted from where a table is, whatever closed before: thirteen is too deep, twelve is not.
+                    ("deep after what closed", b"a: [x]\nb: " + b"[" * 12 + b"x" + b"]" * 12 + b"\n", "line 2: a table nests at most 12 deep"),
+                    ("as deep as a table may be", b"a: [x]\nb: " + b"[" * 11 + b"x" + b"]" * 11 + b"\n", "unknown key a, b"),
                     ("long", b"# " + b"x" * sessions.TABLE_BYTES + b"\n", f"a table is at most {sessions.TABLE_BYTES} bytes, and this is "),
                     ("a list", b"[]\n", "a table is a mapping"), ("a number", b"5\n", "a table is a mapping"),
                     ("nothing", b"", "a table is a mapping"), ("null", b"null\n", "a table is a mapping"),
@@ -3485,6 +3501,10 @@ class Comparison(unittest.TestCase):
                         command()
                     self.assertIn(f"{changed} is not a recording: ", str(refusal.exception))
                     self.assertNotIn("\n", str(refusal.exception))
+        # What is said names the key and the kind it is to be of.
+        for key, value, said in (("session", 5, "its session is not a mapping"), ("steps", "x", "its steps is not a list"),
+                                 ("end", [], "its end is not a text")):
+            self.assertEqual(sessions.misshapen(good | {key: value}), said)
         for number, whole in enumerate(([], 5, "x", None, {})):
             changed = self.write(f"whole{number}/made-up/1")
             (changed / sessions.RECORDING).write_text(json.dumps(whole))
@@ -4190,7 +4210,7 @@ class Canned(unittest.TestCase):
         self.assertNotEqual(other, output, "the change changed nothing")
         return sessions.normal_form(value, other, TABLE), sessions.normal_form(value, output, TABLE)
 
-    def test_what_a_reviewer_changed_in_a_recording_is_seen(self):
+    def test_what_a_hand_changed_in_a_recording_is_seen(self):
         after_the_first_seek = r"(HSTREAM_SEEK status=ok generation=1 position_ns=20000000000\n(?:.*\n)*?HSTREAM_PROGRESS processed_ns=)(\d+)( .* topology=)2\n"
         complaint = "\r(hstream-cli:4711): GLib-GObject-CRITICAL **: 20:14:51.123: g_object_unref: assertion 'G_IS_OBJECT (object)' failed"
         clip = "\r(hstream-cli:4711): GStreamer-CRITICAL **: 20:14:51.123: gst_segment_clip: assertion 'segment->format == format' failed"
@@ -4474,12 +4494,31 @@ class Keeping(unittest.TestCase):
                     self.assertFalse((self.directory / "kept").exists())
                 else:
                     sessions.keep_recording(elsewhere, self.directory / "kept", TABLE)
+        # A home is a path with a name in it: two slashes are enough.
+        short = self.recorded(textwrap.dedent(self.PRINTED) + "runtime cache of /export/sb/.nv/ComputeCache\n", name="short")
+        with unittest.mock.patch.object(pathlib.Path, "home", return_value=pathlib.Path("/export/sb")):
+            with self.assertRaises(sessions.Refused) as refusal:
+                sessions.keep_recording(short, self.directory / "kept-short", TABLE)
+            self.assertIn(why.format("/export/sb"), str(refusal.exception))
         # A seed, the build and the work directory in that home are named for what they are, and are no reason to refuse.
         with unittest.mock.patch.object(pathlib.Path, "home", return_value=pathlib.Path(self.HOME)):
             sessions.keep_recording(self.recorded(name="seeded"), self.directory / "kept-seeded", TABLE)
         # The home of nobody is the application's own in a kept recording, and one that is kept again is kept.
         sessions.keep_recording(self.directory / "kept-seeded", self.directory / "kept-again", TABLE)
         self.assertEqual((self.directory / "kept-again" / sessions.OUTPUT).read_text(), (self.directory / "kept-seeded" / sessions.OUTPUT).read_text())
+
+    def test_a_recording_that_does_not_say_which_program_it_is_of_is_not_kept(self):
+        # What `keep` replaces in a recording it finds by what the recording says of itself: its program's path
+        # is where the build lies. A recording.json that a hand took that out of is refused, in one line.
+        source = self.recorded(name="no-program")
+        document = json.loads((source / sessions.RECORDING).read_text())
+        del document["cli"]
+        (source / sessions.RECORDING).write_text(json.dumps(document))
+        with self.assertRaises(sessions.Refused) as refusal:
+            sessions.keep_recording(source, self.directory / "kept", TABLE)
+        self.assertIn("does not say which program it is a recording of, and is not kept", str(refusal.exception))
+        self.assertNotIn("\n", str(refusal.exception))
+        self.assertFalse((self.directory / "kept").exists())
 
     def test_a_recording_of_an_earlier_recorder_is_kept_as_it_was(self):
         for format_ in (1, 2):
@@ -5003,6 +5042,31 @@ class Recorder(StandIn):
         seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
         self.assertEqual(seen["engines"], sorted(built + ["another.engine"]))
         self.assertEqual(copy.read_text(), "an engine\n")
+        # A run that left a link, or a directory, where the seed has a file: the file is the seed's again, and
+        # nothing is written where the link led. One that left the file so that it cannot be written: the same.
+        elsewhere, another = self.directory / "where-a-link-led", self.work / "tensorrt/another.engine"
+        copy.unlink()
+        copy.symlink_to(elsewhere)
+        another.unlink()
+        another.mkdir()
+        (another / "inside").write_text("left by a run\n")
+        # The third is as long as the seed's and of another time, and is another file for that.
+        (engines / "third.engine").write_text("a third\n")
+        third = self.work / "tensorrt/third.engine"
+        third.write_text("spoiled\n")
+        third.chmod(0o444)
+        later = (engines / "third.engine").stat().st_mtime_ns + 10 ** 9
+        os.utime(third, ns=(later, later))
+        self.assertEqual(third.stat().st_size, (engines / "third.engine").stat().st_size)
+        sessions.supply(engines, self.work / "tensorrt")
+        self.assertEqual((copy.is_symlink(), copy.read_text(), another.is_file(), another.read_text(), third.read_text()),
+                         (False, "an engine\n", True, "another\n", "a third\n"))
+        self.assertFalse(elsewhere.exists())
+        # A file that is the seed's by its size and its time is left as it is: it is not written again.
+        written = {path.name: path.stat().st_ctime_ns for path in (copy, another, third)}
+        time.sleep(0.05)
+        sessions.supply(engines, self.work / "tensorrt")
+        self.assertEqual({path.name: path.stat().st_ctime_ns for path in (copy, another, third)}, written)
         # Without seeds the application finds no models in its home and an engine cache of the work directory's.
         plain, _ = self.record(session)
         seen = json.loads((self.work / "run/state/stand-in-environment.json").read_text())
@@ -5183,6 +5247,16 @@ class Recorder(StandIn):
         self.assertFalse(pathlib.Path("/proc", str(helper)).exists(), "the helper outlived the recording")
         self.assertEqual((self.work / "run/state/stand-in-helper-said").read_text(), "interrupted")
         self.assertEqual(value["left"]["processes"], 1)
+
+    def test_a_helper_that_takes_a_moment_to_end_is_given_the_grace(self):
+        # What the application left in a session of its own is interrupted, and killed only after the grace. A
+        # helper that takes a third of a second from the interrupt to its end says that it ended by it.
+        steps = self.PLAY + [{"send": "q"}, {"exit": 20}]
+        value, _ = self.record(self.session(steps, arguments=("--enable-sinks=FAKE", "--stand-in=leave-slow-child")), grace=5.0)
+        self.assertEqual((value["end"], value["left"]["processes"]), ("status 0", 1))
+        helper = int((self.work / "run/state/stand-in-helper").read_text())
+        self.assertFalse(pathlib.Path("/proc", str(helper)).exists(), "the helper outlived the recording")
+        self.assertEqual((self.work / "run/state/stand-in-helper-said").read_text(), "interrupted")
 
     def test_a_step_the_recorder_cannot_do_is_said_by_name_and_the_recording_is_written(self):
         # A session file cannot ask for these: it is refused when it is read. A recorder that came to one all
@@ -5978,12 +6052,16 @@ class ToldToEnd(StandIn):
         # that refuses the SIGTERM it asked for, one that the session had stopped and that takes no signal until
         # it runs, a helper in the application's own process group or in a session of its own, which no signal
         # reaches, and such a helper that is stopped. The recording's guard ends each: within the second it is
-        # given, and a few more, no program the recorder started is left, and the next recording is made.
+        # given, and a few more, no program the recorder started is left, and the next recording is made. A
+        # helper in the application's group that has none of its environment holds no mark: the guard ends it
+        # by the group the recorder told it.
         stopped = self.PLAY + [{"signal": "STOP"}] + self.NEVER
         for name, steps, behaviours, said in (("hung", self.PLAY + self.NEVER, ("hang",), "step 2 "),
                                               ("stopped", stopped, (), "step 3 "),
                                               ("stopped and hung", stopped, ("hang",), "step 3 "),
                                               ("a helper in its group", self.PLAY + self.NEVER, ("leave-child",), "step 2 "),
+                                              ("a helper in its group with none of its environment", self.PLAY + self.NEVER,
+                                               ("leave-bare-child",), "step 2 "),
                                               ("a helper in a session of its own", self.PLAY + self.NEVER, ("leave-session-child",), "step 2 "),
                                               ("a stopped helper", self.PLAY + self.NEVER, ("leave-stopped-child",), "step 2 "),
                                               ("hung, with a helper", self.PLAY + self.NEVER, ("hang", "leave-session-child"), "step 2 ")):
@@ -6031,6 +6109,22 @@ class ToldToEnd(StandIn):
                 self.assertIn("holds the claim of an earlier run", told)
         # A process of another work directory, and the recorder itself, are none of this one's.
         self.assertEqual(sessions.left_running(self.directory / "another-work"), {})
+
+    def test_the_recorder_and_what_started_it_are_nothing_an_earlier_recording_left(self):
+        # What an earlier recording left is told by the game's root in a process's environment. A recorder that
+        # was itself started with that root in its environment, and what started it, are not that: a process
+        # beside them that names the root is.
+        self.prepare()
+        environment = os.environ | {"HM_GAME_DIR": str(self.work.resolve() / "games")}
+        beside = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], env=environment)
+        self.addCleanup(lambda: (beside.kill(), beside.wait()))
+        look = ("import sys; sys.path.insert(0, sys.argv[1]); import session_comparison as tool; "
+                "print(sorted(tool.left_running(sys.argv[2])))")
+        # One process that holds the root starts another that holds it, and that one looks.
+        start = "import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-B', '-c', *sys.argv[1:]]).returncode)"
+        looked = subprocess.run([sys.executable, "-B", "-c", start, look, str(HERE), str(self.work.resolve())], env=environment,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual((looked.returncode, looked.stdout.strip(), looked.stderr), (0, str([beside.pid]), ""))
 
     def test_a_recording_whose_guard_is_gone_goes_on_and_is_written(self):
         # The guard is for a recorder that dies. A guard that dies first, killed by whatever kills processes, takes
@@ -6224,6 +6318,54 @@ class Guarding(unittest.TestCase):
         while time.monotonic() < deadline and self.state(ours) != "Z":
             time.sleep(0.01)
         self.assertEqual((self.state(ours), sessions.marked(self.mark)), ("Z", set()))
+
+    def test_a_process_that_is_gone_when_its_line_is_read_is_on_no_list(self):
+        # /proc names a process that ends before its files are read: every list here is made from two reads. Such
+        # a process is skipped, and is not taken for the one that was read before it. The listing here names one
+        # that is there, and after it a number that no process has.
+        gone = 4194303
+        self.assertIsNone(sessions.started(gone))
+        name, _, value = self.mark.partition("=")
+        work = pathlib.Path("/a/work/directory")
+        ours = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], start_new_session=True,
+                                env={"PATH": "/usr/bin:/bin", name: value, "HM_GAME_DIR": str(work / "games")})
+        self.started.append(ours)
+        self.settle()
+        with unittest.mock.patch.object(sessions.os, "listdir", return_value=[str(ours.pid), str(gone)]):
+            self.assertEqual(sessions.group_processes(ours.pid), [ours.pid])
+            self.assertEqual(sessions.children(), {ours.pid: "S"})
+            self.assertEqual(sessions.marked(self.mark), {ours.pid})
+            self.assertEqual(sessions.on_the_game(work), {ours.pid: "sleep"})
+
+    def test_a_process_group_is_not_its_session(self):
+        # The application's group is its process group. A process of its session that has a group of its own is
+        # not of it: it is told by the mark, or comes to the recorder as an orphan.
+        leader = subprocess.Popen(
+            [sys.executable, "-c", "import os, sys, time\n"
+                                   "child = os.fork()\n"
+                                   "if child == 0:\n"
+                                   "    os.setpgid(0, 0)\n"
+                                   "    time.sleep(60)\n"
+                                   "    os._exit(0)\n"
+                                   "print(child, flush=True)\n"
+                                   "time.sleep(60)\n"],
+            env={"PATH": "/usr/bin:/bin"}, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.started.append(leader)
+        child = int(leader.stdout.readline())
+
+        def end():
+            with contextlib.suppress(OSError):
+                os.kill(child, signal.SIGKILL)
+            leader.stdout.close()
+        self.addCleanup(end)
+        fields = []
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and fields[2:4] != [str(child), str(leader.pid)]:
+            fields = sessions.stat_of(pathlib.Path(f"/proc/{child}/stat").read_text())[1]
+            time.sleep(0.01)
+        # Its group is its own, and its session is the leader's.
+        self.assertEqual(fields[2:4], [str(child), str(leader.pid)])
+        self.assertEqual((sessions.group_processes(leader.pid), sessions.group_processes(child)), ([leader.pid], [child]))
 
     def test_a_sweep_lets_run_tells_to_end_and_then_kills(self):
         taking = self.start()
@@ -6423,7 +6565,10 @@ class Guarding(unittest.TestCase):
 
     def test_the_guard_is_a_process_of_its_own_that_goes_when_it_is_told_or_its_recorder_does(self):
         self.assertEqual(guards(os.getpid()), [])
+        open_before = len(os.listdir("/proc/self/fd"))
         guard = sessions.Guard(self.mark, 0.5)
+        # Of the pipe the recorder keeps the end it writes to, and nothing else.
+        self.assertEqual(len(os.listdir("/proc/self/fd")), open_before + 1)
         self.settle()
         process = guard.process
         self.assertEqual(guards(os.getpid()), [process])
@@ -6437,6 +6582,8 @@ class Guarding(unittest.TestCase):
         guard.done()
         self.assertEqual(guards(os.getpid()), [])
         self.assertIsNone(ours.poll())
+        # A guard that is done leaves no descriptor open in its recorder.
+        self.assertEqual(len(os.listdir("/proc/self/fd")), open_before)
         # One whose recorder is gone, with the pipe: here the pipe is closed, as the kernel closes a dead recorder's.
         # It ends what holds the mark and started after it. What holds the mark and was there before it, as the
         # stand-in of the guard before is, is none of its recording's.
@@ -6452,6 +6599,32 @@ class Guarding(unittest.TestCase):
         guard._process.wait(10)  # pylint: disable=protected-access
         self.assertEqual(guards(os.getpid()), [])
         self.assertIsNone(ours.poll())
+        # What the recorder tells its guard reaches it: the application's process group, which is ended when the
+        # recorder is gone whether or not its processes still hold the mark.
+        guard = sessions.Guard(self.mark, 0.5)
+        leader = self.start(mark=False)
+        self.settle()
+        guard.application(leader.pid)
+        os.close(guard._write)  # pylint: disable=protected-access
+        self.assertEqual(leader.wait(10), -signal.SIGTERM)
+        guard._process.wait(10)  # pylint: disable=protected-access
+        self.assertEqual(guards(os.getpid()), [])
+        # A guard that has not gone ten seconds after it was told that the recording is over is killed. The one
+        # here is stopped and takes no word; the ten seconds are a stand-in's.
+        guard = sessions.Guard(self.mark, 0.5)
+        self.settle()
+        os.kill(guard.process, signal.SIGSTOP)
+        waited, really = [], guard._process.wait  # pylint: disable=protected-access
+
+        def wait(timeout=None):
+            waited.append(timeout)
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("the guard", timeout)
+            return really(5)
+        with unittest.mock.patch.object(guard._process, "wait", side_effect=wait):  # pylint: disable=protected-access
+            guard.done()
+        self.assertEqual((waited, guard._process.returncode), ([10.0, None], -signal.SIGKILL))  # pylint: disable=protected-access
+        self.assertEqual(guards(os.getpid()), [])
 
 
 class BrokenApplication(StandIn):

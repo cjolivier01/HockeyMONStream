@@ -44,8 +44,11 @@ in its home and in the engine cache it is given.
                          nothing and takes no signal it can refuse
     die-of-interrupt     SIGINT ends it as a signal, with no handler of its own
     leave-child          a child process outlives it, keeps its output open and ignores an interrupt
+    leave-bare-child     the same child, started with an environment of its own: it has none of the application's
     leave-session-child  the same child, in a session and a process group of its own
     leave-stopped-child  a child in a session of its own that is stopped, and that says so when an interrupt ends it
+    leave-slow-child     a child in a session of its own that takes a third of a second from an interrupt to its end,
+                         and says that it ended by it
     helper-complains     a helper process of its own complains as GLib does, under the helper's name
     early-critical       GLib complains of a programming error before the program has its name: under `process`
     scanner-plugin       the plugin scanner, in the launch that builds the registry, says that a plugin of the build
@@ -438,6 +441,11 @@ if "remove-chapter" in behaviours:
 if "leave-child" in behaviours:
     # A helper that keeps the application's output open and does not end at an interrupt.
     subprocess.Popen(["sleep", "600"], preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+if "leave-bare-child" in behaviours:
+    # The same helper, as a program that gives its child a clean environment starts it: in the application's
+    # process group, with nothing of the application's environment.
+    subprocess.Popen(["sleep", "600"], env={"PATH": "/usr/bin:/bin"},
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
 if "leave-session-child" in behaviours:
     # The same, as a guarded helper of the application's is started: in a session of its own, where a signal
     # to the application's process group does not reach it.
@@ -464,6 +472,21 @@ if "leave-stopped-child" in behaviours:
         time.sleep(0.01)
     with open(os.path.join(state_home, "stand-in-helper"), "w") as stream:
         stream.write(str(helper.pid))
+if "leave-slow-child" in behaviours:
+    # A helper in a session of its own that takes a moment from an interrupt to its end, and says that the
+    # interrupt ended it. It is there once it can take one.
+    said, ready = os.path.join(state_home, "stand-in-helper-said"), os.path.join(state_home, "stand-in-helper")
+    subprocess.Popen([sys.executable, "-c", (
+        "import os, signal, sys, time\n"
+        "def ended(*_):\n"
+        "    time.sleep(0.3)\n"
+        "    open(sys.argv[1], 'w').write('interrupted')\n"
+        "    os._exit(0)\n"
+        "signal.signal(signal.SIGINT, ended)\n"
+        "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+        "time.sleep(600)\n"), said, ready], start_new_session=True)
+    while not os.path.exists(ready) or not open(ready).read():
+        time.sleep(0.01)
 if "helper-complains" in behaviours:
     complaint("GLib", "g_strdup: assertion 'str != NULL' failed", process=f"stand-in-helper:{os.getpid() + 2}")
 if "crash" in behaviours or "crash-slowly" in behaviours:
