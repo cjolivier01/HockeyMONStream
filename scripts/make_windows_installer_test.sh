@@ -42,9 +42,35 @@ unset WINDOWS_SIGNING_PKCS12 WINDOWS_SIGNING_PASSWORD_FILE WINDOWS_SIGNING_CA_FI
 # The two Windows files are read whole.  The helper and the builder give
 # releases as examples in their comments, so of those the lines that are not
 # comments are read, and what the helper prints as its usage.
+# The second shape cannot tell a release from another number close behind the
+# name.  The licence identifier Apache-2.0 is let through, because a licence
+# file of DeepStream's is named after it; the samples below say what else the
+# shapes refuse and what they do not see.
 release_named() {
-  grep -iE 'deepstream[ _-]?[0-9]|deepstream[^0-9]{0,16}[0-9]+\.[0-9]+'
+  sed -E 's/apache-2\.0/apache-licence/Ig' \
+    | grep -iE 'deepstream[ _-]?[0-9]|deepstream[^0-9]{0,16}[0-9]+\.[0-9]+'
 }
+while IFS='|' read -r verdict sample; do
+  if release_named <<<"${sample}" >/dev/null; then reading=named; else reading=clear; fi
+  expect_equal "${reading}" "${verdict}" "the scan's reading of '${sample}'"
+done <<'SAMPLES'
+named|Select NVIDIA DeepStream 9.2 for AMD64
+named|deepstream-10
+named|--deepstream-deb=/path/to/deepstream-9.1_9.1.1-1_amd64.deb
+named|Select the local DeepStream release 9.2 Debian package
+named|[string]$DeepStreamRelease = "9.1"
+named|dependencies required by DeepStream 9.1.
+clear|Select the DeepStream ${DEEPSTREAM_RELEASE} Debian package that HStream ${VERSION_TAG} requires.
+clear|File "${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt"
+clear|File "${PROJECT_ROOT}/third_party/DeepStream-Apache-2.0.txt"
+named|DeepStream needs CUDA 13.2
+named|DeepStream on Ubuntu 24.04
+clear|The selected package does not exist; select version 9.2.0-1.
+SAMPLES
+# Of those, "DeepStream needs CUDA 13.2" and "DeepStream on Ubuntu 24.04" name
+# no release and are refused all the same: write such a text with the number
+# before the name, or more than 16 characters after it.  The last sample does
+# name one, apart from the name, and passes: the scan is no proof.
 for windows_file in "${NSIS_SCRIPT}" "${POWERSHELL_SCRIPT}"; do
   if named="$(grep -n '' "${windows_file}" | release_named)"; then
     fail "$(basename "${windows_file}") names a DeepStream release: ${named}"
@@ -227,7 +253,8 @@ build() {
   build_status=0
   rm -f "${work}/out/${name}.makensis"
   build_output="$(PATH="${stand_ins}:${PATH}" MAKENSIS_RECORD="${work}/out/${name}.makensis" \
-    bash "${builder}" --version v1.2.3 --output-dir "${work}/out/${name}" "$@" 2>&1)" || build_status=$?
+    bash "${builder}" --version v1.2.3 --output-dir "${work}/out/${name}" --repository two-words/repository \
+    "$@" 2>&1)" || build_status=$?
   [[ ! -e "${work}/signed" ]] || fail "the build ${name} started: $(cat "${work}/signed")"
 }
 mkdir "${work}/out"
@@ -249,9 +276,11 @@ expect_equal "$(tail -n 1 "${work}/out/for-9.2.makensis")" "${tree}/packaging/wi
   "the last thing NSIS is given"
 expect_equal "$(grep -c -- '^-DVERSION_TAG=v1.2.3$' "${work}/out/for-9.2.makensis")" 1 \
   "the version NSIS is given beside the release"
+expect_equal "$(grep -c -- '^-DREPOSITORY=two-words/repository$' "${work}/out/for-9.2.makensis")" 1 \
+  "the repository NSIS is given when it is named in two words"
 
-# Each option is taken as two words, as above, or as OPTION=VALUE.  The
-# Makefile writes the second form, and the release goes through the Makefile.
+# Each of the four options is taken as two words, as above, or as OPTION=VALUE.
+# The Makefile writes the second form, and the release goes through the Makefile.
 equals_status=0
 equals_output="$(PATH="${stand_ins}:${PATH}" MAKENSIS_RECORD="${work}/out/with-equals.makensis" \
   bash "${builder}" --output-dir="${work}/out/with-equals" --repository=owner/repository --version=v1.2.3 \

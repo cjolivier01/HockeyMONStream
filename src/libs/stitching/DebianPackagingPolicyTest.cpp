@@ -24,7 +24,8 @@ bool expect(bool condition, const char* message) {
 // Whether a text names a DeepStream release, in any spelling of the name. Two shapes, the ones
 // make_windows_installer_test looks for: the name, at most one separator, a digit ("DeepStream 9",
 // "deepstream-10"); and the name, at most 16 other characters on the same line, then N.M
-// ("DeepStream release 9.2", `$DeepStreamRelease = "9.1"`).
+// ("DeepStream release 9.2", `$DeepStreamRelease = "9.1"`). The licence identifier Apache-2.0 is no
+// release: a licence file of DeepStream's is named after it.
 bool names_deepstream_release(const std::string& text) {
   const auto digit = [&text](std::size_t at) {
     return at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) != 0;
@@ -45,7 +46,10 @@ bool names_deepstream_release(const std::string& text) {
     std::size_t dot = number;
     while (digit(dot))
       ++dot;
-    if (dot > number && dot < text.size() && text[dot] == '.' && digit(dot + 1))
+    const std::size_t licence_length = std::strlen("apache-");
+    const bool licence_identifier =
+        number >= licence_length && lowered.compare(number - licence_length, licence_length + 3, "apache-2.0") == 0;
+    if (dot > number && dot < text.size() && text[dot] == '.' && digit(dot + 1) && !licence_identifier)
       return true;
   }
   return false;
@@ -309,6 +313,19 @@ int main(int argc, char** argv) {
   // what it installed is checked against the installed HStream's own dependency. make_windows_installer_test
   // builds it both ways, deploy_test asks the helper both questions, and //packaging/windows:hstream_wsl_test
   // holds what the PowerShell script does with the answers.
+  // What the scan finds and what it lets through. The two texts about CUDA and Ubuntu name no release and are
+  // refused all the same, which is the scan's cost; a release apart from the name is not seen.
+  ok &= expect(
+      names_deepstream_release("Select NVIDIA DeepStream 9.2 for AMD64") && names_deepstream_release("deepstream-10") &&
+          names_deepstream_release("Select the local DeepStream release 9.2 Debian package") &&
+          names_deepstream_release("[string]$DeepStreamRelease = \"9.1\"") &&
+          !names_deepstream_release("Select the DeepStream ${DEEPSTREAM_RELEASE} Debian package") &&
+          !names_deepstream_release("File \"${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt\"") &&
+          !names_deepstream_release("File \"${PROJECT_ROOT}/third_party/DeepStream-Apache-2.0.txt\"") &&
+          names_deepstream_release("DeepStream needs CUDA 13.2") &&
+          names_deepstream_release("DeepStream on Ubuntu 24.04") &&
+          !names_deepstream_release("The selected package does not exist; select version 9.2.0-1."),
+      "the scan for a DeepStream release must find one close behind the name and let a licence identifier through");
   ok &= expect(
       !names_deepstream_release(windows_nsis) && !names_deepstream_release(windows_powershell) &&
           contains(windows_nsis, "!ifdef DEEPSTREAM_RELEASE") &&
