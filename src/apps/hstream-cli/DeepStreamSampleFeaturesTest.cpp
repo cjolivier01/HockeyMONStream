@@ -230,6 +230,13 @@ void CustomMessages() {
     Check(!dispatch_pending_pipeline_bus_messages(app.get()), "Every source gave up after the stream ended");
     Check(app->quit == TRUE, "The run is told to end");
     Check(Printed("** INFO: <bus_callback:") && Printed(">: Exiting ...\n"), "The end is announced: " + printed);
+    // The dispatch above also stops for the run's flag. Asked by itself, the hook says FALSE there: the
+    // bus watch ends.
+    app->quit = FALSE;
+    GstMessage* again = gst_nvmessage_reconnect_attempt_exceeded(source, &info);
+    const gboolean stays = Hooks()->element_message(app.get(), again);
+    gst_message_unref(again);
+    Check(stays == FALSE && app->quit == TRUE, "The hook ends the bus watch when every source gave up");
     app->quit = FALSE;
     app->eos_received = FALSE;
 
