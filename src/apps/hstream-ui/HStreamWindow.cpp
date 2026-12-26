@@ -13754,10 +13754,12 @@ void HStreamWindow::handlePipelineFinished(int exit_code, QProcess::ExitStatus e
   const bool stopped_by_user = pipeline_stop_requested_;
   const bool calibration_ended_incomplete = calibration_pending_ && !stopped_by_user;
   const auto terminal_diagnosis = calibration_failure_session_.Analyze(calibration_failure_message_.toStdString());
-  const bool native_verdict_available =
-      calibration_failure_session_.has_context() && calibration_failure_session_.error().empty();
-  const bool calibration_failure_applicable = !native_verdict_available ||
-      terminal_diagnosis.applicability == "calibration" || terminal_diagnosis.applicability == "playback-restart";
+  // The web's diagnosis helper applies this rule to its supervisor's launch statement, so that a run that
+  // ends before the runner's context is the same failure in the browser.
+  const std::string terminal_applicability = hm::stitching::failure::TerminalApplicability(
+      calibration_failure_session_, terminal_diagnosis, calibration_ended_incomplete);
+  const bool calibration_failure_applicable =
+      terminal_applicability == "calibration" || terminal_applicability == "playback-restart";
   // Waiting for restart remains a completion/publication fence. It does not
   // establish a calibration failure when the shared native verdict excludes
   // one. Preserve an already-reported local save/ownership failure separately.

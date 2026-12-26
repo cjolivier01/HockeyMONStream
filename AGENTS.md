@@ -472,6 +472,11 @@ Failure stage recognition includes native projection/materialization substeps
 without adding progress rows.
 Qt terminal synthesis honors the shared scoped applicability: an unconfirmed
 restart cannot mark a completed solve failed or establish successful publication.
+`TerminalApplicability` is the one rule for an invocation without a verdict
+(no context record, or a rejected one): a launch whose owner had a calibration
+unfinished has failed it. Qt passes its pending state, the web helper its
+supervisor's `launch` statement (`calibration-failure-launch-v1`), so a run that
+ends in synchronization or configuration is the same failure in both.
 
 Ownership recovery fences delayed CLI admission and helper permits against durable revocation. `game_operation::Completion` guards publication and destructive completion cleanup; long remux/copy work rechecks before commit. Managed manifests retain the producer token across separate finalizer processes. A denied completion leaves named work in place, without entering legacy failure relocation or deletion. See `docs/ownership-recovery.md`.
 

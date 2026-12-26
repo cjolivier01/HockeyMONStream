@@ -46,6 +46,11 @@ class Session {
   bool has_context() const {
     return !contexts_.empty();
   }
+  // Whether the invocation's own records can say what a failure was a failure
+  // of: it printed a context, and no record of it was rejected.
+  bool has_verdict() const {
+    return has_context() && error_.empty();
+  }
   const std::map<std::uint64_t, std::string>& records() const {
     return records_;
   }
@@ -57,4 +62,16 @@ class Session {
   std::map<std::uint64_t, Context> contexts_;
   std::map<std::uint64_t, std::string> records_;
 };
+
+// What an invocation that ended is a failure of, for the two programs that
+// present it: the desktop window and the web's diagnosis helper.
+// `calibration_unfinished` is the launch owner's own record that the launch
+// had a calibration to make and had not finished it when the invocation
+// ended: the desktop's pending state, or the web supervisor's launch
+// statement less a solve and restart the log shows complete. The analysis
+// stands when the invocation has a verdict. An invocation that ends before
+// its context, in synchronization or configuration, or whose records were
+// rejected, has none, and then the owner's record decides: an unfinished
+// calibration is a failed one.
+std::string TerminalApplicability(const Session& session, const Diagnosis& diagnosis, bool calibration_unfinished);
 } // namespace hm::stitching::failure

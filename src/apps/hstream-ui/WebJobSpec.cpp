@@ -140,6 +140,7 @@ QJsonObject Capabilities() {
        QJsonArray{
            "source-camera-preview-v1",
            "calibration-failure-diagnosis-v1",
+           "calibration-failure-launch-v1",
            "runtime-defaults-v1",
            "detector-controls-v1",
            "camera-optics-read-v1",

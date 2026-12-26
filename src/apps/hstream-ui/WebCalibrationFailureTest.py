@@ -63,7 +63,33 @@ def records(generation=1, context=None):
     )
 
 
-def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
+# What the runner printed, after its scope record, for a recording whose
+# cameras could not be synchronized: it ends in configuration, before its
+# context record and before any calibration stage.
+EARLY = (
+    b"Using persisted stitching calibration control-point limit 1500\n"
+    b"Using persisted stitching calibration frame count 4\n"
+    b"HSTREAM_TIMING scope=startup step=sync ms=120.4 detail=audio\n"
+    b"FAILED_PRECONDITION: Audio synchronization could not find a reliable match. "
+    b"Set each camera's source start to roughly the same event before retrying synchronization.\n"
+)
+
+
+def launch(pending):
+    return lambda value: value.update(launch={"calibration_pending": pending})
+
+
+def run(
+    binary,
+    root,
+    name,
+    log,
+    *,
+    alter=None,
+    prepare=None,
+    success=True,
+    invocation=INVOCATION,
+):
     directory = root / name
     directory.mkdir()
     (directory / "game").mkdir()
@@ -143,7 +169,7 @@ def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
         assert result == receipt["result"]
         assert result["binding"] == request["payload"]["binding"]
         assert result["log"] == request["payload"]["log"]
-        assert result["invocation"] == INVOCATION
+        assert result["invocation"] == invocation
         return result
     assert not (directory / "operation-data.json").exists()
     return None
@@ -152,6 +178,7 @@ def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
 def test(binary, root):
     capabilities = json.loads(subprocess.check_output([str(binary), "--capabilities"]))
     assert "calibration-failure-diagnosis-v1" in capabilities["features"]
+    assert "calibration-failure-launch-v1" in capabilities["features"]
     assert "calibration-failure-diagnose" in capabilities["operations"]
     log = (
         records()
@@ -229,6 +256,81 @@ def test(binary, root):
     assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
     assert result["configuration"] == "Native launch context unavailable"
     assert "8192" not in result["action"]
+
+    # A launch that ends before the runner's context has no verdict of its
+    # own. The supervisor's launch statement decides, as the desktop's pending
+    # state does: a calibration that was still to be made has failed.
+    scope_only = records().splitlines()[0] + b"\n" + EARLY
+    result = run(binary, root, "early-pending", scope_only, alter=launch(True))
+    assert result["applicability"] == "calibration"
+    assert result["solve_outcome"] == result["restart_outcome"] == "not-observed"
+    assert result["stage"] == "calibration" and result["category"] == "terminal"
+    assert result["configuration"] == "Native launch context unavailable"
+    assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
+    assert result["reported_cause"].startswith(
+        "FAILED_PRECONDITION: Audio synchronization could not find a reliable match."
+    )
+    assert result["rendered_text"].startswith(
+        "Failed stage: calibration\nConfiguration: Native launch context unavailable\n"
+    )
+    assert result["evidence"] == [result["reported_cause"]]
+    # Without a pending calibration, and for a supervisor that says nothing,
+    # such a run has no diagnosis, as before.
+    run(binary, root, "early-settled", scope_only, alter=launch(False), success=False)
+    run(binary, root, "early-unstated", scope_only, success=False)
+    # A runner that ends before its scope record is the same failure.
+    result = run(
+        binary, root, "unscoped-pending", EARLY, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "calibration" and result["cause_generation"] == 0
+    # Rejected records leave no verdict either; the rest is still read.
+    result = run(
+        binary,
+        root,
+        "duplicate-pending",
+        records() + records() + EARLY,
+        alter=launch(True),
+    )
+    assert result["applicability"] == "calibration"
+    assert result["configuration"] == "Native launch context unavailable"
+    assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
+    assert "Audio synchronization" in result["reported_cause"]
+    # A verdict stands whatever the launch statement says, and a calibration
+    # the log shows complete and restarted is no longer pending.
+    result = run(binary, root, "later-output-pending", completed, alter=launch(True))
+    assert result["applicability"] == "none"
+    done = (
+        b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        b"HSTREAM_CALIBRATION stage=playback-restart status=complete\n"
+        b"PERMISSION_DENIED: archive output failed\n"
+    )
+    result = run(
+        binary, root, "unscoped-done", done, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "none"
+    assert result["solve_outcome"] == result["restart_outcome"] == "complete"
+    restart = (
+        b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        b"HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback could not restart\n"
+    )
+    result = run(
+        binary, root, "unscoped-restart", restart, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "playback-restart"
+    for name, statement in (
+        ("launch-empty", {}),
+        ("launch-text", {"calibration_pending": "yes"}),
+        ("launch-extra", {"calibration_pending": True, "start_stage": "input"}),
+        ("launch-list", [True]),
+    ):
+        run(
+            binary,
+            root,
+            name,
+            scope_only,
+            alter=lambda value, statement=statement: value.update(launch=statement),
+            success=False,
+        )
 
     for name, altered in (
         ("token", lambda value: value["binding"].update(binding_token="c" * 64)),
