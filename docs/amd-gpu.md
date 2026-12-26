@@ -1205,13 +1205,15 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2 and
-10 are built. Units 1 and 2 are the manifest's two kinds of line and the
-tools, and fourteen files of the NVIDIA application that are now the pinned
-DeepStream commit's own. Neither changes anything an AMD build compiles or
-runs. With unit 10 the three libraries the application's four shared files
-call build for both backends, as [Implemented paths](#implemented-paths)
-says of `common:utils`. None of the four shared files builds for AMD yet.
+[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2, 3
+and 10 are built. Units 1 to 3 are the manifest's two kinds of line and the
+tools, fourteen files of the NVIDIA application that are now the pinned
+DeepStream commit's own, and seventeen of its headers that are built on that
+commit's files and say so. None of the three changes anything an AMD build
+compiles or runs. With unit 10 the three libraries the application's four
+shared files call build for both backends, as
+[Implemented paths](#implemented-paths) says of `common:utils`. None of the
+four shared files builds for AMD yet.
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
 does. The

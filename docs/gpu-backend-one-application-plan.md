@@ -14,13 +14,16 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Three of its
+under "Route 1, if chosen". It is ahead of implementation. Four of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
 [The second](#unit-2-replace-the-thirteen-and-the-version-header) makes
 fourteen files of the NVIDIA application the pinned commit's own, and with
 them `hstream-cli --version` says 9.2.0.
+[The third](#unit-3-rebuild-the-models-headers) rebuilds seventeen headers
+of the application on the pinned commit's files, and no output of an NVIDIA
+build that a compiler or a linker makes changes with it.
 [Unit 10](#unit-10-three-fenced-libraries) makes the three libraries the
 application's four shared files call build for both backends. None of the
 four shared files builds for AMD yet. Everything merged up to December 24
@@ -37,17 +40,23 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `240ab873b`
-when this was last changed, with unit 2 on top of it. Nothing after
+Master has moved since, to `e76006f41`
+when this was last changed, with unit 3 on top of it. Nothing after
 `a565d5625` changes the four shared files, so their counts and line numbers
-hold there too. Of the 70 files measured fifteen have changed. `50b2ab7c6`
+hold there too. Of the 70 files measured thirty-two have changed, counted
+with `git diff --name-only a565d5625` over the sources that
+`scripts/application_files.txt` lists. `50b2ab7c6`
 of December 24, 2026 changed `A/WebRtcSignaling.cpp`: this document's
 numbers for that file are of the file as it was at `a565d5625`, and
 [unit 1](#unit-1-the-manifest-and-the-tools) has what the script gives for
 it now.
 [Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) replaced
 fourteen with the pinned commit's own files, and this document's numbers
-for those are of the files as they were at `a565d5625` too. The other 55
+for those are of the files as they were at `a565d5625` too.
+[Unit 3](#unit-3-rebuild-the-models-headers) gave seventeen headers the two
+opening comments of a rebuilt file and changed nothing below them: this
+document's counts for those hold, and each of their lines stands twelve
+lines lower than it did, twenty-four in `deepstream_sources.h`. The other 38
 are as they were. The tables stay as they were
 measured then, each with its commit and its rule above it; the script that
 unit 1 adds counts a little differently, and unit 1 says by how much. The
@@ -129,11 +138,17 @@ each one's closest file in the installed SDK and its shares.
 
 That is the tree this plan was written from, and the tables below measure
 it. [Unit 2](#unit-2-replace-the-thirteen-and-the-version-header) has since
-replaced the fourteen files of the table's first row. 53 files carry the tag
-now: 32 under `src/apps/apps-common`, 13 under its `deepstream-yaml`, 3
+replaced the fourteen files of the table's first row. 53 files carried the
+tag then: 32 under `src/apps/apps-common`, 13 under its `deepstream-yaml`, 3
 under `src/apps/hstream-cli`, 4 config files and one under
-`src/gst-plugins/gst-fieldmask`. 48 are C++ sources and headers, 18,497
+`src/gst-plugins/gst-fieldmask`. 48 were C++ sources and headers, 18,497
 lines, and the report was regenerated with that unit.
+[Unit 3](#unit-3-rebuild-the-models-headers) has rebuilt the sixteen headers
+of the tables below, and `A/deepstream_dsfieldmask.h` with them. 37
+files carry the tag now: 17 under `src/apps/apps-common`, 13 under its
+`deepstream-yaml`, 2 under `src/apps/hstream-cli`, the 4 config files and
+the one under `src/gst-plugins/gst-fieldmask`. 32 are C++ sources and
+headers, 16,159 lines, and the report was regenerated again.
 
 | What happens | Files | Lines |
 | --- | ---: | ---: |
@@ -394,7 +409,16 @@ At `a565d5625`, against the tag's `src/`, by runs alone:
   lines came with its first commit and 84 were written later; with the
   whole line counted too, 119 did
   ([unit 1](#unit-1-the-manifest-and-the-tools)). It loses the tag at unit
-  3, whose description lists them (choice 1).
+  3, whose description lists them (choice 1). This table, and the plan with
+  it, took the header to have no upstream file, and that was wrong. Almost
+  no file of a release shares a run of ten tokens with it, which is all the
+  table measures: of its 864 runs the V4L2 source that shares the most has
+  17, `deepstream_dewarper.h` has 14 and `deepstream_dsexample.h` has 3. But
+  its first version is the sample header
+  `deepstream_dsexample.h` with the names changed and this project's bins
+  added, so it is not left without a base:
+  [unit 3](#unit-3-rebuild-the-models-headers) rebuilds it on that file and
+  says how that was found.
 - `src/apps/hstream-cli/Makefile`, 79 lines, is the sample's. Bazel builds
   the application and nothing names the file. It is removed.
 - `configs/deepstream/config_dewarper_action1.txt` and
@@ -459,7 +483,7 @@ comparison, measured the same way:
 | File | What happens | Code lines | First commit | Of those, moved in | Upper bound | The file's first version |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | `A/deepstream_dsfieldmask.cpp` | rebuilt, untagged | 1,475 | 290 | 12 | 295 | `c84a55097`, February 28, 2025: 936 lines, no release's file |
-| `A/deepstream_dsfieldmask.h` | neither | 212 | 111 | 0 | 111 | `c84a55097`, February 28, 2025: no release's file |
+| `A/deepstream_dsfieldmask.h` | neither by this measure; rebuilt at unit 3 | 212 | 111 | 0 | 111 | `c84a55097`, February 28, 2025: no release's file, and written from the sample's `deepstream_dsexample.h` |
 | `A/WebRtcSignaling.cpp` | neither | 619 | 108 | 0 | 112 | `4cab29871`, October 25, 2026, on master: split out of the sink bin |
 | `F/gstdsfieldmask.cpp` | neither | 350 | 82 | 2 | 96 | `2959733a8`, December 21, 2024: a copy of the sample's file, already changed |
 | `A/deepstream_primary_gie_bin.cpp` | rebuilt | 208 | 22 | 0 | 24 | `c84a55097`, February 28, 2025: already changed |
@@ -624,8 +648,8 @@ Notices:
 `LICENSING.md` gains a section with two lists, the replaced files with their
 upstream paths and the rebuilt files with their bases, and its sentence
 about proprietary source in the CLI names what is still tagged. It changed
-in unit 2, the unit that changed the first files: the section has the first
-list, and the second begins with unit 3.
+in unit 2, the unit that changed the first files, and has both lists since
+unit 3.
 
 The licence check does not change. `scripts/check_licence_tags.py` and the
 aspect in `bazel/licence.bzl` read each file a ROCm target names. A file
@@ -1678,8 +1702,11 @@ report.
 2. Each of the sixteen with a base gets its base's notice, the change
    comment and its `rebuilt` line. It is `Apache-2.0 AND GPL-3.0-or-later`
    (choice 3).
-3. `deepstream_dsfieldmask.h` loses the tag and takes the default notice,
-   with its first-commit lines in the same list.
+3. `deepstream_dsfieldmask.h` loses the tag, with its first-commit lines in
+   the same list. It was to take the default notice, on the premise that no
+   release has a file for it. The premise was wrong, and the header is
+   rebuilt on `includes/deepstream_dsexample.h` like the sixteen: "As built"
+   below says why.
 4. A line that an earlier release has and 9.2 does not is tried one at a
    time, in both configurations (choice 2). It takes 9.2's text only where
    there is one and every NVIDIA deliverable stays hash-equal. Where the
@@ -1687,7 +1714,8 @@ report.
    no such line, it stays as it is and is listed with the residue. No line
    of this unit takes the application gate.
 
-Checks: `--check` with sixteen `rebuilt` lines. 37 files carry the tag. The
+Checks: `--check` with seventeen `rebuilt` lines, the sixteen that were
+planned and the one of `deepstream_dsfieldmask.h`. 37 files carry the tag. The
 licence check passes a scratch ROCm target that names the seventeen as its
 headers. That target cannot compile them yet: `deepstream_app.h` pulls in
 64 first-party headers. `configurator.h` among them includes
@@ -1699,6 +1727,187 @@ Gate: every NVIDIA deliverable hash-equal to base, both configurations: a
 header's notice and its line numbers reach no object. If one differs, the
 header holds code that prints a line, and that source is compared with
 `__LINE__` fixed. The ROCm set.
+
+**As built**, on December 25, 2026: one commit for the sixteen, one for
+`deepstream_dsfieldmask.h`, and one for the documents; then, after the
+unit's first review round, one that rebuilds `deepstream_dsfieldmask.h` too,
+and documents commits after that round and after the second. The measure
+came out as planned, and no
+line took 9.2's text. What building it showed:
+
+- **The two comments.** Each of the seventeen opens with its base's first
+  comment as the pinned commit has it, byte for byte: sixteen lines where
+  the proprietary notice had eleven. An empty line follows, and then a
+  comment of six lines, the same words in every file with the base's path on
+  a line of its own. It says that HockeyMONStream changed the file, from
+  which file NVIDIA published, that the manifest names the commit and has
+  that file's hash, and that the changes are under this repository's own
+  licence, which `LICENSING.md` states. Against the unit's base every line
+  below moves down by twelve, and by twenty-four in `deepstream_sources.h`,
+  which had no notice. In `deepstream_dsfieldmask.h` the lines moved up by
+  twelve when the unit's second commit took its notice away and down by
+  twenty-four when it was rebuilt, twelve in all. The file keeps one SPDX
+  line, its base's: the changes' licence is said in words and in
+  `LICENSING.md`, as it is for every file of the repository that carries no
+  notice.
+- **`deepstream_dsfieldmask.h` is rebuilt too, on
+  `includes/deepstream_dsexample.h`. That is this plan's choice, and the
+  owner's to overrule.** The plan took the header to have no upstream file:
+  the file of the pinned commit that shares the most runs of ten tokens
+  with it, a V4L2 source, shares 17 of its 864, `deepstream_dewarper.h`
+  shares 14 and the sample header shares 3. The unit's second commit
+  followed the plan, and the header
+  opened with its include guard and no notice. The unit's first review
+  round read the header line by line, and the premise was wrong. The
+  header's first version, `c84a55097`, opens with the notice of DeepStream
+  7.1's `deepstream_dsexample.h` byte for byte and has that header's five
+  comment lines word for word. It declares that header's bin structure, all
+  five members in order, and its create function, under other names, for
+  the field mask, the play tracker and the stitcher; its config structure
+  keeps four of the sample's nine members in the sample's order, and its
+  include guard is the sample's with another name in it. Below its notice
+  the sample header is the same bytes at 7.1 and at the pinned commit, and
+  a changed name ends every run of ten tokens, which is why the measure saw
+  none of this. The base rests on more than that reading. The first versions
+  named here arrived by a move: commit `c84a55097` of February 28, 2025 took
+  sixteen of the seventeen, byte for byte, out of the owner's earlier
+  repository, which this repository's history has as the submodule
+  `external/deepstream` and which is private, so a reader without it cannot
+  follow what is cited from it. There the header begins with commit
+  `640bfbc` of December 22, 2024, which git itself shows as a copy of
+  `deepstream_dsexample.h`: 46 lines, of which 39 are that header's with
+  `dsexample` renamed, and 28 later commits change its text before the
+  move. The other sixteen begin there as the 7.1 release's files, in the
+  import `4585900` of November 28, 2024, where no file under
+  `sources/apps/apps-common/` differs from the release. By this plan's own
+  rule a file that descends from a sample
+  is rebuilt on its counterpart, so the header opens with that file's
+  notice and the change comment and has a `rebuilt` line, as the sixteen
+  have. Two files name one base, which the pin's script allows. This is not
+  one of the ten choices and was not made on the owner's word: it corrects
+  a premise, and which notice the header carries is his to decide. One
+  block of the header, `NvDsHmVideoPrepConfig` and `NvDsHmVideoPrepBin`,
+  follows 7.1's `deepstream_dewarper.h` in the same way, with that file's
+  bin structure, all eight members in order, in the first version. That
+  file opens with the same notice at the pinned commit, byte for byte, and
+  a line of the manifest names one base.
+- **Nothing below a notice changed.** In all seventeen the bytes below the
+  notices are the bytes that were there.
+- **How NVIDIA was measured.** As in unit 2: `//...` in one clone and one
+  output root with no disk cache, the unit's base built from nothing and
+  each later commit on top of it, on x86-64 and natively on the Jetson with
+  its Qt applications, and every output on disk hashed after each, 8,897
+  files and 8,909. No object, archive, library or program differs, in
+  either configuration. 22 outputs do, the same 22 in both, and no compiler
+  or linker made any of them. Sixteen are the changed headers of
+  `src/apps/apps-common` themselves, which Bazel links into the output tree
+  under the library's include prefix. Six are the lists of files of the
+  three tests that are given the pin's files, which name seventeen more.
+  The build declares one of the changed files as an input of 304
+  compilations, 18 archives and 52 links. `//...` builds 225 of those
+  compilations; the other 79 are position-independent variants that nothing
+  asks for. The build of the unit's first two commits ran 177 actions again
+  in each configuration, 147 of them in the sandbox, and the build of the
+  commit that rebuilds `deepstream_dsfieldmask.h` ran 103, 89 in the
+  sandbox: the compilations that read a changed header are among them, and
+  each made the file it had made before. So no header holds code that
+  prints a line, and no source had to be compared with `__LINE__` fixed.
+  Bazel's query of `//...` at two commits, with no build, names the same
+  reach in both configurations. For that last commit 18 actions have another
+  definition, all of them among the actions that put those three tests'
+  files together, and 541 have the same definition and a declared input
+  that differs, the 304 compilations among them.
+- **Residue.** The script, run on the 72 files of its list together, gives
+  what [the order](#the-order) says it gives since unit 1: 12 lines in seven
+  of the sixteen, and 119 in `deepstream_dsfieldmask.h`. The unit's
+  description lists each by file and line. Three things are to be read
+  with that list. It over-counts: a listed line holds a token of the
+  file's first version, and by `git blame` with its default options,
+  through the joined history, 25 of the 131 were last written by a later
+  commit, 22 of them in `deepstream_dsfieldmask.h`, so 106 are the first
+  commit's by blame. With `-w -M`, the options the pin's README counts
+  with, they are 23 and 21. Of
+  the header's 119, 28 are a sample header's declarations with the names
+  changed, 31 are whole lines the pinned commit has, `};` twelve times
+  among them, and 60 are the rest. And the script sees no comment and no
+  string: a comparison of whole lines of the seventeen with their first
+  versions and with every file of the four releases finds one more code
+  line, `#include "deepstream_dsfieldmask.h"` in `deepstream_config_yaml.h`,
+  and 54 comment lines, five in `deepstream_sinks.h` and 49 in
+  `deepstream_dsfieldmask.h`. The description has that second list too. A
+  third kind is in neither list: code of a first version that a later
+  commit turned into a comment. The seventeen have two such lines, in
+  `deepstream_config.h`, and the description names them. And "first commit"
+  means the move for sixteen of these files: the earlier repository's
+  history shows who wrote a listed line that still stands as the first
+  version had it, and the description says what was read of it.
+- **Earlier only: eleven lines, and none is text that 9.2 lacks.** Eight are
+  lines the base has as they are: `#endif` at the end of
+  `deepstream_config_file_parser.h`, `link_to_demux` in
+  `NvDsSinkSubBinConfig`, `global_gpu_id` in `NvDsConfig`, and five members
+  of `NvDsSourceConfig`. They count because a run of ten tokens crosses into
+  the line beside them, and 9.2 has put other text there: two declarations
+  in the parser's header, and three, four and seven members in the three
+  structs. One is the declaration of `get_absolute_file_path`, to whose
+  first parameter this repository added `const`. One is this repository's
+  own member, `sink_id`, whose `;` begins such a run. One is
+  `#include <cstdlib>`, whose `#` ends a run that 7.1 and 8.0 have in an
+  unrelated plugin's source.
+- **What was tried.** Each place got 9.2's text, one at a time, and the
+  application and its library were built and every object counted against
+  the head's snapshot. 9.2's declaration without `const` does not compile:
+  the application's key-file parser passes a `const gchar*`. Each of the six
+  insertions of 9.2's members changes between 5 and 16 objects, as a
+  struct's size and its members' places must. So no line took 9.2's text,
+  all eleven stay, and the unit's description lists them with the residue.
+  The two declarations that 9.2 has in the parser's header, a type and a
+  function that nothing here defines, would change no object. They were not
+  added: they are new declarations and no line's text.
+- **The licence check of a ROCm build** reads seventeen more files for the
+  pin's file group, passes, and refuses the group by name when a rebuilt
+  header gets its proprietary notice back. A scratch library of headers
+  alone that names the seventeen passes it and has no other action. With
+  the seventeen as they were, the check names the sixteen that were tagged.
+- **What holds a rebuilt file, and what does not.** `--check`, which a test
+  runs in every configuration, holds three things: the file's first comment
+  states Apache-2.0, the comment after it names the base's path, and the
+  tag is nowhere in the file. `--compare`, against a checkout that has the
+  pinned commit, holds two more: the first comment is the base's first
+  comment byte for byte, and the recorded hash is the base's. No test runs
+  `--compare` on the repository's files: the script's own test runs it on a
+  pin it makes for itself. So a notice cut down to its SPDX line in one of
+  these headers passes every test.
+  Nothing holds the words of the second comment beyond the path: cut down
+  to the path alone it passes both modes, so the sentence that says the
+  file was changed here and the one about the changes' licence are kept by
+  review. And nothing holds that a base is the right file: a header
+  declared built on another file, in its line and in its comment alike,
+  passes every mode. Sixteen of the seventeen are built on the file the
+  residue script finds closest, which was read off its output by hand, and
+  the seventeenth on the file it was written from. `clang-format` with this
+  repository's style leaves both comments as they are in all seventeen.
+- **One base is another text upstream now.** The pin was made under tag
+  `v9.2.0`, which named the pinned commit in the checkout the pin was made
+  from. Upstream's tag of that name now names a later commit, `2a77198174`,
+  and `deepstream_streammux.h` has one more struct member there. The other
+  fifteen bases are the same bytes at both, and every line records the
+  pinned commit's file.
+- **The report** states Apache-2.0 as their own notice for fifteen rows: the
+  fourteen that were tagged and make a row, and `deepstream_sources.h`.
+  That is the notice such a file opens with. The file as a whole is
+  `Apache-2.0 AND GPL-3.0-or-later`, which `LICENSING.md` states and the
+  report does not. `deepstream_audio_classifier.h` and
+  `deepstream_dsfieldmask.h` make no row and leave the list of tagged files
+  that make none. The fourteen are followed through the earlier releases
+  now, as every untagged file the report lists is. No share moves.
+- **Performance, and what does change for NVIDIA.** Every object, archive,
+  library and program of an NVIDIA build is the file it was, on x86-64 and
+  on the Jetson, so nothing can run slower or take more memory, and nothing
+  was measured on a GPU. One file a package installs does change:
+  `LICENSING.md`, which `scripts/make_deb.sh` installs as the package's
+  `copyright`, lists the seventeen. It cites `third_party/deepstream/LICENSE`,
+  which the package does not stage. That is not this unit's to change: unit
+  7 compares packaged trees.
 
 ### Unit 10: three fenced libraries
 
@@ -2019,6 +2228,10 @@ overrule, and the first stays in front of him unit by unit.
    unit of the files work, 2 to 7, lists the residue lines of its own files
    in its description, by file and line, and he merges each unit himself.
    Unit 2 has none. A unit whose residue he does not accept is not merged.
+   One of those two files, the header, turned out at unit 3 to have been
+   written from a sample header: no release has a file with those bins, but
+   one has the file it began as. [Unit 3](#unit-3-rebuild-the-models-headers)
+   records that and what it did about it, which is no part of this choice.
 2. **The 72 lines that an earlier release has and 9.2 does not.** A rebuilt
    file takes 9.2's text for such a line where NVIDIA's object stays equal,
    by the measure units 2 to 6 already use, tried one line at a time or by
