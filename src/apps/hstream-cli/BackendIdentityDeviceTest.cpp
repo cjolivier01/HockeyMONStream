@@ -297,7 +297,7 @@ int main() {
   const std::filesystem::path scratch = std::filesystem::path(directory && *directory ? directory : "/tmp") /
       ("identity-device-" + std::to_string(getpid()));
   std::filesystem::create_directories(scratch / "home");
-  // Nothing here starts CUDA. Should a library that the SDK loads do so, its cache and the home are the test's own.
+  // A refusal's text is CUDA's own (cudaGetErrorString), and asking for it starts CUDA: cache and home are the test's.
   setenv("HOME", (scratch / "home").c_str(), 1);
   setenv("CUDA_CACHE_PATH", (scratch / "cuda-cache").c_str(), 1);
   test_integrated();
