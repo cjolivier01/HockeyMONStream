@@ -68,6 +68,22 @@ reopen the last selected video folder, which is also remembered across UI runs.
 Cancel leaves the selection and remembered folder unchanged. Failed imports
 remain selected for retry; successfully imported files are retained.
 
+**Remove** acts on the highlighted row of the list. A click or an arrow key
+highlights a row and makes it the current one at once. An assistive tool
+selects a row through the list's accessibility interface, which highlights it
+and leaves the current row where it was; Remove used to read the current row
+only, logged "select a video set before removing" and removed nothing. With
+nothing highlighted the current row answers, as after a Tab into the list.
+The keyboard alone reaches it too: arrow keys in the list, then Space on
+Remove. `HSTREAM_UI_TEST_GAME_SETUP_ONLY=1` removes one video set each way.
+A combo box is moved with the keyboard as in any Qt application (arrow keys
+or a typed letter on the focused box, F4 for its list). Through the
+accessibility bus alone it cannot be: Qt's own accessible combo box offers
+ShowMenu and Press, and selecting an item of its list there selects it
+without choosing it. Changing that means replacing Qt's accessible class for
+every combo box or hooking each one's popup, so it is left as it is; a driver
+that cannot send keys starts the window in the mode it needs.
+
 Auto keeps recognized GoPro, Insta360 and left/right chapters together. Each
 otherwise unnumbered filename, such as `one.mp4` or `two.mp4`, becomes its own
 `camN` input; the native rink inspection still determines Left/Right. Unknown

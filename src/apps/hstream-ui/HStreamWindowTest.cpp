@@ -49,6 +49,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QAccessible>
 #include <QtGui/QImage>
 #include <QtGui/QRegion>
 #include <QtGui/QScreen>
@@ -5362,6 +5363,82 @@ bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
           "Private-config save failure must remove the new copied file and its ownership metadata")) {
     return false;
   }
+
+  // Remove acts on the highlighted row however it was highlighted. An
+  // assistive tool selects a row through the list's accessibility interface,
+  // which highlights it and leaves the current row where it was; the keyboard
+  // moves the current row and the highlight together.
+  game_id->setText("ui-highlighted-remove-game");
+  activate(create);
+  const QString highlighted_left = source_dir + "/GX010021.MP4";
+  const QString highlighted_right = source_dir + "/GX010022.MP4";
+  if (!write_fake_video(highlighted_left) || !write_fake_video(highlighted_right))
+    return false;
+  const auto import_highlighted = [&](QRadioButton* role, const QString& path) {
+    activate(role);
+    video_path->setText(path);
+    activate(add_video);
+  };
+  import_highlighted(left, highlighted_left);
+  import_highlighted(right, highlighted_right);
+  const fs::path highlighted_game = fs::path(window->gameDirectoryText().toStdString());
+  const fs::path highlighted_left_link = highlighted_game / "_hockeymon/hstream-ui/left/GX010021.MP4";
+  const fs::path highlighted_right_link = highlighted_game / "_hockeymon/hstream-ui/right/GX010022.MP4";
+  auto* accessible_rows = QAccessible::queryAccessibleInterface(list);
+  auto* accessible_table = accessible_rows ? accessible_rows->tableInterface() : nullptr;
+  if (!expect(
+          list->count() == 2 && list->item(1)->text().contains("GX010022.MP4") && list->selectedItems().isEmpty() &&
+              accessible_table != nullptr && fs::is_symlink(highlighted_left_link) &&
+              fs::is_symlink(highlighted_right_link),
+          "Two imported video sets are listed, unselected, behind an accessible table"))
+    return false;
+  if (!expect(
+          accessible_table->selectRow(1) && list->selectedItems().size() == 1 &&
+              list->row(list->selectedItems().front()) == 1 && list->currentRow() != 1,
+          "A row selected through the accessibility interface is highlighted without becoming the current row"))
+    return false;
+  activate(remove_video);
+  if (!expect(
+          list->count() == 1 && list->item(0)->text().contains("GX010021.MP4") &&
+              fs::is_symlink(highlighted_left_link) && !fs::is_symlink(highlighted_right_link),
+          "Remove must take the video set an assistive tool selected, and only that one"))
+    return false;
+  // With nothing highlighted Remove has nothing to act on.
+  activate(remove_video);
+  if (!expect(
+          list->count() == 1 && fs::is_symlink(highlighted_left_link),
+          "Remove with no highlighted or current row must leave the video sets alone"))
+    return false;
+  import_highlighted(right, highlighted_right);
+  // The keyboard alone: arrows on the list, then Space on Remove.
+  QTest::keyClick(list, Qt::Key_Down);
+  QTest::keyClick(list, Qt::Key_Down);
+  if (!expect(
+          list->count() == 2 && list->currentRow() == 1 && list->selectedItems().size() == 1 &&
+              list->row(list->selectedItems().front()) == 1,
+          "Arrow keys in the Video Sets list highlight a row and make it current"))
+    return false;
+  QTest::keyClick(remove_video, Qt::Key_Space);
+  if (!expect(
+          list->count() == 1 && list->item(0)->text().contains("GX010021.MP4") &&
+              fs::is_symlink(highlighted_left_link) && !fs::is_symlink(highlighted_right_link),
+          "Remove must be reachable with the keyboard alone"))
+    return false;
+  // A combo box is moved with the keyboard too, and the choice counts as the
+  // operator's: the wheel guard keeps wheels from it, not keys.
+  auto* keyed_mode = require_child<QComboBox>(window, "runModeCombo");
+  if (!keyed_mode)
+    return false;
+  const int keyed_mode_before = keyed_mode->currentIndex();
+  QSignalSpy keyed_mode_choices(keyed_mode, qOverload<int>(&QComboBox::activated));
+  QTest::keyClick(keyed_mode, keyed_mode_before == 0 ? Qt::Key_Down : Qt::Key_Up);
+  const int keyed_mode_after = keyed_mode->currentIndex();
+  QTest::keyClick(keyed_mode, keyed_mode_before == 0 ? Qt::Key_Up : Qt::Key_Down);
+  if (!expect(
+          keyed_mode->count() > 1 && keyed_mode_after != keyed_mode_before &&
+              keyed_mode->currentIndex() == keyed_mode_before && keyed_mode_choices.count() == 2,
+          "An arrow key on a focused combo box must choose its neighbouring item"))
+    return false;
 
   game_id->setText("ui-standalone-auto-game");
   activate(create);
