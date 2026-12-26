@@ -32,7 +32,8 @@ copy). A session that asks for the desktop's protocol is given the recorder's pr
 caller's display and never maps, with `DISPLAY` and, as `XAUTHORITY`, a copy in its home of the file that
 lets a program onto that display. When a session ends, the recorder ends the application's process group and
 what the application left in a session of its own. A recorder that is killed outright leaves a guard, a
-process of its own that outlives it for a moment and ends everything the recording started.
+process of its own that outlives it for a moment and ends everything the recording started. The guard, and
+the recorder where it ends what the application left, signal no process that started before the guard did.
 
 `compare` reads recordings, one directory or two, and compares every recording of a session with that
 session's first, in the normal form: the session as it was launched; what each step came to; how the
@@ -1275,17 +1276,43 @@ def children():
     return found
 
 
-def end_orphans(known, grace):
+def started(process):
+    """When a process started, as the kernel counts it: in clock ticks since the machine started, the 22nd field
+    of its `/proc/N/stat`. None for a process that is not there."""
+    try:
+        return int(stat_of(Path("/proc", str(process), "stat").read_text())[1][19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def not_older(processes, since):
+    """Those of `processes` that started at `since` or later, by the kernel's word for each.
+
+    This is the second of the two bounds on what this tool signals, and it rests on nothing the first rests
+    on. The first is a list: the processes that hold a recording's mark, those of the application's group,
+    the recorder's children. The second is when a process started. What a recording starts, starts after the
+    recording's guard did, so a process that was there before the guard is signalled by nothing here, whatever
+    a list says of it. Without a `since` nothing is of the recording.
+    """
+    if since is None:
+        return set()
+    return {process for process in processes if (began := started(process)) is not None and began >= since}
+
+
+def end_orphans(known, grace, since):
     """Ends and reaps every process the kernel handed to this one since `known` was taken.
 
     Each is interrupted, and killed after `grace` seconds. What an orphan leaves behind when it ends comes here
     in turn, so this goes on until nothing is left, and for ten seconds past the grace at most. Returns how many
-    processes it had to end.
+    processes it had to end. An orphan of this recording started after the recording's guard did, at `since`:
+    a process that is older is left alone, whatever its parent is said to be.
     """
     asked = set()
     began = time.monotonic()
     while True:
         left = {process: state for process, state in children().items() if process not in known}
+        young = not_older(left, since)
+        left = {process: state for process, state in left.items() if process in young}
         waited = time.monotonic() - began
         if not left or waited > grace + 10.0:
             return len(asked)
@@ -1401,18 +1428,21 @@ def marked(mark):
     return found
 
 
-def sweep(mark, group, grace):
+def sweep(mark, group, grace, since):
     """Ends what a recording started: every process that holds its mark, and the application's process group.
 
-    Each is let run, in case it was stopped, and told to end; what is still there after `grace` seconds is
-    killed. This goes on until nothing is left, for ten seconds past the grace at most. Returns how many
-    processes it found.
+    Two things hold of a process that is signalled here, and neither rests on the other: it holds the mark or
+    is of the application's group, and it started at `since` or later, which is when the recording's guard
+    started. Each such process is let run, in case it was stopped, and told to end; what is still there after
+    `grace` seconds is killed. This goes on until nothing is left, for ten seconds past the grace at most.
+    Returns how many processes it found.
     """
     found, asked = set(), set()
     began = time.monotonic()
     while True:
         left = marked(mark) | (set(group_processes(group)) if group else set())
         left.discard(os.getpid())
+        left = not_older(left, since)
         waited = time.monotonic() - began
         if not left or waited > grace + 10.0:
             return len(found)
@@ -1436,8 +1466,10 @@ def watch(descriptor, mark, grace):
     The recorder writes its application's process group, a line, once it has started it, and `done`, a line,
     when the recording is over and it has ended everything itself. Then the pipe closes. A pipe that closes
     without `done` is a recorder that is gone, however it went: what its recording started is swept. Returns
-    how many processes the sweep found.
+    how many processes the sweep found. What the recording started is no older than this guard, so the sweep
+    is given the moment this process started and signals nothing from before it.
     """
+    since = started(os.getpid())
     said = b""
     while True:
         try:
@@ -1451,7 +1483,7 @@ def watch(descriptor, mark, grace):
     if "done" in lines:
         return 0
     group = next((int(line) for line in lines if line.isdigit()), None)
-    return sweep(mark, group, grace)
+    return sweep(mark, group, grace, since)
 
 
 class Guard:
@@ -1464,11 +1496,15 @@ class Guard:
     Whatever ends the recorder closes the pipe, and the guard then ends what the recording started and goes.
     It runs this file's own functions in an interpreter of its own, so that it shares nothing with a recorder
     that may be dying, and it is given none of the recording's environment.
+
+    A guard signals a process only if the process holds the recording's mark or is of the application's
+    process group, and started no earlier than the guard itself. `since` is that moment as the recorder reads
+    it, for what the recorder ends itself.
     """
 
     def __init__(self, mark, grace):
         source = "import os, signal, sys, time\nfrom pathlib import Path\n\n\n" + "\n\n".join(
-            inspect.getsource(function) for function in (stat_of, group_processes, marked, sweep, watch))
+            inspect.getsource(function) for function in (stat_of, group_processes, started, not_older, marked, sweep, watch))
         source += "\n\nsys.exit(0 if watch(int(sys.argv[1]), sys.argv[2], float(sys.argv[3])) >= 0 else 1)\n"
         read, self._write = os.pipe()
         try:
@@ -1477,6 +1513,7 @@ class Guard:
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         finally:
             os.close(read)
+        self.since = started(self._process.pid)
 
     @property
     def process(self):
@@ -1879,7 +1916,8 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
             except subprocess.TimeoutExpired:
                 status = None
             # What it started in a session or a group of its own is the recorder's child now.
-            orphans = end_orphans(known | {process.pid} | ({guard.process} if guard else set()), min(grace, 5.0))
+            orphans = end_orphans(known | {process.pid} | ({guard.process} if guard else set()), min(grace, 5.0),
+                                  guard.since if guard else None)
             finished = output.finish(10.0)
             output.note(f"ended status={status} stopped={int(killed)} orphans-ended={orphans} "
                         f"output-complete={int(finished)}")

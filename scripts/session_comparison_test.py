@@ -1306,6 +1306,15 @@ class TableFile(unittest.TestCase):
                     self.assertNotIn("\n", str(refusal.exception))
                     self.assertTrue(str(refusal.exception).startswith(str(where) + ": "), str(refusal.exception))
                     self.assertLess(len(str(refusal.exception)), 600)
+            # A table of the longest length is read, and one byte more is not.
+            whole = sessions.TABLE.read_bytes()
+            (directory / "longest.yaml").write_bytes(whole + b"#" * (sessions.TABLE_BYTES - len(whole) - 1) + b"\n")
+            self.assertEqual(len((directory / "longest.yaml").read_bytes()), sessions.TABLE_BYTES)
+            self.assertIsInstance(sessions.load_table(directory / "longest.yaml"), sessions.Table)
+            (directory / "longer.yaml").write_bytes(whole + b"#" * (sessions.TABLE_BYTES - len(whole)) + b"\n")
+            with self.assertRaises(sessions.Refused) as refusal:
+                sessions.load_table(directory / "longer.yaml")
+            self.assertIn(f"a table is at most {sessions.TABLE_BYTES} bytes, and this is {sessions.TABLE_BYTES + 1}", str(refusal.exception))
         # The repository's own is well inside the two bounds.
         self.assertLess(len(sessions.TABLE.read_bytes()) * 7, sessions.TABLE_BYTES)
         self.assertEqual((sessions.TABLE_BYTES, sessions.TABLE_DEPTH), (1 << 18, 12))
@@ -6115,12 +6124,44 @@ class Killed(unittest.TestCase):
 
 
 class Guarding(unittest.TestCase):
-    """What a recording's guard does, on processes of this case's own: `marked`, `sweep` and `watch`."""
+    """What a recording's guard does, on processes of this case's own: `marked`, `sweep` and `watch`.
+
+    A sweep signals a process only if it started no earlier than `since`. Every case here takes that moment
+    from a stand-in it starts first, so a sweep of a case reaches what the case started after it and nothing
+    that was there before.
+    """
 
     def setUp(self):
         self.mark = f"{sessions.MARK}={os.getpid()}.{time.time_ns()}"
         self.started = []
         self.addCleanup(lambda: [(process.poll() is None and process.kill(), process.wait()) for process in self.started])
+        self.since = sessions.started(self.start(mark=False).pid)
+        self.assertIsInstance(self.since, int)
+
+    def older(self, mark=True):
+        """A stand-in that started before `since` and is stopped: a signal that lets it run shows in its state,
+        one that would end it waits on it, and a kill ends it. Returns it once a later moment has begun."""
+        process = self.start(mark=mark)
+        os.kill(process.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and self.state(process) != "T":
+            time.sleep(0.01)
+        began = sessions.started(process.pid)
+        while True:
+            # The kernel counts in hundredths of a second: a later moment is one of its ticks further on.
+            time.sleep(0.02)
+            later = sessions.started(self.start(mark=False).pid)
+            if later > began:
+                return process, later
+
+    def listed(self, *processes):
+        """A stand-in for a list of a recording's processes: these, each for as long as it is there."""
+        return lambda *_: {process.pid for process in processes if process.poll() is None}
+
+    def untouched(self, process):
+        """Whether a stopped stand-in is as it was left: there, stopped, and with no signal waiting on it."""
+        status = dict(line.split(":", 1) for line in pathlib.Path(f"/proc/{process.pid}/status").read_text().splitlines() if ":" in line)
+        return (process.poll(), self.state(process), int(status["SigPnd"], 16), int(status["ShdPnd"], 16)) == (None, "T", 0, 0)
 
     def start(self, script="exec sleep 60", mark=True, **more):
         name, _, value = self.mark.partition("=")
@@ -6160,7 +6201,7 @@ class Guarding(unittest.TestCase):
         self.settle()
         os.kill(stopped.pid, signal.SIGSTOP)
         began = time.monotonic()
-        self.assertEqual(sessions.sweep(self.mark, None, 1.0), 3)
+        self.assertEqual(sessions.sweep(self.mark, None, 1.0, self.since), 3)
         took = time.monotonic() - began
         # One that takes the signal ends by it, at once, and a stopped one is let run to take it. One that refuses
         # is killed when the grace is over, and not before.
@@ -6168,7 +6209,7 @@ class Guarding(unittest.TestCase):
         self.assertGreaterEqual(took, 1.0)
         self.assertLess(took, 4.0)
         self.assertIsNone(unmarked.poll())
-        self.assertEqual(sessions.sweep(self.mark, None, 1.0), 0)
+        self.assertEqual(sessions.sweep(self.mark, None, 1.0, self.since), 0)
 
     def test_a_sweep_leaves_the_process_that_sweeps(self):
         # A process that carries the mark itself and sweeps does not end itself: it ends the others and says how many.
@@ -6177,20 +6218,90 @@ class Guarding(unittest.TestCase):
         self.settle()
         sweeper = subprocess.run(
             [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import session_comparison as tool; "
-                                          "print(tool.sweep(sys.argv[2], None, 0.5))", str(HERE), self.mark],
+                                          "print(tool.sweep(sys.argv[2], None, 0.5, int(sys.argv[3])))", str(HERE), self.mark, str(self.since)],
             env={"PATH": "/usr/bin:/bin", name: value}, capture_output=True, text=True, timeout=60)
         self.assertEqual((sweeper.returncode, sweeper.stdout, sweeper.stderr), (0, "1\n", ""))
         self.assertEqual(other.wait(5), -signal.SIGTERM)
+
+    def test_a_sweep_signals_nothing_that_started_before_its_guard(self):
+        # The second bound, which rests on nothing the mark rests on. Whatever the list of a recording's processes
+        # says, a process that started before `since` gets no signal: not the one that lets it run, not the one
+        # that tells it to end, not the kill after the grace. The list here is a stand-in that names such a
+        # process, which no real list of a recording's can.
+        decoy, since = self.older(mark=False)
+        newer = self.start()
+        self.settle()
+        self.assertLess(sessions.started(decoy.pid), since)
+        self.assertGreaterEqual(sessions.started(newer.pid), since)
+        with unittest.mock.patch.object(sessions, "marked", side_effect=self.listed(decoy, newer)):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, since), 1)
+        self.assertEqual(newer.wait(5), -signal.SIGTERM)
+        self.assertTrue(self.untouched(decoy))
+        # A list of the application's group that names it: the same.
+        with unittest.mock.patch.object(sessions, "group_processes", return_value=[decoy.pid]):
+            self.assertEqual(sessions.sweep(self.mark, 4194303, 0.3, since), 0)
+        self.assertTrue(self.untouched(decoy))
+        # And one that holds the recording's mark in earnest and is older than the guard, which no recording's
+        # process is: the mark alone does not make it the sweep's.
+        holder, later = self.older(mark=True)
+        self.assertIn(holder.pid, sessions.marked(self.mark))
+        self.assertEqual(sessions.sweep(self.mark, None, 0.3, later), 0)
+        self.assertTrue(self.untouched(holder))
+        # The recorder's own ending of what the application left is held to it too: a process that is said to
+        # be the recorder's child, and was there before the recording, is left alone.
+        with unittest.mock.patch.object(sessions, "children", return_value={decoy.pid: "T", holder.pid: "T"}):
+            self.assertEqual(sessions.end_orphans(set(), 0.3, later), 0)
+        self.assertTrue(self.untouched(decoy))
+        self.assertTrue(self.untouched(holder))
+        # Without a moment to go by, nothing is of the recording.
+        with unittest.mock.patch.object(sessions, "children", return_value={decoy.pid: "T"}), \
+                unittest.mock.patch.object(sessions, "marked", return_value={decoy.pid}):
+            self.assertEqual((sessions.end_orphans(set(), 0.2, None), sessions.sweep(self.mark, None, 0.2, None)), (0, 0))
+        self.assertTrue(self.untouched(decoy))
+        # The decoy takes a signal when it is sent one: the cases above saw it get none.
+        os.kill(decoy.pid, signal.SIGTERM)
+        self.assertFalse(self.untouched(decoy))
+
+    def test_a_real_guard_leaves_what_is_older_than_itself_though_it_holds_the_mark(self):
+        # The guard as a process, with its own word for when it started. A stand-in that holds the mark and was
+        # there before the guard is left as it was, and one that came after is ended.
+        decoy, _ = self.older(mark=True)
+        guard = sessions.Guard(self.mark, 0.3)
+        self.assertEqual(guard.since, sessions.started(guard.process))
+        self.assertGreater(guard.since, sessions.started(decoy.pid))
+        newer = self.start()
+        self.settle()
+        os.close(guard._write)  # pylint: disable=protected-access
+        self.assertEqual(newer.wait(10), -signal.SIGTERM)
+        guard._process.wait(15)  # pylint: disable=protected-access
+        self.assertTrue(self.untouched(decoy))
+
+    def test_when_a_process_started_is_the_kernels_word_and_the_same_moment_is_not_older(self):
+        mine = sessions.started(os.getpid())
+        self.assertEqual(mine, int(pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]))
+        self.assertGreater(mine, 0)
+        ended = self.start("exit 0")
+        ended.wait(5)
+        self.assertIsNone(sessions.started(ended.pid))
+        self.assertIsNone(sessions.started(4194303))
+        one, other = self.start(), self.start()
+        began = sessions.started(one.pid)
+        # What started at the moment itself is not older: an application can start in its guard's own tick.
+        self.assertEqual(sessions.not_older({one.pid}, began), {one.pid})
+        self.assertEqual(sessions.not_older({one.pid}, began + 1), set())
+        self.assertEqual(sessions.not_older({one.pid, other.pid, ended.pid, 4194303}, self.since), {one.pid, other.pid})
+        self.assertEqual(sessions.not_older({one.pid}, None), set())
+        self.assertEqual(sessions.not_older(set(), self.since), set())
 
     def test_a_sweep_ends_the_applications_process_group_whatever_its_environment(self):
         leader = self.start("sleep 60 & sleep 60 & wait", mark=False)
         self.settle()
         self.assertEqual(len(sessions.group_processes(leader.pid)), 3)
-        self.assertEqual(sessions.sweep(self.mark, leader.pid, 1.0), 3)
+        self.assertEqual(sessions.sweep(self.mark, leader.pid, 1.0, self.since), 3)
         self.assertEqual(leader.wait(5), -signal.SIGTERM)
         self.assertEqual(sessions.group_processes(leader.pid), [])
         # No group is given before the application is started: then the mark alone says what there is to end.
-        self.assertEqual(sessions.sweep(self.mark, None, 0.1), 0)
+        self.assertEqual(sessions.sweep(self.mark, None, 0.1, self.since), 0)
 
     def test_a_guard_that_is_told_done_sweeps_nothing_and_one_whose_pipe_closes_sweeps(self):
         kept = self.start()
@@ -6238,13 +6349,20 @@ class Guarding(unittest.TestCase):
         self.assertEqual(guards(os.getpid()), [])
         self.assertIsNone(ours.poll())
         # One whose recorder is gone, with the pipe: here the pipe is closed, as the kernel closes a dead recorder's.
+        # It ends what holds the mark and started after it. What holds the mark and was there before it, as the
+        # stand-in of the guard before is, is none of its recording's.
+        time.sleep(0.02)
         guard = sessions.Guard(self.mark, 0.5)
+        self.assertEqual(guard.since, sessions.started(guard.process))
+        self.assertGreater(guard.since, sessions.started(ours.pid))
+        later = self.start()
         self.settle()
         process = guard.process
         os.close(guard._write)  # pylint: disable=protected-access
-        self.assertEqual(ours.wait(10), -signal.SIGTERM)
+        self.assertEqual(later.wait(10), -signal.SIGTERM)
         guard._process.wait(10)  # pylint: disable=protected-access
         self.assertEqual(guards(os.getpid()), [])
+        self.assertIsNone(ours.poll())
 
 
 class BrokenApplication(StandIn):
