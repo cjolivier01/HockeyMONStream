@@ -198,9 +198,13 @@ struct HStreamWindowTestAccess {
     window.pipeline_stop_timeout_ms_ = 1000;
     window.pipeline_kill_timeout_ms_ = 1000;
     window.baseline_config_["workflow"]["poll_interval_ms"] = 10;
+    // Stop interrupts the runner again every poll interval until it has gone, and Python gives a signal its default
+    // action back while it exits: a second interrupt there ends the stand-in by the signal, where the real runner
+    // keeps its handler to the end.
     const QString child = R"PY(
 import signal, sys, time
 def interrupted(signum, frame):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     print('STOP_TEST interrupted', flush=True)
     sys.exit(0)
 signal.signal(signal.SIGINT, interrupted)
@@ -4845,6 +4849,13 @@ bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
     return false;
   }
   {
+    // The removal above changed the game's configuration from another thread. A poll of the window that met that
+    // transaction fences Create / Load until the next poll, and this case holds a transaction of its own across the
+    // click, which that next poll would meet too. The click has to reach the window: let it catch up first.
+    if (!expect(
+            QTest::qWaitFor([create] { return create->isEnabled(); }, 30000),
+            "Create / Load must be available once the removal's transaction has ended"))
+      return false;
     auto lock = hm::stitching::GameConfigTransactionLock::Acquire(config.parent_path().parent_path());
     if (!expect(lock.ok(), "Video-list snapshot fixture must acquire the config transaction"))
       return false;
