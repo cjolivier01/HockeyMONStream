@@ -1574,15 +1574,16 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
 
 1. A refresh that fails ends in its message. Where a rename fails and the
    removal of what was written beside the other targets fails too, the
-   script says how many files are in place and names each file and
-   directory it could not remove, and exits 1. The same where the failure
-   comes while the files are still being written beside their targets.
+   script says how many files are in place, names each file it could not
+   remove and each directory it made that is still there, with what the
+   directory holds, and exits 1. The same where the failure comes while
+   the files are still being written beside their targets.
 2. `--upstream` writes through no link: nothing below the repository's
    root on the way to a file it holds may be one, the manifest and the
    pinned files among them. The three modes that read keep the rule that
    goes by where a path leads, which a build's tree of links needs, so a
    tree laid out as a build's still passes them. A link that leads back to
-   itself is named, under every Python.
+   itself is named: tried on Python 3.12 and 3.14.
 3. Every mode refuses a manifest whose `commit` is not forty hex digits.
 4. `--check` holds a rebuilt file's notice to more than its SPDX line: a
    copyright line and the licence's paragraph. And it holds the comment
@@ -1595,8 +1596,10 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
 5. `--upstream` is the top of a checkout's work tree, and `--root` of this
    repository's: a directory below is refused. Git is run with replace refs
    and a grafts file left out, and without the variables that name another
-   repository; a git command that fails stops the script and is named; a
-   shallow clone is refused. The pin's reader does the same for a checkout.
+   repository; a git command that fails stops the script and is named,
+   with its status and git's own words; a shallow clone of this repository
+   is refused. The pin's reader runs git the same way for a checkout. It
+   does not refuse a shallow checkout: it reads the pinned commit alone.
 6. A name in the list or on the command line is one file however it is
    spelled, and the list names every file the manifest holds: the script
    stops where it lacks one, and its test holds the real list to the real
@@ -1606,8 +1609,11 @@ and nothing in `--apply` or `--verify`, which both builds run for the mux.
 8. The second list: the lines that stand in a first version and in no
    release with their strings and comments kept, the lines of statements
    of the first version whose code no release has, and the comment lines
-   that hold such a statement; each with its class and with what the first
-   lists counted it as. [The README](../third_party/deepstream/README.md#measuring-a-file-before-it-gets-a-line)
+   that hold such a statement. A code line is given with its class, its
+   text and what the first lists counted it as, and a comment line by its
+   number. A line that has code and a comment that holds such a statement
+   is listed once, where it is listed for its code, and marked there.
+   [The README](../third_party/deepstream/README.md#measuring-a-file-before-it-gets-a-line)
    has the rule and its limits.
 9. The tests have a case for each of these, and for each of the five single
    edits that passed both tests in unit 1's second review.
@@ -1916,18 +1922,23 @@ line took 9.2's text. What building it showed:
   with, they are 23 and 21. Of
   the header's 119, 28 are a sample header's declarations with the names
   changed, 31 are whole lines the pinned commit has, `};` twelve times
-  among them, and 60 are the rest. And the script sees no comment and no
-  string: a comparison of whole lines of the seventeen with their first
-  versions and with every file of the four releases finds one more code
-  line, `#include "deepstream_dsfieldmask.h"` in `deepstream_config_yaml.h`,
-  and 54 comment lines, five in `deepstream_sinks.h` and 49 in
-  `deepstream_dsfieldmask.h`. The description has that second list too. A
-  third kind is in neither list: code of a first version that a later
-  commit turned into a comment. The seventeen have two such lines, in
-  `deepstream_config.h`, and the description names them. And "first commit"
-  means the move for sixteen of these files: the earlier repository's
-  history shows who wrote a listed line that still stands as the first
-  version had it, and the description says what was read of it.
+  among them, and 60 are the rest. And the script saw no comment and no
+  string when this unit was merged: a comparison of whole lines of the
+  seventeen with their first versions and with every file of the four
+  releases found one more code line, `#include "deepstream_dsfieldmask.h"`
+  in `deepstream_config_yaml.h`, and 54 comment lines, five in
+  `deepstream_sinks.h` and 49 in `deepstream_dsfieldmask.h`. The
+  description has that second list too. A third kind was in neither list:
+  code of a first version that a later commit turned into a comment. The
+  seventeen have two such lines, in `deepstream_config.h`, and the
+  description names them. [Unit 1b](#unit-1b-the-two-scripts-hardened)
+  makes the second list the script's, and it prints the code line, 53 of
+  the 54 comment lines and both lines of `deepstream_config.h`. The 54th is
+  the comment `// All` in `deepstream_dsfieldmask.h`, which the script takes
+  for a release's by its one word. And "first commit" means the move for
+  sixteen of these files: the earlier repository's history shows who wrote
+  a listed line that still stands as the first version had it, and the
+  description says what was read of it.
 - **Earlier only: eleven lines, and none is text that 9.2 lacks.** Eight are
   lines the base has as they are: `#endif` at the end of
   `deepstream_config_file_parser.h`, `link_to_demux` in
@@ -2183,14 +2194,18 @@ planned, and no line took 9.2's text. What building it showed:
 - **Residue.** The script, run on the 72 files of its list together, gives
   what [the order](#the-order) says: 42 first-commit lines in six of the
   thirteen, 108 in `WebRtcSignaling.cpp`, and the same counts before the
-  unit and after it. The script empties strings and measures no comment, so
-  the description has a second list, of what it cannot see: 33 lines that
-  stand in a file's first version and in no release once strings and
-  comments are kept. Five differ from a release's statement in a string
-  alone, 17 are comments, and eleven are lines of two statements of the
-  detector's bin that the script counts as text found elsewhere in 9.2.
-  20 of the 33 are in the caps filter that the first version put into the
-  detector's bin, four in `print_pad_properties` of
+  unit and after it. The script emptied strings and measured no comment
+  when this unit was merged, so the description has a second list, of what
+  it could not see: 33 lines that stand in a file's first version and in no
+  release once strings and comments are kept.
+  [Unit 1b](#unit-1b-the-two-scripts-hardened) makes that list the
+  script's, and it prints 32 of the 33: the 33rd is the comment `// Get
+  capabilities` in `deepstream_common.cpp`, which the script takes for a
+  release's by its two words. Five of the 33 differ from a release's
+  statement in a string alone, 17 are comments, and eleven are lines of two
+  statements of the detector's bin that the script counts as text found
+  elsewhere in 9.2. 20 of the 33 are in the caps filter that the first
+  version put into the detector's bin, four in `print_pad_properties` of
   `deepstream_common.cpp`, seven in `WebRtcSignaling.cpp`, and two are
   commented-out lines. 42 more lines of the detector's bin stand in its
   first version and in no release as whole lines, and are a release's

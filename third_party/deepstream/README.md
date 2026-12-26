@@ -53,7 +53,10 @@ points and whether or not it has that tag, and refuse a checkout that does
 not have the commit. They read the checkout's own objects: its replace refs
 and a grafts file are not followed, the variables that name another
 repository to git are not handed on, and a git command that fails there
-stops the script and is named. A checkout is named by the top of its work
+stops the script and is named, with its status and git's own words. Where
+the script has more to say of a failure, as that a checkout may lack the
+commit, it says that as a guess beside git's words and not in their place.
+A checkout is named by the top of its work
 tree: git reads a path from the directory it is started in, so a directory
 below the top is refused, and so is a directory that is no checkout. The
 commit is an ancestor of the tag as it is now and of `main`, so a clone has
@@ -267,7 +270,8 @@ What the script holds of them, mode by mode:
   the lines: a pinned file under a directory of the pin that is a link is
   read where the link leads. A hard link is a file like any other. A file
   that is a link to itself, or that is below a directory that is one, is
-  refused by name as a link that leads back to itself, under every Python.
+  refused by name as a link that leads back to itself: tried on Python
+  3.12 and 3.14, which read such a path differently.
   The build's two modes do not look: they are given the manifest and the
   patches and none of these files, and where a build step runs outside a
   sandbox the tree it stands in is one of links.
@@ -317,13 +321,16 @@ What the script holds of them, mode by mode:
   when the target's directory has lost its write bit since the script
   looked at it, the script still ends in its message and exits 1: it gives
   the count and names each file it could not remove, `.NAME.upstream-PID`
-  beside its target, and each directory it had made and could not remove.
-  Those stay until they are removed by hand. One beside the manifest is,
-  to the check, a file the manifest does not list: `--check` and a second
-  `--upstream` exit 1 until it is gone. The same holds where the write
-  bit goes while the files are still being written beside their targets:
-  no file is in place, and what could not be taken back is named. A
-  target that cannot be read stops the script before it writes.
+  beside its target, and each directory it had made that is still there,
+  with what the directory holds: a file it could not remove, a file that
+  was put in place, another such directory, or nothing, and then why it
+  could not be removed. Those stay until they are removed by hand. One
+  beside the manifest is, to the check, a file the manifest does not list:
+  `--check` and a second `--upstream` exit 1 until it is gone. The same
+  holds where the write bit goes while the files are still being written
+  beside their targets: no file is in place, and what could not be taken
+  back is named. A target that cannot be read stops the script before it
+  writes.
 - `--installed` compares the `replaces` files with an installed SDK of the
   pinned version, which keeps the repository's `src/apps/` under
   `sources/apps/`. It compares no base. An installed 9.2.0 SDK need not
@@ -469,17 +476,22 @@ release has, in two units:
   a statement a comment, the comment's lines are listed, as the two
   commented-out definitions in `deepstream_config.h` are.
 
-No line of the first-commit list is listed again, and each line is given
-with its text and with what the other lists counted it as. A line they
-count as a later commit's can be in it, where the first version has the
-same text: a line that has moved, or one that a later commit wrote as the
-first version has it elsewhere. For a file that began outside the history,
-text its first commit carried in from another measured file is looked for
-where that file's first version has it, and that file is named. Of a
-configuration file, whose comment lines the measure leaves out, the list
-has the comment lines that stand in the file's first version and in no
-configuration file of a release. A unit of the plan gives both lists in its
-pull request's description.
+No line of the first-commit list is listed again. A code line is given with
+its text and with what the other lists counted it as, and a comment line by
+its number alone. A line that has code and whose comment holds code of the
+first version is listed once, where it is listed for its code, and says
+there that its comment holds such code: in the first-commit list if it is a
+first-commit line, in the second list if that lists its code. Only a line
+that is neither is listed with the comments that hold code. A line the
+other lists count as a later commit's can be in the second list, where the
+first version has the same text: a line that has moved, or one that a later
+commit wrote as the first version has it elsewhere. For a file that began
+outside the history, text its first commit carried in from another measured
+file is looked for where that file's first version has it, and that file is
+named. Of a configuration file, whose comment lines the measure leaves out,
+the list has the comment lines that stand in the file's first version and
+in no configuration file of a release. A unit of the plan gives both lists
+in its pull request's description.
 
 **A source** is measured by runs of ten code tokens, the measure of
 `scripts/sdk_provenance_report.py`, whose tokenizer the script imports. A
@@ -502,9 +514,9 @@ measured by the line: comment lines and blank lines are left out, white
 space is collapsed, and a line is in the base, elsewhere in the pinned
 commit, in an earlier release only, in a first version or in none, against
 the configuration files of the pinned commit, of the earlier releases and
-of the history. Its base is the configuration file of the pinned commit
-that has the most of its lines. A file of any other kind is refused by
-name.
+of the history. Its base is the one its manifest line records, and for a
+file without a line the configuration file of the pinned commit that has
+the most of its lines. A file of any other kind is refused by name.
 
 Beside the residue the script prints the lines that only an upper bound
 counts. A later commit wrote them, and a run of their text, or for a
@@ -551,8 +563,10 @@ refs and a grafts file are not followed: a graft of the history, as one
 made for `git blame`, would otherwise put every file's first commit
 elsewhere, in silence. The variables that name another repository to git
 are not handed on. A git command that fails stops the script and is named,
-and none is read as an empty answer. A shallow clone of this repository is
-refused, because git shows every file as added where a history is cut.
+with its status and git's own words, and none is read as an empty answer.
+A shallow clone of this repository is refused, because git shows every file
+as added where a history is cut. A shallow checkout of NVIDIA's repository
+is not: only the pinned commit is read there.
 
 The history is pull request 2,
 [https://github.com/cjolivier01/HockeyMONStream/pull/2](https://github.com/cjolivier01/HockeyMONStream/pull/2):
@@ -647,29 +661,42 @@ figures are of the 72 listed files, measured with `--upstream`.
   configuration file's comment lines to the releases' configuration files,
   and to no file of another kind. A statement of the first version that a
   later commit changed is found only by the lines of it that still stand
-  in the first version and in no release by themselves. A statement, to
-  the list, ends at a `;` or at a brace that no parenthesis holds, and a
-  line that begins with `#` is one with the lines that continue it. That
-  is not the language's grammar: an initializer in braces is cut at its
-  braces, so what a line is decided by can be less than a statement of
-  the language. A label is read with the statement after it, as the
-  language reads it: `case PROP_UNIQUE_ID:` in `gstdsfieldmask.cpp` is
-  listed for its statement, because the assignment after it is no
+  in the first version and in no release by themselves.
+
+  A statement, to the list, ends at a `;` or at a brace that no parenthesis
+  holds, and a line that begins with `#` is one with the lines that
+  continue it. That is not the language's grammar. An initializer in braces
+  is cut at its braces, so what a line is decided by can be less than a
+  statement of the language. A label is read with the statement after it,
+  as the language reads it: `case PROP_UNIQUE_ID:` in `gstdsfieldmask.cpp`
+  is listed for its statement, because the assignment after it is no
   release's, though the file's base has that line. A backslash that
-  continues a line is a line break like any other, so a macro's lines
-  that a release continues otherwise are the release's text. For a file
-  that began outside the history a statement is whose its code is and a
-  line is whose its text with its comments is: a line carried in with
-  another comment than it had is the new file's. A comment is its words:
-  one that a later commit reworded is not in it, and a comment line that
-  holds a first version's statement is listed once, with the comments
-  that hold code. A comment line is a release's
-  where a release's comments have its words next to each other, so a
-  short one can be a release's though no release has that line: the one
-  word of `// All` in `deepstream_dsfieldmask.h` is, as every notice has
-  the word, and a list made by the whole line has that line. And a line
-  that a later commit wrote as the first version has it elsewhere is in
-  it, with the note that the other lists count it as a later commit's: the
+  continues a line is a line break like any other, so a macro's lines that
+  a release continues otherwise are the release's text. And a statement is
+  a release's where a release has its tokens next to each other, whether or
+  not as a statement of its own: `compute(a, b);` is, where a release has
+  `x = compute(a, b);`. A `#` line inside a statement cuts it, so the end of
+  a function header after an `#endif` in its parameter list, `gpointer
+  user_data) {`, is a statement by itself, and every release's. On the 72
+  files seven lines whose statement no release has by itself are passed
+  over this way, and each is a release's text or a later commit's: one is a
+  release's statement that follows a `case` label there, three are the body
+  of a release's macro written out as a function's statements, in
+  `deepstream_dsfieldmask.cpp`, and three are that end of a header in
+  `WebRtcSignaling.cpp`, in text that later commits wrote.
+
+  For a file that began outside the history a statement is whose its code
+  is and a line is whose its text with its comments is: a line carried in
+  with another comment than it had is the new file's. A comment is its
+  words: one that a later commit reworded is not in it. A comment line is a
+  release's where a release's comments have its words next to each other,
+  so a short one can be a release's though no release has that line. Two
+  such lines are known, and a list made by the whole line has both: the one
+  word of `// All` in `deepstream_dsfieldmask.h`, which every notice has,
+  and `// Get capabilities` in `deepstream_common.cpp`, which a V4L2 header
+  of the pinned commit has as `/* Get capabilities */`. And a line that a
+  later commit wrote as the first version has it elsewhere is in the list,
+  with the note that the other lists count it as a later commit's: the
   list says where text stands, not who put a line there.
 - **A line of a first version that has moved is not looked at whole.** One
   that the runs give to a later commit is therefore not in the residue.
