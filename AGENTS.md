@@ -159,6 +159,7 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
 ## Testing Guidelines
 - Keep tests small and colocated. Name sources `*Test.cpp` and targets `<name>_test`.
 - Tests are simple binaries; run via `bazelisk run //<path>:<target>` (a test with a `shard_count` runs with `bazelisk test`, or with `bazelisk run --test_sharding_strategy=disabled`). If using frameworks (e.g., Abseil), follow existing library deps.
+- A shell test that removes a directory when it ends takes the name from `mktemp -d` in a plain assignment, so that a failure ends the script there, and looks at the name before it resolves it or sets the trap: with uutils coreutils (Ubuntu 26.04) `readlink -f ""` prints the current directory with status 0, and `x="$(readlink -f "$(mktemp -d)")"` then names the directory the test was started in. `//scripts:test_scratch_directory_test` holds `deploy_test`, `make_windows_installer_test` and `hstream_wsl_test` to that, and their `scratch_directory` and `remove_scratch_directory` are the form to copy.
 
 ## Commit & PR Guidelines
 - Commits: imperative and scoped (preferred Conventional Commits). Example: `feat(stitching): improve synchronization for dual-camera`.
