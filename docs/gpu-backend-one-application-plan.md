@@ -14,7 +14,7 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Eight of its
+under "Route 1, if chosen". It is ahead of implementation. Nine of its
 units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
 manifest's two kinds of line and the tools, and it changes no file of the
 application.
@@ -41,6 +41,11 @@ configuration files the application parses on the pinned commit's sample
 configuration and takes the last exception out of the licence check of a
 ROCm build. No key or value changes, and no object, library or program an
 NVIDIA build ships changes with it.
+[Unit 9](#unit-9-split-deepstream_apps_common) splits the application's
+common library into its model, its parsers, its shared bins and NVIDIA's
+sides. The first three build for both backends. Every object of an NVIDIA
+build is the bytes it was, and `hstream-cli` holds the library's objects in
+another order.
 [Unit 10](#unit-10-three-fenced-libraries) makes the three libraries the
 application's four shared files call build for both backends. None of the
 four shared files builds for AMD yet. Everything merged up to December 24
@@ -57,8 +62,8 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `59c364032`
-when this was last changed, with unit 6 on top of it.
+Master has moved since, to `1f95d3794`
+when this was last changed, with unit 9 on top of it.
 After `a565d5625` two changes reach the four shared files.
 [Unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
 comment at the head of three of them, `PipelineApp.cpp`,
@@ -863,8 +868,9 @@ Not counted as places:
   `:563` and `deepstream_app.cpp:2120`.
 - The structs the application holds by value: `AppCtx`, `NvDsPipeline` and
   `NvDsConfig`. `PipelineApp.cpp` names members of `AppCtx` 599 times and
-  `deepstream_app.cpp` 345 times. The structs compile for AMD once units 3
-  and 9 are in, unit 10 being built, and the AMD sides fill them.
+  `deepstream_app.cpp` 345 times. The structs compile for AMD since units 3,
+  9 and 10: `application_header_test` includes `deepstream_app.h` on both
+  backends. The AMD sides fill them.
 - The small bins inside them. The detector's and the tracker's are a `bin`
   and an element handle, and an AMD builder fills the same struct. The
   source bin and the sink bin are not like that: their members are NVIDIA's
@@ -1142,7 +1148,7 @@ change NVIDIA's code and take the application gate. Eleven is a floor.
 | 6. The three application sources | `deepstream_app.cpp`, `PipelineApp.cpp`, `deepstream_dsfieldmask.cpp`: notices and records. The description lists the residue: by this document's tables 296 lines, 290 of them in `deepstream_dsfieldmask.cpp` | The same | The ROCm set | 22 |
 | 7. The structural files | Two YAML files rebuilt; `TAGGED_ALLOWED` loses its entry; the Makefile goes. The description lists the residue: by this document's table the 4 lines of `ds_hockey_app_config.yaml` | The configurator comparison of `docs/reference-run.md` equal; the packaged tree equal but for the two files' comments | The 12 targets that name the file build; the licence check has no exception | 33 |
 | 8. The session comparison | A tool that records a scripted NVIDIA session and compares two in a normal form | Deliverables hash-equal. Base against base compares equal | None | 11 to 21 |
-| 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Deliverables hash-equal, or equal by symbol with the plugin gate if link order moved | The ROCm set builds the first three and the four headers | 22 |
+| 9. Split `deepstream_apps_common` | One NVIDIA-only target of 40 sources becomes the model, the parsers, the shared bins and NVIDIA's sides. Four more NVIDIA-only targets get a target for their header: `encoder_dimensions`, `detector_preprocessing_check`, `bf16_engine`, `hm_gpu_preview` | Every object hash-equal. Link order moved: the outputs that differ are relinked in the base's order to the base's bytes and are equal by symbol, with the plugin gate and the reference run | The ROCm set builds the first three and the four headers | 22 |
 | 10. Three fenced libraries | `//src/libs/common:utils`, `scoreboard:source_segment_clock` and `//src/libs/camera` build for both: 28 calls from the four files | BUILD only, but for an include `TempFile.h` lacked: every output of an NVIDIA build hash-equal but that header's own link | The ROCm set builds them; with units 3 and 9, a ROCm target that includes `deepstream_app.h` compiles | 22 |
 | 11. Start-up | `PipelineApp.cpp:866-1163`, 298 lines with the six-artifact check and the mux choice, move behind one call. So does the backend's name, which `main` gives for `--benchmark-backend` at `:11062-11064`. Three differences are kept here: the call is given the command line and may finish a launch, for AMD's cleans; it says which form a time limit takes, whole seconds or AMD's `SECONDS` or `HH:MM:SS`; and it says whether a command ends at its byte or at its line | The application gate, with a bounded run, `q`, `p` and `r` at the byte, and a clean in the session | None | 22 |
 | 12. Version and device identity | 16 names, two CUDA includes and 4 calls, `configurator.cpp:4834` among them. The four functions' header, `TensorRtGpuIdentity.h`, gets a target a ROCm build can name: `TensorRtModelCache.h` includes it until unit 16 | The application gate | None | 22 |
@@ -1254,10 +1260,12 @@ the application gate before the AMD unit that met it can go on.
 AMD build may name them. The split and the three libraries, so that what
 the four files include builds for AMD. The libraries are done: until
 [unit 10](#unit-10-three-fenced-libraries), `configurator.h` included
-`pipeline_utils.h` from a target a ROCm build left out. The split is not:
-without unit 9's four header targets `TensorRtModelCache.h` includes the
-BF16 builder's header, and `PipelineApp.cpp` includes `HmGpuPreview.h`, from
-targets a ROCm build leaves out. Start-up, because `main` runs it before it
+`pipeline_utils.h` from a target a ROCm build left out. The split is done
+too: until [unit 9](#unit-9-split-deepstream_apps_common)
+`TensorRtModelCache.h` included the BF16 builder's header, and
+`PipelineApp.cpp` included `HmGpuPreview.h`, from targets a ROCm build left
+out, and each header has a target of its own now.
+Start-up, because `main` runs it before it
 reads an option and
 returns 78 in a Bazel tree that lacks six of NVIDIA's artifacts. Identity
 and the sample features, which take the CUDA calls and the SDK functions the
@@ -1793,11 +1801,13 @@ Checks: `--check` with seventeen `rebuilt` lines, the sixteen that were
 planned and the one of `deepstream_dsfieldmask.h`. 37 files carried the tag
 then. The
 licence check passes a scratch ROCm target that names the seventeen as its
-headers. That target cannot compile them yet: `deepstream_app.h` pulls in
-64 first-party headers. `configurator.h` among them includes
+headers. That target could not compile them then: `deepstream_app.h` pulls
+in 64 first-party headers. `configurator.h` among them includes
 `pipeline_utils.h`, which a ROCm build has since unit 10, and others belong
-to the application's library, which a ROCm build leaves out until unit 9
-splits it. The seven SDK headers the seventeen include are all pinned.
+to the application's library, whose headers a ROCm build has since
+[unit 9](#unit-9-split-deepstream_apps_common) split it:
+`application_header_test` compiles `deepstream_app.h` on both backends. The
+seven SDK headers the seventeen include are all pinned.
 
 Gate: every NVIDIA deliverable hash-equal to base, both configurations: a
 header's notice and its line numbers reach no object. If one differs, the
@@ -3043,6 +3053,190 @@ planned. What building it showed:
   are the documents they were, and the application resolves the same
   configuration from them. So nothing can run slower or take more memory,
   and nothing was measured on a GPU for speed.
+
+### Unit 9: split `deepstream_apps_common`
+
+Built. Files: the `BUILD.bazel` of `src/apps/apps-common`, of
+`src/apps/int8-calib-builder` and of `src/apps/hstream-cli`, and two new
+tests. No source and no header of the library changed.
+
+`//src/apps/apps-common:deepstream_apps_common` was one NVIDIA-only target of
+40 sources and 31 headers. It is four targets:
+
+| Target | Builds for | Holds |
+| --- | --- | --- |
+| `deepstream_apps_model` | both | 30 headers: the configuration structs the parsers fill and the bin structs the builders fill, with the declarations of both. No source |
+| `deepstream_apps_parsers` | both | 17 sources: the sixteen YAML group parsers of `deepstream-yaml/` and `deepstream_config_file_parser.cpp` |
+| `deepstream_apps_bins` | both | 17 sources: the helpers every bin builder uses and the builders of the sample's bins |
+| `deepstream_apps_common` | NVIDIA | 6 sources and `UriPlaylistDiscovery.h`: NVIDIA's sides. It depends on the other three, so every dependent gets what it got |
+
+**The parsers.** `deepstream_config_yaml.cpp`, which has the path helpers the
+others call, the fifteen group parsers beside it (dewarper, analytics, the
+example element, inference, image saving, the message consumer and converter,
+the on-screen display, preprocessing, segmentation, sinks, sources, the stream
+mux, the tiler, the tracker) and the key-file parser. They call each other,
+`hm::interpolation_method_from_string`,
+`hm::detection::ReadTileInferenceSettings` and
+`hm::utils::set_config_from_yaml`, which are portable libraries', and nothing
+of the bins, of NVIDIA's sides or of the SDK.
+
+**The shared bins.** Six helpers: `deepstream_common.cpp`,
+`deepstream_perf.cpp`, `deepstream_streammux.cpp`,
+`deepstream_video_converter.cpp`, `ProgramTrackColors.cpp` and
+`NativeSinkSchema.cpp`, which is only assertions that hold
+`program:sink_schema` to the model's sink numbers. And eleven builders of the
+sample's bins: `deepstream_audio_classifier_bin.cpp`,
+`deepstream_c2d_msg_util.cpp`, `deepstream_dewarper_bin.cpp`,
+`deepstream_dsanalytics.cpp`, `deepstream_dsexample.cpp`,
+`deepstream_osd_bin.cpp`, `deepstream_preprocess.cpp`,
+`deepstream_secondary_gie_bin.cpp`, `deepstream_secondary_preprocess.cpp`,
+`deepstream_segvisual_bin.cpp` and `deepstream_tiled_display_bin.cpp`. They
+make their elements by factory name and call GStreamer. On AMD the one
+application is to refuse those features by name (seam 9), so there the
+builders are linked and not run. Of the SDK the seventeen call one function,
+`gst_buffer_get_nvds_batch_meta` in `deepstream_perf.cpp`, which the pin's
+library defines. They call `is_hstream_lossless_nvstreammux` of the mux both
+backends build, and nothing of the parsers or of NVIDIA's sides.
+`deepstream_video_converter.cpp` still names NVIDIA's converter as the
+default, which unit 15 cuts.
+
+**NVIDIA's sides**, and what keeps each there:
+
+| Source | Compiles under ROCm today | Why it is NVIDIA's | Until |
+| --- | --- | --- | --- |
+| `deepstream_source_bin.cpp` | No: `cuda_runtime_api.h`, and it carries the tag | NVIDIA's decode, seam 1 | Stays (choice 6) |
+| `deepstream_sink_bin.cpp` | No: `cuda_runtime_api.h`, and it carries the tag | NVIDIA's encode, seam 3 | Stays (choice 6) |
+| `deepstream_primary_gie_bin.cpp` | No: `TiledInference.h` is the NVIDIA-only `:tiled_inference`'s | The detector's bin, seam 6: AMD gets a builder of its own | Unit 25 |
+| `deepstream_tracker_bin.cpp` | Yes | It defines `create_tracking_bin`, which seam 6 gives an AMD side. In a shared part only a dependency it lacks refuses it today, and with that named the application's debug category does | Unit 25 |
+| `deepstream_c2d_msg.cpp` | Yes | It calls `nv_msgbroker_connect`, `nv_msgbroker_subscribe`, `nv_msgbroker_disconnect`, `NvDsSRStart` and `NvDsSRStop`, which the pin does not define: a ROCm program that links the shared bins as a shared object stops at them | Seam 9. Unit 13 takes its callers out of the shared files, and it stays NVIDIA's |
+| `deepstream_dsfieldmask.cpp` | Yes | One of the four shared files. It calls `hm::gpu_preview::register_elements` and `renderer_available`, the sink bin's `link_webrtc_rtp_src_to_sink` and `render_playback_realtime`, and the source bin's `link_uri_source_audio_src` | Cuts 17 and 21. Unit 22 compiles it for AMD |
+
+The six call the shared bins (`link_element_to_tee_src_pad`,
+`create_dewarper_bin`, `video_converter_element_name`), and no shared part
+calls them, so the four targets make no cycle and a shared part names no
+NVIDIA-only target. Whether each compiles under ROCm was tried, each alone in
+a scratch target.
+
+**The headers.** Thirty are the model. The thirty-first,
+`UriPlaylistDiscovery.h`, declares one function of the source bin, and only
+that source and its test include it: it stays with NVIDIA's sides.
+`gst_plugin_properties.h` is also the header of `:gst_plugin_properties`, as
+it was before: `deepstream_dsfieldmask.h` includes it by its bare name, which
+a compiler looks for beside the including header. The model depends on the
+SDK's headers through `//src/libs/dsbase:deepstream`, which is the installed
+SDK on NVIDIA and the pin on AMD, on `program:video_converter`,
+`program:archive_interpolation` and `common:fs`, and on GLib, GStreamer and
+yaml-cpp.
+
+**The build file holds the lists.** The three source lists are named once, and
+when the package loads each source of the library has to stand in exactly one.
+A link would not say: it takes the first of two definitions, and nothing asks
+for a source that defines no symbol, as `NativeSinkSchema.cpp` defines none.
+
+**Four header targets.** `encoder_dimensions_headers`,
+`detector_preprocessing_check_headers` and `hm_gpu_preview_headers` in
+`src/apps/apps-common` and `bf16_engine_headers` in
+`src/apps/int8-calib-builder` each hold their library's one header, and the
+library depends on its own. `EncoderDimensions.h` includes
+`EncoderDimensionFit.h`, `HmGpuPreview.h` includes `PreviewCaptureReceipt.h`
+and `RinkMiniMapOptions.h`, and the other two include abseil's status: all
+portable. No header's content changed. `configurator.cpp` includes the first,
+`PipelineApp.cpp` the second and third, and `TensorRtModelCache.h` the fourth.
+
+**Tests.** `sink_interpolation_parser_test` took the whole library for two
+parsers, and `player_analytics_routing_test` for two functions of a header:
+they depend on the parsers and on the model now and lost their kind.
+`deepstream_apps_parts_test` is new: every header of the model and the four
+headers in one source, both compiled parts linked as shared objects, so that a
+name one of them leaves to NVIDIA stops the link; one stream mux group parsed
+as YAML and as a key file to the same struct; that group given to
+`hstreamlosslessmux` through `set_streammux_properties`; and the tee helper,
+the converter's name and the track colours. `application_header_test` is new:
+`deepstream_app.h`, with `configurator.h` behind it, compiles with the model,
+the three libraries of unit 10 and the four header targets, and nothing of
+NVIDIA's sides. All four run on both backends. The other tests that name the
+library stay NVIDIA-only: each builds one of NVIDIA's bins, compiles
+`configurator.cpp` or loads NVIDIA's `libnvdsgst_videoprep.so`.
+
+**The measure for NVIDIA: every object equal, link order moved.** `//...` was
+built at the unit's base and at its head in one clone and one output root with
+no cache, on x86-64 and natively on the Jetson with its Qt applications. All
+80 objects of the library, the 40 and their position-independent twins, have
+the SHA-256 they had, each in the target that compiles it now, and so has
+every other object. On x86-64 8,553 of the base's 8,923 outputs are
+byte-identical, and 169 stand under another name: the 34 moved sources'
+objects and dependency files and 33 header links. What differs is 201: 88
+compiler dependency files, which name the headers under the model's directory
+now; 72 lists of a target's files; the library's two archives and its shared
+object with the build's link to it, which hold 6 of the 40 objects where they
+held all; and 37 linked programs. A link names the library's objects as one
+group in the order of its sources, which is alphabetical. By part that order
+is fifteen runs, so no split by what a source is keeps it, and a split that
+kept it would be fifteen targets chained. The head names the same objects in
+three groups. Where a program's objects keep their order it is the same bytes:
+in a development build the desktop and `hstream-web-job` are. `hstream-cli` is
+not, nor is one test fixture; 33 tests that load the library as a shared
+object name two more, and the two tests this unit edits name a part where they
+named the library. With a package's link options, which give the linker
+archives, `hstream-cli`, the desktop and `hstream-web-job` differ. No plugin
+differs either way.
+
+Each of the 40 linked or archived outputs that differ on x86-64 was made again
+from the head's files with the base's command, the moved objects taken from
+where the head has them: every one is the base's file, byte for byte. So the
+two commits' outputs differ by the order and grouping of the same objects and
+by nothing else. Each was then compared with the head's by symbol: 38 are the
+same, the two archives by their members, and the other 2 are the two tests
+this unit edits. In `hstream-cli` that is 16,213 symbols, 11,608 functions
+whose instructions are equal once a call or an address is compared by what it
+names, and 1,010 data objects. The library's shared object is compared with
+the head's three together. The two tests this unit gives other dependencies
+are left out and run instead. The package's three programs pass both checks as
+well. On the Jetson 8,566 of 8,935 outputs are byte-identical and the same 38
+linked outputs differ, `hstream-cli` and the test fixture among them. The 40
+relinked are the base's bytes, and by symbol 38 are the same and 2 are the
+edited tests. An aarch64 link writes three more things by where code lands,
+and the comparison reads through each: an instruction moved into a veneer for
+an erratum of the Cortex-A53 (12 in the base's `hstream-cli` and 16 in the
+head's), an `adrp` written as an `adr` where its page is near, and the order
+of the offset table's slots. In `hstream-cli` 60,216 adds, loads and stores on
+a page are compared by what they reach; 435 more, whose page register the
+comparison did not follow, differ in their low twelve bits alone and are set
+aside, so a wrong low twelve bits there would not be seen. The comparison by
+symbol does not read padding, the linkage table's stubs, unwind tables or
+exception tables, and it reads an unnamed constant or jump table only by its
+section and first sixteen bytes; the relinked files are the complete
+statement.
+
+Because a deliverable differs, the reference run was measured at base and
+head. On the RTX 4090: 77.327 against 77.339 frames per second and 7,216 MiB
+both in the standard profile, 68.958 against 68.952 and 4,876 MiB both in the
+low one, within the budget in each. On the Jetson the reference run has no
+number: with its command the base's own `hstream-cli` takes a GPU fault a few
+seconds after its first batch, two tries of two
+([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)), so
+there is no base to hold a head to. With `FAKE` in place of the 4K archive,
+which is not the reference run, the same command ran for 20 s of video three
+times a side: 7.868 against 7.799 frames per second, which `compare` holds,
+with noise floors of 12.8% and 11.8% on a host that other work shares. The
+CUDA suite ran at the head: 429 of 430 tests pass, and `runtime_worker_test`
+missed a time limit once beside other builds, passes alone, and is the base's
+bytes. The target kinds hold in both configurations.
+
+**The measure for AMD.** Built the same way under ROCm, with
+`hstream-cli-streaming` beside `//...`: all 8,460 outputs of the base are
+byte-identical at the head, the two CLIs, the desktop and the plugins among
+them, and 212 are new, of 11 targets. The licence check read every file the
+new targets name and passed. Single edits fail the check that holds them: a
+kind put back on a part or on a header target, a part given an NVIDIA-only
+dependency, each of NVIDIA's six sources moved into the shared bins, a source
+dropped or named twice, a header target given its library, and an edit of each
+behaviour the new test holds.
+
+Not done here: none of the four shared files builds for AMD;
+`deepstream_dsfieldmask.cpp` stays in NVIDIA's target until its cuts. Nothing
+a ROCm build ships links the parts. The converter's default and the sample
+features' refusal by name are units 15 and 13.
 
 ### Unit 10: three fenced libraries
 

@@ -370,6 +370,30 @@ camera, it has to be given the bus with `-i`, and
 [the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
 says what the library's call does on a host without that camera.
 
+Since
+[unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)
+the NVIDIA application's common library,
+`//src/apps/apps-common:deepstream_apps_common`, is four targets, and a ROCm
+build has three of them. `deepstream_apps_model` is the configuration and bin
+structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
+parsers and the key-file parser. `deepstream_apps_bins` is the helpers and the
+builders of the sample's bins, seventeen sources that make their elements by
+name. The fourth keeps the library's name and NVIDIA's six sources, and a ROCm
+build leaves it out. Of the SDK the two compiled parts call one function,
+`gst_buffer_get_nvds_batch_meta`, which the pinned batch library has. Four
+NVIDIA-only libraries also have a target for their one header that a ROCm
+build can name: `encoder_dimensions_headers`,
+`detector_preprocessing_check_headers`, `hm_gpu_preview_headers` and
+`bf16_engine_headers`. Nothing a ROCm build ships links any of this yet: three
+tests and one test program do, until the one application does at the plan's
+unit 22. `deepstream_apps_parts_test` includes every header of the model and
+the four headers, links both compiled parts as shared objects, parses one
+stream mux group as YAML and as a key file and gives it to
+`hstreamlosslessmux` through the shared helper. `application_header_test`
+compiles `deepstream_app.h` with `configurator.h` behind it.
+`sink_interpolation_parser_test` and `player_analytics_routing_test` needed
+only the parsers and the model, and run on both backends now.
+
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
 Panorama, Laplacian blending, pitched/batched images, and packed RGB10 remapping
@@ -1205,18 +1229,22 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2, 3,
-4, 5 and 10 are built. Units 1 to 3 are the manifest's two kinds of line and
+[the plan](gpu-backend-one-application-plan.md)). Of the plan
+units 1, 2, 3, 4, 5, 6, 7, 9 and 10 are built.
+Units 1 to 3 are the manifest's two kinds of line and
 the tools, fourteen files of the NVIDIA application that are now the pinned
 DeepStream commit's own, and seventeen of its headers that are built on that
 commit's files and say so. With unit 4 nineteen of its configuration parsers
 are built on that commit's files in the same way. With unit 5 thirteen more
 of its sources are, and `WebRtcSignaling.cpp` no longer carries the tag.
-None of the five changes anything an AMD build compiles or runs. With unit
-10 the three libraries the application's four
-shared files call build for both backends, as
-[Implemented paths](#implemented-paths) says of `common:utils`. None of the
-four shared files builds for AMD yet.
+Units 6 and 7 did the same for three more of its sources, which carried no
+notice, and for its two structural configuration files, of which no key or
+value changed. None of the seven changes what an AMD build compiles or does.
+With unit 10 the three libraries the application's four shared files call
+build for both backends, as [Implemented paths](#implemented-paths) says of
+`common:utils`. With unit 9 the application's common library is four targets,
+of which a ROCm build has three: its model, its parsers and its shared bins,
+as the same section says. None of the four shared files builds for AMD yet.
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
 does. The

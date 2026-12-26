@@ -975,7 +975,8 @@ APPS_COMMON_PARSERS = [
 ]
 
 # The helpers every bin builder uses and the builders of the sample's bins,
-# which make their elements by name and call no SDK library.
+# which make their elements by name. Of the SDK's functions they call one,
+# gst_buffer_get_nvds_batch_meta, which both backends have.
 APPS_COMMON_BINS = [
     "NativeSinkSchema.cpp",
     "ProgramTrackColors.cpp",

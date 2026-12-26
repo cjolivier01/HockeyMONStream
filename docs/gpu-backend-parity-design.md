@@ -95,6 +95,26 @@ lacked. Every output an NVIDIA build or a ROCm build made before that is
 byte-identical after it, but for that header's own link in the output tree,
 and six tests of them run on both
 ([unit 10 of the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)).
+The application's common library, one NVIDIA-only target, is four targets
+([unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)):
+its model, its parsers and its shared bins build for both backends, and the
+name it had is NVIDIA's sides, which depend on the three. No source changed.
+Every object an NVIDIA build compiles is the bytes it was, on x86-64 and on
+the Jetson. A link names the library's objects in three groups where it named
+one, so a program that takes objects of more than one group holds them in
+another order: in a development build on x86-64 `hstream-cli` and one test
+fixture, and with a package's link options `hstream-cli`, the desktop and
+`hstream-web-job`; on the Jetson the same two in a development build. No
+plugin differs. Made again from the head's files with the base's command,
+every such output is the base's file byte for byte, and each is the same
+program by symbol. The reference run holds its budget: 77.327 against 77.339
+frames per second in the standard profile and 68.958 against 68.952 in the low
+one on the RTX 4090. On the Jetson it has no number, because master's
+application faults on the GPU there with the reference command
+([Seen along the way](#seen-along-the-way)); with `FAKE` in place of the
+archive base and head ran at 7.868 and 7.799 frames per second, within a noise
+floor of 12.8%. Every output a ROCm build made before is byte-identical after
+it, and four tests of the parts run on both backends.
 Until the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend
 rules and saved sink numbers. The provenance audit admits ten MIT sample
@@ -960,6 +980,22 @@ application replaces both:
   progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
   successful". The next start, with the engine cached, ran. The Jetson Orin
   did the same after a ten-minute build.
+- **On the Jetson the reference run's command faults on the GPU.** Asked for
+  the reference recording's 4K Program archive
+  (`--enable-sinks=ENCODE_PROGRAM_4K_FILE`) on the Jetson AGX Orin,
+  `hstream-cli` at `6994a8a76` makes its first batch, and a few seconds later
+  the kernel logs `sm machine check err` and an MMU fault of a compute client,
+  a write to an address with no mapping, on one of the application's own GPU
+  channels. Every CUDA call after it fails with `cudaErrorLaunchTimeout` and
+  no frame follows. Once the run's stall watchdog ended it after a minute,
+  exit status 88, and it left its claim on the game; once it ended on SIGSEGV
+  in teardown. That is two tries of two, the second after a launch into `FAKE`
+  for one second of video that ran clean, and in both the kernel lists the
+  application, the desktop's two processes and `nvpmodel` on the GPU and
+  nobody else. So the reference run has no number on the Jetson. With `FAKE`
+  in place of the archive the same command ran there eight times for 20 s of
+  video, at 7.7 to 8.8 frames per second, with no GPU error. Which stage
+  writes outside its mapping was not looked for.
 - **The NVIDIA runner's published MP4 carries the working file's clock.** Its
   working container is Matroska, whose tick is a millisecond, and the
   finalizer's stream copy keeps those times: 60 frames of a 60000/1001
