@@ -38,7 +38,7 @@ whether it has one, and a checkout that does not have the commit is refused.
 `git fetch origin <commit>` brings the commit into a checkout that lacks it.
 A checkout is named by the top of its work tree. It is read with its replace
 refs and any grafts file left out, and a git command that fails there stops
-the script and is named.
+the script and is named. So does a git that cannot be started.
 
 --apply is what the build runs. It copies each pinned directory given with
 --copy, and each pinned file given with --file, under OUT, applies the
@@ -316,11 +316,15 @@ def git_ran(where, *arguments, feed=None):
     own objects is left out: replace refs, which --no-replace-objects turns
     off, and a grafts file, which GIT_GRAFT_FILE names. And the repository
     is the one at `where`: the variables that name another to git are not
-    handed on.
+    handed on. A git that cannot be started, as where PATH has none, stops
+    the script with the command and why.
     """
     command = ["git", "--no-replace-objects", "-C", str(where), *arguments]
     environment = {name: value for name, value in os.environ.items() if name not in ELSEWHERE}
-    ran = subprocess.run(command, capture_output=True, input=feed, env={**environment, "GIT_GRAFT_FILE": os.devnull})
+    try:
+        ran = subprocess.run(command, capture_output=True, input=feed, env={**environment, "GIT_GRAFT_FILE": os.devnull})
+    except OSError as error:
+        sys.exit(f"`{' '.join(command)}` could not be started: {error.strerror}. A checkout is read through git, which has to be on PATH")
     return ran.stdout, ran.returncode, f"`{' '.join(command)}` ended with status {ran.returncode}: {ran.stderr.decode('utf-8', 'replace').strip() or 'it said nothing'}"
 
 
@@ -1339,8 +1343,9 @@ def write_all(targets):
     looked at it, it names every file it could not remove, and every
     directory it made that is still there, with what the directory holds:
     one that holds a file it could not remove, one that holds a file put
-    in place, one that is empty and cannot be removed. The failure ends in
-    a message and the count, like any other.
+    in place, one that is empty and cannot be removed. A directory it made
+    that is gone when it comes to remove it is not there to name. The
+    failure ends in a message and the count, like any other.
     """
     changed = []
     for file, data in targets:
@@ -1371,6 +1376,9 @@ def write_all(targets):
         for parent in reversed(made):
             try:
                 parent.rmdir()
+            except FileNotFoundError:
+                # Gone already, by another hand: a directory that is not there is not left behind.
+                continue
             except OSError as error:
                 # A directory made here that stays is named whatever keeps it, with what it holds: a file put in
                 # place, a file named above, a directory named before it. One that holds nothing is named with why

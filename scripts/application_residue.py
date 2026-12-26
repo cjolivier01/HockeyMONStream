@@ -174,8 +174,9 @@ refs and a grafts file are not followed, and the variables that name another
 repository to git are not handed on. A graft of the history, as one made
 for `git blame`, would otherwise put every file's first commit elsewhere. A
 git command that fails stops the script and is named: none is read as an
-empty answer. A shallow clone of this repository is refused, because git
-shows every file as added where the history is cut.
+empty answer. So does a git that cannot be started. A shallow clone of this
+repository is refused, because git shows every file as added where the
+history is cut.
 
 --history is the last commit of the history in which the files came into
 this repository, where the branch read holds that history as one commit: a

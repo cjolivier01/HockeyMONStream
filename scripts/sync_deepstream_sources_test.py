@@ -2177,6 +2177,51 @@ def application(scratch, failures):
     told = [f"{placed / 'old'} could not be put in place", "1 of 2 files were", f"Directories it made are still there: {new.parent} (which holds new)."]
     if any(part not in said for part in told) or "It could not remove" in said or left != ["made", "made/new", "old"] or new.read_text() != "new\n":
         failures.append(f"a rename that fails after a file was put in place in a directory the script made: the script did not name the directory with the file it holds: {said}; {left}")
+    # A directory it made that holds two files put in place is named with both: the third rename fails.
+    pair = scratch / "pair"
+    pair.mkdir()
+    (pair / "old").write_text("as it was before\n")
+    renamed = []
+
+    def third_fails(source, target):
+        renamed.append(pathlib.Path(target).name)
+        if len(renamed) == 3:
+            raise OSError(errno.EIO, "made to fail")
+        rename(source, target)
+
+    os.replace, said = third_fails, "did not stop"
+    try:
+        script.write_all([(pair / "made/one", b"one\n"), (pair / "made/two", b"two\n"), (pair / "old", b"new old\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    finally:
+        os.replace = rename
+    left = sorted(path.relative_to(pair).as_posix() for path in pair.rglob("*"))
+    told = [f"{pair / 'old'} could not be put in place", "2 of 3 files were", f"Directories it made are still there: {pair / 'made'} (which holds one, two)."]
+    if any(part not in said for part in told) or "It could not remove" in said or left != ["made", "made/one", "made/two", "old"]:
+        failures.append(f"a rename that fails after two files were put in place in a directory the script made: the script did not name the directory with both files it holds: {said}; {left}")
+    # A directory it made that is gone when it comes to remove it is not there to name. Here another hand takes
+    # the directory away, with the file written in it, before the rename fails: nothing is left, and nothing is
+    # said to be.
+    away = scratch / "away"
+    away.mkdir()
+    new = away / "made/new"
+
+    def taken_away(source, target):
+        shutil.rmtree(new.parent)
+        raise OSError(errno.EIO, "made to fail")
+
+    os.replace, said = taken_away, "did not stop"
+    try:
+        script.write_all([(new, b"new\n")])
+    except SystemExit as stopped:
+        said = str(stopped)
+    except OSError as error:
+        said = f"ended in {error!r}, and no message"
+    finally:
+        os.replace = rename
+    if f"{new} could not be put in place" not in said or "0 of 1 files were" not in said or "still there" in said or "It could not remove" in said or list(away.iterdir()):
+        failures.append(f"a rename that fails where the directory the script made is gone already: the script named a directory that is not there: {said}; {list(away.iterdir())}")
     # Where a directory it made is removed again, nothing is said of it: the file written in it could not be opened.
     gone = scratch / "gone"
     gone.mkdir()
@@ -2337,6 +2382,18 @@ def application(scratch, failures):
                 failures.append(f"{mode}, with `git {command}` made to fail: the script did not stop with the command, its status and git's words, or it wrote something:\n{output}")
             if "fetch origin" in output and "If the checkout lacks the commit" not in output:
                 failures.append(f"{mode}, with `git {command}` made to fail: the script says that the commit is missing, which git did not say:\n{output}")
+    # No git on the PATH: the script stops with the command it could not start and why, with no traceback, and
+    # writes nothing.
+    nowhere = scratch / "no-git-here"
+    nowhere.mkdir()
+    for mode in ("--compare", "--upstream"):
+        holds, root = pin(f"no-git{mode}")
+        if mode == "--upstream":
+            edit(listed(root), digest(KEPT), "-")
+        before = snapshot(root)
+        code, output = run(holds, mode, str(upstream), environment={"PATH": str(nowhere)})
+        if code != 1 or " rev-parse --show-toplevel` could not be started: No such file or directory" not in output or "which has to be on PATH" not in output or "Traceback" in output or snapshot(root) != before:
+            failures.append(f"{mode}, with no git on the PATH: the script did not stop with the command it could not start, or it wrote something:\n{output}")
     # A git command that fails stops the script and is named: its failure is not read as an empty file. In this
     # checkout the replaced file's object cannot be read, and a refresh that needs it writes nothing.
     broken, _ = checkout(scratch / "broken")
