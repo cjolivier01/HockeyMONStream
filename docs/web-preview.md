@@ -673,12 +673,18 @@ acknowledgment follows it, and what the peer was just sent is still in the
 receiver's playout delay; 250 ms is what the acknowledgment took before while
 frames flowed, when `rtp_gate_pause_presented` waited that long for a push
 that could not return. A peer that was sent nothing lately waits for nothing,
-as before. The endpoint's running time goes on for as long as the drain takes
-and is set back to the pipeline's when it follows. A peer that stays through
-the pause has then been sent a frame up to one interval ahead of the paused
-position, at that frame's own time, and its sender reports' relative clock
-repeats that interval when the pipeline plays again; the mapping between RTP
-time and that clock does not change. The page's next peer starts its own.
+as before. Measured once with the acknowledgment given as soon as the
+transport had drained, 10 to 35 ms after the pause: the last picture was shown
+71 to 94 ms after the acknowledgment, and the page lost nothing, because it
+read the acknowledgment only 145 to 224 ms after it was given. The bound is
+for a page that freezes sooner than that playout delay; shortening it belongs
+with the page's confirmation. The endpoint's running time goes on for as long
+as the drain takes and is set back to the pipeline's when it follows. A peer
+that stays through the pause has then been sent a frame up to one interval
+ahead of the paused position, at that frame's own time, and its sender
+reports' relative clock repeats that interval when the pipeline plays again;
+the mapping between RTP time and that clock does not change. The page's next
+peer starts its own.
 
 Measured with Chrome on the sender's host, twelve Pause/Resume cycles a
 session of a Program preview (59.94 source frames a second, every second one
@@ -686,8 +692,8 @@ previewed: a preview frame is 33.4 ms). Before, the first frame the new peer
 was sent was 100.1 ms of source after the last frame the old peer was sent in
 eleven cycles and 116.8 ms in one: three preview frames, of which 33.4 ms had
 been encoded and never packetized, and each Resume made two requests and two
-IDRs. After, it is 33.4 ms, the next preview frame, in every one of 25 cycles
-in three sessions: each pause's transport went on for 2 to 33 ms after the
+IDRs. After, it is 33.4 ms, the next preview frame, in every one of 37 cycles
+in four sessions: each pause's transport went on for 2 to 34 ms after the
 pipeline had paused and sent the last frame's packets, the acknowledgment came
 251 to 253 ms after the pause as it had before, and each Resume made one
 request and one IDR, the frame itself.
