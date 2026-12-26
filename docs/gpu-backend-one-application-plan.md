@@ -104,7 +104,9 @@ names the header its seam is once the cut is built.
 
 So that two units do not meet anywhere else in this document, five parts
 of it are kept as the plan stood on December 25, 2026, with units 1 to 7
-and 10 built. Each says so where it stands. A unit built after that day,
+and 10 built. Each says so where it stands; the paragraph about the
+measured files says it by the commit it names, `1f95d3794`, which holds the
+plan of that day. A unit built after that day,
 which is units 8, 9 and 11 to 34, leaves them as they are and says what it
 has to say of them in its own section, where the plan was wrong included:
 
@@ -1012,8 +1014,9 @@ Not counted as places:
 
 The table is the plan as it stood on December 25, 2026, with units 1 to 7
 and 10 built. A later unit does not bring it up to date: "today" in it is
-that day, [What is built](#what-is-built) says which units are built since,
-and a built cut's section says what its seam became.
+the day the plan was written, from the code at `a565d5625`,
+[What is built](#what-is-built) says which units are built since, and a
+built cut's section says what its seam became.
 
 | Seam | NVIDIA's side | Calls an AMD side answers | Places to cut, and the unit | On AMD today | Missing on AMD |
 | --- | --- | --- | --- | --- | --- |
