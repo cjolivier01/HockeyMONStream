@@ -54,8 +54,10 @@ header among them
 Sixteen more, all headers, no longer carry the tag since
 [unit 3](gpu-backend-one-application-plan.md#unit-3-rebuild-the-models-headers):
 each is built on a file of that commit and opens with that file's notice.
-The counts below are of the 62 that were tagged before. What the files
-showed by themselves:
+Fifteen more, all configuration parsers, no longer carry it since
+[unit 4](gpu-backend-one-application-plan.md#unit-4-rebuild-the-parsers),
+in the same way. The counts below are of the 62 that were tagged before.
+What the files showed by themselves:
 
 - `src/apps/apps-common/deepstream_app_version.h` stated 7.1.0. It was byte
   for byte 7.1's file. Each later release has that header with its own
@@ -274,8 +276,11 @@ were tagged and four carried no notice. Two lines of them took the pinned
 commit's text, and the report's shares move for those two files alone;
 nothing else below a notice changed. That unit's description lists what
 the history cannot show being written in the nineteen, and beside it the
-first-version lines that the report's measure cannot tell from a release's:
-a line that differs from one only inside a string.
+first-version lines that the report's measure cannot tell from a release's.
+There are five. One differs from a release's line only inside a string and
+two by one token. Two are a test and an assignment that no release has as
+a line; with string contents emptied, each of their tokens stands in a run
+of ten that some file of the pinned commit has.
 Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
 8.0 requires a separate decision. The design's question 1 asks it for the
 application layer. On December 24, 2026 the owner was shown that question

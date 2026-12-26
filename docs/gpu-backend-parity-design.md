@@ -65,8 +65,10 @@ of its outputs do: the changed headers themselves, which the build links
 into its output tree, and the lists of files it writes for three tests.
 Nineteen of its configuration parsers are built on that commit's files in
 the same way. Their notices are longer, so the line numbers that six of them
-print in their messages are twelve or twenty-four larger, and nothing else
-that an NVIDIA build makes changes with them. 22 files
+print in their messages are twelve or twenty-four larger. 34 outputs of an
+NVIDIA build change with the parsers: the 16 objects of those six sources,
+the 12 archives, shared objects and programs that hold one, `hstream-cli`
+among them, and the 6 lists of files of the same three tests. 22 files
 still carry the proprietary tag. Until
 the cutover NVIDIA keeps its launcher and AMD keeps its own, connected to
 the same video-processing elements. The two launchers share the settings-overlay reader, stitcher blend

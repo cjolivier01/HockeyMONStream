@@ -1797,8 +1797,10 @@ Gate: as measured above, on x86-64 and in the Jetson configuration. The
 ROCm set, which compiles none of these yet.
 
 **As built**, on December 25, 2026: one commit for the nineteen, one for
-two lines that took the pinned commit's text, and one for the documents.
-The measures came out as planned. What building it showed:
+two lines that took the pinned commit's text, and one for the documents;
+then, after the unit's first review round, merges of the units below it
+and commits for the documents alone. The measures came out as planned.
+What building it showed:
 
 - **The two comments** are unit 3's. Every one of the nineteen bases opens
   with the same sixteen-line notice but for its years, so every line below
@@ -1820,14 +1822,20 @@ The measures came out as planned. What building it showed:
   home, under `~/.hstream-parity/amdcal/w22/tools/`: `snap.sh`, `line0.sh`,
   `gatecmp4.py`, `objcmp.py`, `who-holds.py`, `actions.py`.
 - **With `__LINE__` fixed** every object of the nineteen is equal by `cmp`
-  at the base and at the head: 44 objects on x86-64 and 42 on the Jetson.
+  at the unit's base, `b1e519341`, and at each of its two commits that
+  change a source, `7996f8b91` and `6c98e3cf5`: 44 objects on x86-64 and
+  42 on the Jetson.
   They are the library's seventeen sources in both forms the build makes,
   the two parsers of `src/apps/hstream-cli` as `hstream-cli` and
   `pipeline_application_test_library` compile them, the YAML parser as
   `stitcher_launch_rotation_test` and `plugin_property_yaml_parser_test`
   compile it, and on x86-64 the two as the manual `configurator_guard`
   compiles them. The option was on the compile line of each and of no
-  other source.
+  other source. No later commit of the unit changes one of the nineteen,
+  and none was built this way. At the merge of unit 3's later head, which
+  rebuilds a header that most of them include, the 42 objects of the
+  nineteen that the normal build of `//...` makes on x86-64 have the
+  hashes they had.
 - **The normal build.** Thirteen of the nineteen print no line number and
   compile to the object they compiled to. Six print one:
   `A/deepstream_config_file_parser.cpp`, the application's two parsers,
@@ -1865,14 +1873,20 @@ The measures came out as planned. What building it showed:
   are 7.1.0's files byte for byte and can have no such line. The other
   four give 5 lines: a test of one more key, two assignments that are the
   sample parser's with another type, and a test and an assignment of the
-  source parser. The unit's description has both lists.
+  source parser. Held token by token against 7.1.0's files of the same
+  names, the first versions add four lines more that neither list shows,
+  because each is a whole line of another parser in every release: the
+  `batch-size` branch of the dsexample parser, and the tests of the
+  detector parser's two `processing-*` branches. The fourth of the four,
+  the sink parser, differs from 7.1.0's file in layout alone. The unit's
+  description has both lists and those four lines.
 - **Earlier only: five lines, and two took the pinned commit's text.**
   `Y/deepstream_tracker_yaml.cpp` set `config->sub_batches = {};`, which
   is 7.1's and 8.0's line; the pinned commit has `= NULL`, and the member
   is a pointer. `Y/deepstream_msgconsumer_yaml.cpp` declared `topicList`
   inside the branch that reads `subscribe-topic-list`, as 7.1 and 8.0 do;
-  the pinned commit declares it at the top of the function. Each was
-  tried by itself: every object of the nineteen stays equal with
+  the pinned commit declares it at the top of the function. Each of the
+  two was tried by itself: every object of the nineteen stays equal with
   `__LINE__` fixed, on x86-64 and on the Jetson, and in a normal build no
   output differs at all between the commit without the two lines and the
   commit with them. The other three stay. The macro
@@ -1890,32 +1904,60 @@ The measures came out as planned. What building it showed:
 - **Nothing reads the line numbers.** The six sources print them in two
   ways: `** ERROR: <function:line>: ...` on standard output, and file,
   line and function into GStreamer's debug log. No file of this
-  repository or of the web service's reads either form, and no test
-  expects one of the messages. The configurator comparison keeps
+  repository or of the web service's reads either form: the first stands
+  in the two files that write it, `A/deepstream_common.h` and
+  `A/deepstream_dsfieldmask.cpp`, and in this paragraph. No test expects
+  one of the messages. The configurator comparison keeps
   `HSTREAM_` records alone, and the calibration failure synthesis looks
   for words in a line and takes no number from it.
 - **Three bases are another text upstream now**, as
-  [Rebuilt on the 9.2 counterpart](#rebuilt-on-the-92-counterpart) says:
-  `src/deepstream_config_file_parser.c` has 6 lines more at the commit
-  upstream's `v9.2.0` names since November 5, 2026, and the application's
-  two parsers 13 each. The other sixteen bases are the same bytes at both,
-  and every line records the pinned commit's file.
+  [Rebuilt on the 9.2 counterpart](#rebuilt-on-the-92-counterpart) says.
+  Upstream has moved the tag `v9.2.0` to `2a77198174`, a commit of
+  November 5, 2026; when it moved the tag, git does not say.
+  `src/deepstream_config_file_parser.c` has 6 lines more at that commit,
+  and the application's two parsers 13 each. The other sixteen bases are
+  the same bytes at both commits, and every line records the pinned
+  commit's file.
+- **A ROCm build** compiles none of the nineteen, and none of its outputs
+  was hashed. Bazel's query of `//...` under ROCm at the unit's base and at
+  its head, with no build, names 12,156 outputs, and 22 of them are made by
+  an action with another definition. Seven belong to each of the three
+  tests that are given the pin's files: two repository mappings, the
+  runfiles tree and its two lists, the test's zip and its licence check.
+  One is the licence check of the pin's file group. No compilation,
+  archive or link is among them.
 - **The licence check of a ROCm build** reads nineteen more files for the
   pin's file group and passes, and refuses the group by name when a
   rebuilt source gets its proprietary notice back. Scratch targets that
   name the nineteen and compile none pass it with the licence check as
   their only action; with the nineteen as they were it names the fifteen
   that were tagged.
+- **What nothing holds** of a rebuilt file, as
+  [unit 3](#unit-3-rebuild-the-models-headers) says of a header, shown
+  here on a parser. With its notice cut down to the SPDX line, `--check`
+  and the pin's test pass and only `--compare` fails. With its second
+  comment cut down to the base's path, or without the sentence on the
+  changes' licence, all three pass. With its comment and its line of the
+  manifest both naming another parser's base, and that base's hash, all
+  three pass. Each of the nineteen is built on the file the residue script
+  finds closest, which is the sample's file of its own name. That was
+  read off the script's output and is kept by review.
 - **The report** states Apache-2.0 as their own notice for nineteen more
   rows, fifteen that were tagged and four that had none, and follows the
   fifteen through the earlier releases now. Two shares move, with the two
   lines: the consumer's parser shares 89% of its runs with its base where
   it shared 86%, and the tracker's 64% for 63%.
-- **Performance.** Thirteen of the nineteen compile to the same object.
-  The other six differ in the value of an immediate that is handed to a
-  function that prints it, in a message's path. Every other output of an
-  NVIDIA build is the file it was, on x86-64 and on the Jetson, so nothing
-  was measured on a GPU.
+- **Performance, and what changes for NVIDIA.** 34 outputs of an NVIDIA
+  build change, the same 34 on x86-64 and on the Jetson: the 16 objects of
+  the six sources that print a line number, the 12 archives, shared objects
+  and programs that hold one, `hstream-cli` among them, and the 6 lists of
+  files of the pin's three tests. In an object, and so in what holds it,
+  what differs is the value of an immediate that is handed to a function
+  that prints it, on the path of a message. Every other output is the file
+  it was, so nothing can run slower or take more memory, and nothing was
+  measured on a GPU. One file a package installs changes too:
+  `LICENSING.md`, which `scripts/make_deb.sh` installs as the package's
+  `copyright`, lists the nineteen.
 
 ## What ships on AMD meanwhile
 

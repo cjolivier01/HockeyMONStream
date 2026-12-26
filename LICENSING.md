@@ -116,7 +116,8 @@ are under this repository's default licence, so the file as a whole is
 each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
 paths are from the root of NVIDIA's repository.
 
-A script holds less of such a file than the file says.
+A script holds less of such a file than the file says, and that is so of
+every file listed here, header and parser alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
 build configuration, holds that the file's first comment states Apache-2.0,
 that the comment after it names the upstream path, and that the proprietary
@@ -126,9 +127,13 @@ is the upstream file's first comment byte for byte and that the recorded hash
 is that file's. Nothing holds the sentence that says HockeyMONStream changed
 the file, or the words about the changes' licence: a second comment cut down
 to the path passes both. Nothing holds that the file named is the right one
-either. Sixteen of the seventeen are built on the file of the pinned commit
+either: a file whose comment and whose line of the manifest both name
+another file of the pinned commit, with that file's hash, passes both.
+Thirty-five of the thirty-six are built on the file of the pinned commit
 that shares the most code with them, by the measure of
-`scripts/application_residue.py`, and that was read off its output by hand.
+`scripts/application_residue.py`, and that was read off its output by hand:
+sixteen of the seventeen headers, and each of the nineteen parsers, whose
+upstream file is also the sample's file of its own name.
 `deepstream_dsfieldmask.h` shares almost none with any file by that measure.
 It is built on the sample header it was written from, which was found by
 reading the two side by side.
