@@ -102,6 +102,7 @@
 #include <QtGui/QPaintEngine>
 #include <QtGui/QPalette>
 #include <QtGui/QResizeEvent>
+#include <QtGui/QScreen>
 #include <QtGui/QShortcut>
 #include <QtGui/QStandardItemModel>
 #include <QtGui/QTextDocument>
@@ -11366,9 +11367,26 @@ void HStreamWindow::showStitchingCalibrationDialog() {
     calibration_detail_ = new QLabel(dialog);
     calibration_detail_->setObjectName("stitchCalibrationDetail");
     calibration_detail_->setWordWrap(true);
+    calibration_detail_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     calibration_detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // The text is one caption line while a calibration runs and a page of
+    // analysis when it fails. A layout gives a word-wrapped label the height
+    // of its text at an unlimited width, one line for each line break, and the
+    // label draws no further: the analysis of a real failed solve, 24 lines
+    // before wrapping, lost its end at this dialog's width. The label is
+    // therefore the content of a view that scrolls, which
+    // fitStitchingCalibrationDialog() gives the height the wrapped text needs,
+    // up to what the screen leaves. Its width hint is ignored: the dialog
+    // keeps its own width whatever the text.
+    calibration_detail_scroll_ = new QScrollArea(dialog);
+    calibration_detail_scroll_->setObjectName("stitchCalibrationDetailScroll");
+    calibration_detail_scroll_->setFrameShape(QFrame::NoFrame);
+    calibration_detail_scroll_->setWidgetResizable(true);
+    calibration_detail_scroll_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    calibration_detail_scroll_->setWidget(calibration_detail_);
+    calibration_detail_scroll_->setFixedHeight(calibration_detail_->fontMetrics().lineSpacing());
     heading_text->addWidget(calibration_headline_);
-    heading_text->addWidget(calibration_detail_);
+    heading_text->addWidget(calibration_detail_scroll_);
     heading->addLayout(heading_text, 1);
     root->addLayout(heading);
 
@@ -11422,10 +11440,25 @@ void HStreamWindow::showStitchingCalibrationDialog() {
     buttons->addWidget(calibration_cancel_button_);
     buttons->addWidget(calibration_ok_button_);
     root->addLayout(buttons);
+    // The buttons keep the first place in the tab order, so the dialog opens
+    // with the keyboard on them as before; the text view, which the keyboard
+    // can scroll, follows.
+    QWidget::setTabOrder(calibration_cancel_button_, calibration_ok_button_);
+    QWidget::setTabOrder(calibration_ok_button_, calibration_detail_scroll_);
+    // A program learns where a compositor put its window only afterwards, and
+    // a failure's analysis still grows while the runner's last lines arrive.
+    // A quarter of a second after the last change a failed dialog that is not
+    // all on the screen is shown again, once.
+    calibration_dialog_placement_ = new QTimer(dialog);
+    calibration_dialog_placement_->setObjectName("stitchCalibrationPlacementTimer");
+    calibration_dialog_placement_->setSingleShot(true);
+    calibration_dialog_placement_->setInterval(250);
+    connect(
+        calibration_dialog_placement_, &QTimer::timeout, this, &HStreamWindow::placeFailedStitchingCalibrationDialog);
 
     connect(calibration_cancel_button_, &QPushButton::clicked, this, [this]() {
       if (calibration_detail_)
-        calibration_detail_->setText("Stopping calibration…");
+        setStitchingCalibrationDetail("Stopping calibration…");
       if (calibration_cancel_button_)
         calibration_cancel_button_->setEnabled(false);
       stopPipeline();
@@ -11469,7 +11502,7 @@ void HStreamWindow::showStitchingCalibrationDialog() {
   apply_state(calibration_headline_, "active");
   const QString start_stage =
       active_calibration_start_stage_.isEmpty() ? QString("input") : active_calibration_start_stage_;
-  calibration_detail_->clear();
+  setStitchingCalibrationDetail({});
   calibration_progress_->setVisible(true);
   calibration_ok_button_->setVisible(false);
   calibration_cancel_button_->setVisible(true);
@@ -11484,9 +11517,146 @@ void HStreamWindow::showStitchingCalibrationDialog() {
   setStitchingCalibrationStage(start_stage, "started", {});
   if (activeRunSkipsRinkMask())
     setStitchingCalibrationStage("rink-mask", "skipped", {});
+  // A calibration starts at the size of its caption, also in a dialog that
+  // last showed a failure's analysis.
+  fitStitchingCalibrationDialog(/*exact=*/true);
   calibration_dialog_->show();
+  keepStitchingCalibrationDialogOnScreen();
   // Let the outer event loop paint the dialog. Dispatching runner output here
   // can reenter calibration completion while its caller holds the config lock.
+}
+
+void HStreamWindow::setStitchingCalibrationDetail(const QString& text) {
+  if (!calibration_detail_ || calibration_detail_->text() == text)
+    return;
+  calibration_detail_->setText(text);
+  // A failure's analysis is fitted exactly. The captions of a running
+  // calibration only ever add lines, so that the dialog does not change its
+  // height as captions of one and two lines alternate.
+  fitStitchingCalibrationDialog(/*exact=*/calibration_dialog_failed_);
+}
+
+void HStreamWindow::fitStitchingCalibrationDialog(bool exact) {
+  QScrollArea* view = calibration_detail_scroll_;
+  if (!calibration_dialog_ || !calibration_detail_ || !view || !calibration_dialog_->layout())
+    return;
+  QDialog* dialog = calibration_dialog_;
+  QLayout* layout = dialog->layout();
+  dialog->ensurePolished();
+  const QScreen* screen = dialog->isVisible() ? dialog->screen() : this->screen();
+  if (!screen)
+    screen = QGuiApplication::primaryScreen();
+  const QRect available = screen ? screen->availableGeometry() : QRect();
+  const QSize before = dialog->size();
+  const bool inside_before = dialog->isVisible() && available.contains(dialog->geometry());
+  // The layout is asked again at each step: rows that were hidden and a view
+  // height that changed count from then on, and a dialog that is not shown has
+  // its children placed without waiting for its resize event. Each time, Qt
+  // also grows the window to the layout's new minimum.
+  const auto arrange = [layout]() {
+    layout->invalidate();
+    layout->activate();
+  };
+  arrange();
+  // Qt sizes a dialog when it is first shown. The text is measured at the
+  // width it will be read at, so a dialog without a size gets that one now.
+  if (!dialog->testAttribute(Qt::WA_Resized)) {
+    dialog->resize(layout->totalSizeHint().expandedTo(dialog->minimumSize()));
+    arrange();
+  }
+
+  const int line = calibration_detail_->fontMetrics().lineSpacing();
+  const int current = view->minimumHeight();
+  const int needed =
+      std::max(line, calibration_detail_->heightForWidth(std::max(1, view->width() - 2 * view->frameWidth())));
+  // What the screen leaves the text: its available height less the window's
+  // decoration and everything in the dialog that is not the text. Before a
+  // window is mapped its decoration is unknown; the main window's, or the
+  // style's title bar, stands in for it.
+  const auto decoration = [](const QWidget* widget) {
+    return widget->frameGeometry().height() - widget->geometry().height();
+  };
+  const int frame = std::max({decoration(dialog), decoration(this), style()->pixelMetric(QStyle::PM_TitleBarHeight)});
+  const int others = layout->totalSizeHint().height() - current;
+  const int room = screen ? available.height() - frame - others : needed;
+  int height = std::min(needed, std::max(room, 3 * line));
+  if (!exact)
+    height = std::max(height, current);
+  // A failure's analysis makes a shown dialog two or three times as high, and
+  // where the dialog is it may not have that room. A program cannot count on
+  // moving its own window: a Wayland compositor places every window itself,
+  // also an X11 program's, and ignores the request, while Qt goes on as if the
+  // window had moved. Such a dialog is taken off the screen before it grows
+  // and shown again at its new size, which Qt centres on the main window and
+  // a compositor gives a place where it fits.
+  bool shown_again = false;
+  if (exact && dialog->isVisible() && screen && height != current) {
+    QRect content = dialog->geometry();
+    content.setHeight(others + height);
+    shown_again = !available.contains(content);
+    if (shown_again)
+      dialog->hide();
+  }
+  if (height != current) {
+    view->setFixedHeight(height);
+    arrange();
+  }
+  const int fitted = layout->totalSizeHint().height();
+  if (exact ? dialog->height() != fitted : dialog->height() < fitted)
+    dialog->resize(dialog->width(), fitted);
+  if (shown_again) {
+    dialog->show();
+    keepStitchingCalibrationDialogOnScreen();
+  } else if (!exact && inside_before && dialog->size() != before) {
+    // A caption that added a line: the dialog goes up by as much where the
+    // window system lets it, unless the operator had already put it partly
+    // off the screen.
+    keepStitchingCalibrationDialogOnScreen();
+  }
+  // The analysis still changes while the runner's last lines arrive, and what
+  // was decided above was decided by where Qt believed the dialog to be.
+  if (exact && calibration_dialog_failed_ && dialog->isVisible() && calibration_dialog_placement_)
+    calibration_dialog_placement_->start();
+}
+
+void HStreamWindow::keepStitchingCalibrationDialogOnScreen() {
+  QDialog* dialog = calibration_dialog_;
+  if (!dialog || !dialog->isVisible())
+    return;
+  const QScreen* screen = dialog->screen();
+  if (!screen)
+    return;
+  // Qt centres the dialog on the main window and keeps it on the screen, not
+  // clear of a panel or a dock, and a caption that adds a line can push the
+  // last row past the edge. Move the dialog the least that brings its content
+  // inside the available area, where the window system lets a program move
+  // its window, and leave it for Qt to centre again the next time it is shown:
+  // an explicit move would otherwise pin it. The content is what is measured:
+  // a compositor's frame can include the shadow it draws around the window.
+  const QRect available = screen->availableGeometry();
+  const QRect content = dialog->geometry();
+  QPoint corner = content.topLeft();
+  corner.rx() -= std::max(0, content.right() - available.right());
+  corner.ry() -= std::max(0, content.bottom() - available.bottom());
+  corner.setX(std::max(corner.x(), available.left()));
+  corner.setY(std::max(corner.y(), available.top()));
+  if (corner == content.topLeft())
+    return;
+  const bool moved = dialog->testAttribute(Qt::WA_Moved);
+  dialog->move(dialog->pos() + corner - content.topLeft());
+  dialog->setAttribute(Qt::WA_Moved, moved);
+}
+
+void HStreamWindow::placeFailedStitchingCalibrationDialog() {
+  QDialog* dialog = calibration_dialog_;
+  if (!dialog || !calibration_dialog_failed_ || !dialog->isVisible())
+    return;
+  const QScreen* screen = dialog->screen();
+  if (!screen || screen->availableGeometry().contains(dialog->geometry()))
+    return;
+  dialog->hide();
+  dialog->show();
+  keepStitchingCalibrationDialogOnScreen();
 }
 
 bool HStreamWindow::beginObservedStitchingCalibration(const QString& reported_stage, bool terminal_failure) {
@@ -11647,7 +11817,7 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
   }
   if (update_detail && calibration_detail_ && !calibration_dialog_failed_ && !pipeline_stop_requested_ &&
       !calibration_waiting_for_playback_restart_)
-    calibration_detail_->setText(message.isEmpty() ? calibration_stage_caption(stage, status) : message);
+    setStitchingCalibrationDetail(message.isEmpty() ? calibration_stage_caption(stage, status) : message);
 }
 
 // Whether a rink-mask pass the runner announces now is the one this window's
@@ -11720,8 +11890,8 @@ void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
       if (calibration_headline_)
         calibration_headline_->setText("Restarting playback…");
       if (calibration_detail_)
-        calibration_detail_->setText(QString("Stitching is ready. Starting playback at %1.")
-                                         .arg(active_iteration_settings_.playback_start_time));
+        setStitchingCalibrationDetail(QString("Stitching is ready. Starting playback at %1.")
+                                          .arg(active_iteration_settings_.playback_start_time));
       if (preview_status_)
         preview_status_->setText("Restarting playback after stitching calibration");
       appendLog("one-pass stitching calibration complete; waiting for continuous playback to restart");
@@ -11743,11 +11913,11 @@ void HStreamWindow::recordStitchingCalibrationDiagnostic(const QString& line) {
   // processing outcome. The complete runtime log remains available.
   (void)calibration_failure_session_.Record(line.toStdString());
   if (calibration_dialog_failed_ && calibration_detail_ && !calibration_failure_message_.isEmpty())
-    calibration_detail_->setText(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
+    setStitchingCalibrationDetail(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
   if ((hypotheses != evidence.rejected_hypotheses() || candidates != evidence.rejected_candidates()) &&
       calibration_detail_ && calibration_pending_ && !calibration_dialog_failed_ && !pipeline_stop_requested_ &&
       !calibration_waiting_for_playback_restart_) {
-    calibration_detail_->setText(
+    setStitchingCalibrationDetail(
         QString(
             "An alignment candidate was rejected safely. Trying another geometry hypothesis or sampled frame "
             "(%1 hypothesis rejection%2, %3 frame-set rejection%4 so far). This fallback search is bounded.")
@@ -11839,7 +12009,7 @@ void HStreamWindow::completeStitchingCalibration() {
     calibration_headline_->setProperty("calibrationState", "complete");
   }
   if (calibration_detail_) {
-    calibration_detail_->setText(
+    setStitchingCalibrationDetail(
         active_run_is_calibration_
             ? "The stitching maps and panorama are ready. Program will validate or build its rink mask when it starts."
             : "The stitched panorama and ice-surface calibration are ready.");
@@ -11918,13 +12088,18 @@ void HStreamWindow::failStitchingCalibration(const QString& message) {
   calibration_headline_->style()->unpolish(calibration_headline_);
   calibration_headline_->style()->polish(calibration_headline_);
   calibration_failure_message_ = message;
-  calibration_detail_->setText(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
   calibration_progress_->setVisible(false);
   calibration_cancel_button_->setVisible(false);
   calibration_ok_button_->setVisible(true);
   calibration_ok_button_->setEnabled(true);
   static_cast<StitchingCalibrationDialog*>(calibration_dialog_)->setCloseAllowed(true);
+  // The analysis comes last, so that the dialog is fitted to it with the rows
+  // a failure shows: the progress bar and Stop have left the layout.
+  setStitchingCalibrationDetail(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
+  fitStitchingCalibrationDialog(/*exact=*/true);
   calibration_dialog_->show();
+  keepStitchingCalibrationDialogOnScreen();
+  calibration_dialog_placement_->start();
   appendLog(QString("stitching calibration failed: %1").arg(message));
 }
 
@@ -13579,7 +13754,7 @@ void HStreamWindow::stopPipeline(bool publish_partial) {
   pending_playback_seek_target_ns_.reset();
   resume_progress_reset_waiting_for_seek_ = false;
   if (calibration_pending_ && calibration_detail_ && !calibration_dialog_failed_)
-    calibration_detail_->setText("Stopping calibration…");
+    setStitchingCalibrationDetail("Stopping calibration…");
 #ifdef Q_OS_UNIX
   const qint64 pid = pipeline_process_->processId();
   const pid_t target = pipeline_uses_process_group_ ? -static_cast<pid_t>(pid) : static_cast<pid_t>(pid);
