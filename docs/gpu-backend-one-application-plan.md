@@ -3403,9 +3403,11 @@ source of the application.
    holds a pipe from the recorder and ends everything the recording started
    when the pipe closes unannounced: a helper in the application's own
    group or in a session of its own, and in a desktop launch an application
-   that refuses SIGTERM or was stopped. What a recorder killed together
-   with its guard can leave all the same, the next recording names and
-   refuses to record beside.
+   that refuses SIGTERM or was stopped. A guard signals a process only if
+   it holds the recording's mark or is in the application's process group,
+   and started no earlier than the guard itself. What a recorder killed
+   together with its guard can leave all the same, the next recording names
+   and refuses to record beside.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,

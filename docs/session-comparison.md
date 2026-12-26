@@ -454,7 +454,7 @@ recorder lists before and after every run and the run only reads.
 | --- | --- | --- |
 | The game's state | `--state` | Copied into the private game before every run |
 | The chapters | `--chapters` | Links in the private game |
-| The models | `--models` | `SCRATCH/run/home/.hstream/models` is a link to it: the alias the application takes for a private home's model store. Without the option the home has no models, and the application fetches what it declares into its own home |
+| The models | `--models` | `SCRATCH/run/home/.hstream/models` is a link to it: the alias the application takes for a private home's model store. Without the option the home has no models: what the application then fetches would go into its own home, which is new for every recording. No recording was made that way |
 | An engine cache | `--tensorrt-cache` | The recorder copies into `SCRATCH/tensorrt` each file of the seed that is missing there or is another by size and time, and leaves what the application added there |
 
 A seed is a directory outside the scratch directory that holds ordinary
@@ -533,7 +533,22 @@ code, so two things act for it:
   whose environment holds the recording's own mark, which the application
   is given and everything it starts inherits. Each is let run, in case it
   was stopped, and told to end; what is left after the grace, five seconds
-  at most, is killed. Then the guard goes.
+  at most, is killed. Then the guard goes. A guard that dies before its
+  recorder takes nothing with it: the recorder goes on, ends its
+  application itself and writes the recording.
+
+**A guard signals a process only if it holds the recording's mark or is in
+the application's process group, and started no earlier than the guard
+itself.** The two halves rest on different things: the first on a list the
+tool makes from `/proc`, the second on the kernel's own word for when a
+process started. Nothing a recording starts is older than its guard, which
+is started before the application. So a process that was there before the
+recording gets no signal from the guard, whatever a list says of it; and
+the recorder, where it ends what the application left in a session of its
+own, is held to the same moment. A case gives the sweep a list that names a
+process older than the guard, and one that holds the mark in earnest and is
+older, and each is left as it was: not let run, not told to end, not
+killed.
 
 What a killed recorder leaves:
 
@@ -1278,6 +1293,12 @@ way, the item says how.
   and in a desktop launch an application that refuses SIGTERM or was
   stopped. The next recording names what an earlier one left running on its
   game, and refuses to record beside it.
+- **Whether a process that started while a recording ran is the
+  recording's.** What the guard and the recorder signal is on a list and no
+  older than the guard. A process that was there before the recording is
+  held out by its age, whatever the list says. One of the same account that
+  started while the recording ran is held out by the list alone: by the
+  mark in its environment, its process group or its parent.
 - **A first picture after a switch of channels, on the RTX 4090.** There the
   renderer of the channel a command switches to fails every time under the
   recorder's windows, so a recording holds `activated`, the branch's caps
@@ -1427,7 +1448,7 @@ what:
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
 | The seventh | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and that round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, what a refusal says, and three lines of the text `schema` prints, none of which is in a recording |
-| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below |
+| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
