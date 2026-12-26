@@ -5,6 +5,7 @@ import contextlib
 from fractions import Fraction
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -107,21 +108,26 @@ class EncodingTest(unittest.TestCase):
 
   def test_padded_audio_has_an_end_past_the_shorter_video_before_ffmpeg_7_1(self):
     # FFmpeg 6.1 and 7.0 do not stop for -shortest while the padded audio has no end: for an FFmpeg before 7.1 the
-    # command gives the padding one. It is past the video's own, so that -shortest still ends the output there, on
-    # a whole picture. From FFmpeg 7.1 on the command is the one it was.
+    # command gives the padding one where no duration does. It is past the video's own, so that -shortest still
+    # ends the output there, on a whole picture. From FFmpeg 7.1 on, and with a duration, the command is the one
+    # it was.
     left, right = side.probe(self.left), side.probe(self.right)
     margin = side.PADDING_PAST_THE_VIDEO
     # FFmpeg 6.1 cuts the audio back to the video's end only within the ten seconds its -shortest buffers.
     self.assertGreaterEqual(margin, 1)
     self.assertLess(margin, 10)
 
+    asked = []
+
     def limit(*options, videos=(left, right), version=(6, 1)):
       arguments = side.parse_args([str(self.left), str(self.right), str(self.directory / "dry.mp4"),
                                    "--encoder", "cpu", "--dry-run", *options])
       printed = io.StringIO()
       with mock.patch.object(side, "probe", side_effect=list(videos)), \
-           mock.patch.object(side, "ffmpeg_version", return_value=version), contextlib.redirect_stdout(printed):
+           mock.patch.object(side, "ffmpeg_version", return_value=version) as read, \
+           contextlib.redirect_stdout(printed):
         side.run(arguments)
+      asked.append(read.call_count)
       command = shlex.split(printed.getvalue().splitlines()[-1])
       self.assertIn("-shortest" if "-an" not in command else "-an", command)
       return float(command[command.index("-t") + 1]) if "-t" in command else None
@@ -134,10 +140,14 @@ class EncodingTest(unittest.TestCase):
     # The left clip is two seconds of video with half a second of audio, the right one three seconds without any.
     ends_at(2 + margin)
     ends_at(1.5 + margin, "--start", "0.5")
-    # A duration that ends sooner is the end, as before.
+    # A duration is the end, as before, whether it ends sooner than the padding would or later: the command
+    # returns with it, and the padding's end would cut the pictures of an input whose probed end is short. The
+    # version is not asked for then.
+    del asked[:]
     ends_at(1, "--start", "0.5", "--duration", "1")
     ends_at(2.5, "--duration", "2.5")
-    ends_at(2 + margin, "--duration", "500")
+    ends_at(500, "--duration", "500")
+    self.assertEqual(asked, [0, 0, 0])
     # The shorter video counts whichever side it is on, and whichever side has the audio.
     ends_at(2 + margin,
             videos=(side.Video(64, 48, Fraction(10), True, 3.0), side.Video(32, 48, Fraction(10), False, 2.0)))
@@ -157,8 +167,9 @@ class EncodingTest(unittest.TestCase):
       self.assertIsNone(limit("--start", "0.5", version=version))
       self.assertEqual(limit("--duration", "500", version=version), 500)
       self.assertEqual(limit("--duration", "1", version=version), 1)
-    for version in ((7, 0), (6, 1), (5, 1), (4, 4)):
+    for version in ((7, 0), (6, 1), (6, 0), (5, 1), (4, 4)):
       self.assertEqual(limit(version=version), 2 + margin)
+      self.assertEqual(limit("--duration", "500", version=version), 500)
 
   def test_ffmpeg_version_reads_the_version_line(self):
     for line, version in (
@@ -174,8 +185,19 @@ class EncodingTest(unittest.TestCase):
         ("ffmpeg version N-112345-gabcdef0123 Copyright (c) 2000-2026", None),
         ("ffmpeg version 2026-11-30-git-0123456789-full_build-www.gyan.dev Copyright (c) 2000-2026", None),
         ("", None)):
-      with mock.patch.object(side.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, line + "\n", "")):
+      # The lines after the first carry other versions: the compiler's and each library's.
+      output = line + ("\nbuilt with gcc 13 (Ubuntu 13.2.0-23ubuntu4)\nconfiguration: --prefix=/usr"
+                       "\nlibavutil      58. 29.100 / 58. 29.100\nlibavcodec     60. 31.102 / 60. 31.102\n")
+      with mock.patch.object(side.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0, output, "")) as asked:
         self.assertEqual(side.ffmpeg_version(), version, line)
+      self.assertEqual(asked.call_args.args[0], ["ffmpeg", "-version"])
+    # A build whose configuration line is not UTF-8 is read all the same.
+    fake = self.directory / "ffmpeg"
+    fake.write_text("#!/bin/sh\nprintf 'ffmpeg version 6.1.1-3ubuntu5\\nconfiguration: --prefix=/caf\\351\\n'\n")
+    fake.chmod(0o755)
+    with mock.patch.dict(os.environ, {"PATH": f"{self.directory}{os.pathsep}{os.environ['PATH']}"}):
+      self.assertEqual(side.ffmpeg_version(), (6, 1))
 
   def test_the_last_picture_stays_when_the_audio_cannot_end_on_it(self):
     # 153 pictures at 60000/1001 end between two samples of 48 kHz audio. An output ended at the audio's last
