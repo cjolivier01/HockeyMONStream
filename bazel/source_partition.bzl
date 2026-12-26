@@ -15,14 +15,27 @@ list in the BUILD file: a source put into one rule beside the list the others
 are made from is seen. A rule whose `srcs` is not a plain list stops the load
 too, because a `select` would hide what a configuration compiles; with plain
 lists what is written is what every configuration compiles, a configuration
-that leaves the rule out included.
+that leaves the rule out included. A `select` with a default alone is not
+such a rule: Bazel hands a macro its list, which is read like any other.
+
+It reads the rules it is told of and no others: a copy of a source in a rule
+that `parts` does not name is not seen. And it holds each source to one rule,
+not to the right one: which rule a source belongs in is the caller's
+statement.
 
 It is a check at load time and not a test because the two ways to read
 configured targets in a test both cost more than they hold. A rule that takes
-its dependencies' `srcs` needs an aspect, and one aspect in the build makes
-`bazel cquery`'s rdeps answer with every rule for the targets it touches and
-for everything below them. A genquery loads every branch of every `select`
-below its scope, an SDK that the host does not have among them.
+its dependencies' `srcs` needs an aspect, and an aspect in the build changes
+what `bazel cquery 'rdeps(//..., TARGET)'` answers for the targets it touches
+and for everything below them: with such a test in the build the query named
+516 tests and programs for one library under ROCm where four reach it, and
+652 under CUDA where 78 do. The ROCm number is of a query asked with the
+configuration's options written out, without the aspect `--config=rocm` has
+of its own, the licence check's. With that aspect the query names 658 for the
+same library with no such test in the build, and so does a query without it
+asked of a Bazel server that has answered one with it. `--noinclude_aspects`
+gives the four. A genquery loads every branch of every `select` below its
+scope, an SDK that the host does not have among them.
 """
 
 def source_partition(parts, sources):

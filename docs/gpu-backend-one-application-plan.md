@@ -1944,7 +1944,8 @@ What building it showed, for the units that use the same measures:
   thirteen are untagged now, so the report follows them through the earlier
   releases: each has all of its runs in its counterpart in all four.
 - **The licence check of a ROCm build reads the fourteen.** The pin's file
-  group names them for its tests, and no other ROCm target does. The check
+  group names them for its tests, and no other ROCm target did until
+  [unit 9](#unit-9-split-deepstream_apps_common). The check
   passes because they no longer carry the tag, and it refuses the group by
   name when a tagged file is put back.
 - **What could change a replaced file.** Nothing in the repository rewrites
@@ -3461,9 +3462,10 @@ and an order of `deps` that gave the library's back would have a part name
 targets whose headers it does not include. The options are the library's, word
 for word: the parts keep its `copts`. Without them the 68 objects are the same
 bytes today; they stay, so that a moved source's line differs only by what the
-split takes from it. Each of the 68 objects is the bytes it was, and each
-dependency file names the headers it named, the model's under the model's
-directory.
+split takes from it. Each of the 68 objects is the bytes it was. Each of the
+68 dependency files names the files it named, in the order it named them, once
+the model's directory is read as the library's: 68 of 68 on x86-64 and 68 of
+68 on the Jetson.
 
 **The build file holds the rules' sources.** The three source lists are named
 once, and under the three rules that hold sources the build file calls
@@ -3475,14 +3477,44 @@ definitions, and nothing asks for a source that defines no symbol, as
 `NativeSinkSchema.cpp` defines none. It reads the rules and not the lists, so
 a source put into one rule beside its list stops the load too, and it reads
 them on either backend, the old label included, which a ROCm build loads and
-leaves out. A `select` in one of the three `srcs` stops the load, because it
-would hide what a configuration compiles. It is a check at load time and not a
-test, for what the two ways to read configured targets in a test cost. A rule
-that takes its dependencies' `srcs` needs an aspect, and with that aspect in
-the build `bazel cquery`'s `rdeps` answered with every test for the parts and
-for everything below them: 516 for the model under ROCm, where four reach it.
-Bazel's `genquery` loads every branch of every `select` below its scope, the
-installed SDK's among them, and stops on a ROCm host, which has no SDK.
+leaves out. A `select` of two branches in one of the three `srcs` stops the
+load, because it would hide what a configuration compiles. One with a default
+alone does not: Bazel hands the macro its list, and the check reads that list
+as it reads any other.
+
+It is a check at load time and not a test, for what the two ways to read
+configured targets in a test cost. A rule that takes its dependencies' `srcs`
+needs an aspect, and an aspect in the build changes what
+`bazel cquery 'rdeps(//..., TARGET)'` answers. A test with such a rule was
+written first, and with it in the build the query named 516 tests and programs
+for the model under ROCm, where four reach it, and as many for a library below
+the parts; under CUDA it named 652 where 78 reach the model. The ROCm number
+is of the query as this unit's lists of dependents ask it, with ROCm's options
+written out and without the aspect that `--config=rocm` has of its own, the
+licence check's. Asked with `--config=rocm` as `.bazelrc` writes it, the query
+names 658 tests and programs for the model at the head as well, 1,633 labels
+in all where 7 reach it, and so does a query without that aspect when it is
+asked of a Bazel server that has answered one with it. `--noinclude_aspects`
+gives the four each time. Bazel's `genquery` loads every branch of every
+`select` below its scope, the installed SDK's among them, and stops on a ROCm
+host, which has no SDK.
+
+**What no check holds of the split.** Which list a source is in: the three
+lists are the statement of which source is shared, and there is nothing to
+hold a statement to. A shared source moved to NVIDIA's list is still in the
+`srcs` of exactly one rule, so the package loads, and the old label links all
+three rules, so a program that links it has the source either way. Under ROCm
+each of the 34 was moved so in turn. For nine the tests of the parts stop at a
+name the moved source defines: `deepstream_config_yaml.cpp`,
+`deepstream_msgconv_yaml.cpp`, `deepstream_sink_yaml.cpp`,
+`deepstream_streammux_yaml.cpp`, `deepstream_config_file_parser.cpp`,
+`ProgramTrackColors.cpp`, `deepstream_common.cpp`, `deepstream_streammux.cpp`
+and `deepstream_video_converter.cpp`. For the other 25, twelve parsers and
+thirteen bins, the package loads and the tests pass, and
+`deepstream_dsexample.cpp` so moved passes the check of the target kinds as
+well. And a copy: `source_partition` reads the rules it is told of, so a
+source compiled by a fourth rule as well as by its part loads. Taken out of
+its part for that rule it does not.
 
 **Four header targets.** `encoder_dimensions_headers`,
 `detector_preprocessing_check_headers` and `hm_gpu_preview_headers` in
@@ -3527,18 +3559,20 @@ the SHA-256 they had, each in the target that compiles it now, and so has
 every other object. On x86-64 8,672 of the base's 8,923 outputs are
 byte-identical, and 136 stand under another name: the 34 moved sources'
 objects and dependency files. What differs is 115: 72 lists of a target's
-files; the library's two archives and its shared object with the build's link
-to it, which hold 6 of the 40 objects where they held all; and 37 linked
-programs. A link names the library's objects as one group in the order of its
-sources, which is alphabetical. By part that order is fifteen runs, so no
-split by what a source is keeps it, and a split that kept it would be fifteen
-targets chained. The head names the same objects in three groups. Where a
-program's objects keep their order it is the same bytes: in a development
-build the desktop and `hstream-web-job` are. `hstream-cli` is not, nor is one
-test fixture; 33 tests that load the library as a shared object name two more,
-and the two tests this unit edits name a part where they named the library.
-With a package's link options, which give the linker archives, `hstream-cli`,
-the desktop and `hstream-web-job` differ. No plugin differs either way.
+files; the dependency files of the two tests this unit edits, which name the
+model's directory; the library's two archives and its shared object with the
+build's link to it, which hold 6 of the 40 objects where they held all; and 37
+linked programs. A link names the library's objects as one group in the order
+of its sources, which is alphabetical. By part that order is fifteen runs, so
+no split by what a source is keeps it, and a split that kept it would be
+fifteen targets chained. The head names the same objects in three groups.
+Where a program's objects keep their order it is the same bytes: in a
+development build the desktop and `hstream-web-job` are. `hstream-cli` is not,
+nor is one test fixture; 33 tests that load the library as a shared object
+name two more, and the two tests this unit edits name a part where they named
+the library. With a package's link options, which give the linker archives,
+`hstream-cli`, the desktop and `hstream-web-job` differ. No plugin differs
+either way.
 
 Each of the 40 linked or archived outputs that differ on x86-64 was made again
 from the head's files with the base's command, the moved objects taken from
@@ -3618,13 +3652,15 @@ run: with `FAKE` in place of the 4K archive and the cropper's scoreboard off,
 20 s of video three times a side gave 7.868 against 7.799 frames per second,
 which `compare` holds, with noise floors of 12.8% and 11.8% on a host that
 other work shares. It cannot show a loss under that floor, and it shows
-nothing of the encoder. The CUDA suite ran at the unit's first cut: 429 of 430
-tests pass, and `runtime_worker_test` missed a time limit once beside other
-builds, passes alone three times, and its outputs are the base's bytes. No
-suite was run at the base, so that one test is held by those two facts and not
-by a base's result. It stands for this head because every test program but
-three is that commit's file, byte for byte, and the three, tests of the parts,
-were run again. The target kinds hold in both configurations.
+nothing of the encoder. The Jetson's half of the rule is owed: the reference
+run is made there, base and head of this unit, once master's program no longer
+faults. The CUDA suite ran at the unit's first cut: 429 of 430 tests pass, and
+`runtime_worker_test` missed a time limit once beside other builds, passes
+alone three times, and its outputs are the base's bytes. No suite was run at
+the base, so that one test is held by those two facts and not by a base's
+result. It stands for this head because every test program but three is that
+commit's file, byte for byte, and the three, tests of the parts, were run
+again. The target kinds hold in both configurations.
 
 **The measure for AMD.** Built the same way under ROCm, with
 `hstream-cli-streaming` beside `//...`, the base from nothing in an empty
@@ -3644,6 +3680,33 @@ Not done here: none of the four shared files builds for AMD;
 `deepstream_dsfieldmask.cpp` stays in NVIDIA's target until its cuts. Nothing
 a ROCm build ships links the parts. The converter's default and the sample
 features' refusal by name are units 15 and 13.
+
+#### What unit 22 has to do with these targets
+
+Unit 22 links the application for AMD. These targets ask four things of it.
+
+1. Name the model beside the parts. `deepstream_apps_parsers` and
+   `deepstream_apps_bins` take the model as `implementation_deps`, so a target
+   that names a part gets its objects and none of its headers. The AMD
+   application's target names `deepstream_apps_model` with them, as the tests
+   of the parts do.
+2. Keep NVIDIA's branch on the old label. `deepstream_apps_common` publishes
+   the 31 headers under its own name and names the library's 39 dependencies
+   in the library's order behind the two parts, which is what leaves every
+   compile line of an NVIDIA dependent as it was. An NVIDIA target that named
+   the model and the parts in its place would be compiled by other lines, as
+   the two tests this unit edits are.
+3. Give a source that one backend compiles a rule of its own, with that
+   backend's kind, and name the rule to `source_partition` as one more part,
+   as the old label is the rule of NVIDIA's six. The check takes any number of
+   rules. It refuses a `select` of two branches in the `srcs` of any of them,
+   and a new `deepstream_*.cpp` of this directory, or a new source under
+   `deepstream-yaml/`, that is in none of them, so a `select` inside one of
+   the three needs the check changed first.
+4. Publish `UriPlaylistDiscovery.h` from a target a ROCm build can name before
+   a file both backends compile includes it. It is the old label's alone: the
+   model publishes the other thirty, and today only the source bin and its
+   test include it.
 
 ### Unit 10: three fenced libraries
 
