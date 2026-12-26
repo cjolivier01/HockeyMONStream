@@ -605,6 +605,20 @@ cc_test(
     deps = cuda_dependencies("deepstream_sample_features_test", HSTREAM_CLI_DEPS, testonly = True),
 )
 
+# The built hstream-cli holds NVIDIA's side of the sample features' seam: the application links
+# without DeepStreamSampleFeatures.cpp, and its hooks then do nothing in silence, which neither
+# test above would see, since both compile the sources themselves. Reads the program's symbols.
+py_test(
+    name = "sample_features_in_program_test",
+    size = "small",
+    srcs = ["SampleFeaturesInProgramTest.py"],
+    main = "SampleFeaturesInProgramTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
 cc_test(
     name = "telemetry_configuration_test",
     srcs = ["TelemetryConfiguration.h", "TelemetryConfigurationTest.cpp"],
