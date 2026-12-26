@@ -147,6 +147,43 @@ int main(int argc, char** argv) {
       QTest::qWait(10);
     return condition();
   };
+  // "Check map again" checks a saved map against the game's completed
+  // calibration: without one the button is disabled and says what to do first.
+  {
+    QTemporaryDir game;
+    RinkFramingControls plain;
+    auto* check = plain.findChild<QPushButton*>("rinkFramingCheckMap");
+    const QString reason = "Complete and save stitching calibration before checking its rink map.";
+    const auto save_settings = [&](const QByteArray& text) {
+      QFile file(game.filePath("_hockeymon/config.yaml"));
+      return QDir().mkpath(game.filePath("_hockeymon")) && file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+          file.write(text) == text.size();
+    };
+    bool follows = check && !check->isEnabled() && check->toolTip() == reason;
+    plain.setGameDirectory(game.path());
+    follows = follows && !check->isEnabled() && check->toolTip() == reason;
+    follows = follows && save_settings("hstream_ui: {stitching_calibration: {status: pending, stale_from: canvas}}\n");
+    plain.refreshCheckAvailability();
+    follows = follows && !check->isEnabled() && check->toolTip() == reason;
+    follows = follows && save_settings("hstream_ui: {stitching_calibration: {status: complete}}\n");
+    plain.refreshCheckAvailability();
+    follows = follows && check->isEnabled() && check->toolTip().isEmpty();
+    follows =
+        follows && save_settings("hstream_ui: {stitching_calibration: {status: pending, stale_from: rink-mask}}\n");
+    plain.refreshCheckAvailability();
+    follows = follows && check->isEnabled() && check->toolTip().isEmpty();
+    // The settings file is one of the files the widget watches for its map.
+    follows = follows && save_settings("hstream_ui: {stitching_calibration: {control_points: 450}}\n") &&
+        wait([&] { return !check->isEnabled(); }) && check->toolTip() == reason;
+    follows = follows && save_settings("hstream_ui: {stitching_calibration: {status: complete}}\n") &&
+        wait([&] { return check->isEnabled(); });
+    plain.setGameDirectory(QString());
+    follows = follows && !check->isEnabled() && check->toolTip() == reason;
+    if (!follows) {
+      std::cerr << "Check map again must follow the game's saved calibration\n";
+      return 1;
+    }
+  }
   // Use the real loader for an absent map: a background readiness check must
   // not acquire/create calibration locks just to report that no map was saved.
   {
