@@ -37,10 +37,10 @@ expect_equal() {
 # scratch_directory: makes a directory of this test's own with mktemp -d and
 # names it in scratch_made, resolved as readlink -f gives it.  It fails and
 # names nothing unless what mktemp printed is a directory named tmp.* in
-# ${TMPDIR:-/tmp} that is no link and is empty, and readlink -f gives that
-# same directory back by an absolute name.  A test removes what this names
-# when it ends, and with uutils coreutils readlink -f of an empty name is the
-# current directory.
+# ${TMPDIR:-/tmp} that is no link and shows nothing in it, and readlink -f
+# gives that same directory back by an absolute name.  A test removes what
+# this names when it ends, and with uutils coreutils readlink -f of an empty
+# name is the current directory.
 scratch_directory() {
   local made resolved same=1
   made="$(mktemp -d)" || return 1
@@ -61,10 +61,10 @@ scratch_directory() {
   scratch_made="${resolved}"
 }
 
-# remove_scratch_directory DIRECTORY: removes the directory scratch_directory
-# made in this run, when DIRECTORY is that directory by whatever name, and it
-# is still a directory and no link.  It never removes the current directory
-# or one that holds it, and removes nothing where it cannot tell.
+# remove_scratch_directory DIRECTORY: removes what bears the name that
+# scratch_directory recorded in this run, when DIRECTORY is that directory by
+# whatever name and it is a directory and no link.  It never removes the
+# current directory or one that holds it, and nothing where it cannot tell.
 remove_scratch_directory() {
   local made="${scratch_made:-}" above
   [[ "${1:-}" -ef "${made}" ]] || return 0

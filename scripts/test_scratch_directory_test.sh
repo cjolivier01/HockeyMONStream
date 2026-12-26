@@ -13,9 +13,10 @@
 # text.  This holds three things.
 #
 # 1. The text.  The directory comes from scratch_directory alone, the test
-#    ends with a message of its own where that fails, one EXIT trap concerns
-#    the directory and it is the second function's, and no rm of the test's
-#    own names the directory.
+#    ends with a message of its own where that fails, the one EXIT trap that
+#    names the directory's variable is the second function's, and no rm of
+#    the test's own names that variable by itself.  A trap set through
+#    another function, and an rm of "${VAR}/" or "${VAR:?}", are not seen.
 # 2. The two functions, taken out of each test's text.  They are given a
 #    mktemp and a readlink that answer wrongly in one way at a time, and
 #    directories that are not theirs to remove.  There rm writes down what it
@@ -26,7 +27,8 @@
 #    readlink of the test's own scratch_directory answers wrongly.  The test
 #    has to end with its own message and leave the marker and the directories
 #    beside it as they were.  This half needs dpkg-deb and dpkg-query: without
-#    them the three tests make no directory.
+#    them none of the three reaches the lines that make its own directory,
+#    though deploy_test.sh still makes directories at older places.
 #
 # Everything here happens in a directory this test makes for it.  Do not start
 # one of the three by hand from a checkout to see the same.
@@ -93,13 +95,16 @@ for test_script in "${tests[@]}"; do
   directory_variable="$(sed -n 's/^ *\([a-z_]*\)="${scratch_made}"$/\1/p' "${test_script}")"
   [[ -n "${directory_variable}" && "${directory_variable}" != *$'\n'* ]] \
     || fail "${name} no longer takes one directory from scratch_made: '${directory_variable}'"
-  # One EXIT trap concerns that directory, and it is the second function's.
+  # Of the EXIT traps that name that variable, scratch_made or the second
+  # function, there is one, and it is the second function's.  A trap set
+  # through another function is not seen.
   traps="$(grep -E '^[[:space:]]*trap[[:space:]].*EXIT' "${test_script}" \
     | grep -E "remove_scratch_directory|scratch_made|\\\$\\{?${directory_variable}([^[:alnum:]_]|\$)" | sed 's/^ *//' || true)"
   [[ "${traps}" == "trap 'remove_scratch_directory \"\${${directory_variable}}\"' EXIT" ]] \
     || fail "${name} has other EXIT traps for \${${directory_variable}} than the one through remove_scratch_directory: ${traps:-none}"
-  # No rm names the directory itself, however it is spelled.  An rm of
-  # something inside it is the test's own business.
+  # No rm names the variable by itself, braced or not and quoted or not.  An
+  # rm of something inside it is the test's own business, so "${VAR}/" is not
+  # seen, and neither is "${VAR:?}".
   own_rm="$(grep -nE "(^|[^[:alnum:]_])rm[[:space:]]+([^;|&]*[[:space:]])?[\"']?\\\$\\{?(${directory_variable}|scratch_made)\\}?[\"']?([[:space:];|&')]|\$)" \
     "${test_script}" || true)"
   [[ -z "${own_rm}" ]] || fail "${name} removes \${${directory_variable}} with an rm of its own: ${own_rm}"
@@ -283,6 +288,10 @@ done
 # ---------------------------------------------------------------------------
 # 3. Each test itself.
 
+# Without dpkg-deb and dpkg-query none of the three reaches the lines that
+# make its own directory: two end before them and deploy_test.sh passes that
+# part by.  It still makes directories at older places, so "they make no
+# directory" in the line below is short for that.
 if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
   echo "test_scratch_directory_test: SKIPPING the three tests' own runs: without dpkg-deb and dpkg-query they make no directory" >&2
   echo "test_scratch_directory_test: PASS (the text and the two functions)"
