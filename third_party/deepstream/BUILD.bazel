@@ -30,12 +30,22 @@ HEADER_DEFINITIONS = ["CUstream_st=ihipStream_t"]
 # SHARED_PATCHES; the manifest lists all five.
 PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 
+# The application's files that MANIFEST holds to the pinned commit where they
+# stand, each by its label: one for every `replaces` and `rebuilt` line. The
+# check reads such a file from the repository's root, and a test finds there
+# only what it is given, so the list is part of the pin's files below. The
+# check refuses a line whose file is not listed here, and a file listed here
+# that no line names. A file named here is exported by its own package. None
+# yet.
+APPLICATION_FILES = []
+
 # Read by scripts/sync_deepstream_sources.py --check: everything here, and what
-# lives elsewhere. That is the shared patches, the files this one loads, and
-# the installed SDK's build file, which is the NVIDIA build's side.
+# lives elsewhere. That is the shared patches, the application's files the
+# manifest holds, the files this one loads, and the installed SDK's build
+# file, which is the NVIDIA build's side.
 filegroup(
     name = "pin",
-    srcs = glob(["**"]) + SHARED_PATCHES + [
+    srcs = glob(["**"]) + SHARED_PATCHES + APPLICATION_FILES + [
         "//bazel:backend.bzl",
         "//bazel:deepstream_mux.bzl",
         "//buildfiles/third_party:deepstream.BUILD",
