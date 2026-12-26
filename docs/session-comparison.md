@@ -745,10 +745,14 @@ way, the item says how.
   it.
 - **Order against other threads, inside a lane's bounds**, and which
   camera's end reached the mux first. A size report that moved within the
-  video stage passes.
+  video stage passes. A unit that moves the code which prints a lane's
+  record reads that record's place in its two outputs, by the line numbers
+  `normal` and `compare` give.
 - **What is not printed.** A wrong crop with the same records passes. So
   does the detector's recovery after a seek, whose one text is dropped, and
-  the accounting of a pause, which has no record.
+  the accounting of a pause, which has no record. What a change does that
+  nothing prints is shown by a test of that code, or by a record the unit
+  adds and classifies.
 - **A line no rule keeps.** It is not compared. `compare` lists the ones
   only one side prints, and the unit explains each.
 - **What a run leaves in the places the recorder does not read**: the
@@ -777,7 +781,8 @@ way, the item says how.
   starts, the routes and layers answer, and nothing is presented. The web
   repository's presentation tests hold a peer.
 - **More crashes of the kind the table knows**, as the section above says.
-- **AMD.** The sessions are the NVIDIA application's.
+- **AMD.** The sessions are the NVIDIA application's. The AMD launcher has
+  its own lifecycle tests.
 - **What no session does.** Every session plays a saved, calibrated game
   from its two cameras' files. None runs a calibration, a rotation during
   Play, the scoreboard's selector, a recording of telemetry or a managed
