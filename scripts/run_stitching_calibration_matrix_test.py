@@ -403,14 +403,16 @@ class ProcessGroupTest(unittest.TestCase):
               pass
 
   def test_a_failure_after_the_pipeline_started_stops_it_and_restores_the_handlers(self) -> None:
-    # The matrix starts two watchdog threads once the pipeline runs. One that cannot be started must not leave the
-    # pipeline running, the forwarding handlers in place, or a signal that waited meanwhile unanswered.
-    for waiting_signal in (None, signal.SIGINT):
-      with self.subTest(waiting_signal=waiting_signal), tempfile.TemporaryDirectory(
+    # The matrix starts two watchdog threads once the pipeline runs. One that cannot be started, the first or the
+    # second, must not leave the pipeline running, the forwarding handlers in place, or a signal that waited
+    # meanwhile unanswered, whether it came while the pipeline was being started or after.
+    cases = [(thread, waiting) for thread in ("matrix-timeout", "matrix-resource-watchdog")
+             for waiting in (None, "start", "popen")]
+    for failing_thread, waiting in cases:
+      with self.subTest(failing_thread=failing_thread, waiting=waiting), tempfile.TemporaryDirectory(
           prefix="matrix-start-failure-test-"
       ) as root_text:
         root = Path(root_text)
-        waiting_number = None if waiting_signal is None else int(waiting_signal)
         pipeline = root / "pipeline"
         pipeline.write_text("#!/bin/sh\ntrap 'exit 0' INT TERM\nwhile :; do sleep 0.1; done\n", encoding="utf-8")
         pipeline.chmod(0o700)
@@ -431,17 +433,21 @@ class ProcessGroupTest(unittest.TestCase):
                 import threading
                 sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
                 import run_stitching_calibration_matrix as matrix
+                # Whatever this process was started with: a background job has SIGINT ignored.
+                signal.signal(signal.SIGINT, signal.default_int_handler)
                 started = []
                 class Recorded(subprocess.Popen):
                     def __init__(self, *arguments, **keywords):
                         super().__init__(*arguments, **keywords)
                         started.append(self.pid)
+                        if {waiting!r} == "popen":
+                            os.kill(os.getpid(), signal.SIGINT)
                 matrix.subprocess.Popen = Recorded
                 start = threading.Thread.start
                 def failing_start(thread):
-                    if thread.name == "matrix-timeout":
-                        if {waiting_number!r} is not None:
-                            os.kill(os.getpid(), {waiting_number!r})
+                    if thread.name == {failing_thread!r}:
+                        if {waiting!r} == "start":
+                            os.kill(os.getpid(), signal.SIGINT)
                         raise RuntimeError("can't start new thread")
                     return start(thread)
                 threading.Thread.start = failing_start
@@ -481,7 +487,7 @@ class ProcessGroupTest(unittest.TestCase):
           # A signal that could not be forwarded goes to the handler the process had: Python's raises.
           self.assertEqual(
               printed[:2],
-              ["RuntimeError: can't start new thread" if waiting_signal is None else "KeyboardInterrupt",
+              ["RuntimeError: can't start new thread" if waiting is None else "KeyboardInterrupt",
                "handlers restored"],
               result.stderr,
           )
