@@ -46,7 +46,9 @@ video sink or GPU device.
 
 On December 24, 2026 the owner chose one application: the NVIDIA application
 is to build for AMD as well, and the AMD launcher is retired when it does
-what that launcher does. The work on its files has begun and none of the
+what that launcher does. The work on its files has begun
+([which of the plan's units are built](gpu-backend-one-application-plan.md#what-is-built))
+and none of the
 application's four shared files builds for AMD yet. The manifest of the
 pinned DeepStream sources can hold a file of the application to the pinned
 commit, and fourteen files of the NVIDIA application are now that commit's

@@ -14,35 +14,9 @@ should be done wrt 1-10". [The ten choices](#the-ten-choices-and-how-they-were-m
 at the end are the plan's own, made on that word.
 
 This document is the plan for that. It replaces the half page the design had
-under "Route 1, if chosen". It is ahead of implementation. Eight of its
-units are built. [The first](#unit-1-the-manifest-and-the-tools) is the
-manifest's two kinds of line and the tools, and it changes no file of the
-application.
-[The second](#unit-2-replace-the-thirteen-and-the-version-header) makes
-fourteen files of the NVIDIA application the pinned commit's own, and with
-them `hstream-cli --version` says 9.2.0.
-[The third](#unit-3-rebuild-the-models-headers) rebuilds seventeen headers
-of the application on the pinned commit's files, and no output of an NVIDIA
-build that a compiler or a linker makes changes with it.
-[The fourth](#unit-4-rebuild-the-parsers) rebuilds nineteen configuration
-parsers in the same way, and what changes in an NVIDIA build with it is the
-line numbers that six of them print in their messages.
-[The fifth](#unit-5-rebuild-the-helpers-and-small-bins) rebuilds thirteen
-sources of the application on the pinned commit's files and takes the tag
-off `WebRtcSignaling.cpp`, and what changes in an NVIDIA build's objects is
-the line numbers that eleven of those sources print in their messages.
-[Unit 6](#unit-6-the-three-application-sources) records
-`deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
-which carried no notice, against the sample files they came from, and what
-changes in an NVIDIA build's objects is the line numbers those three print
-in their messages, twenty-four more.
-[Unit 7](#unit-7-the-structural-files) rebuilds the two structural
-configuration files the application parses on the pinned commit's sample
-configuration and takes the last exception out of the licence check of a
-ROCm build. No key or value changes, and no object, library or program an
-NVIDIA build ships changes with it.
-[Unit 10](#unit-10-three-fenced-libraries) makes the three libraries the
-application's four shared files call build for both backends. None of the
+under "Route 1, if chosen". It is ahead of implementation.
+[What is built](#what-is-built) has one entry for each of its units and says
+which are built. None of the
 four shared files builds for AMD yet. Everything merged up to December 24
 was built as two applications, and [what the ROCm build does](amd-gpu.md) is
 unchanged by this document.
@@ -57,9 +31,14 @@ commits later. Wherever this document says the tag, or `v9.2.0`, of the text
 it measured or of a file's base, it means the commit `bbcd9ad3e`, which is
 the pin
 ([December 25](#december-25-all-the-units-their-merging-and-performance)).
-Master has moved since, to `59c364032`
-when this was last changed, with unit 6 on top of it.
-After `a565d5625` two changes reach the four shared files.
+Master has moved since, to `1f95d3794` of December 26, 2026 when this
+paragraph was last brought up to date. A unit after that says in its own
+section what it changes in the files measured here, and this paragraph is
+not changed for it: a cut, units 11 to 21, takes lines out of one or more
+of the four shared files, and its section has a table of where a line
+stands since.
+After `a565d5625` and up to that commit two changes reach the four shared
+files.
 [Unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
 comment at the head of three of them, `PipelineApp.cpp`,
 `deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`, and changes nothing
@@ -107,6 +86,139 @@ unit 1 adds counts a little differently, and unit 1 says by how much. The
 scripts are on the development hosts' shared home, under
 `~/.hstream-parity/amdcal/w15/tools/`; unit 1 puts the one later units need
 into the repository.
+
+## What is built
+
+One entry for each of the 34 units, under its number in
+[the order](#the-order). This list is the one place that says which units
+are built: `AGENTS.md`, [the parity design](gpu-backend-parity-design.md)
+and [what the ROCm build does](amd-gpu.md) point here and keep no list of
+their own. A unit's pull request changes its own entry, between the blank
+lines around it, and its own section under [the order](#the-order), and
+leaves every other unit's as it is, so that two units' changes to this
+document merge without a conflict. An entry of a cut, units 11 to 21, names
+the header its seam is.
+
+- **Unit 1** ([the manifest and the tools](#unit-1-the-manifest-and-the-tools)) is built.
+  It is the manifest's two kinds of line and the tools, and it changes no
+  file of the application.
+
+- **Unit 2** ([replace the thirteen, and the version header](#unit-2-replace-the-thirteen-and-the-version-header)) is built.
+  It made fourteen files of `src/apps/apps-common` the pinned DeepStream
+  commit's own files, under Apache-2.0, and `hstream-cli --version` prints
+  "deepstream-app version 9.2.0".
+
+- **Unit 3** ([rebuild the model's headers](#unit-3-rebuild-the-models-headers)) is built.
+  It rebuilt seventeen headers of the application on the pinned commit's
+  files,
+  and no output of an NVIDIA build that a compiler or a linker makes changed
+  with it. One of the seventeen, `deepstream_dsfieldmask.h`, shares almost
+  no run of code with any release; it is built on the sample header
+  `deepstream_dsexample.h`, which its first version was with other names and
+  this project's bins added. That base is the plan's own choice: it is not
+  one of the ten and rests on no word of the owner's, and it is his to
+  overrule.
+
+- **Unit 4** ([rebuild the parsers](#unit-4-rebuild-the-parsers)) is built.
+  It rebuilt the application's nineteen configuration parsers on the pinned
+  commit's files in the same way. Six of the parsers print line numbers in
+  their messages, and those are larger now, so in an NVIDIA build their
+  objects changed, and with them the archives, shared objects and programs
+  that hold one, `hstream-cli` among them, and nothing else that a compiler
+  or a linker makes.
+
+- **Unit 5** ([rebuild the helpers and small bins](#unit-5-rebuild-the-helpers-and-small-bins)) is built.
+  It rebuilt thirteen more sources of `src/apps/apps-common` the same way,
+  each on the sample's source of its name (three helpers, eight of the
+  sample's bins, the detector's and the tracker's bins), and took the tag
+  off `WebRtcSignaling.cpp`, which was split out of the sink bin and shares
+  with the sample's sink bin only lines any C file can have. That it has no
+  base is the plan's own choice, not one of the ten, and the owner's to
+  overrule. The line numbers that
+  eleven of the thirteen print in their messages are twelve more, and
+  nothing else in an NVIDIA build's objects changed. 8 files carried the tag
+  after that.
+
+- **Unit 6** ([the three application sources](#unit-6-the-three-application-sources)) is built.
+  It recorded three sources of the application that carried no notice,
+  `deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
+  against the sample files they came from: each opens with its base's notice
+  and says that it was changed here, nothing below the notice changed, and
+  the line numbers the three print in their messages are twenty-four more,
+  which is all that changed in an NVIDIA build's objects.
+  `deepstream_dsfieldmask.cpp` is built on `deepstream_dsexample.c`, the bin
+  builder it began as, though one of its functions follows the dewarper's
+  builder and the residue script finds `deepstream_dewarper_bin.c` closest;
+  that base too is the plan's own choice, not one of the ten, and the
+  owner's to overrule.
+
+- **Unit 7** ([the structural files](#unit-7-the-structural-files)) is built.
+  It rebuilt the two structural configuration files,
+  `configs/ds_hockey_app_config.yaml` and
+  `configs/ds_hockey_configure_stitching.yaml`, on the pinned commit's sample
+  configuration, took the last exception out of the licence check of a ROCm
+  build and removed the sample's Makefile. Five files carried the tag after
+  it (`deepstream_sink_bin.cpp`, `deepstream_source_bin.cpp`,
+  `gstdsfieldmask.cpp` and the dewarper's two sample configs) and no ROCm
+  target named a tagged file; no key or value of either file changed, and
+  no object, library or program an NVIDIA build ships changed.
+
+- **Unit 8** (the session comparison) is not built.
+
+- **Unit 9** (split `deepstream_apps_common`) is not built.
+
+- **Unit 10** ([three fenced libraries](#unit-10-three-fenced-libraries)) is built.
+  It makes `common:utils`, `scoreboard:source_segment_clock` and
+  `//src/libs/camera`, the three libraries the application's four shared
+  files call, build for both backends.
+
+- **Unit 11** (the start-up) is not built.
+
+- **Unit 12** (version and device identity) is not built.
+
+- **Unit 13** (sample features) is not built.
+
+- **Unit 14** (the browser session) is not built.
+
+- **Unit 15** (the factory table) is not built.
+
+- **Unit 16** (model preparation and the sampler) is not built.
+
+- **Unit 17** (windows and preview sinks) is not built.
+
+- **Unit 18** (sources: flags, counts and elements) is not built.
+
+- **Unit 19** (the seek: the replacement of the sources, and admission) is not built.
+
+- **Unit 20** (sources: errors and teardown) is not built.
+
+- **Unit 21** (sinks and audio) is not built.
+
+- **Unit 22** (the application links for AMD) is not built.
+
+- **Unit 23** (configuration) is not built.
+
+- **Unit 24** (sources) is not built.
+
+- **Unit 25** (detector, mask, tracker) is not built.
+
+- **Unit 26** (sinks and audio) is not built.
+
+- **Unit 27** (pause and commands) is not built.
+
+- **Unit 28** (preview) is not built.
+
+- **Unit 29** (seek) is not built.
+
+- **Unit 30** (calibration) is not built.
+
+- **Unit 31** (the rest of what the launcher has) is not built.
+
+- **Unit 32** (cutover) is not built.
+
+- **Unit 33** (the AMD package) is not built.
+
+- **Unit 34** (retire the AMD launcher) is not built.
 
 ## Where the outline was wrong
 
@@ -3044,6 +3156,14 @@ planned. What building it showed:
   configuration from them. So nothing can run slower or take more memory,
   and nothing was measured on a GPU for speed.
 
+### Unit 8: the session comparison
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 9: split `deepstream_apps_common`
+
+Not built. Its row is in [the order](#the-order).
+
 ### Unit 10: three fenced libraries
 
 Built. Files: the `BUILD.bazel` of `src/libs/common`, `src/libs/scoreboard`
@@ -3158,6 +3278,102 @@ Not done here: in a ROCm build the stitcher and the play cropper still
 compile the clock's reading out, behind `HSTREAM_USE_HIP`, as they did.
 Nothing in a ROCm build installs the clock yet: the call is the
 configurator's.
+
+### Unit 11: the start-up
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 12: version and device identity
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 13: sample features
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 14: the browser session
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 15: the factory table
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 16: model preparation and the sampler
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 17: windows and preview sinks
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 18: sources: flags, counts and elements
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 19: the seek: the replacement of the sources, and admission
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 20: sources: errors and teardown
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 21: sinks and audio
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 22: the application links for AMD
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 23: configuration
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 24: sources
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 25: detector, mask, tracker
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 26: sinks and audio
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 27: pause and commands
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 28: preview
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 29: seek
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 30: calibration
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 31: the rest of what the launcher has
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 32: cutover
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 33: the AMD package
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 34: retire the AMD launcher
+
+Not built. Its row is in [the order](#the-order).
 
 ## What ships on AMD meanwhile
 

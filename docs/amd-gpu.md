@@ -1205,8 +1205,11 @@ that a loaded module and the host enforce the same admission rules.
 
 On December 24, 2026 the owner chose one application for both backends
 ([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
-[the plan](gpu-backend-one-application-plan.md)). Of the plan units 1, 2, 3,
-4, 5 and 10 are built. Units 1 to 3 are the manifest's two kinds of line and
+[the plan](gpu-backend-one-application-plan.md)).
+[The plan's list](gpu-backend-one-application-plan.md#what-is-built) says
+which of its units are built. This document says of a unit only what it
+changes in what an AMD build compiles or does, and keeps no list of them.
+Units 1 to 3 are the manifest's two kinds of line and
 the tools, fourteen files of the NVIDIA application that are now the pinned
 DeepStream commit's own, and seventeen of its headers that are built on that
 commit's files and say so. With unit 4 nineteen of its configuration parsers
