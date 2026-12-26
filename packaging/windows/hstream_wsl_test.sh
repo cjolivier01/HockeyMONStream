@@ -34,30 +34,48 @@ expect_equal() {
   [[ "${actual}" == "${expected}" ]] || fail "${label}: expected '${expected}', got '${actual}'"
 }
 
-# scratch_directory: makes a directory with mktemp -d and prints it resolved,
-# as readlink -f gives it.  It prints nothing unless mktemp made a directory:
-# with uutils coreutils readlink -f of an empty name is the current directory,
-# and the test removes what this prints when it ends.
+# scratch_directory: makes a directory of this test's own with mktemp -d and
+# names it in scratch_made, resolved as readlink -f gives it.  It fails and
+# names nothing unless what mktemp printed is a directory named tmp.* in
+# ${TMPDIR:-/tmp} that is no link and is empty, and readlink -f gives that
+# same directory back by an absolute name.  A test removes what this names
+# when it ends, and with uutils coreutils readlink -f of an empty name is the
+# current directory.
 scratch_directory() {
-  local made resolved
+  local made resolved same=1
   made="$(mktemp -d)" || return 1
-  [[ -n "${made}" && -d "${made}" && ! -L "${made}" ]] || return 1
-  resolved="$(readlink -f "${made}")" || return 1
-  [[ "${resolved}" == /* && "${resolved}" -ef "${made}" ]] || return 1
-  printf '%s\n' "${resolved}"
+  [[ "${made}" == */* ]] || return 1
+  [[ "${made##*/}" == tmp.?* ]] || return 1
+  [[ -d "${made}" ]] || return 1
+  [[ ! -L "${made}" ]] || return 1
+  [[ "${made%/*}" -ef "${TMPDIR:-/tmp}" ]] || return 1
+  [[ -z "$(shopt -s nullglob dotglob && printf '%s' "${made}"/*)" ]] || return 1
+  resolved="$(readlink -f -- "${made}")" || same=0
+  [[ "${resolved}" == /* ]] || same=0
+  [[ "${resolved}" -ef "${made}" ]] || same=0
+  if [[ "${same}" -eq 0 ]]; then
+    # What mktemp made is new and empty: it goes, and nothing is named.
+    rmdir -- "${made}"
+    return 1
+  fi
+  scratch_made="${resolved}"
 }
 
-# remove_scratch_directory DIRECTORY: removes a directory scratch_directory
-# made, and nothing else.  The directory has to be named as mktemp names its
-# directories and to lie in the directory mktemp makes them in.  It is never
-# /, and never the current directory or one that holds it.
+# remove_scratch_directory DIRECTORY: removes the directory scratch_directory
+# made in this run, when DIRECTORY is that directory by whatever name, and it
+# is still a directory and no link.  It never removes the current directory
+# or one that holds it, and removes nothing where it cannot tell.
 remove_scratch_directory() {
-  local directory="${1:-}" here
-  [[ "${directory}" == /*/* && "${directory##*/}" == tmp.?* ]] || return 0
-  [[ -d "${directory}" && ! -L "${directory}" && "${directory%/*}" -ef "${TMPDIR:-/tmp}" ]] || return 0
-  here="$(pwd -P)" || return 0
-  [[ -n "${here}" && "${here}/" != "${directory}/"* && ! "${directory}" -ef / ]] || return 0
-  rm -rf -- "${directory}"
+  local made="${scratch_made:-}" above
+  [[ "${1:-}" -ef "${made}" ]] || return 0
+  [[ -d "${made}" ]] || return 0
+  [[ ! -L "${made}" ]] || return 0
+  above="$(pwd -P)" || return 0
+  while [[ -n "${above}" ]]; do
+    [[ ! "${above}" -ef "${made}" ]] || return 0
+    above="${above%/*}"
+  done
+  rm -rf -- "${made}"
 }
 
 # ---------------------------------------------------------------------------
@@ -174,8 +192,9 @@ if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
 fi
 
 # Resolved: the helper prints the paths it was given as readlink -f gives them.
-work="$(scratch_directory)" \
-  || fail "no directory to work in: mktemp -d made none in ${TMPDIR:-/tmp}, or readlink -f did not give it back"
+scratch_directory \
+  || fail "no directory to work in: mktemp -d made no new directory in ${TMPDIR:-/tmp}, or readlink -f did not give it back"
+work="${scratch_made}"
 trap 'remove_scratch_directory "${work}"' EXIT
 architecture="$(dpkg --print-architecture)"
 # The Ubuntu release the helper takes this host for, or nothing where it would
