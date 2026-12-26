@@ -43,11 +43,14 @@ one: `refs/tags/v9.2.0` of `github.com/NVIDIA/DeepStream` is now
 `2a77198174b5d815a57c9ebd1bfd89ca7700ccb2`, a commit of November 5, 2026, 15
 commits later. When upstream moved it, git does not say.
 
-So a checkout is held to the commit and never to a tag. `--compare` and
-`--upstream`, and `scripts/application_residue.py --upstream`, read the
-commit's files wherever the checkout's `v9.2.0` points and whether or not it
-has that tag, and refuse a checkout that does not have the commit. The
-commit is an ancestor of the tag as it is now and of `main`, so a clone has
+So a checkout is held to the commit and never to a tag, as long as the
+manifest's `commit` is the commit's full id: the script takes whatever
+revision a checkout resolves there ([Moving the pin](#moving-the-pin)).
+`--compare` and `--upstream`, and `scripts/application_residue.py
+--upstream`, read the commit's files wherever the checkout's `v9.2.0`
+points and whether or not it has that tag, and refuse a checkout that does
+not have the commit. The commit is an ancestor of the tag as it is now and
+of `main`, so a clone has
 it. Into a checkout that lacks it,
 
     git fetch origin bbcd9ad3eca558a394318f8a6274e180a1f7bd60
@@ -127,9 +130,10 @@ NVIDIA build patches and where each copy goes. The installed SDK's build file,
 `--from` says where a pinned directory's files are read from, `--file` where
 one file's copy goes, and `--shared-only` leaves out the patch that is for the
 pin's copy alone. Those files are not held to the manifest's hashes, because
-an installed SDK may be another version than the pin, as a Jetson's is. The
-patches are, and one that does not fit the SDK's file stops the build. A copy
-a patch changed carries the notice there too.
+an installed SDK may be another version than the pin, as the Jetson's was
+until it got 9.2.0 on December 2, 2026. The patches are, and one that does
+not fit the SDK's file stops the build. A copy a patch changed carries the
+notice there too.
 
 Three checks hold both builds to the manifest, each for what it can see:
 
@@ -220,9 +224,9 @@ What the script holds of them, mode by mode:
   `--upstream` and `--installed`, hold it to one rule. Its path is followed
   through every link, and so is the manifest's: the file has to be the one
   of its name under the root that the manifest's own path ends in. What
-  that refuses, and does not read: a file that is a link, into the tree or
-  out of it, and a file under a directory that is a link where the manifest
-  is not reached the same way. What it passes is a tree that is reached
+  that refuses, and does not read, where the manifest is not reached the
+  same way: a file that is a link, into the tree or out of it, and a file
+  under a directory that is a link. What it passes is a tree that is reached
   through links as a whole, because a build's tree is one: every file there
   is a link into one checkout, the manifest among them. The rule cannot
   tell such a tree from another that is laid out so. With the manifest and
@@ -339,7 +343,9 @@ kinds:
 - a later commit's: the rest.
 
 The fourth kind is the residue. The history cannot show such text being
-written. The unit of the plan that rebuilds a file lists these lines in its
+written, except in a file that began as a copy: there it can show a line
+being written in the file that was copied. The unit of the plan that
+rebuilds a file lists these lines in its
 pull request's description, by file and line, where the owner can read
 them. The units proceed on the reading that the text is his; a unit's pull
 request is merged once its review rounds are complete, and the reading
@@ -455,29 +461,57 @@ figures are of the 72 listed files, measured with `--upstream`.
 - **The first-commit list holds lines the first commit did not write
   whole.** A line is counted when a run of its tokens was a first
   version's, and the same line can hold later text. By the script's own
-  token classes, 94 of the 290 first-commit lines of
-  `deepstream_dsfieldmask.cpp`, 19 of the 119 of `deepstream_dsfieldmask.h`
-  and 98 of the 354 of the 51 files to rebuild also hold a token that no
-  release and no first version has. `git blame -w -M`, through a graft of
-  the history, gives 134 of those 290, 21 of the 119 and 3 of the 22 of
+  token classes, of the first-commit lines that the runs count, 94 of the
+  289 of `deepstream_dsfieldmask.cpp`, 19 of the 111 of
+  `deepstream_dsfieldmask.h` and 98 of the 353 of the 51 files to rebuild
+  also hold a token that no release and no first version has. The lines
+  counted by the whole line, one, eight and one more, make those totals
+  the 290, the 119 and the 354. `git blame -w -M`, through a graft of the
+  history, gives 134 of the 290, 21 of the 119 and 3 of the 22 of
   `deepstream_primary_gie_bin.cpp` to later commits.
 - **It also lacks lines the first commit did write.** The measure empties
   string literals and leaves comments out. So a first-version line whose
   only text that no release has is inside a string, or that is a comment,
-  is not in the list. One such code line is known:
-  `#include "deepstream_dsfieldmask.h"` in `deepstream_config_yaml.h`
-  stands in that file's first version, no release has it, and the script
-  counts it in the base. The review of the plan's unit 3 found it, and no
-  other among that unit's seventeen headers. More are to be expected in the
-  parsers and the bin builders, where a line that tests one more key or
-  prints one more message is a sample's line with another string in it. A
-  commented-out declaration that came with a first version, as that of
+  is not in the list. Over the 70 sources, 44 code lines in 9 files are
+  such lines in a string. Each stands in its file's first version, no
+  release has it as text, a release has it once strings are emptied, and
+  the script counts it as a release's: 43 in the base or elsewhere, one as
+  earlier only. `git blame -w -M` gives 41 of them to the file's first
+  commit and 3 to the move `38b0229d8`. 34 of the 44 are in the 51 files to
+  rebuild, beside the 354 the script lists: 29 in
+  `deepstream_dsfieldmask.cpp`, such as
+  `bin->bin = gst_bin_new("hmstitcher_bin");`, 2 in
+  `deepstream_common.cpp`, and one each in `deepstream_dsexample_yaml.cpp`,
+  `deepstream_primary_gie_bin.cpp` and `deepstream_config_yaml.h`, whose
+  `#include "deepstream_dsfieldmask.h"` the review of the plan's unit 3
+  found. The other 10 are in the sink bin (3), the source bin (1),
+  `gstdsfieldmask.cpp` (4) and `WebRtcSignaling.cpp` (2).
+
+  The 44 are held to the releases' text across line breaks, as statements,
+  and not line against line. Line by line, 499 more lines of the 70 sources
+  stand in a first version and are no release's line, and are only a
+  release's statement broken over other lines. Across line breaks 55 lines
+  remain: the 44, 2 where what no release has is a comment on the line, and
+  9 that no release has with their strings emptied either. Of the 9, three
+  are a
+  release's macro line joined where the release continues it with a
+  backslash. The other six are no release's statement, strings or no
+  strings: each begins as one release statement and ends as another, as a
+  value read as `guint` where the release reads `gint`, and the script
+  takes it for a release's because every token of it lies in a run of ten
+  that a release has. Two more lines with their own text in a string, in
+  `WebRtcSignaling.cpp`, are text its first commit carried in from the sink
+  bin, and are in none of these counts. Nor is a comment line by itself,
+  which is no code line for the script: a commented-out declaration that
+  came with a first version, as that of
   `link_audio_pad_to_muxer` in `deepstream_sinks.h`, is not measured at
-  all. So each unit gives a second list beside the script's: every line of
-  its files, strings and comments kept, that stands in the file's first
-  version and in no file of the pinned commit or of the earlier releases
-  as that text, and that the first list lacks. The script does not make
-  that list.
+  all.
+
+  So each unit gives a second list beside the script's: every statement of
+  its files, strings and comments kept and line breaks apart, that stands
+  in the file's first version and in no file of the pinned commit or of
+  the earlier releases as that text, and that the first list lacks. The
+  script does not make that list.
 - **A line of a first version that has moved is not looked at whole.** One
   that the runs give to a later commit is therefore not in the residue.
   Where no release has it whole it is in the upper bound's list, as

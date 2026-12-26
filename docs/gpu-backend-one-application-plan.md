@@ -237,7 +237,7 @@ The fourteenth is `A/deepstream_app_version.h`, 20 lines. It is 7.1's file
 byte for byte and says 7.1.0. 9.2's says 9.2.0. `PipelineApp.cpp:4465` and
 `:4472` print it for `--version` and `--version-all` as `deepstream-app
 version 7.1.0`. Replacing it changes that line to 9.2.0 on every NVIDIA
-host, the Jetson with its 9.1.1 SDK included. Nothing in the repository reads
+host, whatever SDK the host has installed. Nothing in the repository reads
 the line. It is the one replacement whose object changes, and the line is
 kept, reading 9.2.0 (choice 4).
 
@@ -409,11 +409,15 @@ follows.
 ### Residue
 
 Residue is code that is in neither a release nor identifiably written here.
-With the history, that is the column **First commit**: text that was already
-in a file when it was first committed, and that 7.1, 8.0, 9.1.1 and 9.2 do
-not have. The history cannot show such text being written. Everything else
-no release has, it can: 11,994 lines of the files to rebuild were written by
-later commits.
+With the history, and by the tables' measure, which is runs of tokens with
+strings emptied and comments left out, that is the column **First
+commit**: text that was already in a file when it was first committed, and
+that 7.1, 8.0, 9.1.1 and 9.2 do not have. The history cannot show such text
+being written, except in a file that began as a copy. Everything else no
+release has, it can: 11,994 lines of the files to rebuild were written by
+later commits. The column is not all of the residue: the paragraph below
+that begins "The measure has the limits" says what the measure does not
+count.
 
 Over the 51 files to rebuild, 22,294 code lines, at `a565d5625`, against the
 tag's `src/`, by runs alone:
@@ -459,9 +463,9 @@ comparison, measured the same way:
   `deepstream_dsfieldmask.cpp` builds this repository's own bins. No release
   has a file like it, and it was 936 lines long when first committed. The
   other sixteen files hold 66 lines.
-- **`PipelineApp.cpp` has six.** Nothing that no release has is left of its
-  own first version. The six are in the first version of another listed
-  file.
+- **`PipelineApp.cpp` has six.** By runs, with strings emptied, nothing
+  that no release has is left of its own first version. The six are in the
+  first version of another listed file.
 - **The upper bound** counts a line when its ten tokens are in the first
   version of any source file the pull request added, at any time and
   whatever the file is. It is 635 lines, 252 of them in `PipelineApp.cpp`.
@@ -512,8 +516,12 @@ that is a comment, is not in the column. It has read four releases and
 nothing older. Text taken in a later commit from a source that is in none
 of the four counts as written by that commit. So the column is not the
 lines the first commits wrote: it holds lines that later commits wrote in
-part, and it lacks lines whose own text is in a string or a comment. Each
-unit gives those in a second list, made by comparing whole lines
+part, and it lacks lines whose own text is in a string or a comment: in a
+string, 44 code lines of the 70 sources, 34 of them in the 51 files to
+rebuild. Each
+unit gives those in a second list, made by holding its files' statements,
+strings and comments kept, to their first versions and to the releases
+across line breaks
 ([unit 1](#unit-1-the-manifest-and-the-tools), "What the script's lists
 are not").
 
@@ -564,12 +572,21 @@ has to be a regular file of the commit. Unit 1, items 4 and 5, says what
 the rule lets through, and what `--upstream` leaves behind when a rename
 fails.
 
+An installed 9.2.0 SDK has the pinned commit's text or the text the tag
+names now, by what it was built from
+([Where the outline was wrong](#where-the-outline-was-wrong)). The six
+bases that the next paragraph gives as differing are of the SDK this plan
+was measured with, monster's and ripper's. In meshy's and in the Jetson's
+9.2.0 SDK all six are the pinned commit's text.
+
 `--upstream` and `--compare` read both kinds from a checkout at the pinned
 commit, as they read the pin's files. `--upstream` writes all it has to
 write or nothing, as far as a file system allows. `--installed` compares
 the `replaces` files with an installed SDK of the pinned version and leaves
 the bases out: six of them differ between the installed 9.2.0 SDK and the
-tag. The Jetson's 9.1.1 SDK is reported and not compared, as now.
+tag. An installed SDK of another version is reported and not compared, as
+now. The Jetson's was 9.1.1 when this was written and has been 9.2.0, the
+pin's version, since December 2, 2026, so the check compares there too.
 
 Notices:
 
@@ -619,7 +636,8 @@ the pinned file by hash, and its NVIDIA object is equal by `cmp` with
   do change: the line numbers their error messages print. Nothing reads
   those.
 - **On the Jetson.** The same. Base and head are both compiled against the
-  installed 9.1.1 headers, and the thirteen compare the same way with
+  headers installed there, which were 9.1.1's when this was written and have
+  been 9.2.0's since December 2, 2026. The thirteen compare the same way with
   9.1.1's files, so the text asks nothing of 9.2's headers. The comparison
   is made where a sysroot is, on `meshy`, or on `stubby`.
 
@@ -1081,10 +1099,11 @@ unit 4, with 5; 42 and the 108 of `WebRtcSignaling.cpp` for unit 5, with 9;
 294 for unit 6, with 36; and for unit 7 the 4 lines of the first YAML file
 and 15 of the second, beside this document's table, which has none for the
 second. The script's measure does not see inside a string literal or a
-comment, so a unit also gives a second list: the lines of its files' first
-versions, strings and comments kept, that no release has as text and the
-script's list lacks ([unit 1](#unit-1-the-manifest-and-the-tools), "What
-the script's lists are not").
+comment, so a unit also gives a second list: the statements of its files'
+first versions, strings and comments kept, that no release has as text
+across line breaks and the script's list lacks
+([unit 1](#unit-1-the-manifest-and-the-tools), "What the script's lists
+are not").
 
 These units change two things in what NVIDIA runs, and no more. The
 `--version` line reads 9.2.0 from unit 2. And the line numbers that sources
@@ -1216,7 +1235,7 @@ notice.
 3. `third_party/deepstream/BUILD.bazel` names the application's files the
    manifest holds in one list, `APPLICATION_FILES`, which its `pin` file
    group takes, since `--check` reads runfiles. `--check` holds the list and
-   the lines to each other, so a line whose file a test could not read is
+   the lines to each other, so a line whose file the list does not name is
    refused in a checkout too. The check reads the list as text, from its
    one assignment, and Bazel reads a build file to its end, so the build
    file may do nothing with the name but add it to another list with `+`:
@@ -1233,11 +1252,11 @@ notice.
    `src/apps/hstream-cli` and `configs`, do not change here: a unit that
    adds a line exports its file.
 4. A line's file has to be the one of its name under the root that the
-   manifest's own path ends in, both followed through every link.
-   `--check`, `--compare`, `--installed` and `--upstream` refuse, and do
-   not read, a file that is a link, in the tree or out of it, and a file
-   under a directory that is a link where the manifest is not reached the
-   same way. A tree that is reached through links as a whole passes, which
+   manifest's own path ends in, both followed through every link. Where
+   the manifest is not reached the same way, `--check`, `--compare`,
+   `--installed` and `--upstream` refuse, and do not read, a file that is a
+   link, in the tree or out of it, and a file under a directory that is a
+   link. A tree that is reached through links as a whole passes, which
    is what lets a build's tree pass: the pin's test runs in one. The rule
    cannot tell that tree from another laid out so. With the manifest and
    every file a line names linked into one sub-tree of the checkout,
@@ -1249,10 +1268,12 @@ notice.
    build's two modes read past the lines and look at no such file. An
    upstream path has to be a regular file of the commit: `--upstream` and
    `--compare` refuse a link there, and a directory. A checkout is held to
-   the pinned commit and not
-   to its tag, which upstream has moved: no mode looks at where a checkout's
-   `v9.2.0` points, or whether it has one, and a checkout that does not have
-   the commit is refused. The residue script reads the commit the same way.
+   the pinned commit and not to its tag, which upstream has moved: no mode
+   looks at where a checkout's `v9.2.0` points, or whether it has one, and
+   a checkout that does not have the commit is refused. That holds while
+   the manifest's `commit` is the commit's full id: the script takes
+   whatever revision a checkout resolves there, a tag's name too, and
+   nothing refuses one. The residue script reads the commit the same way.
 5. `--upstream` rewrites a `replaces` file from the checkout and the hash of
    a `rebuilt` base. It writes all it has to write or nothing, as far as a
    file system allows. It reads everything first and leaves a file that has
@@ -1417,18 +1438,31 @@ figures. In short:
 
 - **The first-commit list holds more than the first commits wrote.** A line
   is in it when one run of its tokens was a first version's. With
-  `--upstream`, 98 of the 354 lines of the 51 files also hold a token that
-  no release and no first version has, 94 of them among the 290 of
-  `A/deepstream_dsfieldmask.cpp`.
+  `--upstream`, of the 353 lines of the 51 files that the runs count, 98
+  also hold a token that no release and no first version has, 94 of them
+  among the 289 of `A/deepstream_dsfieldmask.cpp`. One more line, counted
+  by the whole line, makes those totals the 354 and the 290.
 - **It also holds less.** The measure empties string literals and leaves
   comments out, so a line of a first version whose only text that no
-  release has is inside a string, or that is a comment, is not listed. One
-  such code line is known, `#include "deepstream_dsfieldmask.h"` in
-  `A/deepstream_config_yaml.h`, which the script counts in the base. More
-  are to be expected in the parsers and the bin builders. So each of units
-  3 to 7 gives two lists: the script's, and the lines of its files'
-  first versions, strings and comments kept, that no release has as text
-  and the script's list lacks. The script does not make the second.
+  release has is inside a string, or that is a comment, is not listed. Over
+  the 70 sources, 44 code lines in 9 files are such lines in a string, and
+  the script counts each as a release's. 34 are in the 51 files to rebuild,
+  beside the 354 listed: 29 in `A/deepstream_dsfieldmask.cpp`, 2 in
+  `A/deepstream_common.cpp` and one each in
+  `Y/deepstream_dsexample_yaml.cpp`, `A/deepstream_primary_gie_bin.cpp` and
+  `A/deepstream_config_yaml.h`, whose `#include "deepstream_dsfieldmask.h"`
+  the review of unit 3 found. The other 10 are in the sink bin (3), the
+  source bin (1), `F/gstdsfieldmask.cpp` (4) and `A/WebRtcSignaling.cpp`
+  (2). They are held to the releases' text across line breaks: line by
+  line, 499 more lines are only a release's statement broken over other
+  lines. Across line breaks 55 remain: the 44, 2 that differ in a comment
+  on the line, and 9 more, of which three are a release's macro line joined
+  over a continued line and six are no release's statement, though every
+  token of each lies in a run that a release has. So each of units 3 to 7
+  gives two lists: the script's, and the statements of its files' first
+  versions, strings and comments kept, that no release has as text across
+  line breaks and the script's list lacks. The script does not make the
+  second.
 - **The whole line** is counted where the first version had it, by an
   alignment that can pair a later commit's equal line; it compares with
   strings emptied; and it is tried only for a line the runs give a later
@@ -1712,9 +1746,10 @@ the end, and about 10,700 kept as AMD sides.
   test 17. `hstream-job` exports `--encode-job`, which only the application
   takes. HockeyMONWeb's supervisor reads the same records. A record the
   launcher prints and the application does not, or the reverse, shows there.
-- **The Jetson.** Its SDK is 9.1.1 and the pin is 9.2. The replaced text is
-  the same in both. A rebuilt file's base is 9.2's, and its content is what
-  the Jetson compiles today.
+- **The Jetson.** Its SDK was 9.1.1 when this was written and has been
+  9.2.0, the pin's version, since December 2, 2026. The replaced text is the
+  same in both. A rebuilt file's base is 9.2's, and its content is what the
+  Jetson compiles today.
 
 What would make the route wrong: an AMD source that cannot hold the
 frame-rate floor or the 8 GiB card once it follows a pipeline; a cut whose
