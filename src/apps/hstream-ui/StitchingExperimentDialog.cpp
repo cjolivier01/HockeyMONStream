@@ -4320,18 +4320,20 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.control_points = new QLineEdit(QString::number(control_points));
   s.control_points->setObjectName("stitchExperimentControlPoints");
   s.control_points->setPlaceholderText("600,900,1500");
+  // Each of the three lists says that it is one; the browser's fields said so before they took these words.
   s.control_points->setToolTip(
-      "Maximum retained matches per synchronized frame pair. Contributions add across pairs: "
-      "100 with 2 frames gives up to 200 total before geometric validation.");
+      "Comma-separated limits. Maximum retained matches per synchronized frame pair. Contributions add across "
+      "pairs: 100 with 2 frames gives up to 200 total before geometric validation.");
   s.frame_counts = new QLineEdit(QString::number(frame_count));
   s.frame_counts->setObjectName("stitchExperimentFrameCounts");
   s.frame_counts->setPlaceholderText("1,4,8");
+  s.frame_counts->setToolTip("Comma-separated counts of synchronized frame pairs used for calibration.");
   s.start_frames = new QLineEdit(QString::fromStdString(s.initial_settings.stitch_frame_time));
   s.start_frames->setObjectName("stitchExperimentStartFrames");
   s.start_frames->setPlaceholderText("00:05:00,-00:00:01");
   s.start_frames->setToolTip(
-      "Zero uses Playback start. Negative times count back from the synchronized recording end. "
-      "Additional samples wrap to Playback start, preserving the first frame.");
+      "Comma-separated references. Zero uses Playback start. Negative times count back from the synchronized "
+      "recording end. Additional samples wrap to Playback start, preserving the first frame.");
   s.control_point_matcher = new QComboBox();
   s.control_point_matcher->setObjectName("stitchExperimentControlPointMatcher");
   s.control_point_matcher->addItem("SuperPoint + LightGlue", "superpoint-lightglue");
@@ -4889,7 +4891,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.blend_feather_row->setObjectName("stitchExperimentBlendFeatherRow");
   auto* feather_layout = new QHBoxLayout(s.blend_feather_row);
   feather_layout->setContentsMargins(0, 0, 0, 0);
-  auto* feather_label = new QLabel("Feather width");
+  auto* feather_label = new QLabel("Seam feather width");
   feather_label->setObjectName("stitchExperimentBlendFeatherLabel");
   feather_label->setBuddy(s.blend_feather);
   feather_layout->addWidget(feather_label);

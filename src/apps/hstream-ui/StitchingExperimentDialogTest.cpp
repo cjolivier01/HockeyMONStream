@@ -377,6 +377,12 @@ void exercise_layout(StitchingExperimentDialog& dialog) {
   QCoreApplication::processEvents();
   require(candidate_panel->isVisible() && video->winId() == original_target, "Button must restore the same target");
   check_idle_preview(dialog);
+  // The three lists of the candidate matrix say that they are lists; the browser's fields take these words.
+  for (const char* list :
+       {"stitchExperimentControlPoints", "stitchExperimentFrameCounts", "stitchExperimentStartFrames"})
+    require(
+        widget<QLineEdit>(dialog, list)->toolTip().startsWith("Comma-separated "),
+        "A list field of the candidate matrix must say that it takes a list");
   auto* control_points = widget<QLineEdit>(dialog, "stitchExperimentControlPoints");
   auto* start_time = widget<QTimeEdit>(dialog, "stitchExperimentPreviewStart");
   auto* duration = widget<QSpinBox>(dialog, "stitchExperimentPreviewDuration");

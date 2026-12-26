@@ -48,6 +48,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QAccessible>
 #include <QtGui/QImage>
 #include <QtGui/QRegion>
 #include <QtGui/QScreen>
@@ -2683,6 +2684,15 @@ T* require_child(HStreamWindow* window, const char* name) {
     std::cerr << "Missing child: " << name << '\n';
   }
   return child;
+}
+
+// The words a tab shows. tabText() is what the tab was given, in which '&' marks a mnemonic:
+// "Color & Precision" is drawn "Color _Precision" and "Color && Precision" as its reader
+// expects. The accessible name is the text without those marks, as a screen reader says it.
+QString shown_tab_text(const QTabWidget* tabs, int index) {
+  QAccessibleInterface* bar = QAccessible::queryAccessibleInterface(tabs->tabBar());
+  QAccessibleInterface* tab = bar ? bar->child(index) : nullptr;
+  return tab ? tab->text(QAccessible::Name) : QString();
 }
 
 // A poll during an exclusive transaction, or before an owner releases its
@@ -7326,7 +7336,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               alignment_page->isAncestorOf(run_autooptimizer) && program_control_tabs->count() == 8 &&
               program_control_tabs->tabText(5) == "Runtime" && program_control_tabs->tabText(6) == "Detection" &&
               program_control_tabs->tabText(7) == "Players" && program_control_tabs->tabText(2) == "Rink framing" &&
-              stitched_control_tabs->count() == 5 && stitched_control_tabs->tabText(1) == "Color & Precision" &&
+              stitched_control_tabs->count() == 5 && shown_tab_text(stitched_control_tabs, 1) == "Color & Precision" &&
               stitched_control_tabs->tabText(2) == "Alignment" && stitched_control_tabs->tabText(3) == "Projection" &&
               stitched_control_tabs->tabText(4) == "Rink" &&
               program_controls_splitter->orientation() == Qt::Horizontal &&
@@ -27466,9 +27476,11 @@ int main(int argc, char** argv) {
     if (!expect_application_identity(&window))
       return 1;
     int count = 0;
+    QStringList shown;
     for (auto* tabs : window.findChildren<QTabWidget*>()) {
       for (int index = 0; index < tabs->count(); ++index) {
         const QString text = tabs->tabText(index);
+        shown.append(shown_tab_text(tabs, index));
         if (!expect(!tabs->tabIcon(index).isNull(), "Every tab must preserve its semantic icon: " + text.toStdString()))
           return 1;
         const auto identity = tabs->tabIcon(index).cacheKey();
@@ -27480,6 +27492,11 @@ int main(int argc, char** argv) {
       }
     }
     if (!expect(count >= 19, "The main and both stage tab bars must be checked"))
+      return 1;
+    // A tab is drawn without its mnemonic marks. The Stitched tab that shows an ampersand holds two. This
+    // mode ends here, before the stop-protocol checks and the session in which test_pipeline_buttons
+    // holds the same text; the seek, scoreboard proposal and telemetry admission checks above still run.
+    if (!expect(shown.count("Color & Precision") == 1, "The Stitched tab must read Color & Precision as displayed"))
       return 1;
     const QString screenshot = qEnvironmentVariable("HSTREAM_UI_ICON_SCREENSHOT");
     if (!screenshot.isEmpty() && !window.grab().save(screenshot))

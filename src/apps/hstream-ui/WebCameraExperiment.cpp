@@ -548,6 +548,7 @@ QJsonObject RunCameraExperiment(
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> rink_map;
   std::string rink_reason = "Select Original cameras to bind a reviewed rink map to this recording.";
   if (media.stitching) {
+    // A reason is the status's sentence alone, as the desktop dialog shows it: no status code before it.
     const auto loaded = hm::stitching::LoadPlaybackRinkMap(request.game.string(), interrupted);
     if (loaded.ok()) {
       const auto rotation = session->RinkCameraRotation(**loaded);
@@ -556,9 +557,9 @@ QJsonObject RunCameraExperiment(
         rink_reason.clear();
       } else
         rink_reason = rotation.ok() ? "The selected cameras use a different rotation from this recording."
-                                    : rotation.status().ToString();
+                                    : CameraExperimentRinkMapReason(rotation.status());
     } else
-      rink_reason = loaded.status().ToString();
+      rink_reason = CameraExperimentRinkMapReason(loaded.status());
   }
   if (!session->rink_mask_png().empty()) {
     const auto& png = session->rink_mask_png();
@@ -606,9 +607,9 @@ QJsonObject RunCameraExperiment(
     return std::make_shared<const std::vector<replay::Frame>>(trials.at(view - 2).frames);
   };
   const auto publish_catalog = [&] {
-    std::vector<CameraExperimentCatalogView> views{{"Recorded", &session->original()}};
+    std::vector<CameraExperimentCatalogView> views{{kCameraExperimentRecordedView, &session->original()}};
     if (options.recompute)
-      views.push_back({"Baseline replay", &session->baseline()});
+      views.push_back({kCameraExperimentBaselineView, &session->baseline()});
     for (const auto& trial : trials)
       views.push_back({trial.name, &trial.frames});
     PublishCameraExperimentCatalog(

@@ -981,7 +981,10 @@ struct CameraExperimentDialog::Impl {
     const QString help = QString::fromLatin1(presentation.description) +
         " Enable this override to change it at the selected start frame; unchecked controls retain their recorded "
         "value.";
-    for (QWidget* widget : {static_cast<QWidget*>(enabled), control.field}) {
+    // A slider sits in a row of its own widgets: the slider is what a screen reader lands on.
+    for (QWidget* widget : {static_cast<QWidget*>(enabled), control.field, static_cast<QWidget*>(control.slider)}) {
+      if (!widget)
+        continue;
       widget->setToolTip(help);
       widget->setWhatsThis(help);
       widget->setAccessibleDescription(help);
@@ -1178,9 +1181,9 @@ struct CameraExperimentDialog::Impl {
                 else
                   result.rink_map_reason = rotation.ok()
                       ? "The selected cameras use a different rotation from this recording."
-                      : std::string(rotation.status().message());
+                      : CameraExperimentRinkMapReason(rotation.status());
               } else {
-                result.rink_map_reason = std::string(map.status().message());
+                result.rink_map_reason = CameraExperimentRinkMapReason(map.status());
               }
             }
           } else if (!media.isEmpty()) {
@@ -1404,11 +1407,9 @@ struct CameraExperimentDialog::Impl {
                        .arg(current + 1)
                        .arg(selected->size());
     if (frame.follower)
-      text += QString("  ·  Program (%1, %2) %3×%4")
-                  .arg(frame.follower->left, 0, 'f', 1)
-                  .arg(frame.follower->top, 0, 'f', 1)
-                  .arg(frame.follower->width(), 0, 'f', 1)
-                  .arg(frame.follower->height(), 0, 'f', 1);
+      text += "  ·  Program " +
+          hm::ui::format_camera_experiment_program_box(
+                  frame.follower->left, frame.follower->top, frame.follower->right, frame.follower->bottom);
     if (frame.rink_camera) {
       const auto& guide = *frame.rink_camera;
       text += guide.active ? QString("  ·  Rink: %1 m/s · lead %2 px · width ×%3%4")
@@ -1481,9 +1482,7 @@ struct CameraExperimentDialog::Impl {
         prepared_stitching = std::move(result.stitching);
         rink_map = std::move(result.rink_map);
         rink_status->setText(
-            rink_map
-                ? "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides."
-                : QString::fromStdString(result.rink_map_reason));
+            rink_map ? QString(kCameraExperimentRinkMapMatches) : QString::fromStdString(result.rink_map_reason));
         if (!rink_map) {
           const QSignalBlocker blocker(rink_aware);
           rink_aware->setChecked(false);
@@ -1492,9 +1491,9 @@ struct CameraExperimentDialog::Impl {
           draw_play->setChecked(false);
         changing_selection = true;
         comparison->clear();
-        comparison->addItem("Recorded original");
+        comparison->addItem(kCameraExperimentRecordedView);
         if (!session->baseline().empty())
-          comparison->addItem("Recomputed baseline");
+          comparison->addItem(kCameraExperimentBaselineView);
         int initial_view = session->baseline().empty() ? 0 : 1;
         if (result.initial_trial) {
           trials.push_back(std::move(*result.initial_trial));

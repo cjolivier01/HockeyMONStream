@@ -6129,10 +6129,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   control_points_spin_->setEnabled(true);
   control_points_spin_->setPrefix("CP ");
   control_points_spin_->setMinimumWidth(96);
-  control_points_spin_->setToolTip(
-      "Control-point limit per synchronized frame pair; 100 with 2 frames gives up to 200 total. "
-      "Changing this in Program mode recalibrates stitching before "
-      "the full pipeline continues.");
   connect(control_points_spin_, &QSpinBox::valueChanged, this, [this]() { updatePresetDirtyState(); });
 
   control_point_resolution_combo_ = new QComboBox();
@@ -6434,8 +6430,8 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   projection_fov_spin_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   set_control_help(
       projection_fov_spin_,
-      "Fixed horizontal field of view used when Auto FOV is off. Most projections accept up to 360 degrees; "
-      "Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
+      "Fixed horizontal field of view used when Fit panorama to camera coverage is off. Most projections accept up "
+      "to 360 degrees; Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
   projection_auto_canvas_check_ = new QCheckBox("Auto projection canvas");
   projection_auto_canvas_check_->setObjectName("projectionAutoCanvasCheck");
   projection_auto_canvas_check_->setChecked(default_projection_framing_.auto_canvas);
@@ -6546,7 +6542,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       throw std::runtime_error("Invalid baseline preview rink mini-map preference");
     const auto value = QSettings(ui_settings_path(), QSettings::IniFormat).value(key, fallback).toString();
     set_combo_to_data(option.first, option.first->findData(value) >= 0 ? value : fallback);
-    option.first->setToolTip("Applies on the next playback. Changes only the desktop mini-map display.");
     connect(option.first, &QComboBox::currentIndexChanged, this, [combo = option.first, key] {
       QSettings(ui_settings_path(), QSettings::IniFormat).setValue(key, combo->currentData());
     });
@@ -6636,10 +6631,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   stitch_frame_time_edit_ = new QLineEdit(default_stitch_frame_time_);
   stitch_frame_time_edit_->setObjectName("stitchFrameTimeEdit");
   stitch_frame_time_edit_->setMinimumWidth(110);
-  stitch_frame_time_edit_->setToolTip(
-      "First calibration frame: HH:MM:SS[.mmm], or a negative time relative to the synchronized recording end. "
-      "Zero uses Playback start. Additional samples wrap to Playback start. "
-      "Playback resumes there after calibration.");
   connect(stitch_frame_time_edit_, &QLineEdit::textChanged, this, [this] {
     stitch_frame_time_inherits_playback_ = parse_calibration_reference(stitch_frame_time_edit_->text().trimmed()) ==
         QString::fromLatin1(kZeroStitchFrameTime);
@@ -6652,8 +6643,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   render_video_toggle_ = new QCheckBox("Render video");
   render_video_toggle_->setObjectName("renderVideoCheck");
   render_video_toggle_->setChecked(true);
-  render_video_toggle_->setToolTip(
-      "Show the active GPU preview and play local monitor audio; this can be changed while the pipeline is running");
   connect(render_video_toggle_, &QCheckBox::toggled, this, [this](bool enabled) {
     if (realtime_playback_toggle_)
       realtime_playback_toggle_->setEnabled(
@@ -6698,10 +6687,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   drivegpt_csv_toggle_ = new QCheckBox("DriveGPT database");
   drivegpt_csv_toggle_->setObjectName("drivegptCsvCheck");
   drivegpt_csv_toggle_->setChecked(default_drivegpt_database_enabled_);
-  drivegpt_csv_toggle_->setToolTip(
-      "Save detections, tracks, cameras, replay state, settings and rink masks in one database. "
-      "Copy the completed database to the game directory, using the saved video's suffix when available. "
-      "Capture disables seeking for this run.");
 
   start_button_ = new QPushButton(style()->standardIcon(QStyle::SP_MediaPlay), "Play");
   start_button_->setObjectName("startPipelineButton");
@@ -7983,7 +7968,8 @@ void HStreamWindow::configureControlHelp() {
       "Program recalibrate stale stitching before continuing.");
   help(
       "stitchFrameTimeEdit",
-      "First calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the synchronized recording end.");
+      "Choose the first calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the "
+      "synchronized recording end; additional samples wrap around the recording.");
   help(
       "renderVideoCheck",
       "Show GPU video previews and local monitor audio. This can be toggled while running without stopping the processing pipeline.");
@@ -8057,10 +8043,25 @@ void HStreamWindow::configureControlHelp() {
       "canvas. Work is written below the configured output root, then "
       "a successful run is losslessly finalized as a fast-start MP4 in the game directory.");
   help(
+      "outputToggle_archive-program-4k",
+      "Save an HEVC Program MP4 with audio for YouTube upload, scaled to fit 3840x2160 while "
+      "preserving aspect ratio. Select independently of Encode 8K Program. "
+      "Telemetry refers to the full-size Program video. "
+      "Available in Program mode.");
+  help(
+      "outputToggle_archive-program-mobile",
+      "Save an H.264 Program MP4 with audio, scaled to fit the size in "
+      "video_out.program_mobile while preserving aspect ratio, at its own bitrate and with a "
+      "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, but "
+      "at the shipped 4K size and 59.94 fps some phones that manage 4K HEVC still refuse H.264; "
+      "a smaller size in video_out.program_mobile widens the set of devices that take it. "
+      "Select independently of Encode 8K Program and Encode 4K Program. "
+      "Telemetry refers to the full-size Program video. "
+      "Available in Program mode.");
+  help(
       "outputToggle_archive-stitched",
       "Encode the full stitched canvas with audio in Program or Stitching Calibration mode. "
-      "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise the stitched archive remains 8-bit. "
-      "The completed work file is losslessly finalized as a fast-start MP4 in the game directory.");
+      "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise it remains 8-bit.");
   help(
       "outputToggle_spare-rtmp",
       "Enable the spare RTMP destination for the next Program run. Changes made while playing apply on the next run.");
@@ -8069,6 +8070,8 @@ void HStreamWindow::configureControlHelp() {
   help("addRtspButton", "Add another local RTSP mount and enable it for the next Program run.");
   help("clearLogButton", "Clear the visible runtime log. This does not stop or otherwise change the running pipeline.");
 
+  help("rinkMiniMapSizeCombo", "Applies on the next playback. Changes only the mini-map shown in the previews.");
+  help("rinkMiniMapPositionCombo", "Applies on the next playback. Changes only the mini-map shown in the previews.");
   help(
       "programFocusButton",
       "Expand the Program preview to fill the application; click again to restore the normal layout.");
@@ -8489,7 +8492,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       blend_mode_combo_->setToolTip(
           "Laplacian mixes the cameras across every scale in the overlap, which hides exposure\n"
           "differences but softens detail the detector uses. Alpha crossfades over a narrow band\n"
-          "at the seam and leaves the rest of the overlap untouched. Takes effect on the next run.");
+          "at the seam and leaves the rest of the overlap untouched. Hard seam does not blend.\n"
+          "Takes effect on the next run.");
       blend_mode_combo_->addItem("Laplacian", "laplacian");
       blend_mode_combo_->addItem("Alpha", "alpha");
       blend_mode_combo_->addItem("Hard seam", "gpu-hard-seam");
@@ -8502,7 +8506,7 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       blend_feather_row_->setObjectName("blendFeatherRow");
       auto* feather_layout = new QHBoxLayout(blend_feather_row_);
       feather_layout->setContentsMargins(0, 0, 0, 0);
-      auto* feather_label = new QLabel("Feather width");
+      auto* feather_label = new QLabel("Seam feather width");
       feather_label->setObjectName("blendFeatherLabel");
       blend_feather_spin_ = new QDoubleSpinBox();
       blend_feather_spin_->setObjectName("blendFeatherFractionSpin");
@@ -8558,7 +8562,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     color_layout->addStretch(1);
     color_scroll->setWidget(color_content);
     color_page_layout->addWidget(color_scroll, 1);
-    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color & Precision");
+    // A tab bar reads one '&' as a mnemonic marker and draws "Color _Precision"; two show one.
+    control_tabs->addTab(color_page, tab_icon("Color & Precision"), "Color && Precision");
 
     const auto add_stitching_tab = [control_tabs](const QString& name, const QString& title) {
       auto* scroll = new QScrollArea();
@@ -8782,7 +8787,6 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   title->setFont(title_font);
   auto* clear = new QPushButton(action_icon(ActionIcon::Delete), "Clear Log");
   clear->setObjectName("clearLogButton");
-  clear->setToolTip("Clear the visible runtime log");
   header->addWidget(title);
   header->addStretch(1);
   header->addWidget(clear);
@@ -10418,8 +10422,9 @@ void HStreamWindow::updateProjectionFramingControls() {
     const QString maximum_text = QString::number(maximum_fov, 'f', 2);
     const QString description =
         QString(
-            "Fixed horizontal field of view used when Auto FOV is off. %1 supports up to %2 degrees with the "
-            "current projection parameters; values above that limit are not representable by Hugin.")
+            "Fixed horizontal field of view used when Fit panorama to camera coverage is off. %1 supports up to "
+            "%2 degrees with the current projection parameters; values above that limit are not representable by "
+            "Hugin.")
             .arg(projection_display_name, maximum_text);
     set_control_help(projection_fov_spin_, description);
     if (auto* label = findChild<QLabel*>("projectionHorizontalFovLabel")) {
@@ -20902,40 +20907,19 @@ void HStreamWindow::updateRunControls() {
   }
   if (archive_toggle != output_toggles_.end() && archive_toggle->second)
     archive_toggle->second->setEnabled(!isCalibrationRun());
-  if (const auto copy = output_toggles_.find("archive-program-4k"); copy != output_toggles_.end() && copy->second) {
+  if (const auto copy = output_toggles_.find("archive-program-4k"); copy != output_toggles_.end() && copy->second)
     copy->second->setEnabled(!running && !finalizing && !isCalibrationRun());
-    set_control_help(
-        copy->second,
-        "Save an HEVC Program MP4 with audio for YouTube upload, scaled to fit 3840x2160 while "
-        "preserving aspect ratio. Select independently of Encode 8K Program. "
-        "Telemetry refers to the full-size Program video. "
-        "Available in Program mode.");
-  }
   if (const auto mobile = output_toggles_.find("archive-program-mobile");
       mobile != output_toggles_.end() && mobile->second) {
     mobile->second->setEnabled(!backend_.isHockeyMon() && !running && !finalizing && !isCalibrationRun());
-    set_control_help(
-        mobile->second,
-        backend_.isHockeyMon()
-            ? QStringLiteral("The HockeyMON backend has its own archive routes and does not write this copy.")
-            : QStringLiteral(
-                  "Save an H.264 Program MP4 with audio, scaled to fit the size in "
-                  "video_out.program_mobile while preserving aspect ratio, at its own bitrate and with a "
-                  "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, but "
-                  "at the shipped 4K size and 59.94 fps some phones that manage 4K HEVC still refuse H.264; "
-                  "a smaller size in video_out.program_mobile widens the set of devices that take it. "
-                  "Select independently of Encode 8K Program and Encode 4K Program. "
-                  "Telemetry refers to the full-size Program video. "
-                  "Available in Program mode."));
+    // Its own help is in configureControlHelp(); this backend never writes the copy.
+    if (backend_.isHockeyMon())
+      set_control_help(
+          mobile->second, "The HockeyMON backend has its own archive routes and does not write this copy.");
   }
   if (const auto stitched_archive = output_toggles_.find("archive-stitched");
-      stitched_archive != output_toggles_.end() && stitched_archive->second) {
+      stitched_archive != output_toggles_.end() && stitched_archive->second)
     stitched_archive->second->setEnabled(!running && !finalizing);
-    set_control_help(
-        stitched_archive->second,
-        "Encode the full stitched canvas with audio in Program or Stitching Calibration mode. "
-        "Known 10-bit-or-higher inputs use HEVC Main10 SDR Rec.709; otherwise it remains 8-bit.");
-  }
   if (control_points_spin_) {
     control_points_spin_->setEnabled(!running && !finalizing);
   }
@@ -22170,10 +22154,6 @@ void HStreamWindow::updateStitchFrameTimeAvailability() {
   stitch_frame_time_edit_->setEnabled(enabled);
   if (auto* label = findChild<QLabel*>("stitchFrameTimeLabel"))
     label->setEnabled(enabled);
-  set_control_help(
-      stitch_frame_time_edit_,
-      "Choose the first calibration frame in [-]HH:MM:SS[.mmm]. Negative references count back from the "
-      "synchronized recording end; additional samples wrap around the recording.");
 }
 
 void HStreamWindow::captureSavedControlState() {

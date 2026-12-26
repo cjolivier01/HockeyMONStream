@@ -44,6 +44,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -177,6 +178,32 @@ bool control_rows_fit() {
     }
   }
   return fits;
+}
+
+// A parameter explains itself on its check box and on the widget that edits it: a slider sits
+// inside a row of its own, and the slider is where the pointer and a screen reader land.
+bool controls_explain_themselves() {
+  CameraExperimentDialog dialog;
+  const auto unused = [](const char*) { return 0; };
+  for (const auto& group :
+       {tracking_control_specs(unused),
+        motion_control_specs(unused),
+        role_filter_control_specs(unused),
+        player_control_specs(unused)}) {
+    for (const auto& spec : group) {
+      if (!spec.runtime_key)
+        continue;
+      const QByteArray id(spec.id);
+      const QString help = widget<QCheckBox>(dialog, ("experimentOverride_" + id).constData())->toolTip();
+      const QWidget* field = control_field(dialog, QString::fromLatin1(spec.id));
+      if (!help.startsWith(QString::fromLatin1(CameraControlPresentationFor(spec.id).description)) ||
+          field->toolTip() != help || field->accessibleDescription() != help) {
+        std::cerr << "Camera experiment control " << spec.id << " does not carry its row's help\n";
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 QJsonObject camera_capture_geometry(CameraExperimentDialog& dialog) {
@@ -767,6 +794,20 @@ bool smoke() {
     if (actual != expected) {
       std::cerr << "Camera video time formatting failed: " << actual.toStdString() << " != " << expected.toStdString()
                 << '\n';
+      return false;
+    }
+  }
+  // Two rectangles of a real clip whose size lies within a single-precision rounding step of a
+  // printed boundary: the height 4425.550048828125 and the width 8830.449951171875. Subtracted in
+  // single precision they printed 4425.5 and 8830.5.
+  for (const auto& [box, expected] : std::vector<std::pair<std::array<float, 4>, QString>>{
+           {{4811.5f, 1.683349609375f, 12679.125f, 4427.2333984375f}, QString::fromUtf8("(4811.5, 1.7) 7867.6×4425.6")},
+           {{3187.852783203125f, 0.0f, 12018.302734375f, 4967.125f},
+            QString::fromUtf8("(3187.9, 0.0) 8830.4×4967.1")}}) {
+    const QString actual = hm::ui::format_camera_experiment_program_box(box[0], box[1], box[2], box[3]);
+    if (actual != expected) {
+      std::cerr << "Camera Program rectangle formatting failed: " << actual.toStdString()
+                << " != " << expected.toStdString() << '\n';
       return false;
     }
   }
@@ -2547,8 +2588,8 @@ int main(int argc, char** argv) {
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
     return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
-            legacy_source_controls() && control_rows_fit() && smoke() && screenshot_export_inventory() &&
-            responsive_worker()
+            legacy_source_controls() && control_rows_fit() && controls_explain_themselves() && smoke() &&
+            screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

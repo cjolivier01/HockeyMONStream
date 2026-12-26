@@ -230,7 +230,7 @@ choosing **Play selected** fills it from the first time in the list. A zero firs
 start, including milliseconds.
 An end-relative first entry leaves the passage at zero because preview playback takes an absolute time.
 
-**Seam blend** and **Feather width** affect preview rendering without recalibrating a
+**Seam blend** and **Seam feather width** affect preview rendering without recalibrating a
 candidate. They start from the effective baseline, user, and game configuration,
 including native stitcher overrides. Unsupported modes remain visible until a supported
 mode is selected. **Use selected in main Program** saves an edited blend choice with
