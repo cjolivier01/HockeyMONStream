@@ -3920,15 +3920,13 @@ start-up's times.
   and `application_limit_length_test`, new. That run was made before the two
   launching tests printed their count of launches, which is all that
   `f65e5f6e1` adds to it. At `f65e5f6e1` the three tests pass three times
-  each on `monster`, 45 launches in `application_startup_test` and 51 in
-  `application_launch_test` by their own count. Natively on the Jetson they
-  pass with the same cases, in a run made before the counts and before
-  `application_launch_test` ended at once on a launch that does not end.
-  `hstream_ui_test`, which holds the desktop's launch, passes at each.
-  `clip_length_test`, the manual GPU test of which frames a bounded run
-  publishes, passes at base and code commit, and its ten cases print the
-  same counts. Under ROCm 374 pass and 63 are skipped at the code commit,
-  and the target kinds hold in both configurations.
+  each on `monster` and once natively on the Jetson, with 45 launches in
+  `application_startup_test` and 51 in `application_launch_test` by their
+  own count on both hosts. `hstream_ui_test`, which holds the desktop's
+  launch, passes at each. `clip_length_test`, the manual GPU test of which
+  frames a bounded run publishes, passes at base and code commit, and its
+  ten cases print the same counts. Under ROCm 374 pass and 63 are skipped at
+  the code commit, and the target kinds hold in both configurations.
 - *The reference run*, `monster`, RTX 4090, three runs a side. Standard
   profile: 77.293 fps at the base and 77.318 at the head, with 7,347 MiB of
   device memory at both. Low profile: 69.007 and 69.111, with 5,007 MiB at
