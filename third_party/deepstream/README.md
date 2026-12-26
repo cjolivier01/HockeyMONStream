@@ -194,8 +194,8 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Sixty-five files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Fifty-one are `rebuilt`. Seventeen of
+line. Sixty-eight files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Fifty-four are `rebuilt`. Seventeen of
 those are headers: sixteen there and
 `src/apps/hstream-cli/deepstream_app.h`. Two of the headers are built on
 one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
@@ -204,7 +204,15 @@ parsers: the sixteen sources of `src/apps/apps-common/deepstream-yaml`,
 `deepstream_config_file_parser.cpp` beside them, and the application's
 `deepstream_app_config_parser.cpp` and `deepstream_app_config_parser_yaml.cpp`.
 Thirteen are other sources of `src/apps/apps-common`, each built on the
-source of its name under `src/apps/common/src`. `LICENSING.md` names each
+source of its name under `src/apps/common/src`.
+Three more are sources that carried no notice.
+`src/apps/apps-common/deepstream_dsfieldmask.cpp` has no file of its name
+upstream: it is built on `src/apps/common/src/deepstream_dsexample.c`, the
+bin builder it began as, which is `deepstream_dsexample.cpp`'s base too; one
+of its functions follows the builder of `deepstream_dewarper_bin.c`, and a
+line names one base. `src/apps/hstream-cli/deepstream_app.cpp` and
+`PipelineApp.cpp` beside it are built on the sample application's
+`deepstream_app.c` and `deepstream_app_main.c`. `LICENSING.md` names each
 with its upstream path.
 
 The other two `rebuilt` lines are for configuration files:
@@ -352,8 +360,11 @@ A `rebuilt` file is this repository's, and is edited and laid out as its
 other files are. What is held of it is in its first two comments. `--check`
 holds that the first states the manifest's licence and that the second names
 the base's path, and no other word of the second. `--compare` alone holds
-that the first is the base's notice byte for byte. `clang-format`
-with this repository's style leaves both as they are in the forty-nine C++ files listed,
+that the first is the base's notice byte for byte. Nothing holds that the
+base a file names is the right one: a file whose line and whose comment both
+name another file of the commit, with that file's hash, passes both.
+`clang-format`
+with this repository's style leaves both as they are in the fifty-two C++ files listed,
 so a rebuilt file has no line in `.clang-format-ignore`. It has none in
 `.gitattributes` either: its line ends are not held. A checkout that
 converts them still passes `--check`, and `--compare` then names the file,
@@ -572,7 +583,7 @@ figures are of the 72 listed files, measured with `--upstream`.
 - **A line of a first version that has moved is not looked at whole.** One
   that the runs give to a later commit is therefore not in the residue.
   Where no release has it whole it is in the upper bound's list, as
-  `deepstream_dsfieldmask.cpp:1550` is.
+  `deepstream_dsfieldmask.cpp:1574` is.
 - **The whole line is off in three ways.** The alignment can pair an equal
   line that a later commit wrote and leave the first version's own to the
   upper bound: so with 3 of the 17 lines counted whole as a first commit's,

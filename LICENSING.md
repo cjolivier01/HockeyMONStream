@@ -54,6 +54,13 @@ use those copies under the terms they received.
   published Apache-2.0 files in the same way: three helpers, eight of the
   sample's bins, and the detector's and the tracker's bins. All thirteen
   carried the tag. They are listed in the same table.
+- Three more sources of the NVIDIA application are built on NVIDIA's
+  published Apache-2.0 files in that way:
+  `src/apps/hstream-cli/deepstream_app.cpp`,
+  `src/apps/hstream-cli/PipelineApp.cpp` and
+  `src/apps/apps-common/deepstream_dsfieldmask.cpp`. None of the three
+  carried a notice. Each descends from a sample of NVIDIA's and is built on
+  the sample file it came from. They are listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -140,6 +147,24 @@ are under this repository's default licence, so the file as a whole is
 each with a `rebuilt` line and the SHA-256 of its upstream file. The upstream
 paths are from the root of NVIDIA's repository.
 
+Three of the files listed are sources that carried no notice before, and
+each is built on the sample file it came from. `deepstream_app.cpp` and
+`PipelineApp.cpp` began as the sample application's `deepstream_app.c` and
+`deepstream_app_main.c`: their first versions in this repository's history
+are DeepStream 7.1.0's files but for one line and for four.
+`deepstream_dsfieldmask.cpp` has no file of its name upstream. It began as
+the sample's bin builder `deepstream_dsexample.c` with its names changed,
+and it is built on that file, although `deepstream_dewarper_bin.c` is the
+file of the pinned commit that shares the most code with it by the measure
+of `scripts/application_residue.py`: one of its functions follows that
+file's builder. The two open with the same notice at the pinned commit,
+byte for byte, and a line of the manifest names one file. Which of the two
+it names is the plan's own choice: it is not one of the ten choices and rests
+on no word of the owner's, and it is his to overrule. The three upstream
+files are C, the three built on them are compiled as C++, and the upstream
+files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
+names now.
+
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
@@ -199,6 +224,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_config_yaml.h` | `src/apps/common/includes/deepstream_config_yaml.h` |
 | `src/apps/apps-common/deepstream_dsexample.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | `src/apps/common/src/deepstream_osd_bin.c` |
@@ -217,6 +243,8 @@ comparing the files.
 | `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | `src/apps/common/src/deepstream_tiled_display_bin.c` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
+| `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
+| `src/apps/hstream-cli/deepstream_app.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |
 | `src/apps/hstream-cli/deepstream_app_config_parser.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser.c` |
 | `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` |

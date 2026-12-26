@@ -8,6 +8,15 @@ exports_files([
   "configurator.cpp",
 ])
 
+# deepstream_app.cpp and PipelineApp.cpp are built on NVIDIA's files:
+# third_party/deepstream/MANIFEST records each one's base at the pinned commit
+# with a `rebuilt` line. The pin's file group names them so that its check can
+# read them. PipelineApp.cpp is exported above, to every package.
+exports_files(
+    ["deepstream_app.cpp"],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)
+
 # Built on NVIDIA's file: third_party/deepstream/MANIFEST records its base at the
 # pinned commit with a `rebuilt` line. The pin's file group names it so that its
 # check can read it.
