@@ -828,6 +828,7 @@ cc_test(
     deps = [
         ":stitching_experiment_backend",
         ":stitching_experiment_store",
+        "//src/libs/common:game_storage",
         "//src/libs/stitching:calibration_matches",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
@@ -1344,7 +1345,7 @@ cc_test(
 
 cc_test(
     name = "hstream_ui_test",
-    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h"],
+    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h", "ScrollAreaReveal.h"],
     # Drives the whole window through several thousand assertions, including
     # fake pipeline processes and crop-dialog round trips; the medium default
     # implied by size is not enough.
@@ -1539,11 +1540,17 @@ cc_library(
 
 cc_test(
     name = "player_analytics_controls_test",
-    srcs = ["PlayerAnalyticsControlsTest.cpp"],
+    srcs = ["PlayerAnalyticsControlsTest.cpp", "ScrollAreaReveal.h"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":player_analytics_controls", "//src/libs/player_analytics:types", "@qt//:qt_widgets", "@yaml-cpp"],
+    deps = [
+        ":player_analytics_controls",
+        "//src/libs/player_analytics:types",
+        "@qt//:qt_test",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
 )
 
 cc_test(

@@ -68,6 +68,22 @@ reopen the last selected video folder, which is also remembered across UI runs.
 Cancel leaves the selection and remembered folder unchanged. Failed imports
 remain selected for retry; successfully imported files are retained.
 
+**Remove** acts on the highlighted row of the list. A click or an arrow key
+highlights a row and makes it the current one at once. An assistive tool
+selects a row through the list's accessibility interface, which highlights it
+and leaves the current row where it was; Remove used to read the current row
+only, logged "select a video set before removing" and removed nothing. With
+nothing highlighted the current row answers, as after a Tab into the list.
+The keyboard alone reaches it too: arrow keys in the list, then Space on
+Remove. `HSTREAM_UI_TEST_GAME_SETUP_ONLY=1` removes one video set each way.
+A combo box is moved with the keyboard as in any Qt application (arrow keys
+or a typed letter on the focused box, F4 for its list). Through the
+accessibility bus alone it cannot be: Qt's own accessible combo box offers
+ShowMenu and Press, and selecting an item of its list there selects it
+without choosing it. Changing that means replacing Qt's accessible class for
+every combo box or hooking each one's popup, so it is left as it is; a driver
+that cannot send keys starts the window in the mode it needs.
+
 Auto keeps recognized GoPro, Insta360 and left/right chapters together. Each
 otherwise unnumbered filename, such as `one.mp4` or `two.mp4`, becomes its own
 `camN` input; the native rink inspection still determines Left/Right. Unknown
@@ -207,7 +223,16 @@ For the focused Drawing/source-seek regression, use
 framing, mini-map and diagnostic overlays, opens the visible Players controls,
 records the five Drawing controls and their acknowledged request generations,
 applies masks 0 then 31, and verifies that a paused Pose edit remains a draft
-until Resume applies mask 29. It returns from a source-only seek to Stitched
+until Resume applies mask 29. While Program renders, the window leaves the
+Players page a pane shorter than its Drawing group: 126 px for five boxes that
+span 162 px, at the bottom of a page of about 1,800 px. The page scrolls, as
+Runtime and Detection do, and no position shows all five boxes, which this
+mode used to require before its first click. It now brings each box into view
+with the page's own scroll bar, a line at a time (`ScrollAreaReveal.h`),
+requires it to be fully visible and enabled then, and reports the pane's
+height and the key presses it took as `drawing-pane`.
+`player_analytics_controls_test` reaches the same five boxes in a pane of that
+height without a GPU. It returns from a source-only seek to Stitched
 and requires two advancing, different images, then ordinary Stop and process
 retirement. It rejects synthetic fixture preparation and the unrelated live
 camera-tuning/Reset mode. It does not qualify tone effects by itself.

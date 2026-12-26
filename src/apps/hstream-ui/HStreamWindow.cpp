@@ -24699,7 +24699,13 @@ void HStreamWindow::removeSelectedVideoSet() {
   if (!video_set_list_) {
     return;
   }
-  const int row = video_set_list_->currentRow();
+  // Remove acts on the highlighted row. A click or an arrow key highlights a
+  // row and makes it current at once; an assistive tool selects a row through
+  // the accessibility interface, which highlights it and leaves the current
+  // row where it was. The current row answers only when nothing is selected,
+  // as after a Tab into the list.
+  const auto selected = video_set_list_->selectedItems();
+  const int row = selected.isEmpty() ? video_set_list_->currentRow() : video_set_list_->row(selected.front());
   if (row < 0) {
     appendLog("select a video set before removing");
     return;

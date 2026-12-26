@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "absl/status/status.h"
@@ -56,5 +57,15 @@ absl::Status RegisterInput(
     const std::filesystem::path& game,
     const std::filesystem::path& path,
     const std::string& producer);
+
+// The producer that registered the game-relative path as an input reference,
+// when the inventory lists the path as one and it was a symbolic link then:
+// what RegisterInput leaves for an imported alias. This reads the published
+// inventory and nothing else; a game without one lists nothing. The answer is
+// a record of who made the name, not a statement about where it leads now: a
+// caller that is about to follow the link still inspects it.
+absl::StatusOr<std::optional<std::string>> RegisteredInputLinkProducer(
+    const std::filesystem::path& game,
+    const std::filesystem::path& path);
 
 } // namespace hm::game_storage
