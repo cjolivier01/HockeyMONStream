@@ -864,6 +864,33 @@ cc_test(
     ],
 )
 
+# The built hstream-cli, launched in trees the test makes: the two sides of the start-up's seam together.
+# No GPU, no pipeline and no game: every launch ends at an answer, at a refusal or at the option table.
+py_test(
+    name = "application_launch_test",
+    size = "medium",
+    srcs = ["ApplicationLaunchTest.py"],
+    main = "ApplicationLaunchTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The limit as a length in the application's own file, with a side of the seam whose limit is not whole
+# seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
+# the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
+# that is not whole seconds.
+cc_test(
+    name = "application_limit_length_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationLimitLengthTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # A shared object that defines nothing of an inference runtime, for backend_identity_test.
 cc_binary(
     name = "libbackend_identity_no_runtime.so",
