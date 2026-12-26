@@ -64,10 +64,26 @@ PLACEHOLDER = {
 }
 
 
+def settings_of(game):
+    """What tells one saving of the game's settings from the next."""
+    status = (game / "_hockeymon/config.yaml").stat()
+    return {"config_mtime_ns": status.st_mtime_ns, "config_size": status.st_size}
+
+
 def private_copy(game, work):
-    """The copy of the game the run uses, made on first use."""
+    """The copy of the game the run uses, made on first use and not refreshed."""
     copy = work / "games" / game.name
+    made_from = copy.with_name(f"{copy.name}.source.json")
     if copy.exists():
+        try:
+            if made_from.is_file() and json.loads(made_from.read_text()) != settings_of(game):
+                print(
+                    "the game's settings were saved again since this copy was made (new corners, a new "
+                    "calibration?): the run uses the copy; give another --work to read the game as it is now",
+                    flush=True,
+                )
+        except (OSError, ValueError):
+            pass
         return copy
     if not (game / "_hockeymon/config.yaml").is_file():
         raise ValueError(f"{game}/_hockeymon/config.yaml is missing: not a game Program has opened")
@@ -97,6 +113,7 @@ def private_copy(game, work):
         ignore=NOT_COPIED,
         ignore_dangling_symlinks=True,
     )
+    made_from.write_text(json.dumps(settings_of(game)) + "\n")
     partial.rename(copy)
     return copy
 
@@ -127,8 +144,9 @@ class Run:
         self.process, self.out = process, out
         self.events = queue.Queue()
         self.readings, self.notes, self.last_time = 0, [], None
-        # The generation of the pause the run stands in, between its acknowledgment and its resume.
-        self.paused = None
+        # The generation of the last pause asked for whose resume the run has not acknowledged: the
+        # run may stand paused in it, also when it answered too late to be heard.
+        self.asked = None
         self.thread = threading.Thread(target=self.pump, daemon=True)
         self.thread.start()
 
@@ -202,6 +220,7 @@ def collect_boards(run, frames, boards, every, deadline, saved):
         generation += 1
         if not run.send(f"@process-pause {generation}\n"):
             break
+        run.asked = generation
         if run.wait_for("prepared", generation, timeout=left(ANSWER_SECONDS)) is None:
             if run.process.poll() is not None:
                 break
@@ -209,10 +228,11 @@ def collect_boards(run, frames, boards, every, deadline, saved):
             unanswered += 1
             if unanswered == 3:
                 print("  three pauses in a row were refused or not answered: no more boards from this run", flush=True)
+                # A run that answers late stands paused: let it play to its end.
+                run.send(f"@process-resume {generation}\n")
                 break
             continue
         unanswered = 0
-        run.paused = generation
         try:
             frame = json.loads((frames / "frame.json").read_text())
         except (OSError, ValueError):
@@ -228,7 +248,7 @@ def collect_boards(run, frames, boards, every, deadline, saved):
         # A resume that is not acknowledged is taken up by the next pause, which the run answers
         # from the state it is in.
         if run.wait_for("resumed", generation, timeout=left(ANSWER_SECONDS)) is not None:
-            run.paused = None
+            run.asked = None
 
 
 def stop(run):
@@ -237,8 +257,8 @@ def stop(run):
     when it does not end."""
     process, grace = run.process, STOP_SECONDS
     if process.poll() is None:
-        if run.paused is not None:
-            run.send(f"@process-resume {run.paused}\n")
+        if run.asked is not None:
+            run.send(f"@process-resume {run.asked}\n")
         process.send_signal(signal.SIGINT)
         try:
             process.wait(timeout=grace)

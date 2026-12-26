@@ -17,7 +17,9 @@ the review cycle, full pull request URLs, `Companion PR:` links, no attribution.
    `blaine-super-rink-1` to be the first packaged entry. An identifier that sorts before `blaine`, or
    between the two Sharks Ice files, has to change those tests.
 2. **`scripts/read_scoreboard_test.py`.**
-   - Add the identifier to the tuple in `test_validation_and_shipped_layouts`.
+   - Add the identifier to the tuple in `test_validation_and_shipped_layouts`. It asks every
+     shipped layout for `home_score`, `away_score`, `game_clock` and `period`: a board that has no
+     digits for one of them needs that assertion to name the exception, with the reason.
    - Add a case of its own, modelled on `test_sharks_ice_layouts_are_regular_and_read_drawn_boards`
      or `test_dublin_iceland_layout_is_regular_and_reads_drawn_boards`: the exact field set, size,
      radius and illumination; one size and one pitch for each display, with the measured numbers
@@ -43,7 +45,7 @@ the review cycle, full pull request URLs, `Companion PR:` links, no attribution.
      far the board moved, and how far the layout can move.
 
 Tests to run before the pull request (the Python ones need NumPy, OpenCV and PyAV in `python3`;
-`-B` keeps their bytecode out of the checkout, which does not ignore it):
+`-B` keeps their bytecode out of the checkout):
 
 ```sh
 python3 -B scripts/read_scoreboard_test.py

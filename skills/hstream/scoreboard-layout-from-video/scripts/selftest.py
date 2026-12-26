@@ -3,12 +3,13 @@
 
 Draws a board whose clock counts down inside a recording filmed at an angle, then samples it,
 measures it, takes the census of its digit boxes (with a segment that never lights, a board of red
-lamps, a dim digit, boards that stand off their saved place), compares directories of boards, pastes
-a digit into a box that never lit, checks the layout's lattice, explains one board, and checks a
-file of readings with faults in it. program_window.py is run against a stand-in for Program that
-speaks its pause protocol, and game_boards.py against a stand-in for the job it starts: what they do
-with a real game and a GPU is not tried here. Run it before relying on the helpers: it fails when
-the repository's reader has changed under them.
+lamps, a dim digit, boards that stand off their saved place, a penalty clock that follows a colon
+of its own, a box at the board's edge), compares directories of boards, pastes a digit into a box
+that never lit, checks the layout's lattice, explains boards, and checks a file of readings with
+faults in it. program_window.py is run against a stand-in for Program that checks what it is
+launched with and speaks its pause protocol, and game_boards.py against a stand-in for the job it
+starts: what they do with a real game and a GPU is not tried here. Run it before relying on the
+helpers: it fails when the repository's reader has changed under them. It takes a minute or two.
 
     python3 skills/hstream/scoreboard-layout-from-video/scripts/selftest.py
 """
@@ -21,10 +22,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +54,10 @@ LAYOUT = {
         "away_score": {"number": {"digits": [[225, 5, 24, 44]]}},
         "period": {"number": {"digits": [[260, 6, 24, 44]]}},
     },
+}
+# A penalty clock on a second row, with a colon of its own to follow.
+ROW = {
+    "m:ss": {"digits": [[8, 64, 24, 44], [48, 64, 24, 44], [78, 64, 24, 44]], "dots": [[37, 75, 4, 4], [37, 95, 4, 4]]}
 }
 # The strokes of a digit in a 24 x 44 cell, and the strokes of each numeral.
 STROKES = {
@@ -94,6 +101,22 @@ start = next(a for a in arguments if a.startswith("--start-time=")).split("=")[1
 state = {"generation": 0, "paused": False, "leave": False, "ended": False, "asked": 0, "last": 0.0}
 state["clock"] = begins = int(start[0]) * 3600 + int(start[1]) * 60 + int(start[2])
 frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+# What program_window.py has to launch Program with, or the run would not be the one the skill describes.
+wrong = []
+layouts = [a.split("=", 2)[2] for a in arguments if a.startswith("--options=rink.scoreboard.readings.layout=")]
+if len(layouts) != 1 or not Path(layouts[0]).is_file():
+    wrong.append("no layout file to read by")
+if "--options=rink.scoreboard.readings.log=true" not in arguments:
+    wrong.append("the readings are not printed")
+if "--enable-sinks=FAKE" not in arguments:
+    wrong.append("the run writes an output")
+if os.environ.get("HM_NO_SCOREBOARD") != "1":
+    wrong.append("the scoreboard selector may open")
+if int(start[1]) > 59 or int(start[2]) > 59:
+    wrong.append("the start is no time of day")
+if wrong:
+    note("bad launch: " + "; ".join(wrong))
+    sys.exit(9)
 claim = game / "_hockeymon/game-operation.yaml"
 boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 claim.write_text(f"schema: 2\nhost: {socket.gethostname()}\nboot_id: {boot}\nprocess_id: {os.getpid()}\n")
@@ -126,6 +149,8 @@ def commands():
             state["asked"], state["last"] = state["asked"] + 1, time.monotonic()
             if how == "silent":
                 continue
+            if how == "late":
+                time.sleep(0.6)
             with lock:
                 if state["ended"]:
                     continue
@@ -191,8 +216,12 @@ if os.environ.get("STAND_IN_DEAD") or fails:
     result = {"error": "DEADLINE_EXCEEDED: Camera preview timed out", "state": "failed"}
     (root / "operation-result.json").write_text(json.dumps(result))
     sys.exit(1)
+if os.environ.get("STAND_IN_SLOW"):
+    import time
+    time.sleep(float(os.environ["STAND_IN_SLOW"]))
 shutil.copyfile(os.environ["STAND_IN_PICTURE"], root / "scoreboard-layout-frame.png")
-(root / "operation-data.json").write_text(json.dumps({"source": "playback-start"}))
+source = "rink-mask-input" if seconds in listed("STAND_IN_OTHER") else "playback-start"
+(root / "operation-data.json").write_text(json.dumps({"source": source}))
 (root / "operation-result.json").write_text(json.dumps({"state": "succeeded"}))
 """
 
@@ -208,7 +237,9 @@ def draw(board, cell, numeral, dead="", color=LIT):
             stroke(board, cell, bar, color)
 
 
-def board_image(clock, home, away, period, dead_last="", dots=True):
+def board_image(clock, home, away, period, dead_last="", dots=True, penalty=None, penalty_at=(0, 0), period_at=None):
+    """A drawn board. `penalty` lights the penalty clock of ROW, `penalty_at` pixels from its saved
+    place; `period_at` puts the period digit in another cell."""
     board = np.full((SIZE[1], SIZE[0], 3), 10, np.uint8)
     for index, (cell, char) in enumerate(zip(CELLS, clock)):
         if char != " ":
@@ -216,11 +247,33 @@ def board_image(clock, home, away, period, dead_last="", dots=True):
     if dots:
         for x, y, w, h in DOTS:
             board[y : y + h, x : x + w] = 235
+    cells = {name: LAYOUT["fields"][name]["number"]["digits"] for name in ("home_score", "away_score", "period")}
+    if period_at:
+        cells["period"] = [period_at]
     for name, text in (("home_score", home), ("away_score", away), ("period", period)):
-        for cell, char in zip(LAYOUT["fields"][name]["number"]["digits"], text):
+        for cell, char in zip(cells[name], text):
             if char != " ":
                 draw(board, cell, int(char))
+    if penalty:
+        dx, dy = penalty_at
+        for (x, y, w, h), char in zip(ROW["m:ss"]["digits"], penalty):
+            draw(board, [x + dx, y + dy, w, h], int(char))
+        for x, y, w, h in ROW["m:ss"]["dots"]:
+            board[y + dy : y + dy + h, x + dx : x + dx + w] = 235
     return board
+
+
+def variant(scratch, name, **changes):
+    """A layout like LAYOUT but for the changes, written as scratch/name.json. A field given as a
+    value replaces or adds that field."""
+    layout = json.loads(json.dumps(LAYOUT))
+    for key, value in changes.items():
+        if key in ("clock_registration_radius", "illumination", "name"):
+            layout[key] = value
+        else:
+            layout["fields"][key] = value
+    (scratch / f"{name}.json").write_text(json.dumps(layout))
+    return scratch / f"{name}.json"
 
 
 def clock_text(seconds_left):
@@ -307,6 +360,14 @@ def sampling(scratch, layout):
     check(
         json.loads((scratch / "s/samples.json").read_text())["size"] == SIZE,
         "samples.json does not state the reference size",
+    )
+    # The grid's lines stand at the board's own pixels: the line of x = 50 is the picture's column
+    # 34 + 50 times its enlargement, and no line stands five board pixels further.
+    grid = cv2.imread(str(scratch / "s/grid.png"))
+    factor = (grid.shape[1] - 64) // SIZE[0]
+    check(
+        tuple(grid[25, 34 + 50 * factor]) == (0, 200, 255) and tuple(grid[25, 34 + 55 * factor]) != (0, 200, 255),
+        f"grid.png does not draw its lines at the board's pixels (enlarged {factor} times)",
     )
     text = run(*sample, "--out", scratch / "s", status=1)
     check("not empty" in text, "sample_boards wrote into a directory that held boards")
@@ -461,6 +522,11 @@ def census(scratch, boards):
     check(
         not last["glyphs"].get("unread"), f"with its dead segment named the digit still fails to read: {last['glyphs']}"
     )
+    # A 3 and a 9 are one numeral without f: such a clock is left between two values, not read.
+    check(
+        counts["fields"]["game_clock"]["between"] == 8 and counts["fields"]["game_clock"]["read"] == 32,
+        f"the census does not count a clock left between two values:\n{text}",
+    )
     # The same segment lit on two boards of 42, as a false lock lights it, is still named.
     for index, second in enumerate((0, 7)):
         cv2.imwrite(str(dead / f"whole{index}.png"), board_image(clock_text(755 - second), "12", "0", "3"))
@@ -469,6 +535,11 @@ def census(scratch, boards):
         "20 of the 20 boards that did not read show a numeral without f, which was lit on 5 % of the boards" in text,
         f"the census did not name a dead segment that two boards lit:\n{text}",
     )
+    # Lit on eight boards of 48 the segment works: what does not read there is something else.
+    for index, second in enumerate((1, 5, 6, 9, 10, 11)):
+        cv2.imwrite(str(dead / f"more{index}.png"), board_image(clock_text(755 - second), "12", "0", "3"))
+    text = run("box_census.py", dead, "--layout", layout)
+    check("which was lit on" not in text, f"the census calls a segment dead that eight boards of 48 lit:\n{text}")
 
     # With a search radius the reader follows the lamps: boards that stand 7 right and 6 down of
     # their saved place read where the lamps are, and three boards without a colon find none.
@@ -608,7 +679,95 @@ def census(scratch, boards):
         counts["fields"]["home_score"]["values"] == {"2": 5} and glyphs(counts, "home_score", 0) == {"blank": 5},
         f"the census did not take a dim tens digit for blank:\n{text}",
     )
+    own_colon(scratch)
     return scratch / "moved76"
+
+
+def own_colon(scratch):
+    """A penalty clock follows a colon of its own; lamps far from the rest; a box at the board's edge."""
+    rowed = variant(scratch, "rowed", clock_registration_radius=10, home_penalty_1_clock=ROW)
+
+    def boards(count, **how):
+        return [
+            board_image(clock_text(755 - s), " 2", "3", "2", penalty=f"{(120 - s) // 60}{(120 - s) % 60:02d}", **how)
+            for s in range(count)
+        ]
+
+    # The row stands 7 pixels right of where the game clock's lamps put it: it is read at its colon.
+    text, counts = census_of(
+        scratch, "rowed", rowed, written(scratch / "rowed", boards(6, penalty_at=(7, 0))), "--shift", 1
+    )
+    check(
+        counts["registered"] == 6
+        and counts["fields"]["home_penalty_1_clock"]["values"].get("2:00") == 1
+        and counts["fields"]["home_penalty_1_clock"]["read"] == 6,
+        f"a row that follows its own colon was not read there:\n{text}",
+    )
+    for index in (0, 1, 2):
+        seen = glyphs(counts, "home_penalty_1_clock", index)
+        check(
+            sum(n for glyph, n in seen.items() if glyph.isdigit()) == 6,
+            f"the census read digit {index} of the row elsewhere: {seen}",
+        )
+    check(
+        counts["shift"]["fields"]["home_penalty_1_clock"].get("same") == 48,
+        f"the row's digit boxes one pixel off its colon did not read the same:\n{text}",
+    )
+    text = run("explain_board.py", scratch / "rowed/b00.png", "--layout", rowed, "--fields", "home_penalty_1_clock")
+    check(
+        re.search(
+            r"m:ss \(its own colon, [678] right of its saved place\): lamps lit lit; digits 2, 0, 0 -> reads 2:00", text
+        ),
+        f"explain_board does not place a row at its own colon:\n{text}",
+    )
+    # Without the game clock's lamps the board is moved whole, but the row finds its colon again:
+    # its digit boxes are moved against that colon, and seven pixels off they read in no direction.
+    # (Moved whole and sideways, the board would be read at the row's colon again.)
+    dark = written(scratch / "rowed-dark", boards(4, dots=False))
+    text, counts = census_of(scratch, "rowed-dark", rowed, dark, "--shift", 7)
+    moved = counts["shift"]["fields"]["home_penalty_1_clock"]
+    check(
+        counts["registered"] == 0 and counts["fields"]["home_penalty_1_clock"]["read"] == 4 and moved == {"lost": 32},
+        f"a row with its own colon was not tested where the game clock has no lamp:\n{text}",
+    )
+    check(
+        "but for one that follows a colon of its own" in text,
+        f"the census says every field is read at its saved place:\n{text}",
+    )
+    text = run("explain_board.py", scratch / "rowed-dark/b00.png", "--layout", rowed)
+    check(
+        "lamps: not found" in text and "but for one that follows a colon of its own" in text and "reads 2:00" in text,
+        f"explain_board does not say how a row reads where the game clock has no lamp:\n{text}",
+    )
+
+    # Lamps found 12 pixels from where the other boards have them are marked.
+    wide = variant(scratch, "wide", clock_registration_radius=16)
+    plain = [board_image(clock_text(755 - s), " 2", "3", "2") for s in range(6)]
+    plain[5] = cv2.warpAffine(plain[5], np.float32([[1, 0, 12], [0, 1, 0]]), tuple(SIZE), borderValue=(10, 10, 10))
+    text = run("box_census.py", written(scratch / "far", plain), "--layout", wide)
+    check(
+        re.search(r"! more than 8 pixels from the commonest place: 1[23],0 x1", text),
+        f"the census does not mark lamps found far from the rest:\n{text}",
+    )
+
+    # A box two pixels from the board's edge: the lamps put it off the board on boards that stand
+    # 7 pixels right, and moved 3 pixels right it leaves the board.
+    edge = variant(scratch, "edge", clock_registration_radius=10, period={"number": {"digits": [[274, 6, 24, 44]]}})
+    at_edge = [board_image(clock_text(755 - s), " 2", "3", "2", period_at=[274, 6, 24, 44]) for s in range(4)]
+    text, counts = census_of(scratch, "edge", edge, written(scratch / "edge", at_edge), "--shift", 3)
+    check(
+        counts["fields"]["period"]["read"] == 4 and counts["shift"]["fields"]["period"] == {"same": 20, "lost": 12},
+        f"a digit box moved off the board was still read:\n{text}",
+    )
+    right = np.float32([[1, 0, 7], [0, 1, 0]])
+    off = [cv2.warpAffine(board, right, tuple(SIZE), borderValue=(10, 10, 10)) for board in at_edge]
+    text, counts = census_of(scratch, "off", edge, written(scratch / "off", off))
+    check(
+        counts["registered"] == 4
+        and glyphs(counts, "period", 0) == {"off the board": 4}
+        and counts["fields"]["period"]["read"] == 0,
+        f"a box the lamps put off the board was counted as read:\n{text}",
+    )
 
 
 def explaining(scratch, boards):
@@ -638,6 +797,25 @@ def explaining(scratch, boards):
         "unread [acdg (3 without b, 5 without f)]" in text and "a digit is unread" in text,
         f"explain_board does not show the strokes of a digit that did not read:\n{text}",
     )
+    text = run(
+        "explain_board.py", scratch / "dead/b00.png", "--layout", scratch / "mended.json", "--fields", "game_clock"
+    )
+    check(
+        "digits 1, 2, 3, 5 (dead f) -> reads 12:35" in text,
+        f"explain_board does not read through a dead segment:\n{text}",
+    )
+    text = run("explain_board.py", scratch / "red/b00.png", "--layout", scratch / "red.json", "--fields", "home_score")
+    check(
+        "number: digits blank, 2 -> reads 2" in text,
+        f"explain_board does not read a red board by its red light:\n{text}",
+    )
+    text = run(
+        "explain_board.py", scratch / "dim/b00.png", "--layout", scratch / "layout.json", "--fields", "home_score"
+    )
+    check(
+        "digits blank (dim beside a lit digit; alone it read 7), 2 -> reads 2" in text,
+        f"explain_board does not say that a dim digit is blank:\n{text}",
+    )
 
 
 def comparing(scratch, boards):
@@ -660,6 +838,12 @@ def comparing(scratch, boards):
     check(
         found and abs(float(found.group(1)) - 3) < 0.3 and abs(float(found.group(2)) - 2) < 0.3,
         f"compare_boards did not find boards moved by 3 and 2 pixels:\n{text}",
+    )
+    # Boards moved whole have one place in every part: a bar that agrees as well all along itself
+    # is no second place.
+    check(
+        "no one place" not in text and "no clear place" not in text,
+        f"compare_boards gave a moved board two places:\n{text}",
     )
     found = re.search(r"top +left +([+-][0-9.]+) +([+-][0-9.]+)", text)
     check(
@@ -698,7 +882,8 @@ def comparing(scratch, boards):
     either.count = 0
     text = run("compare_boards.py", timed, directory("either", either), status=2)
     check(
-        "no one place: its pairs stand from +3.0 to +9.0 right" in text and "up to 3.0 pixels apart" in text,
+        "top    right    no one place: its pairs stand from +3.0 to +9.0 right" in text
+        and "parts have no one place" in text,
         f"compare_boards gave one place to boards that have two:\n{text}",
     )
 
@@ -710,7 +895,70 @@ def comparing(scratch, boards):
     sometimes.count = 0
     text = run("compare_boards.py", timed, directory("sometimes", sometimes), status=2)
     check(
-        "a part has no one place" in text, f"compare_boards passed boards that are in place at some times only:\n{text}"
+        "parts have no one place" in text and "up to" not in text,
+        f"compare_boards passed boards that are in place at some times only:\n{text}",
+    )
+
+    # A blend keeps one camera's fine detail and mixes in the other's light: the detail stands still
+    # where the digits have moved six pixels. Drawn as soft digits over a grain both pictures share.
+    grain = np.random.default_rng(7).normal(0, 8, (SIZE[1], SIZE[0], 1))
+
+    def soft(board):
+        return 2 * cv2.GaussianBlur(board.astype(np.float32), (0, 0), 4)
+
+    def grained(board):
+        return np.clip(soft(board) + grain, 0, 255).astype(np.uint8)
+
+    def blended(board):
+        there = cv2.warpAffine(
+            soft(board), np.float32([[1, 0, 6], [0, 1, 0]]), tuple(SIZE), borderMode=cv2.BORDER_REPLICATE
+        )
+        return np.clip(there + grain, 0, 255).astype(np.uint8)
+
+    text = run("compare_boards.py", directory("grained", grained), directory("blended", blended), status=2)
+    check(
+        "no one place: its pairs stand from" in text and "to +6.0 right" in text and "parts have no one place" in text,
+        f"compare_boards passed boards whose light moved under their detail:\n{text}",
+    )
+
+    # A part that shows digits in one picture and nothing in the other cannot be placed, and is not
+    # known to be in place.
+    def emptied(board):
+        board[0:40, 200:300] = 10
+        return board
+
+    text = run("compare_boards.py", timed, directory("emptied", emptied), status=2)
+    check(
+        re.search(r"top +right +no clear place", text) and "1 part has no clear place" in text and "up to" not in text,
+        f"compare_boards passed a part it could not place:\n{text}",
+    )
+
+    # A line across a part agrees with itself as well anywhere along its length: that is no second
+    # place for boards that stand in place.
+    def lined(board):
+        cv2.line(board, (0, 60), (SIZE[0] - 1, 60), (200, 200, 200), 2)
+        return board
+
+    text = run("compare_boards.py", directory("lined", lined), directory("lined-too", lined))
+    check("within a pixel everywhere" in text, f"compare_boards gave a line along a part a second place:\n{text}")
+    # The light's place counts only where the two pictures agree clearly better than at the detail's
+    # place. A bar with a speck beside it agrees a hundredth better five pixels off: no second place.
+    # A digit that stands six pixels off agrees there and nowhere else.
+    import compare_boards
+
+    def bar(speck):
+        part = np.full((40, 100), 10, np.float32)
+        part[19:21, :] = 200
+        part[14:16, speck : speck + 2] = 120
+        return part
+
+    digits = cv2.imread(str(boards[0])).astype(np.float32).mean(axis=2)[0:40, 0:100]
+    aside = cv2.warpAffine(digits, np.float32([[1, 0, 6], [0, 1, 0]]), (100, 40), borderMode=cv2.BORDER_REPLICATE)
+    check(
+        compare_boards.light_place(bar(50), bar(45), (0.0, 0.0, 1.0)) is None
+        and compare_boards.light_place(digits, aside, (0.0, 0.0, 1.0)) == (6.0, 0.0, 1.0)
+        and compare_boards.light_place(digits, aside, (6.0, 0.0, 1.0)) is None,
+        "compare_boards does not place a part's light where it clearly stands, and only there",
     )
     text = run("compare_boards.py", timed, timed)
     check("within a pixel everywhere" in text, f"compare_boards parts a directory from itself:\n{text}")
@@ -785,11 +1033,11 @@ def program_runs(scratch, game):
     stand_in.chmod(0o755)
     work = scratch / "work"
     claim = work / "games/g1/_hockeymon/game-operation.yaml"
-    program_window.STOP_SECONDS = 1.0
+    program_window.STOP_SECONDS = 3.0
     cv2.imwrite(str(scratch / "picture.png"), np.full((20, 30, 3), 90, np.uint8))
     os.environ["STAND_IN_PICTURE"] = str(scratch / "picture.png")
 
-    def play(how, tag, asked=4, answer=5.0, wall=60, boards=True):
+    def play(how, tag, asked=4, answer=5.0, wall=60, boards=True, start=1000, work=work):
         program_window.ANSWER_SECONDS = answer
         os.environ["STAND_IN"] = how
         os.environ["STAND_IN_ASKED"] = str(asked if boards else 0)
@@ -801,7 +1049,7 @@ def program_runs(scratch, game):
             layout=None if boards else str(scratch / "layout.json"),
             boards=boards,
             board_every=0.05,
-            start=1000,
+            start=start,
             seconds=1,
             per_second=10,
             tag=tag,
@@ -815,7 +1063,8 @@ def program_runs(scratch, game):
                 status = program_window.run(arguments)
             except OSError as exc:
                 status, failure = None, exc
-        log = (scratch / f"stand-in-{tag}.log").read_text()
+        log = scratch / f"stand-in-{tag}.log"
+        log = log.read_text() if log.is_file() else "(the stand-in wrote no log: it did not get as far)"
         saved = sorted(path.name for path in (work / "runs" / tag / "boards").glob("*.png")) if boards else []
         return status, said.getvalue(), log, saved, failure
 
@@ -833,6 +1082,20 @@ def program_runs(scratch, game):
         log.count("paused ") == log.count("resumed ") >= 3 and "left playing" in log and not claim.exists(),
         f"the run was not resumed after every pause:\n{log}",
     )
+    # A start past the first hour is a time of day, and the boards are named by it.
+    status, said, log, saved, _ = play("normal", "hour", start=3725)
+    check(
+        status == 0 and len(saved) >= 3 and all(re.fullmatch(r"t00372[5-9]\.\d\d\.png", name) for name in saved),
+        f"a start at 1:02:05 gave the boards {saved}:\n{said}{log}",
+    )
+    # The copy and the runs go outside the game: the game is only read.
+    for inside in (game / "w", game.parent):
+        try:
+            play("normal", "inside", work=inside)
+            check(False, f"a run was started with its work directory at {inside}")
+        except ValueError as exc:
+            check("outside the game" in str(exc), f"a work directory in or above the game was refused with: {exc}")
+    check(not (game / "w").exists() and not (game.parent / "runs").exists(), "a refused run wrote beside the game")
     status, said, log, saved, _ = play("normal", "read", boards=False)
     check(
         status == 0 and "; 10 readings in" in said and "process-pause" not in log,
@@ -862,6 +1125,25 @@ def program_runs(scratch, game):
         status == 0 and not saved and "three pauses in a row" in said and log.count("process-pause") == 3,
         f"a run that answers no pause was asked {log.count('process-pause')} times:\n{said}",
     )
+    # A run that answers its pauses late stands paused when the asking ends: it is resumed and
+    # plays to its end, well before the wall limit.
+    status, said, log, saved, _ = play("late", "late", asked=3, answer=0.3, wall=30)
+    check(
+        status == 0
+        and "three pauses in a row" in said
+        and "passed its wall limit" not in said
+        and "left playing" in log,
+        f"a run that answers late was left paused:\n{said}{log}",
+    )
+    # The game's settings saved again after the copy was made: the run says that it uses the copy.
+    check("settings were saved again" not in said, f"a copy of an unchanged game is called old:\n{said}")
+    os.utime(game / "_hockeymon/config.yaml", (1_700_000_000, 1_700_000_000))
+    status, said, log, saved, _ = play("normal", "saved-again")
+    check(
+        status == 0 and "settings were saved again since this copy was made" in said,
+        f"an old copy was used silently:\n{said}",
+    )
+    os.utime(game / "_hockeymon/config.yaml", (1_600_000_000, 1_600_000_000))
     # A run that dies while paused leaves its claim; the next run sees that the process is gone.
     status, said, log, saved, _ = play("exit-in-pause", "dies")
     check(status == 1 and len(saved) >= 2 and claim.exists(), f"a run that dies while paused:\n{said}{log}")
@@ -880,7 +1162,7 @@ def program_runs(scratch, game):
         check("in progress" in str(exc) and claim.exists(), f"a claimed copy was refused with: {exc}")
     claim.unlink()
     # A run that does not end at its interrupt is ended at the wall limit, and reported.
-    status, said, log, saved, _ = play("deaf", "deaf", wall=1)
+    status, said, log, saved, _ = play("deaf", "deaf", wall=4)
     check(
         status == 1 and "passed its wall limit" in said and "did not end" in said and "interrupted" in log,
         f"a run that does not end:\n{said}{log}",
@@ -909,6 +1191,27 @@ def program_runs(scratch, game):
         f"after a failure the run was not resumed and interrupted:\n{log}",
     )
     check(not claim.exists(), "after a failure of the script the copy was left claimed")
+    # Told to end (a caller's timeout), the script ends its run first.
+    environment = dict(
+        os.environ, STAND_IN="normal", STAND_IN_ASKED="100000", STAND_IN_LOG=str(scratch / "stand-in-told.log")
+    )
+    command = [sys.executable, "-B", str(HERE / "program_window.py"), str(game), "--work", str(work), "--boards"]
+    command += ["--start", "1000", "--seconds", "1", "--board-every", "0.05", "--tag", "told", "--cli", str(stand_in)]
+    script = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    waited = time.monotonic()
+    while len(list((work / "runs/told/boards").glob("*.png"))) < 2 and time.monotonic() - waited < 60:
+        time.sleep(0.05)
+    script.send_signal(signal.SIGTERM)
+    said = script.communicate(timeout=120)[0]
+    log = (scratch / "stand-in-told.log").read_text()
+    check(
+        script.returncode == 130
+        and "the run was stopped first" in said
+        and "interrupted" in log
+        and "left playing" in log,
+        f"told to end, the script ended with {script.returncode} and its run was not stopped:\n{said}{log}",
+    )
+    check(not claim.exists(), "told to end, the script left the copy claimed")
 
 
 def game_survey(scratch):
@@ -942,6 +1245,7 @@ def game_survey(scratch):
         text = done.stdout + done.stderr
         check(done.returncode == status, f"game_boards ended with {done.returncode}, not {status}:\n{text}")
         check(not list(out.glob("job-*")), f"game_boards left its staged copy behind:\n{text}")
+        check(status == 0 or not out.exists(), f"a survey that failed left files behind:\n{text}")
         return text, sorted(path.name for path in (out / "boards").glob("*.png")), out
 
     text, saved, out = survey(
@@ -982,6 +1286,50 @@ def game_survey(scratch):
         len(saved) == 12 and saved[0] == "t000010.50.png" and saved[-1] == "t000039.00.png",
         f"game_boards did not take twelve of many boards' times:\n{text}",
     )
+    # A frame that is not of the time asked for is no board of that time.
+    text, saved, _ = survey("other", "--times", "0,60,120", STAND_IN_OTHER="60")
+    check(
+        saved == ["t000000.00.png", "t000120.00.png"] and "the frame came from rink-mask-input" in text,
+        f"game_boards kept a frame of another source:\n{text}",
+    )
+    # The boards and the staged copy go outside the game.
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(HERE / "game_boards.py"),
+            str(game),
+            "--out",
+            str(game / "boards"),
+            "--web-job",
+            str(job),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    check(
+        done.returncode == 1 and "outside the game" in done.stderr and not (game / "boards").exists(),
+        f"game_boards took an output directory inside the game:\n{done.stdout}{done.stderr}",
+    )
+    # Told to end in the middle, the survey stops its jobs and leaves nothing.
+    state = scratch / "job-state-told"
+    state.mkdir()
+    environment = dict(
+        os.environ, STAND_IN_STATE=str(state), STAND_IN_PICTURE=str(scratch / "picture.png"), STAND_IN_SLOW="20"
+    )
+    out = scratch / "survey-told"
+    command = [sys.executable, "-B", str(HERE / "game_boards.py"), str(game), "--out", str(out), "--web-job", str(job)]
+    began = time.monotonic()
+    command += ["--times", "0,60,120,180"]
+    script = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    while not (state / "tried-0").exists() and time.monotonic() - began < 60:
+        time.sleep(0.05)
+    script.send_signal(signal.SIGTERM)
+    said = script.communicate(timeout=60)[1]
+    check(
+        script.returncode == 130 and not out.exists() and time.monotonic() - began < 15,
+        f"told to end, game_boards ended with {script.returncode} after {time.monotonic() - began:.0f} s:\n{said}",
+    )
 
 
 def pasting(scratch):
@@ -1015,11 +1363,33 @@ def pasting(scratch):
         f"paste_test damaged the digit beside the one it tests:\n{text}",
     )
     check(rows[14][1] == 4 and "8!" in text, f"paste_test does not mark a pasted digit read as another value:\n{text}")
+    # A 0 beside a 0 reads 0 whether or not the copy is seen: boards that show a 0 are left out.
+    for index in range(2):
+        cv2.imwrite(str(eights / f"zero{index}.png"), board_image(clock_text(700 - index), " 0", "3", "2"))
+    text = run("paste_test.py", eights, "--layout", scratch / "layout.json", "--field", "home_score", "--span", 1)
+    check(
+        "numerals pasted: 8x4; 2 boards that show a 0 are left out" in text,
+        f"paste_test counts a 0 pasted beside a 0:\n{text}",
+    )
+    # With a search radius the lit digit is taken where the lamps put it: on boards that stand 14
+    # pixels from their saved place, a copy taken at the saved place would hold half a digit.
+    aside = np.float32([[1, 0, 14], [0, 1, 0]])
+    far = [
+        cv2.warpAffine(board_image(clock_text(755 - s), " 2", "3", "2"), aside, tuple(SIZE), borderValue=(10, 10, 10))
+        for s in range(4)
+    ]
+    text = run(
+        "paste_test.py", written(scratch / "aside", far), "--layout", scratch / "wide.json", "--field", "home_score"
+    )
+    check(
+        re.search(r"\n +\+0 +4 +0 +0 +0", text),
+        f"paste_test did not take the lit digit where the lamps put it:\n{text}",
+    )
     check("resampled" not in text, f"paste_test says it resampled boards of the layout's size:\n{text}")
     check(
         [paste_test.outcome(read, 7) for read in (None, 77, 7, 71, 17)]
         == ["unread", "right", "not seen", "wrong", "wrong"]
-        and paste_test.outcome(0, 0) == "right",
+        and paste_test.outcome(11, 1) == "right",
         "paste_test does not tell a wrong value from a right one",
     )
     text = run(
@@ -1038,6 +1408,12 @@ def lattice(scratch):
     """The layout check: one lattice passes, a display that is not one does not."""
     text = run("check_layout.py", scratch / "layout.json")
     check(text.rstrip().endswith("0 faults"), f"check_layout faults a regular layout:\n{text}")
+    # The two scores are built alike and have two boxes and one: that is noted, and no fault.
+    check(
+        "note: score number differs between like displays: home_score 24x44 steps [30]; away_score 24x44 steps []"
+        in text,
+        f"check_layout does not note like displays that differ:\n{text}",
+    )
 
     def faulted(name, change, phrase):
         other = json.loads(json.dumps(LAYOUT))
@@ -1127,6 +1503,7 @@ def readings(scratch):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     for path in sorted((REPOSITORY / "configs/scoreboard-layouts").glob("*.json")):
         Layout.parse(load_json(path))
     layout = Layout.parse(LAYOUT)

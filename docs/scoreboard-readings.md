@@ -382,8 +382,9 @@ offsets, including when the selected instant is in a later chapter. For a
 board that spans the two cameras, the source with the most scoreboard pixels
 supplies the overlap. The other camera fills the uncovered area. Program
 reads the stitched picture, which blends the two cameras where they overlap:
-there the stopped frame can stand several pixels from it (6 to 7 on a Dublin
-Iceland game), so check a layout made on a stopped game during playback.
+there the digits of the stopped frame can stand several pixels from where
+Program has them (5 to 7 on a Dublin Iceland game), so check a layout made on
+a stopped game during playback.
 Editing leaves the game's calibration files intact. A stopped independent camera
 uses its saved preview time for recordings or captures its current live frame.
 Import upright board images to check other scores, lit penalties, or tenths.

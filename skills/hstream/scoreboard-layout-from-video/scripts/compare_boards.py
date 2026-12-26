@@ -3,9 +3,14 @@
 
 game_boards.py takes each part of the board from one camera. Program reads the stitched picture,
 which blends the two cameras where they overlap, and there the two can stand several pixels apart:
-a layout measured on the first then misses in Program. This pairs boards by the time in their names (program_window.py
---boards and game_boards.py both write tSECONDS.png) and measures, for the whole board and for each
-ninth of it, how far the second directory's picture stands from the first's.
+a layout measured on the first then misses in Program. This pairs boards by the time in their names
+(program_window.py --boards and game_boards.py both write tSECONDS.png) and measures, for the whole
+board and for each ninth of it, how far the second directory's picture stands from the first's.
+
+A part is measured twice: by its fine detail (phase correlation, to a tenth of a pixel) and by its
+light (the place where the two pictures agree best, to a pixel). A blend keeps one camera's detail
+and mixes in the other's light, so the detail can stand still where the digits have moved: where
+the two measures differ the part has no one place, and counts as apart.
 
     game_boards.py ~/Videos/GAME --out /tmp/GAME-same --like /tmp/GAME-work/runs/TAG/boards
     compare_boards.py /tmp/GAME-work/runs/TAG/boards /tmp/GAME-same/boards
@@ -13,10 +18,11 @@ ninth of it, how far the second directory's picture stands from the first's.
 Within a pixel everywhere, the second directory's boards can be measured and counted like the
 first's, and the exit status is 0. Further off in any part they are for looking at only, and the
 exit status is 2: where the cameras overlap on the board that is the expected answer, not a failure.
-A part whose two pictures have no clear common place (a dark board) is printed without numbers and
-decides nothing; when most parts are like that the answer is that the boards cannot be compared,
-with exit status 1. A part whose pairs put it at places more than two pixels apart (a blend of two
-pictures has two places) is printed with that range, and counts as apart.
+A part with nothing on it is left out. A part whose two pictures have no clear common place is
+printed without numbers and is not known to be in place: the answer is then not "within a pixel
+everywhere", and when most parts are like that it is that the boards cannot be compared, with exit
+status 1. A part whose pairs and measures put it at places more than two pixels apart is printed
+with that range, and counts as apart.
 """
 
 import argparse
@@ -37,6 +43,10 @@ NAME = re.compile(r"t(\d+\.\d+)\.png$")
 CLEAR = 0.15
 # Pixels by which the pairs of one part may differ and still give it one place.
 STEADY = 2.0
+# How far the light of a part is looked for, in pixels; the correlation under which it has no
+# place (two pictures of one board agree at 0.8 to 1.0 where they stand); and by how much the light
+# has to agree better at its own place than at the detail's for the part to have two.
+REACH, AGREE, BETTER = 12, 0.6, 0.05
 
 
 def timed(directory):
@@ -73,6 +83,29 @@ def shift(first, second):
     return dx, dy, response
 
 
+def light_place(first, second, detail):
+    """Where the second picture's light stands from the first's, to a pixel, when that is clearly
+    elsewhere than its detail: the place within REACH pixels where the two pictures agree best, if
+    they agree better there than where the detail stands. None otherwise, and for a part too small
+    to look in or one whose detail stands further off than the reach."""
+    reach = min(REACH, (min(first.shape) - 16) // 2)
+    dx, dy = round(detail[0]), round(detail[1])
+    if reach < 3 or max(abs(dx), abs(dy)) > reach:
+        return None
+    inner = np.ascontiguousarray(first[reach:-reach, reach:-reach])
+    if inner.std() < 8:
+        # What is left of the part inside the reach has nothing on it to place.
+        return None
+    scores = cv2.matchTemplate(np.ascontiguousarray(second), inner, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (x, y) = cv2.minMaxLoc(scores)
+    # A bar or an edge agrees as well all along itself: only a place that is clearly better counts.
+    if best < AGREE or best - scores[dy + reach, dx + reach] <= BETTER:
+        return None
+    if max(abs(x - reach - detail[0]), abs(y - reach - detail[1])) <= 1.5:
+        return None
+    return float(x - reach), float(y - reach), 1.0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("first", type=Path, help="boards to compare with, usually Program's")
@@ -104,7 +137,12 @@ def main():
                     xs = slice(column * width // 3, (column + 1) * width // 3)
                     # A ninth with nothing in it gives no place to measure.
                     if one[ys, xs].std() >= 8:
-                        tiles.setdefault((row, column), []).append(shift(one[ys, xs], two[ys, xs]))
+                        detail = shift(one[ys, xs], two[ys, xs])
+                        tiles.setdefault((row, column), []).append(detail)
+                        # Where the light stands elsewhere than the detail, the part has both places.
+                        lit = light_place(one[ys, xs], two[ys, xs], detail) if detail[2] >= CLEAR else None
+                        if lit:
+                            tiles[row, column].append(lit)
     except (OSError, ValueError, cv2.error) as exc:
         parser.exit(1, f"compare_boards: {exc}\n")
 
@@ -152,14 +190,22 @@ def main():
         print("the two directories' boards cannot be compared: too few parts have a clear place against each other")
         sys.exit(1)
     found += [part for _, part in parts[:1] if part]
-    worst = max(part["far"] for part in found)
-    if worst <= 1.0 and all(part["steady"] for part in found):
+    steady = [part["far"] for part in found if part["steady"]]
+    unsteady = len(found) - len(steady)
+    # A ninth with something on it that has no clear place is not known to be in place.
+    unplaced = sum(1 for _, part in parts[1:] if not part)
+    worst = max(steady, default=0.0)
+    if worst <= 1.0 and not unsteady and not unplaced:
         print("within a pixel everywhere: the second directory's boards stand where the first's do")
         sys.exit(0)
-    if worst <= 1.0:
-        print("a part has no one place: do not measure or count a layout on the second directory's boards")
-    else:
-        print(f"up to {worst:.1f} pixels apart: do not measure or count a layout on the second directory's boards")
+
+    def parts_have(count, what):
+        return f"{count} {'part has' if count == 1 else 'parts have'} no {what} place"
+
+    said = [f"up to {worst:.1f} pixels apart"] if worst > 1.0 else []
+    said += [parts_have(unsteady, "one")] if unsteady else []
+    said += [parts_have(unplaced, "clear")] if unplaced else []
+    print(f"{', and '.join(said)}: do not measure or count a layout on the second directory's boards")
     sys.exit(2)
 
 

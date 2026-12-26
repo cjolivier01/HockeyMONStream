@@ -66,7 +66,7 @@ digits may be dark.
 - `blank_digits` (0 to 4 boxes): a format does not read unless each is blank.
 - `implicit_decimal: true`, on `s.t` and `ss.t` alone, is a tenths display without a decimal lamp:
   no `dots` (the key may be left out or written as `[]`), exactly two `dark_dots` (the colon's two
-  places) and at least one `blank_digits` box that is none of the format's digits.
+  places) and at least one `blank_digits` box, none of them one of the format's digits.
 - Two formats of one field that both read give no value, so formats that share positions need
   `dark_dots` or `blank_digits` to tell them apart. One of them is enough. The usual game clock is
   `mm:ss` plus `ss.t` on the first three boxes with the fourth as `blank_digits`; a colon box

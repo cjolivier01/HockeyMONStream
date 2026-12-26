@@ -8,7 +8,8 @@ left and right of the box, because the real digit may not stand exactly one pitc
 digit itself is put back after each paste, so that a copy that reaches it covers none of it: what
 fails to the right is then the box, not a damaged neighbour. For each place the report gives how
 many boards read the pasted numeral, another value, or nothing, by numeral. A box is sound when
-every numeral reads over a few pixels either side of it and none reads as another value.
+every numeral reads over a few pixels either side of it and none reads as another value. Boards on
+which the field shows 0 are left out: a 0 beside a 0 reads 0 whether or not the copy is seen.
 
 Boards of another size than the layout's are resampled to it, as read_scoreboard.py --whole-board
 does, and the report says so: every number is then in the layout's pixels.
@@ -42,7 +43,7 @@ def value(candidates, field):
 
 def outcome(read, shown):
     """What a read of the field says of the numeral pasted beside itself. A sound read is the numeral
-    twice: 7 pasted beside a 7 is 77, and 0 beside 0 is 0."""
+    twice: 7 pasted beside a 7 is 77."""
     if read is None:
         return "unread"
     if read == int(2 * str(shown)):
@@ -78,7 +79,7 @@ def main():
             raise ValueError(f"no PNG in {args.boards}")
         resample = None
         results = {dx: Counter() for dx in range(-args.span, args.span + 1)}
-        used = Counter()
+        used, zeros = Counter(), 0
         for path in paths:
             board = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if board is None:
@@ -90,6 +91,10 @@ def main():
             shown = value(read_candidates(board, layout, offset=offset), args.field)
             # Boards on which the field shows one digit, the last one: the box to paste into is dark.
             if shown is None or not 0 <= shown <= 9:
+                continue
+            if shown == 0:
+                # 0 beside 0 reads 0 whether or not the copy is seen: such a board shows nothing.
+                zeros += 1
                 continue
             used[shown] += 1
             x, y, w, h = (source[0] + offset[0], source[1] + offset[1], source[2], source[3])
@@ -109,7 +114,10 @@ def main():
                 read = value(read_candidates(pasted, layout, offset=offset), args.field)
                 results[dx][f"{shown}:{outcome(read, shown)}"] += 1
         if not used:
-            raise ValueError(f"{args.field} shows a single digit on none of the {len(paths)} boards")
+            raise ValueError(
+                f"{args.field} shows a single digit from 1 to 9 on none of the {len(paths)} boards"
+                + (f" ({zeros} show a 0, which tells nothing when pasted beside itself)" if zeros else "")
+            )
     except (OSError, ValueError, cv2.error) as exc:
         parser.exit(1, f"paste_test: {exc}\n")
 
@@ -123,7 +131,11 @@ def main():
             f"the boards were resampled to the layout's {layout.size[0]} x {layout.size[1]}, as --whole-board does: "
             "the places below are in the layout's pixels"
         )
-    print("numerals pasted: " + " ".join(f"{n}x{used[n]}" for n in numerals))
+    print(
+        "numerals pasted: "
+        + " ".join(f"{n}x{used[n]}" for n in numerals)
+        + (f"; {zeros} boards that show a 0 are left out" if zeros else "")
+    )
     print("moved  right  wrong  unread  not seen   numerals that failed")
     for dx, counts in results.items():
         totals = {

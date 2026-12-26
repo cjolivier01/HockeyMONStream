@@ -51,8 +51,8 @@ def explain(board, layout, only):
         print(f"game clock lamps: found, {where(offset)}")
     else:
         print(
-            "game clock lamps: not found within the radius of "
-            f"{layout.clock_registration_radius}: every field is read at its saved place"
+            f"game clock lamps: not found within the radius of {layout.clock_registration_radius}: every field "
+            "is read at its saved place, but for one that follows a colon of its own"
         )
     image, original = prepared(board, layout)
     own = field_offsets(board, layout, offset)

@@ -12,7 +12,9 @@ With --shift R every board is also read with its digit boxes R pixels off, in ei
 field may stop reading, and must never read another value. Where the reader found the board's lamps
 it follows the board wherever it stands, so there the digit boxes are moved against the lamps, which
 is what another game's corners do to them. Where it found none (no search radius, a clock without a
-lit lamp) the whole board is moved. With --list each board's own readings are printed, to set beside
+lit lamp) the whole board is moved, but for a field that follows a colon of its own: the reader
+finds that colon again on a moved board, so that field's digit boxes are moved against its colon.
+With --list each board's own readings are printed, to set beside
 the contact sheets; boards that follow each other with the same readings share a line. --fields
 keeps the report to the fields named.
 
@@ -246,6 +248,12 @@ def census(paths, labels, layout, shift):
                     board, matrix, layout.size, flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE
                 )
                 again = read_board(other, layout)[2]
+                # A field that follows a colon of its own finds it on the moved board and follows:
+                # its digit boxes are moved against that colon instead.
+                own = field_offsets(board, layout, offset)
+                if own:
+                    against = read_moved(board, layout, offset, (dx, dy))
+                    again.update({name: against[name] for name in own})
             for name, values in again.items():
                 value = shown(values)
                 kind = (
@@ -313,7 +321,7 @@ def report(result, layout, each, only=None):
     if layout.clock_registration_radius:
         print(
             f"game clock lamps found on {result['registered']} of {result['boards']} boards; "
-            "on the others every field is read at its saved place"
+            "on the others every field is read at its saved place, but for one that follows a colon of its own"
         )
         if result["offsets"]:
             offsets = [(tuple(int(n) for n in key.split(",")), count) for key, count in result["offsets"].items()]
@@ -379,14 +387,20 @@ def report(result, layout, each, only=None):
                         f"      ! {short} boards did not read and show a numeral without {letter}, "
                         "which never lit: a dead segment, or a misplaced box"
                     )
-                elif letter not in cell["dead_segments"] and short >= 5 and 2 * short >= unread:
+                elif (
+                    letter not in cell["dead_segments"]
+                    and short >= 5
+                    and 2 * short >= unread
+                    and 10 * cell["segments"][letter] <= cell["lit"]
+                ):
                     # A dead segment is seldom at nothing: a false lock or a neighbour's glow lights it
-                    # on a few boards.
+                    # on a few boards. One that is lit on more than a tenth of them works: there the
+                    # unread boards are digits caught changing, as on a running clock in tenths.
                     share = round(100 * cell["segments"][letter] / cell["lit"])
                     print(
                         f"      ! {short} of the {unread} boards that did not read show a numeral without {letter}, "
-                        f"which was lit on {share} % of the boards: a dead segment where that share is small, "
-                        "a box that cuts the stroke where it is not"
+                        f"which was lit on {share} % of the boards: a dead segment that something else lit there, "
+                        "or a misplaced box"
                     )
             for letter in cell["dead_segments"]:
                 if cell["segments"][letter]:
@@ -401,8 +415,9 @@ def report(result, layout, each, only=None):
         against = result["shift"]["boards_moved_against_lamps"]
         print(
             f"\nevery board read again with its digit boxes {result['shift']['pixels']} pixels off, in eight "
-            f"directions (against the lamps on the {against} boards whose lamps were found, with the whole board "
-            f"on the other {result['boards'] - against}): same, lost, changed, appeared"
+            f"directions (against the lamps on the {against} boards whose lamps were found; on the other "
+            f"{result['boards'] - against} with the whole board, and against its own colon for a field that "
+            "follows one): same, lost, changed, appeared"
         )
         for name, counts in result["shift"]["fields"].items():
             if name not in wanted:

@@ -10,7 +10,7 @@ the recordings stay where they are.
 
 These boards are for surveying a whole recording: what the board shows, and when. Each part of
 the board comes from one camera. Program reads the stitched picture, which blends the two cameras
-where they overlap, and there the two can stand several pixels apart (Dublin Iceland: 6 to 7).
+where they overlap, and there the two can stand several pixels apart (Dublin Iceland: 5 to 7).
 Before measuring a layout on these boards, compare them with boards of program_window.py --boards
 (compare_boards.py).
 
@@ -20,7 +20,8 @@ A sample can fail while the others succeed: on a busy machine the job gives up o
 decode in time ("Camera preview timed out"). Each time that gave no board is tried once more at the
 end, alone, and the times that still gave none are listed in the last lines and in samples.json.
 The first sample is tried alone before the rest, and the run stops when it and the two times after
-it all fail: that is a game the job cannot read, not a busy machine.
+it all fail: that is a game the job cannot read, or a machine too busy to decode one frame. A survey
+that fails, or is told to end, stops its jobs and leaves nothing in --out.
 
     game_boards.py ~/Videos/GAME --out /tmp/GAME-survey --every 60
     game_boards.py ~/Videos/GAME --out /tmp/GAME-penalty --start 2750 --end 3090 --every 5.13
@@ -36,6 +37,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -95,6 +97,9 @@ def run(args):
         raise ValueError(f"{state}/config.yaml is missing: the game has no saved settings")
     if args.out.exists() and any(args.out.iterdir()):
         raise ValueError(f"{args.out} exists and is not empty: name a new directory")
+    out = args.out.resolve()
+    if out == game or game in out.parents or out in game.parents:
+        raise ValueError("--out must be a directory of its own, outside the game and not above it")
     config = yaml.safe_load((state / "config.yaml").read_text())
     videos = (config.get("game") or {}).get("videos") or {}
     if not videos.get("left") or not videos.get("right"):
@@ -132,27 +137,47 @@ def run(args):
     ]
     if not any(fnmatch.fnmatch(name, "mapping_*.tif") for name in names):
         raise ValueError(f"{state} holds no calibration maps (mapping_*.tif): calibrate the game first")
+    existed = args.out.exists()
     (args.out / "boards").mkdir(parents=True)
     roots = [(args.out / f"job-{index}").resolve() for index in range(workers)]
+    jobs = set()
+
+    def ended(number, _frame):
+        raise KeyboardInterrupt(f"signal {number}")
+
+    # Told to end (a timeout's SIGTERM, a closed terminal), the survey still ends its jobs and
+    # removes what it staged.
+    handlers = {number: signal.signal(number, ended) for number in (signal.SIGTERM, signal.SIGHUP)}
+    whole = False
     try:
-        found, missed = sample_all(args, state, names, roots, program, times, board, groups)
+        found, missed = sample_all(args, state, names, roots, program, times, board, groups, jobs)
+        saved = [
+            (f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR))
+            for seconds, name in found
+        ]
+        samples = [{"file": f"boards/{name}", "seconds": seconds, "game": str(game)} for seconds, name in found]
+        write_summary(args.out, saved, samples, missed=[seconds for seconds, _ in missed])
+        whole = True
     finally:
-        # The staged copy is a gigabyte: it goes when the sampling ends, however it ends.
-        if not args.keep_job:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        if whole and not args.keep_job:
+            # The staged copy is a gigabyte: it goes when the sampling ends.
             for root in roots:
                 shutil.rmtree(root, ignore_errors=True)
-    saved = [
-        (f"{seconds:.1f} s", cv2.imread(str(args.out / "boards" / name), cv2.IMREAD_COLOR)) for seconds, name in found
-    ]
-    samples = [{"file": f"boards/{name}", "seconds": seconds, "game": str(game)} for seconds, name in found]
-    write_summary(args.out, saved, samples, missed=[seconds for seconds, _ in missed])
+        elif not whole and not args.keep_job:
+            # A survey that failed or was told to end leaves nothing, the staged copy least of
+            # all: the same command can be given again.
+            shutil.rmtree(args.out, ignore_errors=True)
+            if existed:
+                args.out.mkdir(exist_ok=True)
     if missed:
         listed = ",".join(f"{seconds:g}" for seconds, _ in missed)
         print(f"{len(missed)} of {len(times)} times gave no board, also when tried again alone: --times {listed}")
         print(f"  the job said, of the first: {missed[0][1]}")
 
 
-def sample_all(args, state, names, roots, program, times, board, groups):
+def sample_all(args, state, names, roots, program, times, board, groups, jobs):
     """The boards of the times, as (seconds, file name), and the times that gave none with the job's
     complaint."""
     for index, root in enumerate(roots):
@@ -182,12 +207,23 @@ def sample_all(args, state, names, roots, program, times, board, groups):
             "runtime": {"program_media": groups},
         }
         (root / "request.json").write_text(json.dumps(request, indent=1))
-        done = subprocess.run([str(program), "--request", str(root / "request.json")], capture_output=True, text=True)
+        command = [str(program), "--request", str(root / "request.json")]
+        job = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        jobs.add(job)
+        try:
+            said, complained = job.communicate()
+        except BaseException:
+            # Told to end while this job ran: it is not left running, nor writing into its root.
+            job.kill()
+            job.wait()
+            raise
+        finally:
+            jobs.discard(job)
         produced = root / OUTPUTS[0]
-        if done.returncode or not produced.is_file():
+        if job.returncode or not produced.is_file():
             result = root / "operation-result.json"
-            detail = result.read_text().strip() if result.is_file() else (done.stderr or done.stdout).strip()
-            return None, f"exit {done.returncode}: {detail[-600:]}"
+            detail = result.read_text().strip() if result.is_file() else (complained or said).strip()
+            return None, f"exit {job.returncode}: {detail[-600:]}"
         data = json.loads((root / "operation-data.json").read_text())
         if data.get("source") != "playback-start":
             return None, f"the frame came from {data.get('source')}, not from the time asked for"
@@ -234,9 +270,17 @@ def sample_all(args, state, names, roots, program, times, board, groups):
                     else ""
                 )
             )
-    with concurrent.futures.ThreadPoolExecutor(len(roots)) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(len(roots))
+    try:
         for result in pool.map(work, items):
             took(*result)
+    finally:
+        # Told to end in the middle: the times still waiting are not sampled, the jobs that run are
+        # stopped, and their threads are done before anything is removed.
+        pool.shutdown(wait=False, cancel_futures=True)
+        for job in list(jobs):
+            job.terminate()
+        pool.shutdown(wait=True)
     # What failed is tried once more, alone: a busy machine times a frame out, a quiet one does not.
     again, missed[:] = list(missed), []
     for seconds, _ in again:
@@ -278,6 +322,8 @@ def main():
         parser.error("--every must be positive")
     try:
         run(args)
+    except KeyboardInterrupt as exc:
+        parser.exit(130, f"game_boards: ended ({exc}); its jobs were stopped and the staged copy removed\n")
     except (OSError, ValueError, yaml.YAMLError, cv2.error) as exc:
         parser.exit(1, f"game_boards: {exc}\n")
 
