@@ -45,9 +45,18 @@ fail() {
 }
 
 # This test's own directory.  A plain assignment: where mktemp fails, the
-# script ends here, before anything is made or removed.
-sandbox="$(mktemp -d)"
-[[ "${sandbox}" == /*/* && -d "${sandbox}" && ! -L "${sandbox}" ]] || fail "mktemp -d gave no directory: '${sandbox}'"
+# script ends here, before anything is made or removed.  The name is looked
+# at first and resolved then, and the resolved name has to be that same
+# directory.  Resolved, because TMPDIR may be relative, and because
+# deploy_test.sh, which part 3 starts in here, fails in an older case of its
+# own where its TMPDIR passes through a symbolic link.
+given="$(mktemp -d)"
+[[ -n "${given}" && -d "${given}" && ! -L "${given}" ]] || fail "mktemp -d gave no directory: '${given}'"
+sandbox="$(readlink -f -- "${given}")" || sandbox=""
+if [[ "${sandbox}" != /*/* || ! "${sandbox}" -ef "${given}" ]]; then
+  rmdir -- "${given}" || true
+  fail "readlink -f did not give back the directory mktemp -d made: '${sandbox}' for '${given}'"
+fi
 trap 'rm -rf -- "${sandbox}"' EXIT
 
 # listing DIRECTORY: what a directory holds, by names that sort the same way
