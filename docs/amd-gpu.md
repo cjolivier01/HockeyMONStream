@@ -1282,14 +1282,18 @@ tag. It reads what the configuration selects, so a file that a `select` names
 for NVIDIA alone is not in question, and it follows a generated file to the
 sources of what made it.
 
-One tagged file is allowed, by name and by target, in `TAGGED_ALLOWED`:
+No tagged file is allowed. `TAGGED_ALLOWED` names a tagged file with the
+targets that may name it, and it is empty. Its last entry was
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
 tests of `src/libs/program` and five of `src/apps/hstream-ui` name as data.
 It is structural configuration that the AMD application and the desktop read;
-nothing compiles it. A target on the list that stops naming its file fails
-the build, and so does a listed file that loses its tag. A target that goes
+nothing compiles it. It is built on NVIDIA's published sample configuration
+since unit 7 of [the plan](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+and carries no tag, and its entry went out in the same change: a target on
+the list that stops naming its file fails the build, and so does a listed
+file that loses its tag. A target that goes
 on naming a file nobody reads any more is what the check cannot see:
-`configs/ds_hockey_configure_stitching.yaml` was the second allowed file,
+`configs/ds_hockey_configure_stitching.yaml` was a second allowed file,
 for four of those desktop tests, because the desktop passed it to its
 `hstream-cli --clean` helper. The desktop invalidates in its own process now,
 so the four tests no longer name the file and it is off the list.

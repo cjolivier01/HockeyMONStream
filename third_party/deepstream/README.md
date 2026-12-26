@@ -191,6 +191,13 @@ under `src/apps/apps-common`. Sixteen are `rebuilt`: fifteen headers there
 and `src/apps/hstream-cli/deepstream_app.h`. `LICENSING.md` names each with
 its upstream path.
 
+Two more `rebuilt` lines are for configuration files:
+`configs/ds_hockey_app_config.yaml` and
+`configs/ds_hockey_configure_stitching.yaml`, the structural files the
+application parses. Both are built on one sample configuration of the
+commit, so the two lines name one upstream path and record one hash. Each
+opens with that file's notice and the comment that names it, as `#` lines.
+
 - `replaces HASH LOCAL UPSTREAM`: the file at `LOCAL` is the commit's file
   `UPSTREAM`, byte for byte, and `HASH` is its SHA-256. It carries upstream's
   notice, because it is upstream's file.
@@ -268,7 +275,8 @@ whole. The first is refused where the file is still at hand, in a checkout,
 and not only where a test fails to find it. A file named there is exported
 by its own package, or Bazel does not load the test.
 `src/apps/apps-common` and `src/apps/hstream-cli` export the listed files to
-this package and to no other.
+this package and to no other. `configs` exported its files to every package
+before two of them were listed, and still does.
 
 A `replaces` file is written by `--upstream` and by nothing else. It keeps
 upstream's layout, which is not `.clang-format`'s, and upstream's last byte:

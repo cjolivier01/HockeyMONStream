@@ -28,19 +28,15 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. 37 files carry the tag: 32 C++ sources and headers
+  own license terms. 34 files carry the tag: 32 C++ sources and headers
   under `src/apps/apps-common`, `src/apps/hstream-cli` and
-  `src/gst-plugins/gst-fieldmask`, four configuration files under
-  `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
+  `src/gst-plugins/gst-fieldmask`, and two sample configuration files under
+  `configs/deepstream/`. The NVIDIA build compiles
   the tagged sources into the CLI and into what links the same libraries.
   Redistributing a combined binary requires permission for the
   combination under all applicable licenses. A ROCm build compiles no
-  tagged file. It carries one: `configs/ds_hockey_app_config.yaml`, the
-  structural configuration file the AMD application and the desktop still
-  read, is among the data of its `hstream-cli` and `hstream-job` and of ten
-  of its tests. `bazel/licence.bzl` lists those twelve targets and fails a
-  ROCm build that names any other tagged file, or that file from another
-  target.
+  tagged file and names none: `bazel/licence.bzl` fails a ROCm build in
+  which a target names one, and lists no exception.
 - Fourteen files of the NVIDIA application are NVIDIA's published
   Apache-2.0 files and no longer carry the tag. They are listed under
   [DeepStream application files](#deepstream-application-files).
@@ -48,6 +44,13 @@ use those copies under the terms they received.
   Apache-2.0 files. Each opens with its upstream file's notice and then says
   that HockeyMONStream changed it. Fifteen of them carried the tag. They are
   listed under [Files built on NVIDIA's](#files-built-on-nvidias).
+- The two structural configuration files the application parses,
+  `configs/ds_hockey_app_config.yaml` and
+  `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
+  configuration NVIDIA publishes under Apache-2.0. Each opens with that
+  file's notice and then says that HockeyMONStream changed it. Both carried
+  the tag. They are listed under
+  [Files built on NVIDIA's](#files-built-on-nvidias) too.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
@@ -113,6 +116,8 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
+| `configs/ds_hockey_app_config.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
+| `configs/ds_hockey_configure_stitching.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `src/apps/apps-common/deepstream_audio_classifier.h` | `src/apps/common/includes/deepstream_audio_classifier.h` |
 | `src/apps/apps-common/deepstream_common.h` | `src/apps/common/includes/deepstream_common.h` |
 | `src/apps/apps-common/deepstream_config.h` | `src/apps/common/includes/deepstream_config.h` |
@@ -133,6 +138,15 @@ comments. The upstream paths are from the root of NVIDIA's repository.
 Fifteen of the sixteen upstream files are the same bytes at the commit
 upstream's `v9.2.0` names now. `deepstream_streammux.h` has one more struct
 member there. The manifest records the pinned commit's file.
+
+The two configuration files are built on one file, which is the same bytes
+at both commits: the second file began as a copy of the first. Both also
+hold lines of a sample configuration that an installed SDK brings and that
+NVIDIA's repository does not hold at the pinned commit,
+`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`.
+DeepStream 9.2.0 installs it under Apache-2.0. The file named in the table
+is the closest one the pinned commit has, the same configuration as the
+test5 sample keeps it.
 
 ## DeepStream MIT sample material
 

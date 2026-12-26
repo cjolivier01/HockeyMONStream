@@ -29,6 +29,12 @@ AMD yet. Everything merged up to December 24 was built as two
 applications, and [what the ROCm build does](amd-gpu.md) is unchanged by
 this document.
 
+[Unit 7](#unit-7-the-structural-files) is built as well. The two structural
+configuration files the application parses are built on the pinned commit's
+sample configuration, the licence check of a ROCm build has no exception
+left, and the sample's Makefile is removed. No key or value changes, and
+nothing an NVIDIA build compiles or links changes with it.
+
 It was written from the code at `master` `a565d5625`, not from the outline.
 Every count comes from a script over that tree, the sources of DeepStream
 7.1.0, 8.0.0 and 9.1.1, the tag `v9.2.0` of `github.com/NVIDIA/DeepStream`,
@@ -133,6 +139,10 @@ files carry the tag since: 17 under `src/apps/apps-common`, 13 under its
 `deepstream-yaml`, 2 under `src/apps/hstream-cli`, the 4 config files and
 the one under `src/gst-plugins/gst-fieldmask`. 32 are C++ sources and
 headers, 16,159 lines, and the report was regenerated again.
+[Unit 7](#unit-7-the-structural-files) has rebuilt two of the four config
+files and removed the Makefile, which was one of the two under
+`src/apps/hstream-cli`. By itself that leaves 34: the 32 sources and
+headers, and the dewarper's two sample configs.
 
 | What happens | Files | Lines |
 | --- | ---: | ---: |
@@ -1665,6 +1675,179 @@ as planned, and no line took 9.2's text. What building it showed:
 - **Performance.** Every object, archive, library and program of an NVIDIA
   build is the file it was, on x86-64 and on the Jetson, so nothing can run
   slower or take more memory, and nothing was measured on a GPU.
+
+### Unit 7: the structural files
+
+Files: `configs/ds_hockey_app_config.yaml`,
+`configs/ds_hockey_configure_stitching.yaml`, the manifest, the pin's
+`APPLICATION_FILES`, `bazel/licence.bzl`, `src/apps/hstream-cli/Makefile`,
+`LICENSING.md`.
+
+1. Each of the two files opens with its base's notice and then the change
+   comment, as `#` lines, and gets its `rebuilt` line and its label in the
+   pin's list. `configs/BUILD.bazel` exports both already. Nothing below the
+   two comments changes: no key, no value, no order, no empty line.
+2. `TAGGED_ALLOWED` loses its one entry in the same commit, because the
+   licence check fails a ROCm build on an exception whose file is not
+   tagged.
+3. The sample's Makefile is removed.
+4. The description lists the residue: by this document's table the 4 lines
+   of the first file, and as [unit 1](#unit-1-the-manifest-and-the-tools)'s
+   script counts also 15 of the second.
+
+Checks: `--check` with two more `rebuilt` lines. The licence check of a ROCm
+build with no exception. The count of files that carry the tag.
+
+Gate: the two files are the documents they were, by the application's parser
+and by PyYAML; the configurator comparison of
+[the reference run](reference-run.md#native-configurator-comparison) is
+equal; no output of an NVIDIA build that a compiler or a linker makes
+differs; the packaged trees are equal but for the two files' comments. The
+twelve ROCm targets that name the first file build, both AMD runners load
+it, and the ROCm set passes.
+
+**As built**, on December 25, 2026: one commit for the two files with the
+manifest, the list and `TAGGED_ALLOWED`, one for the Makefile, one for a
+licence file the package lacked, and the documents. No key or value
+changed, and the measures came out as planned. What building it showed:
+
+- **The two comments.** Each file opens with the first comment of its base
+  as the pinned commit has it, byte for byte: 14 `#` lines where the
+  proprietary notice had 11. An empty line follows, and then the comment
+  [unit 3](#unit-3-rebuild-the-models-headers)'s headers carry, in the same
+  words, as four `#` lines with the base's path on a line of its own. Every
+  line below moves down by eight. Unit 1's `--check` reads a YAML file's
+  comments as runs of `#` lines and needed no change.
+- **One base for both.** The residue script chooses
+  `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml`
+  for both files: of the pinned commit's 729 configuration files it has the
+  most of each one's lines, 55 of the first file's 179 distinct lines and 17
+  of the second's 68, where the next file has 52 and 16. It is the file this
+  document names for the first. The second was made as a copy of the first,
+  by `37ac5704e` of March 6, 2025, so it is built on the same file. The
+  manifest has two lines with one upstream path and one hash, which unit 1
+  allows. The file is the same bytes at the pinned commit and at the commit
+  upstream's `v9.2.0` names now.
+- **Where the first file came from.** Not from that file. An installed SDK
+  brings sample configurations under `samples/configs/deepstream-app/`.
+  The repository the manifest names holds no `samples/` directory at the
+  pinned commit, and the releases' `sources` do not either, so neither the
+  manifest nor the residue script can name one of them. The installed 9.2.0
+  SDK's `source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`
+  there has 70 of the 78 distinct lines of the first file's first version,
+  where the test5 file has 58, and the proprietary notice the two files
+  carried had that sample's year, 2022, where test5's notice says 2018. The
+  sample is Apache-2.0 in the 9.2.0 SDK. The test5 file is the same
+  configuration as the test5 sample keeps it, and the closest file the
+  commit has: it is the base the manifest can record. `LICENSING.md` names
+  the installed sample beside it.
+- **The residue is that sample's, not the owner's.** The script gives the
+  first file four first-commit lines, at 586, 592, 596 and 602 now: the
+  engine files and config files of the sample's two secondary detectors,
+  which are off. Two of them are lines of the installed sample as they
+  stand, and the other two are its lines but for `int8`, where 9.2.0's
+  sample says `fp16`. So [choice 1](#the-ten-choices-and-how-they-were-made)'s
+  reading of these four as the owner's text does not hold: they are
+  NVIDIA's sample text, in a file the measure does not read. Of the second
+  file's fifteen, fourteen were written into the first file by commits
+  between January 3 and March 2, 2025, before the copy, and one,
+  `configure-only: 1`, is new with the copy. Neither file has a line that
+  only an earlier release has, so no line was tried against 9.2's text.
+- **Comments, which the script does not measure.** A configuration file is
+  measured by its lines that are not comments, each whole with its value,
+  so no line that says something is left out, and every line that begins
+  with `#` is. Five comment lines of the first file stand in its first
+  version and in no file of the pinned commit or of the three earlier
+  releases: four of them are lines of the installed samples, and one,
+  `# width: 2048`, is not. The second file has 68 such lines: two were in
+  the first file's first version, and 66 were written into the first file
+  by later commits before the copy. The unit's description lists all of
+  them.
+- **Nothing below the comments changed.** The bytes below the two comments
+  are the bytes that were below the old notice. yaml-cpp, the parser the
+  application loads the file with, gives the same nodes in the same order
+  with the same tags, styles and scalars, each eight lines lower: 573 nodes
+  for the first file and 191 for the second, and the same emitted document.
+  PyYAML gives the same tokens, the same node graph and the same values,
+  key order included.
+- **The configurator comparison is equal.** `scripts/configurator_guard.py`
+  on the RTX 4090, with the reference calibration and its fourteen
+  chapters: the base twice and then the head, each in the standard and in
+  the low memory profile, with a setting it accepts and one it refuses. All
+  twelve launches agree: the resolved configuration is the same file in
+  base and head, 1,575 lines in the standard profile and 1,588 in the low
+  one, and so are the generated inference and tracker configurations, the
+  ordered `HSTREAM_` records, the exit statuses and the inventories of the
+  game and output trees. The guard binary is the same file at both commits.
+  With one value of the head's file changed, the comparison fails and names
+  the resolved configuration.
+- **The guard could not compare the base with itself.** It makes a launch
+  repeatable by pointing the detector's parser at a fixed private copy in
+  `config_infer_yolov8_hockey.yaml` and its FP16 file. Since `21a134a7f` of
+  December 6, 2026 the baseline's detector is
+  `config_infer_yolov8m_hockey_roles.yaml`, which the guard does not pin,
+  so its second launch of the base differs from the first in the parser's
+  path, which holds a process id. For this unit both config directories
+  were given the same pin in the two hockey-roles files before the guard
+  read them, and nothing else. The guard's script is not changed here.
+- **How NVIDIA was measured.** As in units 2 and 3: `//...` at the unit's
+  base from nothing with no cache, then each commit on top of it in the
+  same clone and output root, on x86-64 and natively on the Jetson with its
+  Qt applications, and every output on disk hashed, 8,897 files and 8,909.
+  Nothing a compiler or a linker made differs for the two files, the
+  manifest, the list or the Makefile. Six outputs do, the same six in both
+  configurations: the lists of files of the three tests that are given the
+  pin's files, which name two more. A configuration file is data: no
+  compilation, link or rule's command reads either one. Each is an input of
+  runfiles trees alone, 23 for the first and 4 for the second, and a
+  runfiles tree is links to the sources. The step that patches the SDK's mux
+  reads the manifest, ran again and made the same six files. The commit for
+  the package's licence file changes a test's source, and with it that
+  test's object and program and nothing else. A query of every action of
+  `//...` before and after says the same from the other side: 18 of 13,547
+  outputs on x86-64, and 18 of 13,554 on the Jetson, are made by an action
+  whose description changed, all of them the runfiles of those three tests.
+- **The browser service's contract does not move.** It was expected to: it
+  carries checksums of installed configs. It fingerprints `baseline.yaml`
+  and the sixteen detector inference files, and lists the seven scoreboard
+  layouts with them, and neither structural file. Generated from the base
+  and from the head with one revision string, the contract and its checksum
+  list are the same bytes, and HockeyMONWeb's own check passes against
+  both. The web repository is not changed.
+- **The licence check has no exception.** `TAGGED_ALLOWED` is empty, and
+  the mechanism stays. Thirteen ROCm targets name the first file: the
+  twelve the exception listed, and the pin's file group, which alone names
+  the second. All of `//...` builds under ROCm with the check, and a
+  scratch file group that names the two passes it and is refused, with both
+  files named, when the two are put back as they were. 34 files carry the
+  tag after this unit by itself, where 37 did: the 32 sources and headers,
+  and the two dewarper sample configs. Units 4 and 5 take 29 of the 32,
+  which leaves the five this document counts.
+- **Both AMD runners load the file.** The standard ROCm CLI opens
+  `configs/ds_hockey_app_config.yaml` once and
+  `configs/amd_streaming_archive.yaml` not at all, under its default runner
+  and when `HSTREAM_AMD_PROGRAM_RUNNER` asks for the shared graph, and
+  plays the pair it is asked for on the Radeon 780M. The lifecycle
+  harness's one-pair case passes for both.
+- **The Makefile** named `apps-common/src` and `apps-common/includes`,
+  directories this repository does not have, and a DeepStream 7.1
+  installation. No build file, script, package or test names it, and no
+  glob takes it. Removing it changes no output and no action.
+- **A licence file the package lacked.** The package installs
+  `LICENSING.md` as its copyright file. Since unit 2 that file says the
+  application's replaced and rebuilt files are under Apache-2.0 and names
+  `third_party/deepstream/LICENSE` for the text, and the package carried no
+  such file. With this unit the package ships such files as they are, the
+  two configs, so `scripts/make_deb.sh` installs that licence file beside
+  the copyright file, under the path it is named by, as the two MIT notices
+  already are, for the desktop and the Jetson packages alike. The packaging
+  policy test fails without it. The Windows installer's bootstrapper
+  installs `LICENSING.md` too and is not changed here.
+- **Performance.** Every object, archive, library and program an NVIDIA
+  build ships is the file it was, on x86-64 and on the Jetson. The two
+  files are the documents they were, and the application resolves the same
+  configuration from them. So nothing can run slower or take more memory,
+  and nothing was measured on a GPU for speed.
 
 ## What ships on AMD meanwhile
 

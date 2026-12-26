@@ -67,6 +67,18 @@ application until the plan's units bring them in. The fourteen replaced
 files and the sixteen rebuilt headers are named in a ROCm build by the pin's
 file group alone, for the manifest's check, which reads them and compiles
 none.
+
+The two structural configuration files the NVIDIA application parses,
+`configs/ds_hockey_app_config.yaml` and
+`configs/ds_hockey_configure_stitching.yaml`, are built on that commit's
+sample configuration since
+[unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files) of
+December 25, 2026: each opens with that file's Apache-2.0 notice and says
+that it was changed here, and no key or value changed. The licence check of
+a ROCm build has no exception left, so no ROCm target names a tagged file,
+and the sample's Makefile is gone. Nothing an NVIDIA build compiles or links
+changed with it, and the application resolves the same configuration.
+
 [The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -784,9 +796,11 @@ application replaces both:
   cropper three where the first-party file gives one each, and carries a
   45 Mbit/s fallback for the 4K copy. Each file names a detector that no
   launch takes, since the baseline names one above both. The cutover has
-  to settle which file the ROCm desktop names. Naming the first-party one is
-  also what ends the licence check's last exception, which twelve targets
-  hold today (`bazel/licence.bzl`).
+  to settle which file the ROCm desktop names. Naming the first-party one
+  was also to end the licence check's last exception, which twelve targets
+  held. It has ended without that: the desktop's file is built on NVIDIA's
+  published sample configuration and carries no tag
+  ([unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)).
 - **Memory on the 8 GiB card.** From the desktop's file the shared graph
   peaked at 6,777 MiB of the card's 8,144 on the reference run, 662 MiB above
   the default runner. The first-party file's single stitcher and cropper
@@ -1884,6 +1898,10 @@ the tag now, 16,159 lines, with the four config files and the Makefile. In
 the report regenerated again, 27 of the 32 share more than half their runs
 with one file of 9.2, and 51% of their distinct runs occur somewhere in the
 9.2 sources.
+[Unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+rebuilt two of the four config files the same day and removed the Makefile:
+the two that still carry the tag are the dewarper's sample configs. The
+report measures sources and does not change with it.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from
@@ -2518,7 +2536,9 @@ What is shared, and what it costs:
   `video_out`, move into the configurator's mapping where NVIDIA's rules
   already are.
 - **The structural YAML.** `configs/ds_hockey_app_config.yaml` and
-  `configs/ds_hockey_configure_stitching.yaml` are both tagged. The first has
+  `configs/ds_hockey_configure_stitching.yaml` were both tagged, until
+  [unit 7](gpu-backend-one-application-plan.md#unit-7-the-structural-files)
+  of the one-application plan rebuilt them. The first has
   AMD consumers today; [Build rules](#build-rules) lists them. The second had
   one, the desktop's clean helper, until the desktop invalidated in process,
   and no ROCm target names it now; `run.sh` and the installed launcher still
@@ -2787,9 +2807,10 @@ which `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
   not there to include, and reading every declared source covers it. The HIP
   kernels are compiled in the sandbox for the same reason, below. The check of
   a staged package comes with the package, at milestone 8.
-- **The licence check has one stated exception**, a tagged structural YAML
-  file that today's ROCm targets take as data. `TAGGED_ALLOWED` in
-  `bazel/licence.bzl` holds it, by file and by target:
+- **The licence check had one stated exception** until December 25, 2026,
+  a tagged structural YAML file that ROCm targets take as data.
+  `TAGGED_ALLOWED` in `bazel/licence.bzl` held it, by file and by target,
+  and is empty now:
 
   | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
   | --- | --- | --- | --- |
@@ -2802,13 +2823,13 @@ which `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
   launcher and packaging still use the file, outside any ROCm target.
 
   A target on the list that stops naming its file fails the build, and so
-  does a listed file that loses its tag. The exception ends at milestone 7,
-  before the package gate at milestone 8, with unit 7 of
-  [the plan](gpu-backend-one-application-plan.md#the-order): the file is
-  rebuilt on its 9.2 sample, loses the tag, and its entry is taken out in the
-  same change. Under two applications it was to end with first-party
-  structural files, which are no longer written. Nothing is exempt after
-  that, and the exception never allows a tagged file into a package: the two
+  does a listed file that loses its tag. The exception ended with unit 7 of
+  [the plan](gpu-backend-one-application-plan.md#unit-7-the-structural-files),
+  before the package gate at milestone 8: the file is built on the pinned
+  commit's sample configuration, carries no tag, and its entry went out in
+  the same change. Under two applications it was to end with first-party
+  structural files, which are no longer written. Nothing is exempt now, and
+  the exception never allowed a tagged file into a package: the two
   tagged sample configs that packaging also copies today leave the AMD package
   at milestone 8.
 - **Fences come off bottom-up.** A plugin cannot be portable while it sits on
@@ -3259,7 +3280,8 @@ The AMD launcher stays tested through cutover.
    - the licence check, with its two exceptions and their consumers listed
      from the configured build, data and runfiles included. Done:
      `bazel/licence.bzl` and `scripts/check_licence_tags.py`. One exception
-     has ended since, with the desktop's clean helper;
+     has ended since, with the desktop's clean helper, and the other with
+     unit 7 of the one-application plan, which rebuilt its file;
    - the provenance audit of every file that set compiles, and its outcomes.
      Done: `docs/gpu-backend-provenance-audit.md`. The ten sample-derived files listed in
      `LICENSING.md` are admitted with the bundled MIT notice.
