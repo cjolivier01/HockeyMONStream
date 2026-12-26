@@ -957,6 +957,20 @@ both: no context, so "Native launch context unavailable", and the cause the
 runner printed. Qt marks the stage its launch started at as failed; the web
 marks the first stage.
 
+The desktop's dialog shows the analysis below its headline in a view that
+scrolls, with the stage rows and the buttons outside it. A layout gives a
+word-wrapped label one line for each of its line breaks and the label draws no
+further: the analysis of a real failed solve, 1,261 characters in 24 lines, had
+a label of 458 by 408 pixels and lost its end. The window now gives the view
+the height the wrapped text needs at its width, up to what the screen's
+available area leaves beside the rest of the dialog, and sizes the dialog to
+its content: exactly for a failure, only ever larger while a running
+calibration's captions change. A failed dialog that would leave the screen
+where it is, is hidden before it grows and shown again, because a compositor
+places windows itself and ignores a program's move; where a move works, the
+dialog is brought back inside the available area. The browser's dialog has the
+same shape: only its text scrolls, and its rows and OK stay in view.
+
 Failure stage recognition covers native substeps as well as the visible progress
 rows, including Hugin's `projection` and selected-frame `materialize`. An emitted
 projection failure therefore names projection even after optimizer completion;
