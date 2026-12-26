@@ -43,9 +43,9 @@ unset WINDOWS_SIGNING_PKCS12 WINDOWS_SIGNING_PASSWORD_FILE WINDOWS_SIGNING_CA_FI
 # releases as examples in their comments, so of those the lines that are not
 # comments are read, and what the helper prints as its usage.
 # The second shape cannot tell a release from another number close behind the
-# name.  The licence identifier Apache-2.0 is let through, because a licence
-# file of DeepStream's is named after it; the samples below say what else the
-# shapes refuse and what they do not see.
+# name.  The licence identifier Apache-2.0 is let through, so that a copy of
+# DeepStream's licence can join the installer's file list under a name with
+# the identifier; the samples below say what else the shapes refuse and miss.
 release_named() {
   sed -E 's/apache-2\.0/apache-licence/Ig' \
     | grep -iE 'deepstream[ _-]?[0-9]|deepstream[^0-9]{0,16}[0-9]+\.[0-9]+'

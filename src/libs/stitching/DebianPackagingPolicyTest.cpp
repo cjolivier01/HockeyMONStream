@@ -25,7 +25,7 @@ bool expect(bool condition, const char* message) {
 // make_windows_installer_test looks for: the name, at most one separator, a digit ("DeepStream 9",
 // "deepstream-10"); and the name, at most 16 other characters on the same line, then N.M
 // ("DeepStream release 9.2", `$DeepStreamRelease = "9.1"`). The licence identifier Apache-2.0 is no
-// release: a licence file of DeepStream's is named after it.
+// release: a copy of DeepStream's licence can join the installer's file list under a name with it.
 bool names_deepstream_release(const std::string& text) {
   const auto digit = [&text](std::size_t at) {
     return at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) != 0;
