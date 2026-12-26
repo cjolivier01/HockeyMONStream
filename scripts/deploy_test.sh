@@ -866,7 +866,8 @@ expect_equal "${installer_rejection}" \
   'ERROR: --hstream-deb and --deepstream-deb are required.' \
   "the installer still requires a DeepStream artifact by default"
 
-# Two requests of the installer only read.  --print-deepstream-requirement
+# Two requests of the installer change nothing on the host; all either writes
+# is dpkg-deb's own temporary directory.  --print-deepstream-requirement
 # says which DeepStream an HStream package requires: the Windows installer's
 # build asks it for the package it will download, and the Windows installer
 # asks it, inside WSL, for the HStream it has just installed.
@@ -876,7 +877,7 @@ expect_equal "${installer_rejection}" \
 # answer for a package that states no release, or take an option it would then
 # ignore.
 if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
-  echo "deploy_test: SKIPPING the installer's read-only requests (dpkg unavailable)" >&2
+  echo "deploy_test: SKIPPING the installer's two requests that change nothing (dpkg unavailable)" >&2
 else
   # Resolved: the installer prints the paths it was given as readlink -f gives
   # them, and the cases below compare whole messages.
@@ -954,7 +955,7 @@ else
       bash "${SCRIPT_DIR}/install_deb.sh" "$@" 2>"${request_root}/stderr")" || request_status=$?
     request_stderr="$(cat "${request_root}/stderr")"
     if [[ -e "${request_root}/touched" ]]; then
-      fail "a read-only installer request ($*) started: $(cat "${request_root}/touched")"
+      fail "an installer request that changes nothing ($*) started: $(cat "${request_root}/touched")"
     fi
   }
   expect_request_refused() {
