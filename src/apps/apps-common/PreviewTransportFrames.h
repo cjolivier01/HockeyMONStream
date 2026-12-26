@@ -101,8 +101,10 @@ class TransportFrames {
   // longer. False when its carrier took its place: it must not be submitted.
   bool Release();
   // Whose access unit it was: a frame's, a carrier's that stayed one (dropped,
-  // or kept after its frame was released), or a carrier's that became its frame.
-  enum class Unit { kFrame, kCarrier, kReplacement };
+  // or kept after its frame was released), a carrier's that became its frame,
+  // or nobody's: a recovery clears the ledger, so that is what comes back of
+  // a frame or a carrier that was in the encoder when its peer or route went.
+  enum class Unit { kFrame, kCarrier, kReplacement, kUnknown };
   // Drops stale output and delta frames until a new route/peer's first IDR.
   // A rejected delta retires itself and older frames; a frame admitted after
   // it can still be that IDR.
@@ -114,6 +116,8 @@ class TransportFrames {
   };
   Packet Rtp(GstClockTime pts, std::uint32_t timestamp, std::uint32_t ssrc, bool marker);
   std::size_t pending() const;
+  // The number Admit gives the recovery in progress, or gave the last one.
+  std::uint64_t recovery() const;
 
  private:
   const std::size_t capacity_;

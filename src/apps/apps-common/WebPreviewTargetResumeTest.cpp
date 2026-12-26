@@ -657,8 +657,8 @@ void first_frame(Fixture& fixture, const std::string& name) {
   const auto counters = fixture.target->counters();
   Check(
       counters.admitted == 1 && counters.encoded == 1 && counters.packetized == 1 && counters.rejected_encoded == 0 &&
-          counters.keyframe_requests == 1 && counters.carriers == 1 && counters.carrier_frames == 1 &&
-          counters.carriers_unlisted == 0,
+          counters.keyframe_misses == 0 && counters.keyframe_requests == 1 && counters.carriers == 1 &&
+          counters.carrier_frames == 1 && counters.carriers_unlisted == 0,
       name + ": the stream's first frame was not counted as one frame");
   std::lock_guard<std::mutex> lock(encoder.mutex);
   encoder.requested = encoder.taken = false;
@@ -715,8 +715,9 @@ void recovery(unsigned answer_after, const std::string& name) {
       name + ": the frame's carrier was not counted");
   Check(
       counters.encoded == before.encoded + (row < 2 ? 1 : 0) &&
-          counters.rejected_encoded == before.rejected_encoded + (row < 2 ? 0 : 1),
-      name + ": a dropped carrier was counted as a lost frame, or a lost frame was not counted once");
+          counters.rejected_encoded == before.rejected_encoded + (row < 2 ? 0 : 1) &&
+          counters.keyframe_misses == before.keyframe_misses + (row < 2 ? 0 : 1),
+      name + ": a dropped carrier was counted as a lost frame, or the frame a request cost was not counted as that");
 
   // One request a recovery: the next frame does not ask, whatever it still needs.
   const auto next = fixture.Feed();

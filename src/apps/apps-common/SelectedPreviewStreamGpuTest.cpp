@@ -467,14 +467,17 @@ int main(int argc, char** argv) {
       counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
       counters.events_dropped > 0 && counters.keyframe_failures == 0 &&
       // Five recoveries with the endpoint open, one request each, and a
-      // carrier with each request. The frame a request is made with is the
-      // frame that is sent, as its carrier or as itself, so a recovery rejects
-      // nothing of its own: what is rejected is a frame that was still in the
-      // encoder when its route or peer went. Submitted once, every request
-      // costs its frame: four to six rejected and no carrier. Unanswered, at
-      // least 86 requests and 84 rejected.
-      observation.keyframe_requests <= 6 && counters.rejected_encoded <= 2 && counters.carriers >= 4 &&
-      counters.carriers <= observation.keyframe_requests && counters.carriers_unlisted == 0 &&
+      // carrier with each request; a sixth and a seventh request when a frame
+      // is admitted between a peer's connection and the route change that
+      // follows it here. The frame a request is made with is the frame that
+      // is sent, as its carrier or as itself, so no request misses: what is
+      // rejected is a frame that was still in the encoder when its route or
+      // peer went, one in a few runs and seven at most. Submitted once, every
+      // request but the first costs its frame: four misses and no carrier. An
+      // encoder that answers no request misses every frame after the first
+      // route change, and every second one of them asks again.
+      observation.keyframe_requests <= 8 && counters.rejected_encoded <= 16 && counters.keyframe_misses == 0 &&
+      counters.carriers >= 4 && counters.carriers <= observation.keyframe_requests && counters.carriers_unlisted == 0 &&
       observation.rtp_operations[1] > 0 && observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 &&
       observation.rtp_operations[4] == 0 && observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 &&
       observation.operations[1] > 0 && observation.operations[2] > 0 && observation.operations[3] > 0 &&
@@ -485,8 +488,9 @@ int main(int argc, char** argv) {
             << " event-drops=" << counters.events_dropped << " IDR-requests=" << observation.keyframe_requests
             << " carriers=" << counters.carriers << " carrier-frames=" << counters.carrier_frames
             << " unlisted-carriers=" << counters.carriers_unlisted << " rejected-encoded=" << counters.rejected_encoded
-            << " started-at=" << start << " errors=" << observation.errors << " source-errors=" << sources[0].errors
-            << ',' << sources[1].errors << " source-frames=" << sources[0].frames << ',' << sources[1].frames
-            << " switches=" << next << " eof=" << eof << '\n';
+            << " keyframe-misses=" << counters.keyframe_misses << " started-at=" << start
+            << " errors=" << observation.errors << " source-errors=" << sources[0].errors << ',' << sources[1].errors
+            << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
+            << " eof=" << eof << '\n';
   return success ? 0 : 1;
 }

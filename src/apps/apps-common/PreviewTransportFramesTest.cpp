@@ -293,6 +293,12 @@ int main() {
             !recovered.Carry() && recovered.Release() &&
             recovered.Admit(apart("program", 1, 2)).recovery != admission.recovery,
         "A carrier outlived the recovery that took its frame, or the recovery kept its number");
+    // What the recovery found in the encoder comes back as nobody's, keyed or
+    // not; the frame admitted after it is listed, and its delta is a frame's.
+    passed &= expect(
+        unit == Unit::kUnknown && !recovered.Encoded(time(1), false, &unit) && unit == Unit::kUnknown &&
+            !recovered.Encoded(time(2), false, &unit) && unit == Unit::kFrame,
+        "A frame the recovery cleared was told from nothing, or a listed frame's delta was not");
   }
   {
     // No room: a frame one lead after the one before has no carrier, a stream's

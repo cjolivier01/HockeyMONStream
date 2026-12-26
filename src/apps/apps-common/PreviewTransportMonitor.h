@@ -20,6 +20,13 @@ struct TransportEvent {
 struct TransportCounters {
   std::uint64_t admitted{0}, encoded{0}, packets{0}, packetized{0};
   std::uint64_t rejected_raw{0}, rejected_encoded{0}, rejected_rtp{0};
+  // Of rejected_encoded: the frames the ledger still listed that came back as
+  // deltas after the keyframe their recovery needs had been asked for. Each
+  // is a frame the request cost, because the encoder had not answered it yet.
+  // Not among them: what was in the encoder when its peer or route went, which
+  // the ledger no longer lists, and what is encoded while nothing asks because
+  // the endpoint is closed.
+  std::uint64_t keyframe_misses{0};
   std::uint64_t keyframe_requests{0}, keyframe_failures{0}, events_dropped{0};
   std::uint64_t probe_failures{0};
   std::uint64_t presented{0}, rejected_presented{0}, history_evicted{0};
@@ -99,6 +106,8 @@ class TransportMonitor {
   void ClearHistory();
   const std::size_t event_capacity_;
   std::uint64_t operation_{0};
+  // The ledger's number of the recovery the last accepted request was made in.
+  std::uint64_t requested_recovery_{0};
   std::string channel_;
   std::deque<TransportEvent> events_;
   TransportCounters counters_;

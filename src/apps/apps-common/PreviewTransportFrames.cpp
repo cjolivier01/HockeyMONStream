@@ -128,8 +128,11 @@ std::optional<TransportFrame> TransportFrames::Encoded(GstClockTime pts, bool ke
     *unit = Unit::kFrame;
   const auto frame =
       std::find_if(frames_.begin(), frames_.end(), [pts](const auto& value) { return value.presentation_pts == pts; });
-  if (frame == frames_.end() || frame->encoded)
+  if (frame == frames_.end() || frame->encoded) {
+    if (unit)
+      *unit = Unit::kUnknown;
     return std::nullopt;
+  }
   if (unit && frame->carrier)
     *unit = Unit::kCarrier;
   if (need_keyframe_ && !keyframe) {
@@ -205,5 +208,10 @@ TransportFrames::Packet TransportFrames::Rtp(
 std::size_t TransportFrames::pending() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return frames_.size();
+}
+
+std::uint64_t TransportFrames::recovery() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return recovery_;
 }
 } // namespace hm::preview

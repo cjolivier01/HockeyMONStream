@@ -84,7 +84,9 @@ std::optional<GstClockTime> TransportMonitor::Carry() {
 void TransportMonitor::KeyframeRequest(bool accepted) {
   std::lock_guard<std::mutex> lock(mutex_);
   ++counters_.keyframe_requests;
-  if (!accepted)
+  if (accepted)
+    requested_recovery_ = frames_.recovery();
+  else
     ++counters_.keyframe_failures;
 }
 
@@ -118,6 +120,7 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
     // can be trusted until a newly requested IDR has crossed the RTP boundary.
     frames_.DiscardPending();
     ClearHistory();
+    unit = TransportFrames::Unit::kUnknown;
   }
   if (unit == TransportFrames::Unit::kCarrier) {
     // Not a frame: dropped, or sent unreported ahead of its frame.
@@ -129,6 +132,8 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
     ++counters_.carrier_frames;
   if (!frame) {
     ++counters_.rejected_encoded;
+    if (unit == TransportFrames::Unit::kFrame && requested_recovery_ == frames_.recovery())
+      ++counters_.keyframe_misses;
     return false;
   }
   ++counters_.encoded;
