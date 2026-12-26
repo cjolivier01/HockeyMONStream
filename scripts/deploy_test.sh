@@ -873,11 +873,14 @@ expect_equal "${installer_rejection}" \
 # --check-artifacts judges the artifacts against each other and this host and
 # stops, which is how the Windows installer refuses a wrong DeepStream package
 # before it prepares Ubuntu.  Neither may need root, reach APT or the network,
-# or answer for a package that states no release.
+# answer for a package that states no release, or take an option it would then
+# ignore.
 if ! command -v dpkg-deb >/dev/null || ! command -v dpkg-query >/dev/null; then
   echo "deploy_test: SKIPPING the installer's read-only requests (dpkg unavailable)" >&2
 else
-  request_root="$(mktemp -d)"
+  # Resolved: the installer prints the paths it was given as readlink -f gives
+  # them, and the cases below compare whole messages.
+  request_root="$(readlink -f "$(mktemp -d)")"
   trap 'rm -rf "${request_root}"' EXIT
   request_arch="$(dpkg --print-architecture)"
   # The release the installer will take this host for, or nothing where it
@@ -1008,8 +1011,27 @@ else
       --print-deepstream-requirement --hstream-deb="${request_root}/hstream-92.deb" "${extra}"
   done
 
-  # Without an artifact the question is about the HStream installed here.
+  # dpkg-deb unpacks a package's control data into a temporary directory of its
+  # own to answer.  A file it cannot read, or a temporary directory it cannot
+  # make, is not "another package": dpkg-deb says what went wrong and the
+  # installer says which file.
+  printf 'not a package\n' >"${request_root}/text.deb"
+  expect_request_refused "ERROR: dpkg-deb could not read ${request_root}/text.deb." \
+    "a requirement asked of a file that is no package" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/text.deb"
+  TMPDIR="${request_root}/no-such-directory" expect_request_refused \
+    "ERROR: dpkg-deb could not read ${request_root}/hstream-92.deb." \
+    "a requirement asked where dpkg-deb cannot make its temporary directory" \
+    --print-deepstream-requirement --hstream-deb="${request_root}/hstream-92.deb"
+
+  # Without an artifact the question is about the HStream installed here.  An
+  # option given an empty value is not that: it names no artifact, and the
+  # installed HStream must not answer in its place.
   write_installed_packages "install ok installed" "${needs_92}"
+  expect_request_refused "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." \
+    "a requirement asked of an artifact with an empty name" --print-deepstream-requirement --hstream-deb=
+  expect_request_refused "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." \
+    "a requirement asked of an artifact with an empty name, in two words" --print-deepstream-requirement --hstream-deb ""
   installer_request --print-deepstream-requirement
   expect_equal "${request_status}" 0 "reading what the installed HStream requires succeeds"
   expect_equal "${request_stdout}" "deepstream-9.2 9.2.0-1 9.3~" \
@@ -1028,7 +1050,16 @@ else
     "a host without HStream" --print-deepstream-requirement
 
   # A check ends where the installer would start changing things, and refuses
-  # what the installation would refuse, in the installation's own words.
+  # what the installation would refuse, in the installation's own words.  The
+  # two options that steer an installation have nothing to act on in a check,
+  # so they are refused beside it, not dropped.
+  for extra in --simulate --force-hstream; do
+    expect_request_refused \
+      "ERROR: --check-artifacts takes neither --simulate nor --force-hstream: it stops before either applies." \
+      "a check asked together with ${extra}" \
+      --check-artifacts "${extra}" --deepstream-deb="${request_root}/deepstream-92.deb" \
+      --hstream-deb="${request_root}/hstream-92.deb"
+  done
   expect_request_refused \
     "ERROR: ${request_root}/hstream-92.deb needs deepstream-9.2, but this is deepstream-9.1: ${request_root}/deepstream-91.deb" \
     "a DeepStream artifact of another release than the HStream artifact declares" \

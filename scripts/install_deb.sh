@@ -823,6 +823,9 @@ if [[ "${HSTREAM_INSTALLER_SOURCE_ONLY:-0}" == "1" ]]; then
 fi
 
 HSTREAM_DEB=""
+# Whether --hstream-deb was given at all: the question about the HStream
+# installed here is asked by leaving the option out, not by an empty value.
+HSTREAM_DEB_NAMED=0
 DEEPSTREAM_DEB=""
 NO_DEEPSTREAM=0
 # Which DeepStream release, and which versions of it, are read out of the
@@ -832,8 +835,10 @@ DEEPSTREAM_MIN_VERSION=""
 DEEPSTREAM_MAX_VERSION=""
 SIMULATE=0
 FORCE_HSTREAM=0
-# Two requests that only read, and so need no root: judge the artifacts and
-# stop, and say which DeepStream an HStream package requires.
+# Two requests that change nothing on this host, and so need no root: judge
+# the artifacts and stop, and say which DeepStream an HStream package requires.
+# They read; the one thing written is dpkg-deb's own temporary directory under
+# TMPDIR, which it removes.
 CHECK_ARTIFACTS=0
 PRINT_REQUIREMENT=0
 
@@ -885,8 +890,8 @@ while [[ $# -gt 0 ]]; do
     --deepstream-deb) DEEPSTREAM_DEB="$2"; shift ;;
     --deepstream-deb=*) DEEPSTREAM_DEB="${1#*=}" ;;
     --no-deepstream) NO_DEEPSTREAM=1 ;;
-    --hstream-deb) HSTREAM_DEB="$2"; shift ;;
-    --hstream-deb=*) HSTREAM_DEB="${1#*=}" ;;
+    --hstream-deb) HSTREAM_DEB="$2"; HSTREAM_DEB_NAMED=1; shift ;;
+    --hstream-deb=*) HSTREAM_DEB="${1#*=}"; HSTREAM_DEB_NAMED=1 ;;
     --force-hstream) FORCE_HSTREAM=1 ;;
     --simulate) SIMULATE=1 ;;
     --check-artifacts) CHECK_ARTIFACTS=1 ;;
@@ -913,9 +918,19 @@ if [[ "${PRINT_REQUIREMENT}" -eq 1 ]]; then
     usage >&2
     exit 1
   fi
+  if [[ "${HSTREAM_DEB_NAMED}" -eq 1 && -z "${HSTREAM_DEB}" ]]; then
+    echo "ERROR: --hstream-deb names no artifact; leave it out to ask about the HStream installed here." >&2
+    exit 1
+  fi
 elif [[ -z "${HSTREAM_DEB}" ]] || [[ -z "${DEEPSTREAM_DEB}" && "${NO_DEEPSTREAM}" -eq 0 ]]; then
   echo "ERROR: --hstream-deb and --deepstream-deb are required." >&2
   echo "Pass --no-deepstream instead to keep the DeepStream already installed here." >&2
+  usage >&2
+  exit 1
+elif [[ "${CHECK_ARTIFACTS}" -eq 1 ]] && [[ "${SIMULATE}" -eq 1 || "${FORCE_HSTREAM}" -eq 1 ]]; then
+  # A check stops before APT is asked anything, so neither option has
+  # anything to act on.  Refused for the reason given above.
+  echo "ERROR: --check-artifacts takes neither --simulate nor --force-hstream: it stops before either applies." >&2
   usage >&2
   exit 1
 fi
@@ -924,7 +939,7 @@ if [[ "${EUID}" -ne 0 && "${CHECK_ARTIFACTS}" -eq 0 && "${PRINT_REQUIREMENT}" -e
   exit 1
 fi
 
-if [[ "${PRINT_REQUIREMENT}" -eq 1 && -z "${HSTREAM_DEB}" ]]; then
+if [[ "${PRINT_REQUIREMENT}" -eq 1 && "${HSTREAM_DEB_NAMED}" -eq 0 ]]; then
   # No artifact named: the question is about the HStream installed here.  dpkg
   # answers for a package it only remembers, removed with its configuration
   # left behind, as readily as for an installed one, so the status is read
@@ -946,7 +961,14 @@ else
     fi
   done
   HSTREAM_DEB="$(readlink -f "${HSTREAM_DEB}")"
-  if [[ "$(dpkg-deb -f "${HSTREAM_DEB}" Package)" != "hstream" ]]; then
+  # dpkg-deb unpacks the control data into a temporary directory to answer.
+  # When it cannot, the file is not thereby some other package: dpkg-deb has
+  # said what went wrong, and this says which file.
+  if ! hstream_package_name="$(dpkg-deb -f "${HSTREAM_DEB}" Package)"; then
+    echo "ERROR: dpkg-deb could not read ${HSTREAM_DEB}." >&2
+    exit 1
+  fi
+  if [[ "${hstream_package_name}" != "hstream" ]]; then
     echo "ERROR: not an hstream package: ${HSTREAM_DEB}" >&2
     exit 1
   fi
