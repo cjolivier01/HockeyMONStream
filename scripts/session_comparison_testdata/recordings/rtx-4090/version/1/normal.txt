@@ -4,7 +4,7 @@ steps
   1 exit within 120 s: ended
 end
   status 0
-lane main
+records
   deepstream-app version 7.1.0
   DeepStreamSDK 9.2.0
   CUDA Driver Version: 13.2

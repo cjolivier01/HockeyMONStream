@@ -6,14 +6,14 @@
     "description": "Seeks under a render sink without a window: forward, back to the start by a relative jump that is longer than what has played, forward again, into the second chapter, and one while paused, which is refused."
   },
   "lines": [],
-  "host": "rtx-4090",
-  "started": "2026-12-25T18:32:24Z",
+  "host": "host",
+  "started": "2026-12-25T22:05:04Z",
   "cli": {
-    "path": "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
   },
   "arguments": [
-    "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "-g",
     "session",
     "--enable-sources=URI-MULTIPLE",
@@ -28,135 +28,135 @@
     "USER": "user",
     "LOGNAME": "user",
     "LANG": "en_US.UTF-8",
-    "TMPDIR": "/var/tmp/sessions/rec/run/tmp",
-    "XDG_CONFIG_HOME": "/var/tmp/sessions/rec/run/config",
-    "XDG_CACHE_HOME": "/var/tmp/sessions/rec/run/cache",
-    "XDG_STATE_HOME": "/var/tmp/sessions/rec/run/state",
-    "XDG_RUNTIME_DIR": "/var/tmp/sessions/rec/run/runtime",
-    "HM_GAME_DIR": "/var/tmp/sessions/rec/games",
-    "HM_OUTPUT_WORK_DIR": "/var/tmp/sessions/rec/run/output",
-    "HSTREAM_USER_CONFIG_SNAPSHOT": "/home/user/hstream/scripts/reference_run_user_config.yaml",
-    "HSTREAM_RUNTIME_CACHE_DIR": "/var/tmp/sessions/rec/runtime-cache",
-    "HSTREAM_TENSORRT_CACHE_DIR": "/var/tmp/sessions/trt",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
-    "ALSA_CONFIG_PATH": "/home/user/hstream/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "1632618"
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "2331925"
   },
   "roots": {
-    "game": "/var/tmp/sessions/rec/games/session",
-    "output": "/var/tmp/sessions/rec/run/output",
-    "config": "/var/tmp/sessions/rec/run/config",
-    "cache": "/var/tmp/sessions/rec/run/cache",
-    "state": "/var/tmp/sessions/rec/run/state",
-    "runtime": "/var/tmp/sessions/rec/run/runtime",
-    "tmp": "/var/tmp/sessions/rec/run/tmp",
-    "runtime-cache": "/var/tmp/sessions/rec/runtime-cache",
-    "tensorrt": "/var/tmp/sessions/trt",
-    "work": "/var/tmp/sessions/rec",
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
     "home": "/home/user"
   },
   "per_run": {},
   "window_ids": {},
-  "process": 1652026,
+  "process": 2350293,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 148,
-      "seconds": 5.908
+      "seconds": 4.171
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 156,
-      "seconds": 9.561
+      "seconds": 8.101
     },
     {
       "step": "send \"@seek 20000000000 1\\n\"",
       "outcome": "sent",
-      "seconds": 9.562
+      "seconds": 8.101
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 120 s",
       "outcome": "matched",
       "line": 203,
-      "seconds": 12.149
+      "seconds": 10.019
     },
     {
       "step": "send \"@seek-relative -900000000000 2\\n\"",
       "outcome": "sent",
-      "seconds": 12.149
+      "seconds": 10.019
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=2 / within 120 s",
       "outcome": "matched",
       "line": 247,
-      "seconds": 14.834
+      "seconds": 11.744
     },
     {
       "step": "send \"@seek 30000000000 3\\n\"",
       "outcome": "sent",
-      "seconds": 14.834
+      "seconds": 11.744
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=3 / within 120 s",
       "outcome": "matched",
-      "line": 291,
-      "seconds": 16.992
+      "line": 289,
+      "seconds": 15.728
     },
     {
       "step": "send \"@seek 720000000000 4\\n\"",
       "outcome": "sent",
-      "seconds": 16.992
+      "seconds": 15.728
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=4 / within 120 s",
       "outcome": "matched",
-      "line": 335,
-      "seconds": 18.391
+      "line": 331,
+      "seconds": 17.166
     },
     {
       "step": "send \"p\"",
       "outcome": "sent",
-      "seconds": 18.391
+      "seconds": 17.166
     },
     {
       "step": "wait /Pipeline paused$/ within 30 s",
       "outcome": "matched",
-      "line": 337,
-      "seconds": 18.432
+      "line": 333,
+      "seconds": 17.207
     },
     {
       "step": "send \"@seek 10000000000 5\\n\"",
       "outcome": "sent",
-      "seconds": 18.432
+      "seconds": 17.207
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=5 / within 120 s",
       "outcome": "matched",
-      "line": 341,
-      "seconds": 18.473
+      "line": 337,
+      "seconds": 17.246
     },
     {
       "step": "send \"r\"",
       "outcome": "sent",
-      "seconds": 18.473
+      "seconds": 17.246
     },
     {
       "step": "wait /Pipeline running$/ within 30 s",
       "outcome": "matched",
-      "line": 343,
-      "seconds": 18.514
+      "line": 339,
+      "seconds": 17.287
     },
     {
       "step": "send \"q\"",
       "outcome": "sent",
-      "seconds": 18.514
+      "seconds": 17.287
     },
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 19.078
+      "seconds": 17.802
     }
   ],
   "end": "status 0",

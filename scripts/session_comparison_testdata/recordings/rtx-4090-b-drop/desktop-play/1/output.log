@@ -1,4 +1,4 @@
-HStream diagnostics: /var/tmp/sessions/rec/run/state/hstream/diagnostics/run-1798225786611237809-hstream-cli-qBX3YF
+HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798225786611237809-hstream-cli-qBX3YF
 
 HSTREAM_TIMING scope=startup step=process ms=275.0
 
@@ -44,7 +44,7 @@ Enabled bins:
 HSTREAM_TIMING scope=startup step=stitching ms=1352.1
 
 HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
-TensorRT engine cache hit: "/var/tmp/sessions/trt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
+TensorRT engine cache hit: "/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
 Warning: Unrecognized key in YAML: subtle_event_drawing
 Warning: Unrecognized key in YAML: complete_configuration
 Warning: Unrecognized key in YAML: plugin_type
@@ -88,9 +88,9 @@ HSTREAM_TIMING scope=stitcher step=load-gpu ms=336.9
 Stitched canvas size: 12348 x 3258
 gstnvtracker: Loading low-level lib at /opt/nvidia/deepstream/deepstream-9.2/lib/libnvds_nvmultiobjecttracker.so
 [NvMultiObjectTracker] Initialized
-0:00:04.110797638 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/var/tmp/sessions/trt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
-0:00:04.110846409 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /var/tmp/sessions/trt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
-0:00:04.122444450 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/var/tmp/sessions/trt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles.ac9708f123eea6e1e948c1c5c36c6f056898c2f44677c7b6098e45070510b5dc.runtime.yaml sucessfully
+0:00:04.110797638 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2188> [UID = 1]: deserialized trt engine from :/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+0:00:04.110846409 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:731:gst_nvinfer_logger:<primary_gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2291> [UID = 1]: Use deserialized engine model: /tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine
+0:00:04.122444450 [32m3814975[00m 0x65381754ab90 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:348:notifyLoadModelStatus:<primary_gie>[00m [UID 1]: Load new model:/tensorrt/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles.ac9708f123eea6e1e948c1c5c36c6f056898c2f44677c7b6098e45070510b5dc.runtime.yaml sucessfully
 HSTREAM_PREVIEW_RESOLUTION name=source1_gpu_preview_caps source=7680x4320 texture=7680x4320 budget-bytes=536870912
 0:00:04.327366729 [32m3814975[00m 0x7c6a88ad7db0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2203:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m nvbuf-memory-type property is set based on SRC caps. Property config setting (if any) is overridden!!
 0:00:04.327378429 [32m3814975[00m 0x7c6a88ad7db0 [33;01mWARN   [00m [00m      nvvideoconvert gstnvvideoconvert.c:2208:gst_nvvideoconvert_fixate_caps:<nvvidconv_elem>[00m gpu-id property is set based on SRC caps. Property config setting (if any) is overridden!!

@@ -8,22 +8,29 @@ docs/session-comparison.md says what a session is, what the normal form keeps an
     scripts/session_comparison.py compare RECORDINGS
     scripts/session_comparison.py compare BASE-RECORDINGS HEAD-RECORDINGS
     scripts/session_comparison.py normal RECORDINGS/keys/1
+    scripts/session_comparison.py keep RECORDINGS/keys/1 scripts/session_comparison_testdata/recordings/NAME/keys/1
 
 `record` starts CLI on a private copy of a saved game, feeds it the session's steps and keeps everything it
 printed. The copy is SCRATCH/games/session: links to the chapters and the state directory restored from
 --state before every run, so each run opens the same game. The application gets private settings, state,
 cache, runtime and temporary directories under SCRATCH, the repository's empty user configuration and a
 sound device that plays nothing. Its environment is built from nothing: `HOME`, `PATH`, `USER`, `LOGNAME`,
-`LANG` and `LC_ALL` of the caller's, what the recorder sets, and what the session sets. A session that
-asks for the desktop's protocol is given the recorder's process number as `HSTREAM_UI_PARENT_PID`, and one
-that asks for preview windows gets X11 windows the recorder makes on the caller's display and never maps.
+`LANG` and `LC_ALL` of the caller's, what the recorder sets, and the three launch preferences a session may
+set. A session that asks for the desktop's protocol is given the recorder's process number as
+`HSTREAM_UI_PARENT_PID`, and one that asks for preview windows gets X11 windows the recorder makes on the
+caller's display and never maps. When a session ends, the recorder ends the application's process group and
+what the application left in a session of its own.
 
 `compare` reads recordings, one directory or two, and compares every recording of a session with that
-session's first, in the normal form: the records the table keeps, in order within a lane, with the fields
-the table calls measured or per-run replaced by `*`; what each step of the session came to; how the
-application ended; and what it did to the game's state and its output directory. It exits 0 when every
-session's recordings are equal, 1 when two differ and says where, and 2 when a recording cannot be read
-or holds a record the table does not classify.
+session's first, in the normal form: the records the table keeps, in their order, with the fields the table
+takes out replaced by `*`; what each step of the session came to; how the application ended; and what it
+did to the game's state and its output directory. A recording that did not run to its session's end is named
+and set aside, and is never equal to anything. It exits 0 when every session's recordings are equal, 1 when
+two differ and says where, 3 when a recording was set aside, and 2 when a recording cannot be read or holds
+a record the table does not classify.
+
+`keep` copies a recording for the repository, which is public, with what names its machine and its person
+replaced: the account and its home, the host, the directories of the run and the GPU's identifier.
 
 Offline tooling. Nothing here enters playback or calibration.
 """
@@ -36,6 +43,7 @@ import difflib
 import hashlib
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import shutil
@@ -62,9 +70,12 @@ GAME = "session"
 INHERITED = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL")
 # A session with preview windows also needs the caller's display.
 DISPLAY = ("DISPLAY", "XAUTHORITY")
+# What a session may set in the application's environment: the launch preferences the desktop exports to its
+# runner. Where the game, the output, the settings, the caches and the home are is the recorder's to say, so
+# a session that names anything else is refused before anything starts.
+SESSION_ENVIRONMENT = ("HSTREAM_RENDER_AUDIO_MUTED", "HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_UI_PREVIEW_RINK_MAP")
 SIGNALS = {"INT": signal.SIGINT, "TERM": signal.SIGTERM, "STOP": signal.SIGSTOP, "CONT": signal.SIGCONT}
 RECORD = re.compile(r"^(HSTREAM_[A-Z0-9_]+)(?:[ \t](.*))?$")
-MAIN = "main"
 
 
 class Refused(Exception):
@@ -107,6 +118,10 @@ def load_session(path):
     environment = launch.get("environment") or {}
     if not isinstance(environment, dict) or not all(isinstance(value, str) for value in environment.values()):
         raise Refused(f"{path}: launch.environment maps names to strings")
+    for name in environment:
+        if name not in SESSION_ENVIRONMENT:
+            raise Refused(f"{path}: launch.environment sets {name}: a session may set only "
+                          f"{', '.join(SESSION_ENVIRONMENT)}, and the rest of the environment is the recorder's")
     windows = launch.get("windows") or []
     if not isinstance(windows, list) or not all(re.fullmatch(r"[a-z0-9]+", str(name)) for name in windows):
         raise Refused(f"{path}: launch.windows is a list of channel names")
@@ -435,6 +450,64 @@ def group_processes(group):
     return found
 
 
+def adopt_orphans():
+    """Makes this process the one the kernel hands orphans to.
+
+    A helper the application starts in a session or a group of its own is not in the application's process
+    group. When its parent ends, such a process goes to the nearest ancestor that asked for orphans, as
+    `common/ProcessGuard` does for the desktop's runner: here, the recorder. Returns whether the kernel agreed.
+    """
+    PR_SET_CHILD_SUBREAPER = 36
+    try:
+        return ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def children():
+    """The processes whose parent is this one, zombies included: {process: state}."""
+    found = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            fields = Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if int(fields[1]) == os.getpid():
+            found[int(entry)] = fields[0]
+    return found
+
+
+def end_orphans(known, grace):
+    """Ends and reaps every process the kernel handed to this one since `known` was taken.
+
+    Each is interrupted, and killed after `grace` seconds. What an orphan leaves behind when it ends comes here
+    in turn, so this goes on until nothing is left. Returns how many processes it had to end.
+    """
+    asked = set()
+    began = time.monotonic()
+    while True:
+        left = {process: state for process, state in children().items() if process not in known}
+        waited = time.monotonic() - began
+        if not left or waited > grace + 10.0:
+            return len(asked)
+        for process, state in left.items():
+            try:
+                if state == "Z":
+                    os.waitpid(process, os.WNOHANG)
+                elif process not in asked:
+                    asked.add(process)
+                    # One that was left stopped has to run to take the interrupt.
+                    os.kill(process, signal.SIGCONT)
+                    os.kill(process, signal.SIGINT)
+                elif waited >= grace:
+                    os.kill(process, signal.SIGKILL)
+            except (ProcessLookupError, ChildProcessError):
+                pass
+        time.sleep(0.05)
+
+
 def end_group(group, grace):
     """Asks what is left of a process group to end, and kills it after `grace` seconds."""
     for number, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 5.0)):
@@ -449,6 +522,17 @@ def end_group(group, grace):
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline and group_processes(group):
             time.sleep(0.05)
+
+
+def as_the_desktop_starts_it():
+    """Runs in the application's process before the application: an interrupt and a quit are not ignored.
+
+    A shell without job control starts a background command with both ignored, and what is ignored stays
+    ignored across an exec. The desktop starts its runner with neither, so a recorder that was started that
+    way does not hand the application another start than the desktop's.
+    """
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 
 
 def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=None, grace=20.0):
@@ -484,6 +568,8 @@ def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=N
         (game / Path(chapter).name).symlink_to(Path(chapter).resolve(strict=True))
     restore(state, game / "_hockeymon")
     before = tree(game / "_hockeymon")
+    adopt_orphans()
+    known = set(children())
     environment = {name: os.environ[name] for name in INHERITED if name in os.environ}
     environment.update({
         "TMPDIR": str(roots["tmp"]),
@@ -519,7 +605,8 @@ def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=N
         arguments = [str(cli)] + [filled(argument) for argument in session["arguments"]]
         started = datetime.datetime.now(datetime.timezone.utc)
         process = subprocess.Popen(arguments, cwd=work, env=environment, stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                                   preexec_fn=as_the_desktop_starts_it)
         output = Output(process.stdout.fileno(), directory)
         killed = False
         try:
@@ -598,8 +685,11 @@ def record_once(session, cli, work, directory, state, chapters, tensorrt_cache=N
                 # It left its process group, or the group could not be read: the application itself still ends.
                 process.kill()
             status = process.wait()
+            # What it started in a session or a group of its own is the recorder's child now.
+            orphans = end_orphans(known | {process.pid}, min(grace, 5.0))
             finished = output.finish(10.0)
-            output.note(f"ended status={status} stopped={int(killed)} output-complete={int(finished)}")
+            output.note(f"ended status={status} stopped={int(killed)} orphans-ended={orphans} "
+                        f"output-complete={int(finished)}")
             output.close()
             if not process.stdin.closed:
                 process.stdin.close()
@@ -648,8 +738,13 @@ def prepare_work(work):
 
 
 def complete(recording):
-    """Whether a recording's session ran to its end: every step done, and the application ended by itself."""
-    return recording["end"] != "stopped by the recorder" and not any(
+    """Whether a recording's session ran to its end: every step done, and the application ended by itself.
+
+    An application that a signal ended did not end by itself, unless the session sent that signal.
+    """
+    end = recording["end"]
+    sent = {"signal SIG" + step["step"].split()[1] for step in recording["steps"] if step["step"].startswith("signal ")}
+    return end != "stopped by the recorder" and not (end.startswith("signal ") and end not in sent) and not any(
         step["outcome"] in ("timed out", "not reached", "the application ended first",
                             "the application had closed its input", "the application had ended")
         for step in recording["steps"])
@@ -657,7 +752,13 @@ def complete(recording):
 
 # --- The normal form ------------------------------------------------------------------------------------------------
 
-RULE_KEYS = ("when", "keep", "measured", "per_run", "replace", "json", "graph", "lane", "why")
+RULE_KEYS = ("when", "sessions", "found_by_a_wait", "keep", "measured", "counted", "json", "graph",
+             "lane", "from", "until", "past", "why")
+LINE_KEYS = ("match", "as", "lane", "from", "until", "past", "why")
+RECORDS = "records"
+# A line that begins as a record does and is not one: a name in another case, punctuation glued to it, or
+# blanks, a carriage return or an escape sequence before it. Such a line is no record the table can name.
+RECORD_LIKE = re.compile(r"^(?:\s|\x1b\[[0-9;?]*[ -/]*[@-~])*((?i:HSTREAM_)[A-Za-z0-9_]*)")
 
 
 class Table:
@@ -666,30 +767,36 @@ class Table:
     def __init__(self, document, where="the table"):
         if not isinstance(document, dict):
             raise Refused(f"{where} is a mapping")
-        only(document, ("records", "lines", "per_run_names"), where)
+        only(document, ("records", "lines"), where)
         self.records = {}
         for name, entry in (document.get("records") or {}).items():
             if not RECORD.fullmatch(name):
                 raise Refused(f"{where}: {name} is not a record's name")
             rules = entry if isinstance(entry, list) else [entry]
             self.records[name] = [self._rule(rule, f"{where}: {name}", name) for rule in rules]
-            if any("when" not in rule for rule in self.records[name][:-1]):
-                raise Refused(f"{where}: {name}: only the last rule may go without `when`")
+            if any(not rule["conditional"] for rule in self.records[name][:-1]):
+                raise Refused(f"{where}: {name}: only the last rule may go without a condition")
         self.lines = []
         for number, entry in enumerate(document.get("lines") or [], 1):
             self.lines.append(self._line(entry, f"{where}: line rule {number}"))
-        self.names = []
-        for number, entry in enumerate(document.get("per_run_names") or [], 1):
-            self.names.append(self._substitution(entry, f"{where}: per_run_names {number}"))
 
     @staticmethod
-    def _substitution(entry, where):
-        if not isinstance(entry, dict):
-            raise Refused(f"{where} is a mapping")
-        only(entry, ("pattern", "with", "why"), where)
-        if not isinstance(entry.get("pattern"), str) or not isinstance(entry.get("with"), str) or not entry.get("why"):
-            raise Refused(f"{where} has a pattern, what it is replaced with, and why")
-        return {"pattern": re.compile(entry["pattern"]), "with": entry["with"], "id": where.split(": ", 1)[1]}
+    def _bounds(rule, read, where):
+        """A rule's lane, and the records of the others that a record of the lane stays between."""
+        read["lane"] = rule.get("lane")
+        bounds = [key for key in ("from", "until", "past") if key in rule]
+        if read["lane"] is None:
+            if bounds:
+                raise Refused(f"{where}: `{bounds[0]}` is a lane's bound, and the rule names no lane")
+            return
+        if not isinstance(read["lane"], str) or not read["lane"]:
+            raise Refused(f"{where}: a lane has a name")
+        if ("until" in rule) == ("past" in rule):
+            raise Refused(f"{where}: a lane says the record it comes before, `until`, or the one it may follow, `past`")
+        for key in ("from", "until", "past"):
+            if key in rule and not isinstance(rule[key], str):
+                raise Refused(f"{where}: `{key}` is a pattern")
+            read[key] = re.compile(rule[key]) if key in rule else None
 
     def _rule(self, rule, where, name):
         if not isinstance(rule, dict):
@@ -697,55 +804,64 @@ class Table:
         only(rule, RULE_KEYS, where)
         if not isinstance(rule.get("keep"), bool):
             raise Refused(f"{where}: a rule says `keep: true` or `keep: false`")
-        read = {"keep": rule["keep"], "lane": rule.get("lane", MAIN), "name": name}
+        read = {"keep": rule["keep"], "name": name, "as": None}
         if "when" in rule:
             read["when"] = re.compile(rule["when"])
-        for kind in ("measured", "per_run"):
+        read["sessions"] = rule.get("sessions")
+        if read["sessions"] is not None and (not isinstance(read["sessions"], list) or not read["sessions"]
+                                             or not all(isinstance(session, str) for session in read["sessions"])):
+            raise Refused(f"{where}: sessions is a list of session names")
+        if not isinstance(rule.get("found_by_a_wait", True), bool) or rule.get("found_by_a_wait") is False:
+            raise Refused(f"{where}: found_by_a_wait is true or absent")
+        read["found_by_a_wait"] = bool(rule.get("found_by_a_wait"))
+        read["conditional"] = "when" in rule or read["sessions"] is not None or read["found_by_a_wait"]
+        for kind in ("measured", "counted"):
             fields = rule.get(kind, [])
             if not isinstance(fields, list) or not all(isinstance(field, str) for field in fields):
                 raise Refused(f"{where}: {kind} is a list of field names")
             read[kind] = fields
-        read["replace"] = [self._substitution(entry, f"{where}: replace {number}")
-                           for number, entry in enumerate(rule.get("replace") or [], 1)]
         read["json"] = bool(rule.get("json"))
         read["graph"] = bool(rule.get("graph"))
         if read["graph"] and not read["json"]:
             raise Refused(f"{where}: a graph is a JSON record")
-        needs_reason = not rule["keep"] or read["measured"] or read["per_run"] or read["lane"] != MAIN or read["graph"]
+        if read["json"] and (read["measured"] or read["counted"]):
+            raise Refused(f"{where}: a JSON record is compared by value, with nothing taken out")
+        self._bounds(rule, read, where)
+        needs_reason = (not rule["keep"] or read["measured"] or read["counted"] or read["lane"] is not None
+                        or read["graph"] or read["sessions"] is not None or read["found_by_a_wait"])
         if needs_reason and not rule.get("why"):
-            raise Refused(f"{where}: a rule that drops, takes a field out or names a lane says why")
-        if not rule["keep"] and (read["measured"] or read["per_run"] or read["replace"] or read["json"] or "lane" in rule):
+            raise Refused(f"{where}: a rule that drops, takes a field out, names a lane or holds for some "
+                          "sessions only says why")
+        if not rule["keep"] and (read["measured"] or read["counted"] or read["json"] or read["lane"] is not None):
             raise Refused(f"{where}: a dropped record has nothing else to say")
-        read["id"] = name + (f" when {rule['when']}" if "when" in rule else "")
+        read["id"] = (name + (f" when {rule['when']}" if "when" in rule else "")
+                      + (f" in {' '.join(read['sessions'])}" if read["sessions"] is not None else "")
+                      + (" found by a wait" if read["found_by_a_wait"] else ""))
         return read
 
     def _line(self, entry, where):
         if not isinstance(entry, dict):
             raise Refused(f"{where}: a rule is a mapping")
-        only(entry, ("match", "as", "measured", "per_run", "replace", "lane", "why"), where)
+        only(entry, LINE_KEYS, where)
         if not isinstance(entry.get("match"), str) or not entry.get("why"):
             raise Refused(f"{where}: a line rule has a pattern, `match`, and says why the line is kept")
-        return {
-            "match": re.compile(entry["match"]),
-            "as": entry.get("as"),
-            "lane": entry.get("lane", MAIN),
-            "measured": entry.get("measured", []),
-            "per_run": entry.get("per_run", []),
-            "replace": [self._substitution(item, f"{where}: replace {number}")
-                        for number, item in enumerate(entry.get("replace") or [], 1)],
-            "keep": True,
-            "json": False,
-            "graph": False,
-            "id": "line " + entry["match"],
-        }
+        read = {"match": re.compile(entry["match"]), "as": entry.get("as"), "measured": [], "counted": [],
+                "keep": True, "json": False, "graph": False, "id": "line " + entry["match"]}
+        self._bounds(entry, read, where)
+        return read
 
     def with_lines(self, entries, where):
         """This table with a session's own line rules ahead of its own."""
         copy = Table.__new__(Table)
-        copy.records, copy.names = self.records, self.names
+        copy.records = self.records
         copy.lines = [self._line(entry, f"{where}: line rule {number}")
                       for number, entry in enumerate(entries, 1)] + self.lines
         return copy
+
+    def lanes(self):
+        """The rules that name a lane, in the table's order."""
+        rules = [rule for rules in self.records.values() for rule in rules] + self.lines
+        return [rule for rule in rules if rule["lane"] is not None]
 
 
 def load_table(path=TABLE):
@@ -759,24 +875,19 @@ def without_values(text, fields):
     return text
 
 
-def without_members(value, paths):
-    """A JSON value with the members the dotted `paths` name replaced by "*". `*` in a path is any member."""
-    for path in paths:
-        _star(value, path.split("."))
-    return value
+def without_counts(text, fields):
+    """`text` with each named count that is above nothing replaced by `*`. A count of nothing stays as it is."""
 
+    def counted(match):
+        try:
+            done = float(match.group(2)) > 0
+        except ValueError:
+            done = False
+        return match.group(1) + ("*" if done else match.group(2))
 
-def _star(value, names):
-    name, rest = names[0], names[1:]
-    if isinstance(value, list):
-        for member in value:
-            _star(member, names)
-    elif isinstance(value, dict):
-        for key in list(value) if name == "*" else [name] if name in value else []:
-            if rest:
-                _star(value[key], rest)
-            else:
-                value[key] = "*"
+    for field in fields:
+        text = re.sub(rf"((?<![^ \t]){re.escape(field)}=)([^ \t]*)", counted, text)
+    return text
 
 
 def graph_lines(head, value):
@@ -845,13 +956,60 @@ class NormalForm:
         return hashlib.sha256(self.text().encode()).hexdigest()
 
 
+def in_order(entries, lanes):
+    """The kept entries in the order they are compared in.
+
+    An entry is (rule, lane, texts, line). One without a lane stays where it came. One with a lane may come
+    anywhere inside its bounds: after the last record that matches the rule's `from`, where the rule has one,
+    and before the next one that matches its `until`, or before or right after the next one that matches its
+    `past`. It is put at that end of its bounds, behind the other lanes' entries by the lane's name, and with
+    its own lane's in the order they came. One that comes outside its bounds stays where it came, as does
+    one whose bounds never end.
+    """
+    placed = []
+    windows = {rule["id"]: {"open": rule["from"] is None, "held": []} for rule in lanes}
+    arrived = 0
+    for entry in entries:
+        rule = entry[0]
+        if rule is not None and rule["lane"] is not None:
+            window = windows[rule["id"]]
+            if window["open"]:
+                arrived += 1
+                window["held"].append((entry[1], arrived, len(placed), entry))
+            else:
+                placed.append(entry)
+            continue
+        text = entry[2][0]
+        behind = []
+        for lane in lanes:
+            window = windows[lane["id"]]
+            if (lane["until"] or lane["past"]).search(text):
+                held = [item[3] for item in sorted(window["held"], key=lambda item: item[:2])]
+                (placed if lane["until"] else behind).extend(held)
+                window["held"] = []
+                window["open"] = lane["from"] is None
+            if lane["from"] is not None and lane["from"].search(text):
+                window["open"] = True
+        placed.append(entry)
+        placed.extend(behind)
+    # What is still held has bounds that did not end: it goes back where it came.
+    left = sorted((item for window in windows.values() for item in window["held"]), key=lambda item: (item[2], item[1]))
+    for _, _, position, entry in reversed(left):
+        placed.insert(position, entry)
+    return placed
+
+
 def normal_form(recording, output, table):
     """The normal form of a recording: its recording.json as a dictionary and its output as text."""
-    table = table.with_lines(recording.get("lines") or [], f"session {recording['session']['name']}")
+    session = recording["session"]["name"]
+    table = table.with_lines(recording.get("lines") or [], f"session {session}")
     form = NormalForm()
-    form.add("session", f"{recording['session']['name']} {recording['session']['sha256']}")
+    form.add("session", f"{session} {recording['session']['sha256']}")
+    waited = set()
     for number, step in enumerate(recording["steps"], 1):
         form.add("steps", f"{number} {step['step']}: {step['outcome']}", step.get("line"))
+        if step.get("line"):
+            waited.add(step["line"])
     form.add("end", recording["end"])
     # The longest directory first, so that a directory inside another keeps its own name.
     roots = sorted(((path, name) for name, path in recording.get("roots", {}).items() if path),
@@ -871,17 +1029,17 @@ def normal_form(recording, output, table):
             text = re.sub(rf"(?<![0-9A-Za-z]){re.escape(value)}(?![0-9A-Za-z])", "{" + name + "}", text)
         return text
 
-    lanes = {}
+    entries = []
 
     def keep(rule, text, number, fields):
         form.used.add(rule["id"])
-        for kind in ("measured", "per_run"):
+        for kind in ("measured", "counted"):
             for field in rule[kind]:
                 form.used.add(f"{rule['id']} {kind} {field}")
         if rule["json"]:
             head, _, body = text.partition(" ")
             try:
-                value = without_members(json.loads(body), rule["measured"] + rule["per_run"])
+                value = json.loads(body)
             except ValueError:
                 texts = [head + " (not JSON) " + body]
             else:
@@ -890,38 +1048,40 @@ def normal_form(recording, output, table):
                 else:
                     texts = [head + " " + json.dumps(value, sort_keys=True, separators=(",", ":"))]
         else:
-            texts = [without_values(text, rule["measured"] + rule["per_run"])]
-        lane = re.sub(r"\{(\w[\w-]*)\}", lambda match: fields.get(match.group(1), "?"), rule["lane"])
-        for text in texts:
-            text = named(placed(text))
-            for entry in rule["replace"]:
-                text, count = entry["pattern"].subn(entry["with"], text)
-                if count:
-                    form.used.add(rule["id"] + " " + entry["id"])
-            lanes.setdefault(lane, []).append((text, number))
+            texts = [without_counts(without_values(text, rule["measured"]), rule["counted"])]
+        lane = rule["lane"]
+        if lane is not None:
+            lane = re.sub(r"\{(\w[\w-]*)\}", lambda match: fields.get(match.group(1), "?"), lane)
+        entries.append((rule, lane, [named(placed(text)) for text in texts], number))
 
-    for number, line in enumerate(output.split("\n"), 1):
+    def unclassified(name, line, number):
+        if name not in form.unclassified:
+            form.unclassified.append(name)
+        entries.append((None, None, [named(placed(line))], number))
+
+    def applies(rule, line, number):
+        return (("when" not in rule or rule["when"].search(line))
+                and (rule["sessions"] is None or session in rule["sessions"])
+                and (not rule["found_by_a_wait"] or number in waited))
+
+    # A carriage return begins a line as a line end does: what follows it on a terminal is at the line's start.
+    lines = [(number, part) for number, line in enumerate(output.split("\n"), 1) for part in line.split("\r")]
+    for number, line in lines:
         match = RECORD.match(line)
         if match:
             name = match.group(1)
             fields = dict(re.findall(r"(?<![^ \t])([A-Za-z_][\w-]*)=([^ \t]*)", match.group(2) or ""))
-            rules = table.records.get(name)
-            if rules is None:
-                if name not in form.unclassified:
-                    form.unclassified.append(name)
-                lanes.setdefault(MAIN, []).append((named(placed(line)), number))
-                continue
-            for rule in rules:
-                if "when" not in rule or rule["when"].search(line):
-                    if rule["keep"]:
-                        keep(rule, line, number, fields)
-                    else:
-                        form.used.add(rule["id"])
-                    break
+            rule = next((rule for rule in table.records.get(name, []) if applies(rule, line, number)), None)
+            if rule is None:
+                unclassified(name, line, number)
+            elif rule["keep"]:
+                keep(rule, line, number, fields)
             else:
-                if name not in form.unclassified:
-                    form.unclassified.append(name)
-                lanes.setdefault(MAIN, []).append((named(placed(line)), number))
+                form.used.add(rule["id"])
+            continue
+        like = RECORD_LIKE.match(line)
+        if like:
+            unclassified(like.group(1), line, number)
             continue
         for rule in table.lines:
             found = rule["match"].search(line)
@@ -929,21 +1089,14 @@ def normal_form(recording, output, table):
                 text = found.expand(rule["as"]) if rule["as"] is not None else line
                 keep(rule, text, number, found.groupdict())
                 break
-    for lane in [MAIN] + sorted(name for name in lanes if name != MAIN):
-        for text, number in lanes.get(lane, []):
-            form.add("lane " + lane, text, number)
-
-    def file_name(name):
-        for entry in table.names:
-            name, count = entry["pattern"].subn(entry["with"], name)
-            if count:
-                form.used.add(entry["id"])
-        return name
-
-    for line in sorted({kind + " " + file_name(name) for kind, _, name in
-                        (entry.partition(" ") for entry in recording.get("game", []))}):
+    for _, _, texts, number in in_order(entries, table.lanes()):
+        for text in texts:
+            form.add(RECORDS, text, number)
+    # What a run did to the game and what it wrote are names, as they are: a name made from a hash of what the
+    # application resolved is a result of the run.
+    for line in recording.get("game", []):
         form.add("game", line)
-    for name in sorted({file_name(name) for name in recording.get("output", [])}):
+    for name in recording.get("output", []):
         form.add("output", name)
     return form
 
@@ -981,7 +1134,7 @@ def differences(first, second, names=("base", "head"), limit=6):
     Of each section that differs: the line before a difference, then what only one side has. Two neighbours
     that changed places are told as that, which is one difference and not two. A section's list is cut after
     `limit` differences, and what one side alone has at one place after `limit` lines. Where one side's session
-    was cut short, the steps say where, the main lane shows its first difference, and the other sections,
+    was cut short, the steps say where, the records show their first difference, and the other sections,
     which differ from there on as they must, are only named.
     """
     blocks = []
@@ -1047,17 +1200,35 @@ def differences(first, second, names=("base", "head"), limit=6):
                 if end - begin > limit:
                     lines.append(f"    and {end - begin - limit} more only {name}")
     if cut_short:
-        told = [lines for section, lines in blocks if section in ("steps", "end", "lane " + MAIN)]
-        others = [section for section, _ in blocks if section not in ("steps", "end", "lane " + MAIN)]
+        told = [lines for section, lines in blocks if section in ("steps", "end", RECORDS)]
+        others = [section for section, _ in blocks if section not in ("steps", "end", RECORDS)]
         if others:
             told.append([f"and from there on: {', '.join(others)}"])
         return [line for lines in told for line in lines]
     return [line for _, lines in blocks for line in lines]
 
 
+def stopped_at(recording):
+    """How a recording that did not run to its session's end ended, in a line: its end and the step it stopped at."""
+    failed = next((f"step {number} {step['step']}: {step['outcome']}" for number, step in enumerate(recording["steps"], 1)
+                   if step["outcome"] not in ("matched", "sent", "done", "ended")), None)
+    return recording["end"] + (f"; {failed}" if failed else "")
+
+
+def worse(status, other):
+    """The exit status that says more: unreadable or unclassified, then set aside, then different, then equal."""
+    order = (0, 1, 3, 2)
+    return max(status, other, key=order.index)
+
+
 def compare(directories, table, write=print):
-    """Compares every recording under the directories with its session's first. Returns the exit status."""
-    labels = ["base", "head"] if len(directories) == 2 else ["first", "other"]
+    """Compares the recordings under the directories, session by session. Returns the exit status.
+
+    A recording that did not run to its session's end is not a recording to compare: it is named, with how it
+    ended and where it parted from one that ran to its end, and set aside, and the status is 3. A head's that
+    ended as no base's did says so. The others are compared with their session's first.
+    """
+    labels = ["base", "head"] if len(directories) == 2 else ["first"]
     sessions = {}
     for label, directory in zip(labels, directories):
         found = recordings_under(directory)
@@ -1071,34 +1242,198 @@ def compare(directories, table, write=print):
     for name, members in sessions.items():
         unclassified = sorted({record for member in members for record in member[3].unclassified})
         if unclassified:
-            status = 2
+            status = worse(status, 2)
             write(f"session {name}: the table does not classify {', '.join(unclassified)}")
-        incomplete = [str(path) for _, path, recording, _ in members if not complete(recording)]
-        _, reference_path, reference, reference_form = members[0]
-        unequal = [(label, path, form) for label, path, _, form in members[1:]
-                   if form.identity() != reference_form.identity()]
-        counts = ", ".join(f"{sum(1 for member in members if member[0] == label)} {label}"
-                           for label in labels if any(member[0] == label for member in members))
-        if len(directories) == 2 and len({member[0] for member in members}) == 1:
-            status = max(status, 1)
-            write(f"session {name}: recorded on one side only ({counts})")
+        whole = [member for member in members if complete(member[2])]
+        aside = [member for member in members if not complete(member[2])]
+
+        def counted(group):
+            return ", ".join(f"{sum(1 for member in group if member[0] == label)} {label}"
+                             for label in labels if any(member[0] == label for member in members))
+
+        if aside:
+            status = worse(status, 3)
+            sides = ", ".join(f"{sum(1 for member in aside if member[0] == label)} of "
+                              f"{sum(1 for member in members if member[0] == label)} {label}"
+                              for label in labels if any(member[0] == label for member in members))
+            write(f"session {name}: set aside, did not run to the session's end: {sides}")
+            seen = set()
+            base_ways = {stopped_at(member[2]) for member in aside if member[0] == "base"}
+            for label, path, recording, form in aside:
+                way = stopped_at(recording)
+                if label == "head" and way not in base_ways:
+                    # A head that stops where its base never did has a way of failing of its own.
+                    way += "; no base recording ended this way"
+                if form.identity() in seen:
+                    write(f"  {path}: {way}; as the one before")
+                    continue
+                seen.add(form.identity())
+                write(f"  {path}: {way}")
+                if whole:
+                    names = (whole[0][0], label if label != whole[0][0] else "other")
+                    for line in differences(whole[0][3], form, names):
+                        write("    " + line)
+        missing = [label for label in labels if not any(member[0] == label for member in whole)]
+        if missing:
+            for label in missing:
+                if any(member[0] == label for member in members):
+                    # Its recordings were set aside above, and that is the status.
+                    write(f"session {name}: no {label} recording ran to the session's end")
+                else:
+                    status = worse(status, 1)
+                    write(f"session {name}: recorded on one side only ({counted(members)})")
             continue
+        reference = whole[0]
+        unequal = [member for member in whole[1:] if member[3].identity() != reference[3].identity()]
         if not unequal:
-            note = f"; {len(incomplete)} did not run to the session's end" if incomplete else ""
-            write(f"session {name}: {len(members)} recordings equal ({counts}){note}")
+            write(f"session {name}: {len(whole)} recordings equal ({counted(whole)})")
             continue
-        status = max(status, 1)
-        write(f"session {name}: {len(unequal)} of {len(members)} recordings differ from {reference_path} ({counts})")
+        status = worse(status, 1)
+        write(f"session {name}: {len(unequal)} of {len(whole)} recordings differ from {reference[1]} ({counted(whole)})")
         seen = set()
-        for label, path, form in unequal:
+        for label, path, _, form in unequal:
             if form.identity() in seen:
                 write(f"  {path}: as the one before")
                 continue
             seen.add(form.identity())
             write(f"  {path}:")
-            for line in differences(reference_form, form, (members[0][0], label if label != members[0][0] else "other")):
+            for line in differences(reference[3], form, (reference[0], label if label != reference[0] else "other")):
                 write("    " + line)
     return status
+
+
+# --- A recording for the repository ---------------------------------------------------------------------------------
+
+# What stands in a kept recording for a value that names one machine.
+NO_DEVICE = "0123456789abcdef0123456789abcdef"
+NO_GPU = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+NO_HARDWARE_ADDRESS = "02:00:00:00:00:00"
+NO_NETWORK_ADDRESS = "192.0.2.1"
+KEPT_FORM = "normal.txt"
+
+
+UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+
+def identifying(text, names=(), given=()):
+    """What in a text names a machine or a person, as lines for a reader; empty when nothing does.
+
+    A recording that is kept in the repository is public. This is the list it is held to: an identifier of 32
+    hexadecimal digits, which is how a GPU, a machine and a disk are named; an identifier in a UUID's dashed
+    form, a GPU's with its prefix, unless it is one of `given`, which a session gives its application itself; a
+    hardware address; a network address that is not the host's own loopback or the unspecified one; a home
+    directory; and each of `names`, an account's or a host's, where it stands as a word.
+    """
+    found = set()
+    for value in re.findall(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])", text):
+        if value != NO_DEVICE:
+            found.add(f"a device's identifier, {value}")
+    for value in re.findall(rf"(?<![0-9A-Za-z-])(?:GPU-)?{UUID}(?![0-9A-Za-z-])", text):
+        if value != NO_GPU and value not in given:
+            found.add(f"{'a GPU' if value.startswith('GPU-') else 'a machine'}'s identifier, {value}")
+    for value in re.findall(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])", text):
+        if value != NO_HARDWARE_ADDRESS:
+            found.add(f"a hardware address, {value}")
+    for value in re.findall(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])", text):
+        if value not in ("0.0.0.0", NO_NETWORK_ADDRESS) and not value.startswith("127."):
+            found.add(f"a network address, {value}")
+    for value in re.findall(r"/home/[A-Za-z0-9_.-]+", text):
+        if value != "/home/user":
+            found.add(f"a home directory, {value}")
+    for name in names:
+        if name and re.search(rf"(?<![A-Za-z0-9-]){re.escape(name)}(?![A-Za-z0-9-])", text):
+            found.add(f"the name {name}")
+    return sorted(found)
+
+
+def neutralizer(recording):
+    """What takes the names of a recording's machine and person out of a text: a function of the text.
+
+    The directories the recorder made and the build's own are replaced by short names, the same wherever they
+    stand, so that the directories a recording names are still the ones its output names. The account's home
+    and name, the host's name and the identifiers of `identifying` are replaced by values that name nobody.
+    """
+    environment = recording.get("environment", {})
+    roots = recording.get("roots", {})
+    paths = {}
+    built = re.match(r"(.*/[0-9a-f]{32})/(?:execroot|external)/", recording["cli"]["path"])
+    paths[built.group(1) if built else str(Path(recording["cli"]["path"]).parent)] = "/build"
+    if roots.get("work"):
+        paths[roots["work"]] = "/work"
+    for name, where in roots.items():
+        if name not in ("work", "home") and where and not where.startswith(roots.get("work", "\0") + "/"):
+            paths[where] = "/" + name
+    for name in ("HSTREAM_USER_CONFIG_SNAPSHOT", "ALSA_CONFIG_PATH"):
+        if environment.get(name):
+            paths.setdefault(str(Path(environment[name]).parent), "/scripts" + ("/sessions" if name == "ALSA_CONFIG_PATH" else ""))
+    home = environment.get("HOME") or roots.get("home")
+    if home:
+        paths[home] = "/home/user"
+    words = {name: "user" for name in (environment.get("USER"), environment.get("LOGNAME")) if name and name != "user"}
+    if recording.get("host") and recording["host"] != "host":
+        words[recording["host"]] = "host"
+
+    def neutral(text):
+        # The longest directory first, so that a directory inside another is replaced whole.
+        for where in sorted(paths, key=len, reverse=True):
+            text = text.replace(where, paths[where])
+        for name, instead in words.items():
+            text = re.sub(rf"(?<![A-Za-z0-9-]){re.escape(name)}(?![A-Za-z0-9-])", instead, text)
+        text = re.sub(r"\bgpu_uuid=[0-9a-fA-F]+", "gpu_uuid=" + NO_DEVICE, text)
+        text = re.sub("GPU-" + UUID, NO_GPU, text)
+        text = re.sub(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])", NO_HARDWARE_ADDRESS, text)
+        return text
+
+    return neutral
+
+
+def for_the_repository(recording, output):
+    """A recording with what names its machine and its person replaced: (recording, output as text)."""
+    neutral = neutralizer(recording)
+    return json.loads(neutral(json.dumps(recording))), neutral(output)
+
+
+def named_here():
+    """The account and the host this runs as and on, where they are names of their own and not a role's."""
+    found = []
+    try:
+        found.append(pwd.getpwuid(os.getuid()).pw_name)
+    except KeyError:
+        pass
+    found.append(socket.gethostname().split(".")[0])
+    return [name for name in found if name and name not in ("user", "host", "localhost", "root", "nobody", "ubuntu", "build")]
+
+
+def keep_recording(source, destination, table):
+    """Keeps a recording for the repository: its two files rewritten, and its normal form beside them.
+
+    A recording is kept only if nothing of `identifying` is left in it, and only if what is compared of it is
+    what was compared of the original, with the same values replaced.
+    """
+    source, destination = Path(source), Path(destination)
+    if destination.exists():
+        raise Refused(f"{destination} exists")
+    recording, output = read_recording(source)
+    kept, text = for_the_repository(recording, output)
+    names = {name for name in (recording.get("host"), recording.get("environment", {}).get("USER"),
+                               recording.get("environment", {}).get("LOGNAME")) if name not in (None, "user", "host")}
+    names |= set(named_here())
+    # An identifier the session itself gives its application, as the browser's run, names no machine.
+    given = set(re.findall(UUID, " ".join(recording.get("arguments", []))))
+    found = identifying(text, names, given) + identifying(json.dumps(kept), names, given)
+    if found:
+        raise Refused(f"{source} still names a machine or a person after the rewriting: {'; '.join(sorted(set(found)))}. "
+                      "Add what it is to the tool's list before the recording is kept")
+    form = normal_form(kept, text, table)
+    if form.unclassified:
+        raise Refused(f"{source}: the table does not classify {', '.join(form.unclassified)}")
+    if form.text() != neutralizer(recording)(normal_form(recording, output, table).text()):
+        raise Refused(f"{source}: the rewriting changes what is compared of the recording")
+    destination.mkdir(parents=True)
+    (destination / OUTPUT).write_text(text)
+    (destination / RECORDING).write_text(json.dumps(kept, indent=2) + "\n")
+    (destination / KEPT_FORM).write_text(form.text())
+    return form
 
 
 # --- The command line -----------------------------------------------------------------------------------------------
@@ -1133,6 +1468,10 @@ def main(arguments=None):
                                       else "compare the recordings under one directory or two")
         command.add_argument("recordings", type=Path, nargs=1 if name == "normal" else "+")
         command.add_argument("--table", type=Path, default=TABLE)
+    keep = commands.add_parser("keep", help="keep a recording for the repository, without what names the machine")
+    keep.add_argument("recording", type=Path)
+    keep.add_argument("destination", type=Path)
+    keep.add_argument("--table", type=Path, default=TABLE)
     args = parser.parse_args(arguments)
     try:
         if args.command == "record":
@@ -1158,6 +1497,10 @@ def main(arguments=None):
                           flush=True)
             return status
         table = load_table(args.table)
+        if args.command == "keep":
+            form = keep_recording(args.recording, args.destination, table)
+            print(f"{args.destination}: {len(form.sections.get(RECORDS, []))} records kept")
+            return 0
         if args.command == "normal":
             recording, output = read_recording(args.recordings[0])
             form = normal_form(recording, output, table)

@@ -6,14 +6,14 @@
     "description": "The three keys, each at its byte: `p` pauses, `r` resumes and `q` ends the run, and none of them is followed by a line end. Program plays into the discard sink, where a seek is refused. The pipeline's graph is asked for before the end."
   },
   "lines": [],
-  "host": "rtx-4090",
-  "started": "2026-12-25T18:29:18Z",
+  "host": "host",
+  "started": "2026-12-25T22:02:01Z",
   "cli": {
-    "path": "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
   },
   "arguments": [
-    "/var/tmp/sessions/bazel/75a08f525f160d2258fbcc2d06b02e18/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
     "-g",
     "session",
     "--enable-sources=URI-MULTIPLE",
@@ -27,102 +27,102 @@
     "USER": "user",
     "LOGNAME": "user",
     "LANG": "en_US.UTF-8",
-    "TMPDIR": "/var/tmp/sessions/rec/run/tmp",
-    "XDG_CONFIG_HOME": "/var/tmp/sessions/rec/run/config",
-    "XDG_CACHE_HOME": "/var/tmp/sessions/rec/run/cache",
-    "XDG_STATE_HOME": "/var/tmp/sessions/rec/run/state",
-    "XDG_RUNTIME_DIR": "/var/tmp/sessions/rec/run/runtime",
-    "HM_GAME_DIR": "/var/tmp/sessions/rec/games",
-    "HM_OUTPUT_WORK_DIR": "/var/tmp/sessions/rec/run/output",
-    "HSTREAM_USER_CONFIG_SNAPSHOT": "/home/user/hstream/scripts/reference_run_user_config.yaml",
-    "HSTREAM_RUNTIME_CACHE_DIR": "/var/tmp/sessions/rec/runtime-cache",
-    "HSTREAM_TENSORRT_CACHE_DIR": "/var/tmp/sessions/trt",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
     "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
-    "ALSA_CONFIG_PATH": "/home/user/hstream/scripts/sessions/silent-sound.conf",
-    "HSTREAM_UI_PARENT_PID": "1632618"
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "2331925"
   },
   "roots": {
-    "game": "/var/tmp/sessions/rec/games/session",
-    "output": "/var/tmp/sessions/rec/run/output",
-    "config": "/var/tmp/sessions/rec/run/config",
-    "cache": "/var/tmp/sessions/rec/run/cache",
-    "state": "/var/tmp/sessions/rec/run/state",
-    "runtime": "/var/tmp/sessions/rec/run/runtime",
-    "tmp": "/var/tmp/sessions/rec/run/tmp",
-    "runtime-cache": "/var/tmp/sessions/rec/runtime-cache",
-    "tensorrt": "/var/tmp/sessions/trt",
-    "work": "/var/tmp/sessions/rec",
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
     "home": "/home/user"
   },
   "per_run": {},
   "window_ids": {},
-  "process": 1644823,
+  "process": 2342976,
   "steps": [
     {
       "step": "wait /Pipeline running$/ within 300 s",
       "outcome": "matched",
       "line": 148,
-      "seconds": 4.629
+      "seconds": 4.019
     },
     {
       "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
       "outcome": "matched",
       "line": 156,
-      "seconds": 8.006
+      "seconds": 7.742
     },
     {
       "step": "send \"p\"",
       "outcome": "sent",
-      "seconds": 8.006
+      "seconds": 7.742
     },
     {
       "step": "wait /Pipeline paused$/ within 30 s",
       "outcome": "matched",
       "line": 161,
-      "seconds": 8.047
+      "seconds": 7.743
     },
     {
       "step": "send \"r\"",
       "outcome": "sent",
-      "seconds": 8.047
+      "seconds": 7.743
     },
     {
       "step": "wait /Pipeline running$/ within 30 s",
       "outcome": "matched",
       "line": 164,
-      "seconds": 8.088
+      "seconds": 7.783
     },
     {
       "step": "send \"@seek 10000000000 1\\n\"",
       "outcome": "sent",
-      "seconds": 8.088
+      "seconds": 7.783
     },
     {
       "step": "wait /^HSTREAM_SEEK status=\\w+ generation=1 / within 30 s",
       "outcome": "matched",
       "line": 168,
-      "seconds": 8.127
+      "seconds": 7.823
     },
     {
       "step": "send \"@inspect-pipeline 9 0 1\\n\"",
       "outcome": "sent",
-      "seconds": 8.127
+      "seconds": 7.823
     },
     {
       "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":9[,}]/ within 30 s",
       "outcome": "matched",
       "line": 171,
-      "seconds": 8.168
+      "seconds": 7.864
     },
     {
       "step": "send \"q\"",
       "outcome": "sent",
-      "seconds": 8.168
+      "seconds": 7.864
     },
     {
       "step": "exit within 120 s",
       "outcome": "ended",
-      "seconds": 8.682
+      "seconds": 8.378
     }
   ],
   "end": "status 0",

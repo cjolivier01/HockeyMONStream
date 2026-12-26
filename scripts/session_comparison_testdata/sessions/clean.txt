@@ -1,0 +1,21 @@
+launch
+  desktop: false
+  port: false
+  argument: -g
+  argument: {game}
+  argument: --clean
+steps
+  1 exit within 120 s: ended
+end
+  status 0
+records
+  HSTREAM_TIMING scope=startup step=process ms=*
+  HSTREAM_TIMING scope=startup step=runtime-init ms=*
+  Removed 4 control-point-dependent stitch artifact file(s) from "{game}"
+  HSTREAM_TIMING scope=calibration step=invalidate ms=* detail=control-points
+  CANCELLED: Stitching artifacts cleaned
+game
+  removed hm_project.pto
+  removed mapping_0000.tif
+  removed seam_file.png
+  removed stitching_generation_id

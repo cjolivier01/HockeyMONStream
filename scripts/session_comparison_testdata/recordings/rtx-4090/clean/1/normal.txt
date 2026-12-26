@@ -4,7 +4,7 @@ steps
   1 exit within 120 s: ended
 end
   status 0
-lane main
+records
   HSTREAM_TIMING scope=startup step=process ms=*
   HSTREAM_TIMING scope=startup step=runtime-init ms=*
   HSTREAM_TIMING scope=startup step=configuration ms=*
@@ -14,10 +14,10 @@ lane main
 game
   changed .hstream-rink-journal-v1
   changed .hstream-stitch-journal-v1
-  changed config.yaml
-  changed manifest.json
   removed autooptimiser_out.pto
+  changed config.yaml
   removed hm_project.pto
+  changed manifest.json
   removed mapping_0000.tif
   removed mapping_0000_x.tif
   removed mapping_0000_y.tif

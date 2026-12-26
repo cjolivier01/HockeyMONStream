@@ -181,8 +181,9 @@ py_test(
 py_test(
     name = "session_comparison_test",
     size = "small",
-    # Sessions of a stand-in application, with real processes, signals and deadlines: about 15 s on
-    # an idle desktop, several times that on a loaded Jetson.
+    # Sessions of a stand-in application, with real processes, signals and deadlines: every session
+    # file, and each of them again for six ways the stand-in can be broken. About a minute on an
+    # idle desktop, more on a loaded Jetson.
     timeout = "moderate",
     srcs = ["session_comparison.py", "session_comparison_test.py"],
     data = [

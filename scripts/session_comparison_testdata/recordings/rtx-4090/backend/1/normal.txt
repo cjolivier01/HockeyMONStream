@@ -4,5 +4,5 @@ steps
   1 exit within 120 s: ended
 end
   status 0
-lane main
+records
   nvidia

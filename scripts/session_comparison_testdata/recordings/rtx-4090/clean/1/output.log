@@ -1,11 +1,11 @@
-HStream diagnostics: /var/tmp/sessions/rec/run/state/hstream/diagnostics/run-1798223119749650050-hstream-cli-9KHsgI
+HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798235876546964047-hstream-cli-VPLYwb
 
-HSTREAM_TIMING scope=startup step=process ms=273.2
+HSTREAM_TIMING scope=startup step=process ms=240.5
 
-HSTREAM_TIMING scope=startup step=runtime-init ms=224.3
+HSTREAM_TIMING scope=startup step=runtime-init ms=207.9
 
-HSTREAM_TIMING scope=startup step=configuration ms=247.1
-Removed 15 control-point-dependent stitch artifact file(s) from "/var/tmp/sessions/rec/games/session"
+HSTREAM_TIMING scope=startup step=configuration ms=214.8
+Removed 15 control-point-dependent stitch artifact file(s) from "/work/games/session"
 
-HSTREAM_TIMING scope=calibration step=invalidate ms=67.9 detail=control-points
+HSTREAM_TIMING scope=calibration step=invalidate ms=21.9 detail=control-points
 CANCELLED: Stitching artifacts cleaned
