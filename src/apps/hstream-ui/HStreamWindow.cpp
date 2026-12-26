@@ -6129,10 +6129,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   control_points_spin_->setEnabled(true);
   control_points_spin_->setPrefix("CP ");
   control_points_spin_->setMinimumWidth(96);
-  control_points_spin_->setToolTip(
-      "Control-point limit per synchronized frame pair; 100 with 2 frames gives up to 200 total. "
-      "Changing this in Program mode recalibrates stitching before "
-      "the full pipeline continues.");
   connect(control_points_spin_, &QSpinBox::valueChanged, this, [this]() { updatePresetDirtyState(); });
 
   control_point_resolution_combo_ = new QComboBox();
@@ -6434,8 +6430,8 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   projection_fov_spin_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   set_control_help(
       projection_fov_spin_,
-      "Fixed horizontal field of view used when Auto FOV is off. Most projections accept up to 360 degrees; "
-      "Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
+      "Fixed horizontal field of view used when Fit panorama to camera coverage is off. Most projections accept up "
+      "to 360 degrees; Rectilinear is limited to 179 degrees and General Panini to at most 320 degrees.");
   projection_auto_canvas_check_ = new QCheckBox("Auto projection canvas");
   projection_auto_canvas_check_->setObjectName("projectionAutoCanvasCheck");
   projection_auto_canvas_check_->setChecked(default_projection_framing_.auto_canvas);
@@ -6647,8 +6643,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   render_video_toggle_ = new QCheckBox("Render video");
   render_video_toggle_->setObjectName("renderVideoCheck");
   render_video_toggle_->setChecked(true);
-  render_video_toggle_->setToolTip(
-      "Show the active GPU preview and play local monitor audio; this can be changed while the pipeline is running");
   connect(render_video_toggle_, &QCheckBox::toggled, this, [this](bool enabled) {
     if (realtime_playback_toggle_)
       realtime_playback_toggle_->setEnabled(
@@ -6693,10 +6687,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   drivegpt_csv_toggle_ = new QCheckBox("DriveGPT database");
   drivegpt_csv_toggle_->setObjectName("drivegptCsvCheck");
   drivegpt_csv_toggle_->setChecked(default_drivegpt_database_enabled_);
-  drivegpt_csv_toggle_->setToolTip(
-      "Save detections, tracks, cameras, replay state, settings and rink masks in one database. "
-      "Copy the completed database to the game directory, using the saved video's suffix when available. "
-      "Capture disables seeking for this run.");
 
   start_button_ = new QPushButton(style()->standardIcon(QStyle::SP_MediaPlay), "Play");
   start_button_->setObjectName("startPipelineButton");
@@ -8502,7 +8492,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       blend_mode_combo_->setToolTip(
           "Laplacian mixes the cameras across every scale in the overlap, which hides exposure\n"
           "differences but softens detail the detector uses. Alpha crossfades over a narrow band\n"
-          "at the seam and leaves the rest of the overlap untouched. Takes effect on the next run.");
+          "at the seam and leaves the rest of the overlap untouched. Hard seam does not blend.\n"
+          "Takes effect on the next run.");
       blend_mode_combo_->addItem("Laplacian", "laplacian");
       blend_mode_combo_->addItem("Alpha", "alpha");
       blend_mode_combo_->addItem("Hard seam", "gpu-hard-seam");
@@ -8796,7 +8787,6 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   title->setFont(title_font);
   auto* clear = new QPushButton(action_icon(ActionIcon::Delete), "Clear Log");
   clear->setObjectName("clearLogButton");
-  clear->setToolTip("Clear the visible runtime log");
   header->addWidget(title);
   header->addStretch(1);
   header->addWidget(clear);
@@ -10432,8 +10422,9 @@ void HStreamWindow::updateProjectionFramingControls() {
     const QString maximum_text = QString::number(maximum_fov, 'f', 2);
     const QString description =
         QString(
-            "Fixed horizontal field of view used when Auto FOV is off. %1 supports up to %2 degrees with the "
-            "current projection parameters; values above that limit are not representable by Hugin.")
+            "Fixed horizontal field of view used when Fit panorama to camera coverage is off. %1 supports up to "
+            "%2 degrees with the current projection parameters; values above that limit are not representable by "
+            "Hugin.")
             .arg(projection_display_name, maximum_text);
     set_control_help(projection_fov_spin_, description);
     if (auto* label = findChild<QLabel*>("projectionHorizontalFovLabel")) {
