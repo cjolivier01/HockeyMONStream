@@ -105,36 +105,61 @@ class EncodingTest(unittest.TestCase):
     self.assertAlmostEqual(float(video["duration"]), 2, places=2)
     self.assertAlmostEqual(float(audio["duration"]), 2, delta=0.06)
 
-  def test_padded_audio_names_its_end(self):
-    # FFmpeg 6.1 does not end an output whose audio is padded at -shortest; the command has to say where it ends.
-    def limit(*options):
-      printed = run(sys.executable, str(SCRIPT), str(self.left), str(self.right), str(self.directory / "dry.mp4"),
-                    "--encoder", "cpu", "--dry-run", *options).stdout.decode().splitlines()
-      command = shlex.split(printed[-1])
+  def test_padded_audio_has_an_end_past_the_shorter_video(self):
+    # FFmpeg 6.1 does not stop for -shortest while the padded audio has no end: the command gives the padding one.
+    # It is past the video's own, so that -shortest still ends the output there, on a whole picture.
+    left, right = side.probe(self.left), side.probe(self.right)
+    margin = side.PADDING_PAST_THE_VIDEO
+    # FFmpeg 6.1 cuts the audio back to the video's end only within the ten seconds its -shortest buffers.
+    self.assertGreaterEqual(margin, 1)
+    self.assertLess(margin, 10)
+
+    def limit(*options, videos=(left, right)):
+      arguments = side.parse_args([str(self.left), str(self.right), str(self.directory / "dry.mp4"),
+                                   "--encoder", "cpu", "--dry-run", *options])
+      printed = io.StringIO()
+      with mock.patch.object(side, "probe", side_effect=list(videos)), contextlib.redirect_stdout(printed):
+        side.run(arguments)
+      command = shlex.split(printed.getvalue().splitlines()[-1])
+      self.assertIn("-shortest" if "-an" not in command else "-an", command)
       return float(command[command.index("-t") + 1]) if "-t" in command else None
 
-    def ends_at(expected, *options):
-      value = limit(*options)
+    def ends_at(expected, *options, videos=(left, right)):
+      value = limit(*options, videos=videos)
       self.assertIsNotNone(value, "The command names no end for its padded audio")
       self.assertAlmostEqual(value, expected, delta=0.05)
 
     # The left clip is two seconds of video with half a second of audio, the right one three seconds without any.
-    ends_at(2)
-    ends_at(1.5, "--start", "0.5")
+    ends_at(2 + margin)
+    ends_at(1.5 + margin, "--start", "0.5")
+    # A duration that ends sooner is the end, as before.
     ends_at(1, "--start", "0.5", "--duration", "1")
-    ends_at(2, "--duration", "5")
+    ends_at(5, "--duration", "5")
+    ends_at(2 + margin, "--duration", "500")
+    # The shorter video counts whichever side it is on, and whichever side has the audio.
+    longer_left = side.Video(64, 48, Fraction(10), True, 3.0)
+    shorter_right = side.Video(32, 48, Fraction(10), False, 2.0)
+    ends_at(2 + margin, videos=(longer_left, shorter_right))
     # Nothing is padded without audio, and the shorter video ends the output as before.
     self.assertIsNone(limit("--audio", "none"))
     self.assertIsNone(limit("--audio", "right"))
     self.assertEqual(limit("--audio", "none", "--duration", "1"), 1)
     # A video whose end is not known leaves the end to FFmpeg, as before.
-    arguments = side.parse_args([str(self.left), str(self.right), str(self.directory / "dry.mp4"),
-                                 "--encoder", "cpu", "--dry-run"])
-    printed = io.StringIO()
-    unknown = [side.Video(64, 48, Fraction(10), True, 2.0), side.Video(32, 48, Fraction(10), False, None)]
-    with mock.patch.object(side, "probe", side_effect=unknown), contextlib.redirect_stdout(printed):
-      side.run(arguments)
-    self.assertNotIn("-t", shlex.split(printed.getvalue().splitlines()[-1]))
+    self.assertIsNone(limit(videos=(left, side.Video(32, 48, Fraction(10), False, None))))
+
+  def test_the_last_picture_stays_when_the_audio_cannot_end_on_it(self):
+    # 153 pictures at 60000/1001 end between two samples of 48 kHz audio. An output ended at the audio's last
+    # sample before that end loses the last picture.
+    ntsc = self.directory / "ntsc.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "nullsrc=s=64x48:r=60000/1001,geq=lum='16+mod(N,200)':cb=128:cr=128",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.5", "-frames:v", "153",
+        "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(ntsc))
+    _, streams = self.encode("ntsc-output.mp4", left=ntsc, right=ntsc)
+    video = next(stream for stream in streams if stream["codec_type"] == "video")
+    audio = next(stream for stream in streams if stream["codec_type"] == "audio")
+    self.assertEqual(int(video["nb_read_frames"]), 153)
+    self.assertAlmostEqual(float(audio["duration"]), 153 * 1001 / 60000, delta=0.06)
 
   def test_different_rates_preserve_duration(self):
     output, streams = self.encode("mixed.mp4", "--audio", "none", right=self.slow)

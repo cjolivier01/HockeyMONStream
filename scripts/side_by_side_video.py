@@ -23,6 +23,12 @@ import subprocess
 import sys
 
 
+# Seconds of padded audio allowed past the end of the shorter video. A probed end can be short of what FFmpeg
+# decodes, so the padding ends later than that; FFmpeg 6.1 cuts the audio back to the video's end only within the
+# ten seconds its -shortest buffers (-shortest_buf_duration), so not much later.
+PADDING_PAST_THE_VIDEO = 5.0
+
+
 @dataclass(frozen=True)
 class Video:
   width: float
@@ -233,12 +239,15 @@ def run(args) -> None:
   duration = args.duration
   if has_audio:
     command += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-shortest"]
-    # The padded audio has no end, and FFmpeg 6.1 does not end such an output at -shortest: it goes on writing
-    # padding. Name the end of the shorter video where both ends are known.
+    # -shortest ends the output with the shorter video. The padded audio has no end, though, and FFmpeg 6.1 does
+    # not stop for -shortest beside an input without one: it goes on writing padding. Give the padding an end,
+    # well past the video's where both ends are known. The output still ends with the video, on a whole picture;
+    # an end named at the video's own would be the audio's last sample, and -shortest drops a picture that ends
+    # after it.
     ends = [video.end_time for video in videos]
     if all(end is not None for end in ends):
-      remaining = round(min(ends) - args.start, 6)
-      duration = remaining if duration is None else min(duration, remaining)
+      padding_end = round(min(ends) - args.start + PADDING_PAST_THE_VIDEO, 6)
+      duration = padding_end if duration is None else min(duration, padding_end)
   else:
     command += ["-an"]
   if duration is not None:
