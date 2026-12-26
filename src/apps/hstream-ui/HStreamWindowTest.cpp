@@ -7506,6 +7506,41 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           "Collapsing Program or Stitched controls should return the side-pane width to the preview")) {
     return false;
   }
+  // A drawer comes back as wide as it was. The preview takes the width the
+  // drawer leaves and rendering collapses every drawer, so a pixel lost at
+  // each collapse and expansion made the preview a pixel wider at every Play.
+  auto controls_drawer_keeps_its_width = [&](int tab_index, QSplitter* splitter, QToolButton* toggle, const char* label) {
+    preview_tabs->setCurrentIndex(tab_index);
+    QApplication::processEvents();
+    if (!toggle->isChecked()) {
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+    }
+    const QList<int> expanded_sizes = splitter->sizes();
+    bool kept = expanded_sizes.size() == 2 && expanded_sizes.at(0) > 0 && expanded_sizes.at(1) > 0;
+    QStringList seen;
+    for (int pass = 0; pass < 7 && kept; ++pass) {
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+      const QList<int> sizes = splitter->sizes();
+      seen << QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1));
+      kept = toggle->isChecked() && sizes == expanded_sizes;
+    }
+    if (!kept) {
+      std::cerr << label << " drawer widths (preview,drawer): at first " << expanded_sizes.value(0) << ','
+                << expanded_sizes.value(1) << "; after each collapse and expansion " << seen.join(' ').toStdString()
+                << "; splitter " << splitter->width() << " with a handle of " << splitter->handleWidth() << '\n';
+    }
+    return kept;
+  };
+  if (!expect(
+          controls_drawer_keeps_its_width(0, program_controls_splitter, program_controls_toggle, "Program") &&
+              controls_drawer_keeps_its_width(1, stitched_controls_splitter, stitched_controls_toggle, "Stitched"),
+          "Seven collapses and expansions of a controls drawer must leave the preview and the drawer their widths")) {
+    return false;
+  }
   // The fold buttons are action buttons: each shows the artwork the browser's
   // drawer buttons carry beside its disclosure arrow, folded or not, and keeps
   // its name when folding hides the text.

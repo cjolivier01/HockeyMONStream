@@ -7440,7 +7440,13 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
           toggle->setText(expanded ? label : QString());
           controls->setVisible(expanded);
           if (controls_column && splitter && previous_sizes.size() >= 2) {
-            int total = std::max(splitter->width(), previous_sizes.at(0) + previous_sizes.at(1));
+            // What the preview and the drawer share is the splitter's width
+            // less its handle. Sizes that add up to more are scaled down by
+            // setSizes, and the drawer came back about a pixel narrower from
+            // every collapse, which remembered the narrower width the next time.
+            int total = previous_sizes.at(0) + previous_sizes.at(1);
+            if (total <= 0)
+              total = splitter->width() - splitter->handleWidth();
             total = std::max(total, 1);
             if (expanded) {
               controls_column->setMaximumWidth(QWIDGETSIZE_MAX);
