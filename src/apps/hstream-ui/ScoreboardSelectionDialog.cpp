@@ -117,6 +117,38 @@ bool ScoreboardSelectionCanvas::setPreview(const QImage& image, const QSize& sou
   return true;
 }
 
+QImage ScoreboardSelectionCanvas::rectifiedBoard(bool horizontal, bool vertical) const {
+  if (points_.size() != 4 || image_.isNull())
+    return {};
+  // The native selector orders corners by the extrema of x+y and x-y.
+  const auto corner = [&](int x, int y) {
+    return *std::min_element(points_.begin(), points_.end(), [&](QPoint a, QPoint b) {
+      return x * a.x() + y * a.y() < x * b.x() + y * b.y();
+    });
+  };
+  QPolygonF source;
+  for (const auto point : {corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)})
+    source << QPointF(
+        (point.x() + 0.5) * image_.width() / image_size_.width(),
+        (point.y() + 0.5) * image_.height() / image_size_.height());
+  const auto edge = [&](int i, int j) { return QLineF(source[i], source[j]).length(); };
+  QSize size(qRound((edge(0, 1) + edge(2, 3)) / 2) + 1, qRound((edge(1, 2) + edge(3, 0)) / 2) + 1);
+  if (size.width() < 2 || size.height() < 2)
+    return {};
+  const double l = horizontal ? size.width() - 0.5 : 0.5, r = size.width() - l;
+  const double t = vertical ? size.height() - 0.5 : 0.5, b = size.height() - t;
+  QTransform transform;
+  if (!QTransform::quadToQuad(source, QPolygonF{{l, t}, {r, t}, {r, b}, {l, b}}, transform))
+    return {};
+  QImage board(size, QImage::Format_RGB32);
+  board.fill(Qt::black);
+  QPainter p(&board);
+  p.setRenderHint(QPainter::SmoothPixmapTransform);
+  p.setTransform(transform);
+  p.drawImage(0, 0, image_);
+  return board;
+}
+
 void ScoreboardSelectionCanvas::setPoints(const QVector<QPoint>& points) {
   points_.clear();
   if (!image_.isNull()) {
@@ -822,6 +854,12 @@ void ScoreboardSelectionDialog::submit(Submission submission) {
     for (const QPoint& point : canvas_->points())
       points.append(QJsonArray{point.x(), point.y()});
     body.insert("points", points);
+    if (reviewAlignment) {
+      QPointer<ScoreboardSelectionDialog> alive(this);
+      const auto review = reviewAlignment;
+      if (!review(*canvas_, body) || !alive || backend_completed_)
+        return;
+    }
   }
   QNetworkRequest request(endpoint);
   request.setTransferTimeout(request_timeout_ms_);

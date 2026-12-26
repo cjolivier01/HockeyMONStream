@@ -92,7 +92,8 @@ class ScoreboardSelector {
       const Polygon& polygon,
       const std::optional<CanvasGeneration>& expected_generation = std::nullopt,
       const std::filesystem::path& single_source_reference = {},
-      const std::function<bool()>& is_cancelled = {});
+      const std::function<bool()>& is_cancelled = {},
+      const std::optional<YAML::Node>& alignment = {});
   // Wait for the operator, but release the video worker promptly on pipeline stop.
   static absl::Status Run(
       const std::filesystem::path& game_dir,

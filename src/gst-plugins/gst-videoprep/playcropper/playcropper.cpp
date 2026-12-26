@@ -364,7 +364,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     }
     std::unique_ptr<scoreboard::Reader> reader;
     if (!settings->profile.empty()) {
-      auto created = scoreboard::Reader::Create(settings->profile, settings->per_second, settings->log_readings);
+      auto created = settings->CreateReader();
       if (!created.ok()) {
         g_printerr("Scoreboard readings: %s\n", created.status().ToString().c_str());
         return false;
@@ -375,6 +375,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     scoreboard_camera_plan_.reset();
     scoreboard_display_ = settings->display;
     scoreboard_teams_ = settings->teams;
+    scoreboard_reading_settings_ = *settings;
     scoreboard_reader_ = std::move(reader);
     return true;
   } else if (key == "scoreboard-camera") {
@@ -1082,6 +1083,14 @@ absl::Status PlayCropperPriv::LoadScoreboardPerspectiveFromConfig() {
 
   try {
     YAML::Node cfg = **loaded_config;
+    if (scoreboard_reader_) {
+      auto settings = scoreboard_reading_settings_;
+      HM_RETURN_IF_ERROR(settings.ReadAlignment(cfg["rink"]["scoreboard"]["layout_alignment"]));
+      if (settings.alignment != scoreboard_reading_settings_.alignment) {
+        HM_ASSIGN_OR_RETURN(scoreboard_reader_, settings.CreateReader());
+        scoreboard_reading_settings_ = std::move(settings);
+      }
+    }
     YAML::Node polygon = cfg["rink"]["scoreboard"]["perspective_polygon"];
     if (!polygon || !polygon.IsSequence() || polygon.size() != 4) {
       return absl::NotFoundError("Scoreboard perspective_polygon is not configured yet");

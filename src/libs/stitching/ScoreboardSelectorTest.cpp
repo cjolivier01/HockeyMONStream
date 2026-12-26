@@ -800,12 +800,28 @@ int main() {
                 {},
                 [&] { return ++cancellation_checks > 1; })),
         "a deadline reached after acquiring ownership must still prevent publication");
+    const auto alignment = YAML::Load("{layout: test, bounds: [5, 3, 40, 22]}");
+    ok &= expect(
+        absl::IsCancelled(
+            Selector::Save(
+                cancellation_game, disabled, cancellation_canvas->generation, {}, [] { return true; }, alignment)),
+        "Cancelled save must discard the game alignment too");
     std::ifstream unchanged_file(saved_state(cancellation_game) / "config.yaml");
     const std::string unchanged_config((std::istreambuf_iterator<char>(unchanged_file)), {});
     ok &= expect(unchanged_config == original_config, "cancelled native save must preserve exact config bytes");
     ok &= expect(
-        Selector::Save(cancellation_game, disabled, cancellation_canvas->generation, {}, [] { return false; }).ok(),
+        Selector::Save(
+            cancellation_game, disabled, cancellation_canvas->generation, {}, [] { return false; }, alignment)
+            .ok(),
         "a nonexpired save must still commit after an expired attempt");
+    const auto path = saved_state(cancellation_game) / "config.yaml";
+    ok &= expect(
+        YAML::LoadFile(path.string())["rink"]["scoreboard"]["layout_alignment"]["bounds"][0].as<int>() == 5,
+        "Saving corners lost the reviewed game alignment");
+    ok &= expect(
+        Selector::Save(cancellation_game, disabled, cancellation_canvas->generation, {}, {}, YAML::Load("{}")).ok() &&
+            !YAML::LoadFile(path.string())["rink"]["scoreboard"]["layout_alignment"],
+        "Restoring the layout bounds kept an alignment");
   }
   std::filesystem::remove_all(directory);
   return ok ? 0 : 1;

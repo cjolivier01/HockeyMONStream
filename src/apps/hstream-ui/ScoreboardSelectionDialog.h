@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QtCore/QJsonObject>
 #include <QtCore/QPoint>
 #include <QtCore/QPointF>
 #include <QtCore/QPointer>
@@ -28,6 +29,7 @@ class ScoreboardSelectionCanvas : public QWidget {
 
   bool setImage(const QString& path);
   bool setPreview(const QImage& image, const QSize& source_size);
+  QImage rectifiedBoard(bool horizontal, bool vertical) const;
   void setPoints(const QVector<QPoint>& points);
   const QVector<QPoint>& points() const;
   QSize imageSize() const;
@@ -111,6 +113,7 @@ class ScoreboardSelectionDialog : public QDialog {
   void closeAfterBackendCompletion();
 
   std::function<void(const QString&)> cancellationFailed;
+  std::function<bool(const ScoreboardSelectionCanvas&, QJsonObject&)> reviewAlignment;
 
  protected:
   void reject() override;

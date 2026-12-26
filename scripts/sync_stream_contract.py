@@ -1867,6 +1867,9 @@ def generate(root, *, native_revision=None, include_revision=True):
             for name in (
                 "src/apps/hstream-ui/HStreamWindow.cpp",
                 "src/apps/hstream-ui/ScoreboardTeamsDialog.cpp",
+                "src/apps/hstream-ui/ScoreboardLayoutDialog.cpp",
+                "src/apps/hstream-ui/ScoreboardBoxCanvas.cpp",
+                "src/apps/hstream-ui/ScoreboardSelectionDialog.cpp",
                 "src/apps/hstream-ui/ProjectionCropDialog.cpp",
                 "src/apps/hstream-ui/ProgramJobDialog.cpp",
                 "src/apps/hstream-ui/ClusterPreferences.cpp",

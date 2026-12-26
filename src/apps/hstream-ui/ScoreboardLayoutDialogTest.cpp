@@ -193,9 +193,8 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
       "The newly drawn box was not selected");
   click(15, 20);
   click(15, 20);
-  check(
-      field->currentText() == "home_penalty_2_player" && canvas->accessibleDescription() == original,
-      "Clicking overlapping boxes did not cycle the field selector");
+  check(field->currentText() == "away_score", "Clicking an overlapping box escaped the edited field and format");
+  field->setCurrentText("home_penalty_2_player");
   drag(canvas, point(15, 20), point(50, 25));
   check(coords() == QList<int>{40, 10, 24, 44}, "Dragging a selected box did not move it");
   // The bottom-right handle sits at the boundary just beyond the last pixel.
@@ -709,6 +708,38 @@ int main(int argc, char** argv) {
     clone.show();
     waitFor(clone, "home penalty 2 player    8");
     check(widget<QComboBox>(clone, "layoutFrames")->count() == 1, "Opening must capture exactly one calibration frame");
+    {
+      const auto before = scoreboardLayoutCatalog(helper, &error);
+      ScoreboardLayoutDialog fit(helper, installed, "@rink", "sharks-ice", game, board);
+      fit.addBoardImages({lit});
+      fit.show();
+      QTest::qWait(20);
+      widget<QPushButton>(fit, "layoutAlignGame")->click();
+      auto* canvas = widget<QWidget>(fit, "scoreboardLayoutCanvas");
+      const auto point = [&](int x, int y) { return canvasPoint(canvas, {x, y}); };
+      drag(canvas, point(16, 22), point(23, 25));
+      check(
+          fit.gameAlignment()["bounds"].toArray() == QJsonArray{12, 8, 24, 44},
+          "Group drag did not translate the boxes");
+      const auto handle = (point(35, 51) + point(36, 52)) / 2;
+      drag(canvas, handle, handle + point(40, 52) - point(35, 51));
+      const auto saved = fit.gameAlignment();
+      const auto bounds = saved["bounds"].toArray();
+      check(
+          bounds[0] == 12 && bounds[1] == 8 && bounds[2].toInt() > 24 && bounds[3].toInt() > 44,
+          "Group resize did not resize the box envelope: " + QString::fromUtf8(QJsonDocument(saved).toJson()));
+      widget<QPushButton>(fit, "layoutSave")->click();
+      check(fit.result() == QDialog::Accepted && fit.selection() == "@rink", "Game alignment lost the rink selection");
+      auto savedBoard = YAML::Clone(board);
+      savedBoard["layout_alignment"] = YAML::Load(QJsonDocument(saved).toJson().toStdString());
+      ScoreboardLayoutDialog review(helper, installed, "managed:home-arena", {}, game, savedBoard);
+      review.addBoardImages({lit});
+      check(
+          review.reviewGameAlignment() && review.gameAlignment() == saved, "Saved alignment did not reopen for review");
+      widget<QPushButton>(review, "layoutResetAlignment")->click();
+      check(review.gameAlignment().isEmpty(), "Reset did not restore the catalog geometry");
+      check(scoreboardLayoutCatalog(helper, &error) == before, "Game alignment modified the layout library");
+    }
     ScoreboardLayoutDialog importing(helper, installed, "@rink", "sharks-ice", game, board);
     importing.addBoardImages({blank});
     importing.show();

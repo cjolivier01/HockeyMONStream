@@ -107,6 +107,26 @@ absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams) {
   return result;
 }
 
+absl::Status ReadingSettings::ReadAlignment(const YAML::Node& node) {
+  alignment.reset();
+  try {
+    if (node.IsDefined() && !node.IsNull() && node["layout"].as<std::string>() == layout_key)
+      alignment = node["bounds"].as<LayoutBox>();
+  } catch (const YAML::Exception& e) {
+    return absl::InvalidArgumentError(std::string("Invalid game scoreboard alignment: ") + e.what());
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::unique_ptr<Reader>> ReadingSettings::CreateReader() const {
+  if (!alignment)
+    return Reader::Create(profile, per_second, log_readings);
+  const auto adjusted = AlignedReadingProfile(profile, *alignment);
+  if (!adjusted.ok())
+    return adjusted.status();
+  return Reader::Create(*adjusted, per_second, log_readings);
+}
+
 absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config) {
   try {
     const auto scoreboard = config["rink"]["scoreboard"];
@@ -133,6 +153,7 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
       return absl::InvalidArgumentError("rink.scoreboard.readings.log must be a boolean");
     }
     // The interval's former key is not an alias. A run that reads a board would have published by it.
+    std::string selected;
     const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
       if (readings["sample_ms"].IsDefined())
         return absl::InvalidArgumentError(
@@ -144,12 +165,16 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
           return teams.status();
         result.teams = *teams;
       }
+      result.layout_key = selected;
+      const auto alignment = result.ReadAlignment(scoreboard["layout_alignment"]);
+      if (!alignment.ok())
+        return alignment;
       return result;
     };
     const auto selection = readings["layout"];
     if (!selection.IsDefined())
       return absl::InvalidArgumentError("Missing scoreboard readings.layout");
-    std::string selected = selection.IsNull() ? "" : selection.as<std::string>();
+    selected = selection.IsNull() ? "" : selection.as<std::string>();
     if (selected == "@rink" || selected.rfind("managed:", 0) == 0) {
       const auto contents = readings["catalog"];
       if (!contents.IsDefined() || contents.IsNull()) {
@@ -205,6 +230,8 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
       if (!local || !path.is_absolute())
         return absl::InvalidArgumentError("Expected a local absolute scoreboard layout URI");
     }
+    if (path.is_absolute())
+      selected = path.string();
     if (!path.is_absolute()) {
       static const std::regex bundled("[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}");
       if (!std::regex_match(selected, bundled))

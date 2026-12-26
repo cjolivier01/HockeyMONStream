@@ -278,12 +278,23 @@ bool test_successful_submission(const QString& image_path) {
         message.constData());
   }
   ok &= expect(save && save->isEnabled(), "Save Selection must enable when four points exist");
-  if (save)
+  bool confirm = false;
+  dialog->reviewAlignment = [&](const ScoreboardSelectionCanvas& canvas, QJsonObject& body) {
+    ok &= expect(canvas.rectifiedBoard(false, false).size() == QSize(81, 61), "Review used the wrong scoreboard crop");
+    body["alignment"] = QJsonObject{};
+    return confirm;
+  };
+  if (save) {
     save->click();
+    ok &= expect(!server.complete() && dialog->isVisible(), "Cancelling review submitted the corners");
+    confirm = true;
+    save->click();
+  }
   ok &= expect(
       wait_until([&]() { return server.complete() && accepted.count() == 1; }),
       "successful backend response must accept the dialog");
   const QByteArray request = server.request();
+  ok &= expect(request.contains("\"alignment\":{}"), "The accepted reset was not submitted with the corners");
   ok &= expect(request.startsWith("POST /save?token="), "Save Selection must call the private /save endpoint");
   ok &= expect(request.contains("Origin: http://127.0.0.1:"), "Save Selection must send the required origin");
   ok &= expect(

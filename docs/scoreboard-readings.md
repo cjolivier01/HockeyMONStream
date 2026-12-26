@@ -389,10 +389,20 @@ Editing leaves the game's calibration files intact. A stopped independent camera
 uses its saved preview time for recordings or captures its current live frame.
 Import upright board images to check other scores, lit penalties, or tenths.
 
+For a crop with extra space or an off-center board, choose **Align all boxes for this game**.
+Drag inside the yellow outline to move every digit and separator. Drag a corner to scale both axes
+or an edge to scale one. **Save game alignment** stores the outline with this game and layout.
+The catalog still holds the original boxes. **Reset alignment** followed by Save restores them.
+When you next save four scoreboard corners with an alignment in use, the editor opens on that
+new crop. **Use alignment and continue** accepts the corners and alignment together. Cancel
+returns to the corners. A reset saved there also clears the automatic review for that layout.
+
 Click a box on the preview to see its field, format, box type and number.
 The selectors follow your click. Selecting a field or box in the controls
 also highlights it on the board. Click again to cycle through overlapping boxes.
-Clone a bundled layout to edit it. Drag a box to move it, drag a handle to resize
+Clone a bundled layout to edit it. While editing, the preview and its click targets show only
+the chosen field and display format. For instance, select **Game clock** and **ss.t**
+to edit seconds and tenths. Select **mm:ss** to edit minutes and seconds. Drag a box to move it, drag a handle to resize
 it, or use the coordinate controls. Delete removes the selected box.
 
 To map a new digit, choose its field, format and box type, then drag in an empty

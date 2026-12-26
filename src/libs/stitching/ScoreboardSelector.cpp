@@ -484,7 +484,9 @@ std::string target_path(const std::string& target) {
   return target.substr(0, target.find('?'));
 }
 
-absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(const std::string& json) {
+absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(
+    const std::string& json,
+    std::optional<YAML::Node>& alignment) {
   try {
     const YAML::Node root = YAML::Load(json);
     const YAML::Node points = root["points"];
@@ -497,6 +499,18 @@ absl::StatusOr<ScoreboardSelector::Polygon> parse_polygon(const std::string& jso
         return absl::InvalidArgumentError("Every scoreboard point must contain x and y");
       }
       polygon[index] = {points[index][0].as<int>(), points[index][1].as<int>()};
+    }
+    if (const auto fit = root["alignment"]; fit.IsDefined()) {
+      if (!fit.IsMap() || fit.size() > 2 || fit.size() == 1)
+        return absl::InvalidArgumentError("Invalid game layout alignment");
+      if (fit.size()) {
+        const auto layout = fit["layout"].as<std::string>();
+        const auto box = fit["bounds"].as<std::array<int, 4>>();
+        if (layout.empty() || layout.size() > 4096 || box[0] < 0 || box[1] < 0 || box[2] < 1 || box[3] < 1 ||
+            box[0] > 4096 - box[2] || box[1] > 4096 - box[3])
+          return absl::InvalidArgumentError("Invalid game layout alignment bounds");
+      }
+      alignment = fit;
     }
     return polygon;
   } catch (const YAML::Exception& exception) {
@@ -651,7 +665,8 @@ absl::Status ScoreboardSelector::Save(
     const Polygon& polygon,
     const std::optional<CanvasGeneration>& expected_generation,
     const fs::path& single_source_reference,
-    const std::function<bool()>& is_cancelled) {
+    const std::function<bool()>& is_cancelled,
+    const std::optional<YAML::Node>& alignment) {
   if (!single_source_reference.empty() &&
       (!expected_generation.has_value() || !expected_generation->hugin_generation.empty()))
     return absl::InvalidArgumentError("A private source reference requires an unstitched canvas generation");
@@ -734,6 +749,12 @@ absl::Status ScoreboardSelector::Save(
       points.push_back(pair);
     }
     config["rink"]["scoreboard"]["perspective_polygon"] = points;
+    if (alignment) {
+      if (alignment->size())
+        config["rink"]["scoreboard"]["layout_alignment"] = *alignment;
+      else
+        config["rink"]["scoreboard"].remove("layout_alignment");
+    }
     // An accepted operator selection replaces saved native aliases too.
     // Otherwise they win over the canonical polygon on the next launch.
     auto pipeline = config["pipeline"];
@@ -1243,8 +1264,9 @@ absl::Status ScoreboardSelector::Run(
       return absl::CancelledError("Scoreboard selection was cancelled");
     }
     Polygon polygon{};
+    std::optional<YAML::Node> alignment;
     if (path == "/save") {
-      auto parsed = parse_polygon(request->body);
+      auto parsed = parse_polygon(request->body, alignment);
       if (!parsed.ok()) {
         respond_to_client(
             client,
@@ -1273,7 +1295,7 @@ absl::Status ScoreboardSelector::Run(
       continue;
     }
     HM_RETURN_IF_ERROR(cancellation());
-    auto saved = Save(game_dir, polygon, canvas_generation);
+    auto saved = Save(game_dir, polygon, canvas_generation, {}, {}, alignment);
     if (!saved.ok()) {
       respond_to_client(
           client,

@@ -6,6 +6,7 @@
 #include <QtCore/QString>
 #include <QtWidgets/QDialog>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -37,6 +38,10 @@ class ScoreboardLayoutDialog final : public QDialog {
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
   bool libraryChanged() const;
+  // The selector reviews a new board image before it submits corners.
+  bool reviewGameAlignment();
+  QJsonObject gameAlignment() const;
+  std::function<QString(const QJsonObject&, const QString&)> saveGameAlignment;
   void addBoardImages(const QStringList& files);
   void reject() override;
 
