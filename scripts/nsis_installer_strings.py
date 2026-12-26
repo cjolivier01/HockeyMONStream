@@ -11,8 +11,11 @@ follows it and prints the UTF-16 text runs in that block: what the installer
 will show and the commands it will start, as the compiler stored them.  A text
 that holds a runtime variable is printed as the pieces around it.
 
-With --files it prints the instructions that write or remove a file instead,
-in the order the compiler stored them, with their variables named:
+With --files it prints these instructions instead, in the order the compiler
+stored them and with their variables named: SetOutPath, CreateDirectory, File,
+WriteUninstaller, Delete and RMDir, which make and remove files and
+directories.  CreateShortcut, Rename, CopyFiles and what a plug-in writes are
+not among them.
 
     SetOutPath $INSTDIR\third_party
     File DeepStream-Yolo-LICENSE.txt
@@ -97,6 +100,9 @@ def header_block(installer):
     if signature < 4:
         raise ValueError("no NSIS first header")
     start = signature - 4
+    # The first header and the four bytes after it are read below as they are.
+    if len(installer) < start + FIRST_HEADER_SIZE + 4:
+        raise ValueError("ends inside or right after its first header")
     header_length = struct.unpack("<i", installer[start + 20 : start + 24])[0]
     if not 0 < header_length <= MAXIMUM_HEADER_BYTES:
         raise ValueError(f"implausible header length {header_length}")
@@ -159,7 +165,13 @@ def text_runs(block, minimum):
 
 
 def string_at(strings, index):
-    """The string that starts at a character index, with its variables named."""
+    """The string that starts at a character index, with its variables named.
+
+    A negative index is not a place in the strings: it stands for a string of
+    the installer's language tables, whose text depends on the language.
+    """
+    if index < 0:
+        return f"$LANGUAGE_STRING[{-index - 1}]"
     text = []
     position = 2 * index
     while 0 <= position < len(strings) - 1:

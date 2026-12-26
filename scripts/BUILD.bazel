@@ -469,7 +469,8 @@ sh_test(
     data = [
         "install_deb.sh",
         "make_windows_installer.sh",
-        # Run where NSIS is installed, to read a compiled installer's texts.
+        # Run where NSIS is installed, to read a compiled installer's texts and
+        # the file commands in it and in its uninstaller.
         "nsis_installer_strings.py",
         # Read directly: the release's make invocation is run as it stands,
         # through the windows-installer target.
