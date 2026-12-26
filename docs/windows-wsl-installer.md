@@ -200,28 +200,46 @@ No build host has Windows or PowerShell, so nothing below runs the installer.
 - `//scripts:make_windows_installer_test` runs the builder with stand-ins for
   its tools, both ways of writing each option and the release's own `make`
   invocation, and reads the texts of both branches of the NSIS block. It also
-  runs the script's file commands over an empty directory, as text:
-  `SetOutPath`, `CreateDirectory`, `File`, `WriteUninstaller`, `Delete` and
-  `RMDir`. The installer has to write its nine files and no other, each from
-  its own source, the five licence texts each under its path in the
-  repository. The uninstaller's `Delete` and `RMDir` lines, run over that,
-  have to leave nothing, the install directory included. What the test cannot
-  follow as NSIS runs it is refused, sound or not: a path written with a `/`,
-  because NSIS takes the `/` out of a directory's name; a file command in
-  another form than the script's own, `RMDir /r` among them, or inside a
-  function; anything the uninstaller makes; anything the installer removes
-  outside the Start menu; a `File` under a name with a directory in it. Where
-  `makensis`, `rsvg-convert` and `icotool` are installed the test also
-  compiles the installer, reads its texts back, and compares the file commands
-  under the install directory that the compiler stored, the uninstaller's
-  too, with the script's. So a line the compiler leaves out (inside `!if 0` or
-  a comment) fails only where the test compiles: run it where NSIS is
-  installed after a change to the script's file commands. Three things pass
-  everywhere. A line that a jump skips when the installer runs (`Goto`,
-  `Return`, an `${If}` that is false, a section nothing selects): only
-  running the installer shows it. A file made by another command (`Rename`,
-  `CopyFiles`, `FileOpen`). And the Start menu's `Delete`, `CreateDirectory`
-  and `RMDir` lines, which are read and held by nothing.
+  reads the script's file commands as text and runs them over an empty
+  directory: `SetOutPath`, `CreateDirectory`, `File`, `WriteUninstaller`,
+  `Delete` and `RMDir`. The installer has to write its nine files and no
+  other, each from its own source, the five licence texts each under its path
+  in the repository. The uninstaller's `Delete` and `RMDir` lines, run over
+  that, have to leave nothing, the install directory included.
+
+  That half reads the script one line at a time, in the order the lines are
+  written, and takes a command for a line's first word. It refuses, sound or
+  not: a path written with a `/`, because NSIS takes the `/` out of a
+  directory's name; one of the six commands in another form than the script's
+  own, `RMDir /r` among them; one inside a function or a macro; in a section,
+  every line that begins with neither one of the six nor a word of the test's
+  list of what the two sections hold besides them, which refuses a label in
+  front of a command, a command in quotes, `!insertmacro`, `!if`, `Goto` and
+  any command the list does not have; anything the uninstaller makes;
+  anything the installer removes outside the Start menu; a `File` under a
+  name with a directory in it. A sound macro is refused with the rest. A
+  change to a line that one of the test's own cases edits ends the test by
+  that case's name, and the case is then rewritten with the line.
+
+  It does not follow everything NSIS can spell, and is not meant to: a file
+  command in a function or a macro that is not its line's first word; what an
+  `!include` brings; the order in which sections run and whether one runs; a
+  line that is skipped when the installer runs (an `${If}` that is false, a
+  `MessageBox` that jumps).
+
+  Where `makensis`, `rsvg-convert` and `icotool` are installed the test also
+  compiles the installer, reads its texts back, and compares what the
+  compiler stored with the script's commands, the uninstaller's too: the
+  lines that name `$INSTDIR` and the `File` lines with a bare name, in order.
+  A line the compiler leaves out, or one the first half did not see, fails
+  there when it is such a line, so run the test where NSIS is installed after
+  a change to the script's file commands. A command with another path is on
+  neither side: one under `$OUTDIR` or `$TEMP`, and the Start menu's. So a
+  `Delete "$OUTDIR\LICENSING.md"` written in quotes in a function that the
+  install section calls passes both halves. Of the Start menu's `Delete`,
+  `CreateDirectory` and `RMDir` lines the first half holds the form: a flag,
+  a function and a `CreateDirectory` in the uninstaller are refused. Neither
+  half holds that they are there, or where.
 - `//packaging/windows:hstream_wsl_test` runs `Install-HStream` from
   `hstream-wsl.ps1` under PowerShell 7 against a stand-in `wsl` that runs the
   Debian installer's own `--check-artifacts` and
