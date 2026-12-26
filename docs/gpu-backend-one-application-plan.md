@@ -3763,30 +3763,33 @@ ordinary suite, none of which needs a GPU.
   starts the copy as a launch, with a script for `argv[0]` that writes down
   what it is executed with. The trees are the three a launch can start from:
   a Bazel output tree with its source root, an installation, and a program
-  in neither. It holds what the start-up exports and stages and in which
-  order; the exit and its words for each of the six artifacts, for a tree
-  without its shared-library tree, without ONNX Runtime and without one of
-  its providers; the order of the candidates for the runtime cache, the
-  cache of last resort and the launch that finds none; where the registry
-  goes when the cache cannot hold it; what is staged over what an earlier
-  process left; what stays of the launch's own variables; that a process
-  which finds its own number prepares nothing and that one which finds the
-  mark is not executed again; what a command that cannot be executed leaves;
-  the forms of the time limit that are read and refused; and that a key is
-  taken at its byte.
+  in neither. It holds what the start-up exports, the order of the entries
+  on its two paths and what it stages; the exit and its words for each of
+  the six artifacts, for a tree without its shared-library tree, without
+  ONNX Runtime and without one of its providers; the order of the candidates
+  for the runtime cache, the cache of last resort and the launch that finds
+  none; where the registry goes when the cache cannot hold it; what is
+  staged over what an earlier process left; what stays of the launch's own
+  variables; that a process which finds its own number prepares nothing and
+  that one which finds the mark is not executed again; what a command that
+  cannot be executed leaves; the forms of the time limit that are read and
+  refused; and that a key is taken at its byte.
 - `application_launch_test` launches the built `hstream-cli`, the two sides
   of the seam together, in trees it makes under its temporary directory: a
   hard link to one copy of the program where a Bazel output tree or an
   installation has it, and links to the build's own plugins and libraries.
-  Every launch gets an environment made from nothing and ends at an answer,
-  at a refusal or at the option table. It holds `main`'s order around the
-  seam (the backend's name before anything is prepared, and in a tree that
-  is refused); status 78 and the words for a tree without each of the six
-  artifacts, without its shared-library tree and without ONNX Runtime; the
-  forms of `-t` that are read, and the ones GLib refuses with status 13;
-  what a limit comes to under the player scan, the INT8 sampler and the
-  detection benchmark; what the process that is executed again is handed;
-  and an installation, whose parser library is named where it is installed.
+  Every launch gets an environment made from nothing, and none starts a
+  pipeline or opens a game: a launch ends at an answer, at a refusal, at the
+  option table, in the recorder that stands for the process executed again,
+  or, for the detection benchmark with a limit, at the configuration its
+  tree does not have. It holds `main`'s order around the seam (the backend's
+  name before anything is prepared, and in a tree that is refused); status
+  78 and the words for a tree without each of the six artifacts, without its
+  shared-library tree and without ONNX Runtime; the forms of `-t` that are
+  read, and the ones GLib refuses with status 13; what a limit comes to
+  under the player scan, the INT8 sampler and the detection benchmark; what
+  the process that is executed again is handed; and an installation, whose
+  parser library is named where it is installed.
 - `application_limit_length_test` is the application's own file with another
   side of the seam: the test defines the five functions itself, and its
   `--time-limit` reads seconds with a fraction. It calls
@@ -3804,9 +3807,10 @@ each variable it sets, and for the seam's answers; 2 of
 `PipelineRuntimeEnvironment.cpp`, which chooses the mux; and 11 of
 `PipelineApp.cpp`'s side of the seam. 144 fail the test named for them: 134
 fail `application_startup_test`; 31 fail `application_launch_test`, 23 of
-them edits of the moved code that the first test fails too; 5 fail
-`application_limit_length_test`, the one that takes the remainder's test out
-among them; and a key handler that takes no byte fails
+them edits of the moved code that the first test fails too and 8 edits of
+`PipelineApp.cpp`; 5 fail `application_limit_length_test`, the one that
+takes the remainder's test out among them, and 4 of the 5 fail
+`application_launch_test` too; and a key handler that takes no byte fails
 `pipeline_seek_admission_test`, which was there. 17 pass every test, and
 each is redundant:
 
@@ -3911,17 +3915,20 @@ start-up's times.
   and the start-up's times are what says that none of this is slower.
 - *Tests.* The CUDA suite on `monster`: 428 pass and 8 are skipped at the
   base, 429 and 8 at the code commit, the one more being
-  `application_startup_test`. With the tests of `f65e5f6e1` the suite is 431
-  and 8: against the code commit's run the ids differ in
-  `application_launch_test` and `application_limit_length_test`, new. The
-  three tests pass three times each on `monster` at that commit, 45 launches
-  in `application_startup_test` and 51 in `application_launch_test` by their
-  own count, and once natively on the Jetson. `hstream_ui_test`, which holds
-  the desktop's launch, passes at each. `clip_length_test`, the manual GPU
-  test of which frames a bounded run publishes, passes at base and code
-  commit, and its ten cases print the same counts. Under ROCm 374 pass and
-  63 are skipped at the code commit, and the target kinds hold in both
-  configurations.
+  `application_startup_test`. With the three tests the suite is 431 and 8:
+  against the code commit's run the ids differ in `application_launch_test`
+  and `application_limit_length_test`, new. That run was made before the two
+  launching tests printed their count of launches, which is all that
+  `f65e5f6e1` adds to it. At `f65e5f6e1` the three tests pass three times
+  each on `monster`, 45 launches in `application_startup_test` and 51 in
+  `application_launch_test` by their own count. Natively on the Jetson they
+  pass with the same cases, in a run made before the counts and before
+  `application_launch_test` ended at once on a launch that does not end.
+  `hstream_ui_test`, which holds the desktop's launch, passes at each.
+  `clip_length_test`, the manual GPU test of which frames a bounded run
+  publishes, passes at base and code commit, and its ten cases print the
+  same counts. Under ROCm 374 pass and 63 are skipped at the code commit,
+  and the target kinds hold in both configurations.
 - *The reference run*, `monster`, RTX 4090, three runs a side. Standard
   profile: 77.293 fps at the base and 77.318 at the head, with 7,347 MiB of
   device memory at both. Low profile: 69.007 and 69.111, with 5,007 MiB at
@@ -3977,8 +3984,13 @@ start-up's times.
   and refusals, 15 forms of `-t`, 16 limits under the player scan, the
   sampler and the detection benchmark, 10 executions again, 8 trees), whose
   256 files a side are the same on x86-64 and on the Jetson but for the line
-  number in the application's own error prefix. A probe is run once.
-  `application_launch_test` holds the same launches in the repository.
+  number in the application's own error prefix. A probe is run once. The two
+  launching tests hold in the repository what it showed, in launches of
+  their own, but for two things: the whole text of `--help` and
+  `--help-all`, of which `application_startup_test` holds the limit's entry
+  field by field; and a launch under all the variables a desktop gives its
+  runner at once, of which the tests hold the stale parent, the named cache
+  and the named registry one at a time.
 - *Single edits.* 162, the list written before one was run. 144 fail the
   test of the repository that is named for them, 17 pass every test and are
   redundant, each for a reason the paragraph above gives, and one needs the
