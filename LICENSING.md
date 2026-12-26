@@ -28,19 +28,15 @@ use those copies under the terms they received.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
-  own license terms. 8 files carry the tag: 3 C++ sources
+  own license terms. 5 files carry the tag: 3 C++ sources
   under `src/apps/apps-common` and
-  `src/gst-plugins/gst-fieldmask`, four configuration files under
-  `configs/`, and `src/apps/hstream-cli/Makefile`. The NVIDIA build compiles
+  `src/gst-plugins/gst-fieldmask`, and two sample configuration files under
+  `configs/deepstream/`. The NVIDIA build compiles
   the tagged sources into the CLI and into what links the same libraries.
   Redistributing a combined binary requires permission for the
   combination under all applicable licenses. A ROCm build compiles no
-  tagged file. It carries one: `configs/ds_hockey_app_config.yaml`, the
-  structural configuration file the AMD application and the desktop still
-  read, is among the data of its `hstream-cli` and `hstream-job` and of ten
-  of its tests. `bazel/licence.bzl` lists those twelve targets and fails a
-  ROCm build that names any other tagged file, or that file from another
-  target.
+  tagged file and names none: `bazel/licence.bzl` fails a ROCm build in
+  which a target names one, and lists no exception.
 - Fourteen files of the NVIDIA application are NVIDIA's published
   Apache-2.0 files and no longer carry the tag. They are listed under
   [DeepStream application files](#deepstream-application-files).
@@ -70,11 +66,23 @@ use those copies under the terms they received.
   idiom. As far as these comparisons can tell the file holds no text of
   NVIDIA's, so it is taken to be HockeyMONStream's own: it carries no notice
   and the default license applies.
+- The two structural configuration files the application parses,
+  `configs/ds_hockey_app_config.yaml` and
+  `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
+  configuration NVIDIA publishes under Apache-2.0. Each opens with that
+  file's notice, says that HockeyMONStream changed it, and then says where
+  its text began, which is not that file. Both carried the tag. They are
+  listed under [Files built on NVIDIA's](#files-built-on-nvidias) too, with
+  that account.
 - Third-party tools and model assets carry their own terms. In the source
   tree, model notices are under `third_party/native_model_licenses/` and
   `configs/player-models/licenses/`. Current Debian and Jetson packages
   depend on the distribution's Hugin tools. Consult the notices accompanying
   older releases that bundled Hugin.
+- In a Debian or Jetson package this file is
+  `/usr/share/doc/hstream/copyright`. `LICENSE.md` is beside it, and so are
+  three texts it names, at the same paths under that directory:
+  `third_party/deepstream/LICENSE` and the two MIT notices.
 
 ## DeepStream application files
 
@@ -161,6 +169,8 @@ comparing the files.
 
 | HockeyMONStream file | Built on, at the pinned commit |
 | --- | --- |
+| `configs/ds_hockey_app_config.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
+| `configs/ds_hockey_configure_stitching.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` |
@@ -236,6 +246,40 @@ compiled here as C++. Eleven of those upstream files are the same bytes at
 `2a77198174`. `deepstream_streammux.c` sets one more property of the mux
 there, and `deepstream_secondary_gie_bin.c` has a case for one more kind of
 detector. The manifest records the pinned commit's files.
+
+The two configuration files are recorded with one base, which is the same
+bytes at both commits. Neither began as that file, and each says so in a
+third comment. `configs/ds_hockey_app_config.yaml` began as a copy of the
+sample configuration DeepStream 7.1.0 installs as
+`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display_int8.yml`,
+which carried NVIDIA's proprietary notice in that release: the notice both
+files carried until they were rebuilt.
+`configs/ds_hockey_configure_stitching.yaml` began as a copy of the first
+file. The repository NVIDIA publishes holds no sample directory, at the
+pinned commit or at any other, so the manifest cannot record that sample.
+DeepStream 9.2.0 installs its successor as
+`samples/configs/deepstream-app/source4_1080p_dec_infer-resnet_tracker_sgie_tiled_display.yml`,
+whose `SPDX-License-Identifier` line says Apache-2.0. Below their notices
+the two samples differ in three engine file names and one comment line.
+
+Recording the test5 file as the two files' base is a choice of
+[the plan](docs/gpu-backend-one-application-plan.md#unit-7-the-structural-files).
+It is not one of the plan's ten choices and rests on no word of the
+owner's, and it is his to overrule. The reason for it: a `rebuilt` line can
+record only a file of the pinned commit, and the test5 file is the closest
+one that commit has, the same configuration as the test5 sample keeps it.
+The notice the two files open with is therefore that file's. Its first
+line reads `Copyright (c) 2018-2026`, where the installed 9.2.0 sample's
+reads `2022-2026`; the other thirteen lines of the two notices are the
+same.
+
+Two lines of `configs/ds_hockey_app_config.yaml` are DeepStream 7.1.0's
+text and no later release's: the `model-engine-file` lines of
+`secondary-gie0` and `secondary-gie1`, two detectors that are off. They
+name `int8` engine files where the 9.2.0 sample names `fp16` ones. Taking
+9.2.0's text would change the configuration the application resolves, so
+they stay as they are until a change that may do that, and the plan lists
+them.
 
 ## DeepStream MIT sample material
 
