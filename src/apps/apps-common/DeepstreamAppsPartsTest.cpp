@@ -224,10 +224,13 @@ void TestTrackColors() {
 
 } // namespace
 
-// This program's side of the factory table. It links the shared bins with
-// nothing of NVIDIA's sides, so it answers what they ask: the converter of a
-// launch without a choice. The answer is the one NVIDIA's side does not give,
-// so shared bins that named NVIDIA's converter themselves would fail above.
+// This test's own entry of the factory table, and nobody's default. The
+// application's is NVIDIA's, in DeepStreamFactoryTable.cpp, and the table has
+// no other. This program links the shared bins with nothing of NVIDIA's sides,
+// so it has to answer what they ask, the converter of a launch without a
+// choice: without this definition it does not link. The answer is the one
+// NVIDIA's side does not give, so shared bins that named NVIDIA's converter
+// themselves would fail above.
 const char* hm::factories::DefaultVideoConverter() {
   ++default_converter_asked;
   return hm::deepstream::kDsxVideoConvertElement;

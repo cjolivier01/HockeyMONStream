@@ -14,7 +14,10 @@
 
 // deepstream_app.h takes the analytics bin's header, and that library asks the
 // factory table for its element. This program links no backend's side of the
-// table and makes no element: it answers the entry, and nothing asks it.
+// table and makes no element. It defines the entry so that it links, and
+// nothing asks it. The definition is this test's and nobody's default: the
+// application's entry is NVIDIA's, in
+// src/apps/apps-common/DeepStreamFactoryTable.cpp, and the table has no other.
 const char* hm::factories::PlayerAnalytics() {
   return "no-analytics-element-in-this-program";
 }

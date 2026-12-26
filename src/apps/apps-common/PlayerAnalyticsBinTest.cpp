@@ -111,7 +111,10 @@ void TestCreation(const hm::gst::PlayerAnalyticsConfig& enabled) {
 }
 } // namespace
 
-// This program's side of the factory table: it links the analytics bin and no backend's side.
+// This test's own entry of the factory table, and nobody's default: the application's is NVIDIA's, in
+// DeepStreamFactoryTable.cpp, and the table has no other. This program links the analytics bin and no
+// backend's side, so without this definition it does not link. It answers the factory a case names: one
+// that nothing registers, then the stand-in above.
 const char* hm::factories::PlayerAnalytics() {
   ++analytics_asked;
   return analytics_factory;

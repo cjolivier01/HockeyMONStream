@@ -6,12 +6,14 @@
 //
 // A program links one definition of the functions it reaches. NVIDIA's is
 // DeepStreamFactoryTable.cpp, which //src/apps/apps-common:deepstream_apps_common brings with it.
-// A program that links a caller without a backend's side, as three tests do, defines what that
-// caller asks itself.
+// There is no default: a program that reaches a caller and links no definition of the entry it
+// asks does not link, and the linker names the entry. Three tests link a caller without a
+// backend's side and define that entry themselves; each says there that it is the test's own.
 //
 // Each answer is a factory's name. It is the same every time it is asked and lives as long as the
-// program, so a caller may keep the pointer. It is asked while a launch is configured or its graph
-// is built, never for a frame.
+// program, so a caller may keep the pointer. An entry is asked while a launch is configured, while
+// a graph is built or made again, and by the commands that give a render sink a window or capture
+// its picture: never for a frame.
 // docs/gpu-backend-one-application-plan.md, unit 15.
 namespace hm::factories {
 
