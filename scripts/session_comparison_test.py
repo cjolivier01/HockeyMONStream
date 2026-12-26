@@ -582,6 +582,16 @@ class SessionFile(Files):
         self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\nsteps:\n  - send: q\n  - exit: 1\n", "the key 'steps' is given twice")
         self.refused("launch: {arguments: [], game: false, game: true}\nsteps:\n  - exit: 1\n", "the key 'game' is given twice")
         self.refused("launch: {arguments: []}\nsteps:\n  - {send: q, send: p}\n  - exit: 1\n", "the key 'send' is given twice")
+        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\nlines:\n  - {match: a, why: b, match: c}\n", "the key 'match' is given twice")
+        self.refused("launch: {arguments: [], environment: {HSTREAM_RENDER_AUDIO_MUTED: '0', HSTREAM_RENDER_AUDIO_MUTED: '1'}}\n"
+                     "steps:\n  - exit: 1\n", "the key 'HSTREAM_RENDER_AUDIO_MUTED' is given twice")
+        # A key thrice, and the same key in two mappings, which is each mapping's own.
+        self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\ndescription: a\ndescription: b\ndescription: c\n", "the key 'description' is given twice")
+        self.session("launch: {arguments: []}\nsteps:\n  - {wait: x, within: 1}\n  - {wait: y, within: 1}\n  - exit: 1\n")
+        # An alias is the node it names, once: a file that names a mapping inside itself is read to its end, and
+        # refused for what it holds.
+        self.refused("launch: &launch {arguments: [], again: *launch}\nsteps:\n  - exit: 1\n", "unknown key again")
+        self.session("launch: {arguments: []}\nsteps:\n  - &wait {wait: x, within: 1}\n  - *wait\n  - exit: 1\n")
         self.refused("launch: {arguments: []}\nsteps:\n  - exit: 1\n---\nlaunch: {arguments: []}\nsteps:\n  - exit: 2\n", "is not a session file")
         self.refused("launch: {arguments: [\n", "is not a session file")
         self.refused("- exit: 1\n", "a session is a mapping")

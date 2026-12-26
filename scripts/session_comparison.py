@@ -363,17 +363,28 @@ def allowed_arguments(arguments, where):
                           f"{', '.join(FLAGS + tuple(SEPARATE) + tuple(name + '=' for name in VALUED))} and --options=")
 
 
-class OnceLoader(yaml.SafeLoader):
-    """Reads YAML as `safe_load` does, and refuses a mapping that gives one key twice: the second would win unseen."""
+def a_key_twice(text):
+    """The first key that a mapping of a YAML text gives twice, or None.
 
-    def construct_mapping(self, node, deep=False):
-        seen = []
-        for key, _ in node.value:
-            name = self.construct_object(key)
-            if name in seen:
-                raise yaml.constructor.ConstructorError(None, None, f"the key {name!r} is given twice", key.start_mark)
-            seen.append(name)
-        return super().construct_mapping(node, deep)
+    The loader takes the second of two and says nothing, so a reader of the file would see a value that is not
+    the one in force. Keys are told by their text, in every mapping of the document however deep.
+    """
+    pending, seen = [yaml.compose(text, Loader=yaml.SafeLoader)], set()
+    while pending:
+        node = pending.pop()
+        # An alias brings a node here again, and one that names its own parent would do so without end.
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            keys = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
+            for key in keys:
+                if keys.count(key) > 1:
+                    return key
+            pending.extend(member for pair in node.value for member in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            pending.extend(node.value)
+    return None
 
 
 def seconds(value, most):
@@ -416,7 +427,10 @@ def load_session(path):
     path = Path(path)
     try:
         content = path.read_bytes()
-        document = yaml.load(content.decode("utf-8"), Loader=OnceLoader)
+        twice = a_key_twice(content.decode("utf-8"))
+        if twice is not None:
+            raise yaml.YAMLError(f"the key {twice!r} is given twice")
+        document = yaml.safe_load(content.decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise Refused(f"{path} is not a session file: {' '.join(str(error).split())}") from None
     if not isinstance(document, dict):
@@ -881,10 +895,13 @@ class Output:
 def stat_of(text):
     """What a process's `/proc/N/stat` says: (its program's name, the fields after it: state, parent, group, ...).
 
-    The name stands in parentheses and may hold any sign, a parenthesis or a blank among them: it ends at the
-    last closing one.
+    The name stands in parentheses and may hold any sign, a parenthesis or a blank among them: it begins after
+    the first opening one and ends at the last closing one.
     """
-    return text[text.index("(") + 1:text.rindex(")")], text[text.rindex(")") + 1:].split()
+    name, closed, fields = text.partition("(")[2].rpartition(")")
+    if not closed:
+        raise ValueError("not a process's stat line")
+    return name, fields.split()
 
 
 def group_processes(group):
@@ -1074,7 +1091,9 @@ def left_running(work):
     wanted = b"HM_GAME_DIR=" + os.fsencode(str(Path(work) / "games"))
     # This recorder and what started it are no earlier recording's, whatever their environment names.
     ours, process = set(), os.getpid()
-    while process > 1 and process not in ours:
+    while process:
+        if process in ours:
+            break
         ours.add(process)
         try:
             process = int(stat_of(Path("/proc", str(process), "stat").read_text())[1][1])
