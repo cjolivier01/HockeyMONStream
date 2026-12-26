@@ -12,8 +12,13 @@ exports_files([
 # third_party/deepstream/MANIFEST records each one's base at the pinned commit
 # with a `rebuilt` line. The pin's file group names them so that its check can
 # read them. PipelineApp.cpp is exported above, to every package.
+# DeepStreamSampleFeatures.cpp holds what left deepstream_app.cpp for NVIDIA's
+# side of the sample features' seam, and is built on the same file.
 exports_files(
-    ["deepstream_app.cpp"],
+    [
+        "DeepStreamSampleFeatures.cpp",
+        "deepstream_app.cpp",
+    ],
     visibility = ["//third_party/deepstream:__pkg__"],
 )
 
@@ -537,6 +542,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineGracefulStopTest.cpp",
+        "DeepStreamSampleFeatures.cpp",
         "deepstream_app.cpp",
         "PreviewQueueTask.cpp",
         "configurator.cpp",
@@ -544,6 +550,59 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = cuda_dependencies("pipeline_graceful_stop_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# The sample features' seam from deepstream_app.cpp's side, with NVIDIA's side left out: what a
+# build without the features does at each place, and where, in which order and with what each hook
+# is asked. It makes a pipeline of the installed SDK's elements and never starts it: no GPU.
+cc_test(
+    name = "sample_feature_hooks_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "SampleFeatureHooksTest.cpp",
+        "deepstream_app.cpp",
+        "PreviewQueueTask.cpp",
+        "configurator.cpp",
+    ] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("sample_feature_hooks_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# A stand-in for a protocol adaptor of the SDK's message broker library, which
+# deepstream_sample_features_test names where a configuration names libnvds_kafka_proto.so: it
+# reaches no broker and writes down what it was asked.
+cc_binary(
+    name = "libstand_in_message_adaptor.so",
+    testonly = True,
+    linkshared = True,
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["StandInMessageAdaptorTest.cpp"],
+)
+
+# NVIDIA's side of the sample features' seam with deepstream_app.cpp, as the NVIDIA application
+# links them: that the side registers itself, and each branch of its eight hooks, on the SDK's
+# own messages and elements and the stand-in adaptor. Nothing is started: no GPU.
+cc_test(
+    name = "deepstream_sample_features_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "DeepStreamSampleFeaturesTest.cpp",
+        "DeepStreamSampleFeatures.cpp",
+        "deepstream_app.cpp",
+        "PreviewQueueTask.cpp",
+        "configurator.cpp",
+    ] + glob(["*.h"]),
+    args = ["$(location :libstand_in_message_adaptor.so)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [":libstand_in_message_adaptor.so"],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("deepstream_sample_features_test", HSTREAM_CLI_DEPS, testonly = True),
 )
 
 cc_test(
