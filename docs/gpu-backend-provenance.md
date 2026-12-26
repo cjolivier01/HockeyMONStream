@@ -129,7 +129,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/dual-record/dual_record.cpp` | none recognised | 381 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | 3% | 9% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none recognised | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | Apache-2.0 | 1,798 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 10% | Apache-2.0 |
-| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 11,235 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
+| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 10,848 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
 
 93 files are listed; 3 of them carry `LicenseRef-NvidiaProprietary` and 90 do not.
 

@@ -205,8 +205,8 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Sixty-eight files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Fifty-four are `rebuilt`. Seventeen of
+line. Sixty-nine files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Fifty-five are `rebuilt`. Seventeen of
 those are headers: sixteen there and
 `src/apps/hstream-cli/deepstream_app.h`. Two of the headers are built on
 one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
@@ -223,8 +223,11 @@ bin builder it began as, which is `deepstream_dsexample.cpp`'s base too; one
 of its functions follows the builder of `deepstream_dewarper_bin.c`, and a
 line names one base. `src/apps/hstream-cli/deepstream_app.cpp` and
 `PipelineApp.cpp` beside it are built on the sample application's
-`deepstream_app.c` and `deepstream_app_main.c`. `LICENSING.md` names each
-with its upstream path.
+`deepstream_app.c` and `deepstream_app_main.c`. One more source is built on
+`deepstream_app_main.c` as well:
+`src/apps/hstream-cli/DeepStreamBackendIdentity.cpp`, which holds statements
+that left `PipelineApp.cpp`, the sample's among them. `LICENSING.md` names
+each with its upstream path.
 
 The other two `rebuilt` lines are for configuration files:
 `configs/ds_hockey_app_config.yaml` and
@@ -415,7 +418,7 @@ line of its own. `--compare` alone holds that the first is the base's
 notice byte for byte. Nothing holds that the base a file names is the right
 one: a file whose line and whose comment both name another file of the
 commit, with that file's hash, passes both. `clang-format` with this
-repository's style leaves both comments as they are in the fifty-two C++
+repository's style leaves both comments as they are in the fifty-three C++
 files listed, so a rebuilt file has no line in `.clang-format-ignore`. It
 has none in `.gitattributes` either: its line ends are not held. A checkout
 that converts them still passes `--check`, and `--compare` then names the
@@ -571,8 +574,9 @@ another file's, so its counts depend on the files measured with it: with
 `--upstream` the three sources of the plan's unit 6 have 294 first-commit
 lines, and 278 when they are measured by themselves. The script therefore
 always measures the files that `scripts/application_files.txt` lists, the
-70 sources the plan measured and the two structural configuration files,
-and prints the ones it is asked for, or all of them. A file named that the
+70 sources the plan measured, the two structural configuration files and
+the one source unit 12 added, and prints the ones it is asked for, or all
+of them. A file named that the
 list lacks is measured beside them. The first lines of the output say how
 many files were measured together. A unit that renames or removes a listed
 file changes the list in the same commit; `--together` names another list.

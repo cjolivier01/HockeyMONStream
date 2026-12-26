@@ -33,7 +33,7 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 //   1. $HSTREAM_RUNTIME_CACHE_DIR, the launch's runtime cache: the directory a
 //      supervisor gave the run, or the one the desktop or the NVIDIA
 //      hstream-cli chose for the launch and exported
-//      (select_runtime_cache_root in PipelineApp.cpp). The AMD hstream-cli
+//      (select_runtime_cache_root in DeepStreamApplicationStartup.cpp). The AMD hstream-cli
 //      exports none, and has this candidate only when its launcher set it;
 //   2. $TMPDIR, the scratch the environment names, which a batch system points
 //      at storage on the node;
