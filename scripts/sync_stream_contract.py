@@ -901,13 +901,33 @@ def calibration_editor_text(root):
     the window logs when the answer cannot be written and the run is stopped
     for it. Rink map and goals: the title of the message that refuses to
     open it, and the refusal for a calibration that was never leveled.
+
+    The browser says each sentence under the rule Qt says it under. So each
+    is read from the whole statement that holds its rule, which Qt has to
+    hold exactly once: a condition that changes stops the generator, as a
+    statement that moves does.
     """
+
+    def said(source, code, what, **groups):
+        # The code as Qt writes it, however its lines are wrapped: a space
+        # here is any or none there. `<text>` stands for the sentence, another
+        # name in angle brackets for the pattern given under it.
+        pattern = r"\s*".join(re.escape(part) for part in code.split())
+        for name, group in {"text": rf"({LITERAL})", **groups}.items():
+            pattern = pattern.replace(re.escape(f"<{name}>"), group)
+        found = list(re.finditer(pattern, source))
+        if len(found) != 1:
+            raise ValueError(f"Qt {what} changed; review the shared control")
+        return found[0].groups()
+
     crop = (root / (UI + "ProjectionCropDialog.cpp")).read_text()
-    heading, status = qt_literals(
+    heading, status = said(
         crop,
-        r"void ProjectionCropDialog::previewFailed\(const QString& message\) \{\s*"
-        rf"canvas_->setPlaceholderMessage\(({LITERAL}) \+ message\);\s*"
-        rf"setStatus\(message \+ ({LITERAL})\);",
+        """
+        void ProjectionCropDialog::previewFailed(const QString& message) {
+          canvas_->setPlaceholderMessage( <text> + message );
+          setStatus( message + <text> );
+        """,
         "crop preview failure",
     )
     window = (root / (UI + "HStreamWindow.cpp")).read_text()
@@ -915,32 +935,55 @@ def calibration_editor_text(root):
     def not_returned(response, file, directory, what):
         # The line is logged, and the pipeline stopped, under the test of the
         # answer's own write: its file opened, its bytes written whole, committed.
-        match = re.search(
-            rf'QSaveFile {file}\(QDir\({directory}\)\.filePath\("{re.escape(response)}"\)\);\s*'
-            rf"if \(!{file}\.open\(QIODevice::WriteOnly\) \|\| "
-            rf"{file}\.write\((\w+)\) != (\w+)\.size\(\) \|\|\s*!{file}\.commit\(\)\) \{{\s*"
-            rf"appendLog\(({LITERAL})\);\s*stopPipeline\(\);",
+        written, whole, line = said(
             window,
+            f"""
+            QSaveFile {file}(QDir({directory}).filePath("{response}"));
+            if (!{file}.open(QIODevice::WriteOnly) || {file}.write(<bytes>) != <bytes>.size() || !{file}.commit()) {{
+              appendLog( <text> );
+              stopPipeline();
+            """,
+            what,
+            bytes=r"(\w+)",
         )
-        if match is None or match.group(1) != match.group(2):
+        if written != whole:
             raise ValueError(f"Qt {what} changed; review the shared control")
-        return cpp_string(match.group(3))
+        return cpp_string(line)
 
     return {
-        "crop_preview_unavailable": heading.strip(),
-        "crop_preview_unavailable_status": "{}" + status,
-        "crop_snapshot_unavailable": qt_literal(
-            crop,
-            r"source_revision_ = RinkLevelingDialog::inProgressSourceRevision\(game_directory_\);\s*"
-            r"if \(!temporary_\.isValid\(\) \|\| source_revision_\.isEmpty\(\)\) \{\s*"
-            rf"previewFailed\(({LITERAL})\);",
-            "crop snapshot failure",
+        "crop_preview_unavailable": cpp_string(heading).strip(),
+        "crop_preview_unavailable_status": "{}" + cpp_string(status),
+        # Only a solve's prompt reads the solve's snapshot.
+        "crop_snapshot_unavailable": cpp_string(
+            *said(
+                crop,
+                """
+                if (in_progress_calibration_) {
+                  source_revision_ = RinkLevelingDialog::inProgressSourceRevision(game_directory_);
+                  if (!temporary_.isValid() || source_revision_.isEmpty()) {
+                    previewFailed( <text> );
+                    return;
+                  }
+                """,
+                "crop snapshot failure",
+            )
         ),
-        "crop_calibration_changed": qt_literal(
-            crop,
-            r"inProgressSourceRevision\(game_directory_\) != source_revision_\) \{\s*"
-            rf"refuse\(({LITERAL})\);",
-            "crop refusal",
+        # A prompt that opened without a snapshot bound nothing and refuses
+        # nothing, and this is a solve's only refusal.
+        "crop_calibration_changed": cpp_string(
+            *said(
+                crop,
+                """
+                if (in_progress_calibration_) {
+                  if (!source_revision_.isEmpty() &&
+                      RinkLevelingDialog::inProgressSourceRevision(game_directory_) != source_revision_) {
+                    refuse( <text> );
+                    return;
+                  }
+                } else if (snapshot_ready_) {
+                """,
+                "crop refusal",
+            )
         ),
         "leveling_answer_not_returned": not_returned(
             ".rink-leveling-response",
@@ -961,18 +1004,41 @@ def calibration_editor_text(root):
             "ice mask answer failure",
         ),
         # The message that shows what CheckRinkMapSetup answered, not another of the window's.
-        "rink_map_title": qt_literal(
-            window,
-            r"const auto eligible = CheckRinkMapSetup\(directory\);\s*if \(!eligible\.ok\(\)\) \{\s*"
-            rf"QMessageBox::information\(this, ({LITERAL}), "
-            r"QString::fromStdString\(std::string\(eligible\.message\(\)\)\)\);",
-            "rink map refusal title",
+        "rink_map_title": cpp_string(
+            *said(
+                window,
+                """
+                const auto eligible = CheckRinkMapSetup(directory);
+                if (!eligible.ok()) {
+                  QMessageBox::information( this, <text>, QString::fromStdString(std::string(eligible.message())) );
+                """,
+                "rink map refusal title",
+            )
         ),
-        "rink_map_needs_leveling": qt_literal(
-            (root / (UI + "RinkMapBackend.cpp")).read_text(),
-            r"if \(!published_leveling && [^\n]*\)\s*"
-            rf"return absl::FailedPreconditionError\(\s*({LITERALS})\);",
-            "rink map leveling refusal",
+        # The backend that mapped the cameras is asked for first and answered
+        # in another sentence. Then: no leveling published with the canvas,
+        # and no three angles of the game's own.
+        "rink_map_needs_leveling": cpp_string(
+            *said(
+                (root / (UI + "RinkMapBackend.cpp")).read_text(),
+                """
+                const auto stitching = config["stitching"];
+                const auto framing = stitching && stitching.IsMap() ? stitching["projection_framing"] : YAML::Node();
+                const auto rotation = framing && framing.IsMap() ? framing["rotation_degrees"] : YAML::Node();
+                const auto provenance = rink::HuginProject::ReadCanvasProvenanceLocked(directory.toStdString());
+                if (!provenance.ok() || !provenance->has_value() || (**provenance).mapping_backend != rink::MappingBackend::kNona)
+                  return absl::FailedPreconditionError( <other> );
+                const bool published_leveling =
+                    (**provenance).projection_framing && (**provenance).projection_framing->has_leveling_rotation();
+                <comments>
+                if (!published_leveling && (!rotation || !rotation.IsSequence() || rotation.size() != 3))
+                  return absl::FailedPreconditionError( <text> );
+                """,
+                "rink map leveling refusal",
+                text=rf"({LITERALS})",
+                other=LITERAL,
+                comments=r"(?://[^\n]*\s*)*",
+            )
         ),
     }
 
