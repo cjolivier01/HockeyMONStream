@@ -1074,6 +1074,27 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# The application's files that ask the sources seam, with a side of the seam that the test defines: its
+# thirteen functions are the program's own and are the ones called, so a case gives the seam one answer and
+# the source bin's member the other, and what the application does says which it went by. It makes
+# pipelines of the installed SDK's elements and never starts one that has a source.
+cc_test(
+    name = "application_sources_callers_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationSourcesCallersTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
+    ],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [
+        ":pipeline_application_test_library",
+        "//src/gst-plugins/testutils:gst_plugin_test_harness",
+    ],
+)
+
 # The limit as a length in the application's own file, with a side of the seam whose limit is not whole
 # seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
 # the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length

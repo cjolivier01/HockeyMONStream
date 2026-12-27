@@ -135,6 +135,7 @@ class PipelineApplication {
   friend struct PipelineSeekAdmissionTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
   friend struct PipelineScoreboardTimelineTestAccess;
+  friend struct ApplicationSourcesCallersTestAccess;
   // A stage builds its graph again after a rink-mask preparation pass and at a player scan's wrap. Each context
   // that has stopped is then replaced by a new one, with the application's callbacks and its configuration loaded
   // again.
