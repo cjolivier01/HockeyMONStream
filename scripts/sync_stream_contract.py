@@ -891,6 +891,81 @@ def camera_experiment_text(root):
     return result
 
 
+def calibration_editor_text(root):
+    """Words a calibration prompt or editor shows when it cannot go on.
+
+    Frame the rink with no picture: the heading on its canvas, the status
+    line, where `{}` stands for the reason, and the reason while the solve's
+    snapshot cannot be read. Its refusal of an answer when that snapshot has
+    changed since the prompt opened. For each prompt of a solve, the line
+    the window logs when the answer cannot be written and the run is stopped
+    for it. Rink map and goals: the title of the message that refuses to
+    open it, and the refusal for a calibration that was never leveled.
+    """
+    crop = (root / (UI + "ProjectionCropDialog.cpp")).read_text()
+    heading, status = qt_literals(
+        crop,
+        r"void ProjectionCropDialog::previewFailed\(const QString& message\) \{\s*"
+        rf"canvas_->setPlaceholderMessage\(({LITERAL}) \+ message\);\s*"
+        rf"setStatus\(message \+ ({LITERAL})\);",
+        "crop preview failure",
+    )
+    window = (root / (UI + "HStreamWindow.cpp")).read_text()
+
+    def not_returned(response, statement, what):
+        return qt_literal(
+            window,
+            rf'QSaveFile {statement}\("{re.escape(response)}"\)\);\s*'
+            rf"if \([^{{}}]*\) \{{\s*appendLog\(({LITERAL})\);\s*stopPipeline\(\);",
+            what,
+        )
+
+    return {
+        "crop_preview_unavailable": heading.strip(),
+        "crop_preview_unavailable_status": "{}" + status,
+        "crop_snapshot_unavailable": qt_literal(
+            crop,
+            r"source_revision_ = RinkLevelingDialog::inProgressSourceRevision\(game_directory_\);\s*"
+            r"if \(!temporary_\.isValid\(\) \|\| source_revision_\.isEmpty\(\)\) \{\s*"
+            rf"previewFailed\(({LITERAL})\);",
+            "crop snapshot failure",
+        ),
+        "crop_calibration_changed": qt_literal(
+            crop,
+            r"inProgressSourceRevision\(game_directory_\) != source_revision_\) \{\s*"
+            rf"refuse\(({LITERAL})\);",
+            "crop refusal",
+        ),
+        "leveling_answer_not_returned": not_returned(
+            ".rink-leveling-response",
+            r"response_file\(QDir\(canonical_directory\)\.filePath",
+            "leveling answer failure",
+        ),
+        "crop_answer_not_returned": not_returned(
+            ".projection-crop-response",
+            r"response_file\(QDir\(canonical_directory\)\.filePath",
+            "crop answer failure",
+        ),
+        "rink_mask_answer_not_returned": not_returned(
+            ".rink-mask-paint-response",
+            r"response\(QDir\(path\)\.filePath",
+            "ice mask answer failure",
+        ),
+        "rink_map_title": qt_literal(
+            window,
+            rf"QMessageBox::information\(this, ({LITERAL}), "
+            r"QString::fromStdString\(std::string\(eligible\.message\(\)\)\)\);",
+            "rink map refusal title",
+        ),
+        "rink_map_needs_leveling": qt_literal(
+            (root / (UI + "RinkMapBackend.cpp")).read_text(),
+            r"if \(!published_leveling && [^\n]*\)\s*"
+            rf"return absl::FailedPreconditionError\(\s*({LITERALS})\);",
+            "rink map leveling refusal",
+        ),
+    }
+
+
 def camera_presentation(root):
     """How each shared camera control is shown: widget, units and help.
 
@@ -2852,6 +2927,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "control_help": shared_help,
         "state_help": state_help(root),
         "camera_experiment_text": camera_experiment_text(root),
+        "calibration_editor_text": calibration_editor_text(root),
         "qt_sources": {
             name: hashlib.sha256((root / name).read_bytes()).hexdigest()
             for name in (
@@ -2861,6 +2937,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/ScoreboardBoxCanvas.cpp",
                 "src/apps/hstream-ui/ScoreboardSelectionDialog.cpp",
                 "src/apps/hstream-ui/ProjectionCropDialog.cpp",
+                "src/apps/hstream-ui/RinkMapBackend.cpp",
                 "src/apps/hstream-ui/ProgramJobDialog.cpp",
                 "src/apps/hstream-ui/ClusterPreferences.cpp",
                 "src/libs/stitching/CalibrationFailure.h",
