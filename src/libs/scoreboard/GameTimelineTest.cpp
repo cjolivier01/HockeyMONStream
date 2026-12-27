@@ -1870,22 +1870,34 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     Equal(PlaySeconds(events), 100.0 + 80.0, "whose play after its first whistle counts, and no count" + which);
   }
   // The same where the clock is keyed to the count's 1:00 after the reset, through another value, with every
-  // reading there: the reset left the clock at the 0:30 it is first read at, for one reading or for two with
-  // 15 s unread between them, and the 1:00 is read once before the count goes unread whole. The 1:00 is a value
-  // the clock was set to since that reset, and the count from it ended period 1 unseen as above.
-  for (const bool twice : {false, true}) {
+  // reading there: the reset left the clock at the value it is first read at, and the 1:00 is read once before
+  // the count goes unread whole. The 1:00 is a value the clock was set to since that reset, and the count from it
+  // ended period 1 unseen as above. The first value is below the 1:00 or above it, so the clock is keyed up or
+  // down, and it is read once, twice with 15 s unread between, or standing for 5 s with every reading there.
+  struct Keyed {
+    const char* what;
+    int64_t first_ms;
+    int unread; // Seconds unread between the first value's two readings, or none.
+    int stood; // Seconds the first value is read standing after its first reading, or none.
+  };
+  for (const Keyed& keyed :
+       {Keyed{"up from a 0:30 read once", 30'000, 0, 0},
+        Keyed{"up from a 0:30 read twice", 30'000, 15, 0},
+        Keyed{"up from a 0:30 seen standing", 30'000, 0, 5},
+        Keyed{"down from a 2:00 read once", 120'000, 0, 0}}) {
     Board board = Game(120'000);
     board.Run(10);
     board.running = true;
     board.Run(100);
     board.Unread(22);
     board.fields["period"] = std::nullopt;
-    board.fields["game_clock"] = 30'000;
+    board.fields["game_clock"] = keyed.first_ms;
     board.Emit();
-    if (twice) {
-      board.Unread(15);
+    if (keyed.unread) {
+      board.Unread(keyed.unread);
       board.Emit();
     }
+    board.Run(keyed.stood);
     board.fields["game_clock"] = 60'000;
     board.Run(1);
     board.running = true;
@@ -1904,13 +1916,87 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     board.running = true;
     board.Run(80);
     board.Run(5);
-    const std::string which =
-        std::string(", the clock keyed to the count's 1:00 from a 0:30 read ") + (twice ? "twice" : "once");
+    const std::string which = std::string(", the clock keyed to the count's 1:00 ") + keyed.what;
     const auto events = board.Events();
     const auto ends = Of(events, "period-end");
     Equal(ends.size(), size_t(1), "one period ends after a reset that went unread and an unread count" + which);
     Equal(ends[0].id, "period-end:2", "the period the board names for the play after the count" + which);
     Equal(PlaySeconds(events), 100.0 + 80.0, "whose play after its first whistle counts, and no count" + which);
+  }
+  // The reset is answered for once the clock is read below the minute it left, with a period in hand: period 2's
+  // 5:00 is read once with its digit lit, 15 s of play go unread, and the clock is read once at 4:45 and, 20 s
+  // later, once at 4:25. Period 2 starts unseen at the first of those readings. The second leaves a value that was
+  // read once, by a fall that went unread, and ends nothing: period 2 is played out in three stretches with its
+  // digit unread through two of them or through all three, and what follows its first whistle is its play, with
+  // its end.
+  for (const int dark : {2, 3}) {
+    Board board = Game(120'000);
+    board.Run(10);
+    board.running = true;
+    board.Run(100);
+    board.Unread(22);
+    board.fields["period"] = 2;
+    board.fields["game_clock"] = 300'000;
+    board.Emit();
+    board.running = true;
+    board.Unread(15);
+    board.Emit();
+    board.Unread(20);
+    board.Emit();
+    int stretch = 0;
+    for (const int seconds : {40, 60, 165}) {
+      board.fields["period"] = ++stretch <= dark ? std::optional<int64_t>() : std::optional<int64_t>(2);
+      board.running = true;
+      board.Run(seconds);
+      board.running = false;
+      board.Run(5);
+    }
+    const std::string which = ", the period unread through " + std::to_string(dark) + " stretches";
+    const auto events = board.Events();
+    const auto starts = Of(events, "period-start");
+    Equal(
+        starts.size(),
+        size_t(2),
+        "a period whose minute was read once starts where its clock is read below it" + which);
+    Equal(starts[1].id, "period-start:2", "as the period the board names there" + which);
+    const auto ends = Of(events, "period-end");
+    Equal(ends.size(), size_t(1), "and its later readings after unread play end nothing" + which);
+    Equal(ends[0].id, "period-end:2", "it ends as itself" + which);
+    Equal(PlaySeconds(events), 100.0 + 60.0 + 165.0, "with its play after its first whistle" + which);
+  }
+  // A clock put right with every reading there is no reset that went unread: the period's clock is put right from
+  // 3:20 to 3:30 with the next reading, read for a second, and 30 s of play go unread before a whistle at 3:00
+  // that is seen standing. The period in hand goes on, with its digit unread through two or all three of the
+  // stretches that play it out.
+  for (const int dark : {2, 3}) {
+    Board board = Game(300'000);
+    board.Run(10);
+    board.running = true;
+    board.Run(100);
+    board.running = false;
+    board.fields["game_clock"] = 210'000;
+    board.Run(1);
+    board.running = true;
+    board.Unread(30);
+    board.running = false;
+    board.Run(5);
+    for (int stretch = 1; stretch <= 3; ++stretch) {
+      board.fields["period"] = stretch <= dark ? std::optional<int64_t>() : std::optional<int64_t>(1);
+      board.running = true;
+      board.Run(60);
+      board.running = false;
+      board.Run(5);
+    }
+    const std::string which = ", the period unread through " + std::to_string(dark) + " stretches";
+    const auto events = board.Events();
+    Equal(
+        Of(events, "period-start").size(),
+        size_t(1),
+        "a clock put right with its reading there starts no period" + which);
+    const auto ends = Of(events, "period-end");
+    Equal(ends.size(), size_t(1), "and the period in hand ends once after it" + which);
+    Equal(ends[0].id, "period-end:1", "as itself" + which);
+    Equal(PlaySeconds(events), 100.0 + 60.0 + 60.0, "with its play after the first whistle that follows" + which);
   }
   // The same count where it was a timeout's: the clock is set back to what period 1 had left, and the board
   // names period 1 again. The period that ended unseen goes on from there, with no second start, also where the
@@ -2141,18 +2227,21 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     Equal(PlaySeconds(events), 100.0, "and what it plays after the count is not counted" + which);
   }
   // The period's own clock, read once at the value a reset that went unread left it at, before more goes unread:
-  // put right to no whole minute and played on, or put right a second time. Nothing tells either from a count read
-  // once, and the period in hand ends unseen: it goes on where the board names it again, here in the third stretch,
-  // and what is played before that is not counted. A limit.
+  // put right to no whole minute and played on, or put right a second time, to more or to less than a whole minute
+  // it was read at. Nothing tells either from a count read once, and the period in hand ends unseen: it goes on
+  // where the board names it again, here in the third stretch, and what is played before that is not counted. A
+  // limit.
   struct Right {
     const char* what;
     int played;
     int64_t first_ms;
     bool played_on;
+    int64_t stands_ms;
   };
   for (const Right& right :
-       {Right{"put right from 4:40 to 4:50 and played on", 20, 290'000, true},
-        Right{"put right from 3:20 to 3:30 and then to 4:00", 100, 210'000, false}}) {
+       {Right{"put right from 4:40 to 4:50 and played on", 20, 290'000, true, 240'000},
+        Right{"put right from 3:20 to 3:30 and then to 4:00", 100, 210'000, false, 240'000},
+        Right{"put right from 3:20 to 4:00 and then to 3:00", 100, 240'000, false, 180'000}}) {
     Board board = Game(300'000);
     board.Run(10);
     board.running = true;
@@ -2165,13 +2254,14 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     board.running = right.played_on;
     board.Unread(50);
     board.running = false;
-    board.fields["game_clock"] = 240'000;
+    board.fields["game_clock"] = right.stands_ms;
     board.Run(5);
-    for (const int seconds : {60, 60, 120}) {
-      if (seconds == 120)
+    const int last = static_cast<int>(right.stands_ms / 1000) - 120;
+    for (int stretch = 1; stretch <= 3; ++stretch) {
+      if (stretch == 3)
         board.fields["period"] = 1;
       board.running = true;
-      board.Run(seconds);
+      board.Run(stretch == 3 ? last : 60);
       board.running = false;
       board.Run(5);
     }
@@ -2186,7 +2276,7 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     Equal(ends[0].id, "period-end:1", "as itself, where the board names it again" + which);
     Equal(
         PlaySeconds(events),
-        right.played + 120.0,
+        right.played + static_cast<double>(last),
         "with the play the board names it for, and none before that" + which);
   }
   // Where the whole minute of such a count is seen standing, the clock was set as far as the readings show, and
