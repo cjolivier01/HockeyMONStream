@@ -73,6 +73,11 @@ class WebPreviewTarget {
   // cuvidv4l2_init_enc_context() then writes through the pointer, into
   // whatever that address is by then: a stack glibc has cached, one another
   // thread is using, or nothing mapped. Only NULL closes the device.
+  //
+  // The encoder's keyframe request does not go with the device. One it had
+  // not taken still reads back when it is open again, and would be taken
+  // behind the first access unit of the next start, which is an IDR anyway,
+  // and key the second: the call writes the property back.
   bool ResetMediaEpoch();
   // A pause of the parent pipeline that the graph owner acknowledges, on its
   // thread: Begin before the pipeline is asked to pause, Finish after it, with
