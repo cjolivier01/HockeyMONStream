@@ -71,6 +71,32 @@ class PlexLinksTest(unittest.TestCase):
         self.assertIn(str(sidecar.relative_to(self.root)), result.stderr)
         self.assertTrue(all(path.exists() for path in (old, sidecar, current, source)))
 
+    def test_a_planned_runs_label_stands_behind_one_dash(self):
+        # A run that planned its camera publishes `-lookahead-N`, or `-lookahead_label-N` with a label of its own:
+        # its files count in the game's one series of numbers, and its newest video gets a link of its own.
+        followed = self.video('game/game-program_8k_output-with-audio-19.mp4')
+        older = self.video('game/game-program_8k_output-with-audio-lookahead-18.mp4')
+        planned = self.video('game/game-program_8k_output-with-audio-lookahead-20.mp4')
+        labelled = self.video('game/game-program_8k_output-with-audio-lookahead_trial_2-21.mp4')
+        typed = self.video('game/game-program_8k_output-with-audio--lookahead-17.mp4')
+        other = self.video('game/game-program_8k_output-with-audio-trial-99.mp4')
+        older_db = self.video('game/game_telemetry-lookahead-18.db')
+        followed_db = self.video('game/game_telemetry-19.db')
+        planned_db = self.video('game/game_telemetry-lookahead_trial_2-21.db')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)),
+                         {followed, older, planned, typed, older_db, followed_db})
+        self.assertEqual(successors[older], labelled)
+        self.assertEqual(successors[older_db], planned_db)
+        self.assertEqual(successors[followed_db], planned_db)
+        expected = {'game.mp4': followed, 'game-lookahead.mp4': planned, 'game-lookahead_trial_2.mp4': labelled,
+                    'game--lookahead.mp4': typed}
+        self.assertEqual(symlink_plex_programs(self.root, self.plex), set(expected.values()))
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, expected)
+        # One dash before any other word is no label: that file is none of the game's exports.
+        self.assertTrue(other.is_file())
+        self.assertNotIn(other, set(find_obsolete_mp4s(self.root)))
+
     def test_game_named_database_generations_and_legacy_recordings(self):
         legacy = self.video('game/hstream_telemetry-2.db')
         older = self.video('game/game_telemetry-3.db')
