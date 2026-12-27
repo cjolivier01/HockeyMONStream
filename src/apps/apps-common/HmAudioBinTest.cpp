@@ -29,6 +29,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/gst-plugins/gst-program-watch/ProgramWatchPlayout.h"
 
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -1312,6 +1313,43 @@ void NeverMade() {
           " times, last: " + last_complaint);
 }
 
+// In production the Opus encoder and the WebRTC endpoint have different
+// parent bins. The only link across that boundary should carry encoded Opus.
+void WatchPlayoutAudioBranch() {
+  Environment(nullptr, nullptr, "1");
+  World world("watch-playout");
+  world.SourceWithTee();
+  auto& config = world.Sink(0, NV_DS_SINK_WEBRTC);
+  config.encoder_config.watch_max_age_ms = 750;
+  auto& branch = world.Branch(0);
+  branch.bin = gst_bin_new("webrtc-sink");
+  gst_bin_add(GST_BIN(world.pipeline), branch.bin);
+  branch.sink = hstream::webrtc_endpoint_create("endpoint", nullptr);
+  Check(branch.sink && gst_bin_add(GST_BIN(branch.bin), branch.sink), "create browser endpoint");
+  Check(hm::preview::RegisterProgramWatchPlayout(), "register Program Watch playout");
+  branch.watch_playout = gst_element_factory_make_full(
+      "hmprogramwatchplayout", "frame-rate", 50, 1, "max-frames", 15u, "max-age-ms", 750u, nullptr);
+  Check(branch.watch_playout && gst_bin_add(GST_BIN(branch.bin), branch.watch_playout), "create monitor");
+  world.Build();
+  world.heard->Stop();
+  Check(world.built, "build audio path into the monitor in the sibling WebRTC bin");
+  auto* input = gst_element_get_static_pad(branch.watch_playout, "audio_sink");
+  Check(gst_pad_is_linked(input), "connect the Opus encoder to the monitor");
+  gst_object_unref(input);
+  auto* output = gst_element_get_static_pad(branch.watch_playout, "audio_src");
+  auto* peer = gst_pad_get_peer(output);
+  auto* pay = peer ? gst_pad_get_parent_element(peer) : nullptr;
+  gboolean perfect = TRUE;
+  if (pay && g_object_class_find_property(G_OBJECT_GET_CLASS(pay), "perfect-rtptime"))
+    g_object_get(pay, "perfect-rtptime", &perfect, nullptr);
+  Check(
+      pay && GST_OBJECT_PARENT(pay) == GST_OBJECT(branch.bin) && !perfect, "payload mapped Opus time at the endpoint");
+  gst_clear_object(&pay);
+  gst_clear_object(&peer);
+  gst_object_unref(output);
+  Environment(nullptr, nullptr, nullptr);
+}
+
 void Mute() {
   NvDsHmAudioBin bin{};
   bin.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
@@ -1678,6 +1716,7 @@ int main(int argc, char** argv) {
   NeverMade();
   Mute();
   PacedOutputs();
+  WatchPlayoutAudioBranch();
   ResetForSeek();
   SeekToStart();
 
