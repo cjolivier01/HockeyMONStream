@@ -9,8 +9,9 @@ seam's side there reads that member. So no launch tells the two apart, and this 
 
 For each of the eleven it holds:
 
-- the bin is only handed on: `multi_src_bin`, and a reference the function makes to it, is followed by
-  nothing but the end of an argument or of the declaration, never by a member;
+- the bin is only handed on: `multi_src_bin`, and a reference the function makes to it or to such a
+  reference, is followed by nothing but the end of an argument or of the declaration, never by a member,
+  also not behind a parenthesis that closes around it, and the function makes no copy of the bin;
 - each function of the seam is asked the number of times the table below gives for the function, and no
   other is asked there.
 
@@ -21,6 +22,9 @@ seam's side, names no type of a source and has no such function.
 
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
+
+What this reading does not see: a member read inside a macro the bin is given to. The eleven give the bin
+to no macro; the sample's link macro is given the seam's answer.
 """
 import re
 import sys
@@ -87,14 +91,38 @@ def bodies(text, name):
 
 
 def members(body):
-    """What stands after `multi_src_bin`, or after a reference the body makes to it, that is a member."""
+    """What the body reads of the bin: a member after `multi_src_bin` or after a reference to it, and a copy.
+
+    A reference is a name the body declares with `&` or `*` and gives `multi_src_bin`, its address or another
+    such name. A member stands after the name, or after parentheses that close around it, as in
+    `(&x.multi_src_bin)->m`. A copy is a name declared without `&` or `*` and given the bin or what a
+    reference stands for.
+    """
     wrong = []
-    for match in re.finditer(r"\bmulti_src_bin\s*(\.|->)\s*(\w+)", body):
-        wrong.append("multi_src_bin%s%s" % (match.group(1), match.group(2)))
-    for alias in re.finditer(r"[&*]\s*(\w+)\s*=\s*[^;=]*\bmulti_src_bin\s*;", body):
-        name = alias.group(1)
-        for match in re.finditer(r"\b" + re.escape(name) + r"\s*(\.|->)\s*(\w+)", body):
-            wrong.append("%s%s%s" % (name, match.group(1), match.group(2)))
+    names = ["multi_src_bin"]
+    # What a name can be given so that it stands for the bin: the bin by its path, or its address, in
+    # parentheses or not. What a function returns for the bin is not the bin.
+    path = r"\(*\s*&?\s*\(*\s*(?:\w+\s*(?:\.|->)\s*)*(?:%s)\s*\)*\s*;"
+    # References, and references to references, until no new one is found.
+    while True:
+        known = "|".join(re.escape(name) for name in names)
+        found = [
+            alias.group(1)
+            for alias in re.finditer(r"[&*]\s*(\w+)\s*=\s*" + path % known, body)
+            if alias.group(1) not in names
+        ]
+        if not found:
+            break
+        names.extend(dict.fromkeys(found))
+    for name in names:
+        for match in re.finditer(r"\b" + re.escape(name) + r"\s*(?:\)\s*)*(\.|->)\s*(\w+)", body):
+            between = ")" if ")" in match.group(0) else ""
+            wrong.append("%s%s%s%s" % (name, between, match.group(1), match.group(2)))
+    known = "|".join(re.escape(name) for name in names)
+    copied = re.compile(r"(?<![&*\w])(?<![&*]\s)(\w+)\s*=\s*\*?\s*" + path % known)
+    for copy in copied.finditer(body):
+        if copy.group(1) not in names:
+            wrong.append("a copy of the bin, %s" % copy.group(1))
     return wrong
 
 
