@@ -242,15 +242,13 @@ void Wake(pid_t guard) {
   // The descriptor stays one process whatever becomes of its number. Asked
   // through it, the kernel says whether that process is a child of this one
   // that has not been reaped (no error) and is still running (no status yet).
-  // WNOWAIT leaves an exit status to its owner; __WALL counts a child whatever
-  // signal it reports its exit with, which the library a launcher starts its
-  // guard with chooses.
+  // WNOWAIT leaves an exit status to its owner.
   Descriptor pinned{static_cast<int>(::syscall(SYS_pidfd_open, guard, 0))};
   if (pinned.value < 0)
     return;
   const auto by_descriptor = static_cast<idtype_t>(3); // P_PIDFD
   siginfo_t status{};
-  if (::waitid(by_descriptor, pinned.value, &status, WEXITED | WNOHANG | WNOWAIT | __WALL) != 0 || status.si_pid != 0)
+  if (::waitid(by_descriptor, pinned.value, &status, WEXITED | WNOHANG | WNOWAIT) != 0 || status.si_pid != 0)
     return;
   (void)::syscall(SYS_pidfd_send_signal, pinned.value, SIGCHLD, nullptr, 0);
 #else

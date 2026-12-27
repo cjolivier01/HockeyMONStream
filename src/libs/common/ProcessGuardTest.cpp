@@ -571,30 +571,6 @@ int main(int argc, char** argv) {
       hm::process_guard::Wake(exited);
       hm::process_guard::Wake(0);
       hm::process_guard::Wake(-1);
-      // A child that reports its exit without SIGCHLD is its parent's child all the same, and the kernel names
-      // it only to a caller that asks for every kind of child. The library a launcher starts its guard with
-      // chooses that signal, not the launcher.
-      Pipe quiet;
-      std::string quiet_output = std::to_string(quiet.descriptors[1]);
-      char* const quiet_arguments[] = {
-          const_cast<char*>(self.c_str()), const_cast<char*>("--worker-bystander"), quiet_output.data(), nullptr};
-      const pid_t silent = static_cast<pid_t>(::syscall(SYS_clone, 0UL, nullptr, nullptr, nullptr, 0UL));
-      require(silent >= 0, "cannot start a child without an exit signal");
-      if (!silent) {
-        ::execv(self.c_str(), quiet_arguments);
-        ::_exit(127);
-      }
-      require(quiet.receive<pid_t>() == silent, "unexpected silent child");
-      hm::process_guard::Wake(silent);
-      require(
-          quiet.receive<char>("Wake() did not reach a child that reports its exit without SIGCHLD") == 'C',
-          "the silent child saw another signal than the wake");
-      require(::kill(silent, SIGKILL) == 0, "cannot end the silent child");
-      pid_t ended;
-      do {
-        ended = ::waitpid(silent, nullptr, __WALL);
-      } while (ended < 0 && errno == EINTR);
-      require(ended == silent, "cannot reap the silent child");
     }
     {
       Admission admission(root / "old-receipt-version");
