@@ -11,6 +11,17 @@ unnecessary. Once a preset exists, pending main-window edits still need an
 explicit save before opening experiments, so opening the tool cannot silently
 replace saved settings or invalidate a previous calibration.
 
+A fresh recording is one whose operator has saved no preset. Adding
+recordings in Video Sets is no save: an import under Left, Center or Right
+writes the role into `_hockeymon/config.yaml`, both sides together write
+their playlists, and an import that had to copy a file writes down what it
+copied. A game whose settings file holds only that is still at its first
+use, and the first save keeps what the imports wrote. A file that holds
+anything else is a preset, also one that cannot be read. The two source
+cameras a first use needs are the ones found in the game's folder or the
+recordings given to Left and Right, which an import keeps in the game's
+private folder.
+
 In the browser, **Current recording · displayed settings** prepares candidates
 from the selected uploads and the main form without requiring a previous
 calibration or writing the project's saved preset. Choosing a completed source

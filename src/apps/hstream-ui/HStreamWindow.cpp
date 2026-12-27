@@ -4106,6 +4106,57 @@ bool invalidate_stitching_calibration(YAML::Node& config, const char* stale_from
       previous_rink_status != "pending" || had_invalidation_id || had_reframe;
 }
 
+// What adding recordings through Video Sets writes into a game's settings file: the roles the operator gave
+// them and the playlists the two sides make, and which files had to be copied because no link could be made.
+// A game whose file holds nothing else has no preset, because nobody saved one.
+bool holds_only_video_imports(const YAML::Node& config) {
+  if (!config.IsDefined() || config.IsNull())
+    return true;
+  if (!config.IsMap())
+    return false;
+  for (const auto& section : config) {
+    const std::string name = section.first.IsScalar() ? section.first.as<std::string>() : std::string();
+    const std::set<std::string> written = name == "hstream_ui"
+        ? std::set<std::string>{"video_roles", "copied_imports", "auto_import_sources"}
+        : name == "game" ? std::set<std::string>{"videos"}
+                         : std::set<std::string>{};
+    if (written.empty() || !section.second.IsMap())
+      return false;
+    for (const auto& entry : section.second) {
+      if (!entry.first.IsScalar() || !written.count(entry.first.as<std::string>()))
+        return false;
+    }
+  }
+  return true;
+}
+
+// Whether the operator has saved a preset for the game. A settings file that cannot be read counts as one,
+// so that the first use of Stitching Experiments saves nothing over it.
+bool has_saved_preset(const fs::path& config_path) {
+  std::error_code error;
+  if (fs::symlink_status(config_path, error).type() == fs::file_type::not_found)
+    return false;
+  try {
+    return !holds_only_video_imports(YAML::LoadFile(config_path.string()));
+  } catch (const std::exception&) {
+    return true;
+  }
+}
+
+// Whether a game's settings give each side a recording, as adding recordings under Left and Right does.
+// Those recordings are kept in the game's private folder, where discovery does not look.
+bool names_left_and_right(const fs::path& config_path) {
+  std::error_code error;
+  if (!fs::is_regular_file(config_path, error))
+    return false;
+  try {
+    const auto roles = hm::stitching::select_explicit_stitching_videos(YAML::LoadFile(config_path.string()), false);
+    return roles.error.empty() && roles.left_is_explicit && roles.right_is_explicit;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool yaml_defined(YAML::Node node) {
   return node.IsDefined();
 }
@@ -6864,11 +6915,14 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           this, "Stitching Experiments", "Select an existing recording in Game before opening Stitching Experiments.");
       return;
     }
-    const bool initialize_preset =
-        !monitoring && !QFileInfo::exists(QDir(game_directory).filePath("_hockeymon/config.yaml"));
+    // First use is a game whose operator has saved no preset. Adding its recordings under Left and Right
+    // writes their roles into the settings file, and that file alone does not end it.
+    const fs::path settings_path = fs::path(game_directory.toStdString()) / "_hockeymon/config.yaml";
+    const bool initialize_preset = !monitoring && !has_saved_preset(settings_path);
     if (initialize_preset) {
       // Discovery groups chapters by camera. Two chapters from one camera do
       // not make a stereo recording, and opening an empty game should not save it.
+      // Recordings given to Left and Right are the two cameras wherever the import keeps them.
       const auto videos = hm::stitching::get_available_videos(game_directory.toStdString());
       const auto cameras = videos.ok()
           ? std::count_if(
@@ -6876,7 +6930,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
                 videos->end(),
                 [](const auto& item) { return item.first != "stitched" && !item.second.empty(); })
           : 0;
-      if (cameras != 2) {
+      if (cameras != 2 && !names_left_and_right(settings_path)) {
         QMessageBox::information(
             this,
             "Stitching Experiments",
@@ -21799,7 +21853,7 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
   YAML::Node config;
   const auto load_locked_config = [&]() {
     config = YAML::Node();
-    if (initialize_only && fs::symlink_status(config_path).type() != fs::file_type::not_found) {
+    if (initialize_only && has_saved_preset(config_path)) {
       const QString error =
           "This recording's settings were saved by another operation. Reload the game before opening Stitching Experiments.";
       if (validation_error)

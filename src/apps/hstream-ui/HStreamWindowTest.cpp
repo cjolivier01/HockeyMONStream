@@ -18034,6 +18034,133 @@ bool test_fresh_stitching_experiments() {
   return true;
 }
 
+// First use of Stitching Experiments is a game whose operator has saved no preset. Adding recordings
+// under Left and Right writes their roles into the game's settings file, and an import that had to copy
+// a recording writes down what it copied: neither is a preset, and a game with one is still refused.
+bool test_first_use_after_imports() {
+  for (const QString& scenario : {QString("explicit-roles"), QString("left-only"), QString("copied-auto")}) {
+    const QString game_name = "experiment-first-open-after-" + scenario;
+    const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+    QTemporaryDir source_root;
+    const QString first_source = QDir(source_root.path()).filePath("first/GX010001.MP4");
+    const QString second_source = QDir(source_root.path()).filePath("second/GX010002.MP4");
+    if (!source_root.isValid() || !QDir().mkpath(game_directory) || !QDir().mkpath(source_root.path() + "/first") ||
+        !QDir().mkpath(source_root.path() + "/second") || !write_fake_video(first_source) ||
+        !write_fake_video(second_source))
+      return false;
+    HStreamWindow window;
+    if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+      return false;
+    window.resize(1440, 1000);
+    window.show();
+    auto* experiments = require_child<QPushButton>(&window, "stitchingExperimentsButton");
+    auto* save = require_child<QPushButton>(&window, "savePresetButton");
+    auto* video_path = require_child<QLineEdit>(&window, "videoPathEdit");
+    auto* add = require_child<QPushButton>(&window, "addVideoButton");
+    auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+    if (!experiments || !save || !video_path || !add || !cp)
+      return false;
+    window.openGame(game_name, false, false);
+    const auto import = [&](const char* role, const QString& path) {
+      activate(require_child<QRadioButton>(&window, role));
+      video_path->setText(path);
+      activate(add);
+    };
+    if (scenario == "copied-auto") {
+      ::setenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY", "1", 1);
+      import("videoRole_auto", first_source);
+      import("videoRole_auto", second_source);
+      ::unsetenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY");
+    } else {
+      import("videoRole_left", first_source);
+      if (scenario == "explicit-roles")
+        import("videoRole_right", second_source);
+    }
+    const QString config_path = game_directory + "/_hockeymon/config.yaml";
+    QFile imported_file(config_path);
+    if (!expect(imported_file.open(QIODevice::ReadOnly), "The import must have written the game's settings file")) {
+      std::cerr << scenario.toStdString() << '\n' << window.logText().toStdString() << '\n';
+      return false;
+    }
+    const QByteArray imported = imported_file.readAll();
+    imported_file.close();
+    // Not const: a key that is not there has no size to ask for in a const document.
+    YAML::Node written = YAML::Load(imported.toStdString());
+    const bool roles = written["hstream_ui"]["video_roles"]["left"].size() == 1 &&
+        written["hstream_ui"]["video_roles"]["right"].size() == (scenario == "explicit-roles" ? 1u : 0u);
+    const bool copies = written["hstream_ui"]["copied_imports"].size() == 2;
+    if (!expect(
+            (scenario == "copied-auto" ? copies : roles) && !written["stitching"].IsDefined() &&
+                !written["hstream_ui"]["stitching_calibration"].IsDefined(),
+            "The import must have written its roles or its copies, and no setting")) {
+      std::cerr << scenario.toStdString() << '\n' << imported.toStdString() << '\n';
+      return false;
+    }
+    cp->setValue(350);
+    QString message;
+    QTimer dismiss_messages;
+    QObject::connect(&dismiss_messages, &QTimer::timeout, [&]() {
+      if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+        message = box->text();
+        box->accept();
+      }
+    });
+    dismiss_messages.start(10);
+    activate(experiments);
+    auto* dialog = window.findChild<QDialog*>("stitchingExperimentDialog");
+    const auto saved_now = [&] {
+      QFile file(config_path);
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    if (scenario == "left-only") {
+      if (!expect(
+              !dialog && message.contains("two source cameras") && saved_now() == imported,
+              "One camera must be asked for the other, with nothing saved"))
+        return false;
+      continue;
+    }
+    if (!expect(
+            dialog && message.isEmpty(),
+            "The first press after an import with nothing saved must open Stitching Experiments")) {
+      std::cerr << scenario.toStdString() << '\n'
+                << message.toStdString() << '\n'
+                << window.logText().toStdString() << '\n';
+      return false;
+    }
+    YAML::Node preset = YAML::Load(saved_now().toStdString());
+    if (!expect(
+            preset["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 350 &&
+                preset["stitching"]["calibration_frame_count"].IsDefined() &&
+                window.logText().contains("Initialized _hockeymon/config.yaml") && !save->isEnabled(),
+            "The first use must save the displayed settings as the game's first preset and leave nothing to save") ||
+        !expect(
+            scenario == "copied-auto"
+                ? preset["hstream_ui"]["copied_imports"].size() == 2
+                : YAML::Dump(preset["hstream_ui"]["video_roles"]) == YAML::Dump(written["hstream_ui"]["video_roles"]),
+            "The first preset must keep what the import wrote")) {
+      std::cerr << scenario.toStdString() << '\n' << saved_now().toStdString() << '\n';
+      return false;
+    }
+    QPointer<QDialog> closed(dialog);
+    window.close();
+    if (!expect(QTest::qWaitFor([&] { return closed.isNull(); }, 5000), "The experiment dialog must close"))
+      return false;
+    // The game has a preset now: a later unsaved control is refused as for any saved game.
+    const QByteArray first_preset = saved_now();
+    cp->setValue(520);
+    message.clear();
+    activate(experiments);
+    if (!expect(
+            !window.findChild<QDialog*>("stitchingExperimentDialog") && message.contains("Save the current preset") &&
+                saved_now() == first_preset,
+            "A game with a preset must still be refused over unsaved controls, with nothing saved"))
+      return false;
+    if (!expect(window.close() && !window.isVisible(), "The window must close after the refusal"))
+      return false;
+  }
+  return true;
+}
+
 // A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
 // window where nothing was folded. Rendering folds every drawer, and that tab's splitter has no layout yet.
 bool test_unshown_preview_tab_drawer() {
@@ -28010,7 +28137,7 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_GAME_HISTORY_ONLY"))
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
-    return test_fresh_stitching_experiments() ? 0 : 1;
+    return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
     return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
@@ -28312,6 +28439,10 @@ int main(int argc, char** argv) {
       !test_control_point_limit_precedence() || !test_preset_reload_with_missing_tracker() ||
       !test_fresh_stitching_experiments() || !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
+  if (!test_first_use_after_imports()) {
+    std::cerr << "test_first_use_after_imports failed\n";
+    return 1;
+  }
   if (!test_unshown_preview_tab_drawer()) {
     std::cerr << "test_unshown_preview_tab_drawer failed\n";
     return 1;
