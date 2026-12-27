@@ -716,6 +716,18 @@ int main() {
           chosen_detector_memory.config()["pipeline"]["primary-gie"]["batch-size"].as<int>() == 1,
       "The low-memory profile must keep a bundled detector file that a layer above the structural file names");
 
+  // The question is asked with the detector's path as the pipeline has it, directory and all. The answer is a
+  // file beside the one asked about: a bundled detector's file in a directory gets the profile's file there.
+  hm::Configurator placed_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+  YAML::Node placed_detector_fixture = memory_profile_fixture();
+  placed_detector_fixture["pipeline"]["primary-gie"]["config-file"] = "detectors/config_infer_yolov8_hockey.yaml";
+  hm::ConfiguratorTestAccess::set_config(&placed_detector_memory, placed_detector_fixture);
+  ok &= expect(
+      hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&placed_detector_memory, 8 * kGiB).ok() &&
+          placed_detector_memory.config()["pipeline"]["primary-gie"]["config-file"].as<std::string>() ==
+              "detectors/config_infer_yolov8_hockey_fp16.yaml",
+      "The low-memory profile's detector file must stand in the directory of the bundled file it replaces");
+
   hm::Configurator custom_engine_memory("", "", hm::Configurator::kUseConfigFileGpu);
   hm::ConfiguratorTestAccess::set_config(&custom_engine_memory, memory_profile_fixture());
   ok &= expect(

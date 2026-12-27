@@ -14,9 +14,11 @@ No launch builds an engine, fetches a model or plays a picture. A detector's mod
 they are an ONNX model: the preparation stages it and names the engine DeepStream would build, and the launch
 ends before its graph is made, at the player models. Their native builder is a script of this test, beside
 the program, which answers the one question the preparation asks before it fetches a model; the fetch then
-fails at once, because the launch is given a proxy that is not there. A host needs DeepStream's plugins and an
-NVIDIA device, and no game. A launch opens the device for a moment: the plugin scanner loads DeepStream's
-plugins, and the preparation asks the device's name. Where CUDA finds none the launches end at that question.
+fails at once, because the launch is given a proxy that is not there. A host needs DeepStream's plugins and a
+CUDA device that answers, and no game. Most launches open the device for a moment: GStreamer's plugin scanner,
+which each of them starts for its own registry, loads DeepStream's plugins and makes most of the opens, and a
+detector's preparation asks the device's name. Where CUDA finds no device the launches that prepare a detector
+end at that question, and the test fails.
 
 A launch finds its tree, and the builder, from where its program is. So a tree is made under TEST_TMPDIR, with
 a hard link to one copy of CLI where a Bazel output tree has the program, links to the build's own plugins and
