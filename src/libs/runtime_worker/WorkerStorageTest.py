@@ -9,6 +9,7 @@ and records what a pass asks about its entries.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -63,21 +64,48 @@ class WorkerStorageTest(WorkerTest):
     def test_commands_are_answered_while_a_storage_pass_is_slow(self):
         # 200 reads of 20 ms: one pass needs four seconds of the directory,
         # and the next begins a second after it. A pass that ran to its end
-        # before the loop went on would keep a command waiting that long.
-        environment = self.slow(200)
+        # before the loop went on would answer no command meanwhile. Commands
+        # are sent one after another until a pass has read every name of the
+        # directory, and each answer is noted in the shim's record of what
+        # the pass read: several answers lie between the first name and the
+        # last of that pass. No answer is timed. Between two looks for a
+        # command lie the loop's wait and one slice, under three polling
+        # intervals, but a busy computer makes a single answer a second late
+        # now and then, and a bound on the slowest one failed there.
+        asked = Path(self.temporary.name + ".asked")
+        self.addCleanup(lambda: asked.unlink(missing_ok=True))
+        entries = 200
+        environment = {**self.slow(entries), "HSTREAM_ASKED_LOG": str(asked)}
         self.start(environment=environment)
         task = self.launch("import time; time.sleep(100)")
-        slowest = 0.0
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            began = time.monotonic()
+
+        def reads():
+            # The record's whole lines, and where the pass read a name of the
+            # slow directory (its files have five digits for a name).
+            lines = asked.read_text().split("\n")[:-1] if asked.exists() else []
+            return lines, [
+                index for index, line in enumerate(lines) if re.fullmatch(r"read:[0-9]{5}", line)
+            ]
+
+        deadline = time.monotonic() + 60
+        while len(reads()[1]) < entries and time.monotonic() < deadline:
             state = self.call("poll", task=task)["result"]
-            slowest = max(slowest, time.monotonic() - began)
             self.assertIsNone(state["returncode"])
-        # Between two looks for a command lie the loop's wait and one slice of
-        # the pass: two polling intervals and one read, under three in all.
-        # Twenty allow a busy host, and are a quarter of one such pass.
-        self.assertLess(slowest, 20 * self.POLL)
+            with asked.open("a") as record:
+                record.write("answered\n")
+        lines, read = reads()
+        self.assertGreaterEqual(len(read), entries, "No storage pass read the directory")
+        first, last = read[0], read[entries - 1]
+        self.assertEqual(
+            len({lines[index] for index in read[:entries]}),
+            entries,
+            "The first reads are not one pass over the directory",
+        )
+        self.assertGreaterEqual(
+            lines[first:last].count("answered"),
+            5,
+            "A storage pass kept commands waiting until it had ended",
+        )
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
 
@@ -132,10 +160,12 @@ class WorkerStorageTest(WorkerTest):
         # The last lease was read within one iteration of being written and
         # found expired within one iteration of its timeout; an iteration is
         # two polling intervals and one read, and the task's guard looks for
-        # its signal once a polling interval: six in all. Twenty allow a busy
-        # host. A pass that did not return to the loop would take a minute.
+        # its signal once a polling interval: six in all, a third of a second.
+        # Five seconds allow a busy computer, where the task's own answer to
+        # its signal is late too. A pass that did not return to the loop
+        # would take a minute.
         self.assertGreaterEqual(retired - began, timeout)
-        self.assertLess(retired - written, timeout + 20 * self.POLL)
+        self.assertLess(retired - written, timeout + 5)
 
     def test_storage_over_its_bound_ends_the_session(self):
         self.request["limits"]["max_bytes"] = 1024 * 1024
@@ -182,12 +212,14 @@ class WorkerStorageTest(WorkerTest):
         # among them. On NFS the client first writes out what a task has
         # written to the file, so that one answer is as late as that takes;
         # it is also what puts those bytes on the file server once a pass,
-        # and a reader on another computer depends on it for a file its
-        # writer never synchronizes (a managed run's pipeline log). Asked for
-        # the type and the size alone the pass did not wait, and that log
-        # reached the other computer half a minute late. One computer's page
-        # cache hides the write-out, so this checks the question; that
-        # another NFS client then reads the bytes takes two computers.
+        # and a reader on another computer that follows a file its writer
+        # never synchronizes sees it only then (a managed run's pipeline log
+        # was one, until the finalizer synchronized it itself).
+        # Asked for the type and the size alone the pass did not wait, and
+        # such a file reached the other computer half a minute late. One
+        # computer's page cache hides the write-out, so this checks the
+        # question; that another NFS client then reads the bytes takes two
+        # computers.
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         (self.workspace / "written").write_bytes(b"x" * 4096)

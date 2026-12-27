@@ -193,14 +193,20 @@ most of its samples. A pass in slices lasts as long as its own calls and the
 commands answered between them: the controller made 25 calls during the pass
 of 15.1 s, and at most one during each of the long passes without the change.
 So a pass that no longer keeps a command waiting is not thereby short, and
-what depends on its question, the write-out of a managed run's log, comes no
-sooner in such seconds.
-`WorkerStorageTest.py` checks each bound above with a directory that a
-preloaded shim makes slow to read, that each pass asks for a file's times
-(the shim notes every name a read of a directory returns, so that one pass is
-told from the next), that a directory which answers as removed on a file
-server is passed over at each of the four calls that can meet it, and that a
-file a task is writing counts for what was written.
+what depends on its question, the write-out of a file a task appends to
+without synchronizing it, comes no sooner in such seconds. A managed run's log
+no longer depends on it.
+`WorkerStorageTest.py` runs sessions over a directory that a preloaded shim
+makes slow to read: commands go on being answered while one pass reads it, a
+lease that runs out during a pass ends the session, and the storage bound
+holds across the slices of a pass. The answers are counted between the first
+name and the last that the pass reads, and none is timed: on a busy computer a
+single answer is a second late now and then. The shim notes every name a read
+of a directory returns, which is how one pass is told from the next. The test
+also checks that each pass asks for a file's times, that a directory which
+answers as removed on a file server is passed over at each of the four calls
+that can meet it, and that a file a task is writing counts for what was
+written.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
