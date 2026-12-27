@@ -16,6 +16,8 @@ No launch plays a picture. Each names a recording that is not there, so it build
 the graph's first change of state, or sooner where the case is a factory that is not there. A host needs
 DeepStream's plugins and no game. A launch opens the host's NVIDIA device for a moment: the plugin scanner
 loads DeepStream's plugins, and the graph is taken towards PAUSED.
+The launch that prefers H.264 needs more of the device: the configurator asks the encoder for its limits
+there, and on a host whose device gives none that launch makes no pipeline and this test fails.
 
 A launch finds its tree from where its program is. So each kind of tree is made under TEST_TMPDIR, with a
 hard link to one copy of CLI where a Bazel output tree has the program, links to the build's own plugins
