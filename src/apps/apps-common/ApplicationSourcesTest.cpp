@@ -562,6 +562,19 @@ void CheckRecoverFromError() {
     Check(Restarts(sources, outcome, 1), "An error of an element no factory made is not its source's");
     Check(outcome.printed.empty(), "An element no factory made has a file's line");
   }
+  {
+    // A message that names no element. There is nothing to walk up from, so the index stays where
+    // the function began it, at the first source: with restarts that source is started again, as
+    // bus_callback()'s lines did where they stood, and no file's line is printed; without restarts
+    // the error is the run's.
+    Sources sources;
+    const Outcome with = Error(sources, nullptr, TRUE);
+    Check(Restarts(sources, with, 0), "An error that names no element does not start the first source again");
+    Check(with.printed.empty(), "An error that names no element has a file's line: " + with.printed);
+    Sources others;
+    const Outcome without = Error(others, nullptr, FALSE);
+    Check(TheRuns(others, without), "An error that names no element is recovered from without restarts");
+  }
 
   // Not a source's: nothing is printed, nothing is started again, and the error is the run's,
   // whatever the application says of restarts.
