@@ -925,6 +925,10 @@ struct ApplicationSourcesCallersTestAccess {
     Check(!Create(app.get()), "A high-bit-depth stitcher was made behind a mux that is not lossless");
     Check(Has(refused), "The stitcher was not refused for its mux: " + output);
     CheckAsked({"ForgetMux", "Element", "MuxIsLossless"}, "create_pipeline() with a high-bit-depth stitcher");
+    // The refusal ends the creation where it stands: the stitcher that was refused is not put into the pipeline.
+    Check(
+        app->pipeline.hmstitcher_bin.bin == nullptr || GST_OBJECT_PARENT(app->pipeline.hmstitcher_bin.bin) == nullptr,
+        "create_pipeline() went on with a stitcher that was refused for its mux");
     Destroy(app.get());
     Start(sources);
     side.lossless = TRUE;
