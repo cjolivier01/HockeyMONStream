@@ -172,7 +172,7 @@ class YoloLayerPluginCreator : public nvinfer1::IPluginCreator {
   nvinfer1::IPluginV2DynamicExt* createPlugin(
       const char* name,
       const nvinfer1::PluginFieldCollection* fc) noexcept override {
-    std::cerr << "YoloLayerPluginCreator::getFieldNames is not implemented";
+    std::cerr << "YoloLayerPluginCreator::getFieldNames is not implemented\n";
     return nullptr;
   }
 

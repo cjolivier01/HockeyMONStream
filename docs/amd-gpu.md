@@ -379,7 +379,7 @@ structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
 parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
 six helpers, ten builders of the sample's bins, which make their elements by
 name, and the cloud messages' parser. The fourth keeps the library's name and
-NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+NVIDIA's sources, and a ROCm build leaves it out. Of the SDK the two
 compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
 pinned batch library has. Four NVIDIA-only libraries also have a target beside
 them that a ROCm build can name, for the header a shared file takes from
@@ -398,6 +398,19 @@ run on both backends now. Since
 a fifth NVIDIA-only library has such a target,
 `//src/libs/common:tensorrt_gpu_identity_headers` for `TensorRtGpuIdentity.h`,
 which `tensorrt_gpu_identity_headers_test` includes on both backends.
+
+Since
+[unit 15 of the plan](gpu-backend-one-application-plan.md#unit-15-the-factory-table)
+two libraries a ROCm build compiles ask the factory table, `FactoryTable.h`,
+for a factory's name where they named NVIDIA's: `deepstream_apps_bins` for
+the converter of a configuration that names none, and `player_analytics_bin`
+for the analytics element. A program links one side of that table, and no
+AMD side exists. A ROCm program that reaches one of the two callers, or that
+links one of the two libraries as a shared object, as a test does, has to
+define the entry the library asks, or its link stops at an undefined
+`hm::factories` function: `deepstream_apps_parts_test`,
+`player_analytics_bin_test` and `application_header_test` define theirs, as
+test code, and nothing a ROCm build ships links either library.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.

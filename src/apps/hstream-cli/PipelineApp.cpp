@@ -74,14 +74,15 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveOutputEpoch.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gstreamer-1.0/gst/gstelement.h>
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/wireless/StreamControl.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 
 #include <gst-nvevent.h>
-#include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
 #include <gst/video/video.h>
 #include <gst/video/videooverlay.h>
@@ -680,7 +681,7 @@ bool manages_its_own_window(GstElement* sink) {
   }
   GstElementFactory* factory = gst_element_get_factory(sink);
   return factory != nullptr &&
-      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), NVDS_ELEM_SINK_3D) == 0;
+      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), hm::factories::SinkWithItsOwnWindow()) == 0;
 }
 
 bool pipeline_waiting_for_user_input(AppCtx* context) {
@@ -704,26 +705,8 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       });
   NvDsSinkBin* video_output = nullptr;
   for (auto& instance : app.pipeline.instance_bins) {
-    if (!instance.hmaudio_bin.bin)
-      continue;
-    auto* iterator = gst_bin_iterate_recurse(GST_BIN(instance.hmaudio_bin.bin));
-    GValue item = G_VALUE_INIT;
-    while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-      auto* element = GST_ELEMENT(g_value_get_object(&item));
-      if (GST_IS_AUDIO_BASE_SINK(element)) {
-        audio_sinks.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      auto* factory = gst_element_get_factory(element);
-      if (private_web && factory &&
-          std::string(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))) == "opusenc") {
-        audio_transports.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      g_value_reset(&item);
-    }
-    g_value_unset(&item);
-    gst_iterator_free(iterator);
+    if (hmaudio_bin_paced_outputs(&instance.hmaudio_bin, private_web, &audio_sinks, &audio_transports))
+      video_output = &instance.sink_bin;
   }
   const auto release_audio = absl::MakeCleanup([&] {
     for (auto* sink : audio_sinks)
@@ -733,11 +716,11 @@ absl::Status configure_paced_local_playback(HmApp& app) {
   });
   if (audio_sinks.empty() && audio_transports.empty())
     return absl::OkStatus();
-  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !video_output->tee)
+  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !sink_bin_tee(video_output))
     return absl::FailedPreconditionError("Paced playback requires one source-correlated monitor and browser track");
   hm::gst::PacedPlaybackSettings settings;
   HM_ASSIGN_OR_RETURN(settings, hm::gst::ReadPacedPlaybackSettings(app.configurator().config()));
-  auto* ingress = gst_element_get_static_pad(video_output->tee, "sink");
+  auto* ingress = gst_element_get_static_pad(sink_bin_tee(video_output), "sink");
   auto owner = hm::gst::PacedPlayback::Create(app.pipeline.pipeline, ingress, settings);
   if (ingress)
     gst_object_unref(ingress);
@@ -745,23 +728,24 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       (!audio_transports.empty() && !owner->AttachAudioTransport(audio_transports.front())))
     return absl::InternalError("Could not attach shared paced audio/video presentation");
   if (!audio_transports.empty()) {
-    auto* clock_sink = gst_bin_get_by_name(GST_BIN(video_output->bin), "playback_clock");
+    auto* clock_sink = gst_bin_get_by_name(GST_BIN(sink_bin_element(video_output)), "playback_clock");
     const bool attached = clock_sink && owner->AttachVideoSink(clock_sink, settings.preview_frames);
     if (clock_sink)
       gst_object_unref(clock_sink);
     if (!attached)
       return absl::InternalError("Could not attach the shared browser playback clock");
   }
-  for (auto& branch : video_output->sub_bins) {
-    if (!branch.sink || !GST_IS_BASE_SINK(branch.sink))
+  for (guint branch = 0; branch < MAX_SINK_BINS; ++branch) {
+    GstElement* const sink = sink_bin_branch_sink(video_output, branch);
+    if (!sink || !GST_IS_BASE_SINK(sink))
       continue;
     gboolean synchronized = FALSE;
-    g_object_get(branch.sink, "sync", &synchronized, nullptr);
+    g_object_get(sink, "sync", &synchronized, nullptr);
     if (!synchronized)
       continue;
-    if (branch.queue)
+    if (GstElement* const queue = sink_bin_branch_queue(video_output, branch))
       g_object_set(
-          branch.queue,
+          queue,
           "leaky",
           0,
           "max-size-buffers",
@@ -771,7 +755,7 @@ absl::Status configure_paced_local_playback(HmApp& app) {
           "max-size-time",
           guint64{0},
           nullptr);
-    if (!owner->AttachVideoSink(branch.sink, settings.preview_frames))
+    if (!owner->AttachVideoSink(sink, settings.preview_frames))
       return absl::InternalError("Could not attach the paced Program video clock");
   }
   return absl::OkStatus();
@@ -789,7 +773,7 @@ absl::Status pause_pipeline_for_model_initialization(
     // The headless lifecycle test needs real preroll: ordinary fake sinks have
     // async disabled and would otherwise skip the initialization wait entirely.
     for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i) {
-      GstElement* sink = app_ctx->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+      GstElement* sink = sink_bin_branch_sink(&app_ctx->pipeline.instance_bins[0].sink_bin, i);
       if (sink && app_ctx->config.sink_bin_sub_bin_config[i].type == NV_DS_SINK_FAKE)
         g_object_set(G_OBJECT(sink), "async", TRUE, nullptr);
     }
@@ -2037,7 +2021,7 @@ absl::Status PipelineApplication::createPipelines(
       cleanup_stack.push([this] { int8_frame_sampler_.reset(); });
     }
     if (stitching_player_scan_output_) {
-      if (app_contexts.size() != 1 || !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled)
+      if (app_contexts.size() != 1 || !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin))
         return absl::InvalidArgumentError(
             "Player scanning requires one pipeline with exactly two URI-MULTIPLE cameras");
       hm::stitching::PlayerFrameSelectionSettings settings;
@@ -2066,7 +2050,7 @@ absl::Status PipelineApplication::createPipelines(
         stitcher_private_properties.end());
     const uint64_t initial_position_ns = initial_pipeline_position_ns(app_contexts[i].get());
     if (app_contexts[i]->configurator().uses_calibration_position() && initial_position_ns != 0 &&
-        !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+        !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::FailedPreconditionError(
           "A nonzero calibration start requires exactly two URI-MULTIPLE camera sources so calibration can be "
           "positioned before preroll");
@@ -2075,7 +2059,7 @@ absl::Status PipelineApplication::createPipelines(
         app_contexts[i]->configurator().prepare_initial_pipeline_position(
             app_contexts[i]->pipeline, app_contexts[i]->config, initial_position_ns));
     bound_playback_frames(app_contexts[i].get());
-    if (app_contexts[i]->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
+    if (hm::sources::InitialOffsetsConfigured(&app_contexts[i]->pipeline.multi_src_bin) &&
         !arm_uri_playlist_initial_seeks(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::InternalError("Failed to arm initial URI-playlist chapter seeks before preroll");
     }
@@ -4661,13 +4645,13 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
   // replaces, which does not complete without it: the flag only says what the start owed.
   const bool rewound = stitch_frame_rewound_contexts_.count(app) != 0;
   const bool calibrates = configurator.uses_calibration_position() && !rewound;
-  const NvDsSourceConfig* clock = sources.sub_bins[0].config;
-  if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
+  const auto clock = hm::sources::PairFrameRate(&sources);
+  if (!hm::sources::ExactPair(&sources) || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
       (!rewound && configurator.rink_mask_required()) || !clock)
     return;
   const uint64_t clip_ns = clip_length_ns();
   const uint64_t length_ns = clip_ns ? clip_ns : time_limit_ns_;
-  const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
+  const auto frames = hm::media::ClipFrameCount(length_ns, clock->numerator, clock->denominator);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
 }
@@ -4708,7 +4692,7 @@ uint64_t PipelineApplication::playback_horizon_ns(AppCtx* app_ctx) const {
   source_durations.reserve(app_ctx->config.num_source_sub_bins);
   guint enabled_uri_sources = 0;
   const bool stitched_output = app_ctx->config.hmsticher_config.enable;
-  const bool exact_paired_sources = app_ctx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled;
+  const bool exact_paired_sources = hm::sources::ExactPair(&app_ctx->pipeline.multi_src_bin);
   for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i) {
     const NvDsSourceConfig& source_config = app_ctx->config.multi_source_config[i];
     if (!source_config.enable ||
@@ -4784,7 +4768,7 @@ hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx
     // absolute source seek (e.g. 09:42), before even one inferred frame exists.
     // The observer's relative timeline is the sole scan progress authority.
     processed_ns = player_frame_scan_->progress().elapsed_ns.value_or(GST_CLOCK_TIME_NONE);
-  } else if (time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) {
+  } else if (time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) {
     // A position query can report an audio sink's clock or an upstream chapter
     // offset even before the first picture. Use completed output for playlists.
     processed_ns = observed_playback_position_ns(app_ctx->index);
@@ -5931,20 +5915,7 @@ bool PipelineApplication::set_render_audio_muted_runtime(bool muted) {
       continue;
     }
     for (size_t instance_id = 0; instance_id < MAX_SOURCE_BINS; ++instance_id) {
-      GstElement* hmaudio_bin = app->pipeline.instance_bins[instance_id].hmaudio_bin.bin;
-      if (!hmaudio_bin) {
-        continue;
-      }
-      for (size_t sink_id = 0; sink_id < MAX_SINK_BINS; ++sink_id) {
-        const std::string element_name = "hmaudio_render_sink" + std::to_string(sink_id) + "_volume";
-        GstElement* volume = gst_bin_get_by_name(GST_BIN(hmaudio_bin), element_name.c_str());
-        if (!volume) {
-          continue;
-        }
-        g_object_set(G_OBJECT(volume), "mute", muted ? TRUE : FALSE, nullptr);
-        gst_object_unref(volume);
-        ++updated;
-      }
+      updated += hmaudio_bin_set_render_muted(&app->pipeline.instance_bins[instance_id].hmaudio_bin, muted);
     }
   }
   if (updated == 0) {
@@ -8403,12 +8374,7 @@ void PipelineApplication::handle_bus_message_static(AppCtx* app_ctx, GstMessage*
 
 void PipelineApplication::position_initial_sources_if_ready(AppCtx* app_ctx) {
   auto& sources = app_ctx->pipeline.multi_src_bin;
-  if (!sources.uri_playlist_barrier_initialized)
-    return;
-  g_mutex_lock(&sources.uri_playlist_barrier_mutex);
-  const bool pending = sources.uri_playlist_initial_seek_pending;
-  g_mutex_unlock(&sources.uri_playlist_barrier_mutex);
-  if (!pending || !seek_uri_playlist_initial_positions(&sources))
+  if (!hm::sources::InitialSeekPending(&sources) || !seek_uri_playlist_initial_positions(&sources))
     return;
   const guint64 fallback_ns = uri_playlist_initial_seek_fallback_ns(&sources);
   if (runtime_seek_pending_ && runtime_seek_pending_->app_ctx == app_ctx &&
@@ -9760,7 +9726,8 @@ void PipelineApplication::observe_processed_output(
       gst_structure_free(structure);
     }
   }
-  if ((time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) && batch_meta && !player_frame_scan_ &&
+  if ((time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) && batch_meta &&
+      !player_frame_scan_ &&
       hm::pipeline_internal::stitch_frame_should_account_playback(stitching_calibration_blocks_playback_accounting())) {
     uint64_t processed_ns = GST_CLOCK_TIME_NONE;
     {
@@ -10308,7 +10275,7 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   if (player_drawing_layers_)
     apply_player_drawing_layers(*player_drawing_layers_);
   for (i = 0; i < app_ctx_ptr->config.num_sink_sub_bins; i++) {
-    GstElement* sink = app_ctx_ptr->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+    GstElement* sink = sink_bin_branch_sink(&app_ctx_ptr->pipeline.instance_bins[0].sink_bin, i);
     if (!GST_IS_VIDEO_OVERLAY(sink) || manages_its_own_window(sink))
       continue;
     gst_video_overlay_set_window_handle(
@@ -10527,9 +10494,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // waiting for video paced by the same clock. Reset only the lightweight
   // audio branches to READY so their ring buffers start a fresh sample epoch.
   for (auto& instance : app->pipeline.instance_bins) {
-    if (instance.hmaudio_bin.bin &&
-        (gst_element_set_state(instance.hmaudio_bin.bin, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE ||
-         !gst_element_sync_state_with_parent(instance.hmaudio_bin.bin)))
+    if (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin))
       return FALSE;
   }
   for (const auto& link : links) {
@@ -10857,6 +10822,8 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  // Before any thread: a line of this process reaches its log whole.
+  const hm::WholeLineStreams whole_lines;
   if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
     std::cout << hm::application::BackendName() << "\n";
     return 0;

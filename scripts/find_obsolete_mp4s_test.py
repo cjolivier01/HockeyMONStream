@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 
-from find_obsolete_mp4s import cleanup_targets, find_obsolete_mp4s, remove_obsolete, symlink_plex_programs
+from find_obsolete_mp4s import (TELEMETRY_RE, cleanup_targets, find_obsolete_mp4s, generation_stem, remove_obsolete,
+                                symlink_plex_programs)
 
 
 class PlexLinksTest(unittest.TestCase):
@@ -70,6 +71,42 @@ class PlexLinksTest(unittest.TestCase):
         result = self.run_cli('--dry-run')
         self.assertIn(str(sidecar.relative_to(self.root)), result.stderr)
         self.assertTrue(all(path.exists() for path in (old, sidecar, current, source)))
+
+    def test_a_planned_runs_label_stands_behind_one_dash(self):
+        # A run that planned its camera publishes `-lookahead-N`, or `-lookahead_label-N` with a label of its own:
+        # its files count in the game's one series of numbers, and its newest video gets a link of its own.
+        followed = self.video('game/game-program_8k_output-with-audio-19.mp4')
+        older = self.video('game/game-program_8k_output-with-audio-lookahead-18.mp4')
+        planned = self.video('game/game-program_8k_output-with-audio-lookahead-20.mp4')
+        labelled = self.video('game/game-program_8k_output-with-audio-lookahead_trial_2-21.mp4')
+        typed = self.video('game/game-program_8k_output-with-audio--lookahead-17.mp4')
+        other = self.video('game/game-program_8k_output-with-audio-trial-99.mp4')
+        older_db = self.video('game/game_telemetry-lookahead-18.db')
+        followed_db = self.video('game/game_telemetry-19.db')
+        planned_db = self.video('game/game_telemetry-lookahead_trial_2-21.db')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)),
+                         {followed, older, planned, typed, older_db, followed_db})
+        self.assertEqual(successors[older], labelled)
+        self.assertEqual(successors[older_db], planned_db)
+        self.assertEqual(successors[followed_db], planned_db)
+        expected = {'game.mp4': followed, 'game-lookahead.mp4': planned, 'game-lookahead_trial_2.mp4': labelled,
+                    'game--lookahead.mp4': typed}
+        self.assertEqual(symlink_plex_programs(self.root, self.plex), set(expected.values()))
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, expected)
+        # One dash before any other word is no label: that file is none of the game's exports.
+        self.assertTrue(other.is_file())
+        self.assertNotIn(other, set(find_obsolete_mp4s(self.root)))
+        # A planned run's database is the same kind of file as any other of its game: its label goes out of the
+        # stem with its number. A game whose id ends in the word keeps its id.
+        stems = {name: generation_stem(TELEMETRY_RE.fullmatch(name)) for name in (
+            'game_telemetry-7.db', 'game_telemetry-lookahead-18.db', 'game_telemetry-lookahead_trial_2-21.db',
+            'game_telemetry--trial-9.db', 'a-lookahead_telemetry-3.db')}
+        self.assertEqual(stems, {
+            'game_telemetry-7.db': 'game_telemetry.db', 'game_telemetry-lookahead-18.db': 'game_telemetry.db',
+            'game_telemetry-lookahead_trial_2-21.db': 'game_telemetry.db',
+            'game_telemetry--trial-9.db': 'game_telemetry.db',
+            'a-lookahead_telemetry-3.db': 'a-lookahead_telemetry.db'})
 
     def test_game_named_database_generations_and_legacy_recordings(self):
         legacy = self.video('game/hstream_telemetry-2.db')

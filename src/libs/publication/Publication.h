@@ -43,8 +43,8 @@ void RequireTelemetry(bool required);
 // Freeze the resolved label before registering outputs; retries retain it in the manifest.
 void SetOutputLabel(const std::string& label);
 // A run whose Program camera is planned over the recording it replays says so: the play tracker does, when it
-// starts with the plan's switch. Its published names carry `lookahead` in their label (`output_label::Planned`)
-// under the game's next number, as any run's.
+// starts with the plan's switch. Its published names carry `-lookahead`, or `-lookahead_label` with the run's own
+// label (`output_label::Published`), under the game's next number, as any run's.
 void SetCameraPlanned();
 void CompletePipeline(bool success, int64_t start_time_ms);
 
