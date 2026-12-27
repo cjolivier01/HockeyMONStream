@@ -8,17 +8,21 @@
 // factory's is the launch's own status and leaves no session; when the rink map is configured, with what;
 // that the capability the application publishes is the session's answer, under the session's identity;
 // that a launch that fails after the session was made stops the session before it destroys it; what a
-// route request, an overlay selection, an overlay query and a drawing selection ask of the session; what a
-// Program graph's capability publishes beside the session's answer; which requests the application refuses
-// as stale, without a session or for another session's identity; what it answers a rotation's hooks with;
-// and when a seek may run.
+// route request, an overlay selection, an overlay query and a drawing selection ask of the session; that an
+// overlay query's refresh comes after its answer and under the query's own identity, a stale query's too;
+// what a Program graph's capability publishes beside the session's answer; which requests the application
+// refuses as stale, without a session, for another session's identity or at another stage; what it answers
+// where no session is held, during a reconstruction and under a session that is not available; that a
+// camera change and a scoreboard change ask the session whether they may run; that stopping a pipeline
+// stops the session; what it answers a rotation's hooks with; and when a seek may run.
 //
 // The application's test library holds NVIDIA's side of the factory too. The definition below is the
 // program's own and is found first, as the seam functions of application_limit_length_test are. The first
 // check fails if it was not the one called.
 //
-// No graph is built: what the application asks of a session around a graph (attaching it, a seek's four
-// steps, a rotation that is applied) takes a pipeline on the GPU.
+// No graph of the application's is built: what the application asks of a session around a graph (attaching
+// it, a seek's four steps, a rotation that is applied) takes a pipeline on the GPU. Three cases hand the
+// application a pipeline of their own that never plays: two an empty one, one a stand-in for the cropper.
 //
 // It also holds, where it is compiled, that PipelineApp.h defines none of NVIDIA's session's types.
 //
@@ -112,6 +116,37 @@ std::string text(const Session& session) {
   return session.run + "/" + std::to_string(session.stage) + "/" + std::to_string(session.topology);
 }
 
+// A stand-in for the Program cropper, for the scoreboard's commands: one string property, kept.
+struct StandInCropper {
+  GstElement element;
+};
+struct StandInCropperClass {
+  GstElementClass element;
+};
+G_DEFINE_TYPE(StandInCropper, stand_in_cropper, GST_TYPE_ELEMENT)
+std::string cropper_position = "upper-left";
+void cropper_set(GObject*, guint, const GValue* value, GParamSpec*) {
+  const char* position = g_value_get_string(value);
+  cropper_position = position ? position : "";
+}
+void cropper_get(GObject*, guint, GValue* value, GParamSpec*) {
+  g_value_set_string(value, cropper_position.c_str());
+}
+void stand_in_cropper_class_init(StandInCropperClass* type) {
+  auto* object = G_OBJECT_CLASS(type);
+  object->set_property = cropper_set;
+  object->get_property = cropper_get;
+  g_object_class_install_property(
+      object,
+      1,
+      g_param_spec_string("scoreboard-position", "scoreboard-position", "", "upper-left", G_PARAM_READWRITE));
+  gst_element_class_set_static_metadata(GST_ELEMENT_CLASS(type), "stand-in cropper", "Generic", "No data", "HStream");
+}
+void stand_in_cropper_init(StandInCropper*) {}
+
+// Whether the answer to an overlay query had been printed when the session was asked to refresh.
+bool refresh_saw_answer = false;
+
 // What the stand-in sessions were asked, in order, and what they answer.
 std::vector<std::string> asked;
 std::string block_reason;
@@ -150,6 +185,7 @@ class StandInSession final : public hm::preview::BrowserSession {
         " rink=" + std::to_string(selection.rink) + " generation=" + std::to_string(generation));
   }
   void RefreshOverlayStatus(const Session& session) override {
+    refresh_saw_answer = printed.find("HSTREAM_PREVIEW_OVERLAY_STATE ") != std::string::npos;
     asked.push_back("RefreshOverlayStatus " + text(session));
   }
   void RetireCallbacks() override {
@@ -908,9 +944,11 @@ struct PipelineSeekAdmissionTestAccess {
 
     printed.clear();
     asked.clear();
+    refresh_saw_answer = false;
     const bool queried = fixture.application.handle_runtime_command_line(
         "preview-overlays-query {" + identity + ",\"requestId\":\"query-1\"}");
     const std::string query_asked = joined();
+    const bool query_answered_first = refresh_saw_answer;
 
     printed.clear();
     asked.clear();
@@ -943,8 +981,340 @@ struct PipelineSeekAdmissionTestAccess {
         query_asked,
         std::string("MutationBlockReason | RefreshOverlayStatus ") + kRun + "/0/5",
         "an overlay query refreshes the status under the request's identity");
+    expect(query_answered_first, "an overlay query is answered before the session is asked to refresh");
     expect(drawn, "a drawing selection reaches the session");
     expect_equal(drawing_asked, "SetPlayerDrawingLayers 6", "a drawing selection sets the session's layers");
+  }
+
+  // Requests where no session is held: answered, and nothing is asked of a session that is not there.
+  static void CheckRequestsWithoutSession(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "no-session");
+    fixture.application.inspector_topology_generation_ = 5;
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    const std::string identity = std::string("\"version\":1,\"run\":\"") + kRun + "\",\"stage\":0,\"topology\":\"5\"";
+    const GPrintFunc previous = g_set_print_handler(capture);
+    printed.clear();
+    const bool selected = fixture.application.handle_runtime_command_line(
+        "preview-overlays {" + identity +
+        ",\"requestId\":\"overlay-1\",\"generation\":\"3\",\"players\":true,\"play\":false,\"rink\":true}");
+    const std::string selection_reply = record_line("HSTREAM_PREVIEW_OVERLAY_STATE");
+    printed.clear();
+    const bool queried = fixture.application.handle_runtime_command_line(
+        "preview-overlays-query {" + identity + ",\"requestId\":\"query-1\"}");
+    const std::string query_reply = record_line("HSTREAM_PREVIEW_OVERLAY_STATE");
+    printed.clear();
+    const bool routed = fixture.application.handle_runtime_command_line(
+        "preview-route {" + identity + ",\"requestId\":\"route-1\",\"operation\":\"2\",\"channel\":\"stitched\"}");
+    const std::string route_reply = record_line("HSTREAM_PREVIEW_ROUTE");
+    g_set_print_handler(previous);
+    expect(
+        selected && selection_reply.find("\"reason\":\"selectable-preview-unavailable\"") != std::string::npos,
+        "without a session an overlay selection is answered as unavailable: " + selection_reply);
+    expect(
+        queried && query_reply.find("\"reason\":\"selectable-preview-unavailable\"") != std::string::npos,
+        "without a session an overlay query is answered as unavailable: " + query_reply);
+    expect(
+        routed && route_reply.find("selectable-preview-unavailable") != std::string::npos,
+        "without a session a route request is answered as unavailable: " + route_reply);
+    expect(
+        !fixture.application.apply_player_drawing_layers(6),
+        "without a session or a desktop sink no drawing layers are applied");
+    // A paused picture without a session and without a window: nothing is asked, and nothing is held.
+    g_setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", games.c_str(), TRUE);
+    fixture.application.process_pause_active_ = true;
+    fixture.application.process_pause_generation_ = 3;
+    (void)fixture.application.publish_paused_layout_frame(3);
+    g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    expect_equal(joined(), "", "without a session nothing is asked of one");
+    // Stopping a pipeline where no session is held.
+    GstElement* pipeline = gst_pipeline_new("never-played");
+    fixture.context->pipeline.pipeline = pipeline;
+    const absl::Status stopped = fixture.application.stopPipeline(fixture.context);
+    fixture.context->pipeline.pipeline = nullptr;
+    gst_object_unref(pipeline);
+    expect(stopped.ok(), "a pipeline that never played is stopped without a session: " + stopped.ToString());
+    fixture.application.stage_app_contexts_.clear();
+  }
+
+  // A session that is held: stopping a pipeline stops it; an overlay state that leaves the sinks alone sets
+  // no overlays; a paused picture without a browser's request is asked for without a sequence.
+  static void CheckStopProducersAndUnnamedPicture(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "held");
+    expect(fixture.Prepare().ok(), "a session is prepared");
+    fixture.application.inspector_topology_generation_ = 5;
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    GstElement* pipeline = gst_pipeline_new("never-played");
+    fixture.context->pipeline.pipeline = pipeline;
+    asked.clear();
+    const absl::Status stopped = fixture.application.stopPipeline(fixture.context);
+    const std::string stop_asked = joined();
+    fixture.context->pipeline.pipeline = nullptr;
+    gst_object_unref(pipeline);
+    expect(stopped.ok(), "a pipeline that never played is stopped: " + stopped.ToString());
+    expect_equal(stop_asked, "Stop", "stopping a pipeline stops the session");
+
+    asked.clear();
+    const bool producers_only = fixture.application.apply_preview_overlay_state({true, false, true}, false);
+    expect(producers_only, "an overlay state for the producers alone is applied");
+    expect_equal(
+        joined(), "selection", "an overlay state that leaves the sinks alone sets no overlays of the session");
+
+    g_setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", games.c_str(), TRUE);
+    fixture.application.process_pause_active_ = true;
+    fixture.application.process_pause_generation_ = 3;
+    asked.clear();
+    (void)fixture.application.publish_paused_layout_frame(3);
+    expect_equal(
+        joined(),
+        "PausedProgramFrame -",
+        "a paused picture nobody named is asked of the session without a sequence");
+    g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    fixture.application.stage_app_contexts_.clear();
+  }
+
+  // During a reconstruction, and under a session that is not available: an overlay request is answered as
+  // unavailable, and a query refreshes nothing.
+  static void CheckReconstructionAndUnavailableSession(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "reconstruction");
+    expect(fixture.Prepare().ok(), "a session is prepared");
+    fixture.application.inspector_topology_generation_ = 5;
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    const std::string identity = std::string("\"version\":1,\"run\":\"") + kRun + "\",\"stage\":0,\"topology\":\"5\"";
+    const std::string selection = "preview-overlays {" + identity +
+        ",\"requestId\":\"overlay-1\",\"generation\":\"3\",\"players\":true,\"play\":false,\"rink\":true}";
+    const GPrintFunc previous = g_set_print_handler(capture);
+    fixture.application.pipeline_recreation_active_.store(true);
+    printed.clear();
+    asked.clear();
+    fixture.application.handle_runtime_command_line(selection);
+    const std::string rebuilding_reply = record_line("HSTREAM_PREVIEW_OVERLAY_STATE");
+    const std::string rebuilding_asked = joined();
+    printed.clear();
+    asked.clear();
+    fixture.application.handle_runtime_command_line(
+        "preview-overlays-query {" + identity + ",\"requestId\":\"query-1\"}");
+    const std::string rebuilding_query_asked = joined();
+    fixture.application.pipeline_recreation_active_.store(false);
+
+    session_available = false;
+    printed.clear();
+    asked.clear();
+    fixture.application.handle_runtime_command_line(selection);
+    const std::string unavailable_reply = record_line("HSTREAM_PREVIEW_OVERLAY_STATE");
+    const std::string unavailable_asked = joined();
+    session_available = true;
+    g_set_print_handler(previous);
+    expect(
+        rebuilding_reply.find("\"reason\":\"selectable-preview-unavailable\"") != std::string::npos,
+        "during a reconstruction an overlay selection is answered as unavailable: " + rebuilding_reply);
+    expect_equal(rebuilding_asked, "", "during a reconstruction a selection asks nothing of the session");
+    expect_equal(rebuilding_query_asked, "", "during a reconstruction a query refreshes no status");
+    expect(
+        unavailable_reply.find("\"reason\":\"selectable-preview-unavailable\"") != std::string::npos,
+        "a session that is not available answers a selection as unavailable: " + unavailable_reply);
+    expect_equal(unavailable_asked, "MutationBlockReason", "and sets no overlays");
+    fixture.application.stage_app_contexts_.clear();
+  }
+
+  // A request of the session's own identity while the application is at another stage is stale.
+  static void CheckRequestsAtAnotherStage(const fs::path& games) {
+    const struct {
+      const char* command;
+      const char* record;
+      const char* rest;
+    } requests[] = {
+        {"web-camera-controls-query", "HSTREAM_WEB_CAMERA_CONTROLS", ""},
+        {"web-scoreboard", "HSTREAM_WEB_SCOREBOARD", ",\"action\":\"query\""},
+        {"web-player-drawing-query", "HSTREAM_WEB_PLAYER_DRAWING", ""},
+        {"preview-seek", "HSTREAM_PREVIEW_SEEK", ",\"positionNs\":\"0\""},
+    };
+    PipelineSeekAdmissionTestAccess fixture(games, "another-stage");
+    const auto baseline = hm::baseline_config::load();
+    expect(baseline.ok(), "the baseline is read: " + baseline.status().ToString());
+    if (baseline.ok()) {
+      const auto defaults = hm::tracking::ReadPlaytrackerControlValues(baseline->values);
+      if (defaults.ok())
+        fixture.application.web_camera_defaults_ = *defaults;
+    }
+    // The session's identity is stage 0 and topology 5. The application goes on to stage 1.
+    expect(fixture.Prepare().ok(), "a session is prepared");
+    fixture.application.inspector_topology_generation_ = 5;
+    fixture.application.current_stage_ = 1;
+    const GPrintFunc previous = g_set_print_handler(capture);
+    for (const auto& request : requests) {
+      printed.clear();
+      asked.clear();
+      fixture.application.handle_runtime_command_line(
+          std::string(request.command) + " {\"version\":1,\"run\":\"" + kRun +
+          "\",\"stage\":0,\"topology\":\"5\",\"requestId\":\"8\"" + request.rest + "}");
+      const std::string reply = record_line(request.record);
+      expect(
+          reply.find("\"reason\":\"stale-session\"") != std::string::npos,
+          std::string(request.command) + " of the session's identity is stale at another stage: " + reply);
+      expect_equal(joined(), "", std::string(request.command) + ": at another stage nothing is asked of the session");
+    }
+    g_set_print_handler(previous);
+  }
+
+  // A camera change of a Program graph asks the session whether it may run, and is refused with its reason.
+  static void CheckBlockedCameraChange(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "camera-change");
+    fixture.application.stitching_calibration_only_ = FALSE;
+    g_setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "0", TRUE);
+    const absl::Status prepared = fixture.Prepare();
+    g_unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+    expect(prepared.ok(), "a Program session is prepared: " + prepared.ToString());
+    fixture.application.inspector_topology_generation_ = 5;
+    const auto baseline = hm::baseline_config::load();
+    expect(baseline.ok(), "the baseline is read: " + baseline.status().ToString());
+    if (!baseline.ok())
+      return;
+    const auto defaults = hm::tracking::ReadPlaytrackerControlValues(baseline->values);
+    expect(defaults.ok(), "the baseline's camera controls are read: " + defaults.status().ToString());
+    if (!defaults.ok())
+      return;
+    fixture.application.web_camera_defaults_ = *defaults;
+    fixture.application.web_camera_controls_ = *defaults;
+    // A request gives a control as a whole number, all but the oversized player's percentage, which has a
+    // range of its own: the first other control whose baseline value is whole, asked for at that value.
+    std::string control;
+    for (const auto& [id, value] : *defaults)
+      if (id != "Oversized_Player_Percent" && value == static_cast<double>(static_cast<long long>(value))) {
+        control = "\"" + id + "\":" + std::to_string(static_cast<long long>(value));
+        break;
+      }
+    expect(!control.empty(), "the baseline has a whole-numbered camera control");
+    const std::string change = std::string("web-camera-controls {\"version\":1,\"run\":\"") + kRun +
+        "\",\"stage\":0,\"topology\":\"5\",\"requestId\":\"9\",\"controls\":{" + control +
+        "},\"forceAllTargets\":false}";
+    const GPrintFunc previous = g_set_print_handler(capture);
+    const GPrintFunc previous_error = g_set_printerr_handler(capture_error);
+    printed.clear();
+    printed_errors.clear();
+    asked.clear();
+    block_reason = "preview-paused";
+    const bool taken = fixture.application.handle_runtime_command_line(change);
+    block_reason.clear();
+    g_set_printerr_handler(previous_error);
+    g_set_print_handler(previous);
+    const std::string reply = record_line("HSTREAM_WEB_CAMERA_CONTROLS");
+    expect(!taken, "a camera change the session blocks is refused: " + printed_errors);
+    expect(
+        reply.find("\"reason\":\"preview-paused\"") != std::string::npos,
+        "the session's reason refuses a camera change: " + reply);
+    expect_equal(joined(), "MutationBlockReason", "a camera change asks the session whether it may run");
+  }
+
+  // An overlay query of another identity than the session's: answered as stale, and the session is asked to
+  // refresh all the same, under the query's identity and not its own, after the answer was printed. What a
+  // session does with an identity that is not its own is the session's (BrowserSession.h).
+  static void CheckStaleOverlayQuery(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "stale-query");
+    expect(fixture.Prepare().ok(), "a session is prepared");
+    fixture.application.inspector_topology_generation_ = 5;
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    const GPrintFunc previous = g_set_print_handler(capture);
+    printed.clear();
+    asked.clear();
+    refresh_saw_answer = false;
+    fixture.application.handle_runtime_command_line(
+        std::string("preview-overlays-query {\"version\":1,\"run\":\"") + kRun +
+        "\",\"stage\":0,\"topology\":\"6\",\"requestId\":\"query-2\"}");
+    const std::string reply = record_line("HSTREAM_PREVIEW_OVERLAY_STATE");
+    g_set_print_handler(previous);
+    expect(
+        reply.find("\"reason\":\"stale-session\"") != std::string::npos,
+        "a query of another topology is stale: " + reply);
+    expect_equal(
+        joined(),
+        std::string("MutationBlockReason | RefreshOverlayStatus ") + kRun + "/0/6",
+        "the session is asked to refresh under the query's own identity");
+    expect(refresh_saw_answer, "the session is asked to refresh after the query's answer was printed");
+    fixture.application.stage_app_contexts_.clear();
+  }
+
+  // A seek where no session is held and the output is a local render sink: it goes on to the graph.
+  static void CheckLocalSeekWithoutSession(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "local-seek");
+    auto& config = fixture.context->config;
+    config.num_source_sub_bins = 1;
+    config.multi_source_config[0].enable = TRUE;
+    config.multi_source_config[0].type = NV_DS_SOURCE_URI;
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_DRM;
+    config.dsplaytracker_config.enable = FALSE;
+    fixture.application.enabled_sink_types_ = {{NV_DS_SINK_RENDER_DRM}};
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    expect(
+        fixture.application.runtime_seek_is_local_render_only(),
+        "a render sink is a local output where no session is held");
+    const GPrintFunc previous = g_set_print_handler(capture);
+    printed.clear();
+    const bool sought = fixture.application.seek_runtime(0, 6);
+    const std::string reply = record_line("HSTREAM_SEEK");
+    g_set_print_handler(previous);
+    expect(!sought, "a seek of a context without a graph is refused");
+    expect_equal(
+        reply,
+        "status=failed generation=6 reason=pipeline-unavailable",
+        "without a session a local seek goes on to the graph");
+    fixture.application.stage_app_contexts_.clear();
+  }
+
+  // A scoreboard change of a Program graph asks the session whether it may run: refused with the session's
+  // reason and nothing set; allowed, it sets the cropper's position.
+  static void CheckScoreboardChange(const fs::path& games) {
+    PipelineSeekAdmissionTestAccess fixture(games, "scoreboard-change");
+    fixture.application.stitching_calibration_only_ = FALSE;
+    g_setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "0", TRUE);
+    const absl::Status prepared = fixture.Prepare();
+    g_unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+    expect(prepared.ok(), "a Program session is prepared: " + prepared.ToString());
+    fixture.application.inspector_topology_generation_ = 5;
+    GstElement* pipeline = gst_pipeline_new("cropper-alone");
+    GstElement* cropper = GST_ELEMENT(g_object_new(stand_in_cropper_get_type(), "name", "playcropper0", nullptr));
+    gst_bin_add(GST_BIN(pipeline), cropper);
+    fixture.context->pipeline.pipeline = pipeline;
+    fixture.application.stage_app_contexts_[0] = {fixture.context};
+    cropper_position = "upper-left";
+    const std::string change = std::string("web-scoreboard {\"version\":1,\"run\":\"") + kRun +
+        "\",\"stage\":0,\"topology\":\"5\",\"requestId\":\"9\",\"action\":\"position\",\"position\":\"upper-right\"}";
+    const GPrintFunc previous = g_set_print_handler(capture);
+    const GPrintFunc previous_error = g_set_printerr_handler(capture_error);
+    printed.clear();
+    asked.clear();
+    block_reason = "preview-paused";
+    const bool blocked = fixture.application.handle_runtime_command_line(change);
+    const std::string blocked_reply = record_line("HSTREAM_WEB_SCOREBOARD");
+    const std::string blocked_asked = joined();
+    const std::string blocked_position = cropper_position;
+    block_reason.clear();
+    printed.clear();
+    printed_errors.clear();
+    asked.clear();
+    const bool allowed = fixture.application.handle_runtime_command_line(change);
+    const std::string allowed_reply = record_line("HSTREAM_WEB_SCOREBOARD");
+    const std::string allowed_asked = joined();
+    const std::string allowed_position = cropper_position;
+    const std::string allowed_errors = printed_errors;
+    g_set_printerr_handler(previous_error);
+    g_set_print_handler(previous);
+    fixture.application.stage_app_contexts_.clear();
+    fixture.context->pipeline.pipeline = nullptr;
+    gst_object_unref(pipeline);
+    expect(!blocked, "a scoreboard change the session blocks is refused");
+    expect(
+        blocked_reply.find("\"reason\":\"preview-paused\"") != std::string::npos,
+        "the session's reason refuses a scoreboard change: " + blocked_reply);
+    expect_equal(blocked_asked, "MutationBlockReason", "a scoreboard change asks the session whether it may run");
+    expect_equal(blocked_position, "upper-left", "a refused scoreboard change sets nothing");
+    expect(allowed, "a scoreboard change the session allows is taken: " + allowed_errors);
+    expect(
+        allowed_reply.find("\"status\":\"applied\"") != std::string::npos,
+        "a scoreboard change the session allows is applied: " + allowed_reply);
+    expect_equal(allowed_position, "upper-right", "an allowed scoreboard change reaches the cropper");
+    expect_equal(allowed_asked, "MutationBlockReason", "an allowed change asks the session once");
   }
 };
 
@@ -984,6 +1354,16 @@ int main(int argc, char** argv) {
       {"when a seek may run", &PipelineSeekAdmissionTestAccess::CheckSeekAdmission},
       {"the selector's phase and a paused picture",
        &PipelineSeekAdmissionTestAccess::CheckSelectorPhaseAndPausedPicture},
+      {"requests without a session", &PipelineSeekAdmissionTestAccess::CheckRequestsWithoutSession},
+      {"a stop, the producers alone and a picture nobody named",
+       &PipelineSeekAdmissionTestAccess::CheckStopProducersAndUnnamedPicture},
+      {"a reconstruction and a session that is not available",
+       &PipelineSeekAdmissionTestAccess::CheckReconstructionAndUnavailableSession},
+      {"requests at another stage", &PipelineSeekAdmissionTestAccess::CheckRequestsAtAnotherStage},
+      {"a camera change the session blocks", &PipelineSeekAdmissionTestAccess::CheckBlockedCameraChange},
+      {"an overlay query of another identity", &PipelineSeekAdmissionTestAccess::CheckStaleOverlayQuery},
+      {"a local seek without a session", &PipelineSeekAdmissionTestAccess::CheckLocalSeekWithoutSession},
+      {"a scoreboard change", &PipelineSeekAdmissionTestAccess::CheckScoreboardChange},
   };
   for (const auto& [name, check] : cases) {
     try {

@@ -1,17 +1,25 @@
-// NVIDIA's side of the browser session's seam, without a GPU.
+// NVIDIA's side of the browser session's seam. It needs no GPU.
 //
 // BrowserSession.h's factory is, on NVIDIA, WebPreviewSession::Prepare behind the interface's name. This test
-// asks the factory and holds: that each of Prepare's refusals comes back as Prepare gives it, in Prepare's
-// order; that what the factory gives is NVIDIA's session, made of what the factory was given (the graph's
-// sink, the resolved options, the identity and the channel a rebuilt graph opens on); what that session
-// answers through the interface before a graph stands; that Stop reports the transport once; and that
-// destroying the session through the interface gives the sink its fields back.
+// asks the factory and holds: that six of Prepare's nine refusals come back as Prepare gives them, in
+// Prepare's order (the options, the identity, the sinks' two, a capture plan that does not read, and an
+// encoder the target turns down, which is what the Jetson's encoder gets); that what the factory gives is
+// NVIDIA's session, made of what the factory was given (the graph's sink, the resolved options, the
+// identity and the channel a rebuilt graph opens on); what that session answers through the interface
+// before a graph stands; that Stop reports the transport once; and that destroying the session through the
+// interface gives the sink its fields back.
+//
+// The three refusals it does not give have no cause a caller can make: the preview's own elements not
+// registering, and the target turning down its frame admission or its first drain.
 //
 // The one argument it cannot see is the game's directory: the session reads it when it paints the rink's
 // mask, which takes a graph on the GPU.
 //
 // The session's target is built on two stand-ins that take the NVIDIA factory names it asks for, as the
-// target's own reset test does: nothing is started and nothing is encoded.
+// target's own reset test does: nothing is started and nothing is encoded. That is what "needs no GPU"
+// says, and no more. Where GStreamer has no plugin registry yet, gst_init starts its plugin scanner, which
+// opens the NVIDIA device on a host that has one. With the caller's registry, as `bazel test` runs this
+// test, it opens no device file and writes nothing outside the test's own directory.
 //
 // As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
 #include "hstream/src/libs/common/Status.h"
@@ -72,7 +80,8 @@ GstStaticPadTemplate sink_template = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SIN
 GstStaticPadTemplate source_template = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
 void set_property(GObject*, guint, const GValue*, GParamSpec*) {}
 void get_property(GObject*, guint, GValue*, GParamSpec*) {}
-void stand_in_class_init(StandInClass* type) {
+// The properties the target sets, less the one that `without` names.
+void install_properties(GObjectClass* object, const char* without) {
   static const char* const numbers[] = {
       "gpu-id",
       "nvbuf-memory-type",
@@ -85,23 +94,52 @@ void stand_in_class_init(StandInClass* type) {
       "num-B-Frames",
       "tuning-info-id"};
   static const char* const switches[] = {"insert-sps-pps", "force-idr"};
+  guint id = 0;
+  for (const char* name : numbers)
+    if (!without || std::string(name) != without)
+      g_object_class_install_property(
+          object, ++id, g_param_spec_uint(name, name, "", 0, G_MAXUINT, 0, G_PARAM_READWRITE));
+  for (const char* name : switches)
+    g_object_class_install_property(object, ++id, g_param_spec_boolean(name, name, "", FALSE, G_PARAM_READWRITE));
+}
+// A stand-in's class: the properties, the two pad templates and a description.
+void init_class(gpointer type, const char* without, const char* description) {
   auto* object = G_OBJECT_CLASS(type);
   object->set_property = set_property;
   object->get_property = get_property;
-  guint id = 0;
-  for (const char* name : numbers)
-    g_object_class_install_property(
-        object, ++id, g_param_spec_uint(name, name, "", 0, G_MAXUINT, 0, G_PARAM_READWRITE));
-  for (const char* name : switches)
-    g_object_class_install_property(object, ++id, g_param_spec_boolean(name, name, "", FALSE, G_PARAM_READWRITE));
+  install_properties(object, without);
   auto* element = GST_ELEMENT_CLASS(type);
   gst_element_class_add_static_pad_template(element, &sink_template);
   gst_element_class_add_static_pad_template(element, &source_template);
-  gst_element_class_set_static_metadata(element, "stand-in", "Generic", "No data", "HStream");
+  gst_element_class_set_static_metadata(element, description, "Generic", "No data", "HStream");
+}
+void add_pads(GstElement* element) {
+  gst_element_add_pad(element, gst_pad_new_from_static_template(&sink_template, "sink"));
+  gst_element_add_pad(element, gst_pad_new_from_static_template(&source_template, "src"));
+}
+void stand_in_class_init(StandInClass* type) {
+  init_class(type, nullptr, "stand-in");
 }
 void stand_in_init(StandIn* self) {
-  gst_element_add_pad(GST_ELEMENT(self), gst_pad_new_from_static_template(&sink_template, "sink"));
-  gst_element_add_pad(GST_ELEMENT(self), gst_pad_new_from_static_template(&source_template, "src"));
+  add_pads(GST_ELEMENT(self));
+}
+// The same element without `tuning-info-id`, which the Jetson's encoder does not have.
+void lacking_class_init(gpointer type, gpointer) {
+  init_class(type, "tuning-info-id", "stand-in without a property");
+}
+void lacking_init(GTypeInstance* self, gpointer) {
+  add_pads(GST_ELEMENT(self));
+}
+GType lacking_type() {
+  static const GType type = g_type_register_static_simple(
+      GST_TYPE_ELEMENT,
+      "LackingStandIn",
+      sizeof(StandInClass),
+      lacking_class_init,
+      sizeof(StandIn),
+      lacking_init,
+      static_cast<GTypeFlags>(0));
+  return type;
 }
 
 const char* const kRun = "01234567-89ab-cdef-0123-456789abcdef";
@@ -208,6 +246,34 @@ int main(int argc, char** argv) {
   expect(
       !sink.encoder_config.preview_bin && !sink.encoder_config.preview_endpoint,
       "a refused launch leaves the sink without an endpoint");
+
+  // The two refusals after the sinks', in Prepare's order, with the encoder of the second in place for both.
+  // An encoder without one of the properties the target asks for, as the Jetson's is: the target is not
+  // made, and the factory hands that on with the target's words.
+  if (!gst_element_register(nullptr, "nvv4l2h264enc", GST_RANK_NONE, lacking_type())) {
+    std::cerr << "Could not register the stand-in without a property\n";
+    return 1;
+  }
+  // A capture plan that is no plan. The process reads its plan once, the first time a launch gets this far,
+  // and a plan that does not read is read again by the next: so this comes before any session is made.
+  g_setenv("HSTREAM_PREVIEW_CAPTURE_PLAN", "[]", TRUE);
+  expect_equal(
+      refusal(prepare(resolved, identity)),
+      "INVALID_ARGUMENT: Capture plan must be an object",
+      "a capture plan that does not read is refused with the plan's words, before the target is made");
+  g_unsetenv("HSTREAM_PREVIEW_CAPTURE_PLAN");
+  expect_equal(
+      refusal(prepare(resolved, identity)),
+      "FAILED_PRECONDITION: Could not construct selectable preview: GPU H.264 encoder lacks a required low-latency "
+      "property",
+      "an encoder that lacks a property the target asks for is refused");
+  expect(
+      !sink.encoder_config.preview_bin && !sink.encoder_config.preview_endpoint,
+      "neither refusal leaves the sink an endpoint");
+  if (!gst_element_register(nullptr, "nvv4l2h264enc", GST_RANK_NONE, stand_in_get_type())) {
+    std::cerr << "Could not register the stand-in again\n";
+    return 1;
+  }
 
   // What the factory gives: NVIDIA's session, made of what it was given.
   {
