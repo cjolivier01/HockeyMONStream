@@ -16,6 +16,18 @@
 // unmapped when the thread is joined and the write is a SIGSEGV. The check of
 // the encoder's own state changes fails the test where it is run without the
 // tunable, or where something else was mapped at that address in between.
+//
+// It also measures what the target relies on at a start: an encoder that has
+// just been opened keys its first access unit whatever it is asked, so the
+// target sets no property for that frame, and each start makes one IDR, the
+// first access unit, not two. A property set with the first submission is
+// taken behind its IDR and keys the second as well, in most runs and not in
+// every one (docs/web-preview.md), so a pass here does not show by itself that
+// none was set. So is a request the encoder had not taken when it was closed:
+// its property outlives the device. A receiver's picture-loss report makes one
+// here between the route's closing and the reset, when no access unit leaves
+// to take it, and the reset has to withdraw it for the second start to make
+// one IDR.
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
@@ -25,15 +37,53 @@
 #include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 constexpr unsigned kFramesEachStart = 10;
 constexpr std::chrono::seconds kPatience{30};
 
-GstPadProbeReturn count(GstPad*, GstPadProbeInfo*, gpointer data) {
-  ++*static_cast<std::atomic<unsigned>*>(data);
+// The encoder's access units, counted as they leave it, and which of them hold an IDR slice.
+struct Units {
+  std::atomic<unsigned> all{0};
+  std::mutex mutex;
+  std::vector<unsigned> keyed;
+};
+GstPadProbeReturn count(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto& units = *static_cast<Units*>(data);
+  GstBuffer* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+  GstMapInfo map{};
+  bool idr = false;
+  if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    for (gsize index = 0; index + 3 < map.size && !idr; ++index)
+      idr = !map.data[index] && !map.data[index + 1] && map.data[index + 2] == 1 && (map.data[index + 3] & 0x1f) == 5;
+    gst_buffer_unmap(buffer, &map);
+  }
+  {
+    std::lock_guard<std::mutex> lock(units.mutex);
+    if (idr)
+      units.keyed.push_back(units.all);
+  }
+  ++units.all;
   return GST_PAD_PROBE_OK;
+}
+// How many of the units from `begin` up to `end` are keyed, and whether the one at `begin` is.
+struct Keyed {
+  unsigned count{0};
+  bool first{false};
+};
+Keyed keyed(Units& units, unsigned begin, unsigned end) {
+  Keyed result;
+  std::lock_guard<std::mutex> lock(units.mutex);
+  for (const unsigned index : units.keyed)
+    if (index >= begin && index < end) {
+      ++result.count;
+      result.first = result.first || index == begin;
+    }
+  return result;
 }
 
 // Waits for `frames` to reach `wanted`. An error on the bus ends the wait.
@@ -60,6 +110,12 @@ bool encoded(GstBus* bus, const std::atomic<unsigned>& frames, unsigned wanted) 
 struct DeviceCycles {
   unsigned closed{0}, opened{0};
 };
+// Whether the encoder's request reads back: made and not taken.
+bool request_reads(GstElement* encoder) {
+  gboolean pending = FALSE;
+  g_object_get(encoder, "force-idr", &pending, nullptr);
+  return pending != FALSE;
+}
 DeviceCycles take_device_cycles(GstBus* bus, GstElement* element) {
   DeviceCycles cycles;
   while (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_STATE_CHANGED)) {
@@ -167,8 +223,9 @@ int main(int argc, char** argv) {
   GstPad* compressed = encoder ? gst_element_get_static_pad(encoder, "src") : nullptr;
   if (!compressed)
     return 1;
-  std::atomic<unsigned> frames{0};
-  gst_pad_add_probe(compressed, GST_PAD_PROBE_TYPE_BUFFER, count, &frames, nullptr);
+  Units units;
+  const std::atomic<unsigned>& frames = units.all;
+  gst_pad_add_probe(compressed, GST_PAD_PROBE_TYPE_BUFFER, count, &units, nullptr);
   gst_object_unref(compressed);
 
   GstBus* bus = gst_element_get_bus(pipeline);
@@ -179,19 +236,54 @@ int main(int argc, char** argv) {
 
   // What WebPreviewSession does for a seek: close the route, stop the target,
   // reset it, bring it back to its parent's state, open the route again.
-  success = success && owner.select_current("none", 2, {}).status == hm::preview::RouteOwner::Status::kDeactivated &&
-      gst_element_set_state(target->bin(), GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+  success = success && owner.select_current("none", 2, {}).status == hm::preview::RouteOwner::Status::kDeactivated;
+  // With the route closed the encoder comes to rest: no access unit for 200 ms.
+  const auto closed = std::chrono::steady_clock::now();
+  unsigned resting = frames;
+  for (auto quiet = closed; success && std::chrono::steady_clock::now() - quiet < std::chrono::milliseconds(200);) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (frames != resting) {
+      resting = frames;
+      quiet = std::chrono::steady_clock::now();
+    }
+    success = std::chrono::steady_clock::now() - closed < kPatience;
+  }
+  // A receiver reports a lost picture now. The target answers by setting the
+  // encoder's property, and the encoder, which takes a request when an access
+  // unit leaves it, keeps this one: it reads back until the reset.
+  const auto requests_at_rest = target->counters().keyframe_requests;
+  const bool reported =
+      success &&
+      gst_element_send_event(
+          target->endpoint(),
+          gst_event_new_custom(
+              GST_EVENT_CUSTOM_UPSTREAM,
+              gst_structure_new(
+                  "GstForceKeyUnit", "ssrc", G_TYPE_UINT, 1u, "all-headers", G_TYPE_BOOLEAN, FALSE, nullptr)));
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const bool request_kept = reported && target->counters().keyframe_requests == requests_at_rest + 1 &&
+      request_reads(encoder) && frames == resting;
+  success = success && gst_element_set_state(target->bin(), GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+  const bool request_at_ready = request_reads(encoder);
   take_device_cycles(bus, encoder);
   const auto before_reset = std::chrono::steady_clock::now();
   const bool reset = success && target->ResetMediaEpoch();
   const auto reset_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before_reset).count();
+  const bool request_after_reset = request_reads(encoder);
   const DeviceCycles cycles = take_device_cycles(bus, encoder);
+  // Where the second start begins is read before the route is opened: a
+  // thread held up after that could count the start's first access unit as
+  // the first start's.
+  const unsigned stopped = frames;
   success = reset && gst_element_sync_state_with_parent(target->bin()) &&
       owner.select_current("program", 3, {}).status == hm::preview::RouteOwner::Status::kActivated;
-  const unsigned stopped = frames;
   success = success && encoded(bus, frames, stopped + kFramesEachStart);
   const unsigned second = frames - stopped;
+  // Each start's first ten access units.
+  const Keyed first_start = keyed(units, 0, kFramesEachStart);
+  const Keyed second_start = keyed(units, stopped, stopped + kFramesEachStart);
+  const auto counters = target->counters();
 
   owner.forget_routes();
   gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -202,12 +294,38 @@ int main(int argc, char** argv) {
   target.reset();
   gst_object_unref(pipeline);
 
-  std::cout << "first start encoded=" << first << " reset=" << reset << " reset-ms=" << reset_ms
-            << " device closed=" << cycles.closed << " opened=" << cycles.opened << " second start encoded=" << second
-            << '\n';
+  std::cout << "first start encoded=" << first << " first-unit-idr=" << first_start.first
+            << " idr=" << first_start.count << " reset=" << reset << " reset-ms=" << reset_ms
+            << " request-at-rest=" << request_kept << " at-ready=" << request_at_ready
+            << " after-reset=" << request_after_reset << " device closed=" << cycles.closed
+            << " opened=" << cycles.opened << " second start encoded=" << second
+            << " first-unit-idr=" << second_start.first << " idr=" << second_start.count
+            << " IDR-requests=" << counters.keyframe_requests << " carrier-frames=" << counters.carrier_frames << '\n';
   if (cycles.closed != 1 || cycles.opened != 1) {
     std::cerr << "the target's reset left the encoder's device open: an NVENC context that has encoded was "
                  "started a second time\n";
+    success = false;
+  }
+  if (!first_start.first || !second_start.first) {
+    std::cerr << "an opened encoder's first access unit was not an IDR: the target sets no property for a start's "
+                 "first frame on that premise\n";
+    success = false;
+  }
+  if (!request_kept || !request_at_ready) {
+    // An access unit that left between the report and READY would have taken
+    // the request, and the reset would have had nothing to withdraw.
+    std::cerr << "a picture-loss report with the route closed did not leave the encoder one request that reads "
+                 "back until the target was at READY: the second start is then no test of the reset's withdrawal\n";
+    success = false;
+  }
+  if (request_after_reset) {
+    std::cerr << "the encoder's request still reads back after the reset: its property outlives the device, and "
+                 "the reset did not withdraw it\n";
+    success = false;
+  }
+  if (first_start.count != 1 || second_start.count != 1) {
+    std::cerr << "a start did not make one IDR among its first access units: a property set with the encoder's "
+                 "first submission, or a request that outlived the reset, keys the second as well\n";
     success = false;
   }
   return success && first >= kFramesEachStart && second >= kFramesEachStart ? 0 : 1;

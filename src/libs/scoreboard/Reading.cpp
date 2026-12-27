@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <regex>
 
 #include <opencv2/imgproc.hpp>
@@ -23,6 +25,37 @@ using Quad = std::array<std::array<float, 2>, 4>;
 absl::Status Gpu(cudaError_t error) {
   return error == cudaSuccess ? absl::OkStatus() : absl::InternalError(cudaGetErrorString(error));
 }
+// HIP can wait for other streams' host callbacks when destroying even an idle stream.
+// Reuse one nonblocking stream per device for retirement. It only receives frees for
+// observations whose producer work has finished; a reader never borrows it to do a read.
+class RetirementStreams {
+ public:
+  cudaError_t Get(int device, cudaStream_t& result) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto found = streams_.find(device);
+    if (found != streams_.end()) {
+      result = found->second;
+      return cudaSuccess;
+    }
+    const auto error = cudaStreamCreateWithFlags(&result, cudaStreamNonBlocking);
+    if (error == cudaSuccess)
+      streams_.emplace(device, result);
+    return error;
+  }
+  ~RetirementStreams() {
+    int former;
+    if (cudaGetDevice(&former) != cudaSuccess)
+      return;
+    for (auto [device, stream] : streams_)
+      if (cudaSetDevice(device) == cudaSuccess)
+        (void)cudaStreamDestroy(stream);
+    (void)cudaSetDevice(former);
+  }
+
+ private:
+  std::mutex mutex_;
+  std::map<int, cudaStream_t> streams_;
+};
 absl::Status CheckRate(uint64_t per_second) {
   if (per_second < 1 || per_second > uint64_t{kMaximumReadingsPerSecond})
     return absl::InvalidArgumentError(
@@ -305,13 +338,36 @@ struct Reader::Impl {
         host_registration(RegistrationScratch(layout.registration) - RegistrationScores(layout.registration)) {}
   // Every Observe drains all submitted work, on error as well as success.
   ~Impl() {
+    (void)ReleaseDevice();
+  }
+  cudaError_t ReleaseDevice() {
     if (!board)
-      return;
-    int former = -1;
-    if (cudaGetDevice(&former) != cudaSuccess || cudaSetDevice(device) != cudaSuccess)
-      return;
-    (void)gpu::FreeDeviceReady(board);
-    (void)cudaSetDevice(former);
+      return cudaSuccess;
+    int former;
+    auto status = cudaGetDevice(&former);
+    if (status != cudaSuccess)
+      return status;
+    const bool change_device = former != device;
+    if (change_device && (status = cudaSetDevice(device)) != cudaSuccess)
+      return status;
+    // Read drains every use, even on error. The producer's stream may already be gone.
+    static RetirementStreams streams;
+    cudaStream_t retirement;
+    status = streams.Get(device, retirement);
+    if (status == cudaSuccess)
+      status = cudaFreeAsync(board, retirement);
+    if (status == cudaSuccess) {
+      board = nullptr;
+      uploaded = false;
+      device = -1;
+      status = cudaStreamSynchronize(retirement);
+    }
+    if (change_device) {
+      const auto restored = cudaSetDevice(former);
+      if (status == cudaSuccess)
+        status = restored;
+    }
+    return status;
   }
   absl::Status Prepare(cudaStream_t stream) {
     int current;
@@ -364,6 +420,10 @@ void Reader::Reset() {
   impl_->observation.reset();
   impl_->filter.Reset();
 }
+absl::Status Reader::Stop() {
+  Reset();
+  return Gpu(impl_->ReleaseDevice());
+}
 const Observation* Reader::latest() const {
   return impl_->observation ? &*impl_->observation : nullptr;
 }
@@ -379,6 +439,18 @@ absl::Status Reader::Observe(
     Orientation flip,
     uint64_t time,
     cudaStream_t stream) {
+  return Observe(image, polygon, flip, time, stream, nullptr);
+}
+
+absl::Status Reader::Observe(
+    const gpu::Image& image,
+    const Quad& polygon,
+    Orientation flip,
+    uint64_t time,
+    cudaStream_t stream,
+    const Observation** published) {
+  if (published)
+    *published = nullptr;
   auto& p = *impl_;
   if (time > INT64_MAX) {
     Reset();
@@ -414,6 +486,8 @@ absl::Status Reader::Observe(
   p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
   p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
   ++p.published;
+  if (published)
+    *published = &*p.observation;
   if (p.log_readings)
     WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();

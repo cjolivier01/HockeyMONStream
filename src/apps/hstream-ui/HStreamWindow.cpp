@@ -3,6 +3,7 @@
 #include <QtGui/QRegularExpressionValidator>
 #include "hstream/src/libs/common/OutputLabel.h"
 
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -12341,7 +12342,13 @@ std::optional<int> HStreamWindow::stitchRotationOverride() const {
   return 90 - selected;
 }
 
-QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) const {
+QStringList HStreamWindow::pipelineArguments(
+    bool standalone,
+    bool job_export,
+    QString* telemetry_error,
+    bool validate_telemetry) const {
+  if (telemetry_error)
+    telemetry_error->clear();
   const QString game_id = !standalone && !active_run_game_id_.isEmpty()
       ? active_run_game_id_
       : (game_id_edit_ ? game_id_edit_->text().trimmed() : QString());
@@ -12497,8 +12504,16 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!backend_.isHockeyMon() && tiled_detection_check_)
       args << QString("--options=pipeline.primary-gie.tiled-inference.enable=%1")
                   .arg(tiled_detection_check_->isChecked() ? 1 : 0);
-    if (!backend_.isHockeyMon() && telemetry_replay_controls_)
-      args << telemetry_replay_controls_->arguments();
+    if (!backend_.isHockeyMon() && telemetry_replay_controls_) {
+      QString error;
+      const QStringList telemetry_arguments = telemetry_replay_controls_->arguments(&error, validate_telemetry);
+      if (validate_telemetry && !error.isEmpty()) {
+        if (telemetry_error)
+          *telemetry_error = error;
+        return {};
+      }
+      args << telemetry_arguments;
+    }
     args << QString("--options=rink.tracking.cam_ignore_referees=%1")
                 .arg(cameraControlValue("Ignore_Referees") != 0 ? "true" : "false");
     args << QString("--options=rink.tracking.cam_ignore_goalies=%1")
@@ -13583,7 +13598,24 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   if (calibration_pending_)
     showStitchingCalibrationDialog();
 
-  QStringList args = pipelineArguments();
+  QString telemetry_error;
+  QStringList args = pipelineArguments(false, false, &telemetry_error);
+  if (!telemetry_error.isEmpty()) {
+    abandon_archive_start("historical telemetry validation failed");
+    appendLog("pipeline not started: " + telemetry_error);
+    preview_status_->setText(telemetry_error);
+    show_startup_error(telemetry_error);
+    if (calibration_pending_)
+      failStitchingCalibration(telemetry_error);
+    calibration_pending_ = false;
+    active_run_game_id_.clear();
+    active_run_is_calibration_ = false;
+    active_calibration_control_points_ = 0;
+    active_calibration_frame_count_ = 0;
+    finishArchiveJobLog();
+    updateRunControls();
+    return;
+  }
   if (!managed_archive_manifest_.isEmpty() && active_run_telemetry_requested_) {
     args << QString("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=%1")
                 .arg(QFileInfo(managed_archive_manifest_).absolutePath());
@@ -21715,7 +21747,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
         return error;
     }
     QString error;
-    if (!savePreset(true, &error))
+    if (!savePreset(true, &error, /*initialize_only=*/false, /*validate_telemetry=*/true))
       return error.isEmpty() ? QString("Could not save the Program settings.") : error;
     return {};
   };
@@ -21787,6 +21819,13 @@ void HStreamWindow::saveJobScript() {
   }
   if (!stitched_only && !validateProgramControlsForRun())
     return;
+  if (!stitched_only && !backend_.isHockeyMon() && telemetry_replay_controls_) {
+    const QString error = telemetry_replay_controls_->validateForRun();
+    if (!error.isEmpty()) {
+      QMessageBox::warning(this, "Save job script", error);
+      return;
+    }
+  }
   // A job saved with both the planned camera and rink framing would be refused only where it runs.
   if (const QString both = stitched_only ? QString() : plannedCameraConflict(); !both.isEmpty()) {
     QMessageBox::warning(this, "Save job script", both);
@@ -21854,7 +21893,7 @@ void HStreamWindow::saveJobScript() {
     }
   }
   QString framing_error;
-  if (!savePreset(!stitched_only, &framing_error)) {
+  if (!savePreset(!stitched_only, &framing_error, /*initialize_only=*/false, /*validate_telemetry=*/true)) {
     QMessageBox::warning(
         this,
         "Save job script",
@@ -22000,7 +22039,8 @@ bool HStreamWindow::saveDefaultsPreset() {
   return true;
 }
 
-bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validation_error, bool initialize_only) {
+bool HStreamWindow::savePreset(
+    bool require_rink_framing_ready, QString* validation_error, bool initialize_only, bool validate_telemetry) {
   const QString scoreboard_error = scoreboardReadingError();
   if (!scoreboard_error.isEmpty()) {
     if (validation_error)
@@ -22159,7 +22199,9 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
           selected_max_output_width,
           width_constraint_check.has_value()
               ? std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>(width_constraint_check->decision)
-              : std::nullopt)) {
+              : std::nullopt,
+          validation_error,
+          validate_telemetry)) {
     if (!published_playtracker_sidecar.isEmpty()) {
       QFile::remove(published_playtracker_sidecar);
     }
@@ -22233,7 +22275,9 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
   }
   const QString intended_active_sidecar =
       resolve_ui_persistent_playtracker_config(config, game_dir, pipelineWorkingDirectory());
-  if (!previous_active_sidecar.isEmpty() && !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
+  // A sidecar whose file is gone has nothing to retire, and its directory may be gone with it.
+  if (!previous_active_sidecar.isEmpty() && QFileInfo::exists(previous_active_sidecar) &&
+      !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
     const QString retirement_marker = playtracker_sidecar_retirement_marker(previous_active_sidecar);
     const absl::Status retirement_publish = qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAIL_PRESET_RETIREMENT_PUBLISH")
         ? absl::InternalError("sidecar retirement publication failure requested by test")
@@ -22880,12 +22924,46 @@ void HStreamWindow::updatePresetDirtyState() {
     set_control_help(save_preset_button_, description);
 }
 
+QString HStreamWindow::locatePlaytrackerConfig(const QString& configured, int native_rank, const QString& game_dir)
+    const {
+  QStringList candidates;
+  if (QFileInfo(configured).isAbsolute()) {
+    candidates << configured;
+  } else {
+    if (native_rank == 2)
+      candidates << QDir(game_dir).filePath(configured);
+    if (native_rank == 1) {
+      candidates << QFileInfo(user_config_source_).dir().filePath(configured);
+    }
+    candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
+               << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
+               << QDir(pipelineWorkingDirectory()).filePath(configured);
+  }
+  for (const QString& candidate : candidates) {
+    if (QFileInfo(candidate).isFile())
+      return QFileInfo(candidate).absoluteFilePath();
+  }
+  return {};
+}
+
+QString HStreamWindow::restoreGeneratedPlaytracker(YAML::Node& game_config, const QString& game_dir) const {
+  if (editing_defaults_)
+    return {};
+  const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(game_config, [&](const std::string& file) {
+    return !locatePlaytrackerConfig(QString::fromStdString(file), 2, game_dir).isEmpty();
+  });
+  return fallback ? QString::fromStdString(hm::config::GeneratedPlaytrackerNotice(*fallback)) : QString();
+}
+
 std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
-    const YAML::Node& game_config,
+    const YAML::Node& saved_game_config,
     bool original,
     const QString& game_dir) const {
   const YAML::Node& user = user_layer_;
   constexpr const char* file_key = "pipeline.ds-playtracker.config-file";
+  // A sidecar that a save generated and that cannot be read is read as its recorded base, as a launch reads it.
+  YAML::Node game_config = YAML::Clone(saved_game_config);
+  restoreGeneratedPlaytracker(game_config, game_dir);
   YAML::Node configured_file;
   YAML::Node original_file;
   const bool has_original = original &&
@@ -22912,23 +22990,9 @@ std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
     if (!configured_file.IsScalar())
       throw std::invalid_argument("pipeline.ds-playtracker.config-file must be a file path");
     const QString configured = QString::fromStdString(configured_file.as<std::string>());
-    QStringList candidates;
-    if (QFileInfo(configured).isAbsolute()) {
-      candidates << configured;
-    } else {
-      if (native_rank == 2)
-        candidates << QDir(game_dir).filePath(configured);
-      if (native_rank == 1) {
-        candidates << QFileInfo(user_config_source_).dir().filePath(configured);
-      }
-      candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
-                 << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
-                 << QDir(pipelineWorkingDirectory()).filePath(configured);
-    }
-    for (const QString& candidate : candidates) {
-      if (QFileInfo(candidate).isFile())
-        return {QFileInfo(candidate).absoluteFilePath(), native_rank};
-    }
+    const QString located = locatePlaytrackerConfig(configured, native_rank, game_dir);
+    if (!located.isEmpty())
+      return {located, native_rank};
     throw std::invalid_argument("Could not locate native playtracker config: " + configured.toStdString());
   }
   return {QString(), native_rank};
@@ -23935,6 +23999,9 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     updateCropRotationControls();
     synchronizeStitchedColorControls();
     appendLog(QString("loaded %1 saved camera controls").arg(loaded));
+    YAML::Node as_read = YAML::Clone(config);
+    if (const QString notice = restoreGeneratedPlaytracker(as_read, controlConfigDirectory()); !notice.isEmpty())
+      appendLog(notice);
     if (!unavailable_playtracker_config_error_.isEmpty())
       appendLog(QString("Loaded saved settings, but tracker defaults are unavailable: %1")
                     .arg(unavailable_playtracker_config_error_));
@@ -23981,7 +24048,9 @@ bool HStreamWindow::applySavedControlConfig(
     bool* invalidate_scoreboard,
     QString* published_playtracker_sidecar,
     int selected_max_output_width,
-    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision) {
+    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision,
+    QString* validation_error,
+    bool validate_telemetry) {
   if (invalidate_rink_masks) {
     *invalidate_rink_masks = false;
   }
@@ -24137,6 +24206,11 @@ bool HStreamWindow::applySavedControlConfig(
   }
   const YAML::Node unavailable_tracker_snapshot =
       unavailable_playtracker_config_error_.isEmpty() ? YAML::Node() : YAML::Clone(config);
+  // A save writes the settings as they were read: a generated sidecar that cannot be read is no longer in
+  // them, and what follows sees its recorded base, or nothing, as the game's reference. Where the tracker
+  // configuration is unavailable all the same, the save keeps every tracker setting as written, below.
+  if (unavailable_playtracker_config_error_.isEmpty() && game_id_edit_)
+    restoreGeneratedPlaytracker(config, controlConfigDirectory());
   YAML::Node previous_hstream_ui = map_value(config, "hstream_ui");
   YAML::Node previous_generated = map_value(previous_hstream_ui, "generated_runtime_keys");
   YAML::Node previous_generated_values = map_value(previous_hstream_ui, "generated_runtime_values");
@@ -24304,7 +24378,14 @@ bool HStreamWindow::applySavedControlConfig(
   config["hstream_ui"]["camera_controls"] = controls;
   if (!editing_defaults_) {
     YAML::Node job_arguments(YAML::NodeType::Sequence);
-    const QStringList standalone_arguments = pipelineArguments(true, true);
+    QString telemetry_error;
+    const QStringList standalone_arguments = pipelineArguments(true, true, &telemetry_error, validate_telemetry);
+    if (validate_telemetry && !telemetry_error.isEmpty()) {
+      if (validation_error)
+        *validation_error = telemetry_error;
+      appendLog("Could not save preset: " + telemetry_error);
+      return false;
+    }
     for (int index = 0; index < standalone_arguments.size(); ++index) {
       const QString& argument = standalone_arguments[index];
       if (argument == "-g" || argument == "-c") {

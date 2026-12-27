@@ -1,0 +1,130 @@
+{
+  "format": 2,
+  "session": {
+    "name": "desktop-stitched",
+    "sha256": "f6d86f9325e4f2035c64a67ea5cae7a4f06c554313989651ba4891592e6a96e1",
+    "description": "A desktop Play that opens on the Stitched channel: its first picture, its graph, and a stop."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-26T10:24:32Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "2fb948711e0ac039f837b6c9cb6f7b229e771d7aedf9a0cec388c743ec4cf34e"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/aarch64-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=RENDER",
+    "--show",
+    "--start-time=60",
+    "--ui-preview-windows=program:23068673,stitched:23068674,source0:23068675,source1:23068676",
+    "--ui-preview-active=stitched",
+    "--options=pipeline.hmaudio.enable=1",
+    "--options=telemetry.enabled=0"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "DISPLAY": ":1",
+    "XAUTHORITY": "/run/user/0/gdm/Xauthority",
+    "HSTREAM_UI_PARENT_PID": "1636680",
+    "HSTREAM_RENDER_AUDIO_MUTED": "0",
+    "HSTREAM_UI_PREVIEW_OVERLAYS": "",
+    "HSTREAM_UI_PREVIEW_RINK_MAP": "0"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {
+    "windows": "program:23068673,stitched:23068674,source0:23068675,source1:23068676"
+  },
+  "window_ids": {
+    "program": "23068673",
+    "stitched": "23068674",
+    "source0": "23068675",
+    "source1": "23068676"
+  },
+  "process": 1636682,
+  "steps": [
+    {
+      "step": "wait /^HSTREAM_PREVIEW channel=stitched status=(ready|failed) generation=2 / within 300 s",
+      "outcome": "matched",
+      "line": 305,
+      "seconds": 14.174
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 308,
+      "seconds": 18.624
+    },
+    {
+      "step": "send \"@inspect-pipeline 7 0 1\\n\"",
+      "outcome": "sent",
+      "seconds": 18.624
+    },
+    {
+      "step": "wait /^HSTREAM_PIPELINE_INSPECTOR \\{.*\"requestId\":7[,}]/ within 30 s",
+      "outcome": "matched",
+      "line": 312,
+      "seconds": 18.631
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 18.631
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 20.736
+    }
+  ],
+  "end": "status 0",
+  "told": null,
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
+}

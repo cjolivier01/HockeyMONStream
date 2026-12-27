@@ -51,6 +51,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "ApplicationPreview.h"
 #include "ApplicationStartup.h"
 #include "BackendIdentity.h"
 #include "DeepStreamPlayerFrameScan.h"
@@ -58,8 +59,8 @@
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimePaths.h"
-#include "PlayerModelCache.h"
 #include "PreviewOverlayRuntime.h"
+#include "PreviewProtocol.h"
 #include "RunningExecutablePath.h"
 #include "RuntimePropertyAllowlist.h"
 #include "RuntimePropertyValueParser.h"
@@ -74,14 +75,15 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveOutputEpoch.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gstreamer-1.0/gst/gstelement.h>
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/wireless/StreamControl.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 
 #include <gst-nvevent.h>
-#include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
 #include <gst/video/video.h>
 #include <gst/video/videooverlay.h>
@@ -120,7 +122,6 @@
 #include <vector>
 
 #include "TelemetryConfiguration.h"
-#include "TensorRtModelCache.h"
 #include "hstream/src/apps/apps-common/AsyncInferenceSeekRecovery.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
@@ -196,12 +197,6 @@ absl::StatusOr<hm::stitching::ControlPointMatcher> selected_stitching_matcher(co
 
 void emit_preview_protocol(const char* message) {
   g_print("%s", message);
-  std::fflush(stdout);
-}
-
-template <typename... Args>
-void emit_preview_protocol(const char* format, Args... args) {
-  g_print(format, args...);
   std::fflush(stdout);
 }
 
@@ -680,7 +675,13 @@ bool manages_its_own_window(GstElement* sink) {
   }
   GstElementFactory* factory = gst_element_get_factory(sink);
   return factory != nullptr &&
-      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), NVDS_ELEM_SINK_3D) == 0;
+      g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), hm::factories::SinkWithItsOwnWindow()) == 0;
+}
+
+// Whether the launch resolved the low GPU memory profile, which the preview's budget follows. The preview is
+// handed this function: the builder's statement that read it is this one.
+bool low_gpu_memory_profile(const YAML::Node& config) {
+  return config["runtime"]["resolved_gpu_memory_profile"].as<std::string>() == "low";
 }
 
 bool pipeline_waiting_for_user_input(AppCtx* context) {
@@ -704,26 +705,8 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       });
   NvDsSinkBin* video_output = nullptr;
   for (auto& instance : app.pipeline.instance_bins) {
-    if (!instance.hmaudio_bin.bin)
-      continue;
-    auto* iterator = gst_bin_iterate_recurse(GST_BIN(instance.hmaudio_bin.bin));
-    GValue item = G_VALUE_INIT;
-    while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-      auto* element = GST_ELEMENT(g_value_get_object(&item));
-      if (GST_IS_AUDIO_BASE_SINK(element)) {
-        audio_sinks.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      auto* factory = gst_element_get_factory(element);
-      if (private_web && factory &&
-          std::string(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))) == "opusenc") {
-        audio_transports.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      g_value_reset(&item);
-    }
-    g_value_unset(&item);
-    gst_iterator_free(iterator);
+    if (hmaudio_bin_paced_outputs(&instance.hmaudio_bin, private_web, &audio_sinks, &audio_transports))
+      video_output = &instance.sink_bin;
   }
   const auto release_audio = absl::MakeCleanup([&] {
     for (auto* sink : audio_sinks)
@@ -733,11 +716,11 @@ absl::Status configure_paced_local_playback(HmApp& app) {
   });
   if (audio_sinks.empty() && audio_transports.empty())
     return absl::OkStatus();
-  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !video_output->tee)
+  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !sink_bin_tee(video_output))
     return absl::FailedPreconditionError("Paced playback requires one source-correlated monitor and browser track");
   hm::gst::PacedPlaybackSettings settings;
   HM_ASSIGN_OR_RETURN(settings, hm::gst::ReadPacedPlaybackSettings(app.configurator().config()));
-  auto* ingress = gst_element_get_static_pad(video_output->tee, "sink");
+  auto* ingress = gst_element_get_static_pad(sink_bin_tee(video_output), "sink");
   auto owner = hm::gst::PacedPlayback::Create(app.pipeline.pipeline, ingress, settings);
   if (ingress)
     gst_object_unref(ingress);
@@ -745,23 +728,24 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       (!audio_transports.empty() && !owner->AttachAudioTransport(audio_transports.front())))
     return absl::InternalError("Could not attach shared paced audio/video presentation");
   if (!audio_transports.empty()) {
-    auto* clock_sink = gst_bin_get_by_name(GST_BIN(video_output->bin), "playback_clock");
+    auto* clock_sink = gst_bin_get_by_name(GST_BIN(sink_bin_element(video_output)), "playback_clock");
     const bool attached = clock_sink && owner->AttachVideoSink(clock_sink, settings.preview_frames);
     if (clock_sink)
       gst_object_unref(clock_sink);
     if (!attached)
       return absl::InternalError("Could not attach the shared browser playback clock");
   }
-  for (auto& branch : video_output->sub_bins) {
-    if (!branch.sink || !GST_IS_BASE_SINK(branch.sink))
+  for (guint branch = 0; branch < MAX_SINK_BINS; ++branch) {
+    GstElement* const sink = sink_bin_branch_sink(video_output, branch);
+    if (!sink || !GST_IS_BASE_SINK(sink))
       continue;
     gboolean synchronized = FALSE;
-    g_object_get(branch.sink, "sync", &synchronized, nullptr);
+    g_object_get(sink, "sync", &synchronized, nullptr);
     if (!synchronized)
       continue;
-    if (branch.queue)
+    if (GstElement* const queue = sink_bin_branch_queue(video_output, branch))
       g_object_set(
-          branch.queue,
+          queue,
           "leaky",
           0,
           "max-size-buffers",
@@ -771,7 +755,7 @@ absl::Status configure_paced_local_playback(HmApp& app) {
           "max-size-time",
           guint64{0},
           nullptr);
-    if (!owner->AttachVideoSink(branch.sink, settings.preview_frames))
+    if (!owner->AttachVideoSink(sink, settings.preview_frames))
       return absl::InternalError("Could not attach the paced Program video clock");
   }
   return absl::OkStatus();
@@ -789,7 +773,7 @@ absl::Status pause_pipeline_for_model_initialization(
     // The headless lifecycle test needs real preroll: ordinary fake sinks have
     // async disabled and would otherwise skip the initialization wait entirely.
     for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i) {
-      GstElement* sink = app_ctx->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+      GstElement* sink = sink_bin_branch_sink(&app_ctx->pipeline.instance_bins[0].sink_bin, i);
       if (sink && app_ctx->config.sink_bin_sub_bin_config[i].type == NV_DS_SINK_FAKE)
         g_object_set(G_OBJECT(sink), "async", TRUE, nullptr);
     }
@@ -831,7 +815,7 @@ absl::Status pause_pipeline_for_model_initialization(
     // Initial seek blockers can hold preroll until both decoded camera pads
     // exist. The bus watch is not dispatched until playPipelines() starts the
     // main loop, so service readiness here as well as from the bus handler.
-    if (!interrupted && app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+    if (!interrupted && hm::sources::InitialOffsetsConfigured(&app_ctx->pipeline.multi_src_bin)) {
       (void)seek_uri_playlist_initial_positions(&app_ctx->pipeline.multi_src_bin);
     }
     if (result != GST_STATE_CHANGE_ASYNC) {
@@ -1043,6 +1027,11 @@ CleanupStack::~CleanupStack() {
 // PipelineApplication static member definition.
 PipelineApplication* PipelineApplication::instance_ = nullptr;
 
+// Defined below, among the helpers of the runtime commands. The constructor hands it to the preview.
+namespace {
+void report_last_render_sample(GstElement* sink);
+} // namespace
+
 //------------------------------------------------------------------------------
 // PipelineApplication constructor.
 PipelineApplication::PipelineApplication()
@@ -1060,8 +1049,6 @@ PipelineApplication::PipelineApplication()
       force_reconfigure_(FALSE),
       return_value_(0),
       num_input_uris_(0),
-      display_(nullptr),
-      x_event_thread_(nullptr),
       rrow_(0),
       rcol_(0),
       rcfg_(0),
@@ -1072,6 +1059,40 @@ PipelineApplication::PipelineApplication()
   memset(fps_avg_, 0, sizeof(fps_avg_));
   g_mutex_init(&fps_lock_);
   instance_ = this;
+  // The preview and the windows, as the backend the application is built for has them. It is handed
+  // what it reads and writes of this object by reference, once.
+  preview_ = hm::application::MakePreview({
+      .ui_preview_window_ids = ui_preview_window_ids_,
+      .source_render_window_ids = source_render_window_ids_,
+      .render_window_id = render_window_id_,
+      .preview_routes = preview_routes_,
+      .ui_preview_channels = ui_preview_channels_,
+      .preview_overlay_state = preview_overlay_state_,
+      .game_id = game_id_,
+      .rink_map_preview_requested = rink_map_preview_requested_,
+      .rink_map_preview_active = rink_map_preview_active_,
+      .cintr = cintr_,
+      .player_drawing_layers = player_drawing_layers_,
+      .apply_preview_overlay_state =
+          [this](const hm::pipeline_internal::PreviewOverlaySelection& selection, bool apply_sinks) {
+            return apply_preview_overlay_state(selection, apply_sinks);
+          },
+      .update_preview_overlay_producers = [this] { return update_preview_overlay_producers(); },
+      .stage_windows = stage_windows_,
+      .stage_app_contexts = stage_app_contexts_,
+      .current_stage = current_stage_,
+      .quit = quit_,
+      .main_loop = main_loop_,
+      .player_frame_scan = player_frame_scan_,
+      .player_scan_interrupted = player_scan_interrupted_,
+      .pipeline_recreation_active = pipeline_recreation_active_,
+      .pipeline_access_mu = pipeline_access_mu_,
+      .runtime_seek_blocks_pause = runtime_seek_blocks_pause_,
+      .low_gpu_memory_profile = low_gpu_memory_profile,
+      .manages_its_own_window = manages_its_own_window,
+      .report_last_render_sample = report_last_render_sample,
+      .select_video_converter_for_element_creation = select_video_converter_for_element_creation,
+  });
   // const char* plugin_path = getenv("GST_PLUGIN_PATH");
   // if (plugin_path) {
   //   std::cout << "GST_PLUGIN_PATH=\"" << plugin_path << "\"\n" << std::flush;
@@ -1685,25 +1706,14 @@ absl::Status PipelineApplication::configureInstances(
       {
         PlayerModelPreparationSignals preparation_signals;
         emit_ui_startup("models", "Preparing TensorRT models and engine caches");
-        hm::pipeline::TensorRtModelCacheOptions detector_options;
-        detector_options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        detector_options.progress = [](const std::string& message) { g_print("%s\n", message.c_str()); };
-        HM_RETURN_IF_ERROR(hm::pipeline::PrepareTensorRtModelCache(
-            config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(),
-            hm::inference::TensorRtGpuName, detector_options));
-        hm::pipeline::PlayerModelCacheOptions options;
-        options.recorded_tracks =
+        hm::application::ModelPreparation preparation;
+        preparation.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
+        preparation.announce = [](const char* message) { emit_ui_startup("models", message); };
+        preparation.recorded_tracks =
             app_ctx->telemetry_replay && app_ctx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks;
-        options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        options.progress = [](const std::string& message) {
-          if (g_getenv("HSTREAM_UI_PARENT_PID"))
-            emit_ui_startup("models", message.c_str());
-          else
-            g_print("Player models: %s\n", message.c_str());
-        };
         HM_RETURN_IF_ERROR(
-            hm::pipeline::PreparePlayerModelCache(
-                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), options));
+            hm::application::PrepareModels(
+                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), preparation));
       }
       if (benchmark_detection_) {
         std::string engine;
@@ -2026,7 +2036,7 @@ absl::Status PipelineApplication::createPipelines(
         return absl::InvalidArgumentError("INT8 sampling requires exactly one pipeline");
       HM_ASSIGN_OR_RETURN(
           int8_frame_sampler_,
-          hm::pipeline::Int8FrameSampler::Create(
+          hm::application::CreateFrameSampler(
               app_contexts[i].get(),
               hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : ""),
               int8_sample_output_,
@@ -2037,7 +2047,7 @@ absl::Status PipelineApplication::createPipelines(
       cleanup_stack.push([this] { int8_frame_sampler_.reset(); });
     }
     if (stitching_player_scan_output_) {
-      if (app_contexts.size() != 1 || !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled)
+      if (app_contexts.size() != 1 || !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin))
         return absl::InvalidArgumentError(
             "Player scanning requires one pipeline with exactly two URI-MULTIPLE cameras");
       hm::stitching::PlayerFrameSelectionSettings settings;
@@ -2066,7 +2076,7 @@ absl::Status PipelineApplication::createPipelines(
         stitcher_private_properties.end());
     const uint64_t initial_position_ns = initial_pipeline_position_ns(app_contexts[i].get());
     if (app_contexts[i]->configurator().uses_calibration_position() && initial_position_ns != 0 &&
-        !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+        !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::FailedPreconditionError(
           "A nonzero calibration start requires exactly two URI-MULTIPLE camera sources so calibration can be "
           "positioned before preroll");
@@ -2075,7 +2085,7 @@ absl::Status PipelineApplication::createPipelines(
         app_contexts[i]->configurator().prepare_initial_pipeline_position(
             app_contexts[i]->pipeline, app_contexts[i]->config, initial_position_ns));
     bound_playback_frames(app_contexts[i].get());
-    if (app_contexts[i]->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
+    if (hm::sources::InitialOffsetsConfigured(&app_contexts[i]->pipeline.multi_src_bin) &&
         !arm_uri_playlist_initial_seeks(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::InternalError("Failed to arm initial URI-playlist chapter seeks before preroll");
     }
@@ -2375,621 +2385,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
     const std::vector<std::shared_ptr<HmApp>>& app_contexts,
     bool sources_only,
     bool restarting_after_calibration) {
-  if (!ui_preview_window_ids_.empty()) {
-    if (!sources_only) {
-      preview_routes_.forget_routes();
-      ui_preview_channels_.clear();
-    }
-    if (app_contexts.size() != 1) {
-      return absl::InvalidArgumentError("GPU-native UI previews require exactly one active pipeline context");
-    }
-    HM_RETURN_IF_ERROR(
-        select_video_converter_for_element_creation(app_contexts.front()->config, "GPU-native previews"));
-    hm::preview::PreviewReferenceGeometry reference;
-    HM_ASSIGN_OR_RETURN(
-        reference, hm::preview::ReadPreviewReferenceGeometry(app_contexts.front()->configurator().config()));
-    hm::preview::DesktopResolution preview_resolution;
-    HM_ASSIGN_OR_RETURN(
-        preview_resolution,
-        hm::preview::ReadDesktopResolution(
-            app_contexts.front()->configurator().config(),
-            app_contexts.front()->configurator().config()["runtime"]["resolved_gpu_memory_profile"].as<std::string>() ==
-                "low"));
-    const gboolean realtime = render_playback_realtime();
-    const hm::pipeline_internal::PreviewOverlaySelection overlay_selection = preview_overlay_state_.selection();
-    const std::string game_id = game_id_ && *game_id_ ? *game_id_ : "";
-    const std::string rink_mask_file =
-        (hm::Configurator::get_game_dir(game_id) / "_hockeymon/rink_mask_0.png").string();
-
-    std::shared_ptr<const hm::stitching::PlaybackRinkMap> rink_map;
-    if (!sources_only) {
-      rink_map_preview_active_ = false;
-      if (rink_map_preview_requested_) {
-        const char* run = g_getenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
-        auto prepared = hm::stitching::LoadPlaybackRinkMap(
-            hm::Configurator::get_game_dir(game_id), [this] { return g_atomic_int_get(&cintr_) != 0; });
-        if (prepared.ok()) {
-          rink_map = std::move(*prepared);
-          rink_map_preview_active_ = true;
-          g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", run ? run : "0");
-        } else {
-          g_printerr(
-              "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
-              run ? run : "0",
-              prepared.status().ToString().c_str());
-        }
-      }
-    }
-
-    auto configure_overlays = [&](GstElement* sink, const hm::player_analytics::Config& analytics) {
-      g_object_set(G_OBJECT(sink), "rink-mask-file", rink_mask_file.c_str(), nullptr);
-      // A rebuilt graph keeps the operator's live selection rather than
-      // reverting to the choice the run launched with.
-      hm::gpu_preview::configure_player_analytics(
-          sink,
-          player_drawing_layers_ ? *player_drawing_layers_ : analytics.drawing_layers(),
-          analytics.pose.confidence_threshold);
-      const char* size = g_getenv("HSTREAM_UI_PREVIEW_RINK_MAP_SIZE");
-      const char* position = g_getenv("HSTREAM_UI_PREVIEW_RINK_MAP_POSITION");
-      hm::gpu_preview::configure_rink_mini_map(
-          sink,
-          rink_map,
-          hm::draw_display::RinkMiniMapPreferences(size ? size : "", position ? position : "", analytics.home_is_dark));
-    };
-
-    struct PreviewProbeState {
-      GstElement* sink{nullptr};
-      bool realtime{false};
-      bool calibration_sample{false};
-      GstClockTime last_pts{GST_CLOCK_TIME_NONE};
-      std::chrono::steady_clock::time_point last_emission;
-      bool have_last_emission{false};
-    };
-    auto preview_probe = +[](GstPad*, GstPadProbeInfo* info, gpointer user_data) noexcept -> GstPadProbeReturn {
-      try {
-        auto* state = static_cast<PreviewProbeState*>(user_data);
-        if (!state || !info)
-          return GST_PAD_PROBE_DROP;
-        if ((GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) != 0) {
-          GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
-          if (event && GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
-            GstCaps* caps = nullptr;
-            gst_event_parse_caps(event, &caps);
-            const GstStructure* structure = caps && gst_caps_get_size(caps) ? gst_caps_get_structure(caps, 0) : nullptr;
-            gint width = 0;
-            gint height = 0;
-            if (structure && gst_structure_get_int(structure, "width", &width) &&
-                gst_structure_get_int(structure, "height", &height) && width > 0 && height > 0) {
-              hm::gpu_preview::set_source_geometry(state->sink, width, height);
-            }
-          }
-        }
-        if (state->calibration_sample && (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER) != 0)
-          return GST_PAD_PROBE_DROP;
-        if (!state->realtime && (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER) != 0) {
-          const auto now = std::chrono::steady_clock::now();
-          constexpr auto kMinimumWallPeriod = std::chrono::nanoseconds(GST_SECOND / 30);
-          if (state->have_last_emission && now - state->last_emission < kMinimumWallPeriod)
-            return GST_PAD_PROBE_DROP;
-          GstBuffer* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
-          const GstClockTime pts = buffer ? GST_BUFFER_PTS(buffer) : GST_CLOCK_TIME_NONE;
-          constexpr GstClockTime kMinimumPreviewPeriod = GST_SECOND / 30;
-          if (GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(state->last_pts) && pts >= state->last_pts &&
-              pts - state->last_pts < kMinimumPreviewPeriod) {
-            return GST_PAD_PROBE_DROP;
-          }
-          if (GST_CLOCK_TIME_IS_VALID(pts))
-            state->last_pts = pts;
-          state->last_emission = now;
-          state->have_last_emission = true;
-        }
-        return GST_PAD_PROBE_OK;
-      } catch (const std::exception& error) {
-        g_printerr("HSTREAM_PREVIEW_CALLBACK_EXCEPTION callback=rate-limit-probe message=%s\n", error.what());
-      } catch (...) {
-        g_printerr("HSTREAM_PREVIEW_CALLBACK_EXCEPTION callback=rate-limit-probe message=unknown exception\n");
-      }
-      return GST_PAD_PROBE_DROP;
-    };
-
-    auto configure_path = [&](GstElement* queue,
-                              GstElement* ingress_isolation,
-                              GstElement* isolation,
-                              GstElement* converter,
-                              GstElement* caps_filter,
-                              GstElement* sink,
-                              const std::string& channel,
-                              guint64 window_id,
-                              guint gpu_id) -> bool {
-      if (!queue || !ingress_isolation || !isolation || !converter || !caps_filter || !sink)
-        return false;
-      hm::preview::MarkDesktopQueue(queue);
-      hm::gpu_preview::set_overlay_reference_geometry(sink, reference.program_width, reference.program_height);
-      const auto paced = hm::gst::PacedPlayback::Find(app_contexts.front()->pipeline.pipeline);
-      const guint pool_frames = paced ? paced->settings().preview_frames : 1;
-      // Source drains retain their existing one-frame input queue before
-      // scaling; the other preview queues retain only scaled output frames.
-      g_object_set(
-          G_OBJECT(queue),
-          "leaky",
-          realtime ? 0 : 2,
-          "max-size-buffers",
-          channel.rfind("source", 0) == 0 ? 1U : pool_frames,
-          "max-size-bytes",
-          0,
-          "max-size-time",
-          static_cast<guint64>(0),
-          nullptr);
-      const bool initially_active = channel == preview_routes_.selected_channel();
-      g_object_set(
-          G_OBJECT(ingress_isolation),
-          "channel",
-          channel.c_str(),
-          "generation",
-          static_cast<guint64>(preview_routes_.operation_generation()),
-          "active",
-          initially_active ? TRUE : FALSE,
-          nullptr);
-      g_object_set(
-          G_OBJECT(isolation),
-          "channel",
-          channel.c_str(),
-          "generation",
-          static_cast<guint64>(preview_routes_.operation_generation()),
-          "active",
-          initially_active ? TRUE : FALSE,
-          nullptr);
-      hm::gpu_preview::set_isolation_failure_peer(isolation, ingress_isolation);
-      g_object_set(
-          G_OBJECT(converter),
-          "gpu-id",
-          gpu_id,
-          "compute-hw",
-          1,
-          "nvbuf-memory-type",
-          NVBUF_MEM_CUDA_DEVICE,
-          "output-buffers",
-          pool_frames,
-          nullptr);
-      if (!hm::preview::ConfigureNativePreviewResolution(converter, caps_filter, preview_resolution, pool_frames))
-        return false;
-      g_object_set(
-          G_OBJECT(sink),
-          "window-id",
-          window_id,
-          "gpu-id",
-          gpu_id,
-          "channel",
-          channel.c_str(),
-          "generation",
-          static_cast<guint64>(preview_routes_.operation_generation()),
-          "sync",
-          realtime,
-          "max-lateness",
-          gint64{-1},
-          "async",
-          FALSE,
-          "qos",
-          FALSE,
-          "enable-last-sample",
-          FALSE,
-          nullptr);
-      if (paced && !paced->AttachVideoSink(sink, pool_frames))
-        return false;
-      // Unrestricted processing bounds preview work to 30 fps. Paced playback
-      // retains every frame and uses its timestamp, including 50/60 fps video.
-      GstPad* probe_pad = gst_element_get_static_pad(ingress_isolation, "src");
-      if (!probe_pad)
-        return false;
-      // The retiring graph's reference sample must not claim the playback
-      // window. A zero-time unrestricted solve can continue on the same graph.
-      const bool calibration_sample = channel == "stitched" && restarting_after_calibration;
-      auto* probe_state =
-          new PreviewProbeState{GST_ELEMENT(gst_object_ref(sink)), realtime != FALSE, calibration_sample};
-      gst_pad_add_probe(
-          probe_pad,
-          static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
-          preview_probe,
-          probe_state,
-          +[](gpointer data) noexcept {
-            auto* state = static_cast<PreviewProbeState*>(data);
-            if (state && state->sink)
-              gst_object_unref(state->sink);
-            delete state;
-          });
-      gst_object_unref(probe_pad);
-      return true;
-    };
-    auto register_path =
-        [&](GstElement* ingress_isolation, GstElement* isolation, GstElement* sink, const std::string& channel) {
-          if (!preview_routes_.register_route(
-                  channel,
-                  {
-                      [ingress_isolation](bool active, std::uint64_t generation) {
-                        hm::gpu_preview::set_isolation_active(ingress_isolation, active, generation);
-                      },
-                      [isolation](bool active, std::uint64_t generation) {
-                        hm::gpu_preview::set_isolation_active(isolation, active, generation);
-                      },
-                      [ingress_isolation, isolation] {
-                        return hm::gpu_preview::isolation_active(ingress_isolation) &&
-                            hm::gpu_preview::isolation_active(isolation);
-                      },
-                      [sink](std::uint64_t generation) { hm::gpu_preview::set_renderer_generation(sink, generation); },
-                      [ingress_isolation, isolation, sink](std::uint64_t generation) {
-                        hm::gpu_preview::set_renderer_generation(sink, generation);
-                        hm::gpu_preview::set_isolation_generation(ingress_isolation, generation);
-                        hm::gpu_preview::set_isolation_generation(isolation, generation);
-                        return hm::gpu_preview::isolation_active(ingress_isolation) &&
-                            hm::gpu_preview::isolation_active(isolation);
-                      },
-                      [sink](std::uint64_t generation) { return hm::gpu_preview::quiesce(sink, generation); },
-                  }))
-            return false;
-          ui_preview_channels_[channel] = UiPreviewChannel{ingress_isolation, isolation, sink};
-          return true;
-        };
-
-    const auto& app_context = app_contexts.front();
-    NvDsSinkBin& output = app_context->pipeline.instance_bins[0].sink_bin;
-    const auto program_target = ui_preview_window_ids_.find("program");
-    if (!sources_only && program_target != ui_preview_window_ids_.end()) {
-      GstElement* queue = gst_element_factory_make(NVDS_ELEM_QUEUE, "program_gpu_preview_queue");
-      GstElement* ingress = gst_element_factory_make("hmpreviewisolation", "program_gpu_preview_ingress_isolation");
-      GstElement* drain = gst_element_factory_make("hmpreviewisolation", "program_gpu_preview_isolation");
-      GstElement* converter = gst_element_factory_make(NVDS_ELEM_VIDEO_CONV, "program_gpu_preview_converter");
-      GstElement* caps = gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, "program_gpu_preview_caps");
-      GstElement* sink = gst_element_factory_make("hmgpupreviewsink", "program_gpu_preview_sink");
-      std::string error;
-      auto attachment = hm::preview::RouteAttachment::Create(
-          {hm::preview::RouteTap::Kind::kExistingTee, output.bin, output.tee},
-          {ingress, converter, caps, queue, drain, sink},
-          nullptr,
-          &error);
-      if (!attachment ||
-          !configure_path(
-              queue,
-              ingress,
-              drain,
-              converter,
-              caps,
-              sink,
-              "program",
-              program_target->second,
-              app_context->config.hmsticher_config.gpu_id) ||
-          !attachment->Commit([&] { return register_path(ingress, drain, sink, "program"); }))
-        return absl::InternalError("Could not attach the GPU-native Program preview: " + error);
-      configure_overlays(sink, app_context->config.player_analytics_config.analytics);
-    }
-
-    const auto stitched_target = ui_preview_window_ids_.find("stitched");
-    HmStitcherBin& stitcher = app_context->pipeline.hmstitcher_bin;
-    GstElement* tracked_preview_source = hm::gst::SelectTrackedPreviewSource(
-        app_context->pipeline.dsplaytracker_bin.bin,
-        app_context->pipeline.common_elements.player_analytics,
-        app_context->pipeline.common_elements.tracker_bin.bin);
-    if (!sources_only && stitched_target != ui_preview_window_ids_.end()) {
-      const bool tracked = tracked_preview_source != nullptr;
-      const std::string prefix = tracked ? "stitched_gpu_preview_" : "hmstitcher_preview_";
-      GstElement* queue = gst_element_factory_make(NVDS_ELEM_QUEUE, (prefix + "queue").c_str());
-      GstElement* ingress = gst_element_factory_make("hmpreviewisolation", (prefix + "ingress_isolation").c_str());
-      GstElement* drain = gst_element_factory_make("hmpreviewisolation", (prefix + "isolation").c_str());
-      GstElement* converter = gst_element_factory_make(NVDS_ELEM_VIDEO_CONV, (prefix + "converter").c_str());
-      GstElement* caps = gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, (prefix + "caps").c_str());
-      GstElement* sink = gst_element_factory_make("hmgpupreviewsink", (prefix + "sink").c_str());
-      hm::preview::RouteTap tap{hm::preview::RouteTap::Kind::kExistingTee, stitcher.bin, stitcher.output_tee};
-      if (tracked)
-        tap = {
-            hm::preview::RouteTap::Kind::kAfterElement,
-            app_context->pipeline.pipeline,
-            tracked_preview_source,
-            nullptr,
-            nullptr,
-            "stitched_tracking_gpu_preview_tee"};
-      std::string error;
-      auto attachment =
-          hm::preview::RouteAttachment::Create(tap, {ingress, converter, caps, queue, drain, sink}, nullptr, &error);
-      if (!attachment ||
-          !configure_path(
-              queue,
-              ingress,
-              drain,
-              converter,
-              caps,
-              sink,
-              "stitched",
-              stitched_target->second,
-              app_context->config.hmsticher_config.gpu_id) ||
-          !attachment->Commit([&] { return register_path(ingress, drain, sink, "stitched"); }))
-        return absl::InternalError("Could not attach the GPU-native Stitched preview: " + error);
-      if (!tracked) {
-        stitcher.preview_queue = queue;
-        stitcher.preview_ingress_isolation = ingress;
-        stitcher.preview_isolation = drain;
-        stitcher.preview_converter = converter;
-        stitcher.preview_caps_filter = caps;
-        stitcher.preview_sink = sink;
-      }
-      configure_overlays(sink, app_context->config.player_analytics_config.analytics);
-    }
-
-    NvDsSrcParentBin& sources = app_context->pipeline.multi_src_bin;
-    for (guint source_index = 0; source_index < sources.num_bins; ++source_index) {
-      const std::string channel = "source" + std::to_string(source_index);
-      const auto target = ui_preview_window_ids_.find(channel);
-      if (target == ui_preview_window_ids_.end())
-        continue;
-      NvDsSrcBin& source = sources.sub_bins[source_index];
-      GstElement* ingress =
-          gst_element_factory_make("hmpreviewisolation", (channel + "_gpu_preview_ingress_isolation").c_str());
-      GstElement* drain = gst_element_factory_make("hmpreviewisolation", (channel + "_gpu_preview_isolation").c_str());
-      GstElement* converter =
-          gst_element_factory_make(NVDS_ELEM_VIDEO_CONV, (channel + "_gpu_preview_converter").c_str());
-      GstElement* caps = gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, (channel + "_gpu_preview_caps").c_str());
-      GstElement* sink = gst_element_factory_make("hmgpupreviewsink", (channel + "_gpu_preview_sink").c_str());
-      std::string error;
-      auto attachment = hm::preview::RouteAttachment::Create(
-          {hm::preview::RouteTap::Kind::kReplaceDrain, source.bin, source.tee, source.fakesink_queue, source.fakesink},
-          {ingress, source.fakesink_queue, drain, converter, caps, sink},
-          nullptr,
-          &error);
-      const NvDsSourceConfig& source_config = app_context->config.multi_source_config[source_index];
-      if (!attachment ||
-          !configure_path(
-              source.fakesink_queue,
-              ingress,
-              drain,
-              converter,
-              caps,
-              sink,
-              channel,
-              target->second,
-              source_config.gpu_id) ||
-          !attachment->Commit([&] { return register_path(ingress, drain, sink, channel); }))
-        return absl::InternalError("Could not attach the GPU-native preview for " + channel + ": " + error);
-      source.fakesink = sink;
-    }
-
-    for (const auto& [channel, window_id] : ui_preview_window_ids_) {
-      if (channel.rfind("source", 0) == 0 && !ui_preview_channels_.count(channel)) {
-        emit_preview_protocol(
-            "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
-            " message=no active camera source for XID %" G_GUINT64_FORMAT "\n",
-            channel.c_str(),
-            preview_routes_.operation_generation(),
-            window_id);
-      }
-    }
-    preview_routes_.reconcile_selection();
-    const bool has_overlay_sink =
-        std::any_of(ui_preview_channels_.begin(), ui_preview_channels_.end(), [](const auto& channel) {
-          return hm::pipeline_internal::preview_overlay_channel_supports_diagnostics(channel.first);
-        });
-    if (has_overlay_sink && !apply_preview_overlay_state(overlay_selection, true))
-      return absl::InternalError("Could not apply the initial GPU preview overlay state");
-    if (!has_overlay_sink)
-      update_preview_overlay_producers();
-    emit_preview_protocol(
-        "HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=%" G_GUINT64_FORMAT " routes=%zu\n",
-        static_cast<guint64>(preview_resolution.max_gpu_bytes),
-        ui_preview_channels_.size());
-    return absl::OkStatus();
-  }
-
-  if (source_render_window_ids_.empty()) {
-    return absl::OkStatus();
-  }
-  // Legacy, explicitly requested CLI compatibility path. hstream-ui never
-  // selects this system-memory renderer; its steady-state previews use the
-  // GPU-native branches above. Keep this isolated for older diagnostic tools.
-  if (app_contexts.size() != 1) {
-    return absl::InvalidArgumentError("--source-render-window-ids requires exactly one active pipeline context");
-  }
-
-  const auto& app_context = app_contexts.front();
-  hm::preview::PreviewReferenceGeometry reference;
-  HM_ASSIGN_OR_RETURN(reference, hm::preview::ReadPreviewReferenceGeometry(app_context->configurator().config()));
-  const gint kProgramPreviewWidth = reference.program_width;
-  const gint kProgramPreviewHeight = reference.program_height;
-  HM_RETURN_IF_ERROR(select_video_converter_for_element_creation(app_context->config, "source previews"));
-  NvDsSinkBin& output = app_context->pipeline.instance_bins[0].sink_bin;
-  GstElement* program_queue = gst_element_factory_make(NVDS_ELEM_QUEUE, "program_preview_queue");
-  GstElement* program_converter = gst_element_factory_make(NVDS_ELEM_VIDEO_CONV, "program_preview_converter");
-  GstElement* program_caps_filter = gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, "program_preview_caps");
-  GstElement* program_system_converter = gst_element_factory_make("videoconvert", "program_preview_system_converter");
-  GstElement* program_system_caps_filter =
-      gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, "program_preview_system_caps");
-  GstElement* program_sink = gst_element_factory_make(NVDS_ELEM_SINK_FAKESINK, "program_preview_sink");
-  if (!output.bin || !output.tee || !program_queue || !program_converter || !program_caps_filter ||
-      !program_system_converter || !program_system_caps_filter || !program_sink) {
-    for (GstElement* element : {
-             program_queue,
-             program_converter,
-             program_caps_filter,
-             program_system_converter,
-             program_system_caps_filter,
-             program_sink,
-         }) {
-      if (element)
-        gst_object_unref(element);
-    }
-    return absl::InternalError("Could not create retained Program preview branch");
-  }
-  g_object_set(
-      G_OBJECT(program_queue),
-      "leaky",
-      2,
-      "max-size-buffers",
-      1,
-      "max-size-bytes",
-      0,
-      "max-size-time",
-      static_cast<guint64>(0),
-      nullptr);
-  g_object_set(
-      G_OBJECT(program_converter),
-      "gpu-id",
-      app_context->config.hmsticher_config.gpu_id,
-      "nvbuf-memory-type",
-      1,
-      nullptr);
-  GstCaps* program_caps = gst_caps_new_simple(
-      "video/x-raw",
-      "format",
-      G_TYPE_STRING,
-      "NV12",
-      "width",
-      G_TYPE_INT,
-      kProgramPreviewWidth,
-      "height",
-      G_TYPE_INT,
-      kProgramPreviewHeight,
-      nullptr);
-  g_object_set(G_OBJECT(program_caps_filter), "caps", program_caps, nullptr);
-  gst_caps_unref(program_caps);
-  GstCaps* program_system_caps = gst_caps_new_simple(
-      "video/x-raw",
-      "format",
-      G_TYPE_STRING,
-      "BGRx",
-      "width",
-      G_TYPE_INT,
-      kProgramPreviewWidth,
-      "height",
-      G_TYPE_INT,
-      kProgramPreviewHeight,
-      nullptr);
-  g_object_set(G_OBJECT(program_system_caps_filter), "caps", program_system_caps, nullptr);
-  gst_caps_unref(program_system_caps);
-  g_object_set(G_OBJECT(program_sink), "sync", FALSE, "async", FALSE, "enable-last-sample", TRUE, nullptr);
-  gst_bin_add_many(
-      GST_BIN(output.bin),
-      program_queue,
-      program_converter,
-      program_caps_filter,
-      program_system_converter,
-      program_system_caps_filter,
-      program_sink,
-      nullptr);
-  if (!link_element_to_tee_src_pad(output.tee, program_queue) ||
-      !gst_element_link_many(
-          program_queue,
-          program_converter,
-          program_caps_filter,
-          program_system_converter,
-          program_system_caps_filter,
-          program_sink,
-          nullptr)) {
-    return absl::InternalError("Could not link retained Program preview branch");
-  }
-
-  const gint kCameraPreviewWidth = reference.source_width;
-  const gint kCameraPreviewHeight = reference.source_height;
-  for (const auto& app_context : app_contexts) {
-    NvDsSrcParentBin& sources = app_context->pipeline.multi_src_bin;
-    const guint preview_count = std::min<guint>(sources.num_bins, static_cast<guint>(source_render_window_ids_.size()));
-    for (guint source_index = 0; source_index < preview_count; ++source_index) {
-      NvDsSrcBin& source = sources.sub_bins[source_index];
-      if (!source.bin || !source.fakesink_queue || !source.fakesink) {
-        return absl::FailedPreconditionError(
-            TO_STRING("Source " << source_index << " does not expose a preview tee branch"));
-      }
-
-      gst_element_unlink(source.fakesink_queue, source.fakesink);
-      if (!gst_bin_remove(GST_BIN(source.bin), source.fakesink)) {
-        return absl::InternalError(TO_STRING("Could not replace source " << source_index << " fake sink"));
-      }
-      source.fakesink = nullptr;
-
-      const std::string suffix = std::to_string(source_index);
-      GstElement* converter =
-          gst_element_factory_make(NVDS_ELEM_VIDEO_CONV, ("source_preview_converter_" + suffix).c_str());
-      GstElement* caps_filter =
-          gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, ("source_preview_caps_" + suffix).c_str());
-      GstElement* system_converter =
-          gst_element_factory_make("videoconvert", ("source_preview_system_converter_" + suffix).c_str());
-      GstElement* system_caps_filter =
-          gst_element_factory_make(NVDS_ELEM_CAPS_FILTER, ("source_preview_system_caps_" + suffix).c_str());
-      GstElement* sink = gst_element_factory_make("ximagesink", ("source_preview_sink_" + suffix).c_str());
-      if (!converter || !caps_filter || !system_converter || !system_caps_filter || !sink ||
-          !GST_IS_VIDEO_OVERLAY(sink)) {
-        if (converter)
-          gst_object_unref(converter);
-        if (caps_filter)
-          gst_object_unref(caps_filter);
-        if (system_converter)
-          gst_object_unref(system_converter);
-        if (system_caps_filter)
-          gst_object_unref(system_caps_filter);
-        if (sink)
-          gst_object_unref(sink);
-        return absl::InternalError(TO_STRING("Could not create embedded preview for source " << source_index));
-      }
-
-      const NvDsSourceConfig& source_config = app_context->config.multi_source_config[source_index];
-      g_object_set(G_OBJECT(converter), "gpu-id", source_config.gpu_id, "nvbuf-memory-type", 1, nullptr);
-#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-      // Match the established URI source converter workaround on Jetson.
-      g_object_set(G_OBJECT(converter), "copy-hw", 2, nullptr);
-#endif
-
-      GstCaps* caps = gst_caps_new_simple(
-          "video/x-raw",
-          "format",
-          G_TYPE_STRING,
-          "NV12",
-          "width",
-          G_TYPE_INT,
-          kCameraPreviewWidth,
-          "height",
-          G_TYPE_INT,
-          kCameraPreviewHeight,
-          nullptr);
-      g_object_set(G_OBJECT(caps_filter), "caps", caps, nullptr);
-      gst_caps_unref(caps);
-      GstCaps* system_caps = gst_caps_new_simple(
-          "video/x-raw",
-          "format",
-          G_TYPE_STRING,
-          "BGRx",
-          "width",
-          G_TYPE_INT,
-          kCameraPreviewWidth,
-          "height",
-          G_TYPE_INT,
-          kCameraPreviewHeight,
-          nullptr);
-      g_object_set(G_OBJECT(system_caps_filter), "caps", system_caps, nullptr);
-      gst_caps_unref(system_caps);
-      g_object_set(
-          G_OBJECT(source.fakesink_queue),
-          "leaky",
-          2,
-          "max-size-buffers",
-          1,
-          "max-size-bytes",
-          0,
-          "max-size-time",
-          static_cast<guint64>(0),
-          nullptr);
-      g_object_set(G_OBJECT(sink), "sync", FALSE, "async", FALSE, "enable-last-sample", TRUE, nullptr);
-
-      gst_bin_add_many(
-          GST_BIN(source.bin), converter, caps_filter, system_converter, system_caps_filter, sink, nullptr);
-      if (!gst_element_link_many(
-              source.fakesink_queue, converter, caps_filter, system_converter, system_caps_filter, sink, nullptr)) {
-        return absl::InternalError(TO_STRING("Could not link embedded preview for source " << source_index));
-      }
-      gst_video_overlay_set_window_handle(
-          GST_VIDEO_OVERLAY(sink), static_cast<guintptr>(source_render_window_ids_[source_index]));
-      source.fakesink = sink;
-      g_print(
-          "Using external source %u render window id: %" G_GUINT64_FORMAT "\n",
-          source_index,
-          source_render_window_ids_[source_index]);
-    }
-  }
-  return absl::OkStatus();
+  return preview_->Build(app_contexts, sources_only, restarting_after_calibration);
 }
 
 /*
@@ -3037,7 +2433,7 @@ absl::Status PipelineApplication::auto_focus_cameras(const std::vector<std::shar
 
 absl::Status PipelineApplication::createMainLoop(
     std::vector<std::shared_ptr<HmApp>>& app_contexts,
-    std::map<int, Window>& windows,
+    std::map<int, guintptr>& windows,
     CleanupStack& cleanup_stack) {
   // Section 3: Create main loop and initialize display/windows.
   main_loop_ = g_main_loop_new(nullptr, FALSE);
@@ -3094,7 +2490,7 @@ absl::Status PipelineApplication::createMainLoop(
       g_source_destroy(source);
   });
 
-  auto owned_windows = std::make_shared<std::set<Window>>();
+  auto owned_windows = std::make_shared<std::set<guintptr>>();
   cleanup_stack.push([this, contexts = app_contexts, stage = current_stage_, owned_windows] {
     begin_pipeline_recreation();
     if (web_preview_)
@@ -3117,29 +2513,7 @@ absl::Status PipelineApplication::createMainLoop(
       hm::diagnostics::Breadcrumb("pipeline", "destroy");
       destroy_pipeline(context.get());
     }
-    const auto stage_windows = stage_windows_.find(stage);
-    if (stage_windows != stage_windows_.end()) {
-      for (auto& [index, window] : stage_windows->second) {
-        (void)index;
-        if (window && owned_windows->count(window)) {
-          absl::MutexLock lk(&disp_lock_);
-          if (display_) {
-            XFlush(display_);
-            XDestroyWindow(display_, window);
-          }
-        }
-        window = 0;
-      }
-    }
-    if (x_event_thread_ && x_event_thread_->joinable) {
-      g_thread_join(x_event_thread_);
-      x_event_thread_ = nullptr;
-    }
-    absl::MutexLock lk(&disp_lock_);
-    if (display_) {
-      XCloseDisplay(display_);
-      display_ = nullptr;
-    }
+    preview_->EndWindows(stage, owned_windows);
     end_pipeline_recreation();
   });
   // This cleanup is pushed after pipeline destruction so it runs first. A
@@ -3178,27 +2552,7 @@ absl::Status PipelineApplication::createMainLoop(
     }
   }
 
-  bool has_video_overlay_sink = false;
-  for (const auto& app_ctx : app_contexts) {
-    for (guint j = 0; j < app_ctx->config.num_sink_sub_bins; j++) {
-      GstElement* sink = app_ctx->pipeline.instance_bins[0].sink_bin.sub_bins[j].sink;
-      if (GST_IS_VIDEO_OVERLAY(sink) && !manages_its_own_window(sink)) {
-        has_video_overlay_sink = true;
-        break;
-      }
-    }
-    if (has_video_overlay_sink) {
-      break;
-    }
-  }
-
-  if (has_video_overlay_sink) {
-    display_ = XOpenDisplay(nullptr);
-    if (!display_) {
-      NVGSTDS_ERR_MSG_V("Could not open X Display");
-      return absl::InternalError("Could not open X Display");
-    }
-  }
+  HM_RETURN_IF_ERROR(preview_->OpenWindows(app_contexts));
 
   for (guint i = 0; i < app_contexts.size(); i++) {
 #if defined(__aarch64__)
@@ -3212,80 +2566,7 @@ absl::Status PipelineApplication::createMainLoop(
       return pause_status;
     }
 #endif
-    for (guint j = 0; j < app_contexts[i]->config.num_sink_sub_bins; j++) {
-      GstElement* sink = app_contexts[i]->pipeline.instance_bins[0].sink_bin.sub_bins[j].sink;
-      if (!GST_IS_VIDEO_OVERLAY(sink) || manages_its_own_window(sink))
-        continue;
-
-      guint width = 0, height = 0;
-      XSizeHints hints = {0};
-      if (app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.width)
-        width = app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.width;
-      else
-        width = app_contexts[i]->config.tiled_display_config.width;
-      if (app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.height)
-        height = app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.height;
-      else
-        height = app_contexts[i]->config.tiled_display_config.height;
-      width = (width) ? width : DEFAULT_X_WINDOW_WIDTH;
-      height = (height) ? height : DEFAULT_X_WINDOW_HEIGHT;
-
-      hints.flags = PPosition | PSize;
-      hints.x = app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.offset_x;
-      hints.y = app_contexts[i]->config.sink_bin_sub_bin_config[j].render_config.offset_y;
-      hints.width = width;
-      hints.height = height;
-
-      assert(!windows.count(i));
-      const bool use_external_window = render_window_id_ > 0 && i == 0;
-      if (use_external_window) {
-        windows[i] = static_cast<Window>(render_window_id_);
-        g_print("Using external render window id: %" G_GINT64_FORMAT "\n", render_window_id_);
-      } else {
-        windows[i] = XCreateSimpleWindow(
-            display_,
-            RootWindow(display_, DefaultScreen(display_)),
-            hints.x,
-            hints.y,
-            width,
-            height,
-            2,
-            0x00000000,
-            0x00000000);
-        owned_windows->insert(windows[i]);
-
-        XSetNormalHints(display_, windows[i], &hints);
-
-        gchar* title = (app_contexts.size() > 1) ? g_strdup_printf(APP_TITLE "-%d", i) : g_strdup(APP_TITLE);
-        XTextProperty xproperty;
-        if (XStringListToTextProperty((char**)&title, 1, &xproperty) != 0) {
-          XSetWMName(display_, windows[i], &xproperty);
-          XFree(xproperty.value);
-        }
-
-        XSetWindowAttributes attr = {0};
-        if ((app_contexts[i]->config.tiled_display_config.enable &&
-             app_contexts[i]->config.tiled_display_config.rows * app_contexts[i]->config.tiled_display_config.columns ==
-                 1) ||
-            (app_contexts[i]->config.tiled_display_config.enable == 0))
-          attr.event_mask = KeyPress;
-        else if (app_contexts[i]->config.tiled_display_config.enable)
-          attr.event_mask = ButtonPress | KeyRelease;
-        XChangeWindowAttributes(display_, windows[i], CWEventMask, &attr);
-
-        Atom wmDeleteMessage = XInternAtom(display_, "WM_DELETE_WINDOW", False);
-        if (wmDeleteMessage != None)
-          XSetWMProtocols(display_, windows[i], &wmDeleteMessage, 1);
-
-        XMapRaised(display_, windows[i]);
-        XSync(display_, 1);
-      }
-      gst_video_overlay_set_window_handle(GST_VIDEO_OVERLAY(sink), (gulong)windows[i]);
-      gst_video_overlay_expose(GST_VIDEO_OVERLAY(sink));
-
-      if (!use_external_window && !x_event_thread_)
-        x_event_thread_ = g_thread_new("nvds-window-event-thread", nvds_x_event_thread_static, nullptr);
-    }
+    preview_->MakeWindows(app_contexts, i, windows, owned_windows);
 #if !defined(__aarch64__)
     if (!hm::application::DeviceIsIntegrated() && !g_getenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION")) {
       auto pause_status = pause_pipeline_for_model_initialization(app_contexts[i].get(), &cintr_);
@@ -3353,7 +2634,7 @@ absl::Status PipelineApplication::playPipelines(
     // The stage begins before the state change: a batch that beats the
     // announcement below still ends it.
     startup_stages().Begin(StartupStages::kFrames);
-    if (GstElement* mux = app_contexts[i]->pipeline.multi_src_bin.streammux) {
+    if (GstElement* mux = hm::sources::Mux(&app_contexts[i]->pipeline.multi_src_bin)) {
       if (GstPad* batches = gst_element_get_static_pad(mux, "src")) {
         gst_pad_add_probe(
             batches,
@@ -4401,7 +3682,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       rink_mask_preparation_complete_ = false;
       bool scan_wrap = false;
       {
-        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::pipeline::ReleaseTensorRtModelCacheLocks(); });
+        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::application::ReleasePreparedModels(); });
         emit_ui_startup("stitching", "Discovering source chapters and validating saved stitching artifacts");
 #ifdef HSTREAM_CONFIGURATOR_GUARD
         // Run the normal configuration, including its private game writes and failure
@@ -4440,7 +3721,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
           if (quit_) {
             return absl::OkStatus();
           }
-          hm::pipeline::ReleaseTensorRtModelCacheLocks();
+          hm::application::ReleasePreparedModels();
           // editor_thread_ = hm::edit_pipeline(GST_OBJECT(app_contexts[0]->pipeline.pipeline));
           emit_ui_startup("decoding", "Starting decoders and waiting for the first frame");
           HM_RETURN_IF_ERROR(playPipelines(app_contexts, stage_cleanup_stack));
@@ -4661,13 +3942,13 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
   // replaces, which does not complete without it: the flag only says what the start owed.
   const bool rewound = stitch_frame_rewound_contexts_.count(app) != 0;
   const bool calibrates = configurator.uses_calibration_position() && !rewound;
-  const NvDsSourceConfig* clock = sources.sub_bins[0].config;
-  if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
+  const auto clock = hm::sources::PairFrameRate(&sources);
+  if (!hm::sources::ExactPair(&sources) || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
       (!rewound && configurator.rink_mask_required()) || !clock)
     return;
   const uint64_t clip_ns = clip_length_ns();
   const uint64_t length_ns = clip_ns ? clip_ns : time_limit_ns_;
-  const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
+  const auto frames = hm::media::ClipFrameCount(length_ns, clock->numerator, clock->denominator);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
 }
@@ -4708,7 +3989,7 @@ uint64_t PipelineApplication::playback_horizon_ns(AppCtx* app_ctx) const {
   source_durations.reserve(app_ctx->config.num_source_sub_bins);
   guint enabled_uri_sources = 0;
   const bool stitched_output = app_ctx->config.hmsticher_config.enable;
-  const bool exact_paired_sources = app_ctx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled;
+  const bool exact_paired_sources = hm::sources::ExactPair(&app_ctx->pipeline.multi_src_bin);
   for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i) {
     const NvDsSourceConfig& source_config = app_ctx->config.multi_source_config[i];
     if (!source_config.enable ||
@@ -4784,7 +4065,7 @@ hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx
     // absolute source seek (e.g. 09:42), before even one inferred frame exists.
     // The observer's relative timeline is the sole scan progress authority.
     processed_ns = player_frame_scan_->progress().elapsed_ns.value_or(GST_CLOCK_TIME_NONE);
-  } else if (time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) {
+  } else if (time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) {
     // A position query can report an audio sink's clock or an upstream chapter
     // offset even before the first picture. Use completed output for playlists.
     processed_ns = observed_playback_position_ns(app_ctx->index);
@@ -5931,20 +5212,7 @@ bool PipelineApplication::set_render_audio_muted_runtime(bool muted) {
       continue;
     }
     for (size_t instance_id = 0; instance_id < MAX_SOURCE_BINS; ++instance_id) {
-      GstElement* hmaudio_bin = app->pipeline.instance_bins[instance_id].hmaudio_bin.bin;
-      if (!hmaudio_bin) {
-        continue;
-      }
-      for (size_t sink_id = 0; sink_id < MAX_SINK_BINS; ++sink_id) {
-        const std::string element_name = "hmaudio_render_sink" + std::to_string(sink_id) + "_volume";
-        GstElement* volume = gst_bin_get_by_name(GST_BIN(hmaudio_bin), element_name.c_str());
-        if (!volume) {
-          continue;
-        }
-        g_object_set(G_OBJECT(volume), "mute", muted ? TRUE : FALSE, nullptr);
-        gst_object_unref(volume);
-        ++updated;
-      }
+      updated += hmaudio_bin_set_render_muted(&app->pipeline.instance_bins[instance_id].hmaudio_bin, muted);
     }
   }
   if (updated == 0) {
@@ -7397,14 +6665,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
 
 bool PipelineApplication::runtime_seek_is_local_render_only() const {
   const bool private_browser = web_preview_ && !web_preview_run_id_.empty();
-  auto is_render_type = [private_browser](NvDsSinkType type) {
-    if (private_browser)
-      return type == NV_DS_SINK_WEBRTC;
-#if defined(IS_TEGRA)
-    return type == NV_DS_SINK_RENDER_3D || type == NV_DS_SINK_RENDER_DRM;
-#else
-    return type == NV_DS_SINK_RENDER_EGL || type == NV_DS_SINK_RENDER_DRM;
-#endif
+  auto is_render_type = [private_browser](NvDsSinkType type) -> bool {
+    return sink_type_admits_seek(type, private_browser);
   };
   if (enabled_sink_types_.empty()) {
     return false;
@@ -7551,7 +6813,7 @@ bool PipelineApplication::seek_runtime_impl(
   uint64_t clamped_target_ns = target_ns;
   if (relative_delta_ns.has_value()) {
     uint64_t relative_position;
-    if (app_context->pipeline.multi_src_bin.has_uri_playlist) {
+    if (hm::sources::HasPlaylist(&app_context->pipeline.multi_src_bin)) {
       relative_position = observed_playback_position_ns(app_context->index);
       if (relative_position == GST_CLOCK_TIME_NONE)
         return reject("failed", "position-unavailable");
@@ -7605,7 +6867,7 @@ bool PipelineApplication::seek_runtime_impl(
   if (clamped_target_ns > static_cast<uint64_t>(G_MAXINT64) - start_time_ns_) {
     return reject("failed", "position-overflow");
   }
-  if (!app_context->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+  if (!hm::sources::ExactPair(&app_context->pipeline.multi_src_bin)) {
     for (guint audio_index = 0; audio_index < MAX_SOURCE_BINS; ++audio_index) {
       const NvDsHmAudioConfig& audio = app_context->config.hmaudio_config[audio_index];
       if (audio.enable && audio.src == SRC_FILE) {
@@ -7820,9 +7082,9 @@ bool PipelineApplication::try_complete_runtime_seek() {
     return false;
   const uint64_t pts_ns = pending.first_frame_pts_ns;
   uint64_t achieved_position_ns = pending.target_ns;
-  if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+  if (hm::sources::InitialOffsetsConfigured(&app_context->pipeline.multi_src_bin)) {
     achieved_position_ns = pts_ns > G_MAXUINT64 - pending.target_ns ? G_MAXUINT64 : pending.target_ns + pts_ns;
-  } else if (app_context->pipeline.multi_src_bin.has_uri_playlist && pending.target_ns == 0) {
+  } else if (hm::sources::HasPlaylist(&app_context->pipeline.multi_src_bin) && pending.target_ns == 0) {
     // Untrimmed chapters can have a nonzero media origin. The position is
     // still zero, while the source PTS in the reply stays on the media clock.
     achieved_position_ns = 0;
@@ -8239,26 +7501,7 @@ bool PipelineApplication::capture_preview_frame_runtime(const std::string& chann
   if (gpu_native_capture) {
     sink = gpu_preview->second.sink;
   } else if (channel == "main") {
-    for (const auto& app_context : stage->second) {
-      if (!app_context)
-        continue;
-      NvDsSinkBin& output = app_context->pipeline.instance_bins[0].sink_bin;
-      if (output.bin) {
-        sink = gst_bin_get_by_name(GST_BIN(output.bin), "program_preview_sink");
-        release_sink = sink != nullptr;
-      }
-      if (sink)
-        break;
-      for (guint sink_index = 0; sink_index < app_context->config.num_sink_sub_bins; ++sink_index) {
-        GstElement* candidate = app_context->pipeline.instance_bins[0].sink_bin.sub_bins[sink_index].sink;
-        if (GST_IS_VIDEO_OVERLAY(candidate) && !manages_its_own_window(candidate)) {
-          sink = candidate;
-          break;
-        }
-      }
-      if (sink)
-        break;
-    }
+    sink = preview_->CaptureProgramSink(stage->second, release_sink);
   } else if (channel == "stitched") {
     for (const auto& app_context : stage->second) {
       if (app_context && app_context->pipeline.hmstitcher_bin.preview_sink) {
@@ -8269,13 +7512,7 @@ bool PipelineApplication::capture_preview_frame_runtime(const std::string& chann
   } else if (channel.rfind("source", 0) == 0) {
     guint64 source_index = 0;
     if (parse_uint64_strict(channel.substr(6), &source_index)) {
-      for (const auto& app_context : stage->second) {
-        if (!app_context || source_index >= app_context->pipeline.multi_src_bin.num_bins)
-          continue;
-        sink = app_context->pipeline.multi_src_bin.sub_bins[source_index].fakesink;
-        if (sink)
-          break;
-      }
+      sink = preview_->CaptureSourceSink(stage->second, source_index);
     }
   }
 
@@ -8339,21 +7576,8 @@ bool PipelineApplication::set_render_window_runtime(guint64 window_id) {
     g_printerr("runtime render window failed: XID must be positive\n");
     return false;
   }
-  size_t updated_sinks = 0;
   auto& app_contexts = stage_app_contexts_.at(current_stage_);
-  for (const auto& app_context : app_contexts) {
-    if (!app_context)
-      continue;
-    for (guint sink_index = 0; sink_index < app_context->config.num_sink_sub_bins; ++sink_index) {
-      GstElement* sink = app_context->pipeline.instance_bins[0].sink_bin.sub_bins[sink_index].sink;
-      if (!GST_IS_VIDEO_OVERLAY(sink) || manages_its_own_window(sink))
-        continue;
-      gst_video_overlay_set_window_handle(GST_VIDEO_OVERLAY(sink), static_cast<guintptr>(window_id));
-      gst_video_overlay_expose(GST_VIDEO_OVERLAY(sink));
-      report_last_render_sample(sink);
-      ++updated_sinks;
-    }
-  }
+  const size_t updated_sinks = preview_->GiveRenderSinksWindow(app_contexts, window_id);
   if (updated_sinks == 0) {
     g_printerr("runtime render window failed: no embedded render sink is active\n");
     return false;
@@ -8363,7 +7587,7 @@ bool PipelineApplication::set_render_window_runtime(guint64 window_id) {
   if (windows != stage_windows_.end()) {
     for (const auto& app_context : app_contexts) {
       if (app_context && windows->second.count(app_context->index)) {
-        windows->second[app_context->index] = static_cast<Window>(window_id);
+        windows->second[app_context->index] = static_cast<guintptr>(window_id);
       }
     }
   }
@@ -8403,12 +7627,7 @@ void PipelineApplication::handle_bus_message_static(AppCtx* app_ctx, GstMessage*
 
 void PipelineApplication::position_initial_sources_if_ready(AppCtx* app_ctx) {
   auto& sources = app_ctx->pipeline.multi_src_bin;
-  if (!sources.uri_playlist_barrier_initialized)
-    return;
-  g_mutex_lock(&sources.uri_playlist_barrier_mutex);
-  const bool pending = sources.uri_playlist_initial_seek_pending;
-  g_mutex_unlock(&sources.uri_playlist_barrier_mutex);
-  if (!pending || !seek_uri_playlist_initial_positions(&sources))
+  if (!hm::sources::InitialSeekPending(&sources) || !seek_uri_playlist_initial_positions(&sources))
     return;
   const guint64 fallback_ns = uri_playlist_initial_seek_fallback_ns(&sources);
   if (runtime_seek_pending_ && runtime_seek_pending_->app_ctx == app_ctx &&
@@ -9579,126 +8798,6 @@ gboolean PipelineApplication::event_thread_func() {
   return ret;
 }
 
-int PipelineApplication::get_source_id_from_coordinates(float x_rel, float y_rel, AppCtx* app_ctx) {
-  int tile_num_rows = app_ctx->config.tiled_display_config.rows;
-  int tile_num_columns = app_ctx->config.tiled_display_config.columns;
-  int source_id = static_cast<int>(x_rel * tile_num_columns);
-  source_id += (static_cast<int>(y_rel * tile_num_rows)) * tile_num_columns;
-  if (source_id >= (gint)app_ctx->config.num_source_sub_bins)
-    source_id = -1;
-  return source_id;
-}
-
-gpointer PipelineApplication::nvds_x_event_thread_static(gpointer data) {
-  if (instance_)
-    return instance_->nvds_x_event_thread();
-  return nullptr;
-}
-
-gpointer PipelineApplication::nvds_x_event_thread() {
-  Atom exitEventLoopAtom = XInternAtom(display_, "HM_EXIT_EVENT_LOOP", False);
-  disp_lock_.Lock();
-  while (display_ && !quit_) {
-    XEvent e;
-    guint index;
-    memset(&e, 0, sizeof(XEvent));
-    while (!quit_ && display_ && XPending(display_)) {
-      XNextEvent(display_, &e);
-      if (pipeline_recreation_active_.load(std::memory_order_acquire)) {
-        continue;
-      }
-      std::lock_guard<std::mutex> pipeline_lock(pipeline_access_mu_);
-      if (pipeline_recreation_active_.load(std::memory_order_acquire)) {
-        continue;
-      }
-      auto& app_ctx = stage_app_contexts_.at(current_stage_);
-      switch (e.type) {
-        case ButtonPress: {
-          XWindowAttributes win_attr;
-          XButtonEvent ev = e.xbutton;
-          gint source_id = -1;
-          GstElement* tiler = nullptr;
-          memset(&win_attr, 0, sizeof(XWindowAttributes));
-          XGetWindowAttributes(display_, ev.window, &win_attr);
-          for (index = 0; index < app_ctx.size(); index++)
-            if (ev.window == stage_windows_.at(current_stage_)[index])
-              break;
-          tiler =
-              (index < app_ctx.size() && app_ctx[index]) ? app_ctx[index]->pipeline.tiled_display_bin.tiler : nullptr;
-          if (ev.button == Button1 && source_id == -1 && (index < app_ctx.size())) {
-            if (app_ctx[index])
-              source_id = get_source_id_from_coordinates(
-                  ev.x * 1.0f / win_attr.width, ev.y * 1.0f / win_attr.height, app_ctx[index].get());
-            else
-              source_id = -1;
-            if (source_id > -1 && tiler) {
-              g_object_set(G_OBJECT(tiler), "show-source", source_id, nullptr);
-              app_ctx[index]->active_source_index = source_id;
-              app_ctx[index]->show_bbox_text = TRUE;
-            }
-          } else if (ev.button == Button3) {
-            if (tiler)
-              g_object_set(G_OBJECT(tiler), "show-source", -1, nullptr);
-            if (app_ctx[index])
-              app_ctx[index]->active_source_index = -1;
-          }
-        } break;
-        case KeyRelease:
-        case KeyPress: {
-          KeySym p, r, q;
-          guint i;
-          p = XKeysymToKeycode(display_, XK_P);
-          r = XKeysymToKeycode(display_, XK_R);
-          q = XKeysymToKeycode(display_, XK_Q);
-          if (e.xkey.keycode == p) {
-            if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
-              break;
-            for (i = 0; i < app_ctx.size(); i++)
-              if (app_ctx[i])
-                pause_pipeline(app_ctx[i].get());
-            break;
-          }
-          if (e.xkey.keycode == r) {
-            for (i = 0; i < app_ctx.size(); i++)
-              if (app_ctx[i])
-                resume_pipeline(app_ctx[i].get());
-            break;
-          }
-          if (e.xkey.keycode == q) {
-            if (player_frame_scan_)
-              player_scan_interrupted_ = TRUE;
-            quit_ = TRUE;
-            if (main_loop_)
-              g_main_loop_quit(main_loop_);
-          }
-        } break;
-        case ClientMessage: {
-          if (e.xclient.message_type == exitEventLoopAtom) {
-            quit_ = TRUE;
-          }
-          Atom wm_delete;
-          for (index = 0; index < app_ctx.size(); index++)
-            if (e.xclient.window == stage_windows_.at(current_stage_)[index])
-              break;
-          wm_delete = XInternAtom(display_, "WM_DELETE_WINDOW", 1);
-          if (wm_delete != None && wm_delete == (Atom)e.xclient.data.l[0]) {
-            if (player_frame_scan_)
-              player_scan_interrupted_ = TRUE;
-            quit_ = TRUE;
-            if (main_loop_)
-              g_main_loop_quit(main_loop_);
-          }
-        } break;
-      }
-    }
-    disp_lock_.Unlock();
-    g_usleep(G_USEC_PER_SEC / 20);
-    disp_lock_.Lock();
-  }
-  disp_lock_.Unlock();
-  return nullptr;
-}
-
 void PipelineApplication::observe_processed_output_static(
     AppCtx* app_ctx,
     const GstBuffer* buf,
@@ -9760,7 +8859,8 @@ void PipelineApplication::observe_processed_output(
       gst_structure_free(structure);
     }
   }
-  if ((time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) && batch_meta && !player_frame_scan_ &&
+  if ((time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) && batch_meta &&
+      !player_frame_scan_ &&
       hm::pipeline_internal::stitch_frame_should_account_playback(stitching_calibration_blocks_playback_accounting())) {
     uint64_t processed_ns = GST_CLOCK_TIME_NONE;
     {
@@ -10224,7 +9324,7 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   // somewhere inside the run, and keeps the observer's stop.
   if (calibration_restart && !runtime_seek_restart)
     bound_playback_frames(hm_app);
-  if ((app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured || runtime_seek_restart) &&
+  if ((hm::sources::InitialOffsetsConfigured(&app_ctx_ptr->pipeline.multi_src_bin) || runtime_seek_restart) &&
       !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");
     return FALSE;
@@ -10308,7 +9408,7 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   if (player_drawing_layers_)
     apply_player_drawing_layers(*player_drawing_layers_);
   for (i = 0; i < app_ctx_ptr->config.num_sink_sub_bins; i++) {
-    GstElement* sink = app_ctx_ptr->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+    GstElement* sink = sink_bin_branch_sink(&app_ctx_ptr->pipeline.instance_bins[0].sink_bin, i);
     if (!GST_IS_VIDEO_OVERLAY(sink) || manages_its_own_window(sink))
       continue;
     gst_video_overlay_set_window_handle(
@@ -10449,56 +9549,15 @@ void PipelineApplication::seed_runtime_playtracker(
 gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t target_ns) {
   auto* app = static_cast<HmApp*>(app_ctx);
   auto& sources = app->pipeline.multi_src_bin;
-  struct Link {
-    std::string name;
-    GstPad* peer;
-    int audio_source{-1};
+  // These exact bridges belong to the browser target, not the retained
+  // processing/audio graph. Retire them after stopping the old sources.
+  const auto browser_bridge = [](GstPad* pad, gpointer self) -> gboolean {
+    auto* application = static_cast<PipelineApplication*>(self);
+    return application->web_preview_ && application->web_preview_->OwnsSourceBridge(pad);
   };
-  std::vector<Link> links;
-  auto cleanup = absl::MakeCleanup([&] {
-    for (const auto& link : links)
-      gst_object_unref(link.peer);
-  });
-  GstIterator* iterator = gst_element_iterate_src_pads(sources.bin);
-  GValue item = G_VALUE_INIT;
-  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-    auto* pad = GST_PAD(g_value_get_object(&item));
-    // These exact bridges belong to the browser target, not the retained
-    // processing/audio graph. Retire them after stopping the old sources.
-    if (web_preview_ && web_preview_->OwnsSourceBridge(pad)) {
-      g_value_reset(&item);
-      continue;
-    }
-    GstPad* peer = gst_pad_get_peer(pad);
-    if (peer) {
-      int audio_source = -1;
-      GstPad* target = GST_PAD(gst_object_ref(pad));
-      while (GST_IS_GHOST_PAD(target)) {
-        GstPad* next = gst_ghost_pad_get_target(GST_GHOST_PAD(target));
-        gst_object_unref(target);
-        target = next;
-        if (!target)
-          break;
-      }
-      if (target) {
-        for (guint i = 0; i < sources.num_bins; ++i) {
-          if (GST_OBJECT_PARENT(target) == GST_OBJECT(sources.sub_bins[i].uri_audio_tee))
-            audio_source = static_cast<int>(i);
-        }
-        gst_object_unref(target);
-      }
-      links.push_back({GST_PAD_NAME(pad), peer, audio_source});
-    }
-    g_value_reset(&item);
-  }
-  g_value_unset(&item);
-  gst_iterator_free(iterator);
-  if (links.empty())
+  hm::sources::SeekRecord record;
+  if (!hm::sources::SeekBegin(&sources, browser_bridge, this, &record))
     return FALSE;
-  for (const auto& link : links) {
-    if (link.name != "src" && link.audio_source < 0)
-      return FALSE;
-  }
 
   const auto started = std::chrono::steady_clock::now();
   const guint delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_RECREATE_DELAY_MS");
@@ -10507,11 +9566,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   g_print("HSTREAM_SEEK_PHASE phase=sources-stop\n");
   if (auto paced = hm::gst::PacedPlayback::Find(app->pipeline.pipeline))
     paced->Cancel();
-  // Flush downstream before joining decoders: queued GPU work and sink clock
-  // waits must release the old surfaces before the source pool can retire.
-  for (const auto& link : links)
-    gst_pad_send_event(link.peer, gst_event_new_flush_start());
-  cancel_uri_playlist_frame_barrier(&sources);
+  hm::sources::SeekFlush(&sources, record);
   if (!stop_sources_for_seek(app))
     return FALSE;
   if (web_preview_) {
@@ -10527,18 +9582,10 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // waiting for video paced by the same clock. Reset only the lightweight
   // audio branches to READY so their ring buffers start a fresh sample epoch.
   for (auto& instance : app->pipeline.instance_bins) {
-    if (instance.hmaudio_bin.bin &&
-        (gst_element_set_state(instance.hmaudio_bin.bin, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE ||
-         !gst_element_sync_state_with_parent(instance.hmaudio_bin.bin)))
+    if (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin))
       return FALSE;
   }
-  for (const auto& link : links) {
-    GstPad* pad = gst_element_get_static_pad(sources.bin, link.name.c_str());
-    if (pad) {
-      gst_pad_unlink(pad, link.peer);
-      gst_object_unref(pad);
-    }
-  }
+  hm::sources::SeekUnlink(&sources, record);
   for (auto it = ui_preview_channels_.begin(); it != ui_preview_channels_.end();) {
     if (it->first.rfind("source", 0) == 0) {
       preview_routes_.forget_route(it->first);
@@ -10546,10 +9593,8 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     } else
       ++it;
   }
-  if (!gst_bin_remove(GST_BIN(app->pipeline.pipeline), sources.bin))
+  if (!hm::sources::SeekRemove(&sources, app->pipeline.pipeline))
     return FALSE;
-  release_uri_playlist_generation_state(&sources);
-  sources = {};
   // The bus watch is detached while the worker owns the graph. A retiring
   // source can reach EOS before it stops; its queued messages must not stop
   // the replacement epoch. Full reconstruction discarded this bus implicitly.
@@ -10567,60 +9612,20 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     observed_playback_by_instance_.erase(app->index);
   }
   g_print("HSTREAM_SEEK_PHASE phase=sources-create\n");
-  if (!create_multi_source_bin(app->config.num_source_sub_bins, app->config.multi_source_config, &sources) ||
-      !gst_bin_add(GST_BIN(app->pipeline.pipeline), sources.bin))
+  if (!hm::sources::SeekCreate(
+          &sources, app->pipeline.pipeline, app->config.num_source_sub_bins, app->config.multi_source_config))
     return FALSE;
   if (g_getenv("HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE")) {
     g_print("HSTREAM_PIPELINE_RECREATE status=injected-failure phase=during-create\n");
     return FALSE;
   }
-  if (app->config.streammux_config.is_parsed &&
-      !set_streammux_properties(&app->config.streammux_config, sources.streammux))
+  if (!hm::sources::SeekConfigure(&sources, &app->config.streammux_config))
     return FALSE;
-  if (!defer_uri_playlist_main_context_callbacks(&sources))
-    return FALSE;
-  if (g_getenv("HM_TEST_RUNTIME_SEEK_INJECT_REPLACEMENT_PLAYLIST_CALLBACK")) {
-    const gboolean queued = queue_uri_playlist_switch_callback_for_test(&sources, 0, 1);
-    g_print(
-        "HSTREAM_URI_PLAYLIST_CALLBACK status=%s action=replacement-switch source=0\n",
-        queued ? "unsafe-queued" : "replacement-fenced");
-    if (queued)
-      return FALSE;
-  }
   const guint post_create_delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_POST_CREATE_DELAY_MS");
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
-  for (const auto& link : links) {
-    if (link.audio_source >= 0) {
-      auto& source = sources.sub_bins[link.audio_source];
-      GstPad* tee_pad = gst_element_request_pad_simple(source.uri_audio_tee, "src_%u");
-      if (!tee_pad)
-        return FALSE;
-      const std::string name = "uri_audio_src_" + std::to_string(source.uri_audio_link_count++);
-      GstPad* sub_pad = gst_ghost_pad_new(name.c_str(), tee_pad);
-      gst_object_unref(tee_pad);
-      if (!sub_pad || !gst_element_add_pad(source.bin, sub_pad))
-        return FALSE;
-      GstPad* outer_pad = gst_ghost_pad_new(link.name.c_str(), sub_pad);
-      if (!outer_pad || !gst_element_add_pad(sources.bin, outer_pad))
-        return FALSE;
-    }
-    GstPad* pad = gst_element_get_static_pad(sources.bin, link.name.c_str());
-    const bool linked = pad && gst_pad_link(pad, link.peer) == GST_PAD_LINK_OK;
-    if (pad)
-      gst_object_unref(pad);
-    if (!linked) {
-      g_printerr("Source seek could not restore link %s\n", link.name.c_str());
-      return FALSE;
-    }
-    GstEvent* flush = gst_event_new_flush_stop(TRUE);
-    gst_structure_set(
-        gst_event_writable_structure(flush), "hstream-preserve-playtracker", G_TYPE_BOOLEAN, TRUE, nullptr);
-    if (!gst_pad_send_event(link.peer, flush)) {
-      g_printerr("Source seek flush was rejected by link %s\n", link.name.c_str());
-      return FALSE;
-    }
-  }
+  if (!hm::sources::SeekLink(&sources, record))
+    return FALSE;
   // FLUSH_START rejects non-flush events on the retained cropper. Install
   // the replacement scoreboard clock after all links have received FLUSH_STOP,
   // while the replacement sources are still NULL and cannot emit a frame.
@@ -10641,7 +9646,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // retire the old streams before the replacement mux starts publishing frames;
   // this works independently of the optional tracking-id-reset-mode setting.
   if (GstElement* tracker = app->pipeline.common_elements.tracker_bin.tracker) {
-    for (guint i = 0; i < sources.num_bins; ++i) {
+    for (guint i = 0; i < hm::sources::Count(&sources); ++i) {
       if (!gst_element_send_event(tracker, gst_nvevent_new_pad_deleted(i)) ||
           !gst_element_send_event(tracker, gst_nvevent_new_pad_added(i)))
         return FALSE;
@@ -10664,7 +9669,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // The replacement source PTS starts at zero. Resume the retained audio and
   // display sinks against that new clock origin as well.
   gst_element_set_start_time(app->pipeline.pipeline, 0);
-  if (!gst_element_sync_state_with_parent(sources.bin))
+  if (!hm::sources::SeekStart(&sources))
     return FALSE;
   g_print(
       "HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=%lld\n",
@@ -10857,6 +9862,8 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  // Before any thread: a line of this process reaches its log whole.
+  const hm::WholeLineStreams whole_lines;
   if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
     std::cout << hm::application::BackendName() << "\n";
     return 0;
@@ -10938,7 +9945,7 @@ int main(int argc, char* argv[]) {
     return finish(0);
   }
   if (argc == 3 && std::string(argv[1]) == "--int8-sample-verify") {
-    const auto status = hm::pipeline::Int8FrameSampler::Verify(argv[2]);
+    const auto status = hm::application::VerifyFrameSamples(argv[2]);
     if (!status.ok())
       std::cerr << status << '\n';
     return finish(status.ok() ? 0 : status.raw_code());

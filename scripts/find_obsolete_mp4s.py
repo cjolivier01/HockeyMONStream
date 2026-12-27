@@ -16,25 +16,33 @@ from collections import defaultdict
 from pathlib import Path
 
 
+# A label's part of a name: two dashes and the label, between the name's stem and its number
+# (docs/output-labels.md). A run that planned its camera has the label `lookahead`, or `lookahead_LABEL`. Each
+# pattern below names the group that holds a label `...label` and the one that holds a generation `...version`;
+# the functions after them go by those names. A stem is taken as short as it can be, so that a label which
+# holds a stem's own word (`new_telemetry`, a route's name) stays the label.
+LABEL = r"--[A-Za-z0-9_]+"
 VIDEO_RE = re.compile(
     r"^(?P<base>.*?(?:tracking|stitched|program_4k|program-4k|program_mobile|program-mobile|program_8k)_output(?:-with-audio)?)"
-    r"(?:--(?P<label>[A-Za-z0-9_]+))?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
+    r"(?P<label>" + LABEL + r")?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
     re.IGNORECASE,
 )
 TELEMETRY_RE = re.compile(
     r"^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)"
-    r"(?:--[A-Za-z0-9_]+)?(?:-(?P<version>\d+))?\.csv$"
-    r"|^(?:hm|hstream)_telemetry(?:--[A-Za-z0-9_]+)?(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
-    r"|^.+_telemetry(?:--[A-Za-z0-9_]+)?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
-    r"|^hstream_replay(?:--[A-Za-z0-9_]+)?(?:-(?P<replay_version>\d+))?\.jsonl$",
+    r"(?P<csv_label>" + LABEL + r")?(?:-(?P<version>\d+))?\.csv$"
+    r"|^(?:hm|hstream)_telemetry(?P<database_label>" + LABEL + r")?(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
+    r"|^.+?_telemetry(?P<game_database_label>" + LABEL + r")?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
+    r"|^hstream_replay(?P<replay_label>" + LABEL + r")?(?:-(?P<replay_version>\d+))?\.jsonl$",
     re.IGNORECASE,
 )
-CONFIG_BASE_RE = re.compile(r"^play_tracker_(?:source|effective)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.yaml$", re.IGNORECASE)
+CONFIG_BASE_RE = re.compile(
+    r"^play_tracker_(?:source|effective)(?P<label>" + LABEL + r")?(?:-(?P<version>\d+))?\.yaml$", re.IGNORECASE)
 CONFIG_EVENT_RE = re.compile(
-    r"^play_tracker_(?:source|effective|runtime_tuning|event)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?-[1-9]\d*\.yaml$",
+    r"^play_tracker_(?:source|effective|runtime_tuning|event)(?P<label>" + LABEL + r")?(?:-(?P<version>\d+))?"
+    r"-[1-9]\d*\.yaml$",
     re.IGNORECASE,
 )
-MASK_RE = re.compile(r"^rink_mask_0(?:--[A-Za-z0-9_]+)?-(\d+)\.png$", re.IGNORECASE)
+MASK_RE = re.compile(r"^rink_mask_0(?P<label>" + LABEL + r")?-(?P<version>\d+)\.png$", re.IGNORECASE)
 # The canonical mask carries no generation and is never retired. It is
 # discovered anyway, because it is what replaces the versioned ones.
 BASE_MASK_RE = re.compile(r"^rink_mask_0\.png$", re.IGNORECASE)
@@ -71,31 +79,45 @@ def plex_rank(base: str) -> tuple[bool, bool, bool]:
     return (stripped.endswith(PUBLISHABLE_SUFFIXES), preference, "-with-audio" in base.lower())
 
 
-def generation_group(match: re.Match[str]) -> int | None:
-    """The index of the group holding the generation, where the name carries one."""
-    return next((index for index, value in enumerate(match.groups(), start=1) if value is not None), None)
+def named_group(match: re.Match[str], kind: str) -> str | None:
+    """The name of the matched group of that kind, `label` or `version`, where the name carries one."""
+    return next((name for name, value in match.groupdict().items()
+                 if name.endswith(kind) and value is not None), None)
 
 
 def version_from_match(match: re.Match[str]) -> int:
-    index = generation_group(match)
-    return int(match.group(index)) if index is not None else 0
+    group = named_group(match, "version")
+    return int(match.group(group)) if group is not None else 0
+
+
+def export_label(name: str) -> str:
+    """The label a discovered name carries, as it is written there with its dashes, or nothing."""
+    for pattern in (VIDEO_RE, TELEMETRY_RE, CONFIG_EVENT_RE, CONFIG_BASE_RE, MASK_RE):
+        if match := pattern.fullmatch(name):
+            group = named_group(match, "label")
+            return match.group(group) if group is not None else ""
+    return ""
 
 
 def generation_stem(match: re.Match[str]) -> str:
-    """The matched name with its generation cut out, so it pairs with its successor.
+    """The matched name with its label and its generation cut out: the kind of file it is.
 
-    Cut by position rather than by trailing suffix: a config event's name ends
-    in its event sequence, so stripping the last -N there would file every
-    generation of one event under a different kind and pair none of them.
+    A retired file is paired with the surviving file of its kind. Cut by
+    position rather than by trailing suffix: a config event's name ends in its
+    event sequence, so stripping the last -N there would file every generation
+    of one event under a different kind and pair none of them. The label goes
+    out too, so that the canonical mask, which carries none, stands for the
+    versioned masks of every label.
     """
-    index = generation_group(match)
-    if index is None:
-        stem = match.string
-    else:
-        start, end = match.span(index)
-        # The dash introducing the generation goes out with it.
-        stem = match.string[:start - 1] + match.string[end:]
-    stem = re.sub(r"--[A-Za-z0-9_]+(?=-|\.)", "", stem).lower()
+    stem = match.string
+    # The generation first: it stands after the label, so cutting it moves nothing that is still to be cut.
+    # Its group begins after the dash that introduces it; a label's group holds its own.
+    for kind, dash in (("version", 1), ("label", 0)):
+        group = named_group(match, kind)
+        if group is not None:
+            start, end = match.span(group)
+            stem = stem[:start - dash] + stem[end:]
+    stem = stem.lower()
     if stem.endswith(".sqlite"):
         # A database that changed suffix is the same kind of thing it was.
         stem = stem.removesuffix(".sqlite") + ".db"
@@ -107,8 +129,10 @@ def config_owners(paths: list[Path]) -> dict[str, set[int]]:
     owners: dict[str, set[int]] = defaultdict(set)
     for path in paths:
         name = path.name
-        manifest = re.fullmatch(r"hstream_telemetry(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.json", name, re.IGNORECASE)
-        events = re.fullmatch(r"hstream_config_events(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv", name, re.IGNORECASE)
+        manifest = re.fullmatch(
+            r"hstream_telemetry(?:" + LABEL + r")?(?:-(?P<version>\d+))?\.json", name, re.IGNORECASE)
+        events = re.fullmatch(
+            r"hstream_config_events(?:" + LABEL + r")?(?:-(?P<version>\d+))?\.csv", name, re.IGNORECASE)
         if manifest:
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
@@ -132,7 +156,15 @@ def config_owners(paths: list[Path]) -> dict[str, set[int]]:
 
 
 def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None) -> list[Path]:
-    """Find exports older than the comparable generation in each directory.
+    """Find exports older than the comparable generation of their label in each directory.
+
+    A label is a series of its own here: an export is superseded only by a
+    newer one that carries the same label, or by a newer unlabelled one where
+    it carries none, so the newest generation of every label survives a sweep
+    with the telemetry and the companions that carry its label. A file belongs
+    to the label its own name carries: one named by the number alone is swept
+    with the files without a label. The numbers themselves stay one series for
+    the game.
 
     Records the surviving file of the same kind into superseded_by, because a
     caller about to delete something has to be able to show what replaces it.
@@ -158,7 +190,8 @@ def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None
         if superseded_by is not None and successor is not None:
             superseded_by[path] = successor
 
-    for parent, paths in paths_by_parent.items():
+    def sweep(parent: Path, paths: list[Path], owners: dict[str, set[int]]) -> None:
+        """Retire what one label's files in one directory supersede among themselves."""
         videos: dict[str, list[tuple[int, Path, str]]] = defaultdict(list)
         ui_videos: list[tuple[int, Path]] = []
         telemetry: list[tuple[int, Path, str]] = []
@@ -216,7 +249,6 @@ def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None
                 # these readings having moved in there.
                 retire(path, kept_telemetry.get(stem))
 
-        owners = config_owners(paths)
         dated: list[tuple[int, Path, str]] = []
         spared: list[tuple[Path, str]] = []
         for path in pending:
@@ -227,9 +259,9 @@ def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None
                 spared.append((path, name.lower()))
                 continue
             if match := MASK_RE.fullmatch(name):
-                version = int(match.group(1))
+                version = int(match.group("version"))
             elif match := CONFIG_EVENT_RE.fullmatch(name):
-                version = int(match.group(1)) if match.group(1) is not None else 0
+                version = int(match.group("version")) if match.group("version") is not None else 0
                 if base_match := CONFIG_BASE_RE.fullmatch(name):
                     assigned = owners.get(name.lower(), set())
                     if len(assigned) != 1:
@@ -256,6 +288,18 @@ def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None
         for version, path, stem in dated:
             if version < telemetry_newest:
                 retire(path, kept_pending.get(stem))
+
+    for parent, siblings in paths_by_parent.items():
+        # The telemetry that names a config artifact's run is read once for the directory.
+        owners = config_owners(siblings)
+        # The canonical mask carries no label and stands in for the versioned masks of every one.
+        canonical = [path for path in siblings if BASE_MASK_RE.fullmatch(path.name)]
+        by_label: dict[str, list[Path]] = defaultdict(list)
+        for path in siblings:
+            if path not in canonical:
+                by_label[export_label(path.name)].append(path)
+        for paths in by_label.values():
+            sweep(parent, paths + canonical, owners)
     return sorted(obsolete)
 
 
@@ -331,7 +375,7 @@ def symlink_plex_programs(
         if not candidates:
             continue
         links = {
-            destination / f"{game.name}{'--' + label if label else ''}.mp4": max(versions)[-1].absolute()
+            destination / f"{game.name}{label}.mp4": max(versions)[-1].absolute()
             for label, versions in sorted(candidates.items())
         }
         old_links = []
@@ -589,7 +633,9 @@ def main() -> None:
         description=(
             "List older hstream UI/CLI MP4, MKV and telemetry exports in each "
             "directory, each with the archive origin sidecar it would leave "
-            "behind, plus sidecars whose export is already gone. CLI work MKVs "
+            "behind, plus sidecars whose export is already gone. An export is "
+            "older only than a newer one of its own output label, so the newest "
+            "generation of every label stays, and of the exports without one. CLI work MKVs "
             "and the game's unversioned rink_mask_0.png are preserved. The "
             "listing is one bare path per line, so piping it into rm splits "
             "any game name containing a space. Use --clean to delete them "
@@ -642,7 +688,8 @@ def main() -> None:
         "--symlink-plex",
         action="store_true",
         help=("Link each immediate child game's newest Program MP4 per label into Plex as GAME-ID--LABEL.mp4 "
-              "(GAME-ID.mp4 for unlabeled outputs); prefer 4K within each label's newest generation "
+              "(GAME-ID.mp4 for unlabeled outputs; a run that planned its camera has the label lookahead, or "
+              "lookahead_LABEL); prefer 4K within each label's newest generation "
               "and replace old links into that game. "
               "Make linked files world-readable. Stitched exports and deeper directories are excluded."),
     )

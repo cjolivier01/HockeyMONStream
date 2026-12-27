@@ -68,6 +68,66 @@ If an explicitly configured working directory resolves inside the game,
 `ConfineWorkDirectory` places it under `_hockeymon/work/` instead. This also
 applies when an output-root plus game ID resolves back to the game itself.
 
+## The play-tracker file a save generates
+
+When a desktop save finds a tracker control away from its default it writes
+`_hockeymon/hstream-ui/play_tracker_config_<uuid>.yaml` and names it in
+`config.yaml` as `pipeline.ds-playtracker.config-file`. The same save records
+under `hstream_ui` that the key is generated (`generated_runtime_keys`), the
+name it wrote (`generated_runtime_values`) and what the file was made from
+(`playtracker_config_base`: null for the configuration the game inherits,
+otherwise the reference the game named before). The file is derived from the
+settings. The next save that still finds a tracker control changed writes it
+again, under a new name.
+
+A game can name a generated file that is not there: a folder copied without
+`_hockeymon/hstream-ui`, or a game saved by a release that wrote the file in
+the flat layout (`hstream-ui/` beside the recordings, before that
+`.hstream-ui/`), which no save writes now, where the folder no longer holds
+it. A flat file that the folder still holds is read where it is, like any
+file a game names. Where `config.yaml` lists the name as generated and still
+records it, or records nothing for the key as older saves did, and the file
+cannot be read, the settings are read with the recorded base in its place
+(`hm::config::RestoreUnreadableGeneratedPlaytracker`, `common/ConfigLayers.h`):
+
+- a null, absent or empty base: the name is dropped, and the layers below the
+  game supply the file, at their own rank;
+- a relative base: it is the game's reference again;
+- a base that is a full path: it is used where its file exists, and dropped
+  where it does not.
+
+The desktop does this when it loads and when it saves a game. Both launch
+loaders (`Configurator::load_config`, `LoadProgramLaunchConfig`) do it to the
+copy of the game's settings they merge, so Play, a Stitching Experiments
+worker and an exported job read the file the desktop shows. Each says one
+sentence (`GeneratedPlaytrackerNotice`): the desktop in its log at load, a
+launch on its error output. The web service says the same sentence in the log
+of a run of a registered game.
+
+Reading writes nothing. `config.yaml` keeps the name, its record and its base
+until an explicit save, and a launch saves the game back from its own
+unchanged copy. A save writes the settings as they were read: a new file under
+`_hockeymon/hstream-ui` when a tracker control is still away from its default,
+otherwise the base or no name at all.
+
+Nothing else is generated. A name the settings do not list, a name put where
+the generated one was, and a relative base are somebody's own references, and
+a missing one still stops the launch with `NOT_FOUND`. An empty name is left
+as written. The defaults file's own generated play-tracker file is not
+covered: a launch does not apply the rule to the user layer.
+
+The web service applies the rule to a registered game within what it reads,
+which is the registered state and its own deployment, so four things differ
+there. It leaves out a name of the flat layout whether or not the folder
+still holds the file. It never uses a base that is a full path. It stages a
+relative base by name, and copies a file for it only where the base is itself
+a registered sidecar under `_hockeymon/hstream-ui`; a base that is a file of
+the game folder is not there for its launch. And a sidecar that was in the
+folder when the game was registered is registered state: removed afterwards,
+it stops the run before submission until the game is registered again. The
+web repository's `docs/qt-web-parity.md`, "The play-tracker file a desktop
+save wrote", has the comparison.
+
 ## Stitching artifacts
 
 A calibration publishes one generation of stitching artifacts as flat files of
