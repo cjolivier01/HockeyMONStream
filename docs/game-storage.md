@@ -334,7 +334,8 @@ source is which recorded one from what is on disk, without guessing:
 
 - the names are read only in a game that does not itself have every recorded
   name: a record whose names the game has is that game's own, and is compared
-  by name;
+  by name. A name written in full, for a recording outside its game, is no
+  entry of the game: a record that holds one is never the game's own;
 - a configured source counts only when its name is a symbolic link directly
   below directories that are the game's own, the inventory lists that name as
   an input reference that was a link, and the link leads to a regular file;
@@ -407,7 +408,14 @@ imported first. Read there, each recorded name would be the other source's
 file, and two records exchanged under the game's own names would pass for the
 canvas's own (`ConfigureStitchingTest`: "two records exchanged under the
 game's own names must regenerate the canvas"). A source imported again under
-a third name changes nothing in that: the game still has both recorded names.
+a third name while its old link is still in the game changes nothing in that:
+the game still has both recorded names. Where the old link is gone, as after
+the window removes a video set and adds it again, the game no longer has that
+recorded name and the names are read above the recordings. That is the limit
+stated above, and in the crossed layout it answers the wrong way round:
+records that are unchanged regenerate the canvas, and two exchanged records
+keep it. The window plans a new canvas by name before that, as below; a
+configuration written by hand is what reaches it.
 A staged game has names of its own and not the recorded ones. One of them
 can be a recorded name too, of another recording: the web service stages a
 camera folder's recordings one directory on, `cam2/` as `cam3/` and `cam3/`
