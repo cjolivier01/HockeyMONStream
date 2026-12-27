@@ -1098,13 +1098,10 @@ qint64 next_archive_generation(const QString& game_directory) {
               R"(^(?:.*-)?(?:tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?%1?(?:-(\d+))?\.(?:mp4|mkv|mov|m4v|avi)(?:\.hstream-pin)?$)")
               .arg(QString(hm::output_label::kPublishedPattern)),
           QRegularExpression::CaseInsensitiveOption),
-      QRegularExpression(QString(
-                             R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events))"
-                             R"(%1?(?:-(\d+))?\.csv$)")
-                             .arg(QString(hm::output_label::kPublishedPattern))),
       QRegularExpression(
-          QString(R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)%1?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)")
-              .arg(QString(hm::output_label::kPublishedPattern))),
+          R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv$)"),
+      QRegularExpression(
+          R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)"),
       QRegularExpression(
           QString(R"(^.+_telemetry%1?-(\d+)\.(?:db|sqlite)$)").arg(QString(hm::output_label::kPublishedPattern))),
   }};

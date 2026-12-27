@@ -140,10 +140,11 @@ std::string TelemetryDatabaseFilename(const std::string& game_id, uint64_t gener
   return TelemetryDatabaseStem(game_id) + "-" + std::to_string(generation) + ".db";
 }
 std::optional<uint64_t> TelemetryDatabaseGeneration(const std::string& filename) {
-  // A run's label stands between the stem and the number. The two older stems can stand without a number.
+  // A run's label stands between the stem and the number, in either of its published forms. The older stems
+  // without a number are from before a run could plan its camera: they take a label behind two dashes, as they did.
   static const std::string label = std::string(hm::output_label::kPublishedPattern) + "?";
   static const std::regex numbered(R"(^.+_telemetry)" + label + R"(-([0-9]+)\.(?:db|sqlite)$)");
-  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry)" + label + R"((?:-([0-9]+))?\.(?:db|sqlite)$)");
+  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry(?:--[A-Za-z0-9_]+)?(?:-([0-9]+))?\.(?:db|sqlite)$)");
   std::smatch match;
   if (!std::regex_match(filename, match, numbered) && !std::regex_match(filename, match, legacy))
     return std::nullopt;

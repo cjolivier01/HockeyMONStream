@@ -314,7 +314,7 @@ void fault(const char* point) {
 bool is_video(const std::string& kind) {
   return kind != "telemetry" && kind != "scoreboard";
 }
-// `label` is the label's part of the names (`output_label::Published`): `-label` for the run's own, `-lookahead`
+// `label` is the label's part of the names (`output_label::Published`): `--label` for the run's own, `-lookahead`
 // or `-lookahead_label` for a run that planned its camera, or nothing.
 std::string basename(const std::string& game, const std::string& kind, uint64_t generation, const std::string& label) {
   const std::string suffix = label + "-" + std::to_string(generation);
@@ -330,8 +330,8 @@ std::string basename(const std::string& game, const std::string& kind, uint64_t 
 }
 uint64_t next_generation(const fs::path& game) {
   uint64_t result = 1;
-  // A label is never a number alone, so the number a name ends in is its run's, whatever stands before it.
-  const std::regex version(".*-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
+  // An unversioned working filename ending in --123 has a label, not index 123.
+  const std::regex version("(?:.*[^-])?-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
   for (const auto& entry : fs::directory_iterator(game)) {
     std::smatch match;
     const std::string name = entry.path().filename().string();

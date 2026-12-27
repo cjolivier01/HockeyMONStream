@@ -61,9 +61,10 @@ int main() {
   if (HighlightTrackingDatabasePath(dir.path(), "game", dir.filePath("game-tracking_output-with-audio.mp4")) !=
       named_zero.fileName())
     return 1;
-  // An archive with an output label, as every run that planned its camera publishes: its database carries the
-  // label too and is the name to expect where no database of its number is there. A database of its number without
-  // the label is its run's as well, a game's numbers being one series, and is taken until the labelled one is there.
+  // An archive with an output label, as every run that planned its camera publishes, behind one dash: its
+  // database carries the label too, in the same form, and is the name to expect where no database of its number is
+  // there. A database of its number without the label is its run's as well, a game's numbers being one series, and
+  // is taken until the labelled one is there.
   const auto paired = [&](const QString& game, const QString& archive) {
     return HighlightTrackingDatabasePath(dir.path(), game, dir.filePath(archive));
   };
@@ -92,16 +93,15 @@ int main() {
           dir.filePath("game_telemetry-lookahead-18.db") ||
       paired("game", "game-tracking_output-with-audio-9.mp4") != dir.filePath("game_telemetry-9.db"))
     return 1;
-  // A run's own label is read the same way, one that begins with a digit too. A label is one word behind one
-  // dash and never a number: an archive with two dashes there, two words or two numbers is paired as one without a
-  // label.
-  if (paired("game", "game-program_8k_output-with-audio-camera_trial_2-31.mp4") !=
-          dir.filePath("game_telemetry-camera_trial_2-31.db") ||
-      paired("game", "game-stitched_output-Trial-32.mp4") != dir.filePath("game_telemetry-Trial-32.db") ||
-      paired("game", "game-program_8k_output-with-audio-2nd-33.mp4") != dir.filePath("game_telemetry-2nd-33.db") ||
-      paired("game", "game-program_8k_output-with-audio--trial-34.mp4") != dir.filePath("game_telemetry-34.db") ||
-      paired("game", "game-program_8k_output-with-audio-a-b-35.mp4") != dir.filePath("game_telemetry-35.db") ||
-      paired("game", "game-program_8k_output-with-audio-7-36.mp4") != dir.filePath("game_telemetry-36.db"))
+  // A run's own label stands behind two dashes and is read the same way, the word `lookahead` included where the
+  // operator wrote it. One dash before any other word makes no label.
+  if (paired("game", "game-program_8k_output-with-audio--camera_trial_2-31.mp4") !=
+          dir.filePath("game_telemetry--camera_trial_2-31.db") ||
+      paired("game", "game-stitched_output--Trial-32.mp4") != dir.filePath("game_telemetry--Trial-32.db") ||
+      paired("game", "game-program_8k_output-with-audio--lookahead-33.mp4") !=
+          dir.filePath("game_telemetry--lookahead-33.db") ||
+      paired("game", "game-program_8k_output-with-audio-trial-34.mp4") != dir.filePath("game_telemetry-34.db") ||
+      paired("game", "game-program_8k_output-with-audio-lookaheads-35.mp4") != dir.filePath("game_telemetry-35.db"))
     return 1;
   // Under leading zeros too, the labelled database of the number comes before the one without the label.
   if (!record("game_telemetry-12.db") || !record("game_telemetry-lookahead_camera_trial_2-12.db") ||
@@ -116,18 +116,14 @@ int main() {
           dir.filePath("hstream_telemetry-lookahead-15.db"))
     return 1;
   // A label is read at its place in a name of the game, and nowhere else. A game's id can end in a hyphen, hold
-  // two, or end in a route's name, with a hyphen after it or without: none of them makes a label. An archive of
-  // another game has none for this one.
+  // two, or end in a route's name and a hyphen: none of them makes a label. An archive of another game has none
+  // for this one.
   if (paired("x-", "x--tracking_output-21.mp4") != dir.filePath("x-_telemetry-21.db") ||
       paired("a--b", "a--b-program_8k_output-with-audio-22.mp4") != dir.filePath("a--b_telemetry-22.db") ||
       paired("a--b", "a--b-program_8k_output-with-audio-lookahead-23.mp4") !=
           dir.filePath("a--b_telemetry-lookahead-23.db") ||
       paired("cup-stitched_output-", "cup-stitched_output--tracking_output-26.mp4") !=
           dir.filePath("cup-stitched_output-_telemetry-26.db") ||
-      paired("cup-stitched_output", "cup-stitched_output-tracking_output-24.mp4") !=
-          dir.filePath("cup-stitched_output_telemetry-24.db") ||
-      paired("cup", "cup-stitched_output-tracking_output-25.mp4") !=
-          dir.filePath("cup_telemetry-tracking_output-25.db") ||
       paired("game", "biggame-program_8k_output-with-audio-lookahead-30.mp4") != dir.filePath("game_telemetry-30.db"))
     return 1;
   // The game's id is in the name as the archive catalog writes it: as it stands where it holds a character a

@@ -102,7 +102,7 @@ planned camera at its first players, where the live camera would start too. A po
 takes no plan: its one box is the play target the plan was made from, and the run ends with "The look-ahead camera
 requires separate fast and follower camera boxes".
 
-A managed run that plans its camera publishes under the output label `lookahead`
+A managed run that plans its camera publishes under the output label `lookahead`, behind one dash
 (`docs/output-labels.md`): `game-program_8k_output-with-audio-lookahead-18.mp4`, with its other archives, its
 telemetry database and its scoreboard timeline named the same way, and `-lookahead_<label>` where the run has an
 output label of its own.

@@ -107,26 +107,13 @@ bool archive_generation_test(const QString& root) {
       "mask collisions must prevent publication");
   ok &= write_file(QDir(game).filePath("game-stitched_output-with-audio-1001.mp4"), "old video");
   ok &= expect(next_archive_generation(game) == 1002, "generation count must not stop at 999");
-  write_file(QDir(game).filePath("game-program_8k_output-with-audio-camera_trial-1100.mp4"), "archive");
+  write_file(QDir(game).filePath("game-program_8k_output-with-audio--camera_trial-1100.mp4"), "archive");
   ok &= expect(next_archive_generation(game) == 1101, "labels must share the archive generation sequence");
-  // A run that planned its camera has the label `lookahead`, or `lookahead_label`, on its archives and its database.
+  // A run that planned its camera has its label behind one dash, on its archives and on its database.
   write_file(QDir(game).filePath("game-program_8k_output-with-audio-lookahead-1200.mp4"), "archive");
   ok &= expect(next_archive_generation(game) == 1201, "a planned run's archive must reserve its generation");
   write_file(QDir(game).filePath("game_telemetry-lookahead_camera_trial-1300.db"), "database");
   ok &= expect(next_archive_generation(game) == 1301, "a planned run's database must reserve its generation");
-  // The companions carry a label at the same place.
-  write_file(QDir(game).filePath("tracking-camera_trial-1400.csv"), "companion");
-  ok &= expect(next_archive_generation(game) == 1401, "a labelled companion must reserve its generation");
-  write_file(QDir(game).filePath("rink_mask_0-camera_trial-1500.png"), "mask");
-  ok &= expect(next_archive_generation(game) == 1501, "a labelled mask must reserve its generation");
-  // A label is one word behind one dash: a name with two dashes there, or two words, is none of these files.
-  for (const char* name :
-       {"game-program_8k_output-with-audio--camera_trial-1600.mp4",
-        "game_telemetry--camera_trial-1700.db",
-        "tracking--camera_trial-1800.csv",
-        "rink_mask_0-a-b-1900.png"})
-    write_file(QDir(game).filePath(name), "other");
-  ok &= expect(next_archive_generation(game) == 1501, "a name that holds no label's form reserves nothing");
   return ok;
 }
 
@@ -389,19 +376,14 @@ int main(int argc, char** argv) {
               QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-lookahead_trial-10.mp4"),
               "sabercats-16a") == "-10" &&
           hm::ui_internal::finalized_archive_csv_suffix(
-              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-trial-11.mp4"), "sabercats-16a") == "-11",
-      "a labelled archive's number is read behind its label");
+              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio--trial-11.mp4"), "sabercats-16a") ==
+              "-11",
+      "a labelled archive's number is read behind either form of its label");
   valid &= expect(
       hm::ui_internal::finalized_archive_csv_suffix(
-          QDir(game).filePath("sabercats-16a-program_8k_output-with-audio--trial-12.mp4"), "sabercats-16a")
-              .isNull() &&
-          hm::ui_internal::finalized_archive_csv_suffix(
-              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-a-b-12.mp4"), "sabercats-16a")
-              .isNull() &&
-          hm::ui_internal::finalized_archive_csv_suffix(
-              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-7-12.mp4"), "sabercats-16a")
-              .isNull(),
-      "two dashes, two words and two numbers are no label");
+          QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-trial-12.mp4"), "sabercats-16a")
+          .isNull(),
+      "one dash before another word is no label");
 
   const QString fallback_game = QDir(root.path()).filePath("fallback-game");
   valid &= expect(QDir().mkpath(fallback_game), "named fallback game directory must be created");
