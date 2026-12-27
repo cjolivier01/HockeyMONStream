@@ -393,7 +393,11 @@ gives it to `hstreamlosslessmux` through the shared helper.
 `application_header_test` compiles `deepstream_app.h` with `configurator.h`
 behind it. `sink_interpolation_parser_test` and
 `player_analytics_routing_test` needed only the parsers and the model, and
-run on both backends now.
+run on both backends now. Since
+[unit 12 of the plan](gpu-backend-one-application-plan.md#unit-12-version-and-device-identity)
+a fifth NVIDIA-only library has such a target,
+`//src/libs/common:tensorrt_gpu_identity_headers` for `TensorRtGpuIdentity.h`,
+which `tensorrt_gpu_identity_headers_test` includes on both backends.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.

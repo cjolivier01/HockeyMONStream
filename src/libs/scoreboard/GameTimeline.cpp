@@ -668,6 +668,10 @@ void Periods(const Clock& clock, const Samples& period, const GameEventSettings&
   std::optional<int64_t> current;
   // The period in hand when a reset of the clock that went unread ended it unseen, until a period is in hand again.
   std::optional<int64_t> lost;
+  // Whether a reset that went unread left the clock at the value it shows at the reading in hand: the reset's own
+  // value, or one the clock was set to since with every reading there. Not a lower value that it shows after
+  // readings went unread, which it can have run down to, and none after it was read running.
+  bool reset_unread = false;
   const auto whole = [&](int64_t value) { return value >= settings.shortest_period_ms && value % 60'000 == 0; };
   // Whether a clock that shows a whole minute was set to it, so that play from it can start a period: the timeline
   // opens with the clock standing there, or the clock was set back since it last ran. With a period in hand it
@@ -710,9 +714,6 @@ void Periods(const Clock& clock, const Samples& period, const GameEventSettings&
         return true;
       };
   for (size_t i = 0; i < clock.steps.size();) {
-    // Whether the clock came to the value it shows here through a reset that went unread, with nothing played
-    // since.
-    const bool reset_unread = set_back && unread;
     switch (clock.steps[i]) {
       case Clock::Step::kSetBackUnread:
         unread = set_back = true;
@@ -763,14 +764,21 @@ void Periods(const Clock& clock, const Samples& period, const GameEventSettings&
       } else if (
           open && reset_unread && !stood && samples[i + 1].value != samples[i].value &&
           (clock.steps[i] == Clock::Step::kUnread || clock.steps[i] == Clock::Step::kSetBackUnread)) {
-        // A reset that went unread left the clock at a value it was read at but not seen standing at, and readings
-        // went unread again before the clock is read at another value that the branch above does not answer for:
-        // at nothing left, set to more, or lower from no whole minute. What the clock did from that value went
-        // unread, with any period the board named for it. That reads as the count after the period in hand, like
-        // one that is read running with no period named: the period in hand ended unseen.
+        // A reset that went unread left the clock at this value, which it was read at but not seen standing at, and
+        // readings went unread again before the clock is read at another value that the branch above does not
+        // answer for: at nothing left, set to more, lower from no whole minute, or lower from a whole minute by
+        // more than the time between accounts for. What the clock did from that value went unread, with any period
+        // the board named for it. That reads as the count after the period in hand, like one that is read running
+        // with no period named: the period in hand ended unseen. A value the clock ran down to unread says nothing
+        // of the kind: the 0:00 of a count from a minute that was seen standing leaves the period in hand as that
+        // minute left it, whatever goes unread after it.
         lost = current;
         open = false;
       }
+      if (clock.steps[i] == Clock::Step::kSetBackUnread)
+        reset_unread = true;
+      else if (clock.steps[i] == Clock::Step::kUnread && samples[i + 1].value != samples[i].value)
+        reset_unread = false;
       ++i;
       continue;
     }
@@ -840,6 +848,7 @@ void Periods(const Clock& clock, const Samples& period, const GameEventSettings&
       }
     }
     first = set_back = unread = gap = set = false;
+    reset_unread = false;
     if (open)
       lost.reset();
     if (open && counts) {
