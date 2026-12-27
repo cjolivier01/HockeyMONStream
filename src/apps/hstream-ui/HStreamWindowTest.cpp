@@ -18532,10 +18532,13 @@ bool test_preset_reload_with_missing_generated_tracker() {
     // in the game that is not there.
     std::string base;
     bool flat = false, remove_directory = false, default_tracker_controls = false;
+    // The file is not gone: it lies where the flat layout had it, beside the recordings.
+    bool flat_file_there = false;
   };
   const std::vector<Variant> variants{
       {"inherited", ""},
       {"flat", "", true},
+      {"flat-there", "", true, false, false, true},
       {"path-there", "there"},
       {"path-gone", "gone"},
       {"relative", "relative"},
@@ -18599,10 +18602,17 @@ bool test_preset_reload_with_missing_generated_tracker() {
     const QString custom_directory = QDir(games).filePath("checkout-" + variant.name + "/configs");
     std::string base, expected;
     YAML::Node saved = YAML::LoadFile(config_path);
-    if (variant.remove_directory)
+    if (variant.remove_directory) {
       QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).removeRecursively();
-    else
+    } else if (variant.flat_file_there) {
+      const QString flat_file =
+          QDir(game_directory).filePath(QString::fromStdString(generated.substr(std::string("_hockeymon/").size())));
+      if (!QDir().mkpath(QFileInfo(flat_file).absolutePath()) ||
+          !QFile::rename(QDir(game_directory).filePath(QString::fromStdString(generated)), flat_file))
+        return false;
+    } else {
       QFile::remove(QDir(game_directory).filePath(QString::fromStdString(generated)));
+    }
     if (variant.flat) {
       generated = generated.substr(std::string("_hockeymon/").size());
       saved["pipeline"]["ds-playtracker"]["config-file"] = generated;
@@ -18640,6 +18650,15 @@ bool test_preset_reload_with_missing_generated_tracker() {
         return false;
       selector->setCurrentIndex(selector->findText(game_name));
       const QString log = window.logText();
+      if (variant.flat_file_there) {
+        // A flat-layout file that the folder still holds is read as the game names it: nothing goes back to a
+        // base, nothing is said, and nothing waits to be saved.
+        if (log.contains("cannot be read") || log.contains(unavailable) || share->value() != changed_share ||
+            save->isEnabled() || read_bytes(config_path) != as_given ||
+            !QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).isFile())
+          return fail(window, "a flat-layout play-tracker file that is still there must be read as the game names it");
+        continue;
+      }
       if (!log.contains(QString::fromStdString(expected)) || log.contains(unavailable) != (variant.base == "relative"))
         return fail(window, "the log does not say what the settings were read with: " + expected);
       if (variant.base == "relative" &&

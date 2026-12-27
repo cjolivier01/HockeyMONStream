@@ -177,7 +177,12 @@ int main() {
       auto bare = YAML::Load("pipeline: {ds-playtracker: {config-file: gone.yaml}}");
       auto no_file = YAML::Load("hstream_ui: {generated_runtime_keys: [pipeline.ds-playtracker.config-file]}");
       auto scalar = YAML::Load("text");
-      for (auto* document : {&replaced, &unlisted, &mapped, &sequence_record, &bare, &no_file, &scalar}) {
+      // An empty name is no name: listed and recorded as it is, it is still left as written.
+      auto empty_name = YAML::Load(
+          "pipeline: {ds-playtracker: {config-file: ''}}\n"
+          "hstream_ui: {generated_runtime_keys: [pipeline.ds-playtracker.config-file], "
+          "generated_runtime_values: {pipeline.ds-playtracker.config-file: ''}}");
+      for (auto* document : {&replaced, &unlisted, &mapped, &sequence_record, &bare, &no_file, &scalar, &empty_name}) {
         const auto before = YAML::Dump(*document);
         Check(
             !hm::config::RestoreUnreadableGeneratedPlaytracker(*document, unreadable) &&

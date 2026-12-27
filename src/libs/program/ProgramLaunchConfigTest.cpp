@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -956,6 +957,35 @@ int main(int argc, char** argv) {
       generated["hstream_ui"]["generated_runtime_values"][camera_key] = gone;
       generated["hstream_ui"]["playtracker_config_base"] = "custom-camera.yaml";
       Write(game_dir / "_hockeymon" / "config.yaml", generated);
+      // What the launch says on its error output, while this is in scope.
+      struct Heard {
+        std::ostringstream text;
+        std::streambuf* terminal = std::cerr.rdbuf(text.rdbuf());
+        ~Heard() {
+          std::cerr.rdbuf(terminal);
+        }
+      };
+      const std::string cannot =
+          "Play-tracker file " + gone + " cannot be read. A save generated it from this game's settings";
+      std::string said;
+      {
+        Heard heard;
+        const auto prepared = hm::program::LoadProgramLaunchConfig(
+            "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
+        said = heard.text.str();
+        Check(prepared.ok(), prepared.status().ToString());
+      }
+      Check(
+          said.find("Play-tracker file ") == std::string::npos,
+          "A launch that prepares the calibration reads no camera file and must say nothing of one: " + said);
+      {
+        Heard heard;
+        (void)load();
+        said = heard.text.str();
+      }
+      Check(
+          said == cannot + ", so its recorded base custom-camera.yaml is used instead.\n",
+          "A Program launch must say once what it reads in place of the generated camera file: " + said);
       const auto based = load();
       Check(based.ok(), based.status().ToString());
       Check(

@@ -197,7 +197,8 @@ std::optional<GeneratedPlaytrackerFallback> RestoreUnreadableGeneratedPlaytracke
     return std::nullopt;
   const auto file = get_node(game, kFile);
   const auto listed = get_node(game, "hstream_ui.generated_runtime_keys");
-  if (!file || !file->IsScalar() || !listed || !listed->IsSequence())
+  // An empty text names no file: there is nothing a save could have generated, and nothing to say.
+  if (!file || !file->IsScalar() || file->Scalar().empty() || !listed || !listed->IsSequence())
     return std::nullopt;
   const auto is_file = [&](const YAML::Node& key) { return key.IsScalar() && key.Scalar() == kFile; };
   if (std::none_of(listed->begin(), listed->end(), is_file))
