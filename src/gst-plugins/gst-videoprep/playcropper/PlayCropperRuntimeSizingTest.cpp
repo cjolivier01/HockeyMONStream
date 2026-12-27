@@ -49,12 +49,13 @@ class TestPlayCropperPriv : public hm::playcropper::PlayCropperPriv {
     scoreboard_config_poll_after_ = std::chrono::steady_clock::time_point{};
   }
   void enable_hidden_reader() {
-    auto reader = hm::scoreboard::Reader::Create(
-        R"({"schema":"hstream-scoreboard-layout-v1","name":"fixture","size":[24,48],
+    auto reader = hm::scoreboard::Observer::Create(
+        {hm::scoreboard::DisplayMode::kNone,
+         R"({"schema":"hstream-scoreboard-layout-v1","name":"fixture","size":[24,48],
             "fields":{"period":{"number":{"digits":[[0,0,24,48]]}}}})",
-        10,
-        false);
-    scoreboard_reader_ = std::move(reader.value());
+         10,
+         false});
+    scoreboard_observer_ = std::move(reader.value());
     show_scoreboard_ = false;
   }
   void set_config_file(const std::string& config_file) {
@@ -360,6 +361,7 @@ bool scoreboard_is_read_where_the_stitcher_left_it() {
 } // namespace
 
 int main() {
+  gst_init(nullptr, nullptr);
   if (!scoreboard_is_read_where_the_stitcher_left_it())
     return 1;
   {
