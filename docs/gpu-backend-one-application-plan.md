@@ -7069,6 +7069,16 @@ lists were made of; the commit after it changes one of those headers in a
 comment and another in a default argument, and no object, as the measure's
 last part shows.
 
+At the second merge 18 edits ran once more, in the review's check of those
+two commits: at `b703c1317`, whose sources are the second merge's, on
+`monster`, contained and with no GPU reachable, against the script's 5
+tests. 17 fail a test: 13 of the 30 that the second run made fail; the two
+edits of an overlay query's refresh that the second list by hand has, each
+at the expectation written for it; and two more, each of which changes only
+the status code of one of the two refusals the tests newly give. 1 passes
+every test: the comparison of the two identities taken out of NVIDIA's
+`RefreshOverlayStatus`, which is named under "What no check holds".
+
 **What no check holds.** The sweep's mutants that still pass every test, by
 the lines they edit, as the two files stand at the branch's head; the text
 of each of these lines is the text it had before the unit, which changed the
@@ -7184,7 +7194,13 @@ Beside the sweep's:
   pipeline on the GPU. The two browser sessions and the teardown runs go
   through the start, a route's opening, an overlay selection, a seek and the
   stop at both sides. A rotation and a paused picture under a browser's
-  session are in no session of the tool, and were not run.
+  session are in no session of the tool, and were not run. Nor does a test
+  hold what the class does with an identity that is not its own:
+  `RefreshOverlayStatus` returns before it replays for one
+  (`WebPreviewSession.cpp:471`), a line the unit does not change, which
+  takes an available session, that is routes in a graph. With the comparison
+  of the two identities taken out every test passes: the one edit of the
+  review's check that does, above.
 - *A browser's receipts.* The driver's page plays the stream and sends no
   presentation receipt: `presented` is 0 in each transport record. The
   receipts go from signaling to the target and cross no call of the
@@ -7241,9 +7257,10 @@ where the two files they edit are the blobs the lists were made of: the
 script's list at `1d13f8683` and `c5b40c249` and the list by hand at
 `1d13f8683` and `6089818af`, before the first merge; and the 170 of the
 script's that had passed every test once more at `e56155088`, after it, with
-a second list by hand. None ran at the second merge, where `PipelineApp.cpp`
-holds master's change too: the 379 as a whole ran before the first merge
-alone.
+a second list by hand. The lists did not run at the second merge, where
+`PipelineApp.cpp` holds master's change too: the 379 as a whole ran before
+the first merge alone. 18 edits did run at the second merge, in the review's
+check of the two later commits, and the sweep's account says what they gave.
 
 What carries those to the pair on master: the objects of `PipelineApp.cpp`
 and `WebPreviewSession.cpp` in the three targets that compile them are the
