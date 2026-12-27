@@ -7,6 +7,9 @@
 #include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -529,6 +532,164 @@ pipeline:
   }
 }
 
+// The calibration inputs a game records for Stitching Experiments: what an operator saves, and nothing a
+// calibration, its review or the application itself writes.
+void saved_inputs() {
+  const char* saved = R"yaml(
+stitching:
+  stitch_frame_time: 00:00:05
+  sync_method: audio
+  calibration_frame_count: 2
+  control_point_matcher: superpoint-lightglue
+  control_point_selection: quality-coverage
+  control_point_resolution: 2k
+  control_point_filtering: {epipolar_ransac: true, homography_consistency: false}
+  mapping_backend: nona
+  camera_config: gopro-hero-11
+  camera_automation: {fov: false, lens: true}
+  camera_fov: {horizontal_fov: 108, vertical_fov: 90}
+  input_lens: {projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}
+  input_cameras:
+    left.mp4:
+      camera_config: gopro-hero-11
+      camera_automation: {fov: false, lens: true}
+      horizontal_fov: 108
+      vertical_fov: 90
+      input_lens: {projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}
+    right.mp4:
+      horizontal_fov: 110
+      vertical_fov: 91
+      input_lens: {projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}
+      flip_horizontal: true
+  input_start_times: {left.mp4: 1.5}
+  projection: general-panini
+  projection_parameters: {general-panini: [100, 0, 0]}
+  projection_framing: {auto_fov: false, horizontal_fov: 180, auto_canvas: true}
+  run_autooptimizer: true
+  max_output_width: 4096
+hstream_ui:
+  stitching_calibration: {control_points: 1500, frame_count: 2}
+  video_roles: {left: [left.mp4], right: [right.mp4]}
+)yaml";
+  const auto inputs = [](const YAML::Node& config) { return st::SavedStitchingCalibrationInputs(config); };
+  const YAML::Node game = YAML::Load(saved);
+  const YAML::Node recorded = inputs(game);
+  require(
+      recorded["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:05" &&
+          recorded["control_points"].as<int>() == 1500 && !recorded["video_roles"].IsDefined() &&
+          recorded["stitching"]["input_cameras"]["right.mp4"]["flip_horizontal"].as<bool>() &&
+          recorded["stitching"]["input_start_times"]["left.mp4"].as<double>() == 1.5,
+      "The record must hold the reference frame, the budget, a flip and a start, and no recording");
+
+  // What a calibration, its review, a selection of other keys and the application write changes nothing.
+  YAML::Node written = YAML::Clone(game);
+  written["stitching"]["projection_framing"]["auto_crop"] = true;
+  written["stitching"]["projection_framing"]["crop"] = YAML::Load("[0.1, 0.9, 0.2, 0.8]");
+  written["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -1.5, 0.5]");
+  written["stitching"]["auto_input_lens_frozen"] = true;
+  written["stitching"]["input_cameras"]["left.mp4"]["auto_input_lens_frozen"] = true;
+  written["stitching"]["input_cameras"]["left.mp4"]["source_size"] = YAML::Load("[7680, 4320]");
+  // The lens is the application's to derive for both sources: the right one inherits the game's policy.
+  written["stitching"]["input_lens"]["distortion"] = YAML::Load("[0.2, 0.1, 0]");
+  written["stitching"]["input_cameras"]["left.mp4"]["input_lens"]["distortion"] = YAML::Load("[0.2, 0.1, 0]");
+  written["stitching"]["input_cameras"]["right.mp4"]["input_lens"]["distortion"] = YAML::Load("[0.3, 0.1, 0]");
+  written["stitching"]["canvas_renderer"] = "hugin";
+  written["stitching"]["blend_mode"] = "alpha";
+  written["stitching"]["frame_offsets"] = YAML::Load("{left: 0, right: 0.3}");
+  written["stitching"]["calibration_frame_selection"] = YAML::Load("{selected: []}");
+  written["stitching"]["manual_control_points"] = "0123";
+  written["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
+  // Which files the game plays is compared by the files, where one file can have two names.
+  written["hstream_ui"]["video_roles"]["right"][0] = "/elsewhere/right.mp4";
+  written["game"]["stitching"]["frame_offsets"] = YAML::Load("{left: 0, right: 0.3}");
+  written["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  written["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "another-owner";
+  written["hstream_ui"]["projection_crop_geometry"] = "geometry";
+  written["video_out"]["tone"]["exposure"] = 0.6;
+  require(
+      st::SameStitchingCalibrationInputs(inputs(written), recorded),
+      "A review's decisions, derived optics, results and other settings must leave the record as it was");
+  // The same values in another order of keys, and an empty map where there was none.
+  YAML::Node reordered = YAML::Load("hstream_ui: {stitching_calibration: {frame_count: 2, control_points: 1500}}");
+  reordered["stitching"] = YAML::Clone(game["stitching"]);
+  reordered["stitching"]["control_point_filtering"] =
+      YAML::Load("{homography_consistency: false, epipolar_ransac: true}");
+  require(st::SameStitchingCalibrationInputs(inputs(reordered), recorded), "The order of keys is not a difference");
+
+  // Each input an operator saves is one.
+  const std::vector<std::pair<const char*, std::function<void(YAML::Node&)>>> changes{
+      {"reference frame", [](YAML::Node& c) { c["stitching"]["stitch_frame_time"] = "00:00:02"; }},
+      {"no reference frame", [](YAML::Node& c) { c["stitching"].remove("stitch_frame_time"); }},
+      {"synchronization", [](YAML::Node& c) { c["stitching"]["sync_method"] = "imu"; }},
+      {"frame count", [](YAML::Node& c) { c["stitching"]["calibration_frame_count"] = 4; }},
+      {"control points", [](YAML::Node& c) { c["hstream_ui"]["stitching_calibration"]["control_points"] = 1800; }},
+      {"matcher", [](YAML::Node& c) { c["stitching"]["control_point_matcher"] = "akaze-hamming"; }},
+      {"match selection", [](YAML::Node& c) { c["stitching"]["control_point_selection"] = "legacy"; }},
+      {"feature size", [](YAML::Node& c) { c["stitching"]["control_point_resolution"] = "native"; }},
+      {"filtering", [](YAML::Node& c) { c["stitching"]["control_point_filtering"]["epipolar_ransac"] = false; }},
+      {"mapping backend", [](YAML::Node& c) { c["stitching"]["mapping_backend"] = "native"; }},
+      {"camera profile", [](YAML::Node& c) { c["stitching"]["camera_config"] = "manual"; }},
+      {"automation", [](YAML::Node& c) { c["stitching"]["camera_automation"]["lens"] = false; }},
+      {"typed field of view", [](YAML::Node& c) { c["stitching"]["camera_fov"]["horizontal_fov"] = 120; }},
+      {"a source's typed field of view",
+       [](YAML::Node& c) { c["stitching"]["input_cameras"]["left.mp4"]["horizontal_fov"] = 120; }},
+      {"a source's flip", [](YAML::Node& c) { c["stitching"]["input_cameras"]["left.mp4"]["flip_vertical"] = true; }},
+      {"a source's start", [](YAML::Node& c) { c["stitching"]["input_start_times"]["left.mp4"] = 2.5; }},
+      {"projection", [](YAML::Node& c) { c["stitching"]["projection"] = "cylindrical"; }},
+      {"projection parameters",
+       [](YAML::Node& c) { c["stitching"]["projection_parameters"]["general-panini"][0] = 80; }},
+      {"automatic field of view", [](YAML::Node& c) { c["stitching"]["projection_framing"]["auto_fov"] = true; }},
+      {"typed panorama field of view",
+       [](YAML::Node& c) { c["stitching"]["projection_framing"]["horizontal_fov"] = 170; }},
+      {"automatic canvas", [](YAML::Node& c) { c["stitching"]["projection_framing"]["auto_canvas"] = false; }},
+      {"autooptimizer", [](YAML::Node& c) { c["stitching"]["run_autooptimizer"] = false; }},
+      {"canvas width", [](YAML::Node& c) { c["stitching"]["max_output_width"] = 0; }},
+  };
+  for (const auto& [name, change] : changes) {
+    YAML::Node changed = YAML::Clone(game);
+    change(changed);
+    if (st::SameStitchingCalibrationInputs(inputs(changed), recorded))
+      throw std::runtime_error(std::string("A saved change of this input went unseen: ") + name);
+  }
+  // The field of view Automatic resolved is a result, and a typed lens is an input.
+  YAML::Node resolved = YAML::Clone(game);
+  resolved["stitching"]["projection_framing"]["auto_fov"] = true;
+  YAML::Node resolved_again = YAML::Clone(resolved);
+  resolved_again["stitching"]["projection_framing"]["horizontal_fov"] = 195;
+  YAML::Node typed_lens = YAML::Clone(game);
+  typed_lens["stitching"]["camera_automation"]["lens"] = false;
+  YAML::Node typed_lens_again = YAML::Clone(typed_lens);
+  typed_lens_again["stitching"]["input_cameras"]["right.mp4"]["input_lens"]["distortion"] = YAML::Load("[0.3, 0.1, 0]");
+  require(
+      st::SameStitchingCalibrationInputs(inputs(resolved), inputs(resolved_again)) &&
+          !st::SameStitchingCalibrationInputs(inputs(typed_lens), inputs(typed_lens_again)),
+      "A resolved field of view is no input and a lens an operator typed is one");
+
+  // The record is kept in the document it describes and never holds itself.
+  YAML::Node kept = YAML::Clone(game);
+  require(!st::RecordedStitchingCalibrationInputs(kept).IsDefined(), "A game starts without the record");
+  st::RecordSavedStitchingCalibrationInputs(kept);
+  const YAML::Node first = YAML::Clone(st::RecordedStitchingCalibrationInputs(kept));
+  st::RecordSavedStitchingCalibrationInputs(kept);
+  require(
+      st::SameStitchingCalibrationInputs(first, recorded) &&
+          st::SameStitchingCalibrationInputs(st::RecordedStitchingCalibrationInputs(kept), first) &&
+          st::SameStitchingCalibrationInputs(inputs(kept), recorded) &&
+          YAML::Dump(first).find("saved_calibration_inputs") == std::string::npos,
+      "Recording twice must give the same record, which is no input itself");
+  // A game that leaves everything to Defaults has an empty record, and that is a record.
+  YAML::Node sparse = YAML::Load("{}");
+  st::RecordSavedStitchingCalibrationInputs(sparse);
+  const YAML::Node reloaded = YAML::Load(YAML::Dump(sparse));
+  require(
+      st::RecordedStitchingCalibrationInputs(reloaded).IsDefined() &&
+          st::SameStitchingCalibrationInputs(
+              st::RecordedStitchingCalibrationInputs(reloaded), inputs(YAML::Load("{}"))) &&
+          !st::SameStitchingCalibrationInputs(st::RecordedStitchingCalibrationInputs(reloaded), recorded) &&
+          !st::SameStitchingCalibrationInputs(YAML::Node(YAML::NodeType::Undefined), recorded),
+      "An empty record must survive a save and differ from a game's inputs, as no record does");
+}
+
 int main() {
   char path[] = "/tmp/stitching-controls-test-XXXXXX";
   const char* root = ::mkdtemp(path);
@@ -536,6 +697,7 @@ int main() {
     return 1;
   try {
     manual_clean();
+    saved_inputs();
     matrix(root);
     for (const std::string extension : {"mp4", "mkv", "avi"})
       legacy_camera_geometry(fs::path(root) / extension, extension);
