@@ -425,7 +425,7 @@ def main():
     parser.add_argument("--start", type=int, required=True, help="where to start, whole seconds into the recording")
     parser.add_argument("--seconds", type=int, required=True, help="how much of the recording to play")
     parser.add_argument(
-        "--per-second", type=int, default=10, help="readings published a second (default 10; the shipped default is 1)"
+        "--per-second", type=int, default=10, help="readings published a second (default 10; the shipped default is 3)"
     )
     parser.add_argument("--tag", help="name of this run's directory under --work/runs (default: t and the start)")
     parser.add_argument("--cli", type=Path, help="the hstream-cli to run (default: this checkout's bazel-bin)")

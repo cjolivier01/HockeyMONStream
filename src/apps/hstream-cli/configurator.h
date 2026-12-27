@@ -206,6 +206,18 @@ class Configurator {
   bool stitcher_leaves_scoreboard_untoned() const {
     return stitcher_leaves_scoreboard_untoned_;
   }
+  // rink.scoreboard.readings.record in a launch of a game that reads a board: the directory the run writes its
+  // scoreboard timeline in, the managed run's or the game's working output, and the most it keeps of readings.
+  // Empty and zero for a launch that keeps none.
+  const std::filesystem::path& scoreboard_timeline_directory() const {
+    return scoreboard_timeline_directory_;
+  }
+  uint64_t scoreboard_timeline_bytes() const {
+    return scoreboard_timeline_bytes_;
+  }
+  const std::string& game_id() const {
+    return game_id_;
+  }
 
   absl::Status complete_configuration(
       bool force,
@@ -357,6 +369,8 @@ class Configurator {
   bool retained_rink_mask_skip_pending_{false};
   bool stitching_matcher_model_required_{false};
   bool scoreboard_readings_enabled_{false};
+  std::filesystem::path scoreboard_timeline_directory_;
+  uint64_t scoreboard_timeline_bytes_{0};
   bool stitcher_leaves_scoreboard_untoned_{false};
   bool scoreboard_perspective_materialized_from_rink_{false};
   bool loaded_generated_stitching_backend_choices_{false};

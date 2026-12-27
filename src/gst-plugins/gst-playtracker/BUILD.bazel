@@ -69,6 +69,7 @@ cc_library(
         "//src/libs/tracking:camera_role_filter",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
         "//src/libs/common:playtracker_config_roles",
+        "//src/libs/common:planned_camera_meta",
         "//src/libs/common:preview_overlay_meta",
         "//src/libs/stitching:stitched_output_generation_meta",
     ] + select({
@@ -125,6 +126,21 @@ cc_test(
     deps = select({
         "//:use_hip": RINK_CAMERA_LIVE_TEST_DEPS,
         "//conditions:default": cuda_dependencies("rink_camera_live_test", RINK_CAMERA_LIVE_TEST_DEPS, testonly = True),
+    }),
+)
+
+PLANNED_CAMERA_LIVE_TEST_DEPS = RINK_CAMERA_LIVE_TEST_DEPS + ["//src/libs/common:planned_camera_meta"]
+
+cc_test(
+    name = "planned_camera_live_test",
+    srcs = ["PlannedCameraLiveTest.cpp"],
+    deps = select({
+        "//:use_hip": PLANNED_CAMERA_LIVE_TEST_DEPS,
+        "//conditions:default": cuda_dependencies(
+            "planned_camera_live_test",
+            PLANNED_CAMERA_LIVE_TEST_DEPS,
+            testonly = True,
+        ),
     }),
 )
 

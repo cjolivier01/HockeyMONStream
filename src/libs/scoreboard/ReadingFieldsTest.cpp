@@ -731,16 +731,20 @@ void CheckClockErrors() {
       {"1 of 2 Dark separator boxes", "0 Blank digit boxes", "both unlit colon dots"});
 }
 void CheckSettings() {
-  // The shipped baseline publishes one reading a second, and reads no board without a rink's layout.
+  // The shipped baseline publishes three readings a second, and reads no board without a rink's layout.
   const auto baseline = hm::baseline_config::load();
   Check(baseline.ok(), "Cannot load the baseline");
   auto options = ResolveReadingSettings(baseline->values);
   Check(
-      options.ok() && options->per_second == 1 && !options->log_readings && options->profile.empty() &&
+      options.ok() && options->per_second == 3 && !options->log_readings && options->profile.empty() &&
           options->display == hm::scoreboard::DisplayMode::kReal,
-      "The baseline does not resolve to one reading a second of the real board");
-  auto config =
-      YAML::Load("{rink: {scoreboard: {display: real, readings: {per_second: 1, log: false, layout: null}}}}");
+      "The baseline does not resolve to three readings a second of the real board");
+  Check(
+      options.ok() && options->record_timeline && options->record_max_bytes == 67108864,
+      "The baseline does not resolve to a run that keeps its timeline, of at most 64 MiB");
+  auto config = YAML::Load(
+      "{rink: {scoreboard: {display: real, readings: {per_second: 1, log: false, record: false, "
+      "record_max_bytes: 67108864, layout: null}}}}");
   auto board = config["rink"]["scoreboard"];
   options = ResolveReadingSettings(config);
   Check(options.ok() && options->profile.empty(), "Default should leave reader off");
@@ -778,6 +782,39 @@ void CheckSettings() {
       names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.log"),
       "Accepted a missing reading logging choice");
   board["readings"]["log"] = false;
+  // Whether the run keeps its readings, and how many bytes of them.
+  for (const bool enabled : {false, true}) {
+    board["readings"]["record"] = enabled;
+    const auto keeping = ResolveReadingSettings(config);
+    Check(keeping.ok() && keeping->record_timeline == enabled, "Lost the explicit choice to keep the readings");
+  }
+  for (const char* invalid : {"null", "invalid", "1", "[]", "{}"}) {
+    board["readings"]["record"] = YAML::Load(invalid);
+    Check(
+        names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.record must"),
+        "Accepted an invalid choice to keep the readings");
+  }
+  board["readings"].remove("record");
+  Check(
+      names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.record must"),
+      "Accepted a missing choice to keep the readings");
+  board["readings"]["record"] = false;
+  for (const char* bytes : {"1024", "67108864"}) {
+    board["readings"]["record_max_bytes"] = YAML::Load(bytes);
+    const auto bounded = ResolveReadingSettings(config);
+    Check(bounded.ok() && bounded->record_max_bytes == std::stoull(bytes), "Lost a bound the reader accepts");
+  }
+  for (const char* invalid : {"null", "many", "1023", "67108865", "-1", "1.5", "[]"}) {
+    board["readings"]["record_max_bytes"] = YAML::Load(invalid);
+    Check(
+        names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.record_max_bytes"),
+        "Accepted an invalid bound of the kept readings");
+  }
+  board["readings"].remove("record_max_bytes");
+  Check(
+      names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.record_max_bytes"),
+      "Accepted a missing bound of the kept readings");
+  board["readings"]["record_max_bytes"] = 67108864;
   Check(names(missing_teams, "rink.scoreboard.teams.home.name"), "Generated display accepted missing team labels");
   Check(
       options.ok() && options->teams && options->teams->home.name == "HOME" && options->teams->away.name == "AWAY" &&

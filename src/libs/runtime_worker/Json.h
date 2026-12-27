@@ -54,6 +54,12 @@ class Json {
     json_node_set_string(result.node_, value.c_str());
     return result;
   }
+  bool IsNull() const {
+    return JSON_NODE_HOLDS_NULL(node_);
+  }
+  bool IsObject() const {
+    return JSON_NODE_HOLDS_OBJECT(node_);
+  }
   bool Has(const char* key) const {
     return json_object_has_member(Object(), key);
   }
