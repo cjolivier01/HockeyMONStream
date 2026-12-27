@@ -60,6 +60,10 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   uint64_t reads() const {
     return scoreboard_reader_->reads();
   }
+  // The element the cropper posts its messages through.
+  void Element(GstElement* element) {
+    m_element = GST_BASE_TRANSFORM(element);
+  }
 };
 } // namespace
 
@@ -121,6 +125,64 @@ int main(int argc, char** argv) {
       return frame;
     };
     const auto time = [](const NvDsFrameMeta* frame) { return std::optional<uint64_t>(frame->buf_pts); };
+
+    // A run that keeps its readings: the cropper posts each observation its reader publishes, for the application
+    // to collect, and posts none in a run that keeps none. At ten readings a second of sixty frames, the reader
+    // reads and publishes at its first frame and at every sixth after it; the frames between are not read.
+    {
+      GstElement* element = gst_element_factory_make("identity", nullptr);
+      Check(element != nullptr, "Could not make an element to post through");
+      GstBus* bus = gst_bus_new();
+      gst_element_set_bus(element, bus);
+      const auto posted = [&] {
+        std::vector<std::string> readings;
+        while (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_ELEMENT)) {
+          const GstStructure* structure = gst_message_get_structure(message);
+          if (structure && gst_structure_has_name(structure, "hstream-scoreboard-reading"))
+            readings.emplace_back(gst_structure_get_string(structure, "reading"));
+          gst_message_unref(message);
+        }
+        return readings;
+      };
+      for (const bool keeps : {false, true}) {
+        Cropper recorder(stream);
+        recorder.Element(element);
+        hm::scoreboard::ReadingSettings settings{hm::scoreboard::DisplayMode::kNone, layout, 10};
+        settings.record_timeline = keeps;
+        Check(
+            recorder.SetProperty({"scoreboard-readings", hm::program::EncodeReadingProperty(settings)}) &&
+                recorder.SetProperty({"scoreboard-perspective-polygon", "40,6,90,6,90,22,40,22"}),
+            "The cropper refused its reader or its corners");
+        std::optional<uint64_t> published;
+        for (int i = 0; i < 13; ++i) {
+          const NvDsFrameMeta* frame = next(std::nullopt);
+          if (i % 6 == 0)
+            published = time(frame);
+          Check(
+              recorder.Take(&stitched, frame).empty() && recorder.observed() == published,
+              "The reader's newest observation is not of the frame it publishes at");
+          const auto readings = posted();
+          if (!keeps) {
+            Check(readings.empty(), "A run that keeps no readings posted one");
+            continue;
+          }
+          if (i % 6) {
+            Check(readings.empty(), "A frame the reader published nothing at posted a reading");
+            continue;
+          }
+          Check(readings.size() == 1, "A reading the reader published was not posted once");
+          Check(
+              readings[0].find("\"schema\":\"hstream-scoreboard-reading-v1\"") != std::string::npos &&
+                  readings[0].find("\"time_ns\":" + std::to_string(frame->buf_pts)) != std::string::npos,
+              "The posted reading is not the frame's observation: " + readings[0]);
+        }
+        Gpu(cudaStreamSynchronize(stream));
+        recorder.Shutdown();
+      }
+      gst_element_set_bus(element, nullptr);
+      gst_object_unref(bus);
+      gst_object_unref(element);
+    }
 
     // Frames whose board is as the cameras gave it are read: one that says nothing, one that was
     // not toned, and one toned everywhere but inside the cropper's corners.

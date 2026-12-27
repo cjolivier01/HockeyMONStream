@@ -244,8 +244,8 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   // Continue draining the bounded live queue while hidden. A later Show uses
   // the same camera clock and cannot start a connection behind the game frame.
   if (scoreboard_reader_ && !scoreboard_selection_cancelled_)
-    HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(
-        *image, scoreboard_camera_config_->decoder.region.polygon, scoreboard_flip_, overlay_time, stream));
+    HM_RETURN_IF_ERROR(
+        ObserveScoreboard(*image, scoreboard_camera_config_->decoder.region.polygon, overlay_time, stream));
   if (!ShowRealScoreboard())
     return absl::OkStatus();
   const auto position = scoreboard_frame_position_;

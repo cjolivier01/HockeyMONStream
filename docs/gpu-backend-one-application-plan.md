@@ -38,19 +38,34 @@ not changed for it: a cut, units 11 to 21, takes lines out of one or more
 of the four shared files, and its section, once the cut is built, has a
 table of where a line stands since.
 After `a565d5625` and up to that commit two changes reach the four shared
-files.
+files, and two more, which are no units and have no section, come after it.
 [Unit 6](#unit-6-the-three-application-sources) puts twenty-four lines of
 comment at the head of three of them, `PipelineApp.cpp`,
 `deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`, and changes nothing
 below.
 [https://github.com/cjolivier01/HockeyMONStream/pull/719](https://github.com/cjolivier01/HockeyMONStream/pull/719)
 adds two lines to `PipelineApp.cpp` after its line 812, a comment and a
-constant, and gives one call a third argument. This document's counts and
+constant, and gives one call a third argument. The third is
+[https://github.com/cjolivier01/HockeyMONStream/pull/739](https://github.com/cjolivier01/HockeyMONStream/pull/739),
+which adds seventeen lines to `configurator.cpp` after its line 7399. The
+fourth is the scoreboard
+timeline (`rink.scoreboard.readings.record`, a row of
+[what ships on AMD meanwhile](#what-ships-on-amd-meanwhile)): it leaves
+`PipelineApp.cpp` 71 lines longer, changed in seven places from its line 43
+on, `configurator.cpp` 15 lines longer, in two places from its line 6284
+on, and `deepstream_app.cpp` four lines longer, in three places from its
+line 335 on. This document's counts and
 line numbers for the four are of the files as they were at `a565d5625`. No
-count moves with the first change, and none was made again for the second.
+count moves with the first change, and none was made again for the other
+three.
 Outside unit 6's own section, a line number given for one of the three
 stands twenty-four lower in the file now, and one given for
-`PipelineApp.cpp` past its line 812 twenty-six lower.
+`PipelineApp.cpp` past its line 812 twenty-six lower. One given for
+`configurator.cpp` past its line 7399 stands seventeen lower. Below a place
+the timeline changes, a line number stands lower again by as many lines as
+the timeline made the file longer above it. So does one that a cut's
+section gives of the file as that cut left it, and the file is that much
+longer than the section says.
 Of the 70 files measured sixty-seven have changed, counted
 with `git diff --name-only a565d5625` over the sources that
 `scripts/application_files.txt` lists. `50b2ab7c6`
@@ -4824,6 +4839,13 @@ added to those files later is in no unit and in no row unless its pull
 request puts it there: it names the seam and the unit that will carry the
 AMD half, and adds the feature's row to unit 32's gate. `AGENTS.md` says so
 where it states the rule. The exception ends at the cutover, unit 32.
+
+Features added to those files since, each with its seam, the unit that
+carries its AMD half, and its row at unit 32's gate:
+
+| Feature | Seam | Unit | Row at unit 32's gate |
+| --- | --- | --- | --- |
+| The scoreboard timeline (`rink.scoreboard.readings.record`, `docs/scoreboard-readings.md`) | The application takes the play cropper's `hstream-scoreboard-reading` messages in the bus's synchronous handler (`deepstream_app.cpp`), keeps them, writes one file when the run ends well and registers it for publication (`PipelineApp.cpp`); the configurator names the directory. The cropper's message, the file's format and the publication's `scoreboard` kind are shared and built for both | 26, with publication | A managed run with the key set publishes `<game-id>_scoreboard-N.jsonl` under its archives' number, holding the readings its `HSTREAM_SCOREBOARD_READING` records show |
 
 No AMD package ships from the launcher before unit 33 (choice 9). Nothing
 in the plan needs one.
