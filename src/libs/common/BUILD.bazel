@@ -115,20 +115,37 @@ cc_test(
     deps = [":gpu_memory_profile"],
 )
 
+# The four identity functions' declarations, for a file both backends compile.
+# The functions themselves are CUDA's and are NVIDIA's.
+cc_library(
+    name = "tensorrt_gpu_identity_headers",
+    hdrs = ["TensorRtGpuIdentity.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":gpu_memory_profile", "@com_google_absl//absl/status:statusor"],
+)
+
 cc_library(
     name = "tensorrt_gpu_identity",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["TensorRtGpuIdentity.cpp"],
-    hdrs = ["TensorRtGpuIdentity.h"],
-    include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":tensorrt_gpu_identity_headers",
         ":gpu_memory_profile",
         "@com_google_absl//absl/status:statusor",
         "@local_cuda//:cuda",
         "//toolchains/jetson:cuda_runtime",
     ],
+)
+
+# The header by itself, on either backend: nothing of CUDA's is among its dependencies.
+cc_test(
+    name = "tensorrt_gpu_identity_headers_test",
+    size = "small",
+    srcs = ["TensorRtGpuIdentityHeadersTest.cpp"],
+    deps = [":tensorrt_gpu_identity_headers"],
 )
 
 cc_test(
