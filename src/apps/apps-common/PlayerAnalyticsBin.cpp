@@ -1,4 +1,5 @@
 #include "hstream/src/apps/apps-common/PlayerAnalyticsBin.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -60,7 +61,7 @@ absl::StatusOr<GstElement*> CreatePlayerAnalytics(const PlayerAnalyticsConfig& c
     return static_cast<GstElement*>(nullptr);
   if (!native_tracker_enabled)
     return absl::FailedPreconditionError("player analytics requires pipeline.tracker.enable=1");
-  GstElement* element = gst_element_factory_make("hmplayeranalytics", "player_analytics");
+  GstElement* element = gst_element_factory_make(hm::factories::PlayerAnalytics(), "player_analytics");
   if (!element)
     return absl::NotFoundError("The enabled hmplayeranalytics plugin is not installed or could not be loaded");
   g_object_set(element, "configuration", config.serialized.c_str(), "gpu-id", config.gpu_id, nullptr);
