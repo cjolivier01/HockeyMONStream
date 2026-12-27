@@ -262,6 +262,16 @@ gboolean create_hmstitcher_bin(
     gboolean lossless_nvstreammux,
     gboolean native_source_conversion);
 
+/**
+ * The stitcher's own preview sink, for a launch whose stitcher shows its output itself
+ * (`ui_preview` without `preview_tap_only`): a branch from `bin->output_tee` to a sink that
+ * draws into the desktop's window, added to `bin->bin` and recorded in the bin's six
+ * `preview_` members. create_hmstitcher_bin asks for it once the output tee stands. The backend
+ * the application is built for defines it: NVIDIA's is deepstream_hmstitcher_preview.cpp.
+ * FALSE where the branch could not be made, after a message that says why.
+ */
+gboolean create_hmstitcher_preview_sink(HmStitcherConfig* config, HmStitcherBin* bin);
+
 /* clang-format off */
 /**
  *  _    _           _____                             __  __       _         __  __

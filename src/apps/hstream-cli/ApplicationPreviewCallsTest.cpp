@@ -1,0 +1,647 @@
+// What the application asks of its preview, with a preview that is the test's own.
+//
+// The application's files ask a backend's preview seven things (ApplicationPreview.h) and hand it, once,
+// references to the members it reads and writes. No launch chooses what a preview answers, so this test is
+// the backend here: hm::application::MakePreview below is the side of the seam the application is linked
+// with, and the preview it makes writes down every question with what it was given and answers what a case
+// sets. The pipelines are stand-ins with no element in them.
+//
+// The application's library holds NVIDIA's side too, in an object nothing else of the library needs. The
+// definition here is the program's own and comes first, as in backend_identity_main_loop_test. The first
+// check is that it was the one asked.
+//
+// It needs no GPU, no display and no plugin: CUDA is told to use no device, and GStreamer is given none to
+// scan.
+#include "hstream/src/libs/common/Status.h"
+#include "src/apps/hstream-cli/PipelineApp.h"
+
+#include "src/apps/hstream-cli/ApplicationPreview.h"
+
+#include <glib.h>
+#include <gst/gst.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+// The application's own doors for this test: the three members that ask the preview and are not public, and
+// the state the questions are asked from.
+struct PipelineApplicationPreviewTestAccess {
+  static absl::Status build(
+      PipelineApplication& application,
+      const std::vector<std::shared_ptr<HmApp>>& contexts,
+      bool sources_only,
+      bool restarting_after_calibration) {
+    return application.configure_source_preview_sinks(contexts, sources_only, restarting_after_calibration);
+  }
+  static bool capture(PipelineApplication& application, const std::string& channel, const std::string& path) {
+    return application.capture_preview_frame_runtime(channel, path);
+  }
+  static bool render_window(PipelineApplication& application, guint64 window) {
+    return application.set_render_window_runtime(window);
+  }
+  static gint return_value(const PipelineApplication& application) {
+    return application.return_value_;
+  }
+  static void stage(PipelineApplication& application, long stage, std::vector<std::shared_ptr<HmApp>> contexts) {
+    application.stage_app_contexts_[stage] = std::move(contexts);
+    application.current_stage_ = stage;
+  }
+  // The address of each member the preview is handed, in the order PreviewApplication names them.
+  static std::vector<const volatile void*> members(PipelineApplication& application) {
+    return {
+        &application.ui_preview_window_ids_,
+        &application.source_render_window_ids_,
+        &application.render_window_id_,
+        &application.preview_routes_,
+        &application.ui_preview_channels_,
+        &application.preview_overlay_state_,
+        &application.game_id_,
+        &application.rink_map_preview_requested_,
+        &application.rink_map_preview_active_,
+        &application.cintr_,
+        &application.player_drawing_layers_,
+        &application.stage_windows_,
+        &application.stage_app_contexts_,
+        &application.current_stage_,
+        &application.quit_,
+        &application.main_loop_,
+        &application.player_frame_scan_,
+        &application.player_scan_interrupted_,
+        &application.pipeline_recreation_active_,
+        &application.pipeline_access_mu_,
+        &application.runtime_seek_blocks_pause_,
+    };
+  }
+};
+
+namespace {
+
+namespace fs = std::filesystem;
+using Access = PipelineApplicationPreviewTestAccess;
+using Contexts = std::vector<std::shared_ptr<HmApp>>;
+
+int failures = 0;
+
+void expect(bool condition, const std::string& message) {
+  if (condition)
+    return;
+  ++failures;
+  std::cerr << "FAILED: " << message << '\n';
+}
+
+// What the application printed since the last look, standard output and standard error apart.
+std::string printed, complained;
+void keep_print(const gchar* text) {
+  printed += text;
+}
+void keep_complaint(const gchar* text) {
+  complained += text;
+}
+std::string take(std::string& kept) {
+  std::string text;
+  text.swap(kept);
+  return text;
+}
+
+// The preview the application was given: every question in the order it was asked, and the answers a case
+// set beforehand.
+struct Asked {
+  std::string what;
+  const Contexts* contexts{nullptr};
+  bool sources_only{false};
+  bool restarting{false};
+  guint context{0};
+  std::map<int, guintptr>* windows{nullptr};
+  std::set<guintptr>* owned{nullptr};
+  long stage{0};
+  guint64 number{0};
+  // What the application's state was when the question came.
+  std::vector<GstState> states;
+  gint application_returns{0};
+  bool recreating{false};
+};
+std::vector<Asked> asked;
+int previews_made = 0;
+std::unique_ptr<hm::application::PreviewApplication> handed;
+const Contexts* watched = nullptr;
+const PipelineApplication* watched_application = nullptr;
+
+absl::Status answer_build = absl::OkStatus();
+absl::Status answer_open = absl::OkStatus();
+GstElement* answer_program_sink = nullptr;
+bool answer_release = false;
+GstElement* answer_source_sink = nullptr;
+size_t answer_sinks = 0;
+
+Asked now(std::string what) {
+  Asked entry;
+  entry.what = std::move(what);
+  if (watched) {
+    for (const auto& context : *watched) {
+      GstState state = GST_STATE_VOID_PENDING;
+      if (context && context->pipeline.pipeline)
+        gst_element_get_state(context->pipeline.pipeline, &state, nullptr, 0);
+      entry.states.push_back(state);
+    }
+  }
+  if (watched_application)
+    entry.application_returns = Access::return_value(*watched_application);
+  entry.recreating = handed && handed->pipeline_recreation_active.load();
+  return entry;
+}
+
+class WrittenDown final : public hm::application::Preview {
+ public:
+  absl::Status Build(const Contexts& app_contexts, bool sources_only, bool restarting_after_calibration) override {
+    Asked entry = now("Build");
+    entry.contexts = &app_contexts;
+    entry.sources_only = sources_only;
+    entry.restarting = restarting_after_calibration;
+    asked.push_back(entry);
+    return answer_build;
+  }
+  GstElement* CaptureProgramSink(const Contexts& contexts, bool& release_sink) override {
+    Asked entry = now("CaptureProgramSink");
+    entry.contexts = &contexts;
+    asked.push_back(entry);
+    release_sink = answer_release;
+    return answer_program_sink;
+  }
+  GstElement* CaptureSourceSink(const Contexts& contexts, guint64 source_index) override {
+    Asked entry = now("CaptureSourceSink");
+    entry.contexts = &contexts;
+    entry.number = source_index;
+    asked.push_back(entry);
+    return answer_source_sink;
+  }
+  size_t GiveRenderSinksWindow(const Contexts& app_contexts, guint64 window_id) override {
+    Asked entry = now("GiveRenderSinksWindow");
+    entry.contexts = &app_contexts;
+    entry.number = window_id;
+    asked.push_back(entry);
+    return answer_sinks;
+  }
+  absl::Status OpenWindows(const Contexts& app_contexts) override {
+    Asked entry = now("OpenWindows");
+    entry.contexts = &app_contexts;
+    asked.push_back(entry);
+    return answer_open;
+  }
+  void MakeWindows(
+      const Contexts& app_contexts,
+      guint i,
+      std::map<int, guintptr>& windows,
+      const std::shared_ptr<std::set<guintptr>>& owned_windows) override {
+    Asked entry = now("MakeWindows");
+    entry.contexts = &app_contexts;
+    entry.context = i;
+    entry.windows = &windows;
+    entry.owned = owned_windows.get();
+    asked.push_back(entry);
+    // As a side does: the context's window, and that the side made it.
+    windows[static_cast<int>(i)] = 1000 + i;
+    if (owned_windows)
+      owned_windows->insert(1000 + i);
+  }
+  void EndWindows(long stage, const std::shared_ptr<std::set<guintptr>>& owned_windows) override {
+    Asked entry = now("EndWindows");
+    entry.stage = stage;
+    entry.owned = owned_windows.get();
+    entry.number = owned_windows ? owned_windows->size() : 0;
+    asked.push_back(entry);
+  }
+};
+
+std::string order() {
+  std::string text;
+  for (const Asked& entry : asked)
+    text += (text.empty() ? "" : " ") + entry.what;
+  return text;
+}
+
+struct Games {
+  fs::path root;
+  int made{0};
+};
+
+// Contexts with their game's configuration loaded and a pipeline with no element in it.
+Contexts make_contexts(Games& games, int count, std::vector<GstElement*>* pipelines) {
+  Contexts contexts;
+  for (int index = 0; index < count; ++index) {
+    const std::string game = "game-" + std::to_string(games.made++);
+    fs::create_directories(games.root / game / "_hockeymon");
+    auto context = std::make_shared<HmApp>(game, "", 0);
+    const absl::Status loaded = context->load_config();
+    expect(loaded.ok(), game + ": the game's configuration loads: " + loaded.ToString());
+    context->index = static_cast<guint>(index);
+    if (pipelines) {
+      pipelines->push_back(gst_pipeline_new(game.c_str()));
+      context->pipeline.pipeline = pipelines->back();
+    }
+    contexts.push_back(std::move(context));
+  }
+  return contexts;
+}
+
+void release(Contexts& contexts, std::vector<GstElement*>& pipelines) {
+  for (size_t index = 0; index < pipelines.size(); ++index) {
+    contexts[index]->pipeline.pipeline = nullptr;
+    gst_element_set_state(pipelines[index], GST_STATE_NULL);
+    gst_object_unref(pipelines[index]);
+  }
+  pipelines.clear();
+}
+
+// The preview is made once, when the application is, and handed the application's own members.
+void made_with_the_applications_members() {
+  const int before = previews_made;
+  PipelineApplication application;
+  expect(
+      previews_made == before + 1,
+      "an application makes one preview, and made " + std::to_string(previews_made - before));
+  if (!handed)
+    return;
+  const std::vector<const volatile void*> members = Access::members(application);
+  const std::vector<std::pair<const char*, const volatile void*>> given = {
+      {"ui_preview_window_ids", &handed->ui_preview_window_ids},
+      {"source_render_window_ids", &handed->source_render_window_ids},
+      {"render_window_id", &handed->render_window_id},
+      {"preview_routes", &handed->preview_routes},
+      {"ui_preview_channels", &handed->ui_preview_channels},
+      {"preview_overlay_state", &handed->preview_overlay_state},
+      {"game_id", &handed->game_id},
+      {"rink_map_preview_requested", &handed->rink_map_preview_requested},
+      {"rink_map_preview_active", &handed->rink_map_preview_active},
+      {"cintr", &handed->cintr},
+      {"player_drawing_layers", &handed->player_drawing_layers},
+      {"stage_windows", &handed->stage_windows},
+      {"stage_app_contexts", &handed->stage_app_contexts},
+      {"current_stage", &handed->current_stage},
+      {"quit", &handed->quit},
+      {"main_loop", &handed->main_loop},
+      {"player_frame_scan", &handed->player_frame_scan},
+      {"player_scan_interrupted", &handed->player_scan_interrupted},
+      {"pipeline_recreation_active", &handed->pipeline_recreation_active},
+      {"pipeline_access_mu", &handed->pipeline_access_mu},
+      {"runtime_seek_blocks_pause", &handed->runtime_seek_blocks_pause},
+  };
+  expect(members.size() == given.size(), "the test names every member the preview is handed");
+  for (size_t index = 0; index < given.size() && index < members.size(); ++index)
+    expect(
+        given[index].second == members[index],
+        std::string("the preview's ") + given[index].first + " is the application's member of that name");
+  expect(handed->low_gpu_memory_profile != nullptr, "the preview is handed the reading of the launch's memory profile");
+  if (handed->low_gpu_memory_profile) {
+    // The function is the application's statement that reads a context's configuration.
+    YAML::Node low, standard;
+    low["runtime"]["resolved_gpu_memory_profile"] = "low";
+    standard["runtime"]["resolved_gpu_memory_profile"] = "standard";
+    expect(handed->low_gpu_memory_profile(low), "a configuration that resolved the low memory profile says so");
+    expect(!handed->low_gpu_memory_profile(standard), "one that resolved the standard profile says it did not");
+  }
+  expect(handed->manages_its_own_window != nullptr, "the preview is handed the test for a sink with its own window");
+  expect(handed->report_last_render_sample != nullptr, "the preview is handed the report of a render sink's sample");
+  expect(
+      handed->select_video_converter_for_element_creation != nullptr,
+      "the preview is handed the selection of the video converter");
+  expect(static_cast<bool>(handed->apply_preview_overlay_state), "the preview is handed the overlays' application");
+  expect(static_cast<bool>(handed->update_preview_overlay_producers), "the preview is handed the producers' update");
+  // The helper answers for a sink that is none: no window of its own.
+  if (handed->manages_its_own_window)
+    expect(!handed->manages_its_own_window(nullptr), "no sink manages no window");
+}
+
+// createMainLoop: the display before the first context, each context's windows between the two places a
+// pipeline is paused for the models, and the end in the stage's cleanup once the pipelines are destroyed.
+void main_loop_asks_in_order(Games& games, int count, bool open_fails) {
+  const std::string name = std::string("createMainLoop with ") + std::to_string(count) + " contexts" +
+      (open_fails ? ", the display refused" : "");
+  g_unsetenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION");
+  std::vector<GstElement*> pipelines;
+  Contexts contexts = make_contexts(games, count, &pipelines);
+  {
+    PipelineApplication application;
+    asked.clear();
+    watched = &contexts;
+    answer_open = open_fails ? absl::InternalError("no display for this test") : absl::OkStatus();
+    std::map<int, guintptr> windows;
+    {
+      CleanupStack cleanup;
+      const absl::Status status = application.createMainLoop(contexts, windows, cleanup);
+      if (open_fails) {
+        expect(
+            absl::IsInternal(status) && status.message() == "no display for this test",
+            name + ": the preview's refusal is createMainLoop's status: " + status.ToString());
+        expect(order() == "OpenWindows", name + ": nothing is asked after the refusal, and was asked: " + order());
+        for (size_t index = 0; index < pipelines.size(); ++index)
+          expect(
+              asked.empty() || asked[0].states[index] == GST_STATE_NULL,
+              name + ": no pipeline is paused before the display is asked for");
+      } else {
+        expect(status.ok(), name + ": createMainLoop succeeds: " + status.ToString());
+        std::string wanted = "OpenWindows";
+        for (int index = 0; index < count; ++index)
+          wanted += " MakeWindows";
+        expect(order() == wanted, name + ": the questions are " + wanted + ", and were: " + order());
+        if (order() == wanted) {
+          expect(asked[0].contexts == &contexts, name + ": the display is asked for with the stage's contexts");
+          for (int index = 0; index < count; ++index) {
+            const Asked& entry = asked[static_cast<size_t>(index) + 1];
+            const std::string which = name + ": context " + std::to_string(index);
+            expect(entry.contexts == &contexts, which + " is asked for with the stage's contexts");
+            expect(entry.context == static_cast<guint>(index), which + " is asked for by its number");
+            expect(entry.windows == &windows, which + " is handed the stage's windows");
+            expect(entry.owned != nullptr, which + " is handed the set of windows the stage makes");
+            expect(entry.owned == asked[1].owned, which + " is handed the same set as the first");
+            // Where the pause for the models stands: before a context's windows on aarch64, after them
+            // elsewhere. The device here answers that it is not integrated, so every pipeline is paused.
+#if defined(__aarch64__)
+            const GstState own = GST_STATE_PAUSED;
+#else
+            const GstState own = GST_STATE_NULL;
+#endif
+            expect(
+                entry.states[static_cast<size_t>(index)] == own,
+                which + ": its pipeline is " + gst_element_state_get_name(own) + " when its windows are made, and is " +
+                    gst_element_state_get_name(entry.states[static_cast<size_t>(index)]));
+            for (int earlier = 0; earlier < index; ++earlier)
+              expect(
+                  entry.states[static_cast<size_t>(earlier)] == GST_STATE_PAUSED,
+                  which + ": the pipeline of context " + std::to_string(earlier) + " is paused by then");
+          }
+          for (int index = 0; index < count; ++index)
+            expect(
+                windows.count(index) == 1 && windows[index] == 1000 + static_cast<guintptr>(index),
+                name + ": the window the preview recorded for context " + std::to_string(index) + " is the stage's");
+        }
+      }
+      asked.clear();
+      // The stage's cleanup runs here, before the application goes. It goes through the stage's contexts,
+      // destroying each one's pipeline, and takes a context's failure as the application's own on the way:
+      // that is how the test sees that it has been through them when the windows' end is asked for. (The
+      // pipelines here were made by the test, not by the application, so destroy_pipeline leaves them.)
+      expect(Access::return_value(application) == 0, name + ": the application has not failed before its cleanup");
+      for (auto& context : contexts)
+        context->return_value = -1;
+      watched_application = &application;
+    }
+    expect(
+        order() == "EndWindows", name + ": the stage's cleanup asks for the windows' end once, and asked: " + order());
+    if (order() == "EndWindows") {
+      const Asked& entry = asked[0];
+      expect(entry.stage == 0, name + ": the end is asked for the stage the loop was made in");
+      expect(entry.owned != nullptr, name + ": the end is handed the set of windows the stage made");
+      expect(
+          entry.number == (open_fails ? 0U : static_cast<guint64>(count)),
+          name + ": that set holds the windows the preview made, " + std::to_string(count) + ", and holds " +
+              std::to_string(entry.number));
+      expect(
+          entry.application_returns == -1,
+          name +
+              ": the cleanup has been through the stage's contexts, where it destroys each pipeline, before the "
+              "windows end");
+      expect(entry.recreating, name + ": the windows end while the application marks its graph as being replaced");
+    }
+    expect(!handed->pipeline_recreation_active.load(), name + ": the mark is taken off after the windows' end");
+    watched = nullptr;
+    watched_application = nullptr;
+    answer_open = absl::OkStatus();
+  }
+  // destroy_pipeline has taken the pipelines.
+  for (auto& context : contexts)
+    context->pipeline.pipeline = nullptr;
+  pipelines.clear();
+}
+
+// configure_source_preview_sinks is the builder's question and nothing more.
+void builder_is_asked(Games& games) {
+  Contexts contexts = make_contexts(games, 1, nullptr);
+  PipelineApplication application;
+  struct Case {
+    bool sources_only, restarting;
+    absl::Status answer;
+  };
+  const Case cases[] = {
+      {false, false, absl::OkStatus()},
+      {true, false, absl::OkStatus()},
+      {false, true, absl::OkStatus()},
+      {true, true, absl::InternalError("the builder's own words")},
+  };
+  for (const Case& test : cases) {
+    asked.clear();
+    answer_build = test.answer;
+    const absl::Status status = Access::build(application, contexts, test.sources_only, test.restarting);
+    const std::string name = std::string("the builder, sources_only=") + (test.sources_only ? "1" : "0") +
+        " restarting=" + (test.restarting ? "1" : "0");
+    expect(order() == "Build", name + ": asked once, and nothing else: " + order());
+    if (order() != "Build")
+      continue;
+    expect(asked[0].contexts == &contexts, name + ": handed the caller's contexts");
+    expect(asked[0].sources_only == test.sources_only, name + ": handed sources_only as the caller gave it");
+    expect(
+        asked[0].restarting == test.restarting, name + ": handed restarting_after_calibration as the caller gave it");
+    expect(status == test.answer, name + ": the builder's status is the caller's: " + status.ToString());
+  }
+  answer_build = absl::OkStatus();
+}
+
+// The capture asks the preview for a sink only where the channel has no route of the desktop's, and for the
+// channel's kind.
+void capture_asks_for_a_sink(Games& games) {
+  Contexts contexts = make_contexts(games, 1, nullptr);
+  PipelineApplication application;
+  Access::stage(application, 0, contexts);
+  const Contexts& staged = handed->stage_app_contexts.at(0);
+  const std::string path = "/nowhere/frame.jpg";
+
+  // Program without a route, and no sink: the question, and the record of a capture that found none.
+  asked.clear();
+  take(printed);
+  answer_program_sink = nullptr;
+  answer_release = false;
+  expect(Access::capture(application, "main", path), "a capture of Program without a sink is answered");
+  expect(order() == "CaptureProgramSink", "a capture of Program asks for Program's sink, and asked: " + order());
+  if (order() == "CaptureProgramSink")
+    expect(asked[0].contexts == &staged, "Program's sink is asked for with the current stage's contexts");
+  expect(
+      take(printed) == "runtime preview frame unavailable channel=main path=" + path + "\n",
+      "a capture without a sink says that the frame is unavailable");
+
+  // Program without a route, a sink with the caller's reference: read, then released once.
+  GstElement* sink = gst_bin_new("stand-in-sink");
+  gst_object_ref_sink(sink);
+  gst_object_ref(sink);
+  asked.clear();
+  answer_program_sink = sink;
+  answer_release = true;
+  expect(Access::capture(application, "main", path), "a capture of Program with a sink is answered");
+  expect(order() == "CaptureProgramSink", "the second capture of Program asks once: " + order());
+  expect(GST_OBJECT_REFCOUNT_VALUE(sink) == 1, "a sink handed with a reference is released once");
+  expect(
+      take(printed) == "runtime preview frame unavailable channel=main path=" + path + " message=no retained frame\n",
+      "a sink that retains nothing is reported as holding no frame");
+
+  // The same sink without a reference: not released.
+  asked.clear();
+  answer_release = false;
+  Access::capture(application, "main", path);
+  expect(GST_OBJECT_REFCOUNT_VALUE(sink) == 1, "a sink handed without a reference is not released");
+  take(printed);
+  answer_program_sink = nullptr;
+
+  // A camera by its number, and only where the channel names one.
+  asked.clear();
+  answer_source_sink = nullptr;
+  Access::capture(application, "source1", path);
+  expect(order() == "CaptureSourceSink", "a capture of a camera asks for that camera's sink, and asked: " + order());
+  if (order() == "CaptureSourceSink") {
+    expect(asked[0].number == 1, "the camera is asked for by the number in the channel's name");
+    expect(asked[0].contexts == &staged, "a camera's sink is asked for with the current stage's contexts");
+  }
+  expect(
+      take(printed) == "runtime preview frame unavailable channel=source1 path=" + path + "\n",
+      "a camera without a sink is unavailable");
+  asked.clear();
+  answer_source_sink = sink;
+  Access::capture(application, "source0", path);
+  expect(order() == "CaptureSourceSink" && asked[0].number == 0, "the first camera is number 0");
+  expect(GST_OBJECT_REFCOUNT_VALUE(sink) == 1, "a camera's sink is not released");
+  expect(
+      take(printed) ==
+          "runtime preview frame unavailable channel=source0 path=" + path + " message=no retained frame\n",
+      "a camera's sink that retains nothing is reported as holding no frame");
+  answer_source_sink = nullptr;
+  for (const char* channel : {"sourceX", "source", "source-1", "stitched", "other"}) {
+    asked.clear();
+    Access::capture(application, channel, path);
+    expect(asked.empty(), std::string("a capture of ") + channel + " asks the preview nothing, and asked: " + order());
+    expect(
+        take(printed) == std::string("runtime preview frame unavailable channel=") + channel + " path=" + path + "\n",
+        std::string("a capture of ") + channel + " is unavailable");
+  }
+
+  // A channel with a route of the desktop's is read from its own sink: the preview is not asked.
+  for (const char* channel : {"main", "program"}) {
+    handed->ui_preview_channels["program"] = hm::application::PreviewChannel{nullptr, nullptr, sink};
+    asked.clear();
+    Access::capture(application, channel, path);
+    expect(
+        asked.empty(),
+        std::string("a capture of ") + channel + " with a Program route asks the preview nothing: " + order());
+    const std::string said = take(printed);
+    expect(
+        said.rfind(
+            std::string("runtime preview frame unavailable channel=") + channel + " path=" + path + " message=", 0) ==
+            0,
+        std::string("a route's sink that is no preview sink is unavailable with the reason: ") + said);
+    handed->ui_preview_channels.clear();
+  }
+  gst_object_unref(sink);
+}
+
+// The render window command: the preview gives the sinks their window and says how many took it; the
+// application keeps the window only where one did.
+void render_window_is_given(Games& games) {
+  Contexts contexts = make_contexts(games, 2, nullptr);
+  PipelineApplication application;
+  Access::stage(application, 0, contexts);
+  const Contexts& staged = handed->stage_app_contexts.at(0);
+  handed->stage_windows[0][0] = 11;
+
+  asked.clear();
+  take(complained);
+  expect(!Access::render_window(application, 0), "window 0 is refused");
+  expect(asked.empty(), "window 0 is refused before the preview is asked");
+  expect(
+      take(complained) == "runtime render window failed: XID must be positive\n",
+      "window 0 is refused in the command's words");
+
+  answer_sinks = 0;
+  expect(!Access::render_window(application, 77), "a window no sink took is refused");
+  expect(order() == "GiveRenderSinksWindow", "the window is given through the preview, once: " + order());
+  if (order() == "GiveRenderSinksWindow") {
+    expect(asked[0].number == 77, "the preview is handed the command's window");
+    expect(asked[0].contexts == &staged, "the preview is handed the current stage's contexts");
+  }
+  expect(
+      take(complained) == "runtime render window failed: no embedded render sink is active\n",
+      "a window no sink took is refused in the command's words");
+  expect(handed->render_window_id == 0, "a window no sink took is not kept as the launch's window");
+  expect(handed->stage_windows[0][0] == 11, "a window no sink took leaves the stage's window as it was");
+
+  asked.clear();
+  take(printed);
+  answer_sinks = 2;
+  expect(Access::render_window(application, 78), "a window two sinks took is accepted");
+  expect(order() == "GiveRenderSinksWindow" && asked[0].number == 78, "the second window is given once");
+  expect(take(printed) == "runtime render window id=78 sinks=2\n", "the command says how many sinks took the window");
+  expect(handed->render_window_id == 78, "the window is kept as the launch's window");
+  expect(handed->stage_windows[0][0] == 78, "the stage's window of a context that had one is the new one");
+  expect(handed->stage_windows[0].count(1) == 0, "a context that had no window gets none");
+  answer_sinks = 0;
+}
+
+} // namespace
+
+std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const PreviewApplication& application) {
+  ++previews_made;
+  handed = std::make_unique<PreviewApplication>(application);
+  return std::make_unique<WrittenDown>();
+}
+
+int main(int argc, char* argv[]) {
+  // The games' root, the account's settings and CUDA's cache are the test's own, and no device is opened.
+  const char* const scratch = g_getenv("TEST_TMPDIR");
+  const fs::path root =
+      fs::path(scratch && *scratch ? scratch : g_get_tmp_dir()) / ("preview-calls-" + std::to_string(getpid()));
+  Games games{root / "games"};
+  const fs::path home = root / "home";
+  fs::create_directories(games.root);
+  fs::create_directories(home);
+  g_setenv("HOME", home.c_str(), TRUE);
+  g_setenv("XDG_CONFIG_HOME", (home / "config").c_str(), TRUE);
+  g_setenv("XDG_STATE_HOME", (home / "state").c_str(), TRUE);
+  g_setenv("XDG_CACHE_HOME", (home / "cache").c_str(), TRUE);
+  g_setenv("TMPDIR", (root / "tmp").c_str(), TRUE);
+  fs::create_directories(root / "tmp");
+  g_setenv("CUDA_CACHE_PATH", (root / "cuda-cache").c_str(), TRUE);
+  g_setenv("CUDA_VISIBLE_DEVICES", "", TRUE);
+  g_setenv("HM_GAME_DIR", games.root.c_str(), TRUE);
+  g_setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", TRUE);
+  g_unsetenv("DISPLAY");
+  // A pipeline with no element needs no plugin.
+  g_setenv("GST_REGISTRY", (root / "registry.bin").c_str(), TRUE);
+  g_setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", TRUE);
+  g_setenv("GST_PLUGIN_PATH_1_0", "", TRUE);
+  g_setenv("GST_PLUGIN_PATH", "", TRUE);
+  gst_init(&argc, &argv);
+  g_set_print_handler(keep_print);
+  g_set_printerr_handler(keep_complaint);
+
+  made_with_the_applications_members();
+  for (const int count : {1, 2, 3})
+    main_loop_asks_in_order(games, count, /*open_fails=*/false);
+  main_loop_asks_in_order(games, 2, /*open_fails=*/true);
+  builder_is_asked(games);
+  capture_asks_for_a_sink(games);
+  render_window_is_given(games);
+
+  g_set_print_handler(nullptr);
+  g_set_printerr_handler(nullptr);
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  if (failures) {
+    std::cerr << failures << " checks failed\n";
+    return 1;
+  }
+  std::cout << "the application asks its preview " << previews_made
+            << " times for one, and each question where it stood: ok\n";
+  return 0;
+}

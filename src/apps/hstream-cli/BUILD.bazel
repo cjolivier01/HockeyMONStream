@@ -13,9 +13,10 @@ exports_files([
 # with a `rebuilt` line. The pin's file group names them so that its check can
 # read them. PipelineApp.cpp is exported above, to every package.
 # DeepStreamBackendIdentity.cpp holds statements that left PipelineApp.cpp
-# and is recorded with the same base.
+# and is recorded with the same base. So is DeepStreamApplicationPreview.cpp.
 exports_files(
     [
+        "DeepStreamApplicationPreview.cpp",
         "DeepStreamBackendIdentity.cpp",
         "deepstream_app.cpp",
     ],
@@ -1044,6 +1045,59 @@ cc_test(
         "@gstreamer",
         "@local_cuda//:cuda",
     ],
+)
+
+# What the application asks of its preview and windows (ApplicationPreview.h), with a side of the seam that
+# is the test's own: the test defines MakePreview itself, and the preview it makes writes down each question
+# with what it was handed and with the state the application was in. It holds that the application hands its
+# own members over once, where createMainLoop asks for the display, for each context's windows and for their
+# end, that the builder's question is the three arguments and its status, which sink a capture asks for, and
+# what the render window command makes of the count it is given. It needs no GPU, no display and no plugin.
+cc_test(
+    name = "application_preview_calls_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationPreviewCallsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# NVIDIA's side of the application's preview and windows on graphs the test makes of stand-in bins: the
+# elements, properties, links, routes and records of each channel the builder attaches, what a failed
+# attachment leaves, the older renderer's branches, the sinks a capture reads, the render sinks a command
+# gives a window, and the windows' steps as far as they go without an X server. Nothing is started and no
+# display is opened. It loads the SDK's converter plugin, so on a host with an NVIDIA device GStreamer's
+# plugin scan opens the device for a moment.
+cc_test(
+    name = "application_preview_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationPreviewTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The windows NVIDIA's side makes for the application's render sinks, and the thread that takes their events,
+# on an X display the test starts for itself (Xvfb, a server in memory: no screen, no window manager): the
+# window's place, size, title, hints and protocols, the keys, the clicks on tiles, the window manager's request
+# to close, events dropped while the graph is replaced, and the stage's end. Manual: it needs Xvfb on the host
+# (`bazelisk test //src/apps/hstream-cli:application_windows_test`). It needs no GPU and scans no plugin.
+cc_test(
+    name = "application_windows_test",
+    size = "small",
+    tags = [
+        "manual",
+        "nvidia-only",
+    ],
+    srcs = ["ApplicationWindowsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
 )
 
 cc_test(
