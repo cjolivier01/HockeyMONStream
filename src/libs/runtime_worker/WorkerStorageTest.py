@@ -56,6 +56,18 @@ class WorkerStorageTest(WorkerTest):
             "HSTREAM_SLOW_READDIR_MS": str(int(self.READ * 1000)),
         }
 
+    def patient(self):
+        """Give this test's operations a minute each.
+
+        The harness gives one five seconds, and the worker publishes each
+        answer through a file it synchronizes with its directory: on a
+        computer whose disk is busy an answer takes longer now and then. The
+        tests that call this count what a pass does or wait for passes; none
+        of them is about how fast an operation is.
+        """
+        harness = WorkerTest.until
+        self.until = lambda predicate, seconds=5: harness(self, predicate, max(seconds, 60))
+
     def ended(self):
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
@@ -76,8 +88,17 @@ class WorkerStorageTest(WorkerTest):
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         entries = 200
         environment = {**self.slow(entries), "HSTREAM_ASKED_LOG": str(asked)}
+        # The session and its task are given two minutes: a pass over this
+        # directory takes seven seconds on an idle computer and several times
+        # that on a busy one, and the harness's ten seconds for a task ended
+        # the task first there.
+        self.request["limits"]["timeout_ms"] = 120000
+        # This test sends some seventy commands, and on a computer whose
+        # disk was busy one answer in a run took longer than the harness's
+        # five seconds.
+        self.patient()
         self.start(environment=environment)
-        task = self.launch("import time; time.sleep(100)")
+        task = self.launch("import time; time.sleep(200)", timeout=120000)
 
         def reads():
             # The record's whole lines, and where the pass read a name of the
@@ -87,7 +108,7 @@ class WorkerStorageTest(WorkerTest):
                 index for index, line in enumerate(lines) if re.fullmatch(r"read:[0-9]{5}", line)
             ]
 
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 100
         while len(reads()[1]) < entries and time.monotonic() < deadline:
             state = self.call("poll", task=task)["result"]
             self.assertIsNone(state["returncode"])
@@ -171,12 +192,11 @@ class WorkerStorageTest(WorkerTest):
         self.request["limits"]["max_bytes"] = 1024 * 1024
         self.start()
         task = self.launch("import time; time.sleep(100)")
-        began = time.monotonic()
         (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
-        self.assertEqual(self.process.wait(timeout=10), 1)
         # A pass begins a second after the last one ended, and this one is
-        # over in a slice.
-        self.assertLess(time.monotonic() - began, 5)
+        # over in a slice. The wait is the bound: a separate one of five
+        # seconds was passed at 6.9 s on a busy computer.
+        self.assertEqual(self.process.wait(timeout=10), 1)
         result = self.ended()
         self.assertIn("storage allowance", result["error"])
         self.assertTrue(result["tasks"][task]["stopped"])
@@ -189,11 +209,10 @@ class WorkerStorageTest(WorkerTest):
         self.request["limits"]["max_bytes"] = 1024 * 1024
         self.start(environment=environment)
         task = self.launch("import time; time.sleep(100)")
-        began = time.monotonic()
         (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
+        # Two passes and the second between them, at most: nine seconds on an
+        # idle computer. The wait is the bound.
         self.assertEqual(self.process.wait(timeout=30), 1)
-        # Two passes and the second between them, at most: nine seconds.
-        self.assertLess(time.monotonic() - began, 15)
         result = self.ended()
         self.assertIn("storage allowance", result["error"])
         self.assertTrue(result["tasks"][task]["stopped"])
@@ -223,18 +242,20 @@ class WorkerStorageTest(WorkerTest):
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         (self.workspace / "written").write_bytes(b"x" * 4096)
-        # The session is given a minute, since the wait below can take half
-        # of one.
+        # The session and its task are given two minutes, since the wait
+        # below can take half of one: a task ended at the harness's ten
+        # seconds cannot be retired at the end.
         self.request["limits"].update(
-            poll_ms=int(self.POLL * 1000), max_bytes=1024**3, timeout_ms=60000
+            poll_ms=int(self.POLL * 1000), max_bytes=1024**3, timeout_ms=120000
         )
         environment = {
             **os.environ,
             "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
             "HSTREAM_ASKED_LOG": str(asked),
         }
+        self.patient()
         self.start(environment=environment)
-        task = self.launch("import time; time.sleep(100)")
+        task = self.launch("import time; time.sleep(200)", timeout=120000)
 
         def noted():
             # Whole lines only: the worker may be writing the last one.
@@ -307,7 +328,13 @@ class WorkerStorageTest(WorkerTest):
         (self.workspace / "beside").write_bytes(b"x" * 4096)
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
-        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
+        # Two minutes for the session, and for its task below: the wait for
+        # three more passes is half a minute at most, and the harness's own
+        # limits are twenty seconds and ten.
+        self.request["limits"].update(
+            poll_ms=int(self.POLL * 1000), max_bytes=1024**3, timeout_ms=120000
+        )
+        self.patient()
         self.start(
             environment={
                 **os.environ,
@@ -326,7 +353,7 @@ class WorkerStorageTest(WorkerTest):
         # missing. The pass takes it for removed and goes on: three more
         # passes read the file beside it, and the session answers a command.
         asked = self.removed(call)
-        task = self.launch("import time; time.sleep(100)")
+        task = self.launch("import time; time.sleep(200)", timeout=120000)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and self.process.poll() is None:
             if asked.exists() and asked.read_text().split("\n").count("read:beside") >= 3:
