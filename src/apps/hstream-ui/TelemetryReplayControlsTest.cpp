@@ -51,6 +51,12 @@ int main(int argc, char** argv) {
     auto* database = controls->findChild<QComboBox*>("telemetryReplayDatabase");
     auto* run = controls->findChild<QLineEdit*>("telemetryReplayRun");
     auto* look_ahead = controls->findChild<QCheckBox*>("lookAheadCameraCheck");
+    const auto arguments = [&] {
+      QString error;
+      const auto result = controls->arguments(&error);
+      Check(error.isEmpty(), "valid telemetry arguments");
+      return result;
+    };
     const QString planned = "--options=rink.camera.look_ahead.enabled=true";
     const QString followed = "--options=rink.camera.look_ahead.enabled=false";
     const auto screenshot_dir = qEnvironmentVariable("HSTREAM_TELEMETRY_SCREENSHOTS");
@@ -64,17 +70,15 @@ int main(int argc, char** argv) {
     Check(!controls->active() && !database->isEnabled() && !controls->isDirty(), "default state");
     Check(
         look_ahead && !look_ahead->isChecked() && !look_ahead->isEnabled() && !controls->plansCamera() &&
-            controls->arguments().contains(followed) && !controls->arguments().contains(planned),
+            arguments().contains(followed) && !arguments().contains(planned),
         "the baseline follows the play, and a camera is planned only over a recording");
     screenshot("qt-telemetry-before");
     mode->setCurrentIndex(mode->findData("detections"));
     Check(!controls->validateForRun().isEmpty(), "missing selection fails");
     database->setEditText("game_telemetry-1.db");
     Check(controls->validateForRun().isEmpty(), "selected source accepted for native validation");
-    Check(controls->arguments().contains("--require-telemetry-replay"), "older runtimes must reject reuse launches");
-    Check(
-        controls->arguments().contains("--options=telemetry.reuse.mode=detections"),
-        "detection replacement launch argument");
+    Check(arguments().contains("--require-telemetry-replay"), "older runtimes must reject reuse launches");
+    Check(arguments().contains("--options=telemetry.reuse.mode=detections"), "detection replacement launch argument");
     // The status says that a camera is planned while one is, and not otherwise.
     auto* status = controls->findChild<QLabel*>("telemetryReplayStatus");
     const QString planning =
@@ -83,8 +87,8 @@ int main(int argc, char** argv) {
     // A camera needs the recording's tracks: with its detections alone the choice is kept and goes as off.
     look_ahead->setChecked(true);
     Check(
-        !look_ahead->isEnabled() && !controls->plansCamera() && controls->arguments().contains(followed) &&
-            !controls->arguments().contains(planned),
+        !look_ahead->isEnabled() && !controls->plansCamera() && arguments().contains(followed) &&
+            !arguments().contains(planned),
         "recorded detections alone plan no camera");
     Check(status && !status->text().contains(planning), "and the status does not say one is planned");
     look_ahead->setChecked(false);
@@ -95,8 +99,8 @@ int main(int argc, char** argv) {
         "recorded tracks without a planned camera say nothing of one");
     look_ahead->setChecked(true);
     Check(
-        controls->plansCamera() && controls->isDirty() && controls->arguments().contains(planned) &&
-            !controls->arguments().contains(followed),
+        controls->plansCamera() && controls->isDirty() && arguments().contains(planned) &&
+            !arguments().contains(followed),
         "the planned camera reaches the next run");
     Check(
         status->text().startsWith("Reuse recorded player IDs and boxes.") && status->text().endsWith(" " + planning),
@@ -130,7 +134,7 @@ int main(int argc, char** argv) {
     mode->setCurrentIndex(mode->findData("off"));
     Check(
         look_ahead->isChecked() && !look_ahead->isEnabled() && !controls->plansCamera() &&
-            controls->arguments().contains(followed),
+            arguments().contains(followed),
         "without the recording the choice is kept and goes as off");
     mode->setCurrentIndex(mode->findData("tracks"));
     Check(controls->plansCamera() && !controls->isDirty(), "the kept choice plans again with the recording");
@@ -248,7 +252,7 @@ int main(int argc, char** argv) {
       controls->markSaved();
       Check(
           look_ahead->isChecked() && !look_ahead->isEnabled() && !controls->plansCamera() && !controls->isDirty() &&
-              controls->arguments().contains(followed),
+              arguments().contains(followed),
           "a planned camera saved without its recording loads as off");
       YAML::Node repaired = YAML::Clone(odd);
       controls->applyChanges(repaired);
@@ -331,8 +335,8 @@ int main(int argc, char** argv) {
       mode->setCurrentIndex(mode->findData("tracks"));
       Check(
           controls->validateForRun().isEmpty() &&
-              controls->arguments().contains("--options=telemetry.reuse.database=game_telemetry-2.db") &&
-              controls->arguments().contains("--options=telemetry.reuse.run_id=" + ordinary_run),
+              arguments().contains("--options=telemetry.reuse.database=game_telemetry-2.db") &&
+              arguments().contains("--options=telemetry.reuse.run_id=" + ordinary_run),
           "Latest launches with its exact database and native run UUID");
       screenshot("qt-telemetry-generation-latest");
       YAML::Node automatic = YAML::Clone(baseline->values);
@@ -350,8 +354,8 @@ int main(int argc, char** argv) {
       Check(
           controls->isDirty() && database->currentText() == "game_telemetry-lookahead-3.db" &&
               run->text() == planned_run &&
-              controls->arguments().contains("--options=telemetry.reuse.database=game_telemetry-lookahead-3.db") &&
-              controls->arguments().contains("--options=telemetry.reuse.run_id=" + planned_run),
+              arguments().contains("--options=telemetry.reuse.database=game_telemetry-lookahead-3.db") &&
+              arguments().contains("--options=telemetry.reuse.run_id=" + planned_run),
           "an explicit planned generation binds its exact database and run");
       screenshot("qt-telemetry-generation-planned");
       YAML::Node pinned = YAML::Clone(baseline->values);
@@ -365,7 +369,7 @@ int main(int argc, char** argv) {
           recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
           "a saved explicit generation reloads as that version");
       database->setEditText("game_telemetry-2.db");
-      const auto manual_arguments = controls->arguments();
+      const auto manual_arguments = arguments();
       Check(
           run->text().isEmpty() && recording_version->currentText().startsWith("Version 2 ·") &&
               controls->validateForRun().isEmpty() && manual_arguments.contains("--options=telemetry.reuse.run_id=") &&
@@ -374,19 +378,33 @@ int main(int argc, char** argv) {
       const QString newest_run = "44444444-4444-4444-8444-444444444444";
       controls->loadConfig(baseline->values, directory.path());
       mode->setCurrentIndex(mode->findData("tracks"));
+      Check(controls->validateForRun().isEmpty(), "the first Latest candidate validates");
       publish(4, "", newest_run);
-      const auto launch_arguments = controls->arguments();
+      const auto launch_arguments = arguments();
       Check(
           launch_arguments.contains("--options=telemetry.reuse.database=game_telemetry-4.db") &&
               launch_arguments.contains("--options=telemetry.reuse.run_id=" + newest_run) &&
               recording_version->currentText() == "Latest unplanned (4)",
           "Latest resolves again at launch after a newer unplanned generation is published");
+      int rejected_generation = 5;
+      for (const QString& rejected_run : {QString("not-a-uuid"), QString("00000000-0000-0000-0000-000000000000")}) {
+        publish(rejected_generation, "", rejected_run);
+        QString error;
+        const auto rejected_arguments = controls->arguments(&error);
+        Check(
+            error.contains("Recorded run must be a UUID") && rejected_arguments.isEmpty(),
+            "argument construction validates the final Latest candidate instead of an earlier one");
+        Check(
+            QFile::remove(directory.filePath(QString("game_telemetry-%1.db").arg(rejected_generation))),
+            "remove rejected Latest fixture");
+        ++rejected_generation;
+      }
       controls->loadConfig(baseline->values, directory.path());
       mode->setCurrentIndex(mode->findData("tracks"));
       look_ahead->setChecked(true);
       mode->setCurrentIndex(mode->findData("detections"));
       Check(look_ahead->isChecked(), "detection-only replay retains the planned-camera draft");
-      const auto detection_arguments = controls->arguments();
+      const auto detection_arguments = arguments();
       Check(
           look_ahead->isChecked() && detection_arguments.contains(followed),
           "a catalog refresh preserves the draft while sending no planned camera");

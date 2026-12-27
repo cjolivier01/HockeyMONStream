@@ -12341,7 +12341,13 @@ std::optional<int> HStreamWindow::stitchRotationOverride() const {
   return 90 - selected;
 }
 
-QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) const {
+QStringList HStreamWindow::pipelineArguments(
+    bool standalone,
+    bool job_export,
+    QString* telemetry_error,
+    bool validate_telemetry) const {
+  if (telemetry_error)
+    telemetry_error->clear();
   const QString game_id = !standalone && !active_run_game_id_.isEmpty()
       ? active_run_game_id_
       : (game_id_edit_ ? game_id_edit_->text().trimmed() : QString());
@@ -12497,8 +12503,16 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!backend_.isHockeyMon() && tiled_detection_check_)
       args << QString("--options=pipeline.primary-gie.tiled-inference.enable=%1")
                   .arg(tiled_detection_check_->isChecked() ? 1 : 0);
-    if (!backend_.isHockeyMon() && telemetry_replay_controls_)
-      args << telemetry_replay_controls_->arguments();
+    if (!backend_.isHockeyMon() && telemetry_replay_controls_) {
+      QString error;
+      const QStringList telemetry_arguments = telemetry_replay_controls_->arguments(&error, validate_telemetry);
+      if (validate_telemetry && !error.isEmpty()) {
+        if (telemetry_error)
+          *telemetry_error = error;
+        return {};
+      }
+      args << telemetry_arguments;
+    }
     args << QString("--options=rink.tracking.cam_ignore_referees=%1")
                 .arg(cameraControlValue("Ignore_Referees") != 0 ? "true" : "false");
     args << QString("--options=rink.tracking.cam_ignore_goalies=%1")
@@ -13583,7 +13597,22 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   if (calibration_pending_)
     showStitchingCalibrationDialog();
 
-  QStringList args = pipelineArguments();
+  QString telemetry_error;
+  QStringList args = pipelineArguments(false, false, &telemetry_error);
+  if (!telemetry_error.isEmpty()) {
+    abandon_archive_start("historical telemetry validation failed");
+    appendLog("pipeline not started: " + telemetry_error);
+    preview_status_->setText(telemetry_error);
+    show_startup_error(telemetry_error);
+    calibration_pending_ = false;
+    active_run_game_id_.clear();
+    active_run_is_calibration_ = false;
+    active_calibration_control_points_ = 0;
+    active_calibration_frame_count_ = 0;
+    finishArchiveJobLog();
+    updateRunControls();
+    return;
+  }
   if (!managed_archive_manifest_.isEmpty() && active_run_telemetry_requested_) {
     args << QString("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=%1")
                 .arg(QFileInfo(managed_archive_manifest_).absolutePath());
@@ -21715,7 +21744,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
         return error;
     }
     QString error;
-    if (!savePreset(true, &error))
+    if (!savePreset(true, &error, /*initialize_only=*/false, /*validate_telemetry=*/true))
       return error.isEmpty() ? QString("Could not save the Program settings.") : error;
     return {};
   };
@@ -21787,6 +21816,13 @@ void HStreamWindow::saveJobScript() {
   }
   if (!stitched_only && !validateProgramControlsForRun())
     return;
+  if (!stitched_only && !backend_.isHockeyMon() && telemetry_replay_controls_) {
+    const QString error = telemetry_replay_controls_->validateForRun();
+    if (!error.isEmpty()) {
+      QMessageBox::warning(this, "Save job script", error);
+      return;
+    }
+  }
   // A job saved with both the planned camera and rink framing would be refused only where it runs.
   if (const QString both = stitched_only ? QString() : plannedCameraConflict(); !both.isEmpty()) {
     QMessageBox::warning(this, "Save job script", both);
@@ -21854,7 +21890,7 @@ void HStreamWindow::saveJobScript() {
     }
   }
   QString framing_error;
-  if (!savePreset(!stitched_only, &framing_error)) {
+  if (!savePreset(!stitched_only, &framing_error, /*initialize_only=*/false, /*validate_telemetry=*/true)) {
     QMessageBox::warning(
         this,
         "Save job script",
@@ -22000,7 +22036,8 @@ bool HStreamWindow::saveDefaultsPreset() {
   return true;
 }
 
-bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validation_error, bool initialize_only) {
+bool HStreamWindow::savePreset(
+    bool require_rink_framing_ready, QString* validation_error, bool initialize_only, bool validate_telemetry) {
   const QString scoreboard_error = scoreboardReadingError();
   if (!scoreboard_error.isEmpty()) {
     if (validation_error)
@@ -22159,7 +22196,9 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
           selected_max_output_width,
           width_constraint_check.has_value()
               ? std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>(width_constraint_check->decision)
-              : std::nullopt)) {
+              : std::nullopt,
+          validation_error,
+          validate_telemetry)) {
     if (!published_playtracker_sidecar.isEmpty()) {
       QFile::remove(published_playtracker_sidecar);
     }
@@ -23981,7 +24020,9 @@ bool HStreamWindow::applySavedControlConfig(
     bool* invalidate_scoreboard,
     QString* published_playtracker_sidecar,
     int selected_max_output_width,
-    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision) {
+    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision,
+    QString* validation_error,
+    bool validate_telemetry) {
   if (invalidate_rink_masks) {
     *invalidate_rink_masks = false;
   }
@@ -24304,7 +24345,14 @@ bool HStreamWindow::applySavedControlConfig(
   config["hstream_ui"]["camera_controls"] = controls;
   if (!editing_defaults_) {
     YAML::Node job_arguments(YAML::NodeType::Sequence);
-    const QStringList standalone_arguments = pipelineArguments(true, true);
+    QString telemetry_error;
+    const QStringList standalone_arguments = pipelineArguments(true, true, &telemetry_error, validate_telemetry);
+    if (validate_telemetry && !telemetry_error.isEmpty()) {
+      if (validation_error)
+        *validation_error = telemetry_error;
+      appendLog("Could not save preset: " + telemetry_error);
+      return false;
+    }
     for (int index = 0; index < standalone_arguments.size(); ++index) {
       const QString& argument = standalone_arguments[index];
       if (argument == "-g" || argument == "-c") {

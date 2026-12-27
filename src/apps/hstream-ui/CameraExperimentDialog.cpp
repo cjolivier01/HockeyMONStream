@@ -2192,6 +2192,12 @@ CameraExperimentDialog::CameraExperimentDialog(
         impl_->invalidate_source();
     });
   connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() {
+    if (!impl_->selecting_recording_version) {
+      const int index = hm::ui::FindCameraRecordingVersion(
+          impl_->recording_version, impl_->manifest->text().trimmed(), impl_->run_id->currentData().toString());
+      const QSignalBlocker blocker(impl_->recording_version);
+      impl_->recording_version->setCurrentIndex(index >= 0 ? index : impl_->recording_version->count() - 1);
+    }
     impl_->uncropped->setChecked(false);
     impl_->invalidate_source();
   });

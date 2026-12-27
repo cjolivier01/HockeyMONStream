@@ -28,7 +28,7 @@ class TelemetryReplayControls : public QWidget {
   // rink-aware framing adjusts, and the runner refuses both. Empty where nothing does.
   QString cameraConflict(const QStringList& rink_framing_arguments) const;
   QString validateForRun();
-  QStringList arguments();
+  QStringList arguments(QString* error, bool validate = true);
   void applyChanges(YAML::Node& destination) const;
   void setChangedCallback(std::function<void()> callback) {
     changed_ = std::move(callback);
@@ -41,6 +41,7 @@ class TelemetryReplayControls : public QWidget {
   void loadRecordings();
   void refreshRecordings();
   void syncRecordingVersion();
+  QString validateSelection(const QStringList& selected) const;
   void refresh();
   QComboBox* mode_;
   QComboBox* recording_version_;

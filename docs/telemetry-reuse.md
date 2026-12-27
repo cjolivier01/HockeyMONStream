@@ -16,7 +16,10 @@ generations and merged databases remain explicit, with planned runs marked
 exact database and native run UUID for the launch. Latest resolves again at
 launch, so a newer unplanned publication takes effect without another manual
 selection. An empty saved database selection keeps Latest dynamic; an explicitly
-saved version keeps that database and UUID. **Custom recording** retains manual
+saved version keeps that database and UUID. Play, Program submission and job
+export each validate the final database/run pair while constructing arguments;
+a malformed, nil or unavailable candidate stops the launch or preset write.
+**Custom recording** retains manual
 database selection,
 including browsing to another database and entering a run UUID to disambiguate a
 multi-run database. The browser offers the same generations among completed

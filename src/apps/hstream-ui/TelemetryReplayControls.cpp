@@ -276,9 +276,11 @@ QString TelemetryReplayControls::cameraConflict(const QStringList& rink_framing_
 QString TelemetryReplayControls::validateForRun() {
   if (active())
     refreshRecordings();
-  if (!active())
+  return validateSelection(values());
+}
+QString TelemetryReplayControls::validateSelection(const QStringList& selected) const {
+  if (selected[0] == "off")
     return {};
-  const auto selected = values();
   if (selected[1].isEmpty())
     return "Select a historical telemetry database in Detection.";
   if (selected[1].contains(';') || selected[1].contains(',') || selected[1].contains('=') ||
@@ -290,10 +292,15 @@ QString TelemetryReplayControls::validateForRun() {
     return "The selected historical telemetry database is unavailable.";
   return {};
 }
-QStringList TelemetryReplayControls::arguments() {
+QStringList TelemetryReplayControls::arguments(QString* error, bool validate) {
   if (active())
     refreshRecordings();
   const auto selected = values();
+  const QString validation_error = validateSelection(selected);
+  if (error)
+    *error = validation_error;
+  if (validate && !validation_error.isEmpty())
+    return {};
   // A camera is planned only over recorded tracks. A choice kept from another selection goes as off.
   const QString look_ahead = QString("--options=rink.camera.look_ahead.enabled=") + (plansCamera() ? "true" : "false");
   if (!active())

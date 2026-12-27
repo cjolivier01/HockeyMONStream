@@ -448,7 +448,8 @@ class HStreamWindow : public QMainWindow {
   bool savePreset(
       bool require_rink_framing_ready = false,
       QString* validation_error = nullptr,
-      bool initialize_only = false);
+      bool initialize_only = false,
+      bool validate_telemetry = false);
   QString controlConfigDirectory() const;
   bool saveDefaultsPreset();
   void selectDefaults();
@@ -541,7 +542,11 @@ class HStreamWindow : public QMainWindow {
   bool handleBackendLaunch(const QString& line);
   QString pipelineConfigPath(const QString& config_name) const;
   QString pipelineWorkingDirectory() const;
-  QStringList pipelineArguments(bool standalone = false, bool job_export = false) const;
+  QStringList pipelineArguments(
+      bool standalone = false,
+      bool job_export = false,
+      QString* telemetry_error = nullptr,
+      bool validate_telemetry = true) const;
   std::optional<int> stitchRotationOverride() const;
   QString highBitDepthMode() const;
   QString detectorPrecision() const;
@@ -653,7 +658,9 @@ class HStreamWindow : public QMainWindow {
       bool* invalidate_scoreboard,
       QString* published_playtracker_sidecar,
       int selected_max_output_width,
-      const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision = std::nullopt);
+      const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision = std::nullopt,
+      QString* validation_error = nullptr,
+      bool validate_telemetry = false);
   std::pair<QString, int> resolvePlaytrackerConfig(
       const YAML::Node& game_config,
       bool original,

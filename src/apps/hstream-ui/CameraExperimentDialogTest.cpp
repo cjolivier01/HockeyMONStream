@@ -842,6 +842,70 @@ bool recording_version_controls() {
   return true;
 }
 
+bool recording_run_selection() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString game = temporary.filePath("game");
+  if (!QDir().mkpath(game))
+    return false;
+  const QString path = QDir(game).filePath("game_telemetry-2.db");
+  QFile empty(path);
+  if (!empty.open(QIODevice::WriteOnly))
+    return false;
+  empty.close();
+  {
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    for (const auto* row : {"run-a,2026-12-08T00:00:00Z", "run-b,2026-12-08T00:01:00Z"}) {
+      const QStringList fields = QString::fromLatin1(row).split(',');
+      hm::recording::Statement insert(
+          db.get(),
+          "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+          "VALUES(?,?,?,?,?,?,1)");
+      insert.Bind(1, fields[0].toStdString());
+      insert.Bind(2, "game");
+      insert.Bind(3, fields[1].toStdString());
+      insert.Bind(4, "hstream");
+      insert.Bind(5, "{}");
+      insert.Bind(6, "{}");
+      insert.Execute();
+    }
+  }
+  CameraExperimentDialog dialog(game);
+  auto* version = widget<QComboBox>(dialog, "experimentRecordingVersion");
+  auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
+  auto* run = widget<QComboBox>(dialog, "experimentRunId");
+  int run_a_version = -1, run_b_version = -1;
+  for (int index = 0; index < version->count(); ++index) {
+    version->setCurrentIndex(index);
+    if (manifest->text() != path)
+      continue;
+    if (run->currentData().toString() == "run-a")
+      run_a_version = index;
+    if (run->currentData().toString() == "run-b")
+      run_b_version = index;
+  }
+  if (run_a_version < 0 || run_b_version < 0)
+    return false;
+  version->setCurrentIndex(run_a_version);
+  run->setCurrentIndex(run->findData("run-b"));
+  if (version->currentIndex() != run_b_version) {
+    std::cerr << "Choosing another completed run left its recording version bound to the old run\n";
+    return false;
+  }
+  widget<QComboBox>(dialog, "experimentTrajectoryMode")->setCurrentIndex(1);
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  if (!prepare->isEnabled())
+    return false;
+  prepare->click();
+  if (!widget<QLabel>(dialog, "experimentStatus")->text().contains("Preparing historical state")) {
+    std::cerr << "A deliberate run change did not pass recording identity validation\n";
+    return false;
+  }
+  return true;
+}
+
 bool recording_suffix_fallback() {
   QTemporaryDir temporary;
   if (!temporary.isValid())
@@ -2729,9 +2793,9 @@ int main(int argc, char** argv) {
       return e2e(app.arguments()) ? 0 : 1;
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
-    return camera_capture_test::tests() && recording_version_controls() && recording_suffix_fallback() &&
-            recorded_only_preparation() && legacy_source_controls() && control_rows_fit() &&
-            wider_dialog_shares_its_width() && controls_explain_themselves() && smoke() &&
+    return camera_capture_test::tests() && recording_version_controls() && recording_run_selection() &&
+            recording_suffix_fallback() && recorded_only_preparation() && legacy_source_controls() &&
+            control_rows_fit() && wider_dialog_shares_its_width() && controls_explain_themselves() && smoke() &&
             screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;

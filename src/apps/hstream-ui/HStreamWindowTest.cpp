@@ -9,9 +9,7 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
-#ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/recording/Database.h"
-#endif
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -909,8 +907,12 @@ for line in sys.stdin:
     window->active_run_game_id_ = prior_game;
     return prepared;
   }
-  static bool savePreset(HStreamWindow* window, bool require_rink_framing_ready = false, QString* error = nullptr) {
-    return window->savePreset(require_rink_framing_ready, error);
+  static bool savePreset(
+      HStreamWindow* window,
+      bool require_rink_framing_ready = false,
+      QString* error = nullptr,
+      bool validate_telemetry = false) {
+    return window->savePreset(require_rink_framing_ready, error, /*initialize_only=*/false, validate_telemetry);
   }
   static QCheckBox* useRinkMapCheck(HStreamWindow* window, RinkFramingControls::MapCheck check) {
     delete window->rink_framing_controls_;
@@ -11451,6 +11453,103 @@ bool test_planned_camera_after_an_unconfirmed_save() {
       return false;
   }
   return true;
+}
+
+bool test_latest_recording_validation() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_edit = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* action = require_child<QAction>(&window, "saveJobScriptAction");
+  if (!game_edit || !create || !mode || !source || !action)
+    return false;
+  game_edit->setText("ui-latest-recording");
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  const QString game = game_edit->text().trimmed();
+  const QString path = QDir(window.gameDirectoryText()).filePath(game + "_telemetry-1.db");
+  const auto publish = [&](const QString& run_id) {
+    QFile::remove(path);
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      throw std::runtime_error("Cannot create Latest recording fixture");
+    empty.close();
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement insert(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES(?,?,?,?,?,?,1)");
+    insert.Bind(1, run_id.toStdString());
+    insert.Bind(2, game.toStdString());
+    insert.Bind(3, "2026-12-27T00:00:00Z");
+    insert.Bind(4, "hstream");
+    insert.Bind(5, "{}");
+    insert.Bind(6, "{}");
+    insert.Execute();
+  };
+  QString refusal;
+  bool file_dialog_shown = false;
+  QTimer dialogs;
+  QObject::connect(&dialogs, &QTimer::timeout, [&] {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+      refusal += message->text();
+      message->accept();
+    } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+      file_dialog_shown = true;
+      file->reject();
+    } else if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+      file_dialog_shown = true;
+      input->reject();
+    }
+  });
+  source->setCurrentIndex(source->findData("tracks"));
+  dialogs.start(20);
+  for (const QString& rejected : {QString("not-a-uuid"), QString("00000000-0000-0000-0000-000000000000")}) {
+    publish(rejected);
+    const int launches = window.logText().count("pipeline started pid=");
+    activate(require_child<QPushButton>(&window, "startPipelineButton"));
+    if (!expect(
+            window.logText().contains("Recorded run must be a UUID") &&
+                window.logText().count("pipeline started pid=") == launches && window.pipelineStateText() == "STOPPED",
+            "Play must reject the final malformed or nil Latest run identity"))
+      return false;
+    refusal.clear();
+    file_dialog_shown = false;
+    action->trigger();
+    if (!expect(
+            refusal.contains("Recorded run must be a UUID") && !file_dialog_shown,
+            "Job export must reject an invalid Latest candidate before asking for a destination"))
+      return false;
+    QString error;
+    if (!expect(
+            !HStreamWindowTestAccess::savePreset(&window, false, &error, true) &&
+                error.contains("Recorded run must be a UUID"),
+            "The export's preset save must reject the same final recording identity"))
+      return false;
+  }
+  dialogs.stop();
+  const QString valid = "11111111-1111-4111-8111-111111111111";
+  publish(valid);
+  QString error;
+  if (!expect(HStreamWindowTestAccess::savePreset(&window, false, &error, true), "A valid Latest export must save"))
+    return false;
+  const YAML::Node config =
+      YAML::LoadFile(QDir(window.gameDirectoryText()).filePath("_hockeymon/config.yaml").toStdString());
+  const auto arguments = config["hstream_ui"]["job"]["arguments"];
+  return expect(
+      std::find_if(
+          arguments.begin(),
+          arguments.end(),
+          [&](const auto& argument) {
+            return argument.template as<std::string>() == "--options=telemetry.reuse.run_id=" + valid.toStdString();
+          }) != arguments.end(),
+      "The exported job must carry the validated exact Latest run identity");
 }
 
 // A Play and a job that plan the camera over a recording beside rink framing are refused, by the reason that names
@@ -28688,6 +28787,8 @@ int main(int argc, char** argv) {
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_JOB_EXPORT_ONLY"))
     return test_job_export() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_LATEST_RECORDING_ONLY"))
+    return test_latest_recording_validation() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PLANNED_CAMERA_ONLY"))
     return test_planned_camera_conflict() && test_planned_camera_written_by_hand() &&
             test_planned_camera_after_an_unconfirmed_save()
@@ -28784,6 +28885,10 @@ int main(int argc, char** argv) {
   }
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_conflict()) {
     std::cerr << "test_planned_camera_conflict failed\n";
+    return 1;
+  }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_latest_recording_validation()) {
+    std::cerr << "test_latest_recording_validation failed\n";
     return 1;
   }
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_written_by_hand()) {

@@ -54,8 +54,9 @@ positive numeric publication generation that is unique in the catalog, has one
 completed native run in its database and did not plan its camera. Planned
 generations, duplicate generations and merged databases remain explicitly
 selectable, with planned runs marked **Lookahead**.
-Each explicit version binds its exact database and native run UUID. Preparation
-freezes that selection. A unique
+Each explicit version binds its exact database and native run UUID. Changing
+**Recording** reselects the catalog row for that database/run, or **Custom
+recording** when no row matches. Preparation freezes that selection. A unique
 stitched archive with the same generation is paired as its panorama candidate
 when a canonical game database has one completed selected-game run and an
 unambiguous stitched candidate. Merged databases, foreign-prefix databases and
