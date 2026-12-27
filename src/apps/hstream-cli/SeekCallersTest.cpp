@@ -707,6 +707,13 @@ struct PipelineSeekStepsTestAccess {
       Check(reported(0), "A playlist sought to its start did not report zero: " + output);
     }
     {
+      // A playlist by the seam, sought past its start: the picture's own time, as for plain sources.
+      Scene scene;
+      side.has_playlist = TRUE;
+      Check(completed(scene, 2 * GST_SECOND), "A playlist's seek past its start was not completed");
+      Check(reported(5 * GST_SECOND), "A playlist sought past its start did not report the picture's time: " + output);
+    }
+    {
       // Neither by the seam, whatever the bin holds: the picture's own time.
       Scene scene;
       scene.app->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured = TRUE;
