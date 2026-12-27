@@ -13604,6 +13604,8 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
     appendLog("pipeline not started: " + telemetry_error);
     preview_status_->setText(telemetry_error);
     show_startup_error(telemetry_error);
+    if (calibration_pending_)
+      failStitchingCalibration(telemetry_error);
     calibration_pending_ = false;
     active_run_game_id_.clear();
     active_run_is_calibration_ = false;

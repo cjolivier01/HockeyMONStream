@@ -475,7 +475,8 @@ QT_QPA_PLATFORM=offscreen HSTREAM_UI_TEST_LATEST_RECORDING_ONLY=1 \
 ```
 
 The Latest recording check rejects malformed and nil run UUIDs through Play and
-job export, including the preset write, then verifies a valid exported job carries
+job export, including the preset write. Replacing Latest between Play's two checks
+also leaves a dismissible calibration failure. A valid exported job then carries
 the exact resolved run UUID.
 
 `bazel-bin` follows the last build, and a ROCm build has its own output

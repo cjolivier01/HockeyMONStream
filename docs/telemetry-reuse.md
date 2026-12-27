@@ -19,7 +19,10 @@ selection. An empty saved database selection keeps Latest dynamic; an explicitly
 saved version keeps that database and UUID. Play, Program submission and job
 export each validate the final database/run pair while constructing arguments;
 a malformed, nil or unavailable candidate stops the launch or preset write.
-**Custom recording** retains manual
+If that final Play check fails after calibration setup started, the calibration
+dialog shows a dismissible failure instead of remaining busy. The browser keeps
+a malformed newest candidate for that same rejection rather than silently
+admitting an older generation. **Custom recording** retains manual
 database selection,
 including browsing to another database and entering a run UUID to disambiguate a
 multi-run database. The browser offers the same generations among completed

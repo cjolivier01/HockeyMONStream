@@ -11533,8 +11533,25 @@ bool test_latest_recording_validation() {
             "The export's preset save must reject the same final recording identity"))
       return false;
   }
-  dialogs.stop();
   const QString valid = "11111111-1111-4111-8111-111111111111";
+  publish(valid);
+  auto* start = require_child<QPushButton>(&window, "startPipelineButton");
+  await_admission_poll(start);
+  const int launches = window.logText().count("pipeline started pid=");
+  QTimer::singleShot(0, &window, [&] { publish("not-a-uuid"); });
+  start->click();
+  QApplication::processEvents();
+  auto* calibration = window.findChild<QDialog*>("stitchCalibrationDialog");
+  auto* headline = calibration ? calibration->findChild<QLabel*>("stitchCalibrationHeadline") : nullptr;
+  if (!expect(
+          window.logText().contains("Recorded run must be a UUID") &&
+              window.logText().count("pipeline started pid=") == launches &&
+              !HStreamWindowTestAccess::calibrationPending(&window) && calibration && calibration->isVisible() &&
+              headline && headline->text() == "Stitching calibration failed",
+          "A Latest replaced between Play's checks must leave a dismissible calibration failure"))
+    return false;
+  calibration->close();
+  dialogs.stop();
   publish(valid);
   QString error;
   if (!expect(HStreamWindowTestAccess::savePreset(&window, false, &error, true), "A valid Latest export must save"))
