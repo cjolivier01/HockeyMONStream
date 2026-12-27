@@ -6281,6 +6281,8 @@ void Configurator::clear_materialized_scoreboard_perspective() {
 absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   scoreboard_perspective_materialized_from_rink_ = false;
   scoreboard_readings_enabled_ = false;
+  scoreboard_timeline_directory_.clear();
+  scoreboard_timeline_bytes_ = 0;
   if (!pipeline["hmplaycropper"].IsDefined()) {
     return absl::OkStatus();
   }
@@ -6291,6 +6293,19 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   if (!readings.ok())
     return readings.status();
   scoreboard_readings_enabled_ = !readings->profile.empty();
+  if (scoreboard_readings_enabled_ && readings->record_timeline && !game_id_.empty()) {
+    // The timeline is written where the run's telemetry goes: the managed run's directory, or the game's
+    // working output.
+    auto root = user_config::output_root(config_);
+    if (!root.ok())
+      return root.status();
+    const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
+    HM_ASSIGN_OR_RETURN(
+        scoreboard_timeline_directory_,
+        hm::game_storage::ConfineWorkDirectory(
+            resolved_game_dir(), managed_work.empty() ? (*root / game_id_).string() : managed_work.string()));
+    scoreboard_timeline_bytes_ = readings->record_max_bytes;
+  }
   auto private_properties = pipeline["hmplaycropper"]["private-properties"];
   if (scoreboard::PausedLayoutFrame::Requested())
     pipeline["hmplaycropper"]["private-properties"]["scoreboard-layout-preview-size"] =
