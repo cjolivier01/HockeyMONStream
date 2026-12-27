@@ -27,8 +27,8 @@ class TelemetryReplayControls : public QWidget {
   // What stops a launch with these rink framing arguments: a planned camera takes the place of the follower that
   // rink-aware framing adjusts, and the runner refuses both. Empty where nothing does.
   QString cameraConflict(const QStringList& rink_framing_arguments) const;
-  QString validateForRun() const;
-  QStringList arguments() const;
+  QString validateForRun();
+  QStringList arguments(QString* error, bool validate = true);
   void applyChanges(YAML::Node& destination) const;
   void setChangedCallback(std::function<void()> callback) {
     changed_ = std::move(callback);
@@ -36,9 +36,15 @@ class TelemetryReplayControls : public QWidget {
 
  private:
   QStringList values() const;
+  QStringList storedValues() const;
   void setValues(const QStringList& values);
+  void loadRecordings();
+  void refreshRecordings();
+  void syncRecordingVersion();
+  QString validateSelection(const QStringList& selected) const;
   void refresh();
   QComboBox* mode_;
+  QComboBox* recording_version_;
   QComboBox* database_;
   QLineEdit* run_;
   QCheckBox* look_ahead_;
@@ -54,5 +60,6 @@ class TelemetryReplayControls : public QWidget {
   // two after which the window marks nothing though the file is replaced or can be (`markSaved`).
   mutable std::optional<QString> written_look_ahead_;
   std::function<void()> changed_;
+  bool automatic_recording_ = true;
   bool loading_ = false;
 };

@@ -8,13 +8,14 @@
 #include "src/apps/hstream-ui/HighlightPlan.h"
 #include "src/apps/hstream-ui/NativePreviewSurface.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
+#include "src/apps/hstream-ui/RecordingVersionCombo.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
-#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
 #include "src/apps/hstream-ui/CameraExperimentTime.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraPlotSeries.h"
 
 #include <QtCore/QDebug>
@@ -25,6 +26,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QStringList>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
@@ -506,14 +508,20 @@ class CameraPathPlot : public QWidget {
 
 QString completed_manifest(const QString& directory) {
   const QDir dir(directory);
-  for (const QFileInfo& info : dir.entryInfoList({"*_telemetry*.db"}, QDir::Files, QDir::Time)) {
+  // Numbered publications belong to the version picker. The legacy fallback
+  // must not turn an excluded version into an automatic Custom recording.
+  static const QRegularExpression legacy(
+      R"(^(?:hm|hstream)_telemetry(?:--(?!lookahead(?:_|\.))[A-Za-z0-9_]+)?\.(?:db|sqlite|sqlite3)$)");
+  for (const QFileInfo& info :
+       dir.entryInfoList({"*_telemetry*.db", "*_telemetry*.sqlite", "*_telemetry*.sqlite3"},
+                         QDir::Files | QDir::NoSymLinks, QDir::Time)) {
     try {
-      if (!hm::recording::TelemetryDatabaseGeneration(info.fileName().toStdString()))
+      if (!legacy.match(info.fileName()).hasMatch())
         continue;
       hm::recording::Database db(info.absoluteFilePath().toStdString());
       db.Validate();
-      hm::recording::Statement runs(db.get(), "SELECT 1 FROM runs WHERE completed=1 LIMIT 1");
-      if (runs.Next())
+      hm::recording::Statement runs(db.get(), "SELECT game_id,run_id FROM runs WHERE completed=1 LIMIT 2");
+      if (runs.Next() && runs.Text(0) == dir.dirName().toStdString() && !runs.Text(1).empty() && !runs.Next())
         return info.absoluteFilePath();
     } catch (const std::exception& e) {
       qWarning("Cannot inspect recording: %s", e.what());
@@ -799,7 +807,7 @@ struct CameraExperimentDialog::Impl {
 
   bool legacy_source() const {
     const QString path = manifest->text().trimmed();
-    return !path.isEmpty() && !path.endsWith(".db") && !path.endsWith(".sqlite");
+    return !path.isEmpty() && !hm::ui::IsSqliteRecordingPath(path);
   }
 
   void update_controls() {
@@ -1065,8 +1073,38 @@ struct CameraExperimentDialog::Impl {
     return DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(root));
   }
 
+  bool recording_identity_current() {
+    const auto selected = hm::ui::SelectedCameraRecording(recording_version);
+    if (!selected)
+      return true;
+    if (manifest->text().trimmed() != selected->database_path || run_id->currentData().toString() != selected->run_id) {
+      show_status("The selected recording changed. Select its recording version again.", true);
+      return false;
+    }
+    const QDir directory = QFileInfo(selected->database_path).dir();
+    const bool latest = hm::ui::LatestCameraRecordingSelected(recording_version);
+    const bool bound_panorama =
+        !original_cameras() && !selected->panorama_path.isEmpty() && media_path->text() == selected->panorama_path;
+    if (latest || bound_panorama) {
+      // Another run or publication can make a previously unique choice ambiguous.
+      // A newer, unrelated generation must not change the recording the user confirmed.
+      const auto current =
+          hm::ui::DiscoverCameraRecordings(directory.absolutePath(), directory.dirName(), selected->generation);
+      if (current.size() == 1 && !current.front().merged && current.front().database_path == selected->database_path &&
+          !selected->run_id.isEmpty() && current.front().run_id == selected->run_id &&
+          (!bound_panorama || current.front().panorama_path == selected->panorama_path))
+        return true;
+    } else if (hm::ui::HasCompletedRecording(selected->database_path, selected->run_id, directory.dirName())) {
+      return true;
+    }
+    show_status("The selected recording changed. Select its recording version again.", true);
+    return false;
+  }
+
   void prepare_session(bool play_when_ready = false) {
     if (work.valid())
+      return;
+    if (!recording_identity_current())
       return;
     play_after_prepare = false;
     replay::PrepareOptions options;
@@ -1653,7 +1691,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   file_row(
       "experimentManifest",
       "DriveGPT recording",
-      "Telemetry database (*.db *.sqlite);;Legacy recording (hstream_telemetry*.json)",
+      "Telemetry database (*.db *.sqlite *.sqlite3);;Legacy recording (hstream_telemetry*.json)",
       &s.manifest);
   s.recording_version = new QComboBox();
   s.recording_version->setObjectName("experimentRecordingVersion");
@@ -1691,7 +1729,7 @@ CameraExperimentDialog::CameraExperimentDialog(
     const QSignalBlocker blocker(s.run_id);
     s.run_id->clear();
     const QString path = s.manifest->text().trimmed();
-    if (path.endsWith(".db") || path.endsWith(".sqlite")) {
+    if (hm::ui::IsSqliteRecordingPath(path)) {
       try {
         hm::recording::Database db(path.toStdString());
         db.Validate();
@@ -1716,38 +1754,20 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.manifest, &QLineEdit::textChanged, this, update_recordings);
   s.media_path->setPlaceholderText("Optional uncropped archive; proportional downsizing is supported");
   const auto recordings = hm::ui::DiscoverCameraRecordings(game_directory, QFileInfo(game_directory).fileName());
-  constexpr int kDatabaseRole = Qt::UserRole;
-  constexpr int kRunRole = Qt::UserRole + 1;
-  constexpr int kPanoramaRole = Qt::UserRole + 2;
-  const auto add_recording = [&s, kDatabaseRole, kRunRole, kPanoramaRole](
-                                 const QString& label, const hm::ui::CameraRecordingEntry& recording) {
-    s.recording_version->addItem(label);
-    const int index = s.recording_version->count() - 1;
-    s.recording_version->setItemData(index, recording.database_path, kDatabaseRole);
-    s.recording_version->setItemData(index, recording.run_id, kRunRole);
-    s.recording_version->setItemData(index, recording.panorama_path, kPanoramaRole);
-  };
-  if (!recordings.isEmpty()) {
-    add_recording(QString("Latest (%1)").arg(recordings.front().generation), recordings.front());
-    for (const auto& recording : recordings)
-      add_recording(QString("Version %1 · %2").arg(recording.generation).arg(recording.started_utc), recording);
-  }
-  s.recording_version->addItem("Custom recording");
+  const int latest_recording = hm::ui::PopulateRecordingVersionCombo(s.recording_version, recordings);
   s.recording_version->setEnabled(!recordings.isEmpty());
-  const auto select_version = [this, update_recordings, kDatabaseRole, kRunRole, kPanoramaRole]() {
+  const auto select_version = [this, update_recordings]() {
     auto& state = *impl_;
-    const int index = state.recording_version->currentIndex();
-    const QString database = state.recording_version->itemData(index, kDatabaseRole).toString();
-    if (database.isEmpty())
+    const auto recording = hm::ui::SelectedCameraRecording(state.recording_version);
+    if (!recording)
       return;
     state.selecting_recording_version = true;
-    state.manifest->setText(database);
+    state.manifest->setText(recording->database_path);
     update_recordings();
-    const QString run = state.recording_version->itemData(index, kRunRole).toString();
-    const int run_index = state.run_id->findData(run);
+    const int run_index = state.run_id->findData(recording->run_id);
     if (run_index >= 0)
       state.run_id->setCurrentIndex(run_index);
-    state.media_path->setText(state.recording_version->itemData(index, kPanoramaRole).toString());
+    state.media_path->setText(recording->panorama_path);
     if (state.uncropped)
       state.uncropped->setChecked(false);
     state.selecting_recording_version = false;
@@ -1758,19 +1778,12 @@ CameraExperimentDialog::CameraExperimentDialog(
     auto& state = *impl_;
     if (state.selecting_recording_version)
       return;
-    const QString path = state.manifest->text().trimmed();
-    for (int index = 1; index < state.recording_version->count() - 1; ++index) {
-      if (state.recording_version->itemData(index, Qt::UserRole).toString() == path) {
-        const QSignalBlocker blocker(state.recording_version);
-        state.recording_version->setCurrentIndex(index);
-        return;
-      }
-    }
+    const int index = hm::ui::FindCameraRecordingVersion(state.recording_version, state.manifest->text().trimmed());
     const QSignalBlocker blocker(state.recording_version);
-    state.recording_version->setCurrentIndex(state.recording_version->count() - 1);
+    state.recording_version->setCurrentIndex(index >= 0 ? index : state.recording_version->count() - 1);
   });
   if (!recordings.isEmpty()) {
-    s.recording_version->setCurrentIndex(0);
+    s.recording_version->setCurrentIndex(latest_recording >= 0 ? latest_recording : s.recording_version->count() - 1);
     select_version();
   } else {
     QString selected_manifest = completed_manifest(game_directory);
@@ -1781,7 +1794,7 @@ CameraExperimentDialog::CameraExperimentDialog(
     s.manifest->setText(selected_manifest);
     update_recordings();
     const QStringList panoramas = QDir(game_directory).entryList({"*-stitched_output*.mp4"}, QDir::Files, QDir::Time);
-    if (!panoramas.empty())
+    if (!selected_manifest.isEmpty() && !panoramas.empty())
       s.media_path->setText(QDir(game_directory).filePath(panoramas.front()));
   }
   auto* range = new QHBoxLayout();
@@ -2192,6 +2205,12 @@ CameraExperimentDialog::CameraExperimentDialog(
         impl_->invalidate_source();
     });
   connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() {
+    if (!impl_->selecting_recording_version) {
+      const int index = hm::ui::FindCameraRecordingVersion(
+          impl_->recording_version, impl_->manifest->text().trimmed(), impl_->run_id->currentData().toString());
+      const QSignalBlocker blocker(impl_->recording_version);
+      impl_->recording_version->setCurrentIndex(index >= 0 ? index : impl_->recording_version->count() - 1);
+    }
     impl_->uncropped->setChecked(false);
     impl_->invalidate_source();
   });

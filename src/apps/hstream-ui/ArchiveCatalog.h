@@ -2,6 +2,7 @@
 
 #include <QtCore/QString>
 #include <QtCore/QVector>
+#include <optional>
 
 namespace hm::ui {
 
@@ -31,7 +32,11 @@ struct CameraRecordingEntry {
   QString run_id;
   QString started_utc;
   QString panorama_path;
+  bool planned_camera{false};
+  bool merged{false};
 };
+
+bool IsSqliteRecordingPath(const QString& path);
 
 // Label for an archive kind, as shown in the UI.
 QString ArchiveKindDisplayName(const QString& kind);
@@ -46,7 +51,18 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
 
 // Completed positive-generation recordings for game_id, newest numeric
 // generation first. Invalid, incomplete and other-game databases are skipped.
-QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id);
+// At preparation, inspect only the generation the operator confirmed.
+QVector<CameraRecordingEntry> DiscoverCameraRecordings(
+    const QString& game_dir,
+    const QString& game_id,
+    std::optional<qint64> only_generation = std::nullopt);
+
+// Recheck the exact run at launch. Custom recordings can come from outside the selected game.
+bool HasCompletedRecording(const QString& database_path, const QString& run_id, const QString& game_id = {});
+
+// Newest unplanned recording with a unique generation and one identified completed run. Ambiguous and planned
+// recordings stay explicit.
+std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings);
 
 // Fills the sidecar-backed fields of entry. Returns false and sets error when
 // no sidecar exists or it cannot be read; the entry is left untouched in that

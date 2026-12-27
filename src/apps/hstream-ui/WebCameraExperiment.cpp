@@ -465,9 +465,9 @@ QJsonObject RunCameraExperiment(
       : BaselineTrajectoryMode();
   require(trajectory_mode == "current" || trajectory_mode == "recorded", "Unsupported camera trajectory mode");
   options.manifest_path = Contained(request.root, RequiredString(request.payload, "database")).string();
-  const auto extension = std::filesystem::path(options.manifest_path).extension();
-  options.recompute = trajectory_mode == "current" || (extension != ".db" && extension != ".sqlite");
-  if (extension != ".db" && extension != ".sqlite")
+  const bool sqlite_recording = hm::ui::IsSqliteRecordingPath(QString::fromStdString(options.manifest_path));
+  options.recompute = trajectory_mode == "current" || !sqlite_recording;
+  if (!sqlite_recording)
     ValidateLegacyCameraFiles(options.manifest_path);
   options.run_id = RequiredString(request.payload, "run_id", 128).toStdString();
   if (request.payload.contains("legacy_arena")) {

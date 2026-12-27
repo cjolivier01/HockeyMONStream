@@ -22,6 +22,11 @@ int main(int argc, char** argv) {
     }
     check(rejected_zero, "new database filenames reject version zero");
     check(TelemetryDatabaseGeneration("hm_telemetry.db") == 0, "legacy unnumbered databases remain readable");
+    check(
+        TelemetryDatabaseGeneration("game-one_telemetry--camera_trial_2-7.sqlite3") == 7 &&
+            TelemetryDatabaseGeneration("game-one_telemetry--lookahead-8.sqlite3") == 8 &&
+            TelemetryDatabaseGeneration("hstream_telemetry-9.sqlite3") == 9,
+        "labelled, planned and legacy recordings accept the sqlite3 suffix");
     char tmp[] = "/tmp/hstream-db-test-XXXXXX";
     check(mkdtemp(tmp), "mkdtemp");
     const std::filesystem::path directory = argc > 1 ? argv[1] : tmp;
