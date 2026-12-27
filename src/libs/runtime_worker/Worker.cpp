@@ -627,28 +627,30 @@ class Worker {
       const std::string name(entry->d_name);
       if (name == "." || name == "..")
         continue;
-      // Only the type and the size are asked for. Asked for its times as
-      // well, an NFS client first writes out a file that a task is writing,
-      // and the pass would wait for that.
-      struct statx info {};
-      if (::statx(::dirfd(stream), name.c_str(), AT_SYMLINK_NOFOLLOW, STATX_TYPE | STATX_SIZE, &info) != 0) {
+      // Everything a stat holds is asked for, not the type and the size
+      // alone. On NFS the client first writes out what a task has written to
+      // the file, and the pass waits for that. The same wait is what puts
+      // those bytes on the file server once a pass, and a reader on another
+      // computer depends on it for a file its writer never synchronizes: a
+      // managed run's pipeline log, which the finalizer opens without
+      // O_DSYNC. Asked for the size alone, that log reached the other
+      // computer half a minute late.
+      struct stat info {};
+      if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno == ENOENT)
           continue; // Native finalization and preview cleanup remove entries.
         throw std::runtime_error("Cannot inspect workspace entry");
       }
-      Require(
-          (info.stx_mask & (STATX_TYPE | STATX_SIZE)) == (STATX_TYPE | STATX_SIZE), "Cannot inspect workspace entry");
-      if (S_ISREG(info.stx_mode)) {
-        const auto size = static_cast<int64_t>(info.stx_size);
-        Require(size >= 0 && size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
-        walk_bytes_ += size;
-      } else if (S_ISDIR(info.stx_mode)) {
+      if (S_ISREG(info.st_mode)) {
+        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
+        walk_bytes_ += info.st_size;
+      } else if (S_ISDIR(info.st_mode)) {
         const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (child < 0 && errno == ENOENT)
           continue;
         walk_.push_back(OpenDirectory(Fd(child)));
       } else {
-        Require(S_ISLNK(info.stx_mode), "Invalid workspace file type");
+        Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
       }
     } while (!walk_.empty() && Clock::now() < slice);
     return walk_.empty();

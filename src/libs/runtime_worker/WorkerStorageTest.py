@@ -1,11 +1,10 @@
 """Storage accounting over a workspace whose directories are slow to read.
 
-On shared storage every read of a directory can wait on the file server, and
-a question about a file that is being written can wait until it is written
-out. The worker takes a storage pass in slices of its session loop and asks
-for no more than an entry's type and size, so that a slow pass keeps neither
-a command nor the lease waiting, and the bound still ends a session.
-SlowDirectoryShim.c makes one directory slow on a local filesystem.
+On shared storage every read of a directory can wait on the file server. The
+worker takes a storage pass in slices of its session loop, so that a slow pass
+keeps neither a command nor the lease waiting, and the bound still ends a
+session. SlowDirectoryShim.c makes one directory slow on a local filesystem
+and records what a pass asks about its entries.
 """
 
 import json
@@ -33,6 +32,14 @@ SLOW_DIRECTORY_SHIM = Path(
 class WorkerStorageTest(WorkerTest):
     POLL = 0.05  # these sessions' polling interval, in seconds
     READ = 0.02  # how long each read of the slow directory waits
+
+    def start(self, *, environment=None):
+        super().start(environment=environment)
+        if environment and "LD_PRELOAD" in environment:
+            # The loader ignores a preload it cannot find, and every test
+            # here would then pass over a directory that is not slow.
+            maps = Path(f"/proc/{self.process.pid}/maps").read_text()
+            self.assertIn(str(SLOW_DIRECTORY_SHIM), maps, "The shim is not loaded")
 
     def slow(self, entries, size=0):
         """A directory of `entries` files whose every read waits READ seconds."""
@@ -170,24 +177,35 @@ class WorkerStorageTest(WorkerTest):
         self.assertEqual(self.process.wait(timeout=30), 1)
         self.assertIn("storage allowance", self.ended()["error"])
 
-    def test_storage_pass_does_not_wait_for_a_file_to_be_written_out(self):
-        # Asked for a file's times, an NFS client first writes out what a task
-        # has written to it, and one such answer took over a second beside a
-        # pipeline. The pass asks for the type and the size alone. Here any
-        # question about more than those, of an entry of the slow directory,
-        # waits two seconds.
-        environment = self.slow(1)
-        environment["HSTREAM_SLOW_STAT_MS"] = "2000"
+    def test_every_pass_asks_for_what_writes_a_file_out(self):
+        # A pass asks for everything a stat holds about a file, its times
+        # among them. On NFS the client first writes out what a task has
+        # written to the file, so that one answer is as late as that takes;
+        # it is also what puts those bytes on the file server once a pass,
+        # and a reader on another computer depends on it for a file its
+        # writer never synchronizes (a managed run's pipeline log). Asked for
+        # the type and the size alone the pass did not wait, and that log
+        # reached the other computer half a minute late. One computer's page
+        # cache hides the write-out, so this checks the question; that
+        # another NFS client then reads the bytes takes two computers.
+        asked = Path(self.temporary.name + ".asked")
+        self.addCleanup(lambda: asked.unlink(missing_ok=True))
+        (self.workspace / "written").write_bytes(b"x" * 4096)
+        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
+        environment = {
+            **os.environ,
+            "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+            "HSTREAM_ASKED_LOG": str(asked),
+        }
         self.start(environment=environment)
         task = self.launch("import time; time.sleep(100)")
-        slowest = 0.0
-        deadline = time.monotonic() + 4
-        while time.monotonic() < deadline:
-            began = time.monotonic()
-            state = self.call("poll", task=task)["result"]
-            slowest = max(slowest, time.monotonic() - began)
-            self.assertIsNone(state["returncode"])
-        self.assertLess(slowest, 20 * self.POLL)
+        # A pass begins a second after the last one ended.
+        time.sleep(4.5)
+        self.assertGreaterEqual(
+            asked.read_text().split("\n").count("written"),
+            3,
+            "The pass does not ask for a file's times",
+        )
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
 

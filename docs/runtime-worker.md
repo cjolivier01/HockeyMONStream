@@ -123,27 +123,38 @@ concurrent native cleanup. It counts every regular file beneath the workspace
 and ends the session when the count passes `max_bytes`. The next pass begins
 one second after the last one ended.
 
-What that bounds, in polling intervals. Two deadline checks, and two looks for a
-command, are at most two polling intervals and one read of the pass apart (the
-loop's wait and one slice), plus what a command itself takes. A lease that runs
-out during a pass is noticed by the loop's own check within that time: the pass
-makes none. A session over its bound is ended by the first pass that reaches
-the file, the one under way or the next, so within one second and two passes.
+What a pass adds, in polling intervals. Between two deadline checks, and between
+two looks for a command, a pass in progress adds one slice: a polling interval
+of work and the calls for the entry that was under way when it ran out (one
+read of the directory, one question about the entry, the opening of a
+directory). Everything else between two checks is the loop's own: its wait, its
+calls for the cancellation watches, the lease, the directory refresh and the
+state document, and whatever a command takes. Those are as long as the file
+server makes them: with the pass in slices, two looks were 0.6 to 1.9 s apart
+in the seconds of a session in which the server answered slowly. A lease that
+runs out during a pass is noticed by the loop's own check: the pass makes none.
+A session over its bound is ended by the first pass that reaches the file, the
+one under way or the next, so within one second and two passes; and a pass is
+as long as its slices and the loop's iterations between them.
 
-The pass asks the file system for an entry's type and size and nothing else
-(`statx` with `STATX_TYPE | STATX_SIZE`). Asked for a file's times as well, an
-NFS client first writes out what a task has written to the file, and the answer
-waits for that: with a task writing 10 MB a second into the workspace it took a
-median 136 ms and up to 322 ms, and beside a pipeline one answer took over a
-second. Asked for the size alone it takes 0.01 ms and gives the same number.
-For a file written on the worker's computer that number is what its tasks have
-written, synchronized or not: every answer of a traced session lay between what
-the task had written just before and just after the question, and the last
-equalled a full `stat` taken after the file was synchronized. For a file
-another NFS client writes it is what the file server has, as a full `stat`
-gives it: at most 2.0 s behind the other computer's synchronized appends, and
-for appends that computer has not synchronized, as late as it sends them (up to
-42 s where this was measured), with either question.
+The pass asks for everything a stat holds about an entry (`fstatat`), not for
+its type and size alone. On NFS the client first writes out what a task has
+written to a file before it answers for the file's times, so that one answer
+is as late as that takes: a median 136 ms and up to 322 ms for a file a task
+wrote at 10 MB a second, once a pass, with no command looked for meanwhile.
+The same wait is what puts a task's bytes on the file server once a pass, and
+a reader on another computer depends on it for a file whose writer never
+synchronizes it: a managed run's pipeline log, which the finalizer opens
+without `O_DSYNC` and from which the web's supervisor reads the session record
+and every acknowledgment. With such a file appended to every quarter second,
+what the other computer read was a median 0.4 s old and 1.2 s at the longest;
+with a pass that asked for the size alone, which this change briefly had, a
+median 15 s and 33 s at the longest. The question stays as it is until that
+log is written synchronously. Asking the file system to start the write-out
+without waiting for it (`sync_file_range`) is no way round: it needs the file
+opened, the close of that descriptor waits for the write-out as the stat does,
+and a file that is open cannot be removed cleanly on NFS, which a task's
+cleanup would then meet.
 
 Until this change a pass ran to its end in one call and made the deadline
 check, with its read of the lease, at every directory entry. A local disk
@@ -156,11 +167,14 @@ tenth of a pass. In slices the same workspace takes a median 0.23 s a pass
 (0.7 s at the longest seen) and the looks for a command stay a median 32 ms
 apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
 with looks a median 50 ms apart. These are the worker's own calls under
-`strace`, with a controller made as HockeyMONWeb's is and a task that sleeps;
+`strace`, with a controller made as HockeyMONWeb's is and a task that sleeps.
+In Program sessions on two hosts a pass took a median 0.25 to 0.45 s where it
+took 1.6 s, and 8.4 s at the longest, in seconds when the file server answered
+slowly (7.7 s without the change in the same setup): a pass that no longer
+keeps a command waiting is not thereby short.
 `WorkerStorageTest.py` checks each bound above with a directory that a
-preloaded shim makes slow to read, makes any question about more than an
-entry's type and size wait, and bounds a session at the size of a file that a
-task is writing.
+preloaded shim makes slow to read, that every pass asks for a file's times,
+and that a file a task is writing counts for what was written.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
