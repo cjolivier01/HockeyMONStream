@@ -464,6 +464,61 @@ while not os.path.exists('descendant'): time.sleep(.01)
         self.assertNotEqual(state["returncode"], 0)
         self.finish()
 
+    def test_request_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        # A task's guard reads its receipt once per poll interval, a second here.
+        # The task stops itself once: its guard sees that, continues it and has
+        # then just read the receipt, so the request below falls at the start of
+        # an interval and only a wake can deliver it within half of one. The
+        # task prints all along, which keeps the session loop turning.
+        self.request["limits"].update(poll_ms=1000, retire_ms=5000)
+        self.start()
+        task = uuid.uuid4().hex
+        log = self.workspace / "task.log"
+        script = (
+            "import os, signal, sys, time\n"
+            "def term(*_):\n"
+            "    print('term', time.monotonic_ns(), flush=True)\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, term)\n"
+            "time.sleep(0.2)\n"
+            "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            "print('continued', time.monotonic_ns(), flush=True)\n"
+            "while True:\n"
+            "    print('.', flush=True)\n"
+            "    time.sleep(0.005)\n"
+        )
+        response = self.call(
+            "launch",
+            spec={
+                "id": task,
+                "argv": [self.python, "-c", script],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 20000,
+                "stdout": str(log),
+                "stderr": str(log),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+
+        def stamp(word):
+            for line in log.read_text().splitlines():
+                if line.startswith(word + " "):
+                    return int(line.split()[1])
+            return None
+
+        continued = self.until(lambda: stamp("continued"))
+        self.assertTrue(self.call("signal", task=task, signal=15)["ok"])
+        ended = self.until(lambda: stamp("term"))
+        self.assertLess(
+            (ended - continued) / 1e6,
+            500,
+            "the request waited for the guard's next reading of its receipt",
+        )
+        self.assertEqual(self.completed(task)["returncode"], 0)
+        self.finish()
+
     def test_compute_identity_and_hash_are_checked_together(self):
         self.start()
         path = self.workspace / "artifact"

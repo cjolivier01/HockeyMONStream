@@ -1299,8 +1299,10 @@ application replaces both:
   inside the three seconds, and the row read Cancelled. The counts are no
   rate: the later runs were repeated until the runner was killed. By the
   code, the dialog looks once for a solving runner's process group, 100 ms
-  after it asks the process guard for the kill, and the guard acts within
-  its poll of about a second, so that look mostly comes before the kill.
+  after it asks the process guard for the kill. In those runs the guard
+  acted within its poll of about a second, so that look mostly came before
+  the kill. A request now wakes the guard, which sends the kill at once; the
+  runs have not been repeated since.
 - **A second user of a game's experiment store can abort a promotion.**
   `OpenStitchingExperimentStore` ends by refreshing the game's inventory, which
   rewrites `manifest.json` by temporary file and rename beside the saved

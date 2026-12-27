@@ -558,10 +558,10 @@ not read for a preview. The forced stop ends such a runner only when its command
 away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture never reads its input and holds the
 forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
 must end by the command, and after one of eight seconds the dialog must have killed it before it read anything.
-The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
-poll. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no more
-than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message still
-says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
+The dialog asks for the kill three seconds after Stop, and the process guard, which the request wakes, acts on it
+at once. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no
+more than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message
+still says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner

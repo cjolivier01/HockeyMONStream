@@ -268,6 +268,8 @@ struct Task {
   bool stopped = false;
   bool close_input = false;
   bool timed_out = false;
+  // The last signal asked of the task's guard, which was woken for it.
+  int woken_for = 0;
   Clock::time_point deadline;
 };
 class Worker {
@@ -751,6 +753,17 @@ class Worker {
       }
     }
   }
+  // A request is a byte in the task's receipt, which its guard reads once per poll interval, and a wake of that
+  // guard, this worker's own child until Poll() has reaped it: the guard acts now and not an interval later. A
+  // request that is repeated, as an expired deadline's is at every pass of the session loop, wakes it once.
+  absl::Status Request(Task& task, int number) {
+    const auto requested = process_guard::RequestSignal(task.proof.value, task.receipt, task.header, number);
+    if (requested.ok() && !task.code && task.woken_for != number) {
+      task.woken_for = number;
+      process_guard::Wake(task.pid);
+    }
+    return requested;
+  }
   void Poll(bool retiring = false) {
     for (auto& entry : tasks_) {
       auto& task = entry.second;
@@ -767,7 +780,7 @@ class Worker {
           task.pipe.Close();
         } else if (!retiring && Clock::now() >= task.deadline) {
           task.timed_out = true;
-          Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM));
+          Check(Request(task, SIGTERM));
         }
       }
       if (task.pipe.value >= 0) {
@@ -800,7 +813,7 @@ class Worker {
         damaged = true;
       if (!entry.second.code) {
         auto& task = entry.second;
-        if (!process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM).ok())
+        if (!Request(task, SIGTERM).ok())
           damaged = true;
       }
     }
@@ -1143,7 +1156,7 @@ class Worker {
       return TaskState(task);
     }
     if (operation == "retire-task") {
-      Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM));
+      Check(Request(task, SIGTERM));
       const auto deadline = Clock::now() + std::chrono::milliseconds(2 * grace_ms_ + 2 * poll_ms_);
       while (!task.code && Clock::now() < deadline) {
         Poll();
@@ -1167,7 +1180,7 @@ class Worker {
     }
     if (operation == "signal") {
       const int number = command.Integer("signal", 1, 64);
-      Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, number));
+      Check(Request(task, number));
       return TaskState(task);
     }
     if (operation == "forget") {

@@ -235,6 +235,28 @@ absl::Status RequestSignal(int descriptor, const std::filesystem::path& path, co
   return write_byte(descriptor, header.size(), request);
 }
 
+void Wake(pid_t guard) {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+  if (guard <= 0)
+    return;
+  // The descriptor stays one process whatever becomes of its number. Asked
+  // through it, the kernel says whether that process is a child of this one
+  // that has not been reaped (no error) and is still running (no status yet).
+  // WNOWAIT leaves an exit status to its owner; __WALL finds a child that
+  // reports its exit without SIGCHLD, as one started by QProcess does.
+  Descriptor pinned{static_cast<int>(::syscall(SYS_pidfd_open, guard, 0))};
+  if (pinned.value < 0)
+    return;
+  const auto by_descriptor = static_cast<idtype_t>(3); // P_PIDFD
+  siginfo_t status{};
+  if (::waitid(by_descriptor, pinned.value, &status, WEXITED | WNOHANG | WNOWAIT | __WALL) != 0 || status.si_pid != 0)
+    return;
+  (void)::syscall(SYS_pidfd_send_signal, pinned.value, SIGCHLD, nullptr, 0);
+#else
+  (void)guard;
+#endif
+}
+
 absl::StatusOr<int> Run(
     const std::filesystem::path& receipt,
     const std::string& token,
@@ -305,7 +327,9 @@ absl::StatusOr<int> Run(
   // pending even with the default disposition Enable() set, and sigtimedwait()
   // takes it. Only the sleep changes: completion is still what waitpid()
   // reports, and the retirement signals keep their cadence. This process has
-  // one thread; the command gets the mask back.
+  // one thread; the command gets the mask back. A launcher that has written a
+  // request sends the same signal (Wake), so the receipt is read at once; a
+  // SIGCHLD from anywhere means no more than "look again".
   sigset_t child_changes, inherited_mask;
   ::sigemptyset(&child_changes);
   ::sigaddset(&child_changes, SIGCHLD);
@@ -474,9 +498,9 @@ absl::StatusOr<int> Run(
       wait_ms = std::clamp<int64_t>(
           poll_ms - std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pass_at).count(), 0, poll_ms);
     }
-    // Until a child changes, a cancellation signal arrives, or the control
-    // receipt is due for another reading or the children for another pass,
-    // whichever comes first.
+    // Until a child changes, the launcher announces a request, a cancellation
+    // signal arrives, or the control receipt is due for another reading or the
+    // children for another pass, whichever comes first.
     const timespec wait{static_cast<time_t>(wait_ms / 1000), static_cast<long>(wait_ms % 1000) * 1000000L};
     // EAGAIN is the interval passing and EINTR a cancellation signal. Where the
     // call itself is refused, by a sandbox's system call filter for one, the

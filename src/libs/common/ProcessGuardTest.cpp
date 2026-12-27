@@ -61,7 +61,7 @@ struct Pipe {
     require(::write(descriptors[1], &value, sizeof(value)) == sizeof(value), "cannot signal fixture");
   }
   template <typename T>
-  T receive() {
+  T receive(const char* message = "fixture did not become ready") {
     struct pollfd ready {
       descriptors[0], POLLIN, 0
     };
@@ -69,7 +69,7 @@ struct Pipe {
     do {
       status = ::poll(&ready, 1, 5000);
     } while (status < 0 && errno == EINTR);
-    require(status > 0 && (ready.revents & POLLIN), "fixture did not become ready");
+    require(status > 0 && (ready.revents & POLLIN), message);
     T value{};
     require(::read(descriptors[0], &value, sizeof(value)) == sizeof(value), "cannot read fixture");
     return value;
@@ -90,7 +90,7 @@ struct Child {
     pid = -1;
     return status;
   }
-  int wait_bounded() {
+  int wait_bounded(const char* message = "guard did not retire paused descendants within five seconds") {
     int status = 0;
     eventually(
         [&] {
@@ -101,7 +101,7 @@ struct Child {
           require(result >= 0, "cannot reap bounded fixture");
           return result == pid;
         },
-        "guard did not retire paused descendants within five seconds");
+        message);
     pid = -1;
     return status;
   }
@@ -136,8 +136,11 @@ struct Admission {
   ~Admission() {
     op::ForgetAuthorization(game, owner.token);
   }
-  op::SupervisedCommand prepare(const std::vector<std::string>& command) {
-    return take(op::PrepareSupervisedCommand(game, owner.token, 1000, 10, command));
+  op::SupervisedCommand prepare(
+      const std::vector<std::string>& command,
+      int64_t grace_ms = 1000,
+      int64_t poll_ms = 10) {
+    return take(op::PrepareSupervisedCommand(game, owner.token, grace_ms, poll_ms, command));
   }
   void release() {
     check(op::ReleaseLocal(game, owner.token, true));
@@ -170,6 +173,15 @@ bool refuse_sigtimedwait() {
   const sock_fprog program{sizeof(filter) / sizeof(filter[0]), filter};
   return ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
 }
+int bystander_output = -1;
+// Reports each SIGCHLD that reaches it, and leaves at SIGTERM.
+void bystander_fixture(int number) {
+  const char seen = number == SIGCHLD ? 'C' : 'T';
+  if (::write(bystander_output, &seen, 1) != 1)
+    ::_exit(126);
+  if (number == SIGTERM)
+    ::_exit(0);
+}
 int cadence_output = -1;
 volatile sig_atomic_t cadence_signals = 0;
 // Reports when each SIGTERM arrives, and leaves at the second.
@@ -201,6 +213,16 @@ int worker(int argc, char** argv) {
       for (;;)
         ::pause();
     return 3;
+  }
+  if (std::string(argv[1]) == "--worker-bystander") {
+    // A process with no children of its own: any SIGCHLD it reports was sent to it.
+    bystander_output = output;
+    ::signal(SIGCHLD, bystander_fixture);
+    ::signal(SIGTERM, bystander_fixture);
+    const pid_t own = ::getpid();
+    require(::write(output, &own, sizeof(own)) == sizeof(own), "bystander ready failed");
+    for (;;)
+      ::pause();
   }
   if (std::string(argv[1]) == "--worker-mask") {
     // Whether the guard handed its own SIGCHLD mask to the command.
@@ -283,7 +305,9 @@ void paused_retirement(
     }
     return Child{guard_ready.receive<pid_t>()};
   }();
-  check(op::SupervisedCommandStarted(admission.owner.token, command.id));
+  // The launcher names the guard's process. Here that is this test's own child, which a request wakes, or with
+  // parent_death the child of another process: the wake is then nothing and the guard's 10 ms reading serves.
+  check(op::SupervisedCommandStarted(admission.owner.token, command.id, process.pid));
   Child survivor{worker_ready.receive<pid_t>()};
   require(
       ::getpgid(survivor.pid) == survivor.pid && ::getpgid(process.pid) != survivor.pid,
@@ -456,6 +480,84 @@ int main(int argc, char** argv) {
     // Parent death can race the request itself; no UI-side SIGCONT is needed
     // to make cancellation visible while the guard applies worker SIGSTOP.
     paused_retirement(root, guard, self, true, true);
+    {
+      // A request must not wait for the guard's next reading of its receipt, ten seconds away here: the launcher
+      // wakes the guard it started. Every wait below ends at the event it waits for and gives up after five
+      // seconds, half that interval, so only a wake can meet it.
+      Admission admission(root / "request-wakes-guard");
+      Pipe ready;
+      auto command = admission.prepare({self, "--worker-wait", std::to_string(ready.descriptors[1])}, 20000, 10000);
+      command.arguments.push_back(command.arguments[1]);
+      auto process = launch(guard, command.arguments, true);
+      check(op::SupervisedCommandStarted(admission.owner.token, command.id, process.pid));
+      Child survivor{ready.receive<pid_t>()};
+      check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGSTOP));
+      eventually(
+          [&] { return take(op::SupervisedCommandPaused(admission.owner.token, command.id)); },
+          "a Pause request waited for the guard's next reading of its receipt");
+      require(process_state(survivor.pid) == 'T', "guard acknowledged a worker that was not stopped");
+      // The guard has acknowledged the Pause and sleeps again, so this request falls between two readings.
+      check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGCONT));
+      require(
+          ready.receive<char>("a Resume request waited for the guard's next reading of its receipt") == 'R',
+          "worker Resume cannot observe stale Pause acknowledgement");
+      check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGKILL));
+      const int status = process.wait_bounded("a kill request waited for the guard's next reading of its receipt");
+      require(WIFEXITED(status) && WEXITSTATUS(status) == 128 + SIGKILL, "guard must report the killed worker");
+      require(::kill(survivor.pid, 0) == -1 && errno == ESRCH, "guard must reap the killed worker before completion");
+      survivor.pid = -1;
+      check(op::SupervisedCommandFinished(admission.owner.token, command.id));
+      require(take(op::SupervisedCommandStopped(admission.owner.token, command.id)), "woken guard left no proof");
+      admission.release();
+    }
+    {
+      // Wake() is for a guard its caller launched and has not reaped. The caller's own running child gets the
+      // signal; a process that is not its child gets none, whoever asks.
+      Pipe near;
+      Child own = launch(self, {"--worker-bystander", std::to_string(near.descriptors[1])});
+      require(near.receive<pid_t>() == own.pid, "unexpected bystander");
+      hm::process_guard::Wake(own.pid);
+      require(
+          near.receive<char>("Wake() did not reach the caller's own running child") == 'C',
+          "the caller's own child saw another signal than the wake");
+      pid_t stranger = 0;
+      {
+        Pipe far;
+        Child keeper{::fork()};
+        require(keeper.pid >= 0, "cannot fork the stranger's parent");
+        if (!keeper.pid) {
+          // Stays, so that its child is not handed to this test, which adopts orphans.
+          auto inner = launch(self, {"--worker-bystander", std::to_string(far.descriptors[1])});
+          inner.pid = -1;
+          for (;;)
+            ::pause();
+        }
+        stranger = far.receive<pid_t>();
+        hm::process_guard::Wake(stranger);
+        require(::kill(stranger, SIGTERM) == 0, "cannot end the stranger");
+        require(far.receive<char>() == 'T', "Wake() signalled a process that is not the caller's child");
+      }
+      // Its parent is gone now, so what is left of the stranger has come to this test.
+      eventually(
+          [&] {
+            const pid_t reaped = ::waitpid(stranger, nullptr, WNOHANG);
+            return reaped == stranger || (reaped < 0 && errno == ECHILD);
+          },
+          "cannot reap the stranger");
+      // A child that has exited keeps its status for its owner, and a number that is no process is nothing.
+      Child gone{::fork()};
+      require(gone.pid >= 0, "cannot fork the exiting child");
+      if (!gone.pid)
+        ::_exit(9);
+      const pid_t exited = gone.pid;
+      eventually([&] { return process_state(exited) == 'Z'; }, "exiting child did not exit");
+      hm::process_guard::Wake(exited);
+      const int left = gone.wait();
+      require(WIFEXITED(left) && WEXITSTATUS(left) == 9, "Wake() took an exited child's status from its owner");
+      hm::process_guard::Wake(exited);
+      hm::process_guard::Wake(0);
+      hm::process_guard::Wake(-1);
+    }
     {
       Admission admission(root / "old-receipt-version");
       const auto command = admission.prepare({"/bin/true"});
