@@ -16,16 +16,21 @@ from collections import defaultdict
 from pathlib import Path
 
 
+# A label's part of a published name, between its stem and its number: `--label`, or `-lookahead` and
+# `-lookahead_label` for a run that planned its camera (docs/output-labels.md). Only a run's archives, its
+# game-named telemetry database and its scoreboard timeline can carry the second form.
+PLANNED_LABEL = r"-lookahead(?:_[A-Za-z0-9_]+)?"
+PUBLISHED_LABEL = r"(?:--[A-Za-z0-9_]+|" + PLANNED_LABEL + r")"
 VIDEO_RE = re.compile(
     r"^(?P<base>.*?(?:tracking|stitched|program_4k|program-4k|program_mobile|program-mobile|program_8k)_output(?:-with-audio)?)"
-    r"(?:--(?P<label>[A-Za-z0-9_]+))?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
+    r"(?P<label>" + PUBLISHED_LABEL + r")?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
     re.IGNORECASE,
 )
 TELEMETRY_RE = re.compile(
     r"^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)"
     r"(?:--[A-Za-z0-9_]+)?(?:-(?P<version>\d+))?\.csv$"
     r"|^(?:hm|hstream)_telemetry(?:--[A-Za-z0-9_]+)?(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
-    r"|^.+_telemetry(?:--[A-Za-z0-9_]+)?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
+    r"|^.+_telemetry" + PUBLISHED_LABEL + r"?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
     r"|^hstream_replay(?:--[A-Za-z0-9_]+)?(?:-(?P<replay_version>\d+))?\.jsonl$",
     re.IGNORECASE,
 )
@@ -93,8 +98,10 @@ def generation_stem(match: re.Match[str]) -> str:
         stem = match.string
     else:
         start, end = match.span(index)
-        # The dash introducing the generation goes out with it.
-        stem = match.string[:start - 1] + match.string[end:]
+        # The dash introducing the generation goes out with it, and so does the label a planned run's database
+        # carries before it: that one has no second dash for the rule below to know it by.
+        head = re.sub(r"(?<=_telemetry)" + PLANNED_LABEL + r"$", "", match.string[:start - 1], flags=re.IGNORECASE)
+        stem = head + match.string[end:]
     stem = re.sub(r"--[A-Za-z0-9_]+(?=-|\.)", "", stem).lower()
     if stem.endswith(".sqlite"):
         # A database that changed suffix is the same kind of thing it was.
@@ -331,7 +338,7 @@ def symlink_plex_programs(
         if not candidates:
             continue
         links = {
-            destination / f"{game.name}{'--' + label if label else ''}.mp4": max(versions)[-1].absolute()
+            destination / f"{game.name}{label}.mp4": max(versions)[-1].absolute()
             for label, versions in sorted(candidates.items())
         }
         old_links = []
@@ -642,7 +649,8 @@ def main() -> None:
         "--symlink-plex",
         action="store_true",
         help=("Link each immediate child game's newest Program MP4 per label into Plex as GAME-ID--LABEL.mp4 "
-              "(GAME-ID.mp4 for unlabeled outputs); prefer 4K within each label's newest generation "
+              "(GAME-ID.mp4 for unlabeled outputs, GAME-ID-lookahead.mp4 and GAME-ID-lookahead_LABEL.mp4 for a "
+              "run that planned its camera); prefer 4K within each label's newest generation "
               "and replace old links into that game. "
               "Make linked files world-readable. Stitched exports and deeper directories are excluded."),
     )

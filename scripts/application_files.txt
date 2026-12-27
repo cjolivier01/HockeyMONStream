@@ -91,6 +91,8 @@ src/apps/hstream-cli/DeepStreamBackendIdentity.cpp
 
 # Split out of a listed file by a unit of the plan, and built on that file's base.
 src/apps/hstream-cli/DeepStreamSampleFeatures.cpp
+src/apps/apps-common/deepstream_hmaudio_bin.cpp
+src/apps/apps-common/DeepStreamApplicationSinks.cpp
 src/apps/apps-common/DeepStreamSourceErrors.cpp
 
 # The two structural configuration files, measured by the line.

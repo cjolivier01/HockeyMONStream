@@ -42,6 +42,40 @@ int main() {
     }
     if (!refused)
       throw std::runtime_error("a planned run's own label must fit like any other");
+    // The label's part of a published name: two dashes before a run's own label, and one before a planned run's.
+    // A label that a run which did not plan was given keeps its two dashes, the word included.
+    if (Published("", false) != "" || Published(" ", false) != "" ||
+        Published("camera trial-2", false) != "--camera_trial_2" || Published("lookahead", false) != "--lookahead" ||
+        Published("", true) != "-lookahead" || Published("camera trial-2", true) != "-lookahead_camera_trial_2" ||
+        Published("lookahead", true) != "-lookahead" || Published("lookahead trial", true) != "-lookahead_trial")
+      throw std::runtime_error("a label's part of a published name differs");
+    // The pattern a reader takes that part by: each form above, and nothing else behind one dash.
+    const std::regex part(std::string("^") + kPublishedPattern + "$");
+    for (const std::string form :
+         {"--camera_trial_2",
+          "--lookahead",
+          "--2",
+          "-lookahead",
+          "-lookahead_camera_trial_2",
+          "-lookahead_Trial_2",
+          "-lookahead_2"})
+      if (!std::regex_match(form, part))
+        throw std::runtime_error("a published label is not read: " + form);
+    for (const std::string form :
+         {"",
+          "-",
+          "--",
+          "-camera_trial_2",
+          "-lookaheads",
+          "-lookahead_",
+          "-Lookahead",
+          "-lookahead-2",
+          "--camera-trial",
+          "---lookahead",
+          "-17",
+          "lookahead"})
+      if (std::regex_match(form, part))
+        throw std::runtime_error("something else is read as a published label: " + form);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -1272,14 +1272,14 @@ static gboolean create_demux_pipeline(AppCtx* appCtx, guint index) {
     goto done;
   }
 
-  gst_bin_add(GST_BIN(instance_bin->bin), instance_bin->demux_sink_bin.bin);
-  last_elem = instance_bin->demux_sink_bin.bin;
+  gst_bin_add(GST_BIN(instance_bin->bin), sink_bin_element(&instance_bin->demux_sink_bin));
+  last_elem = sink_bin_element(&instance_bin->demux_sink_bin);
 
   if (!add_osd_if_enabled(config, instance_bin, &last_elem))
     goto done;
 
   NVGSTDS_BIN_ADD_GHOST_PAD(instance_bin->bin, last_elem, "sink");
-  add_bbox_probe(config, instance_bin, instance_bin->demux_sink_bin.bin);
+  add_bbox_probe(config, instance_bin, sink_bin_element(&instance_bin->demux_sink_bin));
 
   ret = TRUE;
 done:
@@ -1354,17 +1354,18 @@ static gboolean create_processing_instance(AppCtx* appCtx, guint index) {
     goto done;
   }
 
-  gst_bin_add(GST_BIN(instance_bin->bin), instance_bin->sink_bin.bin);
-  last_elem = instance_bin->sink_bin.bin;
+  gst_bin_add(GST_BIN(instance_bin->bin), sink_bin_element(&instance_bin->sink_bin));
+  last_elem = sink_bin_element(&instance_bin->sink_bin);
 
   if (!add_osd_if_enabled(config, instance_bin, &last_elem))
     goto done;
 
   NVGSTDS_BIN_ADD_GHOST_PAD(instance_bin->bin, last_elem, "sink");
-  if (instance_bin->sink_bin.stitched_queue) {
-    NVGSTDS_BIN_ADD_GHOST_PAD_NAMED(instance_bin->bin, instance_bin->sink_bin.bin, "stitched_sink", "stitched_sink");
+  if (sink_bin_takes_stitched_canvas(&instance_bin->sink_bin)) {
+    NVGSTDS_BIN_ADD_GHOST_PAD_NAMED(
+        instance_bin->bin, sink_bin_element(&instance_bin->sink_bin), "stitched_sink", "stitched_sink");
   }
-  add_bbox_probe(config, instance_bin, instance_bin->sink_bin.bin);
+  add_bbox_probe(config, instance_bin, sink_bin_element(&instance_bin->sink_bin));
 
   // for (size_t hmaudio_index = 0;
   //      hmaudio_index < sizeof(appCtx->config.hmaudio_config) / sizeof(appCtx->config.hmaudio_config[0]);
@@ -2066,7 +2067,7 @@ gboolean create_pipeline(
 
       NVGSTDS_ELEM_ADD_PROBE(
           latency_probe_id,
-          appCtx->pipeline.demux_instance_bins[i].demux_sink_bin.bin,
+          sink_bin_element(&appCtx->pipeline.demux_instance_bins[i].demux_sink_bin),
           "sink",
           demux_latency_measurement_buf_prob,
           GST_PAD_PROBE_TYPE_BUFFER,
@@ -2114,7 +2115,7 @@ gboolean create_pipeline(
 
     NVGSTDS_ELEM_ADD_PROBE(
         latency_probe_id,
-        pipeline->instance_bins->sink_bin.sub_bins[0].sink,
+        sink_bin_branch_sink(&pipeline->instance_bins->sink_bin, 0),
         "sink",
         latency_measurement_buf_prob,
         GST_PAD_PROBE_TYPE_BUFFER,
@@ -2166,7 +2167,7 @@ gboolean create_pipeline(
                   GST_BIN(pipeline->instance_bins[i].bin),
                   &appCtx->config.hmaudio_config[hmaudio_index],
                   &pipeline->instance_bins[i].hmaudio_bin,
-                  appCtx->pipeline.multi_src_bin.sub_bins,
+                  &appCtx->pipeline.multi_src_bin,
                   appCtx->config.sink_bin_sub_bin_config,
                   &pipeline->instance_bins[i].sink_bin)) {
             goto done;
@@ -2180,7 +2181,7 @@ gboolean create_pipeline(
             sink_config.type != NV_DS_SINK_WEBRTC || sink_config.encoder_config.preview_bin) {
           continue;
         }
-        GstElement* webrtc = pipeline->instance_bins[i].sink_bin.sub_bins[sink_index].sink;
+        GstElement* webrtc = sink_bin_branch_sink(&pipeline->instance_bins[i].sink_bin, sink_index);
         if (webrtc && !start_webrtc_signaling_for_sink(webrtc, &sink_config.encoder_config)) {
           goto done;
         }
@@ -2191,41 +2192,16 @@ gboolean create_pipeline(
       NVGSTDS_LINK_ELEMENT_FULL(pipeline->demuxer, pad_name, pipeline->instance_bins[i].bin, "sink");
       gst_object_unref(demux_src_pad);
 
-      for (int k = 0; k < MAX_SINK_BINS; k++) {
-        if (pipeline->instance_bins[i].sink_bin.sub_bins[k].sink) {
-          GstElement* probe_element = pipeline->instance_bins[i].sink_bin.sub_bins[k].sink;
-          GstPad* probe_pad = gst_element_get_static_pad(probe_element, "sink");
-          if (!probe_pad && pipeline->instance_bins[i].sink_bin.sub_bins[k].bin) {
-            probe_element = pipeline->instance_bins[i].sink_bin.sub_bins[k].bin;
-            probe_pad = gst_element_get_static_pad(probe_element, "sink");
-          }
-          if (!probe_pad) {
-            continue;
-          }
-          latency_probe_id =
-              gst_pad_add_probe(probe_pad, GST_PAD_PROBE_TYPE_BUFFER, latency_measurement_buf_prob, appCtx, NULL);
-          gst_object_unref(probe_pad);
-          break;
-        }
+      if (GstPad* probe_pad = sink_bin_first_input_pad(&pipeline->instance_bins[i].sink_bin)) {
+        latency_probe_id =
+            gst_pad_add_probe(probe_pad, GST_PAD_PROBE_TYPE_BUFFER, latency_measurement_buf_prob, appCtx, NULL);
+        gst_object_unref(probe_pad);
       }
 
       latency_probe_id = latency_probe_id;
     }
     last_elem = pipeline->demuxer;
   }
-#if 0
-  if (appCtx->config.hmaudio_config.enable && appCtx->config.hmaudio_config.dest == DEST_RTSP) {
-    for (int k = 0; k < MAX_SINK_BINS; k++) {
-      auto& sub_bin = pipeline->instance_bins[i].sink_bin.sub_bins[k];
-      if (sub_bin.sink && appCtx->config.sink_bin_sub_bin_config[k].type == NV_DS_SINK_UDPSINK) {
-        std::cerr << "Hooking up audio to RTSP sink" << std::endl;
-        if (!gst_element_link(appCtx->pipeline.hmaudio_bin.bin, sub_bin.sink)) {
-          g_printerr("Could not link hmaudio_bin to UDP sink.\n");
-        }
-      }
-    }
-  }
-#endif
   if (config->tiled_display_config.enable == NV_DS_TILED_DISPLAY_DISABLE) {
     fps_pad = gst_element_get_static_pad(pipeline->demuxer, "sink");
   } else {
@@ -2577,7 +2553,7 @@ void destroy_pipeline(AppCtx* appCtx) {
     if (config->osd_config.enable) {
       NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, bin->osd_bin.nvosd, "sink");
     } else {
-      NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, bin->sink_bin.bin, "sink");
+      NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, sink_bin_element(&bin->sink_bin), "sink");
     }
 
     if (config->primary_gie_config.enable) {
