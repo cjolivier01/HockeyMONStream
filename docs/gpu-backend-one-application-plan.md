@@ -7628,10 +7628,12 @@ are NVIDIA-only and in the ordinary suite.
 
 The three pass on x86-64: in the suite at `6a55bf239`, and each ten times in
 a row at `b127a7c1b`, which differs from it in the length of one deadline of
-a test.  Traced on the RTX 4090's host for the files they open: the askers'
-test opens nothing under `/dev`. The process of `application_sources_test`
-opens no device file of a GPU; the plugin scanner that GStreamer starts for
-it, because the registry in the test's private cache directory is new, opens
+a test. Natively on the Jetson the three pass at `6a55bf239`, with five of
+the repository's that compile `deepstream_app.cpp` or read the pin's lists.
+Traced on the RTX 4090's host for the files they open: the askers' test
+opens nothing under `/dev`. The process of `application_sources_test` opens
+no device file of a GPU; the plugin scanner that GStreamer starts for it,
+because the registry in the test's private cache directory is new, opens
 them 451 times. The process of the callers' test, which makes pipelines of
 the installed SDK's elements, opens them 10 times. Neither test needs what
 is opened there: the single edits below run the three, and four more tests,
@@ -7696,7 +7698,15 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   object and take no member of it, are the same bytes. The compile command
   lines: 2,628 at the base and 2,630 at the head; the 2,628 are identical,
   and the two new ones are the new source's, with its neighbour's command
-  line but for the source's name.
+  line but for the source's name. On the Jetson, natively, the same two
+  commits in one root, the base from nothing: of 9,433 outputs 9,372 are the
+  same bytes, 61 differ and 4 are new. The 61 are the kinds of file that
+  differ on x86-64: the two archives, 12 objects, the four shared objects,
+  the six manifests, and 37 programs and files. The 2,626 compile command
+  lines of the base are identical there, and the two new ones are the new
+  source's. The manual rule `configurator_scoreboard_uri_test` does not link
+  at the base or at the head, on either platform, for an undefined
+  `nppiResize_8u_C4R_Ctx`; the snapshots leave it out by name.
 - *By symbol.* The two shared files' objects and NVIDIA's side's, compiled
   without optimisation and with `__LINE__` fixed, hold 12,956 functions at
   the base and 12,958 at the head; the two new ones are the seam's. 12,945
@@ -7740,21 +7750,35 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   changes no choice the linker makes among copies. The application as linked
   is 224 bytes longer; its code is 64 bytes longer, and 9,582 of its 9,594
   named functions have the size they had: `bus_callback` is 2,362 bytes
-  where it was 2,715, `pipeline_bus_sync_handler` 623 where it was 629.
+  where it was 2,715, `pipeline_bus_sync_handler` 623 where it was 629. On
+  the Jetson the unoptimised objects hold the same 12,956 and 12,958
+  functions: 12,950 are the same instruction words, and the 6 others are the
+  six the unit edited. With the build's options they hold 997 at the base
+  and the two new ones at the head, and 10 of the 997 differ: the five
+  edited ones that have a symbol of their own, `createMainLoop`, two copies
+  of one of the `StatusOrData` destructors (52 instructions each, 50 of them
+  in common in order), `configure_rink_mask_preparation_pipeline` (264 and
+  264), and a lambda of `configure_source_preview_sinks` (183 and 175),
+  which runs where a launch configures its preview sinks.
 - *How often what differs runs.* Of the functions whose optimised
-  instructions differ, two run for a message of the pipeline's bus:
-  `pipeline_bus_sync_handler`, on the thread that posts it, and
-  `bus_callback`, where the bus is dispatched: 715 messages in the reference
-  run's 50 seconds, 688 of them in its first two and last two. None runs for
-  a frame or a buffer. `destroy_pipeline` runs once a pipeline,
-  `playPipelines` once a start, `recreate_pipeline_impl` once a recreation,
-  and the model pause, which the compiler puts into `createMainLoop`, once a
-  launch, where it asks every 100 ms of its wait for preroll. Of the six
-  that the unit did not edit, the destructors' copies hold the same
-  instructions in another order, `inspect_element_properties_runtime`
-  answers a command of the Pipeline tab, and
-  `configure_rink_mask_preparation_pipeline` runs where a launch configures
-  a mask's preparation.
+  instructions differ, two run for a message of the pipeline's bus.
+  `pipeline_bus_sync_handler`, on the thread that posts the message, is 157
+  instructions at the base and 161 at the head on x86-64, and 165 and 171 on
+  the Jetson: the flag's load is the call of `ExactPair`. `bus_callback`,
+  where the bus is dispatched, is 616 and 536 on x86-64 and 605 and 514 on
+  the Jetson. The bus has 715 messages in the reference run's 50 seconds,
+  688 of them in its first two and last two. None of the functions that
+  differ runs for a frame or a buffer. `destroy_pipeline` runs once a
+  pipeline, `playPipelines` once a start, `recreate_pipeline_impl` once a
+  recreation, and the model pause, which the compiler puts into
+  `createMainLoop`, once a launch, where it asks every 100 ms of its wait
+  for preroll. Of the ones the unit did not edit, the destructors' copies
+  hold the same instructions in another order,
+  `inspect_element_properties_runtime` answers a command of the Pipeline
+  tab, and `configure_rink_mask_preparation_pipeline` and the lambda of
+  `configure_source_preview_sinks` run where a launch is configured. The
+  reference run on the RTX 4090, in both profiles, is the measure of what a
+  run executes; the Jetson's frame rate was not measured for this unit.
 - *AMD.* `--config=rocm`, the base and the head in one output root on
   `rocky`: of 8,782 outputs 8,772 are the same bytes. The 10 are lists: the
   runfiles manifests of the three tests that carry the pin's files, and four
@@ -7767,7 +7791,9 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   pair, not the hashes alone: the ROCm test set at `d3be06e64` and at
   `b127a7c1b` is 463 tests, of which 384 pass and 79 are skipped at each,
   the unit's three among the skipped; by id the 463 have the same status,
-  and none fails.
+  and none fails. At `f34143bce`, the documents' first commit, the set is
+  the same again, each test with the status it had at the base, and every
+  output of the ROCm build is the same bytes as at `b127a7c1b`.
 - *Tests.* The CUDA suite on the RTX 4090's host, whole, once at the base
   and once at `6a55bf239`: 463 tests at both. At the base 454 pass, 8 are
   skipped and one fails; at the head 455 pass and 8 are skipped, the unit's
@@ -7778,8 +7804,14 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   both commits, and alone it passes ten times of ten at each. At `b127a7c1b`
   the unit's three tests and 13 of the repository's that compile or link
   what the unit changed, or read the lists it added a line to, pass, 16
-  of 16.
-
+  of 16. At the documents' first commit, `f34143bce`, on that host: the same 16
+  pass; of the 45 tests of `//scripts`, which read the pin's files and the
+  lists, 44 pass and one is skipped; and the unit's three pass ten times
+  each. On x86-64 that commit's outputs are the same bytes as `b127a7c1b`'s
+  but for the side's test and its object, which `6a55bf239` changes; its
+  compile command lines are identical, the target kinds hold in both
+  configurations, and the provenance report made there is the committed file
+  byte for byte.
 - *The reference run* (`scripts/reference_run.py`), RTX 4090, base and head
   in turn, the side that goes first changing every round, three clean pairs
   a profile. The device's other programs were read at both ends of every
@@ -7865,7 +7897,10 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   from the error to the process's end. Ten kinds of launch, two a side each,
   40 launches: no end and no name left that one side alone has, and one
   line, GStreamer's `gst_segment_clip` complaint in one of the base's
-  launches.
+  launches. The recordings play into the session tool's silent sound device,
+  ALSA's null device; of these launches only `never`, under the teardown
+  below, makes a sound sink, and it was launched with the host's default
+  device.
   - *An error of an element that is not a source*: the reference command
     into the 3840x2160 archive under a file-size limit, so that the
     archive's file sink cannot write: `ERROR from sink_sub_bin_sink1: Could
@@ -7926,7 +7961,7 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
 
   | State | By | Status | Seconds from the stop to the end: base; head |
   | --- | --- | --- | --- |
-  | a pipeline that is made and never plays | `never`: a render sink with no display and no sound device, `Failed to set pipeline to PAUSED` | 13 | from the launch: 2.986, 4.072; 2.901, 2.903 |
+  | a pipeline that is made and never plays | `never`: a render sink with no display, and the host's default sound device, which refuses it: `Failed to set pipeline to PAUSED` | 13 | from the launch: 2.986, 4.072; 2.901, 2.903 |
   | a pipeline that is not made | the sample's graph with a file that is no video | 13 | from the launch: 0.881, 0.863; 0.891, 0.890 |
   | a stop by `q` | `keys`, three a side in turn | 0 | 0.508, 0.501, 0.508; 0.683, 0.501, 0.501 |
   | | `t-archive-q`, into the 3840x2160 archive | 0 | 0.552, 0.516, 0.509; 0.532, 0.552, 0.532 |
@@ -7958,9 +7993,12 @@ base is unit 18's head, `d3be06e64`; the code is one commit on it,
   show the longer one. The medians are 0.417 s at the base and 0.413 s at
   the head.
 - *Manual hardware tests.* The 18 manual targets that reach what the unit
-  changes were built at both commits and compared with the rest, above. None
-  is run at this commit.
-- *The Jetson.* Not measured at this commit.
+  changes were built at both commits and compared with the rest, on x86-64
+  and on the Jetson. None is run at this commit.
+- *The Jetson.* The build, the comparison by symbol, how often what differs
+  runs, and the tests are above. The sessions on the board's GPU
+  (`source-error`, `bounded-run` and `keys`, into the discard sink) are not
+  recorded at this commit.
 
 **What no check holds.** The sweep's 13 edits that pass the tests, by the
 line each begins on. None is called the same as the code but the two that
