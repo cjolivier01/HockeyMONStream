@@ -203,20 +203,124 @@ class WorkerStorageTest(WorkerTest):
         }
         self.start(environment=environment)
         task = self.launch("import time; time.sleep(100)")
-        # A pass begins a second after the last one ended, so the third
-        # question comes after two or three seconds. It is waited for, up to
-        # half a minute: counted after a fixed time, the passes of a busy
-        # computer, or of a workspace on a slow file system, came out one
-        # short now and then.
-        questions = 0
+
+        def noted():
+            # Whole lines only: the worker may be writing the last one.
+            return asked.read_text().split("\n")[:-1] if asked.exists() else []
+
+        # The shim notes every name a read of a directory returns ("read:NAME")
+        # and every question that asks for a file's times ("NAME"). A pass
+        # reads the name once, and the next pass begins a second after it
+        # ended. The fourth reading is waited for, however long a busy
+        # computer or a slow file system takes over it, and each of the three
+        # passes before it must have asked: nothing is counted after a fixed
+        # time, and a pass that reads the name without asking fails here as
+        # soon as the next one has begun.
         deadline = time.monotonic() + 30
-        while questions < 3 and time.monotonic() < deadline:
-            time.sleep(0.1)
-            if asked.exists():
-                questions = asked.read_text().split("\n").count("written")
-        self.assertGreaterEqual(questions, 3, "The pass does not ask for a file's times")
+        while noted().count("read:written") < 4 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        lines = noted()
+        readings = [index for index, line in enumerate(lines) if line == "read:written"]
+        self.assertGreaterEqual(len(readings), 4, "The passes do not go on reading the workspace")
+        for number, (reading, following) in enumerate(zip(readings, readings[1:4]), 1):
+            self.assertTrue(
+                "written" in lines[reading:following],
+                f"Pass {number} does not ask for a file's times",
+            )
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
+
+    def test_only_a_question_that_writes_out_is_noted(self):
+        # The shim's own record: a statx that asks for the times but tells the
+        # client not to synchronize is answered from what the client holds
+        # and writes nothing out, so it is not the question the test above
+        # looks for; the same statx without that flag is.
+        asked = Path(self.temporary.name + ".asked")
+        self.addCleanup(lambda: asked.unlink(missing_ok=True))
+        (self.workspace / "written").write_bytes(b"x" * 4096)
+        program = (
+            "import ctypes, os\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "buffer = ctypes.create_string_buffer(256)\n"
+            "times, size, dont_sync = 0x40 | 0x80, 0x200, 0x4000\n"
+            "for name, flags, mask in ((b'cached', dont_sync, times), (b'sized', 0, size), (b'written', 0, times)):\n"
+            "    os.link('written', name) if name != b'written' else None\n"
+            "    assert libc.statx(-100, name, flags, mask, buffer) == 0, ctypes.get_errno()\n"
+        )
+        subprocess.run(
+            [sys.executable, "-c", program],
+            cwd=self.workspace,
+            env={
+                **os.environ,
+                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+                "HSTREAM_ASKED_LOG": str(asked),
+            },
+            check=True,
+        )
+        self.assertEqual(
+            [
+                line
+                for line in asked.read_text().split("\n")
+                if line in ("cached", "sized", "written")
+            ],
+            ["written"],
+        )
+
+    def removed(self, call):
+        """A session whose workspace has a directory that answers `call` as one
+        removed on a file server while this computer still held it."""
+        directory = self.workspace / "removed"
+        directory.mkdir()
+        (directory / "inside").write_bytes(b"x" * 4096)
+        (self.workspace / "beside").write_bytes(b"x" * 4096)
+        asked = Path(self.temporary.name + ".asked")
+        self.addCleanup(lambda: asked.unlink(missing_ok=True))
+        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
+        self.start(
+            environment={
+                **os.environ,
+                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+                "HSTREAM_ASKED_LOG": str(asked),
+                "HSTREAM_STALE_DIRECTORY": "removed",
+                "HSTREAM_STALE_CALL": call,
+            }
+        )
+        return asked
+
+    def passed_over(self, call):
+        # Native finalization, preview cleanup and the controller on the other
+        # computer remove directories of a workspace while a pass is in them.
+        # On NFS such a directory is stale to the computer that held it, not
+        # missing. The pass takes it for removed and goes on: three more
+        # passes read the file beside it, and the session answers a command.
+        asked = self.removed(call)
+        task = self.launch("import time; time.sleep(100)")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and self.process.poll() is None:
+            if asked.exists() and asked.read_text().split("\n").count("read:beside") >= 3:
+                break
+            time.sleep(0.05)
+        self.assertIsNone(self.process.poll(), "The session ended on a removed directory")
+        noted = asked.read_text().split("\n")
+        self.assertGreaterEqual(noted.count("read:beside"), 3)
+        # The shim notes each stale answer it gives. Without that a pass that
+        # came to the directory by another call would pass this test unasked.
+        self.assertIn(f"stale:{call}", noted, "The directory never answered as removed")
+        self.assertIsNone(self.call("poll", task=task)["result"]["returncode"])
+        self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
+        self.finish()
+
+    def test_a_directory_removed_before_it_is_asked_about_is_passed_over(self):
+        self.passed_over("fstatat")
+
+    def test_a_directory_removed_before_it_is_opened_is_passed_over(self):
+        self.passed_over("openat")
+
+    def test_a_directory_removed_as_it_is_opened_is_passed_over(self):
+        self.passed_over("fdopendir")
+
+    def test_a_directory_removed_while_it_is_read_is_passed_over(self):
+        self.passed_over("readdir")
 
     def writing(self, size, bound):
         """A session bound to `bound` bytes whose task writes `size` bytes,

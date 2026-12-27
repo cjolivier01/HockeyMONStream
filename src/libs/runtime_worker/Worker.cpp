@@ -602,6 +602,13 @@ class Worker {
     directory.value = -1;
     return Directory(opened);
   }
+  // Whether a call failed because its entry was removed while the pass was at
+  // it: native finalization, preview cleanup and the controller on the other
+  // computer all remove entries of a workspace. On NFS a file or directory
+  // that this computer still held is then stale, not missing.
+  static bool Removed(int error) {
+    return error == ENOENT || error == ESTALE;
+  }
   // One slice of a storage pass; true when the pass has ended. The pass reads
   // every directory of the workspace, and on shared storage each read can
   // wait on the file server, so it never runs to its end in one call. It
@@ -620,7 +627,9 @@ class Worker {
       errno = 0;
       const auto* entry = ::readdir(stream);
       if (!entry) {
-        Require(errno == 0, "Cannot enumerate workspace directory");
+        // A directory beneath the workspace that was removed under the pass
+        // ends as one that has been read. The workspace itself has to answer.
+        Require(errno == 0 || (walk_.size() > 1 && Removed(errno)), "Cannot enumerate workspace directory");
         walk_.pop_back();
         continue;
       }
@@ -629,16 +638,16 @@ class Worker {
         continue;
       // Everything a stat holds is asked for, not the type and the size
       // alone. On NFS the client first writes out what a task has written to
-      // the file, and the pass waits for that. The same wait is what puts
-      // those bytes on the file server once a pass, and a reader on another
-      // computer depends on it for a file its writer never synchronizes: a
-      // managed run's pipeline log, which the finalizer opens without
-      // O_DSYNC. Asked for the size alone, that log reached the other
-      // computer half a minute late.
+      // the file, and the pass waits for that. The same wait is what puts on
+      // the file server, once a pass, the bytes of a file that a task appends
+      // to without synchronizing them, and a reader on another computer may
+      // be following such a file. A managed run's pipeline log was one until
+      // the finalizer synchronized it itself: asked for the size alone, it
+      // reached the other computer half a minute late.
       struct stat info {};
       if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
-        if (errno == ENOENT)
-          continue; // Native finalization and preview cleanup remove entries.
+        if (Removed(errno))
+          continue;
         throw std::runtime_error("Cannot inspect workspace entry");
       }
       if (S_ISREG(info.st_mode)) {
@@ -646,9 +655,15 @@ class Worker {
         walk_bytes_ += info.st_size;
       } else if (S_ISDIR(info.st_mode)) {
         const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (child < 0 && errno == ENOENT)
+        if (child < 0 && Removed(errno))
           continue;
-        walk_.push_back(OpenDirectory(Fd(child)));
+        Fd opened(child);
+        DIR* directory = ::fdopendir(opened.value);
+        if (directory == nullptr && Removed(errno))
+          continue;
+        Require(directory != nullptr, "Cannot inspect workspace directory");
+        opened.value = -1;
+        walk_.push_back(Directory(directory));
       } else {
         Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
       }
