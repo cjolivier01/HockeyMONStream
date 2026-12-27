@@ -17,8 +17,8 @@
 // an X server. The windows the side makes on a display, and the thread that takes their events, are held by
 // no case here: no display is opened, and DISPLAY is taken out of the environment.
 //
-// It needs no GPU. It loads the SDK's converter plugin, and a host with an NVIDIA device opens it for a
-// moment while GStreamer scans that plugin.
+// It needs no GPU. It loads the SDK's converter plugin; GStreamer's plugin scanner and then this process ask
+// for the NVIDIA device's files and, on a host with a device, open them: a trace of the test shows it.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "hstream/src/libs/common/Status.h"
 

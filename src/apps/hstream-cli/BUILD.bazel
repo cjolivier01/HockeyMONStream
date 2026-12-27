@@ -1333,7 +1333,9 @@ cc_test(
 # createMainLoop's question to the backend about its device, with a side of the seam whose answer the test
 # chooses: the test defines the seam's five functions itself and gives createMainLoop pipelines with no
 # element in them. It holds the one use of the seam that only a launch with a pipeline reaches, both answers,
-# and the build for aarch64, which does not ask. It needs no GPU and opens none.
+# and the build for aarch64, which does not ask. It needs no GPU and opens none. Like the test below, it links
+# as tests do, against the application's library as a shared object, and not with --dynamic_mode=off: that
+# library, linked whole, would bring the functions the test defines a second time.
 cc_test(
     name = "backend_identity_main_loop_test",
     size = "small",
@@ -1451,8 +1453,8 @@ cc_test(
 # elements, properties, links, routes and records of each channel the builder attaches, what a failed
 # attachment leaves, the older renderer's branches, the sinks a capture reads, the render sinks a command
 # gives a window, and the windows' steps as far as they go without an X server. Nothing is started and no
-# display is opened. It loads the SDK's converter plugin, so on a host with an NVIDIA device GStreamer's
-# plugin scan opens the device for a moment.
+# display is opened. It loads the SDK's converter plugin: GStreamer's plugin scanner and the test's own
+# process then ask for the NVIDIA device's files and open them where there is one; it needs no device.
 cc_test(
     name = "application_preview_test",
     size = "medium",

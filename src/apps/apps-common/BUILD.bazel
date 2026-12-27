@@ -1654,8 +1654,8 @@ cc_test(
 
 # The stitcher's own preview sink, which the bin builder asks its backend for: when it is asked for, the
 # branch NVIDIA's side makes at the output tee, and the builder's words where it cannot be made. Nothing is
-# started; it loads the build's stitcher plugin and the SDK's converter, as the test above does, so on a host
-# with an NVIDIA device GStreamer's plugin scan opens the device for a moment.
+# started; it loads the build's stitcher plugin and the SDK's converter, as the test above does: GStreamer's
+# plugin scanner and the test's own process then ask for the NVIDIA device's files and open them where there is one.
 cc_test(
     name = "hmstitcher_preview_sink_test",
     tags = ["nvidia-only"],

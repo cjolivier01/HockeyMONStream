@@ -4261,8 +4261,9 @@ always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
 A paced AMD preview keeps a late picture, as every paced NVIDIA sink does
-(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
-`PreviewRouteGraph.cpp`). `VaProgramSink::Create` gives its `glimagesink` the
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`,
+`DeepStreamApplicationPreview.cpp`, `PreviewRouteGraph.cpp`).
+`VaProgramSink::Create` gives its `glimagesink` the
 same two settings for a preview asked for `realtime`, with paced audio or
 without, and the bin hands both to its renderer. Those are the default
 runner's Program preview, its calibration-only Stitched playback and the

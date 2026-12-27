@@ -7,8 +7,8 @@
 // tee; the bin's six records; and the builder's words and its failure where the branch cannot be made.
 //
 // Nothing is started. The stitcher's plugin is the build's own and the converter's is the SDK's. It needs no
-// GPU; on a host with an NVIDIA device GStreamer's plugin scan opens the device for a moment as it loads the
-// SDK's plugin.
+// GPU and passes the same without one. GStreamer's plugin scanner and this process ask for the NVIDIA device's
+// files with those plugins loaded, and on a host with a device they open them: a trace of the test shows it.
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 
 #include <gst/gst.h>
