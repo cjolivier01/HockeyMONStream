@@ -718,7 +718,9 @@ successfully:
 How, on both backends: the mux and the elements in front of it are replaced,
 and the application sends flush-stop and the tracker's pad-deleted and
 pad-added events to the downstream peers itself, as the NVIDIA application
-does on its source-only seek path (`PipelineApp.cpp:10084`, `:10199-10217`).
+does on its source-only seek path (the flush-stop in `SeekLink` of
+`deepstream_seek.cpp`, the tracker's events in `seek_runtime_sources` of
+`PipelineApp.cpp`).
 The SDK's mux is never flushed today, and this keeps it that way. On AMD the
 readers inside `VaStereoVideo` seek in place; what is replaced is the
 `appsrc`, converter and mux chain. NVIDIA also has a fallback that rebuilds

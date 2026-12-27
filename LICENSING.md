@@ -71,6 +71,11 @@ use those copies under the terms they received.
   `deepstream_app.cpp`. It is built on the file that source is built on,
   the sample's `deepstream_app.c`, opens with the same notice, and is
   listed in the same table.
+- `src/apps/apps-common/DeepStreamSourceErrors.cpp` holds what the sample
+  application does about an error one of its sources posted and what its
+  teardown forgets of the sources, which were split out of
+  `deepstream_app.cpp` as well. It is built on the same file, opens with
+  the same notice, and is listed in the same table.
 - `src/apps/apps-common/deepstream_hmaudio_bin.cpp` holds the builders of
   the audio branches, which were split out of
   `deepstream_dsfieldmask.cpp`. Its builder keeps the frame of the
@@ -195,9 +200,9 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
-Five more sources are built on those three files.
+Six more sources are built on those three files.
 `deepstream_dsexample.cpp`, one of the thirteen sources that are built on
-the file of their name, is built on `deepstream_dsexample.c`. The other four
+the file of their name, is built on `deepstream_dsexample.c`. The other five
 were each split out of the source that is built on the same file.
 `DeepStreamBackendIdentity.cpp` holds statements that were in
 `PipelineApp.cpp`, two passages of them the sample's, and its base is
@@ -208,6 +213,10 @@ handling of the SDK's stream messages, the message converter and the
 broker's sink, the cloud-to-device messages, and what the application sets
 on `nvmultiurisrcbin` and tears down of smart record. Its base is
 `deepstream_app.c`.
+`DeepStreamSourceErrors.cpp` was split out of `deepstream_app.cpp` too. It
+holds that source's lines about an error one of the sources posted (which
+source it was, the restart of a network camera) and the teardown's loop
+over the sources. Its base is `deepstream_app.c` as well.
 `deepstream_hmaudio_bin.cpp` was split out of `deepstream_dsfieldmask.cpp`
 and holds the builder of an instance's audio bin, the helpers that make a
 branch for each kind of sink, and what the application asks of that bin.
@@ -215,7 +224,7 @@ Its base is `deepstream_dsexample.c`.
 `DeepStreamApplicationSinks.cpp` holds the six functions the application
 asks an instance's sinks through; one of them is the search for the latency
 probe's pad that `deepstream_app.cpp` made, and the other five read the
-sink bin's record. Its base is `deepstream_app.c`. So three lines of the
+sink bin's record. Its base is `deepstream_app.c`. So four lines of the
 manifest name `deepstream_app.c`, two name `deepstream_app_main.c` and
 three name `deepstream_dsexample.c`, with one hash for a file.
 
@@ -254,6 +263,7 @@ comparing the files.
 | `configs/ds_hockey_app_config.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `configs/ds_hockey_configure_stitching.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `src/apps/apps-common/DeepStreamApplicationSinks.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
+| `src/apps/apps-common/DeepStreamSourceErrors.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` |

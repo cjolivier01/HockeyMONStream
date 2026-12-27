@@ -123,6 +123,7 @@ class PipelineApplication {
   unsigned failure_generation_{};
   friend struct PipelineToneControlsTestAccess;
   friend struct PipelineSeekAdmissionTestAccess;
+  friend struct PipelineSeekStepsTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
   friend struct PipelineScoreboardTimelineTestAccess;
   friend struct ApplicationSourcesCallersTestAccess;

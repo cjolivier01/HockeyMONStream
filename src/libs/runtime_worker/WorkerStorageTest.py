@@ -7,6 +7,7 @@ session. SlowDirectoryShim.c makes one directory slow on a local filesystem
 and records what a pass asks about its entries.
 """
 
+import errno
 import json
 import os
 import subprocess
@@ -59,6 +60,75 @@ class WorkerStorageTest(WorkerTest):
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
         return result
+
+    def directory_error(
+        self, directory, error, *, remove=False, opening=False, delay=0
+    ):
+        self.request["limits"]["max_bytes"] = 1024 * 1024
+        environment = {
+            **os.environ,
+            "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+            "HSTREAM_SLOW_DIRECTORY": directory.name,
+            "HSTREAM_SLOW_READDIR_MS": str(delay),
+        }
+        key = "HSTREAM_FDOPENDIR_ERROR" if opening else "HSTREAM_READDIR_ERROR"
+        environment[key] = str(error)
+        if remove:
+            environment["HSTREAM_REMOVE_ON_ERROR"] = str(directory)
+        # A failure on the first read can exit before /proc is inspected.
+        # Each test checks a visible effect of the shim instead.
+        super().start(environment=environment)
+
+    def test_removed_open_directory_does_not_stop_the_task_or_accounting(self):
+        preview = self.workspace / "preview"
+        self.directory_error(preview, errno.ESTALE, remove=True)
+        task = self.launch("import time; time.sleep(100)")
+        preview.mkdir()
+        self.until(lambda: not preview.exists())
+        self.assertIsNone(self.call("poll", task=task)["result"]["returncode"])
+        (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
+        self.assertEqual(self.process.wait(timeout=10), 1)
+        result = self.ended()
+        self.assertIn("storage allowance", result["error"])
+        self.assertTrue(result["tasks"][task]["stopped"])
+
+    def test_cleanup_between_openat_and_fdopendir(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.ESTALE, opening=True, remove=True)
+        self.until(lambda: not preview.exists())
+        self.finish()
+
+    def test_batch_finishing_during_a_stale_read_still_checks_removal(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        # Let the task finish during a read longer than the entire slice.
+        task = self.batch("import time; time.sleep(0.15)")
+        self.directory_error(preview, errno.ESTALE, delay=500)
+        result = self.batch_result()
+        self.assertEqual(result["tasks"][task]["returncode"], 0)
+        self.assertFalse(result["ok"])
+        self.assertIn("stale entry still present", result["error"])
+
+    def test_stale_directory_still_present_ends_the_session(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.ESTALE)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
+
+    def test_stale_workspace_root_ends_the_session(self):
+        self.directory_error(self.workspace, errno.ESTALE)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
+
+    def test_other_read_error_is_fatal_even_if_the_directory_disappears(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.EIO, remove=True)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertFalse(preview.exists())
+        self.assertIn(os.strerror(errno.EIO), self.ended()["error"])
 
     def test_commands_are_answered_while_a_storage_pass_is_slow(self):
         # 200 reads of 20 ms: one pass needs four seconds of the directory,

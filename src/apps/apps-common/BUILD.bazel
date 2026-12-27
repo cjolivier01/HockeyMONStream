@@ -542,9 +542,12 @@ exports_files(
 # records each one's base at the pinned commit with a `rebuilt` line, and the file
 # opens with its base's notice and then a comment that names the base. The pin's
 # file group names them so that its check can read them.
+# DeepStreamSourceErrors.cpp holds lines that left deepstream_app.cpp for
+# NVIDIA's side of the application's sources, and is built on that file's base.
 exports_files(
     [
         "DeepStreamApplicationSinks.cpp",
+        "DeepStreamSourceErrors.cpp",
         "deepstream-yaml/deepstream_config_yaml.cpp",
         "deepstream-yaml/deepstream_dewarper_yaml.cpp",
         "deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
@@ -1105,8 +1108,9 @@ py_test(
 # with implementation_deps, which hands a dependent their objects and no
 # directory. Only the 34 sources that moved into the parts are compiled by
 # another action, against what a part depends on. The parts keep the library's
-# options word for word. A source of NVIDIA's sides that left
-# deepstream_dsfieldmask.cpp later is compiled by that file's command line.
+# options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
+# later is compiled by the library's command line, and one that left
+# deepstream_dsfieldmask.cpp by that file's command line.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1175,6 +1179,9 @@ APPS_COMMON_NVIDIA = [
     "deepstream_hmaudio_bin.cpp",
     "deepstream_hmstitcher_preview.cpp",
     "deepstream_primary_gie_bin.cpp",
+    # A seek: the nine functions that replace the source bin under the
+    # application's seek, and the sinks a seek may run under.
+    "deepstream_seek.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
     "deepstream_tracker_bin.cpp",
@@ -1390,21 +1397,30 @@ cc_library(
 )
 
 # A program links one side. NVIDIA's programs get this one from
-# :deepstream_apps_common, which names it last, behind the library's own
-# dependencies: it hands a dependent one header and no directory. It reads the
-# members of the source bin that deepstream_source_bin.cpp fills.
+# :deepstream_apps_common, which names it behind the library's own
+# dependencies and before the factory table's side: it hands a dependent one
+# header and no directory. It reads the members of the source bin that
+# deepstream_source_bin.cpp fills.
+# DeepStreamSourceErrors.cpp is the side's two functions whose lines are the
+# sample application's: an error a source posted, and teardown.
 cc_library(
     name = "deepstream_application_sources",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
-    srcs = ["DeepStreamApplicationSources.cpp"],
+    srcs = [
+        "DeepStreamApplicationSources.cpp",
+        "DeepStreamSourceErrors.cpp",
+    ],
     visibility = ["//visibility:public"],
     implementation_deps = [":deepstream_apps_model"],
     deps = [":application_sources"],
 )
 
 # NVIDIA's side with the model alone, over source bins the test fills by hand:
-# no element is made and nothing is started.
+# no element is made and nothing is started, but for the cases of an error,
+# which follow a message's source through a pipeline that is never started.
+# The restart those cases end in is reset_source_pipeline(), which the source
+# bin defines and this test does not link: the test defines its own.
 cc_test(
     name = "application_sources_test",
     size = "small",
@@ -1573,6 +1589,22 @@ cc_test(
     srcs = ["UriPlaylistFrameBarrierTest.cpp"],
     size = "medium",
     deps = cuda_dependencies("uri_playlist_frame_barrier_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
+)
+
+# NVIDIA's side of a seek (deepstream_seek.cpp): the nine functions that
+# replace the sources, over source bins the test builds from GStreamer's own
+# elements and over the bin the builder makes for a playlist, and the sinks a
+# seek may run under. Nothing is decoded and no source is started.
+cc_test(
+    name = "seek_steps_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SeekStepsTest.cpp"],
+    deps = cuda_dependencies("seek_steps_test", [
         ":deepstream_apps_common",
         "@gstreamer",
     ], testonly = True),
