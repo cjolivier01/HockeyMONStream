@@ -58,7 +58,6 @@
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimePaths.h"
-#include "PlayerModelCache.h"
 #include "PreviewOverlayRuntime.h"
 #include "RunningExecutablePath.h"
 #include "RuntimePropertyAllowlist.h"
@@ -121,7 +120,6 @@
 #include <vector>
 
 #include "TelemetryConfiguration.h"
-#include "TensorRtModelCache.h"
 #include "hstream/src/apps/apps-common/AsyncInferenceSeekRecovery.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
@@ -1669,25 +1667,14 @@ absl::Status PipelineApplication::configureInstances(
       {
         PlayerModelPreparationSignals preparation_signals;
         emit_ui_startup("models", "Preparing TensorRT models and engine caches");
-        hm::pipeline::TensorRtModelCacheOptions detector_options;
-        detector_options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        detector_options.progress = [](const std::string& message) { g_print("%s\n", message.c_str()); };
-        HM_RETURN_IF_ERROR(hm::pipeline::PrepareTensorRtModelCache(
-            config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(),
-            hm::inference::TensorRtGpuName, detector_options));
-        hm::pipeline::PlayerModelCacheOptions options;
-        options.recorded_tracks =
+        hm::application::ModelPreparation preparation;
+        preparation.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
+        preparation.announce = [](const char* message) { emit_ui_startup("models", message); };
+        preparation.recorded_tracks =
             app_ctx->telemetry_replay && app_ctx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks;
-        options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        options.progress = [](const std::string& message) {
-          if (g_getenv("HSTREAM_UI_PARENT_PID"))
-            emit_ui_startup("models", message.c_str());
-          else
-            g_print("Player models: %s\n", message.c_str());
-        };
         HM_RETURN_IF_ERROR(
-            hm::pipeline::PreparePlayerModelCache(
-                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), options));
+            hm::application::PrepareModels(
+                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), preparation));
       }
       if (benchmark_detection_) {
         std::string engine;
@@ -2010,7 +1997,7 @@ absl::Status PipelineApplication::createPipelines(
         return absl::InvalidArgumentError("INT8 sampling requires exactly one pipeline");
       HM_ASSIGN_OR_RETURN(
           int8_frame_sampler_,
-          hm::pipeline::Int8FrameSampler::Create(
+          hm::application::CreateFrameSampler(
               app_contexts[i].get(),
               hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : ""),
               int8_sample_output_,
@@ -4385,7 +4372,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       rink_mask_preparation_complete_ = false;
       bool scan_wrap = false;
       {
-        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::pipeline::ReleaseTensorRtModelCacheLocks(); });
+        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::application::ReleasePreparedModels(); });
         emit_ui_startup("stitching", "Discovering source chapters and validating saved stitching artifacts");
 #ifdef HSTREAM_CONFIGURATOR_GUARD
         // Run the normal configuration, including its private game writes and failure
@@ -4424,7 +4411,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
           if (quit_) {
             return absl::OkStatus();
           }
-          hm::pipeline::ReleaseTensorRtModelCacheLocks();
+          hm::application::ReleasePreparedModels();
           // editor_thread_ = hm::edit_pipeline(GST_OBJECT(app_contexts[0]->pipeline.pipeline));
           emit_ui_startup("decoding", "Starting decoders and waiting for the first frame");
           HM_RETURN_IF_ERROR(playPipelines(app_contexts, stage_cleanup_stack));
@@ -7368,14 +7355,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
 
 bool PipelineApplication::runtime_seek_is_local_render_only() const {
   const bool private_browser = web_preview_ && !web_preview_run_id_.empty();
-  auto is_render_type = [private_browser](NvDsSinkType type) {
-    if (private_browser)
-      return type == NV_DS_SINK_WEBRTC;
-#if defined(IS_TEGRA)
-    return type == NV_DS_SINK_RENDER_3D || type == NV_DS_SINK_RENDER_DRM;
-#else
-    return type == NV_DS_SINK_RENDER_EGL || type == NV_DS_SINK_RENDER_DRM;
-#endif
+  auto is_render_type = [private_browser](NvDsSinkType type) -> bool {
+    return sink_type_admits_seek(type, private_browser);
   };
   if (enabled_sink_types_.empty()) {
     return false;
@@ -7522,7 +7503,7 @@ bool PipelineApplication::seek_runtime_impl(
   uint64_t clamped_target_ns = target_ns;
   if (relative_delta_ns.has_value()) {
     uint64_t relative_position;
-    if (app_context->pipeline.multi_src_bin.has_uri_playlist) {
+    if (hm::sources::HasPlaylist(&app_context->pipeline.multi_src_bin)) {
       relative_position = observed_playback_position_ns(app_context->index);
       if (relative_position == GST_CLOCK_TIME_NONE)
         return reject("failed", "position-unavailable");
@@ -7576,7 +7557,7 @@ bool PipelineApplication::seek_runtime_impl(
   if (clamped_target_ns > static_cast<uint64_t>(G_MAXINT64) - start_time_ns_) {
     return reject("failed", "position-overflow");
   }
-  if (!app_context->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+  if (!hm::sources::ExactPair(&app_context->pipeline.multi_src_bin)) {
     for (guint audio_index = 0; audio_index < MAX_SOURCE_BINS; ++audio_index) {
       const NvDsHmAudioConfig& audio = app_context->config.hmaudio_config[audio_index];
       if (audio.enable && audio.src == SRC_FILE) {
@@ -7791,9 +7772,9 @@ bool PipelineApplication::try_complete_runtime_seek() {
     return false;
   const uint64_t pts_ns = pending.first_frame_pts_ns;
   uint64_t achieved_position_ns = pending.target_ns;
-  if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+  if (hm::sources::InitialOffsetsConfigured(&app_context->pipeline.multi_src_bin)) {
     achieved_position_ns = pts_ns > G_MAXUINT64 - pending.target_ns ? G_MAXUINT64 : pending.target_ns + pts_ns;
-  } else if (app_context->pipeline.multi_src_bin.has_uri_playlist && pending.target_ns == 0) {
+  } else if (hm::sources::HasPlaylist(&app_context->pipeline.multi_src_bin) && pending.target_ns == 0) {
     // Untrimmed chapters can have a nonzero media origin. The position is
     // still zero, while the source PTS in the reply stays on the media clock.
     achieved_position_ns = 0;
@@ -10416,56 +10397,15 @@ void PipelineApplication::seed_runtime_playtracker(
 gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t target_ns) {
   auto* app = static_cast<HmApp*>(app_ctx);
   auto& sources = app->pipeline.multi_src_bin;
-  struct Link {
-    std::string name;
-    GstPad* peer;
-    int audio_source{-1};
+  // These exact bridges belong to the browser target, not the retained
+  // processing/audio graph. Retire them after stopping the old sources.
+  const auto browser_bridge = [](GstPad* pad, gpointer self) -> gboolean {
+    auto* application = static_cast<PipelineApplication*>(self);
+    return application->web_preview_ && application->web_preview_->OwnsSourceBridge(pad);
   };
-  std::vector<Link> links;
-  auto cleanup = absl::MakeCleanup([&] {
-    for (const auto& link : links)
-      gst_object_unref(link.peer);
-  });
-  GstIterator* iterator = gst_element_iterate_src_pads(sources.bin);
-  GValue item = G_VALUE_INIT;
-  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-    auto* pad = GST_PAD(g_value_get_object(&item));
-    // These exact bridges belong to the browser target, not the retained
-    // processing/audio graph. Retire them after stopping the old sources.
-    if (web_preview_ && web_preview_->OwnsSourceBridge(pad)) {
-      g_value_reset(&item);
-      continue;
-    }
-    GstPad* peer = gst_pad_get_peer(pad);
-    if (peer) {
-      int audio_source = -1;
-      GstPad* target = GST_PAD(gst_object_ref(pad));
-      while (GST_IS_GHOST_PAD(target)) {
-        GstPad* next = gst_ghost_pad_get_target(GST_GHOST_PAD(target));
-        gst_object_unref(target);
-        target = next;
-        if (!target)
-          break;
-      }
-      if (target) {
-        for (guint i = 0; i < sources.num_bins; ++i) {
-          if (GST_OBJECT_PARENT(target) == GST_OBJECT(sources.sub_bins[i].uri_audio_tee))
-            audio_source = static_cast<int>(i);
-        }
-        gst_object_unref(target);
-      }
-      links.push_back({GST_PAD_NAME(pad), peer, audio_source});
-    }
-    g_value_reset(&item);
-  }
-  g_value_unset(&item);
-  gst_iterator_free(iterator);
-  if (links.empty())
+  hm::sources::SeekRecord record;
+  if (!hm::sources::SeekBegin(&sources, browser_bridge, this, &record))
     return FALSE;
-  for (const auto& link : links) {
-    if (link.name != "src" && link.audio_source < 0)
-      return FALSE;
-  }
 
   const auto started = std::chrono::steady_clock::now();
   const guint delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_RECREATE_DELAY_MS");
@@ -10474,11 +10414,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   g_print("HSTREAM_SEEK_PHASE phase=sources-stop\n");
   if (auto paced = hm::gst::PacedPlayback::Find(app->pipeline.pipeline))
     paced->Cancel();
-  // Flush downstream before joining decoders: queued GPU work and sink clock
-  // waits must release the old surfaces before the source pool can retire.
-  for (const auto& link : links)
-    gst_pad_send_event(link.peer, gst_event_new_flush_start());
-  cancel_uri_playlist_frame_barrier(&sources);
+  hm::sources::SeekFlush(&sources, record);
   if (!stop_sources_for_seek(app))
     return FALSE;
   if (web_preview_) {
@@ -10497,13 +10433,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     if (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin))
       return FALSE;
   }
-  for (const auto& link : links) {
-    GstPad* pad = gst_element_get_static_pad(sources.bin, link.name.c_str());
-    if (pad) {
-      gst_pad_unlink(pad, link.peer);
-      gst_object_unref(pad);
-    }
-  }
+  hm::sources::SeekUnlink(&sources, record);
   for (auto it = ui_preview_channels_.begin(); it != ui_preview_channels_.end();) {
     if (it->first.rfind("source", 0) == 0) {
       preview_routes_.forget_route(it->first);
@@ -10511,10 +10441,8 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     } else
       ++it;
   }
-  if (!gst_bin_remove(GST_BIN(app->pipeline.pipeline), sources.bin))
+  if (!hm::sources::SeekRemove(&sources, app->pipeline.pipeline))
     return FALSE;
-  release_uri_playlist_generation_state(&sources);
-  sources = {};
   // The bus watch is detached while the worker owns the graph. A retiring
   // source can reach EOS before it stops; its queued messages must not stop
   // the replacement epoch. Full reconstruction discarded this bus implicitly.
@@ -10532,60 +10460,20 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     observed_playback_by_instance_.erase(app->index);
   }
   g_print("HSTREAM_SEEK_PHASE phase=sources-create\n");
-  if (!create_multi_source_bin(app->config.num_source_sub_bins, app->config.multi_source_config, &sources) ||
-      !gst_bin_add(GST_BIN(app->pipeline.pipeline), sources.bin))
+  if (!hm::sources::SeekCreate(
+          &sources, app->pipeline.pipeline, app->config.num_source_sub_bins, app->config.multi_source_config))
     return FALSE;
   if (g_getenv("HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE")) {
     g_print("HSTREAM_PIPELINE_RECREATE status=injected-failure phase=during-create\n");
     return FALSE;
   }
-  if (app->config.streammux_config.is_parsed &&
-      !set_streammux_properties(&app->config.streammux_config, sources.streammux))
+  if (!hm::sources::SeekConfigure(&sources, &app->config.streammux_config))
     return FALSE;
-  if (!defer_uri_playlist_main_context_callbacks(&sources))
-    return FALSE;
-  if (g_getenv("HM_TEST_RUNTIME_SEEK_INJECT_REPLACEMENT_PLAYLIST_CALLBACK")) {
-    const gboolean queued = queue_uri_playlist_switch_callback_for_test(&sources, 0, 1);
-    g_print(
-        "HSTREAM_URI_PLAYLIST_CALLBACK status=%s action=replacement-switch source=0\n",
-        queued ? "unsafe-queued" : "replacement-fenced");
-    if (queued)
-      return FALSE;
-  }
   const guint post_create_delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_POST_CREATE_DELAY_MS");
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
-  for (const auto& link : links) {
-    if (link.audio_source >= 0) {
-      auto& source = sources.sub_bins[link.audio_source];
-      GstPad* tee_pad = gst_element_request_pad_simple(source.uri_audio_tee, "src_%u");
-      if (!tee_pad)
-        return FALSE;
-      const std::string name = "uri_audio_src_" + std::to_string(source.uri_audio_link_count++);
-      GstPad* sub_pad = gst_ghost_pad_new(name.c_str(), tee_pad);
-      gst_object_unref(tee_pad);
-      if (!sub_pad || !gst_element_add_pad(source.bin, sub_pad))
-        return FALSE;
-      GstPad* outer_pad = gst_ghost_pad_new(link.name.c_str(), sub_pad);
-      if (!outer_pad || !gst_element_add_pad(sources.bin, outer_pad))
-        return FALSE;
-    }
-    GstPad* pad = gst_element_get_static_pad(sources.bin, link.name.c_str());
-    const bool linked = pad && gst_pad_link(pad, link.peer) == GST_PAD_LINK_OK;
-    if (pad)
-      gst_object_unref(pad);
-    if (!linked) {
-      g_printerr("Source seek could not restore link %s\n", link.name.c_str());
-      return FALSE;
-    }
-    GstEvent* flush = gst_event_new_flush_stop(TRUE);
-    gst_structure_set(
-        gst_event_writable_structure(flush), "hstream-preserve-playtracker", G_TYPE_BOOLEAN, TRUE, nullptr);
-    if (!gst_pad_send_event(link.peer, flush)) {
-      g_printerr("Source seek flush was rejected by link %s\n", link.name.c_str());
-      return FALSE;
-    }
-  }
+  if (!hm::sources::SeekLink(&sources, record))
+    return FALSE;
   // FLUSH_START rejects non-flush events on the retained cropper. Install
   // the replacement scoreboard clock after all links have received FLUSH_STOP,
   // while the replacement sources are still NULL and cannot emit a frame.
@@ -10606,7 +10494,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // retire the old streams before the replacement mux starts publishing frames;
   // this works independently of the optional tracking-id-reset-mode setting.
   if (GstElement* tracker = app->pipeline.common_elements.tracker_bin.tracker) {
-    for (guint i = 0; i < sources.num_bins; ++i) {
+    for (guint i = 0; i < hm::sources::Count(&sources); ++i) {
       if (!gst_element_send_event(tracker, gst_nvevent_new_pad_deleted(i)) ||
           !gst_element_send_event(tracker, gst_nvevent_new_pad_added(i)))
         return FALSE;
@@ -10629,7 +10517,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // The replacement source PTS starts at zero. Resume the retained audio and
   // display sinks against that new clock origin as well.
   gst_element_set_start_time(app->pipeline.pipeline, 0);
-  if (!gst_element_sync_state_with_parent(sources.bin))
+  if (!hm::sources::SeekStart(&sources))
     return FALSE;
   g_print(
       "HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=%lld\n",
@@ -10905,7 +10793,7 @@ int main(int argc, char* argv[]) {
     return finish(0);
   }
   if (argc == 3 && std::string(argv[1]) == "--int8-sample-verify") {
-    const auto status = hm::pipeline::Int8FrameSampler::Verify(argv[2]);
+    const auto status = hm::application::VerifyFrameSamples(argv[2]);
     if (!status.ok())
       std::cerr << status << '\n';
     return finish(status.ok() ? 0 : status.raw_code());

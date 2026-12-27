@@ -45,7 +45,7 @@ typedef enum {
   NV_DS_SOURCE_IPC,
 } NvDsSourceType;
 
-typedef struct {
+typedef struct NvDsSourceConfig {
   NvDsSourceType type;
   gboolean enable;
   gboolean loop;
