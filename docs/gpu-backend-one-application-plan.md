@@ -2179,7 +2179,7 @@ line took 9.2's text. What building it showed:
   definition, all of them among the actions that put those three tests'
   files together, and 541 have the same definition and a declared input
   that differs, the 304 compilations among them.
-- **Residue.** The script, run on the 73 files of its list together, gives
+- **Residue.** The script, run on the 74 files of its list together, gives
   what [the order](#the-order) says it gives since unit 1: 12 lines in seven
   of the sixteen, and 119 in `deepstream_dsfieldmask.h`. The unit's
   description lists each by file and line. Three things are to be read
@@ -2673,7 +2673,7 @@ planned, and no line took 9.2's text. What building it showed:
   `deepstream_pin_test`, `deepstream_pin_installed_test` and
   `deepstream_mux_copies_sdk_test`. No compilation and no link is asked
   anything else than before.
-- **Residue.** The script, run on the 73 files of its list together, gives
+- **Residue.** The script, run on the 74 files of its list together, gives
   what [the order](#the-order) says: 42 first-commit lines in six of the
   thirteen, 108 in `WebRtcSignaling.cpp`, and the same counts before the
   unit and after it. The script emptied strings and measured no comment
@@ -4877,7 +4877,7 @@ do the 6 test sources, of 429, 426, 198, 314, 5, 20 lines: the measure finds
 11, 11, 0, 1 elsewhere in the pinned commit, by lines such as an `#include`
 or the first line of a `main`, and none of them has a base in the sample.
 The source is listed in `scripts/application_files.txt`, which
-`application_residue_test` holds to the manifest: the list has 73 files with
+`application_residue_test` holds to the manifest: the list had 73 files with
 it, the 70 the plan measured, the two structural files and this one. With
 every listed file measured at master `1f0578aa7` and at this unit's last
 commit of sources, the rows of 71 of the 72 files both list are the same
@@ -5775,8 +5775,9 @@ broker's names; two in `reset_pipeline_generation_state`; eleven in
 `create_pipeline`, the nine uses of `multi_src_bin.nvmultiurisrcbin` and
 two of the cloud-to-device contexts; and four in `destroy_pipeline`,
 `destroy_smart_record_bin` and three more of the contexts. Each lies in one
-of the runs below. At the head the script finds none of the unit's left,
-and 283 in all where it found 322. Of the calls an AMD side has to answer,
+of the runs below. At the unit's first commit the script finds none of
+the unit's left, and 283 in all where it found 322. Of the calls an AMD
+side has to answer,
 three left the shared file with the runs: `destroy_smart_record_bin` of
 `deepstream_sources.h`, which the count also has as a place, and the two of
 `deepstream_c2d_msg.h`. Four sentences of this document counted the 322
@@ -5831,15 +5832,15 @@ took to make functions of the runs:
 | At unit 11's head | Was | At the head | Is |
 | --- | --- | --- | --- |
 | before `:27` | nothing | `:27` | `#include "SampleFeatureHooks.h"` |
-| `:613-684` | the three messages | `:500-502` | `if (!hm::application::SampleFeatureElementMessage(appCtx, message)) { return FALSE; }` |
-| `:2009-2042` | the converter | `:1787-1789` | `if (!hm::application::AddMessageConverter(config, pipeline, src_elem)) { goto done; }` |
-| `:2094-2096` | the contexts' reset | `:1841` | `hm::application::ResetSampleFeatureGeneration(appCtx);` |
-| `:2232-2254` | the nine values | `:1977` | `hm::application::ConfigureMultiUriSource(config, pipeline);` |
-| `:2598` | `add_and_link_broker_sink` | `:2321` | `hm::application::AddAndLinkBrokerSink` |
-| `:2640-2649` | the consumers' start | `:2363-2365` | `if (!hm::application::StartCloudMessages(appCtx)) { goto done; }` |
-| `:2855` | a comment's line that named `destroy_smart_record_bin()` | `:2571` | the line, naming smart record |
-| `:2859` | the call | `:2575` | `hm::application::DestroySmartRecord(appCtx);` |
-| `:2949-2954` | the contexts' stop | `:2665` | `hm::application::StopCloudMessages(appCtx);` |
+| `:613-684` | the three messages | `:504-506` | `if (!hm::application::SampleFeatureElementMessage(appCtx, message)) { return FALSE; }` |
+| `:2009-2042` | the converter | `:1791-1793` | `if (!hm::application::AddMessageConverter(config, pipeline, src_elem)) { goto done; }` |
+| `:2094-2096` | the contexts' reset | `:1845` | `hm::application::ResetSampleFeatureGeneration(appCtx);` |
+| `:2232-2254` | the nine values | `:1981` | `hm::application::ConfigureMultiUriSource(config, pipeline);` |
+| `:2598` | `add_and_link_broker_sink` | `:2325` | `hm::application::AddAndLinkBrokerSink` |
+| `:2640-2649` | the consumers' start | `:2367-2369` | `if (!hm::application::StartCloudMessages(appCtx)) { goto done; }` |
+| `:2855` | a comment's line that named `destroy_smart_record_bin()` | `:2575` | the line, naming smart record |
+| `:2859` | the call | `:2579` | `hm::application::DestroySmartRecord(appCtx);` |
+| `:2949-2954` | the contexts' stop | `:2669` | `hm::application::StopCloudMessages(appCtx);` |
 
 **A message keeps its words.** The sample's message macros print the
 function they are in. Three of the pieces left a function and print through
@@ -5924,17 +5925,22 @@ it; and by column:
   of this repository wrote into `deepstream_app.cpp` and this unit carried
   over.
 
-For `deepstream_app.cpp` it gives 2,790 lines, 47% and 54%, and 1,350, 62,
-8, 0 and 724 where it gave 3,079, 53% and 67%, and 1,558, 63, 9, 0 and
-739. No other file's row moves. Its second list has 4 code lines and 25
+For `deepstream_app.cpp` it gave 2,790 lines, 47% and 54%, and 1,350, 62,
+8, 0 and 724 where unit 11's head had 3,079, 53% and 67%, and 1,558, 63, 9,
+0 and 739. At the merge of master `f8aa9b789` it gives 2,794 lines, 47%
+and 54%, and 1,350, 65, 8, 0 and 725 where master has 3,083, 53% and 67%,
+and 1,558, 66, 9, 0 and 740, and the new source's row is the one above. No
+other file's row moves. Its second list has 4 code lines and 25
 comment lines for the new source, one of the four the line that
 `deepstream_app.cpp` had there. The list of the files measured together
 names the new source, as the script asks of a file with a line of the
-manifest, so it holds 73 files; this section's corrections to
-`third_party/deepstream/README.md` say what that makes of its totals.
+manifest, so it holds 74 files with unit 12's source; the corrections to
+`third_party/deepstream/README.md` say what that makes of its totals,
+which are measured over the 74.
 `docs/gpu-backend-provenance.md` is the report script's output at this
 tree: 94 files listed where 93 were, a row for the new source, and the row
-of `deepstream_app.cpp` at 2,790 lines and 47% where it read 3,079 and 53%.
+of `deepstream_app.cpp` at 2,794 lines and 47% where master's reads 3,083
+and 53%.
 
 **What the features do in this application today.** Shown at base and
 head, they turned out to be further from the sample than the plan knew:
@@ -5981,8 +5987,9 @@ The rest only `deepstream_sample_features_test` runs, below, on the SDK's
 own elements and messages: the three custom messages, the converter, and
 the consumers' start and stop.
 
-**Where the lines of `deepstream_app.cpp` stand.** The file is 2,790
-lines, 289 fewer. A line that unit 11's head has at L stands at:
+**Where the lines of `deepstream_app.cpp` stand.** Before the last merge
+of master the file was 2,790 lines, 289 fewer, and a line that unit 11's
+head has at L stood at:
 
 | L | Stands at |
 | --- | --- |
@@ -6001,7 +6008,11 @@ lines, 289 fewer. A line that unit 11's head has at L stands at:
 | 2955 to 3079 | L - 289 |
 
 A line number this document gives for the file, which is of `a565d5625`,
-is 24 lower than L: the notice came after it.
+is 24 lower than L: the notice came after it. Master has since put four
+lines into the bus's synchronous handler, after `:225` of the file as this
+table has it: at the head a line from `:226` on stands four further, as
+it does in master's file. The head's file is 2,794 lines and master's
+3,083, 289 more.
 
 **The tests.** Six targets of `src/apps/hstream-cli`, NVIDIA-only, five in
 the ordinary suite and one manual. None needs a GPU. A failed expectation
@@ -6234,7 +6245,7 @@ earlier pair in two test sources of unit 11's and this document, and
 `9abd489eb` and at the head, on x86-64 and on the Jetson. So what was made
 at the earlier pair is of the same programs: the comparison by symbol on
 both architectures, the unit's tests on the Jetson, and the single edits. At
-master and at the head:
+master `1f0578aa7` and at `6f8ae55b5`:
 
 - the outputs, in the same roots: on x86-64 9,092 of master's 9,121 are the
   same bytes at the head; 27 differ, which are the files they were less the
@@ -6267,21 +6278,46 @@ master and at the head:
   +0.027; from one place -0.019, -0.043, -0.499, +1.318, -0.254, -0.048 and
   -0.079. In the low profile four pairs were made and three count, the
   first having another unit's application on the device, 4,869 MiB, as the
-  base's run began: +0.057, +0.497 and +1.143. The run's own comparison
-  over the pairs that count is within the budget in each set. The head is the
-  slower one in 12 of the 16 standard pairs and the faster one in the 3
-  low ones, and what sets a pair's runs apart is a short interval. The
-  application prints a progress record every five seconds, a run's rate is
-  the video between its first record and its last over the time between
-  them, and an interval delivers 385 frames, give or take one, unless
-  something holds the run up. Of the standard runs, 5 of master's 17 and 8
-  of the head's 17 have an interval that is 4 to 143 frames short, at any
-  place of the run; of the low runs, 4 of master's 4 and 2 of the head's 4.
-  The 12 standard runs of master without one have a median of 77.352 fps,
-  from 77.284 to 77.481, and the 9 of the head 77.306, from 77.292 to
-  77.468. In the 7 standard pairs where neither run has one the head less
-  the base is -0.098, -0.079, -0.044, -0.043, -0.019, +0.020 and +0.027
-  fps, median -0.043, which is 0.06% and under two frames of a run;
+  base's run began: +0.057, +0.497 and +1.143. A set made before the device
+  was read at a run's ends, from 14:31 to 14:44 PST at `27fad710e` and
+  `9abd489eb` beside this unit's own suite, is not counted.
+
+  The claim rests on what was stated before the runs: the run's own
+  comparison over the pairs that count is within the budget, 2%, in each
+  of the five sets. The size, said plainly: the head is the slower one in
+  12 of the 16 standard pairs and lower by 0.064 fps at their median,
+  0.08%, and it is the faster one in the 3 low pairs. No cause is claimed.
+
+  What sets the size of a pair's difference, and not its sign, is a short
+  interval. The application prints a progress record every five seconds, a
+  run's rate is the video between its first record and its last over the
+  time between them, and an interval delivers 385 frames, give or take
+  one, unless something holds the run up. An interval counts as short when
+  it delivers 2.5 frames or more under the run's median interval, the
+  first interval left out, which holds the start's burst; two scripts of
+  this unit's evidence find them, `progress_intervals.py` and
+  `pairs_intervals.py`. That rule was written after the pairs were run, so
+  what it picks is a selection made afterwards. The 7 standard pairs in
+  which neither run has a short interval bear one thing, the rate where
+  nothing holds a run up: there the head less the base is -0.098, -0.079,
+  -0.044, -0.043, -0.019, +0.020 and +0.027 fps, the head the slower one
+  in 5 and lower by 0.043 fps at the median. In the 9 with a short
+  interval in either run the difference is 0.048 to 3.646 fps and the head
+  is the slower one in 7. The 12 standard runs of master without a short
+  interval have a median of 77.352 fps, from 77.284 to 77.481, and the 9
+  of the head 77.306, from 77.292 to 77.468.
+
+  That the head is not held up more often is a matter of counts. Of these
+  42 runs, 9 of master's 21 and 10 of the head's 21 have a short interval,
+  of 4 to 143 frames, at any place of the run: 5 and 8 of the 17 standard
+  runs a side, 4 and 2 of the 4 low ones. A second set of runs, made
+  independently, has seven standard runs a side, four of them pairs from
+  one place, and six low ones a side (`intervals_r2.py`,
+  `r2-analysis.txt`). Over both sets a short interval is in 5 of 24
+  standard runs at master and in 9 of 24 at the head, and from one place
+  in 3 of 11 each. With no rule at all, over every run of a clean pair of
+  both sets, the sides' medians are 77.324 and 77.304 fps in the standard
+  profile, the head lower by 0.03%, and 68.331 and 68.358 in the low one;
 - the launches that reach two of the features, with no game, base beside
   head, two rounds with the side that goes first changing, 28 launches, no
   compute program on the device before or after any. A broker's sink
@@ -6311,6 +6347,68 @@ master and at the head:
   first call at that place at both commits: 8 times in a run of the
   reference command cut to ten seconds, at master and at the head, two runs
   of each, every time on the process's first thread.
+
+Master moved again while that round was answered, and through this unit's
+files: the scoreboard's timeline (`5329c3495`), which puts four lines into
+the bus's synchronous handler of `deepstream_app.cpp` and names it
+`pipeline_bus_sync_handler`, the camera's look-ahead (`3ef00cd88`) and
+unit 12 (`f8aa9b789`). The branch took master `f8aa9b789` by one more
+merge, `c85b2b80c`, and `e62459110` after it corrects a comment of
+`sample_feature_hooks_test`. Eight files conflicted. Where unit 12 and this
+unit each add a line for a new source, both lines stay, master's first:
+the list of the files measured together, the manifest and the pin's build
+file, the bullet and the table's row of `LICENSING.md`, the bullet of
+`AGENTS.md` and two sentences of the pin's README. In the application's
+build file the one `exports_files` names both sources, and master's new
+test stands before this unit's comment at the test library. The provenance
+report is its script's output at the merged tree. The counts that a second
+new source moves are measured there, not added: 74 files in the list; 70
+lines of the manifest for the application's files, 56 of them `rebuilt` and
+54 of those C++ files; and the README's totals of the second list, from
+the residue script over the 74 files. The unit's change under
+`src/apps/hstream-cli`, the build file left out, is the diff it was against
+`1f0578aa7`, by its patch id. The mark of the synchronous bus handler holds
+with master's handler: the test's context has none of the callback that
+master put ahead of the scoreboard's message. At master `f8aa9b789` and at
+`e62459110`, measured as a later merge of master is:
+
+- the outputs, in the same roots: on x86-64 9,231 of master's 9,262 are the
+  same bytes at the head; 29 differ, which are the 27 by their paths and
+  two programs that master added and that link the application's test
+  library, `backend_identity_main_loop_test` and
+  `pipeline_scoreboard_timeline_test`; the library's two archives are only
+  master's; and 76 are only the head's. Under ROCm, with no library path in
+  the shell, 8,771 of 8,781 are the same bytes and the ten that differ are
+  the ten. The compile command lines both have are identical, 1,942 on
+  x86-64 and 1,654 under ROCm. Of the 1,487 link and archive command lines
+  both have on x86-64, 1,483 are identical and the same four gain the new
+  object and nothing else; under ROCm the 1,465 are identical;
+- by symbol, master's `deepstream_app.o` against the head's and
+  `DeepStreamSampleFeatures.o`. Without optimisation and with `__LINE__`
+  fixed, which is the measure where master edits the file as well, 676 of
+  681 functions have the same instructions, 5 differ and 21 are only the
+  head's: the names of the comparison before the merge, each with the
+  sizes it had. Optimised, 49 of 54 with `__LINE__` fixed and 44 of 54 as
+  shipped, with those comparisons' names too. The shipped `hstream-cli`
+  has 752 bytes more code, 8,147,698 where master has 8,146,946, in a file
+  952 bytes larger;
+- the tests on the RTX 4090's host: the unit's five tests of the suite and
+  `pipeline_graceful_stop_test`, ten runs each; once master's new
+  `pipeline_scoreboard_timeline_test`, the four tests that link the
+  application's test library and the manual test of `configurator_guard`;
+  and the CUDA suite, 460 tests of which 452 pass, 8 are skipped and none
+  fails. Master's ids are those less this unit's five, with the same eight
+  skipped, by a run of unit 12's at `b3b2c35ac`, which is master but for
+  this document: 446 of its 455 pass, and the one that fails there,
+  `runtime_worker_test`, passes here. The ROCm test set, which a later
+  merge is not asked for, has 384 that pass and 76 skipped, of 460;
+- the target kinds: 1,062 of the rules in a ROCm build at master and at the
+  head, which leaves out nine more as NVIDIA's at the head, and 1,215 at
+  master and 1,224 at the head in a CUDA build.
+
+The Jetson was not asked again for this merge: its tables and tests are of
+the commits above, and master's changes touch none of this unit's new
+files.
 
 The gate's parts, each with its first measure:
 
@@ -6357,9 +6455,10 @@ The gate's parts, each with its first measure:
   `destroy_pipeline` at 1,480 where it was 1,484. The other two edited ones
   are inlined at both commits. Nine are new there: the seven with the moved
   runs, `add_and_link_broker_sink`, which the base's compiler had inlined
-  into `create_pipeline`, and the static initialiser. No function that
-  nobody edited differs in an object, optimised or not, on either
-  architecture. In the linked `hstream-cli` on x86-64 the entries that
+  into `create_pipeline`, and the static initialiser. With `__LINE__`
+  fixed, no function that nobody edited differs in an object, optimised or
+  not, on either architecture. In the linked `hstream-cli` on x86-64 the
+  entries that
   differ are those and no others; its code is 816 bytes larger, 8,048,770
   where it was 8,047,954, and the file 960. On the Jetson the code is 960
   bytes larger and the file 1,368, and the linker also writes 35 functions
@@ -6475,10 +6574,12 @@ The gate's parts, each with its first measure:
   lower one in each of the five sessions.
 - *Sessions*, with the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
-  `0717213b7`, which was in review; the gate is recorded again with the
-  tool as merged. No session runs a sample feature: they show that the
-  product's own paths are as they were with the hooks in place. On the RTX
-  4090, the five whose graph or bus handling the hooks stand in, a
+  `0717213b7`, which was in review. Once that tool is on master the
+  sessions are recorded once more with it, master at this unit's merge
+  against the commit before it, as a check after the merge. No session
+  runs a sample feature: they show that the product's own paths are as
+  they were with the hooks in place. On the RTX 4090, the five whose graph
+  or bus handling the hooks stand in, a
   session's base and head recorded one after the other, after a first
   launch of each side in new scratch that is not counted: `bounded-run`,
   `keys` and `seek`, ten recordings a side, are equal, 20 of 20 each;
