@@ -58,7 +58,6 @@
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimePaths.h"
-#include "PlayerModelCache.h"
 #include "PreviewOverlayRuntime.h"
 #include "RunningExecutablePath.h"
 #include "RuntimePropertyAllowlist.h"
@@ -121,7 +120,6 @@
 #include <vector>
 
 #include "TelemetryConfiguration.h"
-#include "TensorRtModelCache.h"
 #include "hstream/src/apps/apps-common/AsyncInferenceSeekRecovery.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
@@ -1669,25 +1667,14 @@ absl::Status PipelineApplication::configureInstances(
       {
         PlayerModelPreparationSignals preparation_signals;
         emit_ui_startup("models", "Preparing TensorRT models and engine caches");
-        hm::pipeline::TensorRtModelCacheOptions detector_options;
-        detector_options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        detector_options.progress = [](const std::string& message) { g_print("%s\n", message.c_str()); };
-        HM_RETURN_IF_ERROR(hm::pipeline::PrepareTensorRtModelCache(
-            config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(),
-            hm::inference::TensorRtGpuName, detector_options));
-        hm::pipeline::PlayerModelCacheOptions options;
-        options.recorded_tracks =
+        hm::application::ModelPreparation preparation;
+        preparation.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
+        preparation.announce = [](const char* message) { emit_ui_startup("models", message); };
+        preparation.recorded_tracks =
             app_ctx->telemetry_replay && app_ctx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks;
-        options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
-        options.progress = [](const std::string& message) {
-          if (g_getenv("HSTREAM_UI_PARENT_PID"))
-            emit_ui_startup("models", message.c_str());
-          else
-            g_print("Player models: %s\n", message.c_str());
-        };
         HM_RETURN_IF_ERROR(
-            hm::pipeline::PreparePlayerModelCache(
-                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), options));
+            hm::application::PrepareModels(
+                config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), preparation));
       }
       if (benchmark_detection_) {
         std::string engine;
@@ -2010,7 +1997,7 @@ absl::Status PipelineApplication::createPipelines(
         return absl::InvalidArgumentError("INT8 sampling requires exactly one pipeline");
       HM_ASSIGN_OR_RETURN(
           int8_frame_sampler_,
-          hm::pipeline::Int8FrameSampler::Create(
+          hm::application::CreateFrameSampler(
               app_contexts[i].get(),
               hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : ""),
               int8_sample_output_,
@@ -4385,7 +4372,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       rink_mask_preparation_complete_ = false;
       bool scan_wrap = false;
       {
-        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::pipeline::ReleaseTensorRtModelCacheLocks(); });
+        auto cache_lock_cleanup = absl::MakeCleanup([] { hm::application::ReleasePreparedModels(); });
         emit_ui_startup("stitching", "Discovering source chapters and validating saved stitching artifacts");
 #ifdef HSTREAM_CONFIGURATOR_GUARD
         // Run the normal configuration, including its private game writes and failure
@@ -4424,7 +4411,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
           if (quit_) {
             return absl::OkStatus();
           }
-          hm::pipeline::ReleaseTensorRtModelCacheLocks();
+          hm::application::ReleasePreparedModels();
           // editor_thread_ = hm::edit_pipeline(GST_OBJECT(app_contexts[0]->pipeline.pipeline));
           emit_ui_startup("decoding", "Starting decoders and waiting for the first frame");
           HM_RETURN_IF_ERROR(playPipelines(app_contexts, stage_cleanup_stack));
@@ -10905,7 +10892,7 @@ int main(int argc, char* argv[]) {
     return finish(0);
   }
   if (argc == 3 && std::string(argv[1]) == "--int8-sample-verify") {
-    const auto status = hm::pipeline::Int8FrameSampler::Verify(argv[2]);
+    const auto status = hm::application::VerifyFrameSamples(argv[2]);
     if (!status.ok())
       std::cerr << status << '\n';
     return finish(status.ok() ? 0 : status.raw_code());

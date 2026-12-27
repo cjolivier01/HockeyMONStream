@@ -1491,7 +1491,9 @@ cc_test(
 )
 
 # The model, the parsers and the shared bins in one program on either backend,
-# with the four headers a shared file takes from NVIDIA's libraries.
+# with the four headers of NVIDIA's libraries that have a target a ROCm build
+# can name. A shared file takes three of them: none takes the BF16 builder's
+# since the plan's unit 16.
 cc_test(
     name = "deepstream_apps_parts_test",
     srcs = ["DeepstreamAppsPartsTest.cpp"],
