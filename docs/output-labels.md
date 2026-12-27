@@ -78,8 +78,11 @@ a label, whatever video shares its number. No publisher gives a labelled run
 such a companion: managed publication and HockeyMON's publisher write a run's
 label into every name they publish for it, and the desktop's older
 finalization, which names its telemetry by the number alone, publishes its
-video without a label. The numbers stay one series for the
-game; only what supersedes what goes by label. A label that is no longer used
+video without a label. A direct `hstream-cli` run publishes nothing: it labels
+its working video and names its working database by the number alone whatever
+its label, and that database is swept with the files without a label, as it
+always was. The numbers stay one series for the game; only what supersedes
+what goes by label. A label that is no longer used
 keeps its last generation until somebody removes it. Original camera files are
 outside the script's export-name patterns. `~/Videos/find_obsolete_mp4s.py` may
 point to this tracked script; no separate copy needs maintenance.
