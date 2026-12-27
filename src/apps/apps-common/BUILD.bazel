@@ -149,6 +149,23 @@ cc_test(
     ),
 )
 
+# What the application asks of an instance's sinks (deepstream_sinks.h), on
+# NVIDIA's side: of a bin never made, of bins filled branch by branch, and of
+# the one the builder makes for a browser's shared target. It starts nothing
+# and needs no GPU.
+cc_test(
+    name = "sink_bin_questions_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SinkBinQuestionsTest.cpp"],
+    deps = cuda_dependencies(
+        "sink_bin_questions_test",
+        [":deepstream_apps_common", "@gstreamer"],
+        testonly = True,
+    ),
+)
+
 cc_library(
     name = "preview_route_owner",
     srcs = ["PreviewRouteOwner.cpp"],

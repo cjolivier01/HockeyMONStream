@@ -2444,3 +2444,47 @@ void destroy_sink_bin() {
     g_object_unref(pool);
   }
 }
+
+// What the application asks of the bin the builders above filled
+// (deepstream_sinks.h). Each is the read the application made itself.
+
+GstElement* sink_bin_element(const NvDsSinkBin* bin) {
+  return bin->bin;
+}
+
+gboolean sink_bin_takes_stitched_canvas(const NvDsSinkBin* bin) {
+  return bin->stitched_queue != NULL;
+}
+
+GstElement* sink_bin_tee(const NvDsSinkBin* bin) {
+  return bin->tee;
+}
+
+GstElement* sink_bin_branch_sink(const NvDsSinkBin* bin, guint branch) {
+  return bin->sub_bins[branch].sink;
+}
+
+GstElement* sink_bin_branch_queue(const NvDsSinkBin* bin, guint branch) {
+  return bin->sub_bins[branch].queue;
+}
+
+// The search create_pipeline made for its latency probe: the first branch with
+// a sink, at the sink's own pad or, where the sink has none of that name, at
+// the pad of the branch's bin. A branch with neither is passed over.
+GstPad* sink_bin_first_input_pad(const NvDsSinkBin* bin) {
+  for (int k = 0; k < MAX_SINK_BINS; k++) {
+    if (bin->sub_bins[k].sink) {
+      GstElement* probe_element = bin->sub_bins[k].sink;
+      GstPad* probe_pad = gst_element_get_static_pad(probe_element, "sink");
+      if (!probe_pad && bin->sub_bins[k].bin) {
+        probe_element = bin->sub_bins[k].bin;
+        probe_pad = gst_element_get_static_pad(probe_element, "sink");
+      }
+      if (!probe_pad) {
+        continue;
+      }
+      return probe_pad;
+    }
+  }
+  return NULL;
+}
