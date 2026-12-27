@@ -74,8 +74,13 @@ nearest millisecond and `d` the digits of the seconds without leading zeros
 (at least one), the number is that millisecond when
 `|x - ms * 1e17| <= 5 * 10^(d + 4)`: half a unit of the fifteenth significant
 digit, the bound included. `61.02900000000005` is `00:01:01.029`;
-`61.02900000000006` is rejected. The web service's readers use the same
-arithmetic, so the rule changes on both sides or on neither.
+`61.02900000000006` is rejected. Below one second `d` is 1, so the digits are
+counted from the units digit: fifteen decimals. The web service's matching
+readers are web pull request
+https://github.com/cjolivier01/HockeyMONWeb/pull/317. With it the two sides
+share this arithmetic and the rule changes on both sides or on neither. Until
+it merges, the service's own time reader takes whole milliseconds only and
+refuses to register a game whose file holds a number with float noise.
 
 This matters for whatever reads a saved reference: a calibration claim's
 `hstream_ui.stitching_calibration.backend_generation.stitch_frame_time`, which
@@ -90,7 +95,11 @@ and `-1` stay rejected there; and the program library's exact parser.
 `hm::RewrittenTimeSpelling` gives the spelling a number replaced,
 `HH:MM:SS.mmm` for one with a point and `HH:MM:SS` for an integer, and the
 source context of a selected-frame plan records that spelling, so the plan of
-a rewritten file still matches. `src/libs/common/testdata/yaml11_frame_times.inc`
+a rewritten file still matches. Stitching Experiments settings hold a time as
+it is spelled, because their catalog reads back at most `-HH:MM:SS.mmm` and
+compares its rows as text: the Main row and a task take the game's reference
+through that spelling, and the catalog and a candidate refuse a number.
+`src/libs/common/testdata/yaml11_frame_times.inc`
 holds times as the library's round trip leaves them, and the hash of its
 results for every millisecond of one to ten minutes; the script beside it
 makes the file.
