@@ -332,6 +332,9 @@ native runs; its staged configuration and calibration claim name the sources
 by those aliases. `stitch_cameras_under_recorded_names` says which configured
 source is which recorded one from what is on disk, without guessing:
 
+- the names are read only in a game that does not itself have every recorded
+  name: a record whose names the game has is that game's own, and is compared
+  by name;
 - a configured source counts only when its name is a symbolic link directly
   below directories that are the game's own, the inventory lists that name as
   an input reference that was a link, and the link leads to a regular file;
@@ -339,17 +342,19 @@ source is which recorded one from what is on disk, without guessing:
   absolute name as the file itself, a relative name read in a directory above
   the recording, where it is the recording's own path or that of a link the
   first game kept to it (the main window's import);
-- every relative name has to be read in the same directory, and the two
-  sources have to be two different recordings.
+- every relative name has to be read in the same directory, the two sources
+  have to be two different recordings, and the names have to fit one way
+  round only.
 
 Each configured record is then compared with the recorded record of its own
 source, by the equality the comparison already used. Records exchanged between
 the two sources, one changed record, or a flip on one source are a change.
 Where any of the conditions fails the comparison is by name as before, and
-the canvas is regenerated: other recordings under the staged names, a link the
-inventory does not list, a link below a directory that is itself a link, a
-link whose recording is gone, recordings that the recorded names lead to from
-two different directories only, two names of one file.
+the canvas is regenerated: a game that has the recorded names itself, other
+recordings under the staged names, a link the inventory does not list, a link
+below a directory that is itself a link, a link whose recording is gone,
+recordings that the recorded names lead to from two different directories
+only or both ways round, two names of one file.
 
 ### What a link is read for
 
@@ -390,6 +395,30 @@ directory are those of a copy of the game"). What keeps another game's
 recordings from being staged under a calibration is the stager's own identity
 check, which stays where it is: the web service stages a calibration only into
 a run of the same uploads.
+
+Because the directory is not bound, a name is read above a recording only
+where the game does not say what it is. A record whose names the game itself
+has, every one an entry of the game, was made in that game, and the
+comparison by name has answered for it: its names are never looked for above
+a recording. The main window's import keeps a link `camN/<file>` to each
+recording, and the place the recordings are in can hold the same two names
+the other way round, two cards with one file name whose second camera was
+imported first. Read there, each recorded name would be the other source's
+file, and two records exchanged under the game's own names would pass for the
+canvas's own (`ConfigureStitchingTest`: "two records exchanged under the
+game's own names must regenerate the canvas"). A source imported again under
+a third name changes nothing in that: the game still has both recorded names.
+A staged game has names of its own and not the recorded ones. One of them
+can be a recorded name too, of another recording: the web service stages a
+camera folder's recordings one directory on, `cam2/` as `cam3/` and `cam3/`
+as `cam4/`, and each is read through its own link (`RecordedSourceNamesTest`:
+"a staged name that is another recording's recorded name is read through its
+own link"). That is why the rule is not the stricter one, any name both sides
+have compared by name: it would refuse that staging. And where one directory
+above the recordings holds each recorded name as a link to the other's
+recording, the names fit both ways round, nothing on disk says which source
+is which, and nothing is answered ("names that lead to the recordings both
+ways round say nothing of which is which").
 
 Considered and not taken: holding that directory to the calibration by
 evidence, so that it would have to hold this calibration's own canvas record
