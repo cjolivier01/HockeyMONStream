@@ -212,10 +212,12 @@ the process guard reads `/proc`. The test also checks that each pass asks for
 a file's times, that a file a task is writing counts for what was written,
 and what the check of a stale directory above does: a name that is gone lets
 the walk go on, and a stale name that is still there, a stale workspace or
-another read error ends the session. Its sessions ask for five seconds to prove a retirement,
-two minutes of session and a minute to end, where the harness gives 0.4 s,
-twenty seconds and five: on a busy computer each of those ran out now and
-then, and none of these tests is about them.
+another read error ends the session. Its own tests ask for a retirement
+limit of five seconds, which gives a retirement ten seconds in all where the
+harness's 150 ms gives 0.4 s, for two minutes of session where the harness
+gives twenty seconds, and for a minute for a session to end where it gives
+five: each of those ran out now and then on the ARM64 build host, and none of
+these tests is about them.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
