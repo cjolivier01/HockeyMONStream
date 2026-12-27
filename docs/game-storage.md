@@ -351,6 +351,8 @@ inventory does not list, a link below a directory that is itself a link, a
 link whose recording is gone, recordings that the recorded names lead to from
 two different directories only, two names of one file.
 
+### What a link is read for
+
 The links are read for which file a name is, and for nothing else. No byte of
 a recording is read through them here, and the pipeline opens what it opened
 before, by the playlists. The comparison authorizes nothing: it only decides
@@ -361,18 +363,43 @@ own record names that very file. A link that leads anywhere else, round in a
 circle, to a directory or to nothing, a recorded name that is not a plain path
 below its game (`..`, a name that is not normalized), and two sources that are
 one file, by a second link or a hard link, are each no correspondence. None of
-them is an error and none stops a Play: the canvas is regenerated. What a
-relative name cannot tell, here as on the desktop, is a game from a copy of
-it: the name says where a file is in its game, not where the game is, so
-recordings that lie under the recorded names in another directory correspond
-as a copied game's do. Whoever stages a calibration into a game stages it with
-that calibration's own recordings. A link that is changed after the comparison
-and before the pipeline opens its recordings can at worst let a saved canvas
-be used for other footage under the same name. That window is not new: a
-recording replaced in place has it, and so has every staged game whose names
-already compare equal. The recordings' frame geometry is checked against the
-calibration's in the same pass as this comparison, through the playlists
+them is an error and none stops a Play: the canvas is regenerated.
+
+A link that is changed after the comparison and before the pipeline opens its
+recordings can at worst let a saved canvas be used for other footage under the
+same name. That window is not new: a recording replaced in place has it, and
+so has every staged game whose names already compare equal. The recordings'
+frame geometry is checked against the calibration's in the same pass as this
+comparison, through the playlists
 (`HuginProject::CheckSavedRecordingGeometry`), and has the same window.
+
+### What a recorded name binds, and what it does not
+
+A recorded name binds a file. The configured source has to be that same file,
+reached through a link the inventory lists; every relative name has to be read
+in one directory, the same for both sources; an absolute name is that very
+file, and no other of its name.
+
+It does not bind which directory a relative name is read in. The name says
+where a file is in its game, not where the game is, and a staged game holds no
+trace of the game its calibration was made in. So recordings that lie under
+the recorded names in one other directory correspond, exactly as a game folder
+that is copied or moved keeps its calibration on the desktop
+(`RecordedSourceNamesTest`: "recordings under the recorded names in one other
+directory are those of a copy of the game"). What keeps another game's
+recordings from being staged under a calibration is the stager's own identity
+check, which stays where it is: the web service stages a calibration only into
+a run of the same uploads.
+
+Considered and not taken: holding that directory to the calibration by
+evidence, so that it would have to hold this calibration's own canvas record
+in its private state. A staged run would then read the private state of the
+game it was staged from, a shared read it does not make today; a game whose
+desktop calibration changed after a staged copy was taken would be solved
+again; and two games with the same names, cameras and settings can hold
+identical records, so the evidence would not be proof.
+
+### What still compares by name
 
 Only this comparison reads names through the links. The planner still compares
 the saved camera selection with the desired one by name, and the launch check
