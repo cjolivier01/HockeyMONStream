@@ -27,3 +27,28 @@ py_test(
     main = "WorkerTest.py",
     data = ["//src/apps/hstream-runtime-worker:hstream-runtime-worker"],
 )
+
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+# Preloaded by the storage test to make reads of one directory wait, as they
+# can on a file server.
+cc_binary(
+    name = "slow_directory_shim.so",
+    testonly = True,
+    srcs = ["SlowDirectoryShim.c"],
+    linkopts = ["-ldl"],
+    linkshared = True,
+)
+
+py_test(
+    name = "runtime_worker_storage_test",
+    srcs = [
+        "WorkerStorageTest.py",
+        "WorkerTest.py",
+    ],
+    main = "WorkerStorageTest.py",
+    data = [
+        ":slow_directory_shim.so",
+        "//src/apps/hstream-runtime-worker:hstream-runtime-worker",
+    ],
+)
