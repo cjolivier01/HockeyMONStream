@@ -96,7 +96,9 @@ struct Observations {
   unsigned owned_frames{0};
   unsigned painted_frames{0};
   unsigned rtp_frames{0};
-  unsigned rtp_keyframes{0};
+  // IDR access units the target handed on to be packetized, counted where
+  // they pass.
+  std::atomic<unsigned> idr_units{0};
   unsigned keyframe_requests{0};
   unsigned errors{0};
   bool hold_pool{true};
@@ -115,8 +117,6 @@ void observe_events(hm::preview::WebPreviewTarget& target, Observations& observa
       continue;
     std::lock_guard<std::mutex> lock(observation.mutex);
     ++observation.rtp_frames;
-    if (event.frame.keyframe)
-      ++observation.rtp_keyframes;
     if (!GST_CLOCK_TIME_IS_VALID(observation.first_rtp_pts)) {
       observation.first_rtp_pts = event.frame.presentation_pts;
       observation.first_rtp_timestamp = event.rtp_timestamp;
@@ -184,6 +184,17 @@ GstPadProbeReturn observe_owned(GstPad*, GstPadProbeInfo* info, gpointer data) {
     ++observation.errors;
   if (observation.hold_pool)
     observation.retained_surfaces.push_back(gst_buffer_ref(buffer));
+  return GST_PAD_PROBE_OK;
+}
+
+GstPadProbeReturn observe_unit(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+  GstMapInfo map{};
+  if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    if (hm::preview::H264AccessUnitHasIdr(map.data, map.size))
+      ++static_cast<Observations*>(data)->idr_units;
+    gst_buffer_unmap(buffer, &map);
+  }
   return GST_PAD_PROBE_OK;
 }
 
@@ -271,6 +282,13 @@ int main(int argc, char** argv) {
   GstPad* owned_output = gst_element_get_static_pad(surface, "src");
   gst_pad_add_probe(owned_output, GST_PAD_PROBE_TYPE_BUFFER, observe_owned, &observation, nullptr);
   gst_object_unref(owned_output);
+  GstElement* payloader = gst_bin_get_by_name(GST_BIN(target->bin()), "rtp");
+  GstPad* units = payloader ? gst_element_get_static_pad(payloader, "sink") : nullptr;
+  if (!units)
+    return 1;
+  gst_pad_add_probe(units, GST_PAD_PROBE_TYPE_BUFFER, observe_unit, &observation, nullptr);
+  gst_object_unref(units);
+  gst_object_unref(payloader);
   gst_object_unref(selected);
   gst_object_unref(surface);
 
@@ -364,16 +382,14 @@ int main(int argc, char** argv) {
       // A receiver's picture-loss report reaches the target as this upstream
       // event, here through the drain that stands for a peer. The encoder
       // drops the event; the target asks through the property, and two
-      // reports at once are one request. Nothing is rejected: the peer keeps
-      // decoding the frames before the IDR.
+      // reports at once are one request and one IDR. Nothing is rejected: the
+      // peer keeps decoding the frames before the IDR. The IDR is counted
+      // where the target hands its access units on, not among the transport's
+      // events: those are a queue of four, which this thread would have to
+      // read within two frames of the IDR.
       loss_reported = true;
-      observe_events(*target, observation);
       const auto before = target->counters();
-      unsigned keyframes = 0;
-      {
-        std::lock_guard<std::mutex> lock(observation.mutex);
-        keyframes = observation.rtp_keyframes;
-      }
+      const unsigned keyframes = observation.idr_units;
       for (guint count = 0; count < 2; ++count)
         gst_element_send_event(
             target->endpoint(),
@@ -392,16 +408,15 @@ int main(int argc, char** argv) {
                     count,
                     nullptr)));
       const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-      bool answered = false;
-      while (!answered && std::chrono::steady_clock::now() < until) {
+      while (observation.idr_units == keyframes && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        observe_events(*target, observation);
-        std::lock_guard<std::mutex> lock(observation.mutex);
-        answered = observation.rtp_keyframes > keyframes;
-      }
+      // Four frames on, the IDR is still the only one.
+      const unsigned answered = sources[0].frames;
+      while (sources[0].frames < answered + 4 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
       const auto after = target->counters();
-      loss_answered = answered && after.keyframe_requests == before.keyframe_requests + 1 &&
-          after.rejected_encoded == before.rejected_encoded;
+      loss_answered = observation.idr_units == keyframes + 1 &&
+          after.keyframe_requests == before.keyframe_requests + 1 && after.rejected_encoded == before.rejected_encoded;
     }
     if (next < thresholds.size() && sources[0].frames >= thresholds[next]) {
       if (next == 0) {

@@ -301,8 +301,10 @@ GstPadProbeReturn key_unit_asked(GstPad*, GstPadProbeInfo* info, gpointer data) 
 // A browser that makes the offer numbers the payload types. The receiver
 // stands for it: it offers the video's profile third, after another profile
 // and another packetization mode, or `first`, and its own number for Opus. It
-// offers to ask for lost video packets again, as a browser does, and not for
-// audio. A browser binds a retransmission format to each of its formats.
+// offers to ask for lost video packets again, as a browser does. The receiver
+// that puts the video's profile first offers the same for audio, which a
+// browser does not: its answer shows that the endpoint takes that for video
+// alone. A browser binds a retransmission format to each of its video formats.
 // GStreamer's own offer does that in 1.28 and binds one to its first format
 // alone in 1.24, so only the offer that puts the video's profile first has one
 // for it on both.
@@ -347,7 +349,7 @@ void browser_offer(bool first) {
     g_signal_emit_by_name(
         receiver, "add-transceiver", GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_RECVONLY, caps, &transceiver);
     expect(transceiver);
-    if (offered.find("media=video") != std::string::npos)
+    if (first || offered.find("media=video") != std::string::npos)
       g_object_set(transceiver, "do-nack", TRUE, nullptr);
     gst_object_unref(transceiver);
     gst_caps_unref(caps);
@@ -413,10 +415,14 @@ void browser_offer(bool first) {
   // The video is answered with the retransmission format the offer binds to
   // its format, under the offer's number for it, and takes the receiver's
   // reports of what is missing; an offer that binds none to that format is
-  // answered with the format alone. The audio is answered as it was offered:
-  // without.
+  // answered with the format alone. The audio is answered with its format
+  // alone, also to the receiver that offers a retransmission format for it and
+  // to report what is missing.
   const std::string again = retransmission_of(gst_sdp_message_get_media(offer->sdp, 0), "106");
   expect(!first || !again.empty());
+  const GstSDPMedia* offered_audio = gst_sdp_message_get_media(offer->sdp, 1);
+  expect(first == has_attribute_value(offered_audio, "rtcp-fb", "111 nack"));
+  expect(first == !retransmission_of(offered_audio, "111").empty());
   expect(has_format(answered, "106", "sendonly", "profile-level-id=42e01f", !again.empty()));
   expect(has_format(answered, "106", "sendonly", "packetization-mode=1", !again.empty()));
   expect(again.empty() || retransmits(answered, "106", again));
