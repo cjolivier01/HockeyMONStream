@@ -655,14 +655,15 @@ itself. It sends nothing unless all of this holds:
   and what the kernel handed it as an orphan does; or its process group is
   the application's; or its environment holds the recording's mark, whole.
 
-The first four are errors of the tool's own where they do not hold, raised
-before a signal is sent. A process that shows none of the last three is
-sent nothing, and that is no error: a list can name a process that is
-replacing its program at that moment. So both bounds hold twice, where a
-list is made and again where a signal leaves, and a list that names
-anything else gets it no signal. A group's number alone is not enough
-either: a number that is not that of the application this recorder started
-is refused.
+A number that is no target, the tool's own process or parent, a group that
+is not the application's, and a process or a group of the recording that
+is older than its guard are errors of the tool's own, raised before a
+signal is sent. A process that shows none of the last three is sent
+nothing, and that is no error: a list can name a process that is replacing
+its program at that moment. So both bounds hold twice, where a list is made
+and again where a signal leaves, and a list that names anything else gets
+it no signal. A group's number alone is not enough either: a number that is
+not that of the application this recorder started is refused.
 
 **A recording's mark is the tool's own making**:
 `SESSION_COMPARISON_RECORDING=N.T`, with the recorder's process number for
@@ -729,17 +730,18 @@ did not come to its end, the guard's pipe closes without the word, as a
 dead recorder's does, and the guard ends what is left.
 
 **The test's cases that end processes run only in a process namespace of
-their own.** The recorder, its guard and a sweep end processes by lists the
-tool makes from `/proc`. In a tool that a change has broken, such a list
-can name any process the account has on the machine: under
-`bazel test //...` those are the other tests of the same run. So the test
-looks where it is. In the machine's first process namespace it skips every
-case that starts a recorder, a guard or a sweep, 141 of its 384 cases, and
-says so in a line that names the two commands below.
-What it runs there starts no process that it signals: the reader of
-session files, the table, the normal form, each rule, the comparison, the
-kept recordings, `keep`, the entry point, and the one function for signals
-with what it refuses and with the signal that is delivered to nobody. In a
+their own.** The recorder, its guard and a sweep end processes that they
+find in `/proc`, and what keeps them to a recording's own is the tool's
+code. In a tool that a change has broken, a signal can go to any process the
+account has on the machine: under `bazel test //...` those are the other
+tests of the same run. So the test looks where it is. In the machine's first
+process namespace it skips every case that starts a recorder, a guard or a
+sweep, 146 of its 392 cases, and says so in a line that names the two
+commands below. What it runs there signals no process by a list, and ends
+none but a stand-in it started and holds itself: the reader of session
+files, the table, the normal form, each rule, the comparison, the kept
+recordings, `keep`, the entry point, and the one function for signals with
+what it refuses and with the signal that is delivered to nobody. In a
 process namespace of its own, where `/proc` holds the test and what it
 started and nothing else, it runs every case:
 
@@ -1526,14 +1528,22 @@ way, the item says how.
   guard's sweep signals, and what the recorder signals where it ends the
   orphans the application left, is on a list, is no older than the guard,
   and is the recording's by what the function for signals reads of it. A
-  wrong list alone gets nothing else a signal. What reads a process for the
-  list and for the function alike, its environment, its state and when it
-  started, is one piece of code for both, and the function itself is where
-  the two calls that signal are: a wrong change there can signal a process
-  of the same account that started while the recording ran, and a change of
-  what the two calls are given can signal anything the account may. That is
-  why the test's cases that end processes run in a process namespace of
-  their own, and why the function is short.
+  wrong list alone gets nothing else a signal, and neither does a wrong
+  number where the function is called. 149 single edits of the functions
+  that make a list and 140 of what the function is given at its ten calls
+  were each run through recorders that were killed, told to end and run to
+  their end, beside six processes older than the recording's guard and nine
+  not older, five of those with what is nearly the recording's mark: under
+  none did one of the fifteen get a signal. Nor under any of 56 single
+  edits of the function's own conditions. What reaches further is a change
+  of what its two calls that signal are given: -1 in either is every
+  process the account may signal, and 0 for a group is the tool's own
+  group. Three of six such edits ended the process that ran them, or
+  reached the six older processes. That is why the test's cases that end
+  processes run in a process namespace of their own, and why the function
+  is short. One case reads what the two calls are given from stand-ins for
+  them and sends nothing, so the test fails under such a change wherever it
+  runs, also where it skips the cases that end processes.
 - **A group that is signalled by its number.** The recorder's own interrupt
   and kill of the application's process group, and a session's `signal`
   step, go to the kernel by the group's number. The number is that of the

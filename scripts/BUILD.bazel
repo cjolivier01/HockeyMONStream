@@ -187,7 +187,10 @@ py_test(
     # twelve states of its application. Two to three minutes on an idle desktop. A Jetson beside
     # two builds took over three, and a desktop with twice its threads busy nearly doubles: the
     # fifteen minutes of "long" leave room for both. It is one test and not shards: shards would
-    # start their stand-ins at once on the loaded machine the deadlines are short on.
+    # start their stand-ins at once on the loaded machine the deadlines are short on. The cases
+    # that start a recorder, a guard or a sweep run where the sandbox gives the test a process
+    # namespace of its own. Anywhere else the test skips them, says how to run them, and takes
+    # ten seconds.
     timeout = "long",
     srcs = ["session_comparison.py", "session_comparison_test.py"],
     data = [

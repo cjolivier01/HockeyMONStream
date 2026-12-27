@@ -36,6 +36,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import warnings
 
 import yaml
 
@@ -1279,6 +1280,20 @@ class Language(Files):
                 sessions.compiled(pattern, "here")
             self.assertIn(said, str(refusal.exception))
         self.assertEqual(sessions.compiled("x" * 500, "here").pattern, "x" * 500)
+        # The first and the last printable sign are a pattern's as any between them.
+        self.assertEqual(sessions.compiled("a ~b", "here").pattern, "a ~b")
+        # Where a rule's `{kind}` was filled in, the text as the file has it and the text that is compiled are
+        # both held to be texts, and the bounds are the file's text's.
+        for pattern, written in (("x", 7), (7, "x"), ("x", b"x")):
+            with self.subTest(pattern=pattern, written=written), self.assertRaisesRegex(sessions.Refused, "here: a pattern is a text"):
+                sessions.compiled(pattern, "here", written)
+        self.assertEqual(sessions.compiled("x" * 600, "here", "x{duration}").pattern, "x" * 600)
+        with self.assertRaisesRegex(sessions.Refused, "has at most 500 characters, and this one has 501"):
+            sessions.compiled("x", "here", "y" * 501)
+        # An error of the compiler's that says nothing is told by its name alone.
+        with unittest.mock.patch.object(sessions.re, "compile", side_effect=MemoryError()), self.assertRaises(sessions.Refused) as refusal:
+            sessions.compiled("x", "here")
+        self.assertEqual(str(refusal.exception), "here: the pattern 'x' does not compile: MemoryError")
         # No other place of the tool compiles a pattern it was given: what is compiled elsewhere is the tool's own.
         tree = ast.parse(pathlib.Path(sessions.__file__).read_text())
         elsewhere = []
@@ -3225,6 +3240,10 @@ class Comparison(unittest.TestCase):
         self.write("head/made-up/2")
         status, said = self.compare("base", "head")
         self.assertEqual((status, said.splitlines()), (0, ["session made-up: 3 recordings equal (1 base, 2 head)", summary(3, 3)]))
+        # The command takes the two directories, and says the same with the same status.
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(sessions.main(["compare", str(self.directory / "base"), str(self.directory / "head")]), 0)
+        self.assertEqual(printed.getvalue().splitlines(), said.splitlines())
 
     def test_two_acknowledgements_in_the_other_order_are_named(self):
         self.write("base/made-up/1")
@@ -5006,6 +5025,27 @@ def watch_a_case(descriptor, directory):
         end_what_runs(directory, since, 30.0)
 
 
+class Alarm:
+    """Sends this process SIGVTALRM when a case has run for `seconds`, and again every `seconds` after that until
+    it is cancelled.
+
+    A case whose handler raises at the alarm fails where it hangs. One alarm is not enough: a case goes on
+    after a part of it that failed, and what swallows an error where the alarm falls goes on too.
+    """
+
+    def __init__(self, seconds):
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(seconds,), daemon=True)
+        self._thread.start()
+
+    def _run(self, seconds):
+        while not self._over.wait(seconds):
+            os.kill(os.getpid(), signal.SIGVTALRM)
+
+    def cancel(self):
+        self._over.set()
+
+
 class Watch:
     """A process of this test's beside one case, for a test that is itself killed in the middle of the case.
 
@@ -5106,6 +5146,13 @@ class OneWayOut(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "no signal is sent to .*: a signal goes to one process or to one group, by "
                                                                 "a whole number of 2 or more"):
                             sessions.send(0, since, **{how: target})
+            # 2 is the first number that can be a recording's. Where it is none of this test's own, a process of
+            # that number is read as any other is, and is none of a recording's; as a group it is none a
+            # recording made. Neither is refused for its number.
+            if 2 not in own.values():
+                self.assertIs(sessions.send(0, since, process=2), False)
+                with self.assertRaisesRegex(ValueError, "no signal is sent to the process group 2: no recording of this process made it"):
+                    sessions.send(0, since, group=2)
             for what, target in own.items():
                 with self.subTest(own=what):
                     sessions.MADE.add(target)
@@ -5143,6 +5190,47 @@ class OneWayOut(unittest.TestCase):
         sessions.MADE.add(4194303)
         self.assertIs(sessions.send(0, since, group=4194303), False)
         self.assertIsNone(self.child.poll())
+        # What the kernel is asked is the number the function was given, a process as a process and a group as
+        # a group. It is read here from stand-ins for the kernel's two calls, so nothing is sent: a function that
+        # asks the kernel for another number, as -1 or 0, is seen here before it reaches anything.
+        with unittest.mock.patch.object(sessions.os, "kill") as kill, unittest.mock.patch.object(sessions.os, "killpg") as killpg:
+            self.assertIs(sessions.send(0, since, process=child), True)
+            self.assertIs(sessions.send(0, since, group=child), True)
+        self.assertEqual((kill.call_args_list, killpg.call_args_list), ([unittest.mock.call(child, 0)], [unittest.mock.call(child, 0)]))
+
+    def test_the_group_of_what_started_the_tool_is_refused_where_it_is_a_number_of_its_own(self):
+        # A shell starts a program in its own process group, and that program starts the tool in a session of its
+        # own: the tool's parent is then a process whose group has another number than the process, and the
+        # tool's own group is a third. The group of the parent is refused as the parent is.
+        asks = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nimport session_comparison as tool\n"
+                "parent = os.getppid()\ngroup = os.getpgid(parent)\n"
+                "print(len({os.getpid(), os.getpgrp(), os.getsid(0), parent, group}) == 3 and group >= 2)\n"
+                "for how in ('process', 'group'):\n"
+                "    try:\n        print(tool.send(0, tool.started(os.getpid()), **{how: group}))\n"
+                "    except ValueError as error:\n        print(str(error).replace(str(group), 'G'))\n")
+        between = ("import subprocess, sys\n"
+                   "sys.exit(subprocess.run([sys.executable, '-B', '-c', sys.argv[1], sys.argv[2]], start_new_session=True).returncode)\n")
+        done = subprocess.run(["/bin/sh", "-c", '"$0" -B -c "$1" "$2" "$3"; exit $?', sys.executable, between, asks, str(HERE)],
+                              capture_output=True, text=True, timeout=60, start_new_session=True)
+        refusal = "no signal is sent to G: it is this process, its group, its session, its parent or its parent's group"
+        self.assertEqual((done.returncode, done.stdout.splitlines(), done.stderr), (0, ["True", refusal, refusal], ""))
+
+    def test_the_tools_session_is_refused_where_it_is_a_number_of_its_own(self):
+        # A session's leader starts a program in a process group of its own, and that program starts the tool in
+        # another: the tool's session is then a number that is neither the tool's, nor its group's, nor its
+        # parent's, nor its parent's group's. It is refused as a process and as a group.
+        asks = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nimport session_comparison as tool\n"
+                "session = os.getsid(0)\n"
+                "print(session not in {os.getpid(), os.getpgrp(), os.getppid(), os.getpgid(os.getppid())} and session >= 2)\n"
+                "for how in ('process', 'group'):\n"
+                "    try:\n        print(tool.send(0, tool.started(os.getpid()), **{how: session}))\n"
+                "    except ValueError as error:\n        print(str(error).replace(str(session), 'S'))\n")
+        between = ("import subprocess, sys\n"
+                   "sys.exit(subprocess.run([sys.executable, '-B', '-c', *sys.argv[1:]], process_group=0).returncode)\n")
+        done = subprocess.run([sys.executable, "-B", "-c", between, between, asks, str(HERE)], capture_output=True, text=True, timeout=60,
+                              start_new_session=True)
+        refusal = "no signal is sent to S: it is this process, its group, its session, its parent or its parent's group"
+        self.assertEqual((done.returncode, done.stdout.splitlines(), done.stderr), (0, ["True", refusal, refusal], ""))
 
     def test_a_list_says_where_to_look_and_the_function_reads_the_target_itself(self):
         # A process is signalled when it descends from this one, when its group is one of a running recording's,
@@ -5171,6 +5259,17 @@ class OneWayOut(unittest.TestCase):
         self.addCleanup(lambda: (os.killpg(deeper.pid, signal.SIGKILL), deeper.wait(), deeper.stdout.close()))
         grandchild = int(deeper.stdout.readline())
         self.assertTrue(sessions.descends(grandchild))
+        # A chain of parents that came back to a process it had passed, which the kernel does not make, is
+        # followed once round and is no descent: here the stand-in is said to be its own parent.
+        round_again = [("sleep", ["S", str(child), str(child)])] * 2 + [AssertionError("the chain was followed round again")]
+        with unittest.mock.patch.object(sessions, "stat_of", side_effect=round_again) as read:
+            self.assertIs(sessions.descends(child), False)
+        self.assertEqual(read.call_count, 1)
+        # A stand-in in a process group of its own inside this test's session: its group has a number that its
+        # session does not.
+        member = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], process_group=0)
+        self.addCleanup(lambda: (member.kill(), member.wait()))
+        self.assertEqual((os.getpgid(member.pid), os.getsid(member.pid)), (member.pid, os.getsid(0)))
         with unittest.mock.patch.object(sessions, "descends", return_value=False) as asked:
             # Nothing says that it is the recording's: nothing is sent, and nothing is raised.
             self.assertIs(sessions.send(0, since, process=child), False)
@@ -5178,6 +5277,16 @@ class OneWayOut(unittest.TestCase):
             # Its group is a running recording's.
             sessions.MADE.add(child)
             self.assertIs(sessions.send(0, since, process=child), True)
+            sessions.MADE.clear()
+            # It is of that group by its process group, whatever its session is. And a group is held to the age
+            # of the processes of that group: this one's started before the moment after it.
+            self.assertIs(sessions.send(0, since, process=member.pid), False)
+            sessions.MADE.add(member.pid)
+            self.assertIs(sessions.send(0, since, process=member.pid), True)
+            with self.assertRaisesRegex(ValueError, f"no signal is sent to the process group {member.pid}: the process {member.pid} of it "
+                                                    "started before the recording's guard"):
+                sessions.send(0, sessions.started(member.pid) + 1, group=member.pid)
+            self.assertIs(sessions.send(0, since, group=member.pid), True)
             sessions.MADE.clear()
             # It holds the mark, whole: one that holds nearly the mark does not.
             self.assertIs(sessions.send(0, since, process=marked.pid, mark=good), True)
@@ -5220,6 +5329,11 @@ class OneWayOut(unittest.TestCase):
                                 lambda: sessions.watch(read, mark, 0.1)):
                     with self.assertRaisesRegex(ValueError, "not a recording's mark"):
                         refused()
+                # A sweep refuses it itself, before it asks for a list: here the list would take anything.
+                with unittest.mock.patch.object(sessions, "marked", return_value=set()) as listed, \
+                        self.assertRaisesRegex(ValueError, "not a recording's mark"):
+                    sessions.sweep(mark, None, 0.1, self.since)
+                self.assertEqual(listed.call_count, 0)
                 guard = None
                 try:
                     with self.assertRaisesRegex(ValueError, "not a recording's mark"):
@@ -5291,6 +5405,35 @@ class EntryPoint(Files):
              "end": "status 0", "arguments": ["/build/hstream-cli"], "environment": {}}))
         return directory
 
+    def test_a_command_line_without_what_a_command_needs_is_the_parsers_refusal(self):
+        # No command at all, and a `record` without one of the six things it has to be given: each is the
+        # command line parser's usage and status 2, before a file is read, and none is an error the tool did not
+        # foresee.
+        path = self.directory / "case.yaml"
+        whole = ["record", "--session", str(path), "--cli", NOWHERE, "--state", str(self.directory / "state"),
+                 "--chapters", str(self.directory / "chapter.MP4"), "--work", str(self.directory / "work"), "--out", str(self.directory / "out")]
+        lines = {"a command": []}
+        for needed in ("--session", "--cli", "--state", "--chapters", "--work", "--out"):
+            at = whole.index(needed)
+            lines[needed] = whole[:at] + whole[at + 2:]
+        for missing, line in lines.items():
+            with self.subTest(missing=missing):
+                with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
+                    sessions.main(line)
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertRegex(said.getvalue(), r"\Ausage: .*\n(?:.*\n)*.*: error: the following arguments are required: "
+                                 + ("command" if not line else missing) + r"\n\Z")
+        self.assertEqual(os.listdir(self.directory), [])
+        # The tool's help names each command with what it does.
+        with contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stopped:
+            sessions.main(["--help"])
+        self.assertEqual(stopped.exception.code, 0)
+        said = " ".join(printed.getvalue().split())
+        for does in ("record record a session", "normal print a recording's normal form",
+                     "compare compare the recordings under one directory or two", "schema print what a session file may hold",
+                     "keep keep a recording for the repository, without what names the machine"):
+            self.assertIn(f" {does}", said)
+
     def test_an_error_the_tool_did_not_foresee_is_one_line_and_a_status_of_its_own(self):
         directory = self.made_up("wait /a line/ within 5 s")
         self.assertEqual(self.run_tool("normal", directory)[0], 0)
@@ -5312,11 +5455,18 @@ class EntryPoint(Files):
                 self.assertIn("session_comparison: an error this tool did not foresee: " + said, err.strip().split("\n")[-1])
                 self.assertNotIn("--traceback", err.strip().split("\n")[-1])
         self.assertEqual(sessions.UNFORESEEN, 70)
-        # A long one is cut, and stays one line.
+        # A long one is cut, and stays one line: what it says is whole up to a thousand characters.
         with unittest.mock.patch.object(sessions, "normal_form", side_effect=RuntimeError("x" * 5000)):
             status, _, err = self.run_tool("normal", directory)
         self.assertEqual((status, err.count("\n")), (70, 1))
         self.assertLess(len(err), 1200)
+        begins, ends = "session_comparison: an error this tool did not foresee: ", ". Run it with --traceback before the command to see where\n"
+        for length, said in ((1000, "RuntimeError: " + "x" * 986), (1001, "RuntimeError: " + "x" * 986 + "...")):
+            with unittest.mock.patch.object(sessions, "normal_form", side_effect=RuntimeError("x" * (length - 14))):
+                self.assertEqual(self.run_tool("normal", directory), (70, "", begins + said + ends))
+        for length, said in ((1000, "y" * 1000), (1001, "y" * 1000 + "...")):
+            with unittest.mock.patch.object(sessions, "normal_form", side_effect=sessions.Refused("y" * length)):
+                self.assertEqual(self.run_tool("normal", directory), (2, "", "session_comparison: " + said + "\n"))
         # An interrupt from the keyboard where no recording runs ends the tool as the signal would, in one line.
         with unittest.mock.patch.object(sessions, "normal_form", side_effect=KeyboardInterrupt()):
             self.assertEqual(self.run_tool("normal", directory), (130, "", "session_comparison: interrupted\n"))
@@ -5420,9 +5570,7 @@ class StandIn(unittest.TestCase):
         """Fails the case that is still running after this many seconds."""
         if getattr(self, "alarm", None) is not None:
             self.alarm.cancel()
-        self.alarm = threading.Timer(seconds, os.kill, (os.getpid(), signal.SIGVTALRM))
-        self.alarm.daemon = True
-        self.alarm.start()
+        self.alarm = Alarm(seconds)
         self.addCleanup(self.alarm.cancel)
 
     def hung(self, _number, _frame):
@@ -5911,7 +6059,59 @@ class Recorder(StandIn):
         self.assertIsNone(sessions.there(helper), "the helper outlived the recording")
         self.assertEqual(of_the_games_under(self.directory), [])
         self.assertEqual(self.form((value, target)).sections["end"], ["status 0", "left 1 processes for the recorder to end"])
-        self.assertIn("ended status=0 stopped=0 ", (target / sessions.TIMELINE).read_text())
+        self.assertRegex((target / sessions.TIMELINE).read_text(), r" >> ended status=0 stopped=0 orphans-ended=0 output-complete=1\n\Z")
+
+    def test_what_the_pipe_still_holds_is_waited_for_when_the_application_has_been_ended(self):
+        # A thread of the recorder's reads what the application writes. When the application has been ended the
+        # recorder waits for that thread, so that what the pipe still held is in the recording. Here the pipe is
+        # the case's own, and its last bytes come a moment after the wait began.
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        kept = self.directory / "kept"
+        kept.mkdir()
+        output = sessions.Output(read, kept)
+        self.addCleanup(output.close)
+        os.write(write, b"first\n")
+        self.assertEqual(output.find("^first$", 0, time.monotonic() + 5, lambda: True), (0, None))
+        # An application that has ended may have left lines in the pipe. A wait goes on for a second after the
+        # application was seen to be gone: it finds a line that comes in that second, and says that the
+        # application ended first when the second is over.
+        soon = threading.Timer(0.3, os.write, (write, b"second\n"))
+        soon.start()
+        self.addCleanup(soon.join)
+        self.assertEqual(output.find("^second$", 1, time.monotonic() + 30, lambda: False), (1, None))
+        began = time.monotonic()
+        self.assertEqual(output.find("^never$", 2, time.monotonic() + 30, lambda: False), (None, "ended"))
+        self.assertTrue(1.0 <= time.monotonic() - began < 20, time.monotonic() - began)
+        # Nothing has closed the pipe: the thread reads on, and a wait of no time says so.
+        self.assertIs(output.finish(0.0), False)
+        later = threading.Timer(0.3, lambda: (os.write(write, b"last"), os.close(write)))
+        later.start()
+        self.addCleanup(later.join)
+        began = time.monotonic()
+        self.assertIs(output.finish(5.0), True)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertIsNone(output.failed)
+        # When the wait is over the timeline's file holds every line that was read, before anything closes it.
+        self.assertRegex((kept / sessions.TIMELINE).read_text(), r" << first\n\d+\.\d{6} << second\n\d+\.\d{6} << last\n\Z")
+        output.close()
+        self.assertEqual((kept / sessions.OUTPUT).read_bytes(), b"first\nsecond\nlast")
+        self.assertRegex((kept / sessions.TIMELINE).read_text(),
+                         r"\A\d+\.\d{6} << first\n\d+\.\d{6} << second\n\d+\.\d{6} << last\n\Z")
+
+    def test_the_thread_that_reads_the_output_does_not_keep_the_recorders_process(self):
+        # A process that ends while something still holds the application's output, as what a recorder could not
+        # end does, ends: the thread that reads is not waited for. Here the case holds the pipe.
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        held = self.directory / "held"
+        held.mkdir()
+        reads = ("import pathlib, sys\nsys.path.insert(0, sys.argv[1])\nimport session_comparison as tool\n"
+                 "tool.Output(int(sys.argv[2]), pathlib.Path(sys.argv[3]))\n")
+        reader = subprocess.Popen([sys.executable, "-B", "-c", reads, str(HERE), str(read), str(held)], pass_fds=(read,))
+        self.addCleanup(lambda: (reader.poll() is None and reader.kill(), reader.wait()))
+        self.assertEqual(reader.wait(30), 0)
 
     def test_the_recorders_last_steps_do_not_rest_on_the_recordings_own_files(self):
         # A recording's own files can fail: a full disk refuses the output's file, or a line of the timeline.
@@ -5957,9 +6157,17 @@ class Recorder(StandIn):
             with self.subTest(failed=name):
                 del broken[:]
                 began = time.monotonic()
-                with patch, self.assertRaises(error) as raised:
-                    self.record(self.session(steps, arguments=arguments), grace=1.0)
+                with warnings.catch_warnings(record=True) as warned:
+                    warnings.simplefilter("always")
+                    with patch, unittest.mock.patch.object(sessions.Windows, "close", autospec=True) as closed, \
+                            self.assertRaises(error) as raised:
+                        self.record(self.session(steps, arguments=arguments), grace=1.0)
                 self.assertIn(said, str(raised.exception))
+                # The recorder's windows are closed, last of all, whatever failed before.
+                self.assertEqual(closed.call_count, 1)
+                # And the recorder lets go of no file of the recording that it did not close: the one it had opened
+                # before the other could not be is closed where that failed.
+                self.assertEqual([str(warning.message) for warning in warned if "unclosed file" in str(warning.message)], [])
                 # When the recorder returns nothing of the recording runs: not the application, not its helper,
                 # and no guard; and the application's group is no longer one a signal may go to.
                 self.assertEqual(of_the_case(self.directory.resolve(), self.since), set())
@@ -5989,20 +6197,39 @@ class Recorder(StandIn):
         # recorder's does, and it ends what is left before the recorder says what failed.
         steps = self.PLAY + [{"wait": "^HSTREAM_NEVER", "within": 0.5}, {"exit": 20}]
         arguments = ("--enable-sinks=FAKE", "--stand-in=hang", "--stand-in=leave-session-child")
+        waited, finish = [], sessions.Output.finish
+
+        def finished(output, seconds):
+            waited.append(seconds)
+            return finish(output, seconds)
+
         for failing in ("end_group", "end_orphans"):
             with self.subTest(failing=failing):
                 began = time.monotonic()
-                with unittest.mock.patch.object(sessions, failing, side_effect=ValueError(f"no signal is sent: {failing} failed")), \
-                        unittest.mock.patch.object(sessions.Guard, "done", side_effect=AssertionError("the guard was told done")), \
-                        self.assertRaisesRegex(ValueError, f"no signal is sent: {failing} failed"):
-                    self.record(self.session(steps, arguments=arguments), grace=1.0)
+                del waited[:]
+                with warnings.catch_warnings(record=True) as warned:
+                    warnings.simplefilter("always")
+                    with unittest.mock.patch.object(sessions, failing, side_effect=ValueError(f"no signal is sent: {failing} failed")), \
+                            unittest.mock.patch.object(sessions.Guard, "done", side_effect=AssertionError("the guard was told done")), \
+                            unittest.mock.patch.object(sessions.Output, "finish", finished), \
+                            self.assertRaisesRegex(ValueError, f"no signal is sent: {failing} failed"):
+                        self.record(self.session(steps, arguments=arguments), grace=1.0)
+                # What was not ended may hold the output open, and may run on: neither the output's end nor the
+                # application's status is waited for.
+                self.assertEqual(waited, [0.0])
+                # What the guard ended in the recorder's stead was the recorder's child still, and the recorder
+                # took its status: no process is let go of that was not waited for.
+                self.assertEqual([str(warning.message) for warning in warned if "is still running" in str(warning.message)], [])
                 self.assertEqual(of_the_case(self.directory.resolve(), self.since), set())
                 self.assertEqual((guards(os.getpid()), sessions.MADE), ([], set()))
-                self.assertLess(time.monotonic() - began, 15)
-        # Where both came to their end the guard is told, and sweeps nothing.
-        with unittest.mock.patch.object(sessions.Guard, "leave", side_effect=AssertionError("the guard was left to sweep")):
+                self.assertLess(time.monotonic() - began, 10)
+        # Where both came to their end the guard is told, and sweeps nothing; and the output is waited for.
+        del waited[:]
+        with unittest.mock.patch.object(sessions.Guard, "leave", side_effect=AssertionError("the guard was left to sweep")), \
+                unittest.mock.patch.object(sessions.Output, "finish", finished):
             value, _ = self.record(self.session(steps, arguments=arguments), grace=1.0)
         self.assertEqual((value["end"], value["left"]["processes"]), ("stopped by the recorder", 1))
+        self.assertEqual(waited, [10.0])
 
     def test_a_recorder_that_is_not_handed_orphans_says_so(self):
         # The recorder asks the kernel for the orphans of what it starts. Where the kernel does not agree, what
@@ -6103,7 +6330,11 @@ class Recorder(StandIn):
         self.assertEqual(self.outcomes(value), ["matched", "the application ended first", "not reached"])
         self.assertEqual(value["end"], "signal SIGSEGV")
         self.assertFalse(sessions.complete(value))
-        self.assertIn("ended status=-11 ", (target / sessions.TIMELINE).read_text())
+        # Its status came a moment after its output closed, and the recorder waited for it: it did not stop an
+        # application that was ending by itself.
+        timeline = (target / sessions.TIMELINE).read_text()
+        self.assertIn("ended status=-11 stopped=0 ", timeline)
+        self.assertNotIn("the session did not end the application", timeline)
 
     def test_an_application_that_is_still_dying_of_its_signal_when_it_is_stopped_died_of_that_signal(self):
         # Its output has closed and its status does not come: it is writing its core, which takes a Jetson longer
@@ -6138,6 +6369,15 @@ class Recorder(StandIn):
         lines = self.said(target).split("\n")
         found = [lines[step["line"] - 1] for step in value["steps"][:2]]
         self.assertEqual([line.rsplit(" ", 1)[1] for line in found], ["ready", "running"])
+
+    def test_a_sessions_first_wait_looks_from_the_applications_first_line(self):
+        # A wait looks from the line after the one the wait before it found, and the first wait from the first
+        # line the application prints: here a wait that any line answers.
+        steps = [{"wait": "^.", "within": 20}] + self.PLAY + [{"send": "q"}, {"exit": 20}]
+        value, target = self.record(self.session(steps))
+        self.assertTrue(sessions.complete(value), self.outcomes(value))
+        self.assertEqual(value["steps"][0]["line"], 1)
+        self.assertGreater(value["steps"][1]["line"], 1)
 
     def test_a_session_that_gives_up_on_a_stopped_application_lets_it_end_by_itself(self):
         steps = self.PLAY + [{"signal": "STOP"}, {"wait": "^HSTREAM_NEVER", "within": 0.3}, {"exit": 20}]
@@ -6194,6 +6434,12 @@ class Recorder(StandIn):
         # A group that is gone is signalled all the same, and says so itself: no list is asked first.
         with unittest.mock.patch.object(sessions, "group_processes", side_effect=AssertionError("a list was asked")):
             sessions.end_group(helper.pid, 30.0, self.since)
+            # One that is gone at the first of its two signals is sent no second, and one that goes between
+            # the two is not waited for.
+            for answers in ([False], [True, False]):
+                with unittest.mock.patch.object(sessions, "send", side_effect=answers) as sent:
+                    sessions.end_group(helper.pid, 30.0, self.since)
+                self.assertEqual(sent.call_count, len(answers))
 
     def test_what_the_application_started_in_a_session_of_its_own_does_not_outlive_the_recording(self):
         # A signal to the application's process group does not reach this helper. The kernel hands it to the
@@ -6216,8 +6462,19 @@ class Recorder(StandIn):
                              {"wait": "^HSTREAM_PROCESS_PAUSE status=resumed generation=1$", "within": 20},
                              {"send": "@reset-progress-rate 1"},
                              {"wait": "^HSTREAM_PROGRESS status=reset generation=1 ", "within": 20}, {"send": "q"}, {"exit": 20}]
-        value, target = self.record(self.session(steps))
+        with unittest.mock.patch.object(sessions, "send", wraps=sessions.send) as sent:
+            value, target = self.record(self.session(steps))
         self.assertTrue(sessions.complete(value), self.outcomes(value))
+        # The session's two signals went through the one function for signals, to the application's group, and
+        # so did the recorder's own when the session was over. Each was handed one moment, the recording's
+        # guard's, which is no earlier than this case's own beginning.
+        to_the_group = {"group": value["process"]}
+        self.assertEqual([(call.args[0], call.kwargs) for call in sent.call_args_list][:2],
+                         [(signal.SIGSTOP, to_the_group), (signal.SIGCONT, to_the_group)])
+        self.assertEqual([call.kwargs for call in sent.call_args_list], [to_the_group] * sent.call_count)
+        moments = {call.args[1] for call in sent.call_args_list}
+        self.assertEqual((len(moments), {type(moment) for moment in moments}), (1, {int}))
+        self.assertGreaterEqual(min(moments), self.since)
         timeline = (target / sessions.TIMELINE).read_text().split("\n")
         stopped = next(index for index, line in enumerate(timeline) if ">> step 5 signal STOP" in line)
         resumed = next(index for index, line in enumerate(timeline) if ">> step 7 signal CONT" in line)
@@ -6443,11 +6700,13 @@ class TheGame(StandIn):
                 session["arguments"] = arguments
                 with self.assertRaises(sessions.Refused) as refusal:
                     self.record(session)
-                self.assertIn("the command line names the game", str(refusal.exception))
+                self.assertRegex(str(refusal.exception),
+                                 rf"the command line names the game \[.*\], and the recorder's is {re.escape(sessions.GAME)}\Z")
                 self.assertFalse((self.work / "run/state/stand-in-environment.json").exists(), "an application was started")
         without = self.session([{"exit": 20}], desktop=False, name="clean")
         without.update(game=False, arguments=["--clean", "-g", sessions.GAME])
-        with self.assertRaises(sessions.Refused):
+        with self.assertRaisesRegex(sessions.Refused, rf"the command line names the game \['{re.escape(sessions.GAME)}'\], and the "
+                                                      r"recorder's is none\Z"):
             self.record(without)
         # And one that moves the root the game's name is read under.
         astray = self.session([{"exit": 20}], arguments=("--clean",), desktop=False, name="clean")
@@ -6486,6 +6745,8 @@ class TheGame(StandIn):
         self.assertFalse((target / sessions.OUTPUT).exists())
         self.assertFalse(sessions.complete(value))
         self.assertEqual(value["arguments"], [str(self.cli)])
+        # Nothing was started, so nothing was left for the recorder to end.
+        self.assertEqual((value["process"], value["left"]["processes"]), (None, 0))
 
     def test_the_private_game_is_inside_the_work_directory_whatever_a_link_there_says(self):
         outside = self.directory / "somebodys-games"
@@ -7096,6 +7357,13 @@ class Guarding(unittest.TestCase):
         self.addCleanup(lambda: [(process.poll() is None and process.kill(), process.wait()) for process in self.started])
         self.since = sessions.started(self.start(mark=False).pid)
         self.assertIsInstance(self.since, int)
+        # A case that does not end is a failure, as in the cases that record: a sweep that goes on without end is
+        # stopped where it is, and what the case started is ended by its cleanup.
+
+        def hung(_number, _frame):
+            raise AssertionError("the case did not end in time")
+        self.addCleanup(signal.signal, signal.SIGVTALRM, signal.signal(signal.SIGVTALRM, hung))
+        self.addCleanup(Alarm(120).cancel)
 
     def older(self, mark=True):
         """A stand-in that started before `since` and is stopped: a signal that lets it run shows in its state,
@@ -7203,6 +7471,11 @@ class Guarding(unittest.TestCase):
         mine = sessions.children()
         self.assertEqual((mine[threaded.pid], mine[ended.pid]), ("S", "Z"))
         self.assertEqual(of_the_games_under(work), [threaded.pid])
+        # A task that ends between the listing and the read is passed over, and the next one is read.
+        tasks = os.listdir(f"/proc/{threaded.pid}/task")
+        with unittest.mock.patch.object(sessions.os, "listdir", return_value=["4194303", *tasks]):
+            self.assertEqual(sessions.there(threaded.pid)[1][0], "S")
+            self.assertIn(self.mark.encode(), sessions.environment_of(threaded.pid))
         # A sweep ends it: told to end, it ends, and the one that had ended is no process to count.
         self.assertEqual(sessions.sweep(self.mark, None, 1.0, self.since), 1)
         self.assertEqual(threaded.wait(5), -signal.SIGTERM)
@@ -7307,6 +7580,71 @@ class Guarding(unittest.TestCase):
         # The decoy takes a signal when it is sent one: the cases above saw it get none.
         os.kill(decoy.pid, signal.SIGTERM)
         self.assertFalse(self.untouched(decoy))
+
+    def test_the_bound_of_age_holds_again_where_a_signal_leaves(self):
+        # A list is held to the moment the guard started when it is made. The one function for signals holds
+        # what it is handed to the same moment again: with the lists' bound taken away, by a stand-in that lets
+        # everything through, a process that holds the recording's mark in earnest and is older than the guard
+        # is an error of the tool's own, raised before the process gets any signal.
+        holder, later = self.older(mark=True)
+        self.assertLess(sessions.started(holder.pid), later)
+        with unittest.mock.patch.object(sessions, "not_older", side_effect=lambda processes, since: set(processes)):
+            with self.assertRaisesRegex(ValueError, f"no signal is sent to the process {holder.pid}: it started before"):
+                sessions.sweep(self.mark, None, 0.3, later)
+            self.assertTrue(self.untouched(holder))
+            with unittest.mock.patch.object(sessions, "children", return_value={holder.pid: "T"}), \
+                    self.assertRaisesRegex(ValueError, f"no signal is sent to the process {holder.pid}: it started before"):
+                sessions.end_orphans(set(), 0.3, later)
+            self.assertTrue(self.untouched(holder))
+        # A group that holds such a process is no group to signal, though a recording made it.
+        self.addCleanup(sessions.MADE.clear)
+        sessions.MADE.add(holder.pid)
+        with self.assertRaisesRegex(ValueError, f"no signal is sent to the process group {holder.pid}: the process {holder.pid} of it"):
+            sessions.end_group(holder.pid, 0.3, later)
+        self.assertTrue(self.untouched(holder))
+        sessions.MADE.clear()
+        # With the moment as it is, each of the three ends it: here the sweep.
+        self.assertEqual(sessions.sweep(self.mark, None, 0.3, sessions.started(holder.pid)), 1)
+        self.assertEqual(holder.wait(5), -signal.SIGTERM)
+
+    def test_each_signal_is_handed_the_moment_the_guard_started(self):
+        # The bound of age holds where a signal leaves only if each call hands the guard's moment on, and the
+        # mark where a list went by one. The one function for signals is watched here through a sweep, the
+        # ending of orphans and the ending of a group, each on a stand-in that takes no request to end, so
+        # that every signal of each is sent.
+        def deaf(number):
+            return self.start(preexec_fn=lambda: signal.signal(number, signal.SIG_IGN))
+
+        def handed(sent):
+            return {(call.args[0], call.args[1], tuple(sorted(call.kwargs.items()))) for call in sent.call_args_list}
+
+        ours = deaf(signal.SIGTERM)
+        self.settle()
+        with unittest.mock.patch.object(sessions, "send", wraps=sessions.send) as sent:
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+        self.assertEqual(ours.wait(5), -signal.SIGKILL)
+        self.assertEqual(handed(sent), {(number, self.since, (("mark", self.mark), ("process", ours.pid)))
+                                        for number in (signal.SIGCONT, signal.SIGTERM, signal.SIGKILL)})
+        # What the kernel handed over as an orphan: here a child of the test that is not among the known.
+        orphan = deaf(signal.SIGINT)
+        self.settle()
+        known = set(sessions.children()) - {orphan.pid}
+        with unittest.mock.patch.object(sessions, "send", wraps=sessions.send) as sent:
+            self.assertEqual(sessions.end_orphans(known, 0.3, self.since), 1)
+        self.assertIsNone(sessions.there(orphan.pid))
+        self.assertEqual(handed(sent), {(number, self.since, (("process", orphan.pid),))
+                                        for number in (signal.SIGCONT, signal.SIGINT, signal.SIGKILL)})
+        # A group that a recording made.
+        leader = deaf(signal.SIGINT)
+        self.settle()
+        self.addCleanup(sessions.MADE.clear)
+        sessions.MADE.add(leader.pid)
+        with unittest.mock.patch.object(sessions, "send", wraps=sessions.send) as sent:
+            sessions.end_group(leader.pid, 0.3, self.since)
+        self.assertEqual(leader.wait(5), -signal.SIGKILL)
+        self.assertEqual([(call.args, call.kwargs) for call in sent.call_args_list],
+                         [((number, self.since), {"group": leader.pid})
+                          for number in (signal.SIGCONT, signal.SIGINT, signal.SIGCONT, signal.SIGKILL)])
 
     def test_a_list_that_names_what_is_none_of_the_recordings_gets_it_no_signal(self):
         # A list says where to look. The one function for signals reads of each process itself whether it is the
@@ -7564,9 +7902,12 @@ class Guarding(unittest.TestCase):
             if timeout is not None:
                 raise subprocess.TimeoutExpired("the guard", timeout)
             return really(5)
-        with unittest.mock.patch.object(guard._process, "wait", side_effect=wait):  # pylint: disable=protected-access
+        with unittest.mock.patch.object(guard._process, "wait", side_effect=wait), \
+                unittest.mock.patch.object(sessions, "send", wraps=sessions.send) as sent:  # pylint: disable=protected-access
             guard.done()
         self.assertEqual((waited, guard._process.returncode), ([10.0, None], -signal.SIGKILL))  # pylint: disable=protected-access
+        # The kill is the one function's, of the guard's own number and with the guard's own moment.
+        self.assertEqual(sent.call_args_list, [unittest.mock.call(signal.SIGKILL, guard.since, process=guard.process)])
         self.assertEqual(guards(os.getpid()), [])
 
 

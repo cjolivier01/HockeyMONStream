@@ -3595,31 +3595,50 @@ sessions, and each starts with its own base under a window. Unit 14 has no
 Jetson session.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
-natively on the Jetson, where the Jetson configuration's tests run. Each
-rule of the table, each behaviour of the recorder, each key of a session
-file's schema, each kind of file outside the file's language and each
-session file has a case; everything the table lets through has two kept
-recordings of one build and one session file that show why; and single edits
-fail the test. Of the tool as it is, 791 were made on its syntax tree, one
-for each comparison, condition, raise, call and number on the lines the
-fourth review round changed and on every line of the fifteen functions that
-list, signal or end a recording's processes. Each was run in a process
-namespace of its own, where it sees and can signal only what it started,
-beside two processes older than every guard of the test. They fail the test,
-but 47 that change nothing a case can see, each named by its line in the
-unit's pull request: the length at which a refusal cuts a long text, an
-argument `prctl` does not read, a bound on elapsed time moved between `>`
-and `>=`, the pause of a loop that looks again, a branch that is not
-reached, and a default of the same effect. Under each of the 104 edits of
-the eleven functions that list or signal, the fifteen cases that call those
-functions or kill a recorder or a test in the middle of a recording were run
-whatever failed, and under none did either of the two older processes get a
-signal. The 172 edits of the table as it is, every one a table the reader
-accepts, fail the test too. Of the files as they were in the third round,
-1,322 edits each failed the test: 578 of the tool, 299 of them made on its
-syntax tree and 279 written by hand, 223 of the table, every one a table
-the reader accepts, and 521 of the sixteen session files, beside 138 more
-that the tool refuses to read.
+natively on the Jetson, where the Jetson configuration's tests run. Under
+Bazel on those hosts the test is in no process namespace of its own, so it
+runs the 246 cases that end no process by a list and skips the 146 that
+start a recorder, a guard or a sweep. All 392 run in a process namespace of
+the test's own, and were run so on each of the three hosts: twenty whole
+runs four at a time on the CUDA host, three on the Jetson and six on
+`rocky`, under Python 3.12 and 3.14. Each rule of the table, each behaviour
+of the recorder, each key of a session file's schema, each kind of file
+outside the file's language and each session file has a case; everything the
+table lets through has two kept recordings of one build and one session file
+that show why; and single edits fail the test. Of the tool as it is, 822
+were made on its syntax tree, one for each comparison, condition, raise,
+call and number on the lines the fifth review round changed and on every
+line of the 27 functions and classes that read a file's language, compile a
+pattern, list, signal or end a recording's processes or take the recorder's
+last steps; 140 more change what the one function for signals is handed at
+one of its ten calls, and six what that function's two calls to the kernel
+are given. Each was run in a process namespace of its own, where it sees and
+can signal only what it started, beside two processes older than every guard
+of the test and two more started every third of a second. They fail the
+test, but 43 that change nothing a case can see, each named by its line in
+the unit's pull request: a bound on elapsed time moved between `>` and `>=`,
+the pause of a loop that looks again, a line that an exception takes anyway,
+an argument that is not read, a size or a length that no case can tell, and
+what is refused a step later in the same words or cannot be reached. One of
+the processes beside the test got a signal under one edit, the one that
+hands the kernel -1 for a process: it ended everything in its namespace, and
+the test now fails under it in a case that reads what the kernel is handed
+and sends nothing. The 140, the 56 syntax-tree edits of that function, the
+six, and 149 edits of the functions that make a list of a recording's
+processes were also each run through fifteen recorders that are killed, told
+to end or run to their end, beside six processes older than the recording's
+guard and nine not older. Under none of the 140, the 149 and the 56 did one
+of the fifteen get a signal; three of the six reached processes that were
+none of the recording's, as the page says. The 172 edits of the table as it
+is, every one a table the reader accepts, fail the test too. Of the tool as
+it was in the fourth round, 791 edits on the lines that round changed and on
+every line of the fifteen functions that then listed, signalled or ended a
+recording's processes: 744 failed that round's test and 47 changed nothing a
+case could see. Of the files as they were in the third round, 1,322 edits
+each failed the test: 578 of the tool, 299 of them made on its syntax tree
+and 279 written by hand, 223 of the table, every one a table the reader
+accepts, and 521 of the sixteen session files, beside 138 more that the tool
+refuses to read.
 
 Gate: every NVIDIA deliverable hash-equal to base, on x86 and built natively
 in the Jetson configuration. The row's "Base against base compares equal"
