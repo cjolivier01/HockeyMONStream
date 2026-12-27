@@ -1,0 +1,104 @@
+{
+  "format": 2,
+  "session": {
+    "name": "archive",
+    "sha256": "ce009edeb60d5ad34e5e49bdc0312d1144a9f8413aad0e1e848daa079f53bc49",
+    "description": "An archive: the reference run's command for five seconds, into the 3840x2160 Program archive with the recording's sound. It ends by itself and leaves the working file."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-26T09:01:16Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "ad7e6e18d5c2eaf5d158cd68af4af524b675e23826bd64fb9650332e6fb0be95"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=ENCODE_PROGRAM_4K_FILE",
+    "--options=telemetry.enabled=0",
+    "--start-time=60",
+    "-t",
+    "5"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "1269058"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {},
+  "window_ids": {},
+  "process": 1269059,
+  "steps": [
+    {
+      "step": "wait /^Bounded run: the cameras deliver \\d+ pairs$/ within 300 s",
+      "outcome": "matched",
+      "line": 82,
+      "seconds": 3.361
+    },
+    {
+      "step": "wait /Pipeline running$/ within 300 s",
+      "outcome": "matched",
+      "line": 169,
+      "seconds": 4.901
+    },
+    {
+      "step": "exit within 300 s",
+      "outcome": "ended",
+      "seconds": 10.77
+    }
+  ],
+  "end": "status 0",
+  "told": null,
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "beside": [],
+  "output": [
+    "session",
+    "session/program_4k_output-with-audio.mkv",
+    "session/program_4k_output-with-audio.mkv.hstream-lock"
+  ],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
+}

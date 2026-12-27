@@ -35,6 +35,7 @@
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QSizeGrip>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QSplitter>
 #include <QtWidgets/QTabBar>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QToolButton>
@@ -231,6 +232,78 @@ bool wait_until(const std::function<bool()>& ready, int timeout_ms = 60000) {
     QThread::msleep(20);
   }
   return false;
+}
+
+// A wider dialog shares its width between the preview and the controls by one rule from the moment it
+// opens: each keeps the share the dialog opens with, 1,024 px to 390 px, and the controls never go under
+// their 390 px. A newly opened dialog used to give its first widening wholly to the preview, and shared
+// in proportion only once the preview had been maximized and restored.
+bool wider_dialog_shares_its_width() {
+  CameraExperimentDialog dialog;
+  dialog.show();
+  QCoreApplication::processEvents();
+  auto* controls = widget<QWidget>(dialog, "experimentControlsPanel");
+  auto* splitter = controls ? qobject_cast<QSplitter*>(controls->parentWidget()) : nullptr;
+  auto* focus = widget<QToolButton>(dialog, "maximizeCameraExperimentPreviewButton");
+  if (!splitter || !focus) {
+    std::cerr << "The Camera experiments dialog has no splitter around its controls, or no preview maximize button\n";
+    return false;
+  }
+  const auto panes = [&] {
+    QCoreApplication::processEvents();
+    return splitter->sizes();
+  };
+  // The controls' share of the two panes by the rule, to the pixel Qt rounds to: within two.
+  const auto follows = [](const char* when, const QList<int>& sizes) {
+    const int both = sizes.value(0) + sizes.value(1);
+    const int share = std::max(390, qRound(both * 390.0 / 1414.0));
+    if (sizes.size() == 2 && std::abs(sizes.at(1) - share) <= 2)
+      return true;
+    std::cerr << "Camera experiments, " << when << ": preview " << sizes.value(0) << " px and controls "
+              << sizes.value(1) << " px, where the controls' share of " << both << " px is " << share << " px\n";
+    return false;
+  };
+  const QSize size = dialog.size();
+  const QList<int> opened = panes();
+  if (!follows("as it opens", opened))
+    return false;
+  dialog.resize(size + QSize(100, 0));
+  const QList<int> wider = panes();
+  if (wider.value(0) + wider.value(1) != opened.value(0) + opened.value(1) + 100 ||
+      wider.value(1) - opened.value(1) < 20 || !follows("newly opened and 100 px wider", wider)) {
+    std::cerr << "A newly opened Camera experiments dialog must share its first widening: of 100 px the controls took "
+              << wider.value(1) - opened.value(1) << " and the preview " << wider.value(0) - opened.value(0) << '\n';
+    return false;
+  }
+  // The preview maximized and restored: the widths it had, and the same rule for the next widening.
+  focus->click();
+  if (!wait_until([&] { return !controls->isVisible(); }, 2000)) {
+    std::cerr << "Maximizing the Camera preview did not hide the controls\n";
+    return false;
+  }
+  focus->click();
+  if (!wait_until([&] { return controls->isVisible(); }, 2000) || panes() != wider) {
+    const QList<int> restored = panes();
+    std::cerr << "Restoring the Camera preview must bring back the widths it had: " << restored.value(0) << ", "
+              << restored.value(1) << " where they were " << wider.value(0) << ", " << wider.value(1) << '\n';
+    return false;
+  }
+  dialog.resize(size + QSize(200, 0));
+  const QList<int> widest = panes();
+  if (widest.value(1) - wider.value(1) < 20 ||
+      !follows("200 px wider, after the preview was maximized and restored", widest))
+    return false;
+  // Narrowed to the width it opens with: the widths it opens with, to the pixel a share rounds to.
+  dialog.resize(size);
+  const QList<int> narrowed = panes();
+  if (narrowed.size() != 2 || std::abs(narrowed.at(0) - opened.value(0)) > 1 ||
+      std::abs(narrowed.at(1) - opened.value(1)) > 1) {
+    std::cerr << "Narrowed to its opening width the Camera experiments dialog must have its opening widths: "
+              << narrowed.value(0) << ", " << narrowed.value(1) << " where it opened with " << opened.value(0) << ", "
+              << opened.value(1) << '\n';
+    return false;
+  }
+  return true;
 }
 
 bool apply_trial(CameraExperimentDialog& dialog) {
@@ -2577,6 +2650,8 @@ int main(int argc, char** argv) {
     }
     if (app.arguments().contains("--capture-driver-test"))
       return camera_capture_test::tests() ? 0 : 1;
+    if (app.arguments().contains("--wider-dialog"))
+      return wider_dialog_shares_its_width() ? 0 : 1;
     if (app.arguments().contains("--live-tuning"))
       return live_tuning_preview(app.arguments()) ? 0 : 1;
     if (app.arguments().contains("--save-trial"))
@@ -2588,8 +2663,8 @@ int main(int argc, char** argv) {
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
     return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
-            legacy_source_controls() && control_rows_fit() && controls_explain_themselves() && smoke() &&
-            screenshot_export_inventory() && responsive_worker()
+            legacy_source_controls() && control_rows_fit() && wider_dialog_shares_its_width() &&
+            controls_explain_themselves() && smoke() && screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

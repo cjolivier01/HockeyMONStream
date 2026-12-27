@@ -719,6 +719,19 @@ void WebPreviewSession::SetPlayerDrawingLayers(unsigned layers) {
   paint_->analytics_layers.store(layers, std::memory_order_release);
 }
 
+void WebPreviewSession::BeginProcessPause() {
+  if (!stopped_ && target_)
+    target_->BeginPause();
+}
+
+void WebPreviewSession::FinishProcessPause() {
+  if (stopped_ || !target_)
+    return;
+  GstState state = GST_STATE_NULL;
+  gst_element_get_state(app_.pipeline.pipeline, &state, nullptr, 0);
+  target_->FinishPause(state == GST_STATE_PAUSED);
+}
+
 std::optional<PacketFrame> WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
   const auto& channel = routes_.selected_channel();
   if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))

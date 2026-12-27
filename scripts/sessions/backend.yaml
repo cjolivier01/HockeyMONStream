@@ -1,0 +1,10 @@
+description: >-
+  The backend's name, which the benchmark scripts ask for.
+launch:
+  arguments:
+    - --benchmark-backend
+lines:
+  - match: '^.+$'
+    why: Everything the launch prints is its answer.
+steps:
+  - exit: 120

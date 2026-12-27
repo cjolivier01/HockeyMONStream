@@ -18,6 +18,7 @@
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
@@ -1550,6 +1551,10 @@ for line in sys.stdin:
   }
   static bool previewRenderingLayoutCompacted(HStreamWindow* window) {
     return window->preview_layout_compacted_;
+  }
+  // What a Play and a Stop do to the window's layout, without a pipeline.
+  static void setPreviewRenderingLayout(HStreamWindow* window, bool rendering) {
+    window->setPreviewRenderingLayout(rendering);
   }
   static void selectPreviewTab(HStreamWindow* window, int tab) {
     window->preview_tabs_->setCurrentIndex(tab);
@@ -18343,6 +18348,307 @@ bool test_fresh_stitching_experiments() {
   return true;
 }
 
+// First use of Stitching Experiments is a game whose operator has saved no preset. Adding recordings
+// under Left and Right writes their roles into the game's settings file, and an import that had to copy
+// a recording writes down what it copied: neither is a preset, and a game with one is still refused.
+bool test_first_use_after_imports() {
+  for (const QString& scenario : {QString("explicit-roles"), QString("left-only"), QString("copied-auto")}) {
+    const QString game_name = "experiment-first-open-after-" + scenario;
+    const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+    QTemporaryDir source_root;
+    const QString first_source = QDir(source_root.path()).filePath("first/GX010001.MP4");
+    const QString second_source = QDir(source_root.path()).filePath("second/GX010002.MP4");
+    if (!source_root.isValid() || !QDir().mkpath(game_directory) || !QDir().mkpath(source_root.path() + "/first") ||
+        !QDir().mkpath(source_root.path() + "/second") || !write_fake_video(first_source) ||
+        !write_fake_video(second_source))
+      return false;
+    HStreamWindow window;
+    if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+      return false;
+    window.resize(1440, 1000);
+    window.show();
+    auto* experiments = require_child<QPushButton>(&window, "stitchingExperimentsButton");
+    auto* save = require_child<QPushButton>(&window, "savePresetButton");
+    auto* video_path = require_child<QLineEdit>(&window, "videoPathEdit");
+    auto* add = require_child<QPushButton>(&window, "addVideoButton");
+    auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+    if (!experiments || !save || !video_path || !add || !cp)
+      return false;
+    window.openGame(game_name, false, false);
+    const auto import = [&](const char* role, const QString& path) {
+      activate(require_child<QRadioButton>(&window, role));
+      video_path->setText(path);
+      activate(add);
+    };
+    if (scenario == "copied-auto") {
+      ::setenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY", "1", 1);
+      import("videoRole_auto", first_source);
+      import("videoRole_auto", second_source);
+      ::unsetenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY");
+    } else {
+      import("videoRole_left", first_source);
+      if (scenario == "explicit-roles")
+        import("videoRole_right", second_source);
+    }
+    const QString config_path = game_directory + "/_hockeymon/config.yaml";
+    QFile imported_file(config_path);
+    if (!expect(imported_file.open(QIODevice::ReadOnly), "The import must have written the game's settings file")) {
+      std::cerr << scenario.toStdString() << '\n' << window.logText().toStdString() << '\n';
+      return false;
+    }
+    const QByteArray imported = imported_file.readAll();
+    imported_file.close();
+    // Not const: a key that is not there has no size to ask for in a const document.
+    YAML::Node written = YAML::Load(imported.toStdString());
+    const bool roles = written["hstream_ui"]["video_roles"]["left"].size() == 1 &&
+        written["hstream_ui"]["video_roles"]["right"].size() == (scenario == "explicit-roles" ? 1u : 0u);
+    const bool copies = written["hstream_ui"]["copied_imports"].size() == 2;
+    if (!expect(
+            (scenario == "copied-auto" ? copies : roles) && !written["stitching"].IsDefined() &&
+                !written["hstream_ui"]["stitching_calibration"].IsDefined(),
+            "The import must have written its roles or its copies, and no setting")) {
+      std::cerr << scenario.toStdString() << '\n' << imported.toStdString() << '\n';
+      return false;
+    }
+    cp->setValue(350);
+    QString message;
+    QTimer dismiss_messages;
+    QObject::connect(&dismiss_messages, &QTimer::timeout, [&]() {
+      if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+        message = box->text();
+        box->accept();
+      }
+    });
+    dismiss_messages.start(10);
+    activate(experiments);
+    auto* dialog = window.findChild<QDialog*>("stitchingExperimentDialog");
+    const auto saved_now = [&] {
+      QFile file(config_path);
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    if (scenario == "left-only") {
+      if (!expect(
+              !dialog && message.contains("two source cameras") && saved_now() == imported,
+              "One camera must be asked for the other, with nothing saved"))
+        return false;
+      continue;
+    }
+    if (!expect(
+            dialog && message.isEmpty(),
+            "The first press after an import with nothing saved must open Stitching Experiments")) {
+      std::cerr << scenario.toStdString() << '\n'
+                << message.toStdString() << '\n'
+                << window.logText().toStdString() << '\n';
+      return false;
+    }
+    YAML::Node preset = YAML::Load(saved_now().toStdString());
+    if (!expect(
+            preset["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 350 &&
+                preset["stitching"]["calibration_frame_count"].IsDefined() &&
+                preset["hstream_ui"]["saved_calibration_inputs"].IsMap() &&
+                window.logText().contains("Initialized _hockeymon/config.yaml") && !save->isEnabled(),
+            "The first use must save the displayed settings as the game's first preset and leave nothing to save") ||
+        !expect(
+            scenario == "copied-auto"
+                ? preset["hstream_ui"]["copied_imports"].size() == 2
+                : YAML::Dump(preset["hstream_ui"]["video_roles"]) == YAML::Dump(written["hstream_ui"]["video_roles"]),
+            "The first preset must keep what the import wrote")) {
+      std::cerr << scenario.toStdString() << '\n' << saved_now().toStdString() << '\n';
+      return false;
+    }
+    QPointer<QDialog> closed(dialog);
+    window.close();
+    if (!expect(QTest::qWaitFor([&] { return closed.isNull(); }, 5000), "The experiment dialog must close"))
+      return false;
+    // The game has a preset now: a later unsaved control is refused as for any saved game.
+    const QByteArray first_preset = saved_now();
+    cp->setValue(520);
+    message.clear();
+    activate(experiments);
+    if (!expect(
+            !window.findChild<QDialog*>("stitchingExperimentDialog") && message.contains("Save the current preset") &&
+                saved_now() == first_preset,
+            "A game with a preset must still be refused over unsaved controls, with nothing saved"))
+      return false;
+    if (!expect(window.close() && !window.isVisible(), "The window must close after the refusal"))
+      return false;
+  }
+  return true;
+}
+
+// The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments: the
+// first preset writes the record, a save or a Play that changes an input writes it again, and nothing else
+// does. A selected candidate's frame policy in the settings is not the operator's save.
+bool test_saved_calibration_inputs_record() {
+  const QString game_name = "saved-calibration-inputs";
+  const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+  if (!QDir().mkpath(game_directory) || !write_fake_video(game_directory + "/GX010001.MP4") ||
+      !write_fake_video(game_directory + "/GX010002.MP4"))
+    return false;
+  HStreamWindow window;
+  window.show();
+  window.openGame(game_name, false, false);
+  auto* reference = require_child<QLineEdit>(&window, "stitchFrameTimeEdit");
+  auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+  auto* blend = require_child<QComboBox>(&window, "blendModeCombo");
+  auto* auto_crop = require_child<QCheckBox>(&window, "projectionAutoCropCheck");
+  if (!reference || !cp || !blend || !auto_crop)
+    return false;
+  const std::string config_path = (game_directory + "/_hockeymon/config.yaml").toStdString();
+  const auto saved = [&] { return YAML::LoadFile(config_path); };
+  const auto record = [&] { return YAML::Clone(hm::stitching::RecordedStitchingCalibrationInputs(saved())); };
+  const auto inputs = [&] { return hm::stitching::SavedStitchingCalibrationInputs(saved()); };
+  const auto same = [](const YAML::Node& first, const YAML::Node& second) {
+    return hm::stitching::SameStitchingCalibrationInputs(first, second);
+  };
+  const auto save = [&] {
+    if (HStreamWindowTestAccess::savePreset(&window))
+      return true;
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  };
+  if (!save())
+    return false;
+  const YAML::Node first = record();
+  if (!expect(
+          first.IsDefined() && same(first, inputs()), "The first preset must record the calibration inputs it saves"))
+    return false;
+  // A game that has no recordings yet: its first preset changes no input the window knows of, since
+  // there is no camera whose optics or start could differ, and it is recorded all the same.
+  {
+    const QString empty_name = "saved-calibration-inputs-without-recordings";
+    const QString empty_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(empty_name);
+    if (!QDir().mkpath(empty_directory))
+      return false;
+    HStreamWindow empty;
+    empty.show();
+    empty.openGame(empty_name, false, false);
+    if (!HStreamWindowTestAccess::savePreset(&empty)) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+    const YAML::Node preset = YAML::LoadFile((empty_directory + "/_hockeymon/config.yaml").toStdString());
+    if (!expect(
+            hm::stitching::RecordedStitchingCalibrationInputs(preset).IsDefined() &&
+                same(
+                    hm::stitching::RecordedStitchingCalibrationInputs(preset),
+                    hm::stitching::SavedStitchingCalibrationInputs(preset)),
+            "The first preset of a game without recordings must record the calibration inputs it saves")) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+  }
+  // A setting that is no calibration input, then a review's decision.
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() || !expect(same(record(), first), "A saved blend must leave the record"))
+    return false;
+  const bool cropped = auto_crop->isChecked();
+  auto_crop->setChecked(!cropped);
+  if (!save() ||
+      !expect(
+          saved()["stitching"]["projection_framing"]["auto_crop"].as<bool>(cropped) != cropped && same(record(), first),
+          "A saved crop decision must leave the record"))
+    return false;
+  // A selected candidate's frame policy in the game's settings: its own reference frame and budget, with
+  // the record left as the selection leaves it. The saves and the Play that follow change no input.
+  {
+    YAML::Node selected = saved();
+    selected["stitching"]["stitch_frame_time"] = "00:00:09";
+    selected["hstream_ui"]["stitching_calibration"]["control_points"] = cp->value() + 150;
+    std::ofstream(config_path) << YAML::Dump(selected) << '\n';
+  }
+  HStreamWindowTestAccess::reloadSavedControls(&window);
+  const int selected_points = cp->value();
+  if (!expect(
+          calibration_time(reference) == QTime(0, 0, 9) && !same(inputs(), first),
+          "The window must show the selected candidate's frame policy, which is not what the operator saved"))
+    return false;
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() ||
+      !expect(
+          same(record(), first) && !same(record(), inputs()),
+          "A save of another setting after a selection must leave the operator's record") ||
+      !expect(
+          HStreamWindowTestAccess::prepareStitchingRun(&window) && same(record(), first),
+          "A Play with the selected candidate's settings must leave the operator's record")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  // A calibration input changed by Save Preset, and one changed by a Play without a save.
+  set_calibration_time(reference, QTime(0, 0, 2));
+  if (!save())
+    return false;
+  const YAML::Node after_save = record();
+  if (!expect(
+          !same(after_save, first) && same(after_save, inputs()) &&
+              after_save["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:02",
+          "A saved Reference frame must be recorded with the inputs as saved"))
+    return false;
+  cp->setValue(selected_points + 50);
+  if (!expect(HStreamWindowTestAccess::prepareStitchingRun(&window), "A Play with another budget must be prepared")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  return expect(
+      !same(record(), after_save) && same(record(), inputs()) &&
+          record()["control_points"].as<int>(0) == selected_points + 50,
+      "A Play that changes a calibration input must record the inputs it saves");
+}
+
+// A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
+// window where nothing was folded. Rendering folds every drawer, and that tab's splitter has no layout yet.
+bool test_unshown_preview_tab_drawer() {
+  const auto stitched_drawer = [](bool render, bool open_while_rendering, QList<int>* sizes, bool* open) {
+    HStreamWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = require_child<QTabWidget>(&window, "previewTabs");
+    auto* splitter = require_child<QSplitter>(&window, "stitchedPreviewControlsSplitter");
+    auto* toggle = require_child<QToolButton>(&window, "stitchedControlsToggle");
+    if (!tabs || !splitter || !toggle || tabs->currentIndex() != 0 || !toggle->isChecked())
+      return false;
+    if (render) {
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, true);
+      QApplication::processEvents();
+      if (toggle->isChecked())
+        return false;
+      if (open_while_rendering) {
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+      }
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, false);
+      QApplication::processEvents();
+    }
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    *sizes = splitter->sizes();
+    *open = toggle->isChecked();
+    return true;
+  };
+  QList<int> never_folded, opened_while_rendering, opened_after_rendering;
+  bool open = false;
+  if (!expect(
+          stitched_drawer(false, false, &never_folded, &open) && open && never_folded.size() == 2 &&
+              never_folded.at(0) > never_folded.at(1) && never_folded.at(1) > 0,
+          "The Stitched tab must open with its drawer beside a wider preview"))
+    return false;
+  bool open_during = false, open_after = false;
+  const bool ran = stitched_drawer(true, true, &opened_while_rendering, &open_during) &&
+      stitched_drawer(true, false, &opened_after_rendering, &open_after);
+  const auto text = [](const QList<int>& sizes) { return QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1)); };
+  if (!expect(
+          ran && open_during && open_after && opened_while_rendering == never_folded &&
+              opened_after_rendering == never_folded,
+          "A drawer of a tab first opened during or after rendering must be as wide as one that was never folded")) {
+    std::cerr << "Stitched drawer widths (preview,drawer): never folded " << text(never_folded).toStdString()
+              << "; first opened while rendering " << text(opened_while_rendering).toStdString()
+              << "; first opened after rendering " << text(opened_after_rendering).toStdString() << '\n';
+    return false;
+  }
+  return true;
+}
+
 bool test_preset_reload_with_missing_tracker() {
   const QString game_name = "saved-preset-missing-tracker";
   const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
@@ -28517,7 +28823,11 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_GAME_HISTORY_ONLY"))
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
-    return test_fresh_stitching_experiments() ? 0 : 1;
+    return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
+    return test_saved_calibration_inputs_record() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
+    return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
     return HStreamWindowTestAccess::finishedArchiveWaitsForRotationChecks() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_STILL_ONLY"))
@@ -28827,6 +29137,18 @@ int main(int argc, char** argv) {
       !test_preset_reload_with_missing_generated_tracker() || !test_fresh_stitching_experiments() ||
       !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
+  if (!test_first_use_after_imports()) {
+    std::cerr << "test_first_use_after_imports failed\n";
+    return 1;
+  }
+  if (!test_saved_calibration_inputs_record()) {
+    std::cerr << "test_saved_calibration_inputs_record failed\n";
+    return 1;
+  }
+  if (!test_unshown_preview_tab_drawer()) {
+    std::cerr << "test_unshown_preview_tab_drawer failed\n";
+    return 1;
+  }
   if (!test_nonzero_user_stitch_frame_default(window.gameDirectoryText())) {
     std::cerr << "test_nonzero_user_stitch_frame_default failed\n";
     return 1;

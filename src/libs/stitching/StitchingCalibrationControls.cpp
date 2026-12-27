@@ -204,6 +204,112 @@ bool InvalidateStitchingSourceInputs(YAML::Node& config) {
   return changed;
 }
 
+namespace {
+// Whether a camera record leaves one of its two components to the application. A record without
+// the policy has the selector's older meaning, and a source without either inherits the game's.
+bool automatic_component(const YAML::Node& record, const char* component, bool inherited) {
+  try {
+    const auto policy = at(record, {"camera_automation", component});
+    if (policy.IsScalar())
+      return policy.as<bool>();
+    const auto selector = at(record, {"camera_config"});
+    return selector.IsScalar() ? selector.as<std::string>() == "auto" : inherited;
+  } catch (const YAML::Exception&) {
+    return inherited;
+  }
+}
+
+void copy_input(YAML::Node destination, const YAML::Node& source, const char* key) {
+  const auto value = at(source, {key});
+  if (value.IsDefined())
+    destination[key] = YAML::Clone(value);
+}
+} // namespace
+
+YAML::Node SavedStitchingCalibrationInputs(const YAML::Node& config) {
+  YAML::Node inputs(YAML::NodeType::Map);
+  YAML::Node stitching(YAML::NodeType::Map);
+  const auto saved = at(config, {"stitching"});
+  for (const char* key :
+       {"stitch_frame_time",
+        "sync_method",
+        "calibration_frame_count",
+        "control_point_matcher",
+        "control_point_selection",
+        "control_point_resolution",
+        "control_point_filtering",
+        "mapping_backend",
+        "camera_config",
+        "camera_automation",
+        "input_start_times",
+        "projection",
+        "projection_parameters",
+        "run_autooptimizer",
+        "max_output_width"})
+    copy_input(stitching, saved, key);
+  // Optics are an input where an operator typed them. Where the application derives them, from the
+  // recording or from the solve, a calibration may write other values with no setting saved.
+  const bool automatic_fov = automatic_component(saved, "fov", false);
+  const bool automatic_lens = automatic_component(saved, "lens", false);
+  if (!automatic_fov)
+    copy_input(stitching, saved, "camera_fov");
+  if (!automatic_lens)
+    copy_input(stitching, saved, "input_lens");
+  const auto sources = at(saved, {"input_cameras"});
+  if (sources.IsMap()) {
+    for (const auto& source : sources) {
+      if (!source.first.IsScalar() || !source.second.IsMap())
+        continue;
+      YAML::Node camera(YAML::NodeType::Map);
+      for (const char* key : {"camera_config", "camera_automation", "flip_horizontal", "flip_vertical"})
+        copy_input(camera, source.second, key);
+      if (!automatic_component(source.second, "fov", automatic_fov)) {
+        copy_input(camera, source.second, "horizontal_fov");
+        copy_input(camera, source.second, "vertical_fov");
+      }
+      if (!automatic_component(source.second, "lens", automatic_lens))
+        copy_input(camera, source.second, "input_lens");
+      stitching["input_cameras"][source.first.as<std::string>()] = camera;
+    }
+  }
+  // Of the framing, the choices. The crop, automatic crop and leveling angles are a review's
+  // decisions, and the field of view is a result while Automatic resolves it.
+  const auto framing = at(saved, {"projection_framing"});
+  YAML::Node choices(YAML::NodeType::Map);
+  copy_input(choices, framing, "auto_fov");
+  copy_input(choices, framing, "auto_canvas");
+  bool resolved_fov = false;
+  try {
+    const auto resolved = at(framing, {"auto_fov"});
+    resolved_fov = resolved.IsScalar() && resolved.as<bool>();
+  } catch (const YAML::Exception&) {
+  }
+  if (!resolved_fov)
+    copy_input(choices, framing, "horizontal_fov");
+  stitching["projection_framing"] = choices;
+  inputs["stitching"] = stitching;
+  copy_input(inputs, at(config, {"hstream_ui", "stitching_calibration"}), "control_points");
+  // Sorted keys and no empty map, so that two writers' documents of the same values are the same text.
+  return canonical_guard(inputs);
+}
+
+void RecordSavedStitchingCalibrationInputs(YAML::Node& config) {
+  // Taken before the key exists, so that the record never holds itself.
+  const auto inputs = SavedStitchingCalibrationInputs(config);
+  config["hstream_ui"]["saved_calibration_inputs"] = inputs;
+}
+
+YAML::Node RecordedStitchingCalibrationInputs(const YAML::Node& config) {
+  const auto recorded = at(config, {"hstream_ui", "saved_calibration_inputs"});
+  return recorded.IsMap() ? recorded : YAML::Node(YAML::NodeType::Undefined);
+}
+
+bool SameStitchingCalibrationInputs(const YAML::Node& first, const YAML::Node& second) {
+  if (!first.IsDefined() || !second.IsDefined())
+    return first.IsDefined() == second.IsDefined();
+  return YAML::Dump(canonical_guard(first)) == YAML::Dump(canonical_guard(second));
+}
+
 bool StitchingCalibrationChanges::geometry() const {
   return force || sources || frame_time || sync_method || control_points || frame_count || matcher || backend ||
       camera || projection || parameters || framing || autooptimizer || canvas_required;
