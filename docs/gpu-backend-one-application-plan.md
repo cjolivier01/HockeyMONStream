@@ -248,7 +248,9 @@ hand.
   It is the fourth cut of the four shared files: `PipelineApp.cpp` holds the
   browser's preview session through the abstract class of
   `BrowserSession.h`, a seam of 22 methods, and gets it from that header's
-  factory where it asked NVIDIA's class. NVIDIA's side is the class that was
+  factory where it asked NVIDIA's class. The seam has 24 since the preview
+  sender's pause bracket (`BeginProcessPause`, `FinishProcessPause`).
+  NVIDIA's side is the class that was
   there, which derives from the interface. No AMD side of it exists; a ROCm
   build compiles the header in its test and nothing else of the unit.
 
@@ -6697,6 +6699,13 @@ are NVIDIA's session; `PipelineSeekAdmissionTest.cpp`, which makes NVIDIA's
 session itself; and three tests with their targets,
 `BrowserSessionHeaderTest.cpp`, `BrowserSessionTest.cpp` and
 `BrowserSessionApplicationTest.cpp`.
+
+The counts in this section are the unit's as it was built. The seam has since
+gained two methods, `BeginProcessPause` and `FinishProcessPause`, which
+`pause_web_preview_transport` calls around a process pause's change of the
+pipelines' state: 24 methods and 49 calls. The stand-ins of the header test
+and of the application test define them, and the application test holds what
+a process pause asks of a session and in which order.
 
 **The seam** is one header, `BrowserSession.h`: the abstract class
 `hm::preview::BrowserSession`, with 22 methods and a virtual destructor, and

@@ -14,7 +14,8 @@
 // refuses as stale, without a session, for another session's identity or at another stage; what it answers
 // where no session is held, during a reconstruction and under a session that is not available; that a
 // camera change and a scoreboard change ask the session whether they may run; that stopping a pipeline
-// stops the session; what it answers a rotation's hooks with; and when a seek may run.
+// stops the session; that a process pause tells the session before its pipelines are asked to pause and
+// after, ahead of the paused picture; what it answers a rotation's hooks with; and when a seek may run.
 //
 // The application's test library holds NVIDIA's side of the factory too. The definition below is the
 // program's own and is found first, as the seam functions of application_limit_length_test are. The first
@@ -1032,6 +1033,10 @@ struct PipelineSeekAdmissionTestAccess {
     (void)fixture.application.publish_paused_layout_frame(3);
     g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     expect_equal(joined(), "", "without a session nothing is asked of one");
+    // The two calls around a process pause's change of the pipelines' state have nobody to ask.
+    fixture.application.pause_web_preview_transport(true);
+    fixture.application.pause_web_preview_transport(false);
+    expect_equal(joined(), "", "without a session a process pause asks nothing of one");
     // Stopping a pipeline where no session is held.
     GstElement* pipeline = gst_pipeline_new("never-played");
     fixture.context->pipeline.pipeline = pipeline;
@@ -1043,7 +1048,8 @@ struct PipelineSeekAdmissionTestAccess {
   }
 
   // A session that is held: stopping a pipeline stops it; an overlay state that leaves the sinks alone sets
-  // no overlays; a paused picture without a browser's request is asked for without a sequence.
+  // no overlays; a paused picture without a browser's request is asked for without a sequence; a process
+  // pause tells the session before its pipelines are asked to pause and after, ahead of the paused picture.
   static void CheckStopProducersAndUnnamedPicture(const fs::path& games) {
     PipelineSeekAdmissionTestAccess fixture(games, "held");
     expect(fixture.Prepare().ok(), "a session is prepared");
@@ -1074,6 +1080,33 @@ struct PipelineSeekAdmissionTestAccess {
         joined(),
         "PausedProgramFrame -",
         "a paused picture nobody named is asked of the session without a sequence");
+
+    // The two calls around a process pause's change of the pipelines' state, by themselves.
+    asked.clear();
+    fixture.application.pause_web_preview_transport(true);
+    fixture.application.pause_web_preview_transport(false);
+    expect_equal(
+        joined(),
+        "BeginProcessPause | FinishProcessPause",
+        "a process pause tells the session before its pipelines are asked to pause and after");
+    // And as the command makes them. The pipeline here never played, so none is paused: the session is told
+    // all the same, and the paused picture is asked for behind both calls. The resume asks nothing.
+    pipeline = gst_pipeline_new("never-played");
+    fixture.context->pipeline.pipeline = pipeline;
+    asked.clear();
+    const bool paused = fixture.application.handle_runtime_command_line("process-pause 4");
+    const std::string pause_asked = joined();
+    asked.clear();
+    const bool resumed = fixture.application.handle_runtime_command_line("process-resume 4");
+    const std::string resume_asked = joined();
+    fixture.context->pipeline.pipeline = nullptr;
+    gst_object_unref(pipeline);
+    expect(paused && resumed, "a process pause and its resume are taken");
+    expect_equal(
+        pause_asked,
+        "BeginProcessPause | FinishProcessPause | PausedProgramFrame -",
+        "the command tells the session around the pause and asks for the paused picture after");
+    expect_equal(resume_asked, "", "a process resume asks nothing of the session");
     g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     fixture.application.stage_app_contexts_.clear();
   }
@@ -1100,6 +1133,10 @@ struct PipelineSeekAdmissionTestAccess {
     fixture.application.handle_runtime_command_line(
         "preview-overlays-query {" + identity + ",\"requestId\":\"query-1\"}");
     const std::string rebuilding_query_asked = joined();
+    asked.clear();
+    fixture.application.pause_web_preview_transport(true);
+    fixture.application.pause_web_preview_transport(false);
+    const std::string rebuilding_pause_asked = joined();
     fixture.application.pipeline_recreation_active_.store(false);
 
     session_available = false;
@@ -1115,6 +1152,7 @@ struct PipelineSeekAdmissionTestAccess {
         "during a reconstruction an overlay selection is answered as unavailable: " + rebuilding_reply);
     expect_equal(rebuilding_asked, "", "during a reconstruction a selection asks nothing of the session");
     expect_equal(rebuilding_query_asked, "", "during a reconstruction a query refreshes no status");
+    expect_equal(rebuilding_pause_asked, "", "during a reconstruction a process pause asks nothing of the session");
     expect(
         unavailable_reply.find("\"reason\":\"selectable-preview-unavailable\"") != std::string::npos,
         "a session that is not available answers a selection as unavailable: " + unavailable_reply);
