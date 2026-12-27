@@ -684,6 +684,24 @@ int main() {
               "config_infer_yolov8s_hockey_fp16.yaml",
       "The low-memory FP16 upgrade must follow the catalogued model rather than the default");
 
+  // The profile's other answer: a detector file that is no catalogued model's as shipped, set where
+  // the catalogued one is set. Model preparation has no file for it, so the profile keeps the file
+  // in force and still applies its other settings.
+  for (const char* own : {"detectors/own_detector.yaml", "config_infer_yolov8_hockey_bf16.yaml"}) {
+    hm::Configurator own_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+    YAML::Node own_detector_fixture = memory_profile_fixture();
+    own_detector_fixture["pipeline"]["primary-gie"]["config-file"] = own;
+    hm::ConfiguratorTestAccess::set_config(&own_detector_memory, own_detector_fixture);
+    const bool applied = hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&own_detector_memory, 8 * kGiB).ok();
+    const YAML::Node kept = own_detector_memory.config()["pipeline"]["primary-gie"]["config-file"];
+    const std::string message =
+        std::string("The low-memory profile must keep a detector file it is answered no FP16 file for: ") + own;
+    ok &= expect(
+        applied && kept.IsScalar() && kept.as<std::string>() == own &&
+            own_detector_memory.config()["pipeline"]["hmstitcher"]["num-output-buffers"].as<int>() == 1,
+        message.c_str());
+  }
+
   hm::Configurator custom_engine_memory("", "", hm::Configurator::kUseConfigFileGpu);
   hm::ConfiguratorTestAccess::set_config(&custom_engine_memory, memory_profile_fixture());
   ok &= expect(
