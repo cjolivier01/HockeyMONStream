@@ -6710,7 +6710,7 @@ The application holds the session as
 `std::unique_ptr<hm::preview::BrowserSession>` where it held a
 `std::unique_ptr<hm::preview::WebPreviewSession>`, and `prepare_web_preview`
 asks the factory where it asked the class's static `Prepare`. In the
-application's own files that is one name in `PipelineApp.cpp`, at `:2091`,
+application's own files that is one name in `PipelineApp.cpp`, at `:2131`,
 and three places in `PipelineApp.h`: the member's type and one `#include` in
 place of another. The 47 calls, the 38 tests of the pointer and the two
 `reset()` are the text they were.
@@ -6723,43 +6723,44 @@ that hands `Prepare` its five arguments. The class is `final` because it
 calls three of the 22 on itself (`available`, `selection` and
 `RetireCallbacks`): a final class's calls on itself stay calls of that
 class. `PausedProgramFrame` has no default argument in the interface: a
-virtual function's default is taken from the type the call names, the
-application's one call gives the argument, and the class keeps its own
-default.
+virtual function's default is taken from the type the call names, and the
+application's one call gives the argument. The class's own default, which no
+caller was left to use, went in `e748bbcba`, and no object changed by it:
+the measure's last part has the comparison.
 
 The 22, by what the application asks, with the lines of `PipelineApp.cpp`
-that ask, as they stand since this unit. The lines are held to the file by a
-script that finds each place the member is named; the thread is read from
-the code by hand, and the count under the debugger, below, bears it out for
-the 10 methods a run entered:
+that ask, as they stand at the unit's merge of master. The lines are held to
+the file by a script that finds each place the member is named; the thread
+is read from the code by hand, and the count under the debugger, below,
+bears it out for the 10 methods a run entered:
 
 | Method | What the application asks | Where it asks | Thread, and how often |
 | --- | --- | --- | --- |
-| `ConfigureRinkMiniMap(map, options, reason)` | To draw the rink's map, or to report why there is none | `prepare_web_preview:2117` | The thread that builds the graph: the main thread, or a seek's worker when a browser's seek rebuilds the whole graph. Once a graph |
-| `Attach(reconcile_overlays)` | To install its routes in the graph that now stands and to start signaling | `createPipelines:2059`, `recreate_pipeline_impl:10151` | The same. Once a graph |
-| `Stop()` | To retire signaling and close its routes before the graph is taken down | `createPipelines:1821` and `createMainLoop:3061`, the launch's and the stage's cleanup; `stopPipeline:3279`; `recreate_pipeline_impl:9965` | The main thread, or the thread that rebuilds. Once a graph's end |
-| `selection()` | The channel that is selected, to keep it across a rebuild and to reconcile overlays | `seek_runtime_impl:7458`, `apply_preview_overlay_state:7961`, `recreate_pipeline_impl:9964` | Main context, or a seek's worker. Once a seek, a rebuild or an overlay selection |
-| `identity()` | The run, stage and topology it answers under | 13 places: `web_rotation_block_reason:2131`; `publish_web_preview_capability:2259`, `:2260`, `:2276`, `:2285`, `:2290`, `:2295`; `handle_runtime_command_line:6861`, `:6934`, `:6987`, `:7026`, `:7071`; `handle_element_message:8779` | Main context. Once a command, a published topology or a phase of the scoreboard's selector |
-| `available()` | Whether a route is open | `web_rotation_block_reason:2131`, `handle_runtime_command_line:6861` | Main context. Once a command |
-| `operation()` | The number of the route operation in force | `initialize_web_rotation_controls:2191`, `publish_web_preview_capability:2280` | Main context. Once a rotation command or a published topology |
-| `MutationBlockReason()` | Why a mutation may not run now | `web_rotation_block_reason:2144`; `handle_runtime_command_line:6866`, `:6945`, `:6998`, `:7037` | Main context. Once a command |
-| `Capability(overlays, seek)` | The capability record's text | `publish_web_preview_capability:2274` | Main context. Once a published topology |
-| `SetPlayerDrawingLayers(layers)` | To draw those layers | `publish_web_preview_capability:2284`, `apply_player_drawing_layers:8117` | Main context, or the thread that rebuilds. Once a drawing selection or a graph |
-| `SetOverlays(selection, generation)` | To draw that selection | `apply_preview_overlay_state:8028` | Main context, or a seek's worker when a route is opened there. Once an overlay selection or an opened route |
-| `RefreshOverlayStatus(session)` | To publish the overlays' status again after a query's answer | `handle_runtime_command_line:6874` | Main context. Once a query |
-| `Command(request)` | The reply to a route request | `handle_runtime_command_line:6886` | Main context. Once a request |
-| `RearmRotation(fence)` | To admit only frames of a rotation from here on | `apply_web_rotation_controls:2255` | Main context. Once a rotation command that changes an angle |
-| `PausedProgramFrame(sequence)` | To hold the selected route's packets for a pause, and the picture a browser named | `publish_paused_layout_frame:9869` | Main context. Once a pause or a presented-frame command |
-| `BeginSourceSeek()` | The first of a source seek's four steps | `seek_runtime_impl:7675` | Main context. Once a seek |
-| `RetireCallbacks()` | To retire signaling before a seek that rebuilds the whole graph | `seek_runtime_impl:7679` | Main context. Once such a seek |
-| `source_seek_pending()` | Which of the two seeks is under way | `runtime_seek_recreation_worker:10580` | A seek's worker. Once a seek |
-| `OwnsSourceBridge(pad)` | Whether a source's pad feeds the session itself | `seek_runtime_sources:10361` | A seek's worker. Once a source pad of a seek |
-| `DetachSeekSources()` | The second step | `seek_runtime_sources:10411` | A seek's worker. Once a seek |
-| `AttachSeekSources(identity)` | The third step, with the new topology's identity | `seek_runtime_sources:10550` | A seek's worker. Once a seek |
-| `ResumeSourceSeek()` | The fourth step | `complete_runtime_seek_recreation:10636` | Main context, after the worker has ended. Once a seek |
+| `ConfigureRinkMiniMap(map, options, reason)` | To draw the rink's map, or to report why there is none | `prepare_web_preview:2157` | The thread that builds the graph: the main thread, or a seek's worker when a browser's seek rebuilds the whole graph. Once a graph |
+| `Attach(reconcile_overlays)` | To install its routes in the graph that now stands and to start signaling | `createPipelines:2099`, `recreate_pipeline_impl:10243` | The same. Once a graph |
+| `Stop()` | To retire signaling and close its routes before the graph is taken down | `createPipelines:1861` and `createMainLoop:3101`, the launch's and the stage's cleanup; `stopPipeline:3315`; `recreate_pipeline_impl:10057` | The main thread, or the thread that rebuilds. Once a graph's end |
+| `selection()` | The channel that is selected, to keep it across a rebuild and to reconcile overlays | `seek_runtime_impl:7495`, `apply_preview_overlay_state:7998`, `recreate_pipeline_impl:10056` | Main context, or a seek's worker. Once a seek, a rebuild or an overlay selection |
+| `identity()` | The run, stage and topology it answers under | 13 places: `web_rotation_block_reason:2171`; `publish_web_preview_capability:2299`, `:2300`, `:2316`, `:2325`, `:2330`, `:2335`; `handle_runtime_command_line:6898`, `:6971`, `:7024`, `:7063`, `:7108`; `handle_element_message:8871` | Main context. Once a command, a published topology or a phase of the scoreboard's selector |
+| `available()` | Whether a route is open | `web_rotation_block_reason:2171`, `handle_runtime_command_line:6898` | Main context. Once a command |
+| `operation()` | The number of the route operation in force | `initialize_web_rotation_controls:2231`, `publish_web_preview_capability:2320` | Main context. Once a rotation command or a published topology |
+| `MutationBlockReason()` | Why a mutation may not run now | `web_rotation_block_reason:2184`; `handle_runtime_command_line:6903`, `:6982`, `:7035`, `:7074` | Main context. Once a command |
+| `Capability(overlays, seek)` | The capability record's text | `publish_web_preview_capability:2314` | Main context. Once a published topology |
+| `SetPlayerDrawingLayers(layers)` | To draw those layers | `publish_web_preview_capability:2324`, `apply_player_drawing_layers:8154` | Main context, or the thread that rebuilds. Once a drawing selection or a graph |
+| `SetOverlays(selection, generation)` | To draw that selection | `apply_preview_overlay_state:8065` | Main context, or a seek's worker when a route is opened there. Once an overlay selection or an opened route |
+| `RefreshOverlayStatus(session)` | To publish the overlays' status again once the answer to an overlay query is out, under the identity the query named. A query of another identity than the session's was answered as stale, and the session replays nothing for it | `handle_runtime_command_line:6911` | Main context. Once an overlay query, while a session is held and no graph is being rebuilt |
+| `Command(request)` | The reply to a route request | `handle_runtime_command_line:6923` | Main context. Once a request |
+| `RearmRotation(fence)` | To admit only frames of a rotation from here on | `apply_web_rotation_controls:2295` | Main context. Once a rotation command that changes an angle |
+| `PausedProgramFrame(sequence)` | To hold the selected route's packets for a pause, and the picture a browser named | `publish_paused_layout_frame:9961` | Main context. Once a pause or a presented-frame command |
+| `BeginSourceSeek()` | The first of a source seek's four steps | `seek_runtime_impl:7712` | Main context. Once a seek |
+| `RetireCallbacks()` | To retire signaling before a seek that rebuilds the whole graph | `seek_runtime_impl:7716` | Main context. Once such a seek |
+| `source_seek_pending()` | Which of the two seeks is under way | `runtime_seek_recreation_worker:10672` | A seek's worker. Once a seek |
+| `OwnsSourceBridge(pad)` | Whether a source's pad feeds the session itself | `seek_runtime_sources:10453` | A seek's worker. Once a source pad of a seek |
+| `DetachSeekSources()` | The second step | `seek_runtime_sources:10503` | A seek's worker. Once a seek |
+| `AttachSeekSources(identity)` | The third step, with the new topology's identity | `seek_runtime_sources:10642` | A seek's worker. Once a seek |
+| `ResumeSourceSeek()` | The fourth step | `complete_runtime_seek_recreation:10728` | Main context, after the worker has ended. Once a seek |
 
 `PrepareBrowserSession(app, resolved, identity, retained_selection,
-game_dir)` is asked at `prepare_web_preview:2091`, before the graph is
+game_dir)` is asked at `prepare_web_preview:2131`, before the graph is
 built, once a graph: at the launch and in every rebuild of the whole graph.
 It takes what `Prepare` took: the application's graph, the configuration the
 configurator resolved, the run with the stage and the next topology, the
@@ -6810,12 +6811,13 @@ and one that is.
 - *"No CUDA type is left in `PipelineApp.h`"* (row 14). The session's chain
   is gone: `PipelineApp.h` included `WebPreviewSession.h`, which includes
   `WebPreviewTarget.h`, which includes `PreviewGpuSurface.h`, whose
-  `OwnedSurfaceView` holds a `cudaStream_t`. Two things are left that this
-  unit does not own. `PipelineApp.h` includes `<cuda_runtime_api.h>` itself,
-  in its line 11, which unit 12 takes out with the device's identity. And
-  through `configurator.h` it includes `common/Surface.h` and
+  `OwnedSurfaceView` holds a `cudaStream_t`. The header's own `#include
+  <cuda_runtime_api.h>` was not this unit's: unit 12 took it out with the
+  device's identity, and with both units the header names CUDA nowhere. One
+  thing is left that this unit does not own, and it stays: through
+  `configurator.h` the header includes `common/Surface.h` and
   `common/Status.h`, which take CUDA's headers in an NVIDIA build and HIP's
-  in a ROCm build: those are the portable headers, and they stay.
+  in a ROCm build. Those are the portable headers.
 - *"A factory in place of the static `Prepare`"* (item 5 of the seams'
   interfaces). The application asks the factory in place of `Prepare`. The
   static function is still NVIDIA's class's, and NVIDIA's factory calls it:
@@ -6827,7 +6829,7 @@ and one that is.
 had. The session is made by `prepare_web_preview` before the graph is built;
 attached once the graph stands; stopped before the graph is taken down, in
 four places; and destroyed after the pipeline is gone, by the two
-`web_preview_.reset()` at `:1824` and `:10002` or with the application's
+`web_preview_.reset()` at `:1864` and `:10094` or with the application's
 object. Those lines did not change, so the order did not. What changed is
 how the session is destroyed: through the interface's virtual destructor,
 where the application's file named the class's destructor and `operator
@@ -6877,7 +6879,18 @@ provenance report: the report made again at the head is, byte for byte, the
 report made at the base and the one that is committed.
 
 **The tests.** Three targets of `src/apps/hstream-cli` in the ordinary
-suite. None needs a GPU, a pipeline or recordings.
+suite. None needs a GPU, a pipeline or recordings, which is said of what a
+trace shows and no more. The two NVIDIA-only ones start GStreamer. With
+GStreamer's registry as the account has it, which is how `bazel test` runs a
+test, neither starts a plugin scanner or names an NVIDIA device file, and
+every name either writes is under its own temporary directory (508 for the
+application's test, 0 for NVIDIA's side's). Where there is no registry yet,
+each starts one plugin scanner, which on a host with the device opens
+`/dev/nvidia0` 324 times and `/dev/nvidiactl` 187 times and opens 2 files of
+NVIDIA's compute cache under the account's home for writing;
+`pipeline_seek_admission_test`, which was there before the unit, does the
+same. Until `e56155088` this unit's own jobs gave their tests a cache
+directory of their own, so each of those jobs built a registry.
 
 - `browser_session_header_test`, for both backends, compiles a source that
   includes `BrowserSession.h` first. It does not compile if a CUDA header's
@@ -6885,22 +6898,27 @@ suite. None needs a GPU, a pipeline or recordings.
   if its destructor is not virtual, if a class that overrides the 22 methods
   is still abstract, or if the factory has another signature. It runs one
   check: an object destroyed through the interface is the derived object.
-- `browser_session_test`, NVIDIA-only, is NVIDIA's side without a GPU. The
-  session's target is built on two stand-in elements under the factory names
-  it asks for, as `web_preview_target_reset_test` builds it, and nothing is
-  started. Through the factory it holds `Prepare`'s refusals as `Prepare`
+- `browser_session_test`, NVIDIA-only, is NVIDIA's side. The session's
+  target is built on two stand-in elements under the factory names it asks
+  for, as `web_preview_target_reset_test` builds it, and nothing is started.
+  Through the factory it holds six of `Prepare`'s nine refusals as `Prepare`
   gives them, in its order: a configuration without the preview's settings;
-  a run that is none and a topology of zero; then the sinks: a graph without
-  a WEBRTC sink, a sink without a port, two sinks, another source's sink, a
-  sink behind the demux, and a tiled graph; and that a refused launch leaves
-  the sink without an endpoint. Then, for a session that is made: that it is
-  NVIDIA's class; that the sink was given the target's bin and endpoint; the
-  identity; the channel a rebuilt graph opens on, and the configured one
-  where none was retained; what the session answers through the interface
-  before a graph stands; that `Stop` prints the transport's record once; and
-  that destroying the session through the interface clears the sink's two
-  fields. It does not compile if NVIDIA's class does not derive from the
-  interface or is not `final`.
+  a run that is none and a topology of zero; the sinks' two (a graph without
+  a WEBRTC sink, a sink without a port and a tiled graph; two sinks, another
+  source's sink and a sink behind the demux); a capture plan that does not
+  read; and an encoder without a property the target asks for, which is what
+  the Jetson's encoder gets; and that a refused launch leaves the sink
+  without an endpoint. The last two came with `e56155088`. The other three
+  have no cause a caller can make: the preview's own elements not
+  registering, and the target turning down its frame admission or its first
+  drain. Then, for a session that is made: that it is NVIDIA's class; that
+  the sink was given the target's bin and endpoint; the identity; the
+  channel a rebuilt graph opens on, and the configured one where none was
+  retained; what the session answers through the interface before a graph
+  stands; that `Stop` prints the transport's record once; and that
+  destroying the session through the interface clears the sink's two fields.
+  It does not compile if NVIDIA's class does not derive from the interface
+  or is not `final`.
 - `browser_session_application_test`, NVIDIA-only, is the application with
   another side of the seam: the test defines the factory itself, and its
   session is a stand-in that writes down what it is asked. The application's
@@ -6934,7 +6952,21 @@ suite. None needs a GPU, a pipeline or recordings.
   session's identity; and that a paused picture a browser names is asked of
   the session by its sequence. The cases from the Program graph's capability
   on came with `c5b40c249`, after the sweep's first batch: they are for
-  lines that no test reached and that a case without a graph can. It does
+  lines that no test reached and that a case without a graph can. Eight more
+  came with `e56155088`, after the pull request was opened, 22 in all: what
+  the application answers where no session is held (an overlay selection, an
+  overlay query, a route request, the drawing's layers, a paused picture and
+  a pipeline's stop); that stopping a pipeline stops the session; that an
+  overlay state for the producers alone sets no overlays, and that a paused
+  picture nobody named is asked for without a sequence; that during a
+  reconstruction, and under a session that is not available, an overlay
+  request is answered as unavailable and nothing is set; that a request of
+  the session's identity is stale at another stage; that a camera change and
+  a scoreboard change ask the session whether they may run, the scoreboard's
+  on a stand-in for the cropper, whose position an allowed change sets; that
+  a local seek without a session goes on to the graph; and that the refresh
+  an overlay query asks for comes after its answer and under the query's own
+  identity, for a query of another identity than the session's too. It does
   not compile if `PipelineApp.h` defines NVIDIA's session class, the
   preview's target or the surface view that carries the CUDA stream: each is
   declared there by name only, and the check tells a declared class from a
@@ -6957,20 +6989,23 @@ kinds of edit that section names, in three parts: the statement of
 `PipelineApp.cpp` that makes the session and NVIDIA's factory, with integers
 and characters changed too; the 72 other lines of `PipelineApp.cpp` that
 name the session; and what NVIDIA's side's test reaches of
-`WebPreviewSession.cpp` without a GPU, which is the constructor, `Prepare`,
-`Stop` and the destructor. That is 379 mutants. The script's kinds edit no
-argument of a call, no value of a function's last `return`, no include and
-no keyword of a declaration, and the unit's own lines are a forwarding
-`return`, one call's arguments, three includes and a class's head: the
-script makes no mutant of NVIDIA's factory. So a second list of 15 was made
-by hand in the same minute, each with what was expected to fail it written
-beside it: the factory's and the application's arguments exchanged, emptied
-and changed; a factory that never asks `Prepare`, and one that stops the
-session it made; NVIDIA's header included by the application's again; a CUDA
-header in the interface's; a destructor that is not virtual; a class that is
-not `final`; a twenty-third method. Each mutant was built on `ripper`, which
-builds NVIDIA's configuration and has no NVIDIA device. The script's list
-ran against 5 tests: `browser_session_test`,
+`WebPreviewSession.cpp` on its stand-ins, which is the constructor,
+`Prepare`, `Stop` and the destructor. That is 379 mutants. The script's
+kinds edit no argument of a call, no value of a function's last `return`, no
+include and no keyword of a declaration, and the unit's own lines are a
+forwarding `return`, one call's arguments, three includes and a class's
+head: the script makes no mutant of NVIDIA's factory. So a second list of 15
+was made by hand in the same minute, each with what was expected to fail it
+written beside it: the factory's and the application's arguments exchanged,
+emptied and changed; a factory that never asks `Prepare`, and one that stops
+the session it made; NVIDIA's header included by the application's again; a
+CUDA header in the interface's; a destructor that is not virtual; a class
+that is not `final`; a twenty-third method. Each mutant was built and run on
+`ripper`. The tests it ran are on stand-ins, and none plays a graph. That
+host has an NVIDIA device, which a test's plugin scanner opens when it has a
+registry to build; the first run's container left the device's files
+reachable, and whether a scanner ran there was not recorded. The script's
+list ran against 5 tests: `browser_session_test`,
 `browser_session_application_test` and the three tests of the application
 that were there (`pipeline_seek_admission_test`,
 `pipeline_tone_controls_test`, `pipeline_scoreboard_corners_test`). The
@@ -6988,102 +7023,122 @@ tree first in the same way.
 | Do not build | 0 | 7 | 0 | 5 |
 | Fail a test | 7 | 106 | 89 | 9 |
 | Pass every test, with the bytes of the unedited build | 0 | 0 | 0 | 0 |
-| Pass every test | 0 | 95 | 75 | 1 |
+| Pass every test in the first run | 0 | 95 | 75 | 1 |
+| Still pass every test after the second run | 0 | 69 | 71 | 1, and 5 of the second list's 7 |
 
 The script's list ran at two commits. Its first 70 mutants ran at
 `1d13f8683`: 21 failed a test or did not build, and 49 passed every test, on
-lines the tests did not reach. Where a case without a graph can reach such a
-line the case was written, which is `c5b40c249`. The 49 ran once more at
-that commit, where 26 of them fail a test and 23 still pass, and the other
-309 ran there for the first time. So 21 results are of `1d13f8683`, each of
-a mutant that fails a test or does not build there, and 358 are of
-`c5b40c249`, which adds cases and changes no other. The runner takes its
-lock in turns, and a mutant that passed every test in one turn ran again in
-the next: 163 ran more than once at one commit, each time with the same
-outcome. In all 202 of the 379 fail a test, 7 do not build and 170 pass
-every test. None of them has the bytes of the unedited build, and none ended
-in an error or ran out of its time. Of the list by hand 9 fail a test, 5 do
-not build and 1 passes every test, as was written beside it beforehand: the
-game's directory, below. Four of the 5 stop at the assertion or the stand-in
-made for them. The fifth, a CUDA header named in the interface's header,
-stops earlier than the header's test's `#error`: that test's target has no
-CUDA include path, so the header is not found. No edit reaches the `#error`,
-which is for a target that has such a path. One of the 9 first ended the
-application's test by an exception no case caught; `6089818af` made that a
-failed expectation, and the edit ran again there. A mutant that fails is one
-that some test tells from the code. One that passes every test is told from
-the unedited build by the bytes of the application's test library, which
-holds the objects of both sources and which the tests load.
+lines the tests did not reach. Cases without a graph were then written for
+such lines, which is `c5b40c249`; they were not all that such a case can
+reach, as the second run below shows. The 49 ran once more at that commit,
+where 26 of them fail a test and 23 still pass, and the other 309 ran there
+for the first time. So 21 results are of `1d13f8683`, each of a mutant that
+fails a test or does not build there, and 358 are of `c5b40c249`, which adds
+cases and changes no other. The runner takes its lock in turns, and a mutant
+that passed every test in one turn ran again in the next: 163 ran more than
+once at one commit, each time with the same outcome. In all 202 of the 379
+fail a test, 7 do not build and 170 pass every test. None of them has the
+bytes of the unedited build, and none ended in an error or ran out of its
+time. Of the list by hand 9 fail a test, 5 do not build and 1 passes every
+test, as was written beside it beforehand: the game's directory, below. Four
+of the 5 stop at the assertion or the stand-in made for them. The fifth, a
+CUDA header named in the interface's header, stops earlier than the header's
+test's `#error`: that test's target has no CUDA include path, so the header
+is not found. No edit reaches the `#error`, which is for a target that has
+such a path. One of the 9 first ended the application's test by an exception
+no case caught; `6089818af` made that a failed expectation, and the edit ran
+again there. A mutant that fails is one that some test tells from the code.
+One that passes every test is told from the unedited build by the bytes of
+the application's test library, which holds the objects of both sources and
+which the tests load.
 
-**What no check holds.** The sweep's mutants that pass every test, by the
-lines they edit, as the two files stand since this unit; the text of each of
-these lines is the text it had before the unit, which changed the type of
-the pointer they name. Each entry says what the lines are and what it would
-take to tell a mutant there from the code.
+The second run. After the pull request was opened the tests gained cases,
+which is `e56155088`, and the 170 mutants that had passed every test ran
+once more at that commit, this time with no GPU's device file in the
+container: 30 fail a test now, 26 in the application's file and 4 in
+NVIDIA's session's, and 140 still pass. So of the script's 379, 232 fail a
+test, 7 do not build and 140 pass every test, each result of `1d13f8683`, of
+`c5b40c249` or of `e56155088`, where each later commit adds cases and
+changes no other. A second list by hand ran at the same commit: 7 edits of
+kinds the script does not make, a return value, an argument and the order of
+two statements. 2 fail the new cases: an overlay query's refresh under the
+session's own identity where the query's is due, and the refresh before the
+query's answer. The other 5 pass every test and are named below. The sources
+the lists edit and the headers they read are at `e56155088` the blobs the
+lists were made of; the commit after it changes one of those headers in a
+comment and another in a default argument, and no object, as the measure's
+last part shows.
 
-In the application's file, 95 on 48 lines:
+**What no check holds.** The sweep's mutants that still pass every test, by
+the lines they edit, as the two files stand at the branch's head; the text
+of each of these lines is the text it had before the unit, which changed the
+type of the pointer they name. Each entry says what the lines are and what
+it would take to tell a mutant there from the code.
 
-- *The start and the stop of a graph* (11 mutants; `:1820`, `:2057` to
-  `:2058`, `:3058` to `:3061`, `:3278` to `:3279`). The session's `Stop` in
-  the cleanup that `createPipelines` leaves for a graph that fails part-way,
-  `Attach` once the graph stands, and `Stop` in the main loop's cleanup and
-  in `stopPipeline`. Each takes a pipeline that is being built or stands.
-  Every recording and every teardown with the browser's session goes through
-  `Attach` and `Stop` at both sides.
-- *The rotation's transaction and record* (8; `:2182`, `:2191`, `:2276` to
-  `:2280`, `:2295`). The transaction that the capability makes for a
+In the application's file, 69 on 33 lines:
+
+- *The start and the stop of a graph* (8 mutants; `:1860`, `:2097` to
+  `:2098`, `:3098` to `:3101`). The test of the pointer in the cleanup that
+  `createPipelines` leaves for a launch that fails part-way, `Attach` once
+  the graph stands, and `Stop` in the main loop's cleanup. `Attach` and the
+  main loop take a pipeline that is being built or stands, and every
+  recording and every teardown with the browser's session goes through them
+  at both sides. The first is the cleanup of a launch that fails where no
+  session is held: a case could reach it without a graph, and none does.
+- *The rotation's transaction and record* (8; `:2222`, `:2231`, `:2316` to
+  `:2320`, `:2335`). The transaction that the capability makes for a
   rotation, the operation that its callback asks the session for, and the
   fields of its record, `HSTREAM_WEB_ROTATION_CONTROLS`: the capability's
   case reads the records of the drawing, the camera controls and the
-  scoreboard, and not the rotation's. One more is a field of the
-  scoreboard's request that its record does not hold. Each recording of
-  `browser-preview` holds the rotation's record, equal at both sides; a
-  rotation asks the callback in none.
-- *The progress record* (7; `:5031`). `perf_cb` prints `HSTREAM_PROGRESS`
+  scoreboard, and not the rotation's, which is printed only where a stitcher
+  stands. One more is a field of the scoreboard's request that its record
+  does not hold. Each recording of `browser-preview` holds the rotation's
+  record, equal at both sides; a rotation asks the callback in none.
+- *The progress record* (7; `:5068`). `perf_cb` prints `HSTREAM_PROGRESS`
   for a desktop or a browser's session once a measurement interval of a
   running pipeline. The recordings hold the record at both sides.
-- *Commands* (19; `:6861`, `:6866` to `:6869`, `:6873`, `:6885`, `:6934`,
-  `:6945`, `:6987`, `:6998`, `:7026`, `:7071`). The overlay request and the
-  route request where there is no session, during a reconstruction, or under
-  a session that is not available; a camera, scoreboard, drawing or seek
-  request with the session's own identity at a stage that is not the
-  application's; and the session's reason against a camera or a scoreboard
-  change, which is asked only once Program's controls and scoreboard stand.
-  A case could reach all but the last without a graph, and none does: the
-  cases send these commands under a session that is available, at the
-  application's stage.
-- *Overlays and drawing* (9; `:7903`, `:7930`, `:7961`, `:8027`, `:8116`).
-  What tells a session from none where a desktop's channels or sinks stand
-  beside it or in its place, an overlay selection that leaves the sinks
-  alone, and the drawing's layers where there is no session. The cases apply
-  a selection and the layers to a session with no desktop channel.
-- *A bus message and the paused picture* (4; `:8770`, `:9867` to `:9869`).
-  The selector's phase from an element of no context or of a stage without
-  contexts, and a paused picture with no session or with no request. The
-  cases send the message from the active stage's context and ask for the
-  picture under a session, with a request.
-- *The seek* (24; `:7458`, `:7670`, `:10361`, `:10410`, `:10549`, `:10580`,
-  `:10635`). The admission's test of the session where there is none, and a
-  seek that replaces the sources: the test of the pointer before its first
-  step, the session's bridges, the worker's test of a pending source seek
-  and the completion. Each recording of `browser-seek` and each teardown
-  that stops during a seek goes through that seek at both sides.
-- *A rebuild* (13; `:7679`, `:9963` to `:9965`, `:10002`, `:10130`,
-  `:10149`). `RetireCallbacks` in the branch of a seek that rebuilds the
+- *Commands* (2; `:6906`, `:6982`). The test of the pointer inside the
+  callback that applies an overlay selection, which runs only where a
+  session is held: with it and without it the program does the same. And the
+  session's reason against a camera change, where the session allows the
+  change: that goes on to the tracker's element. A case with a stand-in for
+  it, as the scoreboard's case has for the cropper, could reach it, and none
+  does.
+- *Overlays and drawing* (6; `:7940`, `:7967`, `:7998`, `:8064`). What tells
+  a session from none where a desktop's channels or sinks stand in its
+  place: the two early returns, the channel that is read for the producers
+  and the sinks' overlays, each on a path with a desktop preview and no
+  session. The tests have no desktop channel and no sink. One of the 6, the
+  first return made never to be taken, is the same program: without a
+  session and without a channel the second return gives the same answer.
+- *A bus message* (2; `:8862`). Two operands of the test that the selector's
+  phase comes from the active stage's own graph. The context: no graph's
+  context equals one that is null, so the program is the same without the
+  test. And the stage's place among the stages, whose removal reads past the
+  map's end where the stage has no graph, which the case's run does not
+  show.
+- *The seek* (23; `:7707`, `:10453`, `:10502`, `:10641`, `:10672`,
+  `:10727`). A seek that replaces the sources: the test of the pointer
+  before its first step, the session's bridges, the worker's test of a
+  pending source seek and the completion. Each recording of `browser-seek`
+  and each teardown that stops during a seek goes through that seek at both
+  sides.
+- *A rebuild* (13; `:7716`, `:10055` to `:10057`, `:10094`, `:10222`,
+  `:10241`). `RetireCallbacks` in the branch of a seek that rebuilds the
   whole graph, and `recreate_pipeline_impl`, which keeps the selection,
   stops and destroys the session and attaches the next one. No test rebuilds
   a graph, and no recording or teardown does under a browser's session:
   `browser-seek` replaces the sources and keeps the graph.
 
-In NVIDIA's session's file, 75 on 47 lines of `Prepare`, `Stop` and the
+In NVIDIA's session's file, 71 on 44 lines of `Prepare`, `Stop` and the
 destructor, which the unit does not change:
 
-- *`Prepare`* (56; `:272` to `:273`, `:278` to `:298`, `:316`, `:324` to
-  `:335`, `:339` to `:341`, `:345` to `:346`, `:351`). Refusals that the
-  test's gates and stand-in target never give (gates that do not register, a
-  target that is not made, a frame admission or a disconnected drain that is
-  refused), and the process's capture plan, which no test sets. What the
-  painter is told (the game's directory, the identity, the invalidation, the
+- *`Prepare`* (52; `:272` to `:273`, `:278` to `:283`, `:287` to `:298`,
+  `:316`, `:326` to `:335`, `:339` to `:341`, `:345` to `:346`, `:351`). The
+  three refusals that no caller can cause (gates that do not register, a
+  frame admission or a disconnected drain that is refused), and a capture
+  plan that reads and holds requests, which no test sets. What the painter
+  is told (the game's directory, the identity, the invalidation, the
   reference sizes and the analytics' layers), what the target is named and
   its STUN server, which show in a painted frame, in the stream and in a
   peer's connection. The two functions that admit a frame, and the selection
@@ -7111,7 +7166,15 @@ Beside the sweep's:
   recording of `browser-preview`, at both sides, has the mask's artifact
   `ready`, which an empty directory does not give. The edit itself was not
   run on the GPU: a single edit runs in a container, and the device's files
-  are writable from one.
+  were writable from one.
+- *Five edits by hand around a graph.* NVIDIA's `operation()` answering 0
+  and its `source_seek_pending()` answering no; the launch's cleanup
+  destroying the pipeline before it stops the session; a rebuild stopping
+  the session before it reads the selection; and a seek handing the session
+  the current topology where the next is due. Each passes every test: no
+  test has a route operation, a pending source seek, a pipeline at that
+  cleanup, a rebuild or a replacement of sources. The recordings and the
+  teardowns go through each of them at both sides.
 - *NVIDIA's class around a graph.* `Attach`, the four steps of a source seek
   and `RearmRotation` are asked of NVIDIA's class by no test: they take a
   pipeline on the GPU. The two browser sessions and the teardown runs go
@@ -7128,9 +7191,10 @@ Beside the sweep's:
 - *The desktop's sessions.* The tool's three desktop sessions need a
   display. They make no browser session.
 - *The Jetson.* No browser session runs there at either side, so of the seam
-  its hardware shows the refusal alone. That the Jetson's program is the
-  change the x86-64 one is rests on the comparison by symbol, on the layouts
-  and on the seven tests that run natively.
+  its hardware shows the refusal alone; since `e56155088` a test gives that
+  refusal on every host, with a stand-in encoder that lacks the property.
+  That the Jetson's program is the change the x86-64 one is rests on the
+  comparison by symbol, on the layouts and on the tests that run natively.
 - *The manual targets.* Of the targets tagged `manual`, 16 depend on the
   unit's files. The 5 in C++ were built and compared with the rest, one of
   which links at neither side, and three of them, hardware tests of the
@@ -7142,13 +7206,16 @@ Beside the sweep's:
   application without a browser's session, as 11 of the tool's sessions do.
   None of the 11 was run.
 
-**Measure.** Two pairs of commits. The gate ran on the branch as it stood on
-unit 11's head: the base `75dbcbf68`, which is that head, `8c8d15ddc`, with
-master `044779980`, and the head `81a75af65`. Master then took unit 11 as
-`1f0578aa7`, the branch took master in one merge, `771caddcf`, and what is
-compiled was compared once more at that pair, master against the merge,
-which is the change as it stands on master. The commits between are the
-unit's: `627d616fd` is the code; `81a75af65` adds the three tests,
+**Measure.** Three pairs of commits. The gate ran on the branch as it stood
+on unit 11's head: the base `75dbcbf68`, which is that head, `8c8d15ddc`,
+with master `044779980`, and the head `81a75af65`. Master then took unit 11
+as `1f0578aa7`, the branch took master in one merge, `771caddcf`, and what
+is compiled was compared once more at that pair, master against the merge:
+that is "the pair on master" in what follows. Later the branch gained two
+commits and took master a second time, `2e66a00b8`, in the merge
+`7477fff47`; what that third pair is measured by is this measure's last
+part, and everything before it is of the first two. The commits between are
+the unit's: `627d616fd` is the code; `81a75af65` adds the three tests,
 `1d13f8683` three compile-time checks to two of them, `6089818af` makes a
 case of the application's test that throws a failed expectation, and
 `c5b40c249` adds cases to that test. The sources of the application are the
@@ -7238,29 +7305,38 @@ the reference run with the application's own CPU time beside it.
   deleting destructor, and 2 instances for `absl::Status` itself, which the
   factory's result is made from. That is the proof that no statement but the
   two the unit names changed.
-- *By symbol, optimised*, which is what is built for use. On x86-64 78 of
-  1,200 functions differ and 12 are only at the head; on the Jetson 63 of
-  1,059, 1 only at the base and 10 only at the head. Of the 78 symbols on
-  x86-64, 2 are `prepare_web_preview` and its cold part; 24 are of the
-  functions that call the session, cold parts and lambdas among them: they
-  call through the table where they named a method; 1 is `perf_cb`, which
-  names the member; 3 are of the application's constructor and destructor;
-  37 are NVIDIA's session's, 25 of them the same but for numbers 8 higher; 1
-  is the session's painter; and 10 are unedited. On the Jetson the seven
-  classes hold 1, 18, 0, 4, 35, 1 and 4. 21 of the 78 on x86-64 have the
-  same instructions unoptimised, and 15 of the Jetson's 63: there the unit
-  changed no token and GCC, which decides for a whole file what it inlines,
-  clones and splits, decided otherwise in a file whose class now has a
-  table. The 10 unedited on x86-64 are `inspect_element_properties_runtime`,
-  one lambda of `configure_source_preview_sinks` with its cold part,
+- *By symbol, optimised*, which is what is built for use. On x86-64, in
+  `ripper`'s build, 78 of 1,200 functions differ and 12 are only at the
+  head; on the Jetson 63 of 1,059, 1 only at the base and 10 only at the
+  head. Of the 78 symbols on x86-64, 2 are `prepare_web_preview` and its
+  cold part; 24 are of the functions that call the session, cold parts and
+  lambdas among them: they call through the table where they named a method;
+  1 is `perf_cb`, which names the member; 3 are of the application's
+  constructor and destructor; 37 are NVIDIA's session's, 25 of them the same
+  but for numbers 8 higher; 1 is the session's painter; and 10 are unedited.
+  On the Jetson the seven classes hold 1, 18, 0, 4, 35, 1 and 4. 21 of the
+  78 on x86-64 have the same instructions unoptimised, and 15 of the
+  Jetson's 63: there the unit changed no token and GCC, which decides for a
+  whole file what it inlines, clones and splits, decided otherwise in a file
+  whose class now has a table. The 10 unedited on x86-64 are
+  `inspect_element_properties_runtime`, one lambda of
+  `configure_source_preview_sinks` with its cold part,
   `is_preview_overlay_command`, `configure_rink_mask_preparation_pipeline`,
   yaml-cpp's `node::mark_defined` and the two symbols each of two
   destructors of `absl::StatusOr`'s data. The Jetson's 4 are among them.
-  Each answers a command or runs at a launch, and none runs for a frame. One
-  function that runs for every frame differs, and it is unedited: the
-  session's painter, `PaintState::Paint`, 4,175 bytes at the base and 4,228
-  at the head on x86-64, 3,144 and 3,176 on the Jetson. It is a member of a
-  type nested in the session's class and names no member of the session; its
+  Each answers a command or runs at a launch, and none runs for a frame.
+  Those lists are of `ripper`'s build. The programs that were timed and
+  recorded are `monster`'s own build of the same commits, where GCC decided
+  otherwise in places: 79 of 1,200 functions differ there and 12 are only at
+  the head; `perf_cb` is the same instructions; and 12 unedited ones differ,
+  the ones above and two more, `check_for_interrupt`,
+  `inspect_pipeline_graph_runtime`: a timer of 400 ms in the main loop, and
+  the answer to an inspection of the graph. In that build too none of them
+  runs for a frame. One function that runs for every frame differs, and it
+  is unedited: the session's painter, `PaintState::Paint`, 4,175 bytes at
+  the base and 4,228 at the head on x86-64, in `ripper`'s build and in
+  `monster`'s alike, 3,144 and 3,176 on the Jetson. It is a member of a type
+  nested in the session's class and names no member of the session; its
   instructions are the same unoptimised. Optimised, on x86-64, it destroys
   two strings of the artifact's report in line where the base calls their
   destructor, and keeps other values in registers. The reference run with a
@@ -7512,14 +7588,111 @@ the reference run with the application's own CPU time beside it.
   443 and 446 tests, 443 with the same status; and at `c5b40c249` no action
   of the ROCm build ran again.
 
+**After the pull request was opened: two commits, and master a second
+time.** `e56155088` changes the two NVIDIA-only tests alone: eight more
+cases of the application's test, two more refusals in NVIDIA's side's, and
+what each test's head says of a GPU. `e748bbcba` changes what
+`BrowserSession.h` says of `RefreshOverlayStatus`, takes the default
+argument off `WebPreviewSession::PausedProgramFrame` and words two comments
+of the build file. Neither changes an object but the two tests'. The x86-64
+snapshot at `e748bbcba` against the one at the head before the two, in one
+root on `ripper`: 9,117 of 9,138 outputs are the same bytes, and the 21 that
+differ are the two tests' objects, their programs and 17 result files of the
+7 tests that ran in that root. The two tests' objects are the same bytes at
+the first of the two commits and at the second, in 6 builds: the second
+commit changes no object at all.
+
+Master had moved meanwhile, by 7 pull requests: a change of the desktop's,
+the scoreboard's timeline and its follow-up, the look-ahead camera, the
+Jetson's file encoders, and units 12 and 13 of this plan. The branch took it
+a second time, `2e66a00b8`, in the merge `7477fff47`. One hunk conflicted,
+in `PipelineApp.h` at the session's member: the timeline adds a comment and
+four members right after it, and the unit changes its type. Both sides'
+lines are kept: the member with the interface's type, then master's seven
+lines as master has them. The merged header differs from master's in the
+unit's three places and nothing else, and `PipelineApp.cpp` in the one name;
+what units 12 and 13 changed in the two files, in the build file and in this
+document merged by itself. Against master the merge is the unit's eleven
+files, +2,930 -31. Of the unit's ten sources 7 are the blobs they were
+before the merge: all but `BUILD.bazel`, `PipelineApp.cpp`, `PipelineApp.h`.
+The lines this section names are the merged files', and so are the
+survivors' below "What no check holds".
+
+That pair, master `2e66a00b8` against the merge, is measured by what a later
+merge is measured by:
+
+- *Outputs.* On x86-64, in one root on `ripper`, 9,283 of master's 9,322
+  outputs are the same bytes at the merge and 39 differ. Of the 39, 31 are
+  path for path among the 33 of the pair on master; 2 are the test library's
+  archives, which master's build file names otherwise now; and 6 are of the
+  tests master gained that include `PipelineApp.h` or link that library: 2
+  dependency files and the programs `backend_identity_main_loop_test`,
+  `pipeline_scoreboard_timeline_test`, `sample_features_in_library_test`,
+  `sample_features_in_static_library_test`. The merge has 18 outputs more,
+  the three tests' own as at the pair on master, beside 9 result files of
+  theirs that the root kept from an earlier run. Under ROCm, in one root on
+  `ripper` without `LD_LIBRARY_PATH`, with master built from nothing there,
+  each of master's 8,636 outputs is the same bytes, and the merge has 7
+  more, the header's test's. The ROCm numbers before this are `rocky`'s;
+  both sides of this pair are `ripper`'s.
+- *The unit's own objects.* Master touched `PipelineApp.cpp` and
+  `PipelineApp.h`. The objects of the unit's sources that read neither are
+  the same bytes before the merge and after: `WebPreviewSession.o` in the
+  three targets that compile it, 4 of 4, and the header's test's. The two
+  NVIDIA-only tests and the seek admission's include `PipelineApp.h` and are
+  compiled against master's now. `PipelineApp.o` is compared by symbol,
+  master against the merge, as the pair on master was. Unoptimised, 65 of
+  14,142 functions differ, by class calls 19, edited 1, names 3, owner 4,
+  session 38: which is class for class the count of the pair on master.
+  Optimised, in `ripper`'s build, 80 of 1,207 differ. The classes the unit's
+  change is in are what they were: 24 that call the session, 2 of
+  `prepare_web_preview`, 3 of the constructor and destructor, 37 of NVIDIA's
+  session and the painter, 4,175 to 4,228 bytes. Of the unedited functions
+  that GCC compiles otherwise there are 13 symbols where there were 10:
+  `check_for_interrupt`, `inspect_pipeline_graph_runtime` with those of
+  before, the two that `monster`'s build of the pair on master had as well,
+  and one more symbol of the lambda; `perf_cb` is the same instructions at
+  this master. None of them runs for a frame.
+- *Command lines.* 2,610 compile command lines of the x86-64 build are
+  identical at both, and 2,210 of the ROCm build.
+- *The tests.* In the x86-64 root the unit's three,
+  `pipeline_seek_admission_test` and the seven other tests that link the
+  application's test library, two of unit 13's and one of unit 12's among
+  them, pass at the merge: 11 of 11. On `monster` each of the 11 passes ten
+  times of ten, one at a time. Under ROCm the header's test passes. Natively
+  on the Jetson they had not run at this merge when this was written: that
+  run was queued behind the board's GPU work, and the pull request's
+  description says what it gave.
+- *The CUDA suite* on `monster`, by test: master 461 tests, 452 pass, 8
+  skipped, 1 fail; the merge 464, 454, 8 and 2. 458 have one status at both,
+  3 are the merge's alone, the unit's three, and 3 have another status:
+  `process_diagnostics_test` passed at master and failed at the merge;
+  `runtime_worker_test` passed at master and failed at the merge;
+  `scoreboard_selector_test` failed at master and passed at the merge, their
+  programs the same bytes at both in the x86-64 snapshots. None of the 3 is
+  the unit's: each is of a library the unit does not touch. Where they
+  failed in the suite the first printed `lost recent breadcrumb`, the second
+  failed its case `test_stale_command_token_retires_the_session`, and the
+  third `valid scoreboard selector POST must succeed`. Alone on `monster`,
+  five runs at master and five at the merge: `process_diagnostics_test`
+  passes 5 of 5 at master and 5 of 5 at the merge; `runtime_worker_test`
+  passes 4 of 5 at master and 5 of 5 at the merge;
+  `scoreboard_selector_test` passes 3 of 5 at master and 5 of 5 at the
+  merge.
+- *Kinds.* CUDA: 1,387 rules, 1,229 built, 157 left out as AMD-only, 1 by a
+  constraint of its own, 0 problems. ROCm: 1,387, 1,063 and 324 NVIDIA-only,
+  0 problems.
+- *The provenance report* made by its script at master and at the merge is
+  the same 82,152 bytes, and is the file the merge holds.
+- *The Jetson's gate* is of the pair on master, `771caddcf`, and was not
+  made again: master's change touches none of the unit's new files.
+
 **Not done here.** No AMD side of the seam, no stand-in and no refusal: the
 browser's session on AMD is milestone 11's, and until then
-`--web-preview-run-id` is refused by name there. The CUDA header that
-`PipelineApp.h` includes for itself is unit 12's to take out. NVIDIA's
-session, its target and its painter are as they were: the unit changed no
-statement of them. The sessions are to be recorded once more with the
-session comparison as merged, master at this unit's merge against the commit
-before it.
+`--web-preview-run-id` is refused by name there. NVIDIA's session, its
+target and its painter are as they were: the unit changed no statement of
+them. The sessions are to be recorded once more with the session comparison
+as merged, master at this unit's merge against the commit before it.
 
 ### Unit 15: the factory table
 
