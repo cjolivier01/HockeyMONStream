@@ -395,6 +395,18 @@ behind it. `sink_interpolation_parser_test` and
 `player_analytics_routing_test` needed only the parsers and the model, and
 run on both backends now.
 
+Since
+[unit 15 of the plan](gpu-backend-one-application-plan.md#unit-15-the-factory-table)
+two libraries a ROCm build compiles ask the factory table, `FactoryTable.h`,
+for a factory's name where they named NVIDIA's: `deepstream_apps_bins` for
+the converter of a configuration that names none, and `player_analytics_bin`
+for the analytics element. A program links one side of that table, and no
+AMD side exists. A ROCm program that links one of the two libraries has to
+define the entry the library asks, or its link stops at an undefined
+`hm::factories` function: `deepstream_apps_parts_test`,
+`player_analytics_bin_test` and `application_header_test` define theirs, as
+test code, and nothing a ROCm build ships links either library.
+
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
 Panorama, Laplacian blending, pitched/batched images, and packed RGB10 remapping
