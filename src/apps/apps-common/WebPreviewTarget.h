@@ -74,6 +74,25 @@ class WebPreviewTarget {
   // whatever that address is by then: a stack glibc has cached, one another
   // thread is using, or nothing mapped. Only NULL closes the device.
   bool ResetMediaEpoch();
+  // A pause of the parent pipeline that the graph owner acknowledges, on its
+  // thread: Begin before the pipeline is asked to pause, Finish after it, with
+  // whether it did pause.
+  //
+  // A frame's packets wait in the peer's transport for the frame's time, and a
+  // paused transport keeps them: at the next peer they are gone, with whatever
+  // the encoder still held behind them. So the endpoint stays out of the
+  // pipeline's pause. It goes on at the time it had and sends what was
+  // admitted, which the paused encoder and payloader still deliver; nothing
+  // new is admitted, because the pipeline's own sinks have stopped the frames
+  // before this target. Finish waits for that, at most kRtpGatePauseBound,
+  // holds whatever comes later through resume, and then lets the endpoint
+  // follow its parent. It returns the bound after it was called, or the bound
+  // after the peer was last sent a packet where that is sooner, so a peer
+  // that was sent nothing lately waits for nothing: the owner's
+  // acknowledgment follows, and what that may be followed by has to wait for
+  // the receiver to have shown what it was sent.
+  void BeginPause();
+  void FinishPause(bool paused);
   bool SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp = {});
   std::optional<PacketFrame> PausedFrame(const std::string& channel, uint64_t operation, std::optional<uint64_t> sequence)
       const;
