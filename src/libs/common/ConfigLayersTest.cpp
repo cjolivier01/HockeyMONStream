@@ -5,6 +5,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 void Check(bool ok, const char* message) {
@@ -75,6 +77,134 @@ int main() {
     Check(
         native.ok() && native->values["pipeline"]["pose"]["rate"].as<int>() == 5,
         "Structural underlay no longer supplies a replaced pipeline map");
+    // A play-tracker file a save generated, which cannot be read, goes back to its recorded base.
+    const std::string generated = "_hockeymon/hstream-ui/play_tracker_config_0a1b.yaml";
+    const std::string intro =
+        "Play-tracker file " + generated + " cannot be read. A save generated it from this game's settings";
+    const auto saved_game = [&](const std::string& base, const std::string& record) {
+      auto document = YAML::Load(
+          "pipeline: {ds-playtracker: {config-file: " + generated +
+          ", private-properties: {rink-camera-enable: 0}}}\n"
+          "hstream_ui: {generated_runtime_keys: [rink.tracking.cam_ignore_largest, "
+          "pipeline.ds-playtracker.config-file]}\nrink: {tracking: {cam_ignore_largest: true}}");
+      if (!base.empty())
+        document["hstream_ui"]["playtracker_config_base"] = YAML::Load(base);
+      if (!record.empty())
+        document["hstream_ui"]["generated_runtime_values"]["pipeline.ds-playtracker.config-file"] = record;
+      return document;
+    };
+    std::vector<std::string> asked;
+    const auto unreadable = [&](const std::string& reference) {
+      asked.push_back(reference);
+      return false;
+    };
+    const auto names = [](const YAML::Node& document) {
+      const YAML::Node& tracker = document["pipeline"]["ds-playtracker"];
+      const YAML::Node file = tracker["config-file"];
+      return file.IsDefined() ? file.as<std::string>() : std::string("(none)");
+    };
+    for (const auto* base : {"", "~", "''"})
+      for (const auto& record : {std::string(), generated}) {
+        auto inherited = saved_game(base, record);
+        asked.clear();
+        const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(inherited, unreadable);
+        Check(
+            fallback && fallback->generated == generated && fallback->base.empty() &&
+                fallback->unavailable_base.empty() && names(inherited) == "(none)" &&
+                inherited["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-enable"].as<int>() == 0 &&
+                asked == std::vector<std::string>{generated},
+            "An unreadable generated play-tracker file with no base did not go back to the inherited one");
+        Check(
+            hm::config::GeneratedPlaytrackerNotice(*fallback) ==
+                intro + ", so the inherited play-tracker configuration is used instead.",
+            "The sentence for the inherited play-tracker configuration changed");
+      }
+    {
+      // The file's own section may hold nothing else: the layers below then supply all of it.
+      auto alone = YAML::Load(
+          "pipeline: {ds-playtracker: {config-file: gone.yaml}}\n"
+          "hstream_ui: {generated_runtime_keys: [pipeline.ds-playtracker.config-file]}");
+      Check(
+          hm::config::RestoreUnreadableGeneratedPlaytracker(alone, unreadable) && !alone["pipeline"].IsDefined(),
+          "A section that held the generated name alone was left behind");
+    }
+    {
+      auto relative = saved_game("custom/tracker.yaml", generated);
+      asked.clear();
+      const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(relative, unreadable);
+      Check(
+          fallback && fallback->base == "custom/tracker.yaml" && fallback->unavailable_base.empty() &&
+              names(relative) == "custom/tracker.yaml" && asked == std::vector<std::string>{generated} &&
+              relative["hstream_ui"]["playtracker_config_base"].as<std::string>() == "custom/tracker.yaml",
+          "A relative base was not named again as it was recorded");
+      Check(
+          hm::config::GeneratedPlaytrackerNotice(*fallback) ==
+              intro + ", so its recorded base custom/tracker.yaml is used instead.",
+          "The sentence for a recorded base changed");
+    }
+    {
+      auto present = saved_game("/checkout/configs/play_tracker_config.yaml", generated);
+      const auto only_base = [&](const std::string& reference) { return reference != generated; };
+      const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(present, only_base);
+      Check(
+          fallback && fallback->base == "/checkout/configs/play_tracker_config.yaml" &&
+              names(present) == "/checkout/configs/play_tracker_config.yaml",
+          "A full-path base that can be read was not named again");
+      auto absent = saved_game("/checkout/configs/play_tracker_config.yaml", generated);
+      asked.clear();
+      const auto gone = hm::config::RestoreUnreadableGeneratedPlaytracker(absent, unreadable);
+      Check(
+          gone && gone->base.empty() && gone->unavailable_base == "/checkout/configs/play_tracker_config.yaml" &&
+              names(absent) == "(none)" && absent["hstream_ui"]["playtracker_config_base"].IsNull() &&
+              asked == std::vector<std::string>{generated, "/checkout/configs/play_tracker_config.yaml"},
+          "A full-path base that cannot be read either did not give way to the inherited configuration");
+      Check(
+          hm::config::GeneratedPlaytrackerNotice(*gone) ==
+              intro +
+                  ", and its recorded base /checkout/configs/play_tracker_config.yaml is not available "
+                  "either, so the inherited play-tracker configuration is used instead.",
+          "The sentence for a base that is not available changed");
+    }
+    {
+      // What is not generated stays as written, and nothing is inserted into the settings while asking.
+      auto replaced = saved_game("~", "_hockeymon/hstream-ui/play_tracker_config_other.yaml");
+      auto unlisted = saved_game("~", generated);
+      unlisted["hstream_ui"]["generated_runtime_keys"] = YAML::Load("[rink.tracking.cam_ignore_largest]");
+      auto mapped = saved_game("{file: custom.yaml}", generated);
+      auto sequence_record = saved_game("~", generated);
+      sequence_record["hstream_ui"]["generated_runtime_values"]["pipeline.ds-playtracker.config-file"] =
+          YAML::Load("[a]");
+      auto bare = YAML::Load("pipeline: {ds-playtracker: {config-file: gone.yaml}}");
+      auto no_file = YAML::Load("hstream_ui: {generated_runtime_keys: [pipeline.ds-playtracker.config-file]}");
+      auto scalar = YAML::Load("text");
+      for (auto* document : {&replaced, &unlisted, &mapped, &sequence_record, &bare, &no_file, &scalar}) {
+        const auto before = YAML::Dump(*document);
+        Check(
+            !hm::config::RestoreUnreadableGeneratedPlaytracker(*document, unreadable) &&
+                YAML::Dump(*document) == before,
+            "Settings whose play-tracker name no save generated were rewritten");
+      }
+      auto readable = saved_game("~", generated);
+      const auto before = YAML::Dump(readable);
+      Check(
+          !hm::config::RestoreUnreadableGeneratedPlaytracker(readable, [](const std::string&) { return true; }) &&
+              YAML::Dump(readable) == before,
+          "A generated play-tracker file that can be read was replaced");
+    }
+    {
+      // A name YAML::Dump quotes is recorded quoted.
+      auto quoted = YAML::Load(
+          "pipeline: {ds-playtracker: {config-file: 'hstream-ui/play tracker: 1.yaml'}}\n"
+          "hstream_ui: {generated_runtime_keys: [pipeline.ds-playtracker.config-file]}");
+      const YAML::Node& tracker = quoted["pipeline"]["ds-playtracker"];
+      const auto dumped = YAML::Dump(tracker["config-file"]);
+      Check(dumped != "hstream-ui/play tracker: 1.yaml", "This name was expected to need quotes");
+      quoted["hstream_ui"]["generated_runtime_values"]["pipeline.ds-playtracker.config-file"] = dumped;
+      const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(quoted, unreadable);
+      Check(
+          fallback && fallback->generated == "hstream-ui/play tracker: 1.yaml",
+          "A record in YAML::Dump's quoting was not taken for the name it records");
+    }
     std::string temporary = (std::filesystem::temp_directory_path() / "hstream-config-roots-XXXXXX").string();
     Check(mkdtemp(temporary.data()), "Cannot create configuration fixture");
     const std::filesystem::path root(temporary);

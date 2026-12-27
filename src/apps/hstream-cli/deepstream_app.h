@@ -328,6 +328,7 @@ class HmApp : public _AppCtx {
     if (!config_root.ok())
       return config_root.status();
     configurator_ = std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_);
+    configurator_->set_application_config_directory(std::filesystem::path(app_config_file_).parent_path());
     return configurator_->configure();
   }
   // A standalone cleanup's load. Only a launch reloads, so load_config() above stays a launch's.
@@ -337,6 +338,7 @@ class HmApp : public _AppCtx {
       return config_root.status();
     configurator_ =
         std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_, /*clean_only=*/true);
+    configurator_->set_application_config_directory(std::filesystem::path(app_config_file_).parent_path());
     return configurator_->configure();
   }
 

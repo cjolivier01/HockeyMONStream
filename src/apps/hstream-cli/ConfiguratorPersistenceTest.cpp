@@ -86,6 +86,10 @@ struct ConfiguratorTestAccess {
     configurator->explicit_value_ranks_[path] = rank;
   }
 
+  static int explicit_rank(const Configurator* configurator, const std::string& path) {
+    return configurator->explicit_value_rank(path);
+  }
+
   static void set_config(Configurator* configurator, const YAML::Node& config) {
     configurator->config_ = YAML::Clone(config);
     if (!configurator->config_["output"])
@@ -995,6 +999,106 @@ int main() {
         "Reload must restore original game intent or inherit the user provider again");
   }
   std::ofstream(user_config_path) << YAML::Dump(user_overlay) << '\n';
+
+  // A play-tracker file that a desktop save generated and the game still records, and that is not there: the
+  // launch reads the game as naming the file's recorded base, and the game it saves back keeps the name.
+  {
+    const std::string file_key = "pipeline.ds-playtracker.config-file";
+    const std::string generated = "_hockeymon/hstream-ui/play_tracker_config_gone.yaml";
+    const fs::path elsewhere = root / "checkout" / "configs" / "play_tracker_config.yaml";
+    fs::create_directories(elsewhere.parent_path());
+    std::ofstream(elsewhere) << "play-tracker: {live-boxes: []}\n";
+    const fs::path absent = root / "old-checkout" / "configs" / "play_tracker_config.yaml";
+    YAML::Node tracker_user = YAML::Clone(user_overlay);
+    tracker_user["pipeline"]["ds-playtracker"]["config-file"] = "user_tracker.yaml";
+    std::ofstream(user_config_path) << YAML::Dump(tracker_user) << '\n';
+    struct TrackerCase {
+      std::string game, base, record, expected;
+      int rank;
+      bool file_there = false, in_application = false;
+    };
+    const std::vector<TrackerCase> cases{
+        // No base, a null one and an empty one: what the layers below name, at their rank.
+        {"tracker-no-base", "", generated, "user_tracker.yaml", 1},
+        {"tracker-null-base", "~", generated, "user_tracker.yaml", 1},
+        {"tracker-empty-base", "''", generated, "user_tracker.yaml", 1},
+        {"tracker-no-record", "~", "", "user_tracker.yaml", 1},
+        // A relative base is the game's own reference again; nobody asks here whether it is there.
+        {"tracker-relative-base", "custom_tracker.yaml", generated, "custom_tracker.yaml", 2},
+        // A full path is used where its file is, and gives way where it is not.
+        {"tracker-path-there", elsewhere.string(), generated, elsewhere.string(), 2},
+        {"tracker-path-gone", absent.string(), generated, "user_tracker.yaml", 1},
+        // Not generated, or readable: as written.
+        {"tracker-replaced", "~", "_hockeymon/hstream-ui/play_tracker_config_other.yaml", generated, 2},
+        {"tracker-there", "~", generated, generated, 2, true},
+        {"tracker-in-application", "~", generated, generated, 2, false, true},
+    };
+    for (const auto& item : cases) {
+      const fs::path directory = games / item.game;
+      fs::create_directories(directory / "_hockeymon");
+      YAML::Node saved;
+      saved["pipeline"]["ds-playtracker"]["config-file"] = generated;
+      saved["hstream_ui"]["generated_runtime_keys"].push_back(file_key);
+      if (!item.record.empty())
+        saved["hstream_ui"]["generated_runtime_values"][file_key] = item.record;
+      if (!item.base.empty())
+        saved["hstream_ui"]["playtracker_config_base"] = YAML::Load(item.base);
+      const std::string written = YAML::Dump(saved);
+      std::ofstream(directory / "_hockeymon/config.yaml") << written << '\n';
+      if (item.file_there) {
+        fs::create_directories((directory / generated).parent_path());
+        std::ofstream(directory / generated) << "play-tracker: {live-boxes: []}\n";
+      }
+      const fs::path application = root / "application" / item.game;
+      if (item.in_application) {
+        fs::create_directories((application / generated).parent_path());
+        std::ofstream(application / generated) << "play-tracker: {live-boxes: []}\n";
+      }
+      hm::Configurator configured(item.game, baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      // A launch names the application's directory, where a game's reference is also looked for.
+      configured.set_application_config_directory(application);
+      const bool loaded = configured.configure().ok();
+      const auto merged = loaded ? hm::get_node(configured.config(), file_key) : std::nullopt;
+      if (!merged || !merged->IsScalar() || merged->as<std::string>() != item.expected ||
+          hm::ConfiguratorTestAccess::explicit_rank(&configured, file_key) != item.rank)
+        std::cerr << item.game << ": loaded=" << loaded
+                  << " merged=" << (merged && merged->IsScalar() ? merged->as<std::string>() : std::string("(none)"))
+                  << " rank=" << hm::ConfiguratorTestAccess::explicit_rank(&configured, file_key) << '\n';
+      ok &= expect(
+          merged && merged->IsScalar() && merged->as<std::string>() == item.expected &&
+              hm::ConfiguratorTestAccess::explicit_rank(&configured, file_key) == item.rank,
+          "A launch must read an unreadable generated play-tracker file as its recorded base, and no other");
+      if (!loaded)
+        continue;
+      // What the launch saves back is the game as it was loaded, with the launch's own change alone.
+      ok &= expect(
+          configured.apply_config_item("stitching.control_point_resolution", "1k").ok() &&
+              configured.persist_effective_stitching_backend_choices().ok(),
+          "The launch's own save must still work for a game whose generated play-tracker file is gone");
+      const auto persisted = YAML::LoadFile((directory / "_hockeymon/config.yaml").string());
+      YAML::Node expected_saved = YAML::Load(written);
+      const auto saved_file = hm::get_node(persisted, file_key);
+      const auto saved_base = hm::get_node(persisted, "hstream_ui.playtracker_config_base");
+      const auto written_base = hm::get_node(expected_saved, "hstream_ui.playtracker_config_base");
+      ok &= expect(
+          hm::stitching::read_control_point_resolution(persisted).value() ==
+                  hm::stitching::ControlPointResolution::k1K &&
+              saved_file && saved_file->as<std::string>() == generated &&
+              YAML::Dump(persisted["hstream_ui"]["generated_runtime_keys"]) ==
+                  YAML::Dump(expected_saved["hstream_ui"]["generated_runtime_keys"]) &&
+              saved_base.has_value() == written_base.has_value() &&
+              (!saved_base || YAML::Dump(*saved_base) == YAML::Dump(*written_base)),
+          "A launch must not write the fallback into the game: the saved name, listing and base stay");
+    }
+    // Without the application's directory the same file there is not found, and the launch goes back to the base.
+    hm::Configurator unnamed("tracker-in-application", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    const bool unnamed_loaded = unnamed.configure().ok();
+    const auto unnamed_file = unnamed_loaded ? hm::get_node(unnamed.config(), file_key) : std::nullopt;
+    ok &= expect(
+        unnamed_file && unnamed_file->as<std::string>() == "user_tracker.yaml",
+        "The application's directory is one of the places a game's play-tracker file is looked for");
+    std::ofstream(user_config_path) << YAML::Dump(user_overlay) << '\n';
+  }
 
   const fs::path mapping_structure_path = root / "mapping-structure.yaml";
   YAML::Node mapping_structure(YAML::NodeType::Map);
