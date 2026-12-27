@@ -83,9 +83,11 @@ again, under a new name.
 A game can name a generated file that is not there: a folder copied without
 `_hockeymon/hstream-ui`, or a game saved by a release that wrote the file in
 the flat layout (`hstream-ui/` beside the recordings, before that
-`.hstream-ui/`), which nothing reads now. Where `config.yaml` lists the name
-as generated and still records it, and the file cannot be read, the settings
-are read with the recorded base in its place
+`.hstream-ui/`), which no save writes now, where the folder no longer holds
+it. A flat file that the folder still holds is read where it is, like any
+file a game names. Where `config.yaml` lists the name as generated and still
+records it, or records nothing for the key as older saves did, and the file
+cannot be read, the settings are read with the recorded base in its place
 (`hm::config::RestoreUnreadableGeneratedPlaytracker`, `common/ConfigLayers.h`):
 
 - a null, absent or empty base: the name is dropped, and the layers below the
@@ -110,9 +112,20 @@ otherwise the base or no name at all.
 
 Nothing else is generated. A name the settings do not list, a name put where
 the generated one was, and a relative base are somebody's own references, and
-a missing one still stops the launch with `NOT_FOUND`. The defaults file's own
-generated play-tracker file is not covered: a launch does not apply the rule
-to the user layer.
+a missing one still stops the launch with `NOT_FOUND`. An empty name is left
+as written. The defaults file's own generated play-tracker file is not
+covered: a launch does not apply the rule to the user layer.
+
+The web service applies the rule to a registered game within what it reads,
+which is the registered state and its own deployment, so four things differ
+there. It leaves out a name of the flat layout whether or not the folder
+still holds the file. It never uses a base that is a full path. It stages a
+relative base by name and copies no file for it, so a base that is a file of
+the game folder is not there for its launch. And a sidecar that was in the
+folder when the game was registered is registered state: removed afterwards,
+it stops the run before submission until the game is registered again. The
+web repository's `docs/qt-web-parity.md`, "The play-tracker file a desktop
+save wrote", has the comparison.
 
 ## Stitching artifacts
 
