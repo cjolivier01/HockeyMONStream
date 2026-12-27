@@ -5455,6 +5455,23 @@ bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
   auto* keyed_mode = require_child<QComboBox>(window, "runModeCombo");
   if (!keyed_mode)
     return false;
+  // No label stands beside the selector: it is named for assistive technology.
+  if (!expect(keyed_mode->accessibleName() == "Mode", "The run mode selector has no accessible name"))
+    return false;
+  // On Linux Qt reports a combo box by its current text and takes its name
+  // from the label it is the buddy of: the selector has one, of no size.
+  QAccessibleInterface* keyed_mode_accessible = QAccessible::queryAccessibleInterface(keyed_mode);
+  const auto keyed_mode_labels = keyed_mode_accessible
+      ? keyed_mode_accessible->relations(QAccessible::Label)
+      : QList<std::pair<QAccessibleInterface*, QAccessible::Relation>>();
+  auto* keyed_mode_name = window->findChild<QLabel*>("runModeName");
+  if (!expect(
+          keyed_mode_labels.size() == 1 && keyed_mode_labels.front().first &&
+              keyed_mode_labels.front().first->text(QAccessible::Name) == "Mode" && keyed_mode_name &&
+              keyed_mode_labels.front().first->object() == keyed_mode_name && !keyed_mode_name->isHidden() &&
+              keyed_mode_name->size().isEmpty(),
+          "Assistive technology must find the run mode selector's name in a label that takes no room"))
+    return false;
   const int keyed_mode_before = keyed_mode->currentIndex();
   QSignalSpy keyed_mode_choices(keyed_mode, qOverload<int>(&QComboBox::activated));
   QTest::keyClick(keyed_mode, keyed_mode_before == 0 ? Qt::Key_Down : Qt::Key_Up);

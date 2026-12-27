@@ -6182,6 +6182,10 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
 
   run_mode_selector_ = new QComboBox();
   run_mode_selector_->setObjectName("runModeCombo");
+  // The selector stands alone in the status row. Without a name of its own
+  // assistive technology announces only the mode it shows. The name reaches
+  // it through the label of no size that buildTopBar() gives the selector.
+  run_mode_selector_->setAccessibleName("Mode");
   run_mode_selector_->addItem("Program", "program");
   run_mode_selector_->addItem("Stitching Calibration", "stitch-calibration");
   connect(run_mode_selector_, &QComboBox::currentIndexChanged, this, [this]() {
@@ -6857,6 +6861,13 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   status_bar->addWidget(backend_mode_);
   status_bar->addStretch(1);
   status_bar->addWidget(run_mode_selector_);
+  // Qt on Linux gives assistive technology a combo box's current text as its
+  // name and takes its label from a sibling QLabel whose buddy it is. This
+  // one has no size and is in no layout: the selector still stands alone.
+  auto* run_mode_name = new QLabel(run_mode_selector_->accessibleName(), root->parentWidget());
+  run_mode_name->setObjectName("runModeName");
+  run_mode_name->setBuddy(run_mode_selector_);
+  run_mode_name->setFixedSize(0, 0);
   status_bar->addWidget(render_video_toggle_);
   status_bar->addWidget(realtime_playback_toggle_);
   status_bar->addWidget(show_player_tracking_toggle_);

@@ -11,6 +11,7 @@
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QAccessible>
 #include <QtGui/QPainter>
 #include <QtGui/QWheelEvent>
 #include <QtTest/QTest>
@@ -226,6 +227,23 @@ int main(int argc, char** argv) {
       QApplication::sendEvent(widget, &event);
     };
     ok &= expect(dialog.windowTitle() == "Frame the rink", "The framing title applies to any camera setup");
+    ok &= expect(
+        dialog.findChild<QComboBox*>("projectionCropMode")->accessibleName() == "Crop mode",
+        "The crop mode selector stands without a label and needs a name of its own");
+    // On Linux Qt reports a combo box by its current text and takes its name
+    // from the label it is the buddy of: the selector has one, of no size.
+    QAccessibleInterface* mode_accessible =
+        QAccessible::queryAccessibleInterface(dialog.findChild<QComboBox*>("projectionCropMode"));
+    const auto mode_labels = mode_accessible
+        ? mode_accessible->relations(QAccessible::Label)
+        : QList<std::pair<QAccessibleInterface*, QAccessible::Relation>>();
+    auto* mode_name = dialog.findChild<QLabel*>("projectionCropModeName");
+    ok &= expect(
+        mode_labels.size() == 1 && mode_labels.front().first &&
+            mode_labels.front().first->text(QAccessible::Name) == "Crop mode" && mode_name &&
+            mode_labels.front().first->object() == mode_name && !mode_name->isHidden() &&
+            mode_name->size().isEmpty(),
+        "Assistive technology must find the crop mode selector's name in a label that takes no room");
     const auto selected = dialog.framing();
     wheel(dialog.findChild<QComboBox*>("projectionCropMode"));
     wheel(dialog.findChild<QDoubleSpinBox*>("projectionCropTop"));
