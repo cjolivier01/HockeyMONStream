@@ -917,8 +917,8 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
     snapshot_tree(work, run["scratch"], {"run.yaml", "run.yaml.next", ".manifest.lock", ".run.lock"});
     std::set<std::string> kinds;
     // A run that planned its camera publishes under the label's planned form. The mark is a boolean, as
-    // `SetCameraPlanned` writes it: anything else is refused, so that no run is named as planned or as not by a
-    // value nobody meant.
+    // `SetCameraPlanned` writes it: a value that YAML does not read as one, a null among them, is refused, so that
+    // no run is named as planned or as not by a value nobody meant.
     bool planned = false;
     if (const auto mark = run["planned_camera"]; mark.IsDefined() && !YAML::convert<bool>::decode(mark, planned))
       fail("Run manifest's planned_camera is not a boolean");

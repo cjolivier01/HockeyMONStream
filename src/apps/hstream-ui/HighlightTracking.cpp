@@ -70,34 +70,47 @@ bool point(Statement& row, const QString& route, double x, double y, QPointF* p)
 } // namespace
 QString HighlightTrackingDatabasePath(const QString& directory, const QString& game, const QString& archive) {
   const QDir dir(directory);
-  // A published archive's name ends with its run's number, behind the run's output label where it has one
-  // (`--label`, `docs/output-labels.md`): a run that planned its camera has one always. The run's telemetry
-  // database carries the same label and number.
-  const auto match = QRegularExpression(R"((--[A-Za-z0-9_]+)?-([0-9]+)$)").match(QFileInfo(archive).completeBaseName());
-  const QString label = match.captured(1);
-  const QString number = match.captured(2);
+  const QString name = QFileInfo(archive).completeBaseName();
+  const auto match = QRegularExpression(R"(-([0-9]+)$)").match(name);
   bool valid = false;
-  const uint64_t generation = match.hasMatch() ? number.toULongLong(&valid) : 0;
+  const uint64_t generation = match.hasMatch() ? match.captured(1).toULongLong(&valid) : 0;
   if (match.hasMatch() && !valid)
     return {};
+  // A published archive has its run's output label between the route and the number, where the run has one
+  // (`ROUTE_output[-with-audio]--label-N`, `docs/output-labels.md`): a run that planned its camera has one always.
+  // The run's telemetry database carries the same label and number. A label is read only at that place: a game's
+  // id can hold or end in hyphens of its own.
+  const QString label =
+      QRegularExpression(R"(_output(?:-with-audio)?(--[A-Za-z0-9_]+)-[0-9]+$)").match(name).captured(1);
   const QString stem = qstring(hm::recording::TelemetryDatabaseStem(string(game)));
-  if (match.hasMatch()) {
-    const QString literal = dir.filePath(stem + label + "-" + number + ".db");
-    if (QFileInfo::exists(literal))
-      return literal;
-  }
-  // Discovery also reads earlier version-zero recordings; the writer's
-  // filename helper deliberately rejects creating those now.
-  const QString expected = dir.filePath(stem + label + "-" + QString::number(generation) + ".db");
-  if (match.hasMatch() && QFileInfo::exists(expected))
-    return expected;
-  const QString suffix = match.hasMatch() ? "-" + number : QString();
-  for (const auto& prefix : {QString("hstream_telemetry"), QString("hm_telemetry")}) {
-    const QString legacy = dir.filePath(prefix + label + suffix + ".db");
-    if (QFileInfo::exists(legacy))
-      return legacy;
-  }
-  return match.hasMatch() || QFileInfo::exists(expected) ? expected : QString();
+  const QString suffix = match.hasMatch() ? "-" + match.captured(1) : QString();
+  // The database of the archive's run among the names that carry `with`, where one of them is there: named by the
+  // archive's number as written, by the number, and by each older stem. Discovery also reads earlier version-zero
+  // recordings; the writer's filename helper deliberately rejects creating those now.
+  const auto recorded = [&](const QString& with) -> QString {
+    const QString expected = dir.filePath(stem + with + "-" + QString::number(generation) + ".db");
+    if (match.hasMatch()) {
+      const QString literal = dir.filePath(stem + with + suffix + ".db");
+      if (QFileInfo::exists(literal))
+        return literal;
+      if (QFileInfo::exists(expected))
+        return expected;
+    }
+    for (const auto& prefix : {QString("hstream_telemetry"), QString("hm_telemetry")}) {
+      const QString legacy = dir.filePath(prefix + with + suffix + ".db");
+      if (QFileInfo::exists(legacy))
+        return legacy;
+    }
+    return !match.hasMatch() && QFileInfo::exists(expected) ? expected : QString();
+  };
+  // The labelled names first. Then the names without the label, which are all an archive without one has: a game's
+  // numbers are one series whatever the labels, so a database of the archive's number is its run's.
+  QString database = recorded(label);
+  if (database.isEmpty() && !label.isEmpty())
+    database = recorded(QString());
+  if (!database.isEmpty() || !match.hasMatch())
+    return database;
+  return dir.filePath(stem + label + "-" + QString::number(generation) + ".db");
 }
 QStringList HighlightTrackingRuns(const QString& path, const QString& game, QString* error) {
   QStringList result;

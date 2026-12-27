@@ -62,12 +62,14 @@ int main(int argc, char** argv) {
   try {
     if (argc >= 3 && std::string(argv[1]) == "--produce") {
       const std::string mode = argc > 3 ? argv[3] : "";
-      if (mode == "--long-label" || mode == "--long-label-planned" || mode == "--word-plan") {
+      if (mode == "--long-label" || mode == "--long-label-planned" || mode == "--word-plan" || mode == "--null-plan") {
         // A manifest that holds what neither setter writes: a label past its length, or a mark that is no boolean.
         const auto manifest = pub::EnvironmentManifest();
         auto run = YAML::LoadFile(manifest.string());
         if (mode == "--word-plan")
           run["planned_camera"] = "lookahead";
+        else if (mode == "--null-plan")
+          run["planned_camera"] = YAML::Node();
         else
           run["output_label"] = std::string(65, 'a');
         std::ofstream(manifest) << run << "\n";
@@ -175,6 +177,8 @@ int main(int argc, char** argv) {
             "game-program_4k_output-with-audio--lookahead-4.mp4",
             "game-stitched_output-with-audio--lookahead-4.mp4",
             "game-program_8k_output-with-audio--lookahead-4.mp4.hstream-archive.json",
+            "game-program_4k_output-with-audio--lookahead-4.mp4.hstream-archive.json",
+            "game-stitched_output-with-audio--lookahead-4.mp4.hstream-archive.json",
             "game_telemetry--lookahead-4.db",
             "game_scoreboard--lookahead-4.jsonl"})
         require(fs::is_regular_file(game / name), std::string("a planned run's artifact: ") + name);
@@ -189,6 +193,8 @@ int main(int argc, char** argv) {
             "game-program_4k_output-with-audio-5.mp4",
             "game-stitched_output-with-audio-5.mp4",
             "game-program_8k_output-with-audio-5.mp4.hstream-archive.json",
+            "game-program_4k_output-with-audio-5.mp4.hstream-archive.json",
+            "game-stitched_output-with-audio-5.mp4.hstream-archive.json",
             "game_telemetry-5.db"})
         require(fs::is_regular_file(game / name), std::string("the next number and no label: ") + name);
       for (const auto& name :
@@ -207,6 +213,8 @@ int main(int argc, char** argv) {
             "game-program_4k_output-with-audio--lookahead_camera_trial_2-6.mp4",
             "game-stitched_output-with-audio--lookahead_camera_trial_2-6.mp4",
             "game-program_8k_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
+            "game-program_4k_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
+            "game-stitched_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
             "game_telemetry--lookahead_camera_trial_2-6.db",
             "game_scoreboard--lookahead_camera_trial_2-6.jsonl"})
         require(fs::is_regular_file(game / name), std::string("a planned and labelled run's artifact: ") + name);
@@ -215,11 +223,12 @@ int main(int argc, char** argv) {
           "the planned and labelled run's telemetry has the run's number");
       // A manifest that holds what the setters do not write is refused where the names are made, and nothing of
       // that run is published: a label past its 64 characters, for a run that planned and for one that did not,
-      // and a mark that is no boolean.
+      // and a mark that is no boolean, a word or a null.
       for (const auto& [mode, reason] :
            {std::pair<std::string, std::string>{"--long-label", "Output label must fit 64 filename characters"},
             {"--long-label-planned", "Output label must fit 64 filename characters"},
-            {"--word-plan", "planned_camera is not a boolean"}}) {
+            {"--word-plan", "planned_camera is not a boolean"},
+            {"--null-plan", "planned_camera is not a boolean"}}) {
         const auto before = count(game, ".mp4");
         auto odd = command;
         odd.push_back(mode);

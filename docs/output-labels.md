@@ -40,10 +40,12 @@ game-program_8k_output-with-audio--lookahead_camera_trial_2-19.mp4
 
 In a published name the word is part of the label. The number is the game's
 next whatever the outputs before it are named, planned or not. `--symlink-plex`
-links the newest planned video as `GAME-ID--lookahead.mp4` beside the newest of
-the follower's, and cleanup compares numbers across labels as for any label.
-Highlights finds a planned archive's telemetry database and scoreboard timeline
-under the same label and number.
+links the newest video of each label, so the newest of the planned runs that
+have no label of their own is `GAME-ID--lookahead.mp4`, beside the follower's
+`GAME-ID.mp4`, and a planned run with a label gets the link of its whole label.
+Cleanup compares numbers across labels as for any label. Highlights finds a
+planned archive's telemetry database and scoreboard timeline under the same
+label and number.
 
 Two things said of a label above do not hold for the word. It comes on top of
 the 64 characters of the run's own label, with its separator. And a direct CLI
