@@ -912,13 +912,19 @@ def calibration_editor_text(root):
     )
     window = (root / (UI + "HStreamWindow.cpp")).read_text()
 
-    def not_returned(response, statement, what):
-        return qt_literal(
+    def not_returned(response, file, directory, what):
+        # The line is logged, and the pipeline stopped, under the test of the
+        # answer's own write: its file opened, its bytes written whole, committed.
+        match = re.search(
+            rf'QSaveFile {file}\(QDir\({directory}\)\.filePath\("{re.escape(response)}"\)\);\s*'
+            rf"if \(!{file}\.open\(QIODevice::WriteOnly\) \|\| "
+            rf"{file}\.write\((\w+)\) != (\w+)\.size\(\) \|\|\s*!{file}\.commit\(\)\) \{{\s*"
+            rf"appendLog\(({LITERAL})\);\s*stopPipeline\(\);",
             window,
-            rf'QSaveFile {statement}\("{re.escape(response)}"\)\);\s*'
-            rf"if \([^{{}}]*\) \{{\s*appendLog\(({LITERAL})\);\s*stopPipeline\(\);",
-            what,
         )
+        if match is None or match.group(1) != match.group(2):
+            raise ValueError(f"Qt {what} changed; review the shared control")
+        return cpp_string(match.group(3))
 
     return {
         "crop_preview_unavailable": heading.strip(),
@@ -938,21 +944,26 @@ def calibration_editor_text(root):
         ),
         "leveling_answer_not_returned": not_returned(
             ".rink-leveling-response",
-            r"response_file\(QDir\(canonical_directory\)\.filePath",
+            "response_file",
+            "canonical_directory",
             "leveling answer failure",
         ),
         "crop_answer_not_returned": not_returned(
             ".projection-crop-response",
-            r"response_file\(QDir\(canonical_directory\)\.filePath",
+            "response_file",
+            "canonical_directory",
             "crop answer failure",
         ),
         "rink_mask_answer_not_returned": not_returned(
             ".rink-mask-paint-response",
-            r"response\(QDir\(path\)\.filePath",
+            "response",
+            "path",
             "ice mask answer failure",
         ),
+        # The message that shows what CheckRinkMapSetup answered, not another of the window's.
         "rink_map_title": qt_literal(
             window,
+            r"const auto eligible = CheckRinkMapSetup\(directory\);\s*if \(!eligible\.ok\(\)\) \{\s*"
             rf"QMessageBox::information\(this, ({LITERAL}), "
             r"QString::fromStdString\(std::string\(eligible\.message\(\)\)\)\);",
             "rink map refusal title",
