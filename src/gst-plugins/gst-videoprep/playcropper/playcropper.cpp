@@ -1253,6 +1253,11 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     return absl::OkStatus(); // Keep draining queued output for EOS finalization.
   HM_RETURN_IF_ERROR(selection);
   HM_RETURN_IF_ERROR(LoadScoreboardPerspectiveFromConfig());
+  if (scoreboard_observer_) {
+    const auto saved = scoreboard_reading_settings_.SaveEditorAlignment();
+    if (!saved.ok())
+      g_printerr("Could not keep the reviewed scoreboard alignment across seeks: %s\n", saved.ToString().c_str());
+  }
   // The corners in force from this frame on, with the stitched output this frame is of: the
   // selection the application asked for, and the first one, which the cropper opens by itself.
   if (m_element) {

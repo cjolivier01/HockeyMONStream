@@ -369,6 +369,8 @@ supplies its synchronized frame when it is the game's scoreboard source.
 new layout on its first processed frame after the pause. A game you paused
 yourself waits for **Resume**. The layout changes where Program reads the board,
 and the current display mode still controls which scoreboard it draws.
+Seeking keeps the selected layout and any alignment saved during a later
+review of the scoreboard corners.
 When a recorded timeline spans a change of layout name, its header says
 `multiple_layouts: true` and each reading carries the layout that produced it.
 
