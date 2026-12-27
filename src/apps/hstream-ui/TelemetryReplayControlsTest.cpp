@@ -326,7 +326,7 @@ int main(int argc, char** argv) {
       const QString ordinary_run = "11111111-1111-4111-8111-111111111111";
       const QString planned_run = "33333333-3333-4333-8333-333333333333";
       publish(2, "", ordinary_run);
-      publish(3, "-lookahead", planned_run);
+      publish(3, "--lookahead", planned_run);
       controls->loadConfig(baseline->values, directory.path());
       Check(
           recording_version->currentText() == "Latest unplanned (2)" &&
@@ -352,23 +352,23 @@ int main(int argc, char** argv) {
       Check(planned_index >= 0, "a planned generation remains explicitly selectable");
       recording_version->setCurrentIndex(planned_index);
       Check(
-          controls->isDirty() && database->currentText() == "game_telemetry-lookahead-3.db" &&
+          controls->isDirty() && database->currentText() == "game_telemetry--lookahead-3.db" &&
               run->text() == planned_run &&
-              arguments().contains("--options=telemetry.reuse.database=game_telemetry-lookahead-3.db") &&
+              arguments().contains("--options=telemetry.reuse.database=game_telemetry--lookahead-3.db") &&
               arguments().contains("--options=telemetry.reuse.run_id=" + planned_run),
           "an explicit planned generation binds its exact database and run");
       screenshot("qt-telemetry-generation-planned");
       YAML::Node pinned = YAML::Clone(baseline->values);
       controls->applyChanges(pinned);
       Check(
-          pinned["telemetry"]["reuse"]["database"].as<std::string>() == "game_telemetry-lookahead-3.db" &&
+          pinned["telemetry"]["reuse"]["database"].as<std::string>() == "game_telemetry--lookahead-3.db" &&
               pinned["telemetry"]["reuse"]["run_id"].as<std::string>() == planned_run.toStdString(),
           "an explicit generation saves its concrete selection");
       controls->loadConfig(pinned, directory.path());
       Check(
           recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
           "a saved explicit generation reloads as that version");
-      publish(3, "-lookahead", ordinary_run);
+      publish(3, "--lookahead", ordinary_run);
       QString stale_error;
       Check(
           controls->validateForRun().contains("run is unavailable") && controls->arguments(&stale_error).isEmpty() &&
@@ -376,7 +376,7 @@ int main(int argc, char** argv) {
           "an explicit UUID must still exist in the database at launch");
       controls->loadConfig(pinned, directory.path());
       Check(!controls->validateForRun().isEmpty(), "a saved run that disappeared cannot launch as Custom");
-      publish(3, "-lookahead", planned_run);
+      publish(3, "--lookahead", planned_run);
       controls->loadConfig(pinned, directory.path());
       database->setEditText("game_telemetry-2.db");
       const auto manual_arguments = arguments();

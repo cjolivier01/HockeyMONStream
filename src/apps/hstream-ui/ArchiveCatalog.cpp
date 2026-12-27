@@ -1,6 +1,5 @@
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 
-#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
 
@@ -30,7 +29,7 @@ namespace {
 constexpr const char* kSidecarSuffix = ".hstream-archive.json";
 
 const QRegularExpression kPlannedTelemetryName(
-    R"(^.+_telemetry-lookahead(?:_[A-Za-z0-9_]+)?-[0-9]+\.(?:db|sqlite|sqlite3)$)");
+    R"(^.+_telemetry--lookahead(?:_[A-Za-z0-9_]+)?-[0-9]+\.(?:db|sqlite|sqlite3)$)");
 
 bool fail(QString* error, const QString& message) {
   if (error)
@@ -151,8 +150,8 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
     return entries;
   const QRegularExpression pattern(
       QString(
-          R"(^%1-(tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?%2?(?:-(\d+))?(?i:\.mp4)$)")
-          .arg(QRegularExpression::escape(safe), QString(hm::output_label::kPublishedPattern)));
+          R"(^%1-(tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:--[A-Za-z0-9_]+)?(?:-(\d+))?(?i:\.mp4)$)")
+          .arg(QRegularExpression::escape(safe)));
   QDir directory(game_dir);
   // No name filter: a game id is free text and QDir globs would read any
   // bracket or question mark in it as a wildcard, quietly matching nothing.
@@ -237,8 +236,8 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
         (index + 1 == result.size() || result[index + 1].generation != entry.generation);
     const QString filename = QFileInfo(entry.database_path).fileName();
     const QRegularExpression canonical_pattern(
-        "^" + QRegularExpression::escape(canonical_stem) + hm::output_label::kPublishedPattern + "?-" +
-        QString::number(entry.generation) + "\\.(?:db|sqlite|sqlite3)$");
+        "^" + QRegularExpression::escape(canonical_stem) + "(?:--[A-Za-z0-9_]+)?-" + QString::number(entry.generation) +
+        "\\.(?:db|sqlite|sqlite3)$");
     const bool canonical_identity = canonical_pattern.match(filename).hasMatch();
     if (!unique_generation || !canonical_identity || entry.merged)
       continue;

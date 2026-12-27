@@ -36,11 +36,11 @@ int main(int argc, char** argv) {
     const QVector<hm::ui::CameraRecordingEntry> recordings = {
         Recording(6, "/game/game_telemetry-6.db", "run-duplicate-a"),
         Recording(6, "/other/game_telemetry-6.db", "run-duplicate-b"),
-        Recording(5, "/game/game_telemetry-lookahead-5.db", "run-planned-a", true),
-        Recording(5, "/game/game_telemetry-lookahead-5.db", "run-ordinary-b", true),
+        Recording(5, "/game/game_telemetry--lookahead-5.db", "run-planned-a", true),
+        Recording(5, "/game/game_telemetry--lookahead-5.db", "run-ordinary-b", true),
         Recording(4, merged, "run-a"),
         Recording(4, merged, "run-b"),
-        Recording(3, "/game/game_telemetry-lookahead-3.db", "run-planned", true),
+        Recording(3, "/game/game_telemetry--lookahead-3.db", "run-planned", true),
         Recording(2, "/game/game_telemetry-2.db", "run-two"),
     };
     QComboBox combo;

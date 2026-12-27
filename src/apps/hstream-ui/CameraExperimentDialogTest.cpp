@@ -771,7 +771,7 @@ bool recording_version_controls() {
   };
   publish(2, "run-two");
   publish(10, "run-ten");
-  publish(12, "run-planned", "-lookahead");
+  publish(12, "run-planned", "--lookahead");
   publish(14, "run-sqlite3", "", ".sqlite3");
   publish(11, "run-incomplete");
   {
@@ -803,7 +803,7 @@ bool recording_version_controls() {
   if (planned_index < 0 || old_index < 0)
     return false;
   version->setCurrentIndex(planned_index);
-  if (!manifest->text().endsWith("game_telemetry-lookahead-12.db") || !panorama->text().endsWith("-lookahead-12.mp4") ||
+  if (!manifest->text().endsWith("game_telemetry--lookahead-12.db") || !panorama->text().endsWith("--lookahead-12.mp4") ||
       run->currentData().toString() != "run-planned") {
     std::cerr << "A planned generation was not explicitly selectable with its complete media binding\n";
     return false;

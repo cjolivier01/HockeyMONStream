@@ -52,8 +52,7 @@ int main() {
           write_file(path_for("gse-16a-tracking_output-with-audio-9.mp4"), "a") &&
           write_file(path_for("gse-16a-tracking_output-with-audio-9.mp4.hstream-pin"), "pinned") &&
           write_file(path_for("gse-16a-tracking_output-with-audio-8.mp4"), "") &&
-          write_file(path_for("gse-16a-tracking_output-not-an-archive.mp4"), "a") &&
-          write_file(path_for("gse-16a-tracking_output--partial.mp4"), "a") &&
+          write_file(path_for("gse-16a-tracking_output-partial.mp4"), "a") &&
           write_file(path_for("other-game-tracking_output-with-audio-1.mp4"), "a"),
       "archive fixtures must be writable");
 
@@ -83,28 +82,13 @@ int main() {
 
   {
     QTemporaryDir labeled;
-    for (const auto& name :
-         {"game-program_8k_output-with-audio-first-8.mp4",
-          "game-program_8k_output-with-audio-trial_2-10.mp4",
-          "game-program_8k_output-with-audio-9.mp4"})
+    for (const auto& name : {"game-program_8k_output-with-audio--first-8.mp4",
+                             "game-program_8k_output-with-audio--trial_2-10.mp4",
+                             "game-program_8k_output-with-audio-9.mp4"})
       ok &= expect(write_file(QDir(labeled.path()).filePath(name), "video"), "Write labeled archive");
     const auto found = DiscoverArchives(labeled.path(), "game");
     ok &= expect(found.size() == 3 && found[0].generation == 10 && found[1].generation == 9 &&
                  found[2].generation == 8, "Labeled archives sort by numeric generation");
-    // A run that planned its camera has the label `lookahead`, or `lookahead_label`. A label is one word behind
-    // one dash and never a number: two dashes, two words or two numbers are no archive of the game.
-    for (const auto& name :
-         {"game-program_8k_output-with-audio-lookahead-11.mp4",
-          "game-stitched_output-with-audio-lookahead_trial_2-12.mp4",
-          "game-program_8k_output-with-audio--trial_2-13.mp4",
-          "game-program_8k_output-with-audio-a-b-14.mp4",
-          "game-program_8k_output-with-audio-15-16.mp4"})
-      ok &= expect(write_file(QDir(labeled.path()).filePath(name), "video"), "Write a planned run's archive");
-    const auto planned = DiscoverArchives(labeled.path(), "game");
-    ok &= expect(
-        planned.size() == 5 && planned[0].generation == 11 && planned[0].kind == "program" &&
-            planned[1].generation == 10 && planned[4].generation == 12 && planned[4].kind == "stitched",
-        "A planned run's archives are the game's, under their numbers");
   }
 
   // A game id is free text, so it can hold the characters a shell glob would
@@ -198,9 +182,8 @@ int main() {
                                       const QString& game,
                                       bool completed,
                                       const QString& started = "2026-12-08T00:00:00Z",
-                                      const QString& prefix = "game",
-                                      const QString& label = "") {
-    const QString path = published.filePath(QString("%1_telemetry%2-%3.db").arg(prefix, label).arg(generation));
+                                      const QString& prefix = "game") {
+    const QString path = published.filePath(QString("%1_telemetry-%2.db").arg(prefix).arg(generation));
     if (!write_file(path, ""))
       throw std::runtime_error("Cannot create recording database fixture");
     hm::recording::Database db(path.toStdString(), true);
@@ -279,25 +262,25 @@ int main() {
   ok &= expect(
       hm::ui::DiscoverCameraRecordings(published.path(), "missing").isEmpty(),
       "recording discovery does not borrow another game's telemetry");
-  // A run's label stands on its database and on its archive, behind one dash: its own, or a planned run's
+  // A run's label stands on its database and on its archive, behind two dashes: its own, or a planned run's
   // `lookahead` and `lookahead_label`. The recording is the game's, with its database's own identity, and binds
   // its stitched archive.
-  recording_database(30, "run-planned", "game", true, "2026-12-09T00:00:00Z", "game", "-lookahead");
-  recording_database(31, "run-planned-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "-lookahead_trial_2");
-  recording_database(32, "run-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "-trial_2");
+  recording_database(30, "run-planned", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead");
+  recording_database(31, "run-planned-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead_trial_2");
+  recording_database(32, "run-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "--trial_2");
   ok &= expect(
-      write_file(published.filePath("game-stitched_output-with-audio-lookahead-30.mp4"), "planned") &&
-          write_file(published.filePath("game-stitched_output-with-audio-lookahead_trial_2-31.mp4"), "planned") &&
-          write_file(published.filePath("game-stitched_output-with-audio-trial_2-32.mp4"), "labelled"),
+      write_file(published.filePath("game-stitched_output-with-audio--lookahead-30.mp4"), "planned") &&
+          write_file(published.filePath("game-stitched_output-with-audio--lookahead_trial_2-31.mp4"), "planned") &&
+          write_file(published.filePath("game-stitched_output-with-audio--trial_2-32.mp4"), "labelled"),
       "a labelled run's archive fixtures must be writable");
   int labelled = 0;
   for (const auto& entry : hm::ui::DiscoverCameraRecordings(published.path(), "game")) {
     if (entry.generation < 30 || entry.generation > 32)
       continue;
     ++labelled;
-    const QString label = entry.generation == 30 ? "-lookahead-30"
-        : entry.generation == 31                 ? "-lookahead_trial_2-31"
-                                                 : "-trial_2-32";
+    const QString label = entry.generation == 30 ? "--lookahead-30"
+        : entry.generation == 31                 ? "--lookahead_trial_2-31"
+                                                 : "--trial_2-32";
     ok &= expect(
         entry.database_path.endsWith("game_telemetry" + label + ".db") &&
             entry.panorama_path.endsWith("game-stitched_output-with-audio" + label + ".mp4"),
@@ -325,7 +308,7 @@ int main() {
     if (entry.generation == 34)
       duplicate_generations.push_back(entry);
     if (entry.generation == 30 || entry.generation == 31) {
-      ok &= expect(entry.planned_camera, "a one-dash lookahead recording is marked planned");
+      ok &= expect(entry.planned_camera, "a lookahead recording is marked planned");
       planned_only.push_back(entry);
     }
     if (entry.generation == 32) {

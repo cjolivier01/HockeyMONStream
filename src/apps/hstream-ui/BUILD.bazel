@@ -361,7 +361,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/common:game_operation_owner", "//src/libs/common:game_storage", "//src/libs/common:output_label", "@qt//:qt_core", "//src/libs/recording", "//src/libs/publication"],
+    deps = ["//src/libs/common:game_operation_owner", "//src/libs/common:game_storage", "@qt//:qt_core", "//src/libs/recording", "//src/libs/publication"],
 )
 
 cc_library(
@@ -900,7 +900,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
-    deps = [":highlight_plan", "//src/libs/common:output_label", "//src/libs/recording", "@qt//:qt_core"],
+    deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
 )
 
 cc_library(
@@ -924,7 +924,6 @@ cc_library(
         ":highlight_plan",
         "//src/libs/common:baseline_config",
         "//src/libs/common:game_storage",
-        "//src/libs/common:output_label",
         "//src/libs/scoreboard:game_timeline",
         "@qt//:qt_core",
         "@yaml-cpp",
@@ -1011,7 +1010,7 @@ cc_library(
     hdrs = ["HighlightTracking.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":highlight_plan", "//src/libs/common:output_label", "//src/libs/recording:recording", "@qt//:qt_core"],
+    deps = [":highlight_plan", "//src/libs/recording:recording", "@qt//:qt_core"],
 )
 
 cc_library(
