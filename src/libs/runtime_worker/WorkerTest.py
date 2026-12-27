@@ -547,6 +547,123 @@ while not os.path.exists('descendant'): time.sleep(.01)
         self.assertEqual(self.completed(task)["returncode"], 0)
         return continued, answered, ended
 
+    def test_each_distinct_request_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        # The worker wakes a task's guard once for each distinct request. A
+        # stop, a continue, a second stop and a termination follow one another
+        # here at a one-second poll, each made just after the guard has read
+        # its receipt (it reads when its task stops or continues), so that its
+        # own next reading is most of a second after the worker's answer. A
+        # second task prints all along and keeps the session loop turning
+        # while the first is stopped. An attempt in which an answer came late
+        # says nothing, as in the case above.
+        self.patience = 30
+        self.request["limits"].update(poll_ms=1000, retire_ms=1000, timeout_ms=120000)
+        self.start()
+        ticker = uuid.uuid4().hex
+        response = self.call(
+            "launch",
+            spec={
+                "id": ticker,
+                "argv": [
+                    self.python,
+                    "-c",
+                    "import os, time\nwhile True:\n    os.write(1, b'.\\n')\n    time.sleep(0.005)\n",
+                ],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 100000,
+                "stdout": str(self.workspace / f"{ticker}.log"),
+                "stderr": str(self.workspace / f"{ticker}.log"),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+        for _ in range(4):
+            waits = self.requests_in_turn()
+            if waits is not None:
+                break
+        else:
+            self.skipTest("the worker answered too late, four times, to tell a wake from a reading")
+        for request, wait in waits:
+            self.assertLess(
+                wait,
+                500,
+                f"{request} waited for the guard's next reading of its receipt",
+            )
+        self.finish()
+
+    def requests_in_turn(self):
+        # For each request, the milliseconds from the worker's answer to its
+        # effect on the task; None when an answer came too late to tell.
+        task = uuid.uuid4().hex
+        log = self.workspace / f"{task}.log"
+        script = (
+            "import os, signal, time\n"
+            "os.write(1, b'pid %d\\n' % os.getpid())\n"
+            "time.sleep(0.2)\n"
+            "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
+            "while True:\n"
+            "    time.sleep(0.005)\n"
+        )
+        response = self.call(
+            "launch",
+            spec={
+                "id": task,
+                "argv": [self.python, "-c", script],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 60000,
+                "stdout": str(log),
+                "stderr": str(log),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+
+        def stamp(word):
+            for line in log.read_text().splitlines():
+                if line.startswith(word + " "):
+                    return int(line.split()[1])
+            return None
+
+        pid = self.until(lambda: stamp("pid"))
+        reading = self.until(lambda: stamp("continued"))
+
+        def state():
+            try:
+                text = Path(f"/proc/{pid}/stat").read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                return None
+            return text.rsplit(")", 1)[1].split()[0]
+
+        def stopped():
+            return state() == "T"
+
+        def running():
+            return state() not in (None, "T")
+
+        def gone():
+            return state() in (None, "Z", "X")
+
+        waits = []
+        for request, number, effect in (
+            ("a stop", 19, stopped),
+            ("a continue", 18, running),
+            ("a second stop", 19, stopped),
+            ("the termination of a stopped task", 15, gone),
+        ):
+            self.assertTrue(self.call("signal", task=task, signal=number)["ok"])
+            answered = time.monotonic_ns()
+            if answered - reading >= 300_000_000:
+                self.assertTrue(self.call("retire-task", task=task)["ok"])
+                return None
+            self.until(effect)
+            reading = time.monotonic_ns()
+            waits.append((request, (reading - answered) / 1e6))
+        self.assertTrue(self.completed(task)["stopped"])
+        return waits
+
     def test_compute_identity_and_hash_are_checked_together(self):
         self.start()
         path = self.workspace / "artifact"
