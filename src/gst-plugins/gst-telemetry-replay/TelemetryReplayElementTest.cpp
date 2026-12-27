@@ -6,6 +6,7 @@
 
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/DetectionSnapshotMeta.h"
+#include "hstream/src/libs/common/PlannedCameraMeta.h"
 #include "hstream/src/libs/recording/TelemetryReplayFixture.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -54,6 +55,7 @@ int main(int argc, char** argv) {
       update.Execute();
     }
     g_free(hash);
+    CameraFixture(root / "recording.db");
     auto reader =
         Take(TelemetryReplay::Open({Take(ReadReplaySelection(config)), root, "game", config, 1000000000, 1400000000}));
     auto* detection =
@@ -80,6 +82,26 @@ int main(int argc, char** argv) {
       Check(Process(tracking, buffer) == GST_FLOW_OK && frame->num_obj_meta == 1, "historical tracking stage");
       const auto* object = static_cast<NvDsObjectMeta*>(frame->obj_meta_list->data);
       Check(object->object_id == UINT64_MAX - 1 && object->rect_params.left == 5.5f, "uint64 ID and canvas scaling");
+      Check(!hm::planned_camera::find_meta(frame), "a recording whose camera was not planned marks no frame");
+      gst_buffer_unref(buffer);
+    }
+    // A recording whose camera was planned: the tracking stage gives each frame its Program frame, in the
+    // recording's own pixels, and gives none to a frame the plan has none for. The detection stage gives none.
+    Check(reader->PlanCamera(CameraSettings()));
+    for (int index = 0; index < 4; ++index) {
+      auto* buffer = Frame(index * 100000000, mask);
+      Check(Process(detection, buffer) == GST_FLOW_OK, "historical detection stage of a planned recording");
+      auto* frame = static_cast<NvDsFrameMeta*>(gst_buffer_get_nvds_batch_meta(buffer)->frame_meta_list->data);
+      Check(!hm::planned_camera::find_meta(frame), "the detection stage attaches no camera");
+      Check(Process(tracking, buffer) == GST_FLOW_OK, "historical tracking stage of a planned recording");
+      const auto expected = Take(reader->Read(index * 100000000)).camera;
+      const auto* planned = hm::planned_camera::find_meta(frame);
+      Check(expected.has_value() == (index >= 2) && bool(planned) == expected.has_value(), "frames with a plan");
+      if (planned)
+        Check(
+            planned->left == expected->left && planned->top == expected->top && planned->width == expected->width &&
+                planned->height == expected->height && planned->width > 0,
+            "the frame carries the plan's box unscaled");
       gst_buffer_unref(buffer);
     }
     auto* end = Frame(400000000, mask);

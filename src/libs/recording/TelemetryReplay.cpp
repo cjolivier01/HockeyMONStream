@@ -140,6 +140,8 @@ struct TelemetryReplay::Impl {
   double left_offset_frames = 0;
   std::unique_ptr<Statement> frame, detections, tracks;
   std::optional<std::pair<uint64_t, ReplaySample>> cached;
+  // The planned Program frame of each recorded frame, by its number. Empty until PlanCamera.
+  std::vector<std::optional<ReplayCamera>> plan;
 
   uint64_t FrameAt(uint64_t ns, int n, int d) const {
     if (int64_t(source_n[0]) * source_d[1] != int64_t(source_n[1]) * source_d[0]) {
@@ -461,11 +463,129 @@ absl::StatusOr<ReplaySample> TelemetryReplay::Read(uint64_t pts_ns) {
     if (p.request.selection.mode == ReplayMode::kTracks)
       sample.tracks = p.Objects(*p.tracks, sample.sample_id, tracks, true);
     Require(sample.inferred || sample.detections.empty(), "detector interval disagrees with recorded observations");
+    if (!p.plan.empty())
+      sample.camera = p.plan.at(number);
     p.cached = std::make_pair(pts_ns, sample);
     return sample;
   } catch (const std::exception& error) {
     return absl::DataLossError(error.what());
   }
+}
+absl::Status TelemetryReplay::PlanCamera(const tracking::LookAheadSettings& settings) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  try {
+    auto& p = *impl_;
+    Statement arena_rows(
+        p.db.get(), "SELECT DISTINCT arena_left,arena_top,arena_right,arena_bottom FROM replay_frames WHERE run_id=?");
+    arena_rows.Bind(1, p.run);
+    Require(arena_rows.Next(), "recording has no camera arena; capture new telemetry");
+    const tracking::CameraBox arena{arena_rows.Real(0), arena_rows.Real(1), arena_rows.Real(2), arena_rows.Real(3)};
+    Require(
+        !arena_rows.Next() && arena.width() > 0 && arena.height() > 0, "recording's camera arena changes or is empty");
+
+    struct Frame {
+      double time_s = 0;
+      bool active = false;
+      std::optional<tracking::CameraBox> target;
+      double width = 0, height = 0; // Of the recorded Program frame; 0 without one.
+    };
+    std::vector<Frame> frames(p.count);
+    Statement rows(
+        p.db.get(),
+        "SELECT f.source_frame,f.pts_ns,f.track_count,c.role,c.left,c.top,c.width,c.height FROM frames f "
+        "JOIN cameras c ON c.run_id=f.run_id AND c.sample_id=f.sample_id "
+        "WHERE f.run_id=? AND c.role IN ('fast','program') ORDER BY f.sample_id");
+    rows.Bind(1, p.run);
+    while (rows.Next()) {
+      // Open found every frame of the run, numbered from nothing: a row's frame is one of them.
+      auto& frame = frames.at(static_cast<size_t>(rows.Int(0)));
+      frame.time_s = static_cast<double>(static_cast<uint64_t>(rows.Int(1)) - p.first_pts) / 1e9;
+      frame.active = rows.Int(2) >= settings.active_play_tracks;
+      const double left = rows.Real(4), top = rows.Real(5), width = rows.Real(6), height = rows.Real(7);
+      Require(
+          std::isfinite(left) && std::isfinite(top) && width > 0 && height > 0 && std::isfinite(width) &&
+              std::isfinite(height),
+          "recording has an invalid camera box");
+      if (rows.Text(3) == "fast") {
+        frame.target = tracking::CameraBox{left, top, left + width, top + height};
+      } else {
+        frame.width = width;
+        frame.height = height;
+      }
+    }
+    // The recorded camera's shape and average zoom.
+    double aspect = 0, narrowest = 0, sum = 0, sum_active = 0;
+    uint64_t count = 0, count_active = 0;
+    for (const auto& frame : frames) {
+      if (!frame.target || !(frame.width > 0))
+        continue;
+      const double shape = frame.width / frame.height;
+      if (!count)
+        aspect = shape;
+      Require(std::abs(shape / aspect - 1) < 1e-3, "recorded Program frame changes shape");
+      narrowest = count ? std::min(narrowest, frame.width) : frame.width;
+      sum += std::log(frame.width);
+      ++count;
+      if (frame.active) {
+        sum_active += std::log(frame.width);
+        ++count_active;
+      }
+    }
+    Require(count > 0, "recording has no camera rows to plan from");
+    const bool measure_active = count_active > 0;
+    const double recorded =
+        std::exp(measure_active ? sum_active / static_cast<double>(count_active) : sum / static_cast<double>(count));
+
+    // Each stretch of frames that have a play target is planned by itself, and all share one scale: the one at
+    // which the frames that count, over every stretch, average the recorded camera's width.
+    std::vector<size_t> first_frames;
+    std::vector<tracking::LookAheadStretch> stretches;
+    for (size_t i = 0; i < frames.size();) {
+      if (!frames[i].target) {
+        ++i;
+        continue;
+      }
+      first_frames.push_back(i);
+      tracking::LookAheadStretch stretch;
+      for (; i < frames.size() && frames[i].target; ++i) {
+        stretch.input.time_s.push_back(frames[i].time_s);
+        stretch.input.target.push_back(*frames[i].target);
+        stretch.counted.push_back(frames[i].width > 0 && (!measure_active || frames[i].active));
+      }
+      stretch.input.arena = arena;
+      stretch.input.aspect = aspect;
+      // A floor for the frame's width, not a width the plan has to reach.
+      stretch.input.min_width = settings.zoom * narrowest;
+      stretches.push_back(std::move(stretch));
+    }
+    const double scale = tracking::CalibrateLookAheadScale(stretches, settings, settings.zoom * recorded);
+    std::vector<std::optional<ReplayCamera>> plan(p.count);
+    for (size_t index = 0; index < stretches.size(); ++index) {
+      auto& input = stretches[index].input;
+      input.scale = scale;
+      const auto boxes = tracking::PlanLookAhead(input, settings);
+      Require(boxes.size() == input.target.size(), "camera plan failed");
+      for (size_t i = 0; i < boxes.size(); ++i)
+        plan[first_frames[index] + i] = ReplayCamera{
+            static_cast<float>(boxes[i].left),
+            static_cast<float>(boxes[i].top),
+            static_cast<float>(boxes[i].width()),
+            static_cast<float>(boxes[i].height())};
+    }
+    p.plan = std::move(plan);
+    p.cached.reset();
+    return absl::OkStatus();
+  } catch (const std::exception& error) {
+    return absl::DataLossError(error.what());
+  }
+}
+bool TelemetryReplay::camera_planned() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return !impl_->plan.empty();
+}
+std::vector<std::optional<ReplayCamera>> TelemetryReplay::camera_plan() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->plan;
 }
 const std::string& TelemetryReplay::run_id() const {
   return impl_->run;
