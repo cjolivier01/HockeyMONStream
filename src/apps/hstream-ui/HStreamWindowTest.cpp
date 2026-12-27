@@ -7506,6 +7506,41 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           "Collapsing Program or Stitched controls should return the side-pane width to the preview")) {
     return false;
   }
+  // A drawer comes back as wide as it was. The preview takes the width the
+  // drawer leaves and rendering collapses every drawer, so a pixel lost at
+  // each collapse and expansion made the preview a pixel wider at every Play.
+  auto controls_drawer_keeps_its_width = [&](int tab_index, QSplitter* splitter, QToolButton* toggle, const char* label) {
+    preview_tabs->setCurrentIndex(tab_index);
+    QApplication::processEvents();
+    if (!toggle->isChecked()) {
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+    }
+    const QList<int> expanded_sizes = splitter->sizes();
+    bool kept = expanded_sizes.size() == 2 && expanded_sizes.at(0) > 0 && expanded_sizes.at(1) > 0;
+    QStringList seen;
+    for (int pass = 0; pass < 7 && kept; ++pass) {
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+      QTest::mouseClick(toggle, Qt::LeftButton);
+      QApplication::processEvents();
+      const QList<int> sizes = splitter->sizes();
+      seen << QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1));
+      kept = toggle->isChecked() && sizes == expanded_sizes;
+    }
+    if (!kept) {
+      std::cerr << label << " drawer widths (preview,drawer): at first " << expanded_sizes.value(0) << ','
+                << expanded_sizes.value(1) << "; after each collapse and expansion " << seen.join(' ').toStdString()
+                << "; splitter " << splitter->width() << " with a handle of " << splitter->handleWidth() << '\n';
+    }
+    return kept;
+  };
+  if (!expect(
+          controls_drawer_keeps_its_width(0, program_controls_splitter, program_controls_toggle, "Program") &&
+              controls_drawer_keeps_its_width(1, stitched_controls_splitter, stitched_controls_toggle, "Stitched"),
+          "Seven collapses and expansions of a controls drawer must leave the preview and the drawer their widths")) {
+    return false;
+  }
   // The fold buttons are action buttons: each shows the artwork the browser's
   // drawer buttons carry beside its disclosure arrow, folded or not, and keeps
   // its name when folding hides the text.
@@ -23554,32 +23589,40 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         QTest::keyClick(players_scroll->verticalScrollBar(), Qt::Key_End);
         QApplication::processEvents();
       }
+      // What an operator reads and presses of a box is its indicator and its
+      // label. The form gives each box a whole row of the page, and this page
+      // is wider than its pane (571 px in 305 with the window 1480 px wide), so
+      // the rest of the row, which is empty, ends beyond the pane's edge: a
+      // box's whole rectangle is never in view there, and is not asked for.
       const auto drawing_visible = [&](QCheckBox* field) {
-        return field && drawer->isChecked() && control_tabs->currentIndex() == players_index && field->isVisible() &&
-            field->isEnabled() && QRegion(field->rect()).subtracted(field->visibleRegion()).isEmpty();
+        return field && drawer->isChecked() && control_tabs->currentIndex() == players_index && field->isEnabled() &&
+            shown_whole(field, checkbox_face(field));
       };
-      // While it renders, the window gives this pane less height than its
-      // Drawing group has, so the page scrolls like the other setup pages and
-      // no position shows all five boxes. An operator brings each one into
-      // view; so does this, a line at a time with the scroll bar's own keys.
+      // An operator brings a box into view with the pane's scroll bars, down
+      // the page and across it; so does this, a line at a time with their keys.
       int drawing_scroll_steps = 0;
       const auto drawing_reachable = [&](QCheckBox* field) {
-        return reveal_in_scroll_area(players_scroll, field, &drawing_scroll_steps) && drawing_visible(field);
+        return field && reveal_in_scroll_area(players_scroll, field, checkbox_face(field), &drawing_scroll_steps) &&
+            drawing_visible(field);
       };
       for (const auto* id : drawing_ids)
         if (!expect(
                 drawing_reachable(require_child<QCheckBox>(window, id)),
-                "All five Drawing fields can be brought into view and are enabled"))
+                "The indicator and label of all five Drawing fields can be brought into view, and the fields are enabled"))
           return false;
-      report += QString("drawing-pane viewport-height=%1 page-height=%2 scroll-steps=%3\n")
+      report += QString("drawing-pane viewport-height=%1 page-height=%2 scroll-steps=%3 viewport-width=%4 page-width=%5\n")
                     .arg(players_scroll->viewport()->height())
                     .arg(players_scroll->widget()->height())
-                    .arg(drawing_scroll_steps);
+                    .arg(drawing_scroll_steps)
+                    .arg(players_scroll->viewport()->width())
+                    .arg(players_scroll->widget()->width());
       if (!layout_capture("players-open", true))
         return false;
       const auto click_drawing = [&](const char* id, bool checked) {
         auto* field = require_child<QCheckBox>(window, id);
-        if (!expect(drawing_reachable(field), "Drawing mouse input requires a fully visible enabled checkbox"))
+        if (!expect(
+                drawing_reachable(field),
+                "Drawing mouse input requires an enabled checkbox whose indicator and label are in view"))
           return false;
         if (field->isChecked() != checked) {
           QStyleOptionButton option;
