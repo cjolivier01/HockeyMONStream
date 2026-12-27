@@ -807,6 +807,13 @@ GstElement* webrtc_endpoint_reset_peer(GstElement* endpoint) {
       g_object_get(track.peer_pad, "transceiver", &transceiver, nullptr);
       if (transceiver) {
         g_object_set(transceiver, "direction", GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_SENDONLY, nullptr);
+        // A receiver that offers retransmission is answered with it, and what
+        // it reports missing is sent again from the peer's own history. Video
+        // alone: a delta frame is useless without every packet before it, so
+        // one lost packet cost the picture until an IDR arrived whole, and a
+        // receiver conceals a lost audio packet.
+        if (!g_strcmp0(gst_structure_get_string(gst_caps_get_structure(track.caps, 0), "media"), "video"))
+          g_object_set(transceiver, "do-nack", TRUE, nullptr);
         gst_object_unref(transceiver);
       }
     }

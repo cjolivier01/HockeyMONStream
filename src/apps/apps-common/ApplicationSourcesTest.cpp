@@ -713,6 +713,17 @@ struct Asked {
   }
 };
 
+// The pairing's lock is free after a question. A question that kept it ends the test here: the next one on
+// this thread would wait for a lock its own thread holds.
+void CheckLockGivenBack(NvDsSrcParentBin* bin) {
+  if (g_mutex_trylock(&bin->uri_playlist_barrier_mutex)) {
+    g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
+    return;
+  }
+  std::cerr << "FAILED: InitialSeekPending kept the pairing's lock\n";
+  std::_Exit(1);
+}
+
 // Whether the start's seeks are still to be made, and the lock it is read under.
 void CheckInitialSeekPending() {
   const Bin bin = Unmade();
@@ -728,8 +739,10 @@ void CheckInitialSeekPending() {
 
   bin->uri_playlist_barrier_initialized = TRUE;
   Check(hm::sources::InitialSeekPending(bin.get()), "InitialSeekPending says no of seeks that are pending");
+  CheckLockGivenBack(bin.get());
   bin->uri_playlist_initial_seek_pending = FALSE;
   Check(!hm::sources::InitialSeekPending(bin.get()), "InitialSeekPending says yes of seeks that are not pending");
+  CheckLockGivenBack(bin.get());
 
   // With the lock held here the question waits, and it reads what was written while it waited.
   g_mutex_lock(&bin->uri_playlist_barrier_mutex);
@@ -739,10 +752,7 @@ void CheckInitialSeekPending() {
   g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
   Check(asked.Get(), "InitialSeekPending did not read the member under the pairing's lock");
   // And it gave the lock back.
-  const bool free = g_mutex_trylock(&bin->uri_playlist_barrier_mutex);
-  Check(free, "InitialSeekPending kept the pairing's lock");
-  if (free)
-    g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
+  CheckLockGivenBack(bin.get());
 }
 
 } // namespace

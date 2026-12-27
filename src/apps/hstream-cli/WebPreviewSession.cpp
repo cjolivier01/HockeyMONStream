@@ -719,6 +719,19 @@ void WebPreviewSession::SetPlayerDrawingLayers(unsigned layers) {
   paint_->analytics_layers.store(layers, std::memory_order_release);
 }
 
+void WebPreviewSession::BeginProcessPause() {
+  if (!stopped_ && target_)
+    target_->BeginPause();
+}
+
+void WebPreviewSession::FinishProcessPause() {
+  if (stopped_ || !target_)
+    return;
+  GstState state = GST_STATE_NULL;
+  gst_element_get_state(app_.pipeline.pipeline, &state, nullptr, 0);
+  target_->FinishPause(state == GST_STATE_PAUSED);
+}
+
 std::optional<PacketFrame> WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
   const auto& channel = routes_.selected_channel();
   if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))
@@ -742,5 +755,15 @@ std::string WebPreviewSession::Command(const RouteOwner::Request& request) {
 }
 std::string WebPreviewSession::MutationBlockReason() const {
   return stopped_ ? "preview-stopped" : WebPreviewMutationBlockReason(app_.pipeline.pipeline);
+}
+
+// NVIDIA's side of BrowserSession.h's factory: the session is the class above.
+absl::StatusOr<std::unique_ptr<BrowserSession>> PrepareBrowserSession(
+    AppCtx& app,
+    const YAML::Node& resolved,
+    RouteOwner::Session identity,
+    const std::string& retained_selection,
+    const std::string& game_dir) {
+  return WebPreviewSession::Prepare(app, resolved, std::move(identity), retained_selection, game_dir);
 }
 } // namespace hm::preview

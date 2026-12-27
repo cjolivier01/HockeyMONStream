@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -206,20 +207,108 @@ GstPadProbeReturn sent(GstPad*, GstPadProbeInfo* info, gpointer data) {
     ++seen.other;
   return GST_PAD_PROBE_OK;
 }
-bool has_format(const GstSDPMedia* media, const char* payload, const char* direction, const char* parameter) {
+// Whether the section is sent as `payload` alone, or as `payload` and the
+// retransmission format bound to it where `retransmitted`.
+bool has_format(
+    const GstSDPMedia* media,
+    const char* payload,
+    const char* direction,
+    const char* parameter,
+    bool retransmitted = false) {
   bool directed = false;
   for (guint index = 0; index < gst_sdp_media_attributes_len(media); ++index)
     directed = directed || std::string(gst_sdp_media_get_attribute(media, index)->key) == direction;
   const char* fmtp = gst_sdp_media_get_attribute_val(media, "fmtp");
-  return directed && gst_sdp_media_formats_len(media) == 1 &&
+  return directed && gst_sdp_media_formats_len(media) == (retransmitted ? 2 : 1) &&
       std::string(gst_sdp_media_get_format(media, 0)) == payload &&
       (!parameter || (fmtp && std::string(fmtp).find(parameter) != std::string::npos));
+}
+// Whether the section has an attribute `key` whose value is `value`.
+bool has_attribute_value(const GstSDPMedia* media, const char* key, const std::string& value) {
+  for (guint index = 0;; ++index) {
+    const char* found = gst_sdp_media_get_attribute_val_n(media, key, index);
+    if (!found)
+      return false;
+    if (value == found)
+      return true;
+  }
+}
+// The retransmission format the section binds to `payload`: empty if none.
+std::string retransmission_of(const GstSDPMedia* media, const std::string& payload) {
+  const std::string bound = " apt=" + payload;
+  for (guint index = 0;; ++index) {
+    const char* found = gst_sdp_media_get_attribute_val_n(media, "fmtp", index);
+    if (!found)
+      return {};
+    const std::string value = found;
+    if (value.size() > bound.size() && !value.compare(value.size() - bound.size(), bound.size(), bound))
+      return value.substr(0, value.size() - bound.size());
+  }
+}
+// Whether the section is sent as `payload` and the retransmission format
+// `again` bound to it, and takes the receiver's reports of what is missing.
+bool retransmits(const GstSDPMedia* media, const std::string& payload, const std::string& again) {
+  return gst_sdp_media_formats_len(media) == 2 && again == gst_sdp_media_get_format(media, 1) &&
+      has_attribute_value(media, "rtpmap", again + " rtx/90000") &&
+      has_attribute_value(media, "fmtp", again + " apt=" + payload) &&
+      has_attribute_value(media, "rtcp-fb", payload + " nack");
+}
+// The element of a peer that keeps what it sent, to send it again.
+GstElement* retransmitter(GstElement* peer) {
+  GstElement* found = nullptr;
+  GstIterator* all = gst_bin_iterate_recurse(GST_BIN(peer));
+  GValue item = G_VALUE_INIT;
+  while (!found && gst_iterator_next(all, &item) == GST_ITERATOR_OK) {
+    auto* element = GST_ELEMENT(g_value_get_object(&item));
+    if (std::string(G_OBJECT_TYPE_NAME(element)) == "GstRtpRtxSend")
+      found = GST_ELEMENT(gst_object_ref(element));
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(all);
+  return found;
+}
+
+// What a receiver takes of a track ends in a sink, which is where a decoder
+// reports a picture it cannot have.
+struct Received {
+  GstElement* pipeline{nullptr};
+  std::mutex mutex;
+  std::vector<GstElement*> sinks;
+};
+void receive(GstElement*, GstPad* pad, gpointer data) {
+  if (GST_PAD_DIRECTION(pad) != GST_PAD_SRC)
+    return;
+  auto& received = *static_cast<Received*>(data);
+  GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+  g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
+  gst_bin_add(GST_BIN(received.pipeline), sink);
+  GstPad* input = gst_element_get_static_pad(sink, "sink");
+  expect(gst_pad_link(pad, input) == GST_PAD_LINK_OK);
+  gst_object_unref(input);
+  gst_element_sync_state_with_parent(sink);
+  std::lock_guard<std::mutex> lock(received.mutex);
+  received.sinks.push_back(sink);
+}
+// Counts the events that ask what feeds a track for a key unit.
+GstPadProbeReturn key_unit_asked(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (GST_EVENT_TYPE(event) == GST_EVENT_CUSTOM_UPSTREAM && gst_event_has_name(event, "GstForceKeyUnit"))
+    ++*static_cast<std::atomic<int>*>(data);
+  return GST_PAD_PROBE_OK;
 }
 
 // A browser that makes the offer numbers the payload types. The receiver
 // stands for it: it offers the video's profile third, after another profile
-// and another packetization mode, and its own number for Opus.
-void browser_offer() {
+// and another packetization mode, or `first`, and its own number for Opus. It
+// offers to ask for lost video packets again, as a browser does. The receiver
+// that puts the video's profile first offers the same for audio, which a
+// browser does not: its answer shows that the endpoint takes that for video
+// alone. Chrome binds a retransmission format to each of its video formats.
+// GStreamer's own offer does that in 1.28 and binds one to its first format
+// alone in 1.24, so only the offer that puts the video's profile first has one
+// for it on both.
+void browser_offer(bool first) {
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* video = gst_element_factory_make("appsrc", nullptr);
   GstElement* audio = gst_element_factory_make("appsrc", nullptr);
@@ -243,22 +332,31 @@ void browser_offer() {
   gst_bin_add_many(GST_BIN(pipeline), video, audio, endpoint, receiver, nullptr);
   expect(gst_element_link_pads(video, "src", endpoint, "sink_0"));
   expect(gst_element_link_pads(audio, "src", endpoint, "sink_1"));
-  for (const char* offered :
-       {"application/x-rtp,media=video,encoding-name=H264,payload=102,clock-rate=90000,"
-        "packetization-mode=(string)1,profile-level-id=(string)42001f;"
-        "application/x-rtp,media=video,encoding-name=H264,payload=104,clock-rate=90000,"
-        "packetization-mode=(string)0,profile-level-id=(string)42e01f;"
-        "application/x-rtp,media=video,encoding-name=H264,payload=106,clock-rate=90000,"
-        "packetization-mode=(string)1,profile-level-id=(string)42e01f",
-        "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2"}) {
-    caps = gst_caps_from_string(offered);
+  const std::string others =
+      "application/x-rtp,media=video,encoding-name=H264,payload=102,clock-rate=90000,"
+      "packetization-mode=(string)1,profile-level-id=(string)42001f;"
+      "application/x-rtp,media=video,encoding-name=H264,payload=104,clock-rate=90000,"
+      "packetization-mode=(string)0,profile-level-id=(string)42e01f";
+  const std::string profile =
+      "application/x-rtp,media=video,encoding-name=H264,payload=106,clock-rate=90000,"
+      "packetization-mode=(string)1,profile-level-id=(string)42e01f";
+  const std::string offers[]{
+      first ? profile + ";" + others : others + ";" + profile,
+      "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2"};
+  for (const std::string& offered : offers) {
+    caps = gst_caps_from_string(offered.c_str());
     GstWebRTCRTPTransceiver* transceiver = nullptr;
     g_signal_emit_by_name(
         receiver, "add-transceiver", GST_WEBRTC_RTP_TRANSCEIVER_DIRECTION_RECVONLY, caps, &transceiver);
     expect(transceiver);
+    if (first || offered.find("media=video") != std::string::npos)
+      g_object_set(transceiver, "do-nack", TRUE, nullptr);
     gst_object_unref(transceiver);
     gst_caps_unref(caps);
   }
+  Received received;
+  received.pipeline = pipeline;
+  g_signal_connect(receiver, "pad-added", G_CALLBACK(receive), &received);
   expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
   GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
   expect(peer);
@@ -313,9 +411,23 @@ void browser_offer() {
   apply(peer, "set-remote-description", offer);
   auto* answer = describe(peer, "create-answer", "answer");
   expect(gst_sdp_message_medias_len(answer->sdp) == 2);
-  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "profile-level-id=42e01f"));
-  expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), "106", "sendonly", "packetization-mode=1"));
+  const GstSDPMedia* answered = gst_sdp_message_get_media(answer->sdp, 0);
+  // The video is answered with the retransmission format the offer binds to
+  // its format, under the offer's number for it, and takes the receiver's
+  // reports of what is missing; an offer that binds none to that format is
+  // answered with the format alone. The audio is answered with its format
+  // alone, also to the receiver that offers a retransmission format for it and
+  // to report what is missing.
+  const std::string again = retransmission_of(gst_sdp_message_get_media(offer->sdp, 0), "106");
+  expect(!first || !again.empty());
+  const GstSDPMedia* offered_audio = gst_sdp_message_get_media(offer->sdp, 1);
+  expect(first == has_attribute_value(offered_audio, "rtcp-fb", "111 nack"));
+  expect(first == !retransmission_of(offered_audio, "111").empty());
+  expect(has_format(answered, "106", "sendonly", "profile-level-id=42e01f", !again.empty()));
+  expect(has_format(answered, "106", "sendonly", "packetization-mode=1", !again.empty()));
+  expect(again.empty() || retransmits(answered, "106", again));
   expect(has_format(gst_sdp_message_get_media(answer->sdp, 1), "111", "sendonly", nullptr));
+  expect(!has_attribute_value(gst_sdp_message_get_media(answer->sdp, 1), "rtcp-fb", "111 nack"));
   expect(hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
   expect(hstream::webrtc_endpoint_set_local_description(endpoint, answer));
   apply(receiver, "set-remote-description", answer);
@@ -328,9 +440,16 @@ void browser_offer() {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   expect(connected);
+  // Nothing asks what feeds the video for a key unit until the receiver
+  // reports a lost picture, further down.
+  std::atomic<int> asked{0};
+  GstPad* fed = gst_element_get_static_pad(video, "src");
+  const gulong asking = gst_pad_add_probe(fed, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM, key_unit_asked, &asked, nullptr);
   // The payloaders keep their numbers: a packet is renumbered alone or from a list.
+  guint16 following = 2;
   for (int attempt = 0; attempt < 400 && (video_sent.packets < 6 || audio_sent.packets < 2); ++attempt) {
-    const guint16 sequence = static_cast<guint16>(2 + attempt * 3);
+    const guint16 sequence = following;
+    following = static_cast<guint16>(sequence + 3);
     expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, sequence, 12345)) == GST_FLOW_OK);
     GstBufferList* list = gst_buffer_list_new();
     gst_buffer_list_add(list, rtp_packet(96, sequence + 1, 12345));
@@ -341,6 +460,74 @@ void browser_offer() {
   }
   expect(video_sent.packets >= 6 && audio_sent.packets >= 2);
   expect(!video_sent.other && !audio_sent.other);
+  // A packet the receiver reports missing is sent again: the peer kept it
+  // under the browser's number, which is the one the retransmission is bound
+  // to. The report is the event the peer's session makes of a NACK.
+  GstElement* history = again.empty() ? nullptr : retransmitter(peer);
+  expect(again.empty() || history);
+  if (history) {
+    GstStructure* bound_formats = nullptr;
+    g_object_get(history, "payload-type-map", &bound_formats, nullptr);
+    expect(
+        bound_formats && gst_structure_has_field(bound_formats, "106") &&
+        !gst_structure_has_field(bound_formats, "111"));
+    if (bound_formats)
+      gst_structure_free(bound_formats);
+    GstIterator* outputs = gst_element_iterate_src_pads(history);
+    GValue output = G_VALUE_INIT;
+    expect(gst_iterator_next(outputs, &output) == GST_ITERATOR_OK);
+    expect(gst_pad_send_event(
+        GST_PAD(g_value_get_object(&output)),
+        gst_event_new_custom(
+            GST_EVENT_CUSTOM_UPSTREAM,
+            gst_structure_new(
+                "GstRTPRetransmissionRequest", "seqnum", G_TYPE_UINT, 2u, "ssrc", G_TYPE_UINT, 12345u, nullptr))));
+    g_value_unset(&output);
+    gst_iterator_free(outputs);
+    guint requests = 0, repeated = 0;
+    for (int attempt = 0; attempt < 400 && !repeated; ++attempt) {
+      g_object_get(history, "num-rtx-requests", &requests, "num-rtx-packets", &repeated, nullptr);
+      if (!repeated)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(requests == 1 && repeated == 1);
+    gst_object_unref(history);
+  }
+  // A receiver that cannot have a picture again reports that, and the peer's
+  // session makes of the report the event that asks for a key unit. The event
+  // comes out of the endpoint's input, through the peer, the renumbering and
+  // the valve: that is where the preview's target takes it for its encoder.
+  // The receiver's session sends its report with its next feedback packet, so
+  // the report is repeated until the event arrives, as a decoder repeats it.
+  // No such event came by itself while the packets above were sent.
+  expect(!asked);
+  for (int attempt = 0; attempt < 2000 && !asked; ++attempt) {
+    if (attempt % 40 == 0) {
+      std::lock_guard<std::mutex> lock(received.mutex);
+      for (GstElement* sink : received.sinks)
+        gst_element_send_event(
+            sink,
+            gst_event_new_custom(
+                GST_EVENT_CUSTOM_UPSTREAM,
+                gst_structure_new(
+                    "GstForceKeyUnit",
+                    "running-time",
+                    GST_TYPE_CLOCK_TIME,
+                    GST_CLOCK_TIME_NONE,
+                    "all-headers",
+                    G_TYPE_BOOLEAN,
+                    FALSE,
+                    "count",
+                    G_TYPE_UINT,
+                    static_cast<guint>(attempt / 40),
+                    nullptr)));
+    }
+    expect(gst_app_src_push_buffer(GST_APP_SRC(video), rtp_packet(96, following++, 12345)) == GST_FLOW_OK);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(asked > 0);
+  gst_pad_remove_probe(fed, asking);
+  gst_object_unref(fed);
   // The next peer is not this browser's: the tracks drain under their own numbers again.
   hstream::webrtc_endpoint_detach_peer(endpoint);
   GstPad* valve_input = gst_ghost_pad_get_target(GST_GHOST_PAD(input));
@@ -385,8 +572,11 @@ void offered_formats() {
   static const char* const kLeftOut = "the peer's answer does not send the track";
   const std::string single = "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000";
   const std::string h264 = single + ",packetization-mode=(string)1";
-  const std::string browser =
-      "m=video 9 UDP/TLS/RTP/SAVPF 96 100 102 104 106 108 110 114 112 116 118\r\n"
+  // A browser offers to ask for a lost packet of each video format again and
+  // binds a retransmission format to it, the number after its own. Here every
+  // H.264 format has both but 102, which has the reports and nothing bound.
+  std::string browser =
+      "m=video 9 UDP/TLS/RTP/SAVPF 96 100 101 102 104 105 106 107 108 109 110 111 114 115 112 113 116 117 118 119\r\n"
       "c=IN IP4 0.0.0.0\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\n"
       "a=rtpmap:96 VP8/90000\r\n"
       // The first H.264 format in mode 1 is High 4:2:2, which no track below
@@ -413,6 +603,12 @@ void offered_formats() {
       "a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f\r\n"
       "a=rtpmap:118 H264/90000\r\n"
       "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=6e001f\r\n";
+  for (int format : {100, 102, 104, 106, 108, 110, 114, 112, 116, 118}) {
+    const std::string number = std::to_string(format), again = std::to_string(format + 1);
+    browser += "a=rtcp-fb:" + number + " nack\r\na=rtcp-fb:" + number + " nack pli\r\n";
+    if (format != 102)
+      browser += "a=rtpmap:" + again + " rtx/90000\r\na=fmtp:" + again + " apt=" + number + "\r\n";
+  }
   const std::string session = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n";
   const std::string transport =
       "a=ice-ufrag:test\r\na=ice-pwd:0123456789abcdef01234567\r\na=setup:actpass\r\n"
@@ -460,7 +656,8 @@ void offered_formats() {
       {"profile-level-id=(string)4d0028", offered.c_str(), "108"},
       {"profile-level-id=(string)4d4028", offered.c_str(), "108"},
       // Constrained Baseline is spelled 42c0, 42e0, 4d80 and 58c0; Baseline,
-      // which is another profile, 4200 and 5880.
+      // which is another profile, 4200 and 5880. Its format is the one the
+      // offer binds no retransmission to.
       {"profile-level-id=(string)42c01e", offered.c_str(), "106"},
       {"profile-level-id=(string)4d8028", offered.c_str(), "106"},
       {"profile-level-id=(string)58c01e", offered.c_str(), "106"},
@@ -535,7 +732,14 @@ void offered_formats() {
       if (item.answered == kLeftOut) {
         expect(!hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
       } else {
-        expect(has_format(gst_sdp_message_get_media(answer->sdp, 0), item.answered, "sendonly", nullptr));
+        // The answer has the format and the retransmission format the offer
+        // binds to it, and no other; a format the offer binds none to is
+        // answered alone.
+        const GstSDPMedia* answered = gst_sdp_message_get_media(answer->sdp, 0);
+        const std::string again = retransmission_of(gst_sdp_message_get_media(offer->sdp, 0), item.answered);
+        expect(again.empty() == (std::string(item.answered) == "102"));
+        expect(has_format(answered, item.answered, "sendonly", nullptr, !again.empty()));
+        expect(again.empty() || retransmits(answered, item.answered, again));
         expect(hstream::webrtc_endpoint_answer_sends_tracks(endpoint, answer->sdp));
         // A browser can leave the moment it has the answer. The peer is
         // retired once its description is applied, not during.
@@ -931,8 +1135,14 @@ void run(bool replace, bool detach) {
       const GstStructure* reply = gst_promise_get_reply(promise);
       expect(gst_structure_get(reply, "offer", GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &description, nullptr));
       expect(gst_sdp_message_medias_len(description->sdp) == 2);
-      expect(std::string(gst_sdp_media_get_format(gst_sdp_message_get_media(description->sdp, 0), 0)) == "112");
-      expect(std::string(gst_sdp_media_get_format(gst_sdp_message_get_media(description->sdp, 1), 0)) == "113");
+      // This side's own offer binds a retransmission format to the video and
+      // takes the receiver's reports for it; the audio is offered alone.
+      const GstSDPMedia* offered_video = gst_sdp_message_get_media(description->sdp, 0);
+      const GstSDPMedia* offered_audio = gst_sdp_message_get_media(description->sdp, 1);
+      expect(std::string(gst_sdp_media_get_format(offered_video, 0)) == "112");
+      expect(retransmits(offered_video, "112", retransmission_of(offered_video, "112")));
+      expect(gst_sdp_media_formats_len(offered_audio) == 1);
+      expect(std::string(gst_sdp_media_get_format(offered_audio, 0)) == "113");
       const char* fmtp = gst_sdp_media_get_attribute_val(gst_sdp_message_get_media(description->sdp, 0), "fmtp");
       expect(fmtp && std::string(fmtp).find("profile-level-id=42c00b") != std::string::npos);
       gst_webrtc_session_description_free(description);
@@ -970,7 +1180,8 @@ int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   connected_readiness(false);
   connected_readiness(true);
-  browser_offer();
+  browser_offer(false);
+  browser_offer(true);
   offered_formats();
   answers();
   said_once();

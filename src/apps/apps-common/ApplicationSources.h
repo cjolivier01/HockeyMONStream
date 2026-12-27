@@ -101,7 +101,7 @@ std::vector<RecordedCamera> RecordedCameras(const NvDsSrcParentBin* sources);
 gboolean InitialOffsetsConfigured(const NvDsSrcParentBin* sources);
 
 // Whether the start's seeks are still to be made. Read under the lock that guards the sources'
-// pairing, and without it where the sources were never made; the caller holds no lock of the bin.
+// pairing; where there is no such lock the answer is no. The caller holds no lock of the bin.
 gboolean InitialSeekPending(NvDsSrcParentBin* sources);
 
 } // namespace hm::sources

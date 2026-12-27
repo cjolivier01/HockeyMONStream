@@ -3614,8 +3614,14 @@ struct StitchingExperimentDialog::Impl {
       promotion_worker = nullptr;
       QApplication::restoreOverrideCursor();
       if (!result->ok()) {
-        show_status(QString::fromStdString(result->ToString()), true);
-        append_output_message("Candidate publication failed: " + QString::fromStdString(result->ToString()) + "\n");
+        // A candidate that no longer belongs to the game is refused in one sentence, the one
+        // Stream Studio's session shows. What differs, where the backend names it, and the
+        // status code stay in the output below.
+        const QString sentence = QString::fromUtf8(kStitchingExperimentBelongsElsewhere);
+        const QString reason = QString::fromStdString(result->ToString());
+        const QString message = QString::fromStdString(std::string(result->message()));
+        show_status(message.startsWith(sentence) ? sentence : reason, true);
+        append_output_message("Candidate publication failed: " + reason + "\n");
       } else {
         results_applied = true;
         show_status(QString(
