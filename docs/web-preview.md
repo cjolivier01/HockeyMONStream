@@ -1209,10 +1209,15 @@ line is, by a shorter way. The line reaches a page through the run's log, its
 supervisor and a status read. In the sessions of HockeyMONWeb's
 `docs/qt-web-parity.md` (December 26), with every part on one host, the page
 started its media element 52 to 203 ms after the line was printed, and the
-new peer's first frame had its callback before that in 23 Resumes of 24; with
-the supervisor on another host than the sender the line took a median 1.4 s
-to become readable there. A page keeps a frame covered until it has the
-acknowledgment. The message goes out from the thread that took the command,
+new peer's first frame had its callback before that in 23 Resumes of 24. With
+the supervisor on another host than the sender, in that document's fourteen
+Resumes of the same day, the line was readable on the supervisor's host within
+10 ms of being printed; by the medians the state a page reads had it 5.2 s
+later and the page read it 5.6 s later. The 1.4 s between the click and the
+print there is the command's way to native, which this message does not
+shorten. No session of the message has run on two hosts. A page
+keeps a frame covered until it has the acknowledgment. The message goes out
+from the thread that took the command,
 on the signaling context, at once and outside the frame reports' batches
 (`hm::webrtc::Send`, through `BrowserSession::AcknowledgeResume`); nothing
 waits for it.
@@ -1221,7 +1226,9 @@ waits for it.
   message, the repeated resume of a generation included. A resume that is
   stale or fails prints no such line and sends nothing.
 - With no client connected, during a source seek and after `Stop` nothing is
-  sent, and nothing is kept for a client that connects later.
+  sent. A text handed over from another thread than the one that runs the
+  signaling context goes to whoever is connected when that context next runs;
+  the application sends from the thread that runs it.
 - A pause names nobody (`@process-pause N R` is refused as it always was), the
   desktop sends the one-token forms, and the lines are printed as before.
 - A reader that does not know the type may end the socket on it, as the web
@@ -1239,10 +1246,13 @@ waits for it.
 
 Held by `browser_session_application_test` (what a command asks of the
 session and when, the malformed and the stale forms), `web_preview_options_test`
-(the message's text), `web_preview_signaling_test` (a connected client is
-sent a text whole and once, from the context's thread and from another; a
-server without a client, another endpoint and a stopped server send nothing)
-and `browser_session_test` (a session without signaling tells nobody).
+(the message's text) and `web_preview_signaling_test` (a connected client is
+sent a text whole and once, at once from the context's thread and at the
+context's next turn from another; a server without a client, another endpoint
+and a stopped server send nothing). `browser_session_test` calls a session
+that has no signaling yet and one that is stopped: both take the call. That
+neither sends is the signaling test's, since a session has no server then,
+and the application does not call a session while its pipelines are rebuilt.
 
 Outstanding batches share the transport monitor's `web_preview.pending_events`
 budget. Each batch reserves its full `events_per_batch` capacity even when it

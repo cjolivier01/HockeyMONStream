@@ -95,7 +95,7 @@ static_assert(std::is_abstract_v<hm::preview::BrowserSession>, "the session's in
 static_assert(
     std::has_virtual_destructor_v<hm::preview::BrowserSession>,
     "a session is destroyed through the interface");
-static_assert(!std::is_abstract_v<StandIn>, "the twenty-four methods are the whole interface");
+static_assert(!std::is_abstract_v<StandIn>, "the twenty-five methods are the whole interface");
 // The factory's five parameters and what it gives.
 static_assert(
     std::is_same_v<

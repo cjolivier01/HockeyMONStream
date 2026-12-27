@@ -252,8 +252,9 @@ hand.
   It is the fourth cut of the four shared files: `PipelineApp.cpp` holds the
   browser's preview session through the abstract class of
   `BrowserSession.h`, a seam of 22 methods, and gets it from that header's
-  factory where it asked NVIDIA's class. The seam has 24 since the preview
-  sender's pause bracket (`BeginProcessPause`, `FinishProcessPause`).
+  factory where it asked NVIDIA's class. The seam has 25 since the preview
+  sender's pause bracket (`BeginProcessPause`, `FinishProcessPause`) and the
+  resume's acknowledgment (`AcknowledgeResume`).
   NVIDIA's side is the class that was
   there, which derives from the interface. No AMD side of it exists; a ROCm
   build compiles the header in its test and nothing else of the unit.

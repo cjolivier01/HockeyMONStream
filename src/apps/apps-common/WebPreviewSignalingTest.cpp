@@ -425,8 +425,11 @@ void direct_text(SoupSession* session) {
     check(pump([&] { return count(client) == 1; }, 1000), "The connected client was not sent the text");
     check(send_webrtc_signaling_text(endpoint, text), "A second text was refused");
     check(pump([&] { return count(client) == 2; }, 1000), "A second text did not follow the first");
-    // From another thread it is sent on that context all the same.
+    // From another thread, while this one owns the server's context, the other thread cannot take that
+    // context: the text is queued on it, and the context's next turn here sends it.
+    check(g_main_context_acquire(g_main_context_default()), "The test's thread could not own the default context");
     std::thread([&] { check(send_webrtc_signaling_text(endpoint, text), "Another thread's text was refused"); }).join();
+    g_main_context_release(g_main_context_default());
     check(pump([&] { return count(client) == 3; }, 1000), "A text from another thread was not sent");
   }
   // The client left: the next text goes nowhere, and the next client is not sent it.

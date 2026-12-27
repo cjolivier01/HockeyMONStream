@@ -10,7 +10,8 @@ namespace hm::webrtc {
 bool Start(GstElement* endpoint, unsigned port, std::shared_ptr<preview::WebPreviewSignaling> preview);
 void Stop(GstElement* graph);
 // Sends `text` to the client that is connected to the endpoint's server, on the server's context: at once
-// where the calling thread runs that context or can take it, and as soon as it runs otherwise. Without a
-// client nothing is sent and nothing is kept for the next one. False when no server serves the endpoint.
+// where the calling thread runs that context or can take it, and when the context next runs otherwise. It
+// goes to whoever is connected at that moment; with nobody connected it is dropped. False when no server
+// serves the endpoint.
 bool Send(GstElement* endpoint, std::string text);
 } // namespace hm::webrtc
