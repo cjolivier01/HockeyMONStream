@@ -16,12 +16,11 @@ For each of them it holds:
 - each function of the seam is asked the number of times the table below gives for the function, and no
   other is asked there.
 
-The one member a function of the table still names is the sub-bins create_pipeline() hands to
-create_hmaudio_bin(), which is the audio builder's argument and not a question of the application's: at
-most once, in that call. configurator.cpp, whose function that listed the recorded cameras left for the
-seam's side, names no type of a source and has no such function. deepstream_app.cpp, whose lines about an
-error a source posted and about the sources' depayloaders left for the seam's side, names neither type of
-the source bin and not the restart of a source.
+No function of the table names a member: create_pipeline() hands the audio builder the bin itself.
+configurator.cpp, whose function that listed the recorded cameras left for the seam's side, names no type
+of a source and has no such function. deepstream_app.cpp, whose lines about an error a source posted and
+about the sources' depayloaders left for the seam's side, names neither type of the source bin and not
+the restart of a source.
 
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
@@ -48,6 +47,19 @@ ASKED = {
         "PipelineApplication::bound_playback_frames": {"PairFrameRate": 1, "ExactPair": 1},
         "PipelineApplication::playback_horizon_ns": {"ExactPair": 1},
         "PipelineApplication::collect_progress_metrics": {"HasPlaylist": 1},
+        "PipelineApplication::seek_runtime_impl": {"HasPlaylist": 1, "ExactPair": 1},
+        "PipelineApplication::try_complete_runtime_seek": {"InitialOffsetsConfigured": 1, "HasPlaylist": 1},
+        "PipelineApplication::seek_runtime_sources": {
+            "SeekBegin": 1,
+            "SeekFlush": 1,
+            "SeekUnlink": 1,
+            "SeekRemove": 1,
+            "SeekCreate": 1,
+            "SeekConfigure": 1,
+            "SeekLink": 1,
+            "Count": 1,
+            "SeekStart": 1,
+        },
         "PipelineApplication::position_initial_sources_if_ready": {"InitialSeekPending": 1},
         "PipelineApplication::observe_processed_output": {"HasPlaylist": 1},
         "pause_pipeline_for_model_initialization": {"InitialOffsetsConfigured": 1},
@@ -70,6 +82,7 @@ ASKED = {
         "destroy_pipeline": {"TearDown": 1},
         "create_common_elements": {"MuxIsLossless": 1},
         "create_pipeline": {"ForgetMux": 1, "Element": 2, "Mux": 1, "Count": 1},
+        "stop_sources_for_seek": {"SeekStop": 1},
     },
 }
 
@@ -156,11 +169,6 @@ def check(path):
             continue
         body = found[0]
         named = members(body)
-        if function == "create_pipeline":
-            # The audio builder's argument, until that builder is asked otherwise.
-            handed = re.findall(r"create_hmaudio_bin\s*\([^;]*?\bmulti_src_bin\s*\.\s*sub_bins\s*,[^;]*;", body)
-            if len(handed) <= 1 and named.count("multi_src_bin.sub_bins") == len(handed):
-                named = [name for name in named if name != "multi_src_bin.sub_bins"]
         for name in named:
             wrong.append("%s: %s reads %s where it is to ask the seam" % (base, function, name))
         asked = {}
