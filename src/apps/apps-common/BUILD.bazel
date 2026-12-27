@@ -258,6 +258,22 @@ cc_test(
     ], testonly = True),
 )
 
+# What a new peer, a new route and a pause must not cost the browser's
+# preview, held on stand-ins for the encoder, the parser and the payloader.
+cc_test(
+    name = "web_preview_target_resume_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["WebPreviewTargetResumeTest.cpp"],
+    copts = ["-DGST_USE_UNSTABLE_API"],
+    deps = cuda_dependencies("web_preview_target_resume_test", [
+        ":preview_rtp_gate",
+        ":web_preview_target",
+        ":webrtc_endpoint",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_library(
     name = "preview_gpu_surface",
     tags = ["nvidia-only"],

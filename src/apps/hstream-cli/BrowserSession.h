@@ -75,6 +75,11 @@ class BrowserSession {
   virtual std::string MutationBlockReason() const = 0;
   virtual const RouteOwner::Session& identity() const = 0;
   virtual std::string selection() const = 0;
+  // A process pause, around the application's change of its pipelines to PAUSED and in this order: Begin
+  // before it asks them to pause, Finish after it, whether or not they paused. A session sends what it was
+  // handed before its own transport pauses, and Finish returns when the pause may be acknowledged.
+  virtual void BeginProcessPause() = 0;
+  virtual void FinishProcessPause() = 0;
   // Holds the outgoing packets of the selected Program or Stitched route for a pause. With a `sequence`
   // it also gives the picture a browser named, where the session has it.
   virtual std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence) const = 0;
