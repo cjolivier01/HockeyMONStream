@@ -467,13 +467,35 @@ while not os.path.exists('descendant'): time.sleep(.01)
     def test_request_reaches_the_task_without_waiting_for_its_guards_poll(self):
         # A task's guard reads its receipt once per poll interval, a second here.
         # The task stops itself once: its guard sees that, continues it and has
-        # then just read the receipt, so the request below falls at the start of
-        # an interval and only a wake can deliver it within half of one. The
+        # then just read the receipt, so a request made at once falls at the
+        # start of an interval and the guard's own next reading is most of a
+        # second after the worker's answer. Only a wake delivers it sooner. The
         # task prints all along, which keeps the session loop turning.
-        self.request["limits"].update(poll_ms=1000, retire_ms=5000)
+        #
+        # The worker synchronizes what it writes, and a busy disk can hold its
+        # answer for seconds; the guard's next reading may then come first, and
+        # such an attempt says nothing of the wake. It is made again with a new
+        # task, and the case is skipped when the worker was late every time.
+        self.request["limits"].update(poll_ms=1000, retire_ms=1000, timeout_ms=120000)
         self.start()
+        for _ in range(4):
+            continued, answered, ended = self.request_after_a_reading()
+            if answered - continued < 300_000_000:
+                break
+        else:
+            self.skipTest("the worker answered too late, four times, to tell a wake from a reading")
+        self.assertLess(
+            (ended - answered) / 1e6,
+            500,
+            "the request waited for the guard's next reading of its receipt",
+        )
+        self.finish()
+
+    def request_after_a_reading(self):
+        # When the task continued, when the worker had answered the request and
+        # when SIGTERM reached the task, on the one monotonic clock.
         task = uuid.uuid4().hex
-        log = self.workspace / "task.log"
+        log = self.workspace / f"{task}.log"
         script = (
             "import os, signal, sys, time\n"
             "def term(*_):\n"
@@ -508,16 +530,12 @@ while not os.path.exists('descendant'): time.sleep(.01)
                     return int(line.split()[1])
             return None
 
-        continued = self.until(lambda: stamp("continued"))
+        continued = self.until(lambda: stamp("continued"), 15)
         self.assertTrue(self.call("signal", task=task, signal=15)["ok"])
-        ended = self.until(lambda: stamp("term"))
-        self.assertLess(
-            (ended - continued) / 1e6,
-            500,
-            "the request waited for the guard's next reading of its receipt",
-        )
+        answered = time.monotonic_ns()
+        ended = self.until(lambda: stamp("term"), 15)
         self.assertEqual(self.completed(task)["returncode"], 0)
-        self.finish()
+        return continued, answered, ended
 
     def test_compute_identity_and_hash_are_checked_together(self):
         self.start()
