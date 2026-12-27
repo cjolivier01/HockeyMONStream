@@ -628,7 +628,11 @@ spelling: a source start of 3.2 s is `3.2000000000000002` from yaml-cpp and
 `3.2` afterwards. The request's own copy of the reference time is plain, and
 YAML 1.1 reads a plain time with a fraction of a second as a number in base 60:
 `00:00:05.500` comes back as `5.5`. The planner reads both as the time they
-are. A reference that comes back with more than three decimals
+are, where it compares a saved request with the game it was saved for. Two
+forms that were never saved keep the reference's text there: written another
+way it is a changed solve input, as it always was, and the desktop's Save
+Preset depends on that. A reference that comes back with more than three
+decimals
 (`61.028999999999996` for `00:01:01.029`) is no time to any native reader, and
 its request is refused like every other use of that reference.
 
