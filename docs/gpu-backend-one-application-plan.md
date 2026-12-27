@@ -258,7 +258,13 @@ hand.
   there, which derives from the interface. No AMD side of it exists; a ROCm
   build compiles the header in its test and nothing else of the unit.
 
-- **Unit 15** ([the factory table](#unit-15-the-factory-table)) is not built.
+- **Unit 15** ([the factory table](#unit-15-the-factory-table)) is built.
+  It is a cut of the four shared files and of two sources beside them: the
+  seven places that named an element factory only NVIDIA's build registers
+  ask `src/apps/apps-common/FactoryTable.h`, a seam of six functions.
+  NVIDIA's side is `DeepStreamFactoryTable.cpp`. No AMD side exists. Two of
+  the places are in libraries a ROCm build compiles, and a program that
+  links one of them without a side defines what it asks.
 
 - **Unit 16** ([model preparation and the sampler](#unit-16-model-preparation-and-the-sampler)) is not built.
 
@@ -3784,8 +3790,10 @@ features by name (seam 9), so there the builders are linked and not run. Of
 the SDK the seventeen call one function, `gst_buffer_get_nvds_batch_meta` in
 `deepstream_perf.cpp`, which the pin's library defines. They call
 `is_hstream_lossless_nvstreammux` of the mux both backends build, and nothing
-of the parsers or of NVIDIA's sides. `deepstream_video_converter.cpp` still
-names NVIDIA's converter as the default, which unit 15 cuts.
+of the parsers or of NVIDIA's sides but one entry of the factory table:
+`deepstream_video_converter.cpp` named NVIDIA's converter as the default
+until [unit 15](#unit-15-the-factory-table) cut it, and asks
+`hm::factories::DefaultVideoConverter()` since.
 
 **NVIDIA's sides**, and what keeps each there:
 
@@ -8069,7 +8077,1180 @@ as merged, master at this unit's merge against the commit before it.
 
 ### Unit 15: the factory table
 
-Not built. Its row is in [the order](#the-order).
+Built. It is a cut of the four shared files and of two sources beside them.
+Files: `FactoryTable.h` and `DeepStreamFactoryTable.cpp`, new, in
+`src/apps/apps-common`; one line and one `#include` in each of
+`deepstream_app.cpp` (two lines), `configurator.cpp`, `PipelineApp.cpp`,
+`deepstream_dsfieldmask.cpp`, `PlayerAnalyticsBin.cpp` and
+`deepstream_video_converter.cpp` (two lines); the two build files; four new
+tests, `FactoryTableTest.cpp`, `FactoryTableNamesTest.py`,
+`FactoryTableLaunchTest.py` and `RenderWindowSinkTest.cpp`; and three tests
+that link a caller without NVIDIA's sides, `DeepstreamAppsPartsTest.cpp`,
+`PlayerAnalyticsBinTest.cpp` and `ApplicationHeaderTest.cpp`.
+
+**The seam** is one header, `src/apps/apps-common/FactoryTable.h`, with six
+functions of `hm::factories`. Each returns the name of a GStreamer element
+factory and takes nothing. The header names no factory of a backend's own
+and includes nothing; one comment in it names `hstreambatchdemux`, which
+both backends register.
+
+| Function | What a shared file asks | Asked in | NVIDIA's answer, which is the token that was there |
+| --- | --- | --- | --- |
+| `SourceBatchDemux()` | The demux of a batch whose frames are still the sources' own: a launch without the stitcher | `create_pipeline`, twice: beside the tiler, and with the tiled display off | `NVDS_ELEM_STREAM_DEMUX`, which is `nvstreamdemux` |
+| `FieldMask()` | The element of the field mask's bin | `create_dsfieldmask_bin` | `NVDS_ELEM_DSFIELDMASK_ELEMENT`, `dsfieldmask` |
+| `H264ArchiveEncoder()` | The encoder that is asked what an H.264 archive may measure on the selected device | `Configurator::configure_archive_codecs` | `"nvv4l2h264enc"` |
+| `SinkWithItsOwnWindow()` | The video sink that makes its own window and is given none | `manages_its_own_window` | `NVDS_ELEM_SINK_3D`, `nv3dsink` |
+| `DefaultVideoConverter()` | The converter of a configuration that names none | `default_video_converter_element_name` | `kNvVideoConvertElement`, `nvvideoconvert` |
+| `PlayerAnalytics()` | The element that analyses the tracked players | `CreatePlayerAnalytics` | `"hmplayeranalytics"` |
+
+Seven places ask six entries. Each place is the statement it was with the
+call where the name stood: the element is made by the same call of
+GStreamer, at the same point of the same function, with the name and the
+properties it had. NVIDIA's side is `DeepStreamFactoryTable.cpp`: six
+functions, each `return` and the token above. It is the target
+`:deepstream_factory_table`, NVIDIA-only, and `:deepstream_apps_common`
+names it last among its dependencies, so every NVIDIA program that holds one
+of the seven places links it and no compile line of a dependent changes.
+
+The table is asked where a launch is configured and where a graph is built
+or made again, and never for a frame. `create_pipeline`,
+`create_dsfieldmask_bin`, `configure_archive_codecs` and
+`CreatePlayerAnalytics` ask it where they make their element.
+`manages_its_own_window` is called at five places: two where a stage's main
+loop is made, one where a pipeline is made again, and one in each of the
+commands that give a render sink a window and that capture a preview's
+picture. The converter's default is asked where a configuration that names
+no converter is read, by the two parsers, by `create_pipeline` and by
+`effective_video_converter_element_name` of `PipelineApp.cpp`, and by
+`video_converter_element_name` until a converter is chosen. That function is
+what the macro `NVDS_ELEM_VIDEO_CONV` calls, and the macro is used where an
+element is made: 23 statements make one with it and three keep it for the
+statement that does.
+
+**A program links one side of the table.** That is the rule, and it has no
+`select`: the two libraries that both backends compile and that ask the
+table, `:deepstream_apps_bins` and `:player_analytics_bin`, depend on the
+header alone. NVIDIA's programs get NVIDIA's side through
+`:deepstream_apps_common`. No AMD side is written, and the table has no
+default: nothing in the repository answers an entry for a program that links
+no side.
+
+**A program that reaches a caller and links no side does not link.** It was
+tried once, under ROCm on rocky at `c57b82578`, with the three tests that
+define their own entry: each was built with that definition taken out,
+linked the way tests are, with each library a shared object, and linked from
+archives, as an application is. `deepstream_apps_parts_test` ends at the
+link both ways with ``undefined reference to
+`hm::factories::DefaultVideoConverter()'``, and `player_analytics_bin_test`
+with ``undefined reference to `hm::factories::PlayerAnalytics()'``; from
+archives the linker also names the function that asks,
+`default_video_converter_element_name` and `CreatePlayerAnalytics`.
+`application_header_test`, which makes no element, fails the same way as a
+test and links from archives, where nothing it calls brings in the object
+that asks. Nothing built for this was run. So a program gets no answer it
+did not link, and the link names the entry that is missing. That is what
+keeps an AMD application from running without its side: it reaches the
+converter's entry as soon as it builds a graph with the shared bins. Three
+tests link a caller without a backend's side, on either backend, and each
+defines the one entry its caller asks, in its own source:
+`deepstream_apps_parts_test` answers `DefaultVideoConverter()`,
+`player_analytics_bin_test` and `application_header_test` answer
+`PlayerAnalytics()`. Those three definitions are test code. Each says so
+where it stands, and that the application's entry is NVIDIA's, in
+`DeepStreamFactoryTable.cpp`. Nothing a build ships links a caller without
+NVIDIA's side.
+
+**Where the plan was wrong or short.** The table under
+[the order](#the-order) and the seams' table are kept as the plan had them.
+Of this unit one thing in them was not so, and two were short.
+
+- *"AMD gate: None"* (row 15). Two of the seven places are in sources a ROCm
+  build compiles, so a ROCm build changes with this unit, and the gate was
+  run as for a unit that changes one. "The gate under ROCm", below, says
+  which sources, since when, and what was measured. The two places had to be
+  cut here all the same: both sources are NVIDIA's too, and after this unit
+  no AMD unit may change what NVIDIA compiles.
+- *"The demux's name twice"* (seam 7). It is half a name twice: the place is
+  the token `NVDS_ELEM_STREAM_DEMUX` in `stitched_program ?
+  "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX`, and only that token went
+  behind the table. `hstreambatchdemux` is this repository's demux: both
+  backends build and register it, the shared file registers it in the
+  statement before and chooses its pads' names by the same test further
+  down. An entry that took `stitched_program` would have moved a portable
+  name and the choice behind the seam and left its registration and its
+  pads' names outside.
+- *"The converter's default is decided in `deepstream_video_converter.cpp`"*
+  (seam 8). It was decided twice there:
+  `default_video_converter_element_name` returned NVIDIA's name, and the
+  chosen converter started as NVIDIA's name. Both ask the table now, the
+  second by starting as nothing: `video_converter_element_name` already
+  returned the default for nothing.
+
+**State behind the seam.** None: NVIDIA's side is six functions that return
+a constant, and a second call returns the same pointer. One piece of state
+beside the seam changed its first value. `g_video_converter_element`, a
+variable of `deepstream_video_converter.cpp` with file scope, was NVIDIA's
+name when the program started and is nothing now.
+`set_video_converter_element_name` writes it, as before, for four callers:
+the two parsers when they have read a configuration, `create_pipeline`, and
+`select_video_converter_for_element_creation` of `PipelineApp.cpp`; it never
+writes nothing. `video_converter_element_name` reads it at each use of
+`NVDS_ELEM_VIDEO_CONV` and asks the table while it is nothing, where it
+returned the variable. On NVIDIA both give the same pointer.
+
+**What moved.** By tokens, with comments left out and strings kept, the six
+sources differ from their base in 14 places, 6 `#include` lines and 8 names,
+and they are the same tokens at the same places on the five bases.
+
+| At master `4a5e6a05d` | Its tokens | At `6c0867b7b` | Its tokens |
+| --- | --- | --- | --- |
+| `deepstream_app.cpp:2055` | `NVDS_ELEM_STREAM_DEMUX` | `:2056` | `hm::factories::SourceBatchDemux()` |
+| `deepstream_app.cpp:2168` | `NVDS_ELEM_STREAM_DEMUX` | `:2169` | `hm::factories::SourceBatchDemux()` |
+| `configurator.cpp:7451` | `"nvv4l2h264enc"` | `:7452` | `hm::factories::H264ArchiveEncoder()` |
+| `PipelineApp.cpp:683` | `NVDS_ELEM_SINK_3D` | `:684` | `hm::factories::SinkWithItsOwnWindow()` |
+| `deepstream_dsfieldmask.cpp:1109` | `NVDS_ELEM_DSFIELDMASK_ELEMENT` | `:1110` | `hm::factories::FieldMask()` |
+| `deepstream_video_converter.cpp:9` | `hm::deepstream::kNvVideoConvertElement` | `:10` | `nullptr` |
+| `deepstream_video_converter.cpp:16` | `kNvVideoConvertElement` | `:17` | `hm::factories::DefaultVideoConverter()` |
+| `PlayerAnalyticsBin.cpp:63` | `"hmplayeranalytics"` | `:64` | `hm::factories::PlayerAnalytics()` |
+
+The 12 tokens that left the six sources stand in NVIDIA's side, which is 82
+tokens: its two `#include` lines, the namespace, and six functions of
+`return` and one of those names.
+
+**Where the lines stand.** Each of the six sources is one line longer, its
+`#include` of the header: `deepstream_app.cpp` after its line 38,
+`configurator.cpp` after 26, `PipelineApp.cpp` after 76,
+`deepstream_dsfieldmask.cpp` after 35, and the two others after their first
+line. A line below it stands one lower than it did, and the line number a
+message of those files prints is one more.
+
+**Places the count did not have.** Two, and neither is cut.
+`PlayerAnalyticsBin.cpp:66` names the analytics element once more, as a word
+in its message for a factory that is not there ("The enabled
+hmplayeranalytics plugin is not installed or could not be loaded"). It is a
+fifth name that is a word in a message, outside the four files, and it stays
+as the four do: a message makes no element, and an NVIDIA launch prints it
+as it did. An AMD side that answers another element has this message to deal
+with. The other is text that no compilation reads: `deepstream_config.h:74`
+defines the converter's macro as `"nvvideoconvert"` for a translation unit
+that is not C++, in the branch beside the one that calls
+`video_converter_element_name`. The header is included by 8 C++ sources and
+7 headers and by no C source, so the line is the sample's and stays; a C
+source that included the header would name NVIDIA's converter through it.
+
+The six sources were listed by a script, comments left out: 106 places make
+or find an element by a factory's name or compare a factory's name. 68 name
+an element of GStreamer's own plugins. 11 are the converter's: 9 make an
+element with the name the configuration chose, which is the table's default
+where it names none; one, `deepstream_dsfieldmask.cpp:929`, makes one with
+that name or with `dsxvideoconvert`; and one looks a converter's factory up
+by the name it is given. 6 are two macros and a helper that take the name
+from their caller. 5 name an element this repository registers on both
+backends: `hstreambatchdemux`, twice, `videoprep`, `vpplaytracker` and
+`playcropper`. 6 ask the table; the seventh place, the converter's default,
+is a function that returns the entry. The rest is where the plan has it: the
+12 of unit 17 are `hmpreviewisolation` and `hmgpupreviewsink` at
+`PipelineApp.cpp:2639`, `:2640`, `:2643`, `:2676`, `:2677`, `:2680`,
+`:2725`, `:2726`, `:2730` and `deepstream_dsfieldmask.cpp:1001`, `:1003`,
+`:1006`, and unit 13's converter of messages is not in the six sources any
+more: with that unit on master it is made at
+`DeepStreamSampleFeatures.cpp:300`, in a file of that unit's. The classes
+add up to 108: the two places of the demux are a conditional and count for
+each of its two values, the table's and `hstreambatchdemux`. The four words
+in a message are `DeepStreamApplicationStartup.cpp:301` since unit 11,
+`configurator.cpp:560`, `:564` and `deepstream_app.cpp:1894`.
+
+**The tests.** Four tests hold NVIDIA's side and the places that ask it,
+NVIDIA-only and in the ordinary suite, and three more are a side of their
+own on either backend.
+
+- `factory_table_test` is NVIDIA's side alone: each of the six answers is
+  the name its caller had, the default converter is one of the two names
+  `program/VideoConverter.h` has, and a second call returns the same
+  pointer.
+- `factory_table_names_test` reads the six sources that ask the table: none
+  spells out a name NVIDIA's side returns, as that side writes it or as the
+  string it stands for, ten names in all. On NVIDIA a place that named its
+  factory again would launch as it did, since the name is the same, so
+  nothing but the source can tell. A string that only holds a name, as a
+  message does, is another token and is not looked at.
+- `factory_table_launch_test` launches the built `hstream-cli` as far as its
+  graph, 14 times on x86-64 and 13 on the Jetson, where the sink that takes
+  a window is not launched, with configurations it writes, in Bazel output
+  trees it makes. Each launch names a recording that is not there, so it
+  builds its graph and ends at the graph's first change of state.
+  GStreamer's own log (`GST_ELEMENT_FACTORY`) says which factory each
+  request names, in order, and the application's dump of the graph it built
+  (`GST_DEBUG_DUMP_DOT_DIR`) says what each element is named. It holds: the
+  demux of an unstitched batch is `nvstreamdemux` and of a stitched one
+  `hstreambatchdemux`, with the tiled display off and with the tiler beside
+  the demux, one demux a graph, named `demuxer`; the mask's element is
+  `dsfieldmask`, named `dsfieldmask0` in `dsfieldmask_bin`, and a launch
+  without the mask asks for none; the analytics element is
+  `hmplayeranalytics`, named `player_analytics`, and a launch without
+  analytics asks for none; the first factory a launch that prefers H.264
+  asks for is `nvv4l2h264enc`, before its pipeline, and a 1280x720 archive
+  is then H.264, while a launch that does not prefer H.264 asks no encoder
+  for limits; the converter of a configuration that names none is
+  `nvvideoconvert`; a render sink that is `nv3dsink` is given no window, so
+  no display is opened, and on x86-64 one that is `ximagesink` has the
+  display opened for it. The launch with `nv3dsink` is under a render sink
+  (`--enable-sinks=RENDER`) on every host, the Jetson among them: it has no
+  display in its environment and ends at the graph's first change of state,
+  and every run of the suite on that board makes it. Two more trees have a
+  plugin's file that is no plugin: a launch whose mask element is not
+  registered says the bin's four lines and ends with 13, and one whose
+  analytics element is not registered says the bin's `NOT_FOUND`. It plays
+  no picture and opens no game. A launch takes its graph towards PAUSED, so
+  it opens the host's NVIDIA device for a moment, and the H.264 answer needs
+  a device that gives the encoder its limits: where it gives none the launch
+  makes no pipeline and the test fails there, with the launch's output in
+  the message. Until `4c2d1f27d` the test had a branch for such a device,
+  which no run that passes could reach.
+- `render_window_sink_test`, new in `4c2d1f27d`, gives a window to a render
+  sink that has the overlay interface and no factory, a stand-in made with
+  `g_object_new`, through `set_render_window_runtime`, which the runtime
+  command `set-render-window` calls. `manages_its_own_window` takes a sink
+  without a factory for one that is given a window, before it asks the
+  table: the sink is given the window once and is exposed once, and the
+  application keeps the window. An application that asked for the factory's
+  name first would read a name that is not there and end by a signal; the
+  checks run in a child process, so that is a failed check and no crash of
+  the test. No sink the application makes is without a factory, so no launch
+  holds this. It is the case for the one edit of the first list that passed
+  every test.
+- `deepstream_apps_parts_test` is its own side of the converter's entry and
+  answers `dsxvideoconvert`, which NVIDIA's side does not: the shared bins
+  report that answer, asked each time, until a choice is made, keep a choice
+  and stop asking, and refuse a name no backend has. Shared bins that named
+  a converter themselves fail it.
+- `player_analytics_bin_test` is its own side of the analytics entry: the
+  table is not asked while analytics is off or the tracker is; a factory
+  nothing registers gives the bin's `NOT_FOUND` and its message; a factory
+  the test registers gives an element of that factory, named
+  `player_analytics`, with `configuration` and `gpu-id` set, as a floating
+  reference. Before the unit no test made the element.
+- `application_header_test` links the analytics bin for its header and makes
+  no element: it answers the entry and nothing asks it.
+
+**What the tests hold: two lists of single edits, each made before anything
+was run.** The shared sweep made 22 mutants on December 26 at 11:06 PST: of
+the whole of `DeepStreamFactoryTable.cpp` with its sixteen kinds of edit,
+and of the lines the unit touched in the six sources with its fourteen. On
+the encoder's line it finds nothing to edit. That tool has no edit of a
+value a function returns, of a call's argument or of an initializer, which
+is most of this unit: so a second list was made by rule the same minute, 21
+edits of four kinds at every place. *answer*: each of the six functions of
+NVIDIA's side returns a name no factory has. *other-entry*: each of the
+seven calls of the table asks the entry after it in the header.
+*names-itself*: each of the seven calls is the name it was before the unit.
+*first-value*: the chosen converter starts as NVIDIA's name again. What was
+expected of each was written down at 11:07, before the first was built at
+12:46: one was expected to pass every test.
+
+The shared tool's list, 22 edits:
+
+| Kind of edit | Edits | Fail a test | Pass every test | The test that fails first |
+| --- | ---: | ---: | ---: | --- |
+| string-literal | 8 | 8 | 0 | `factory_table_launch_test` 5, `factory_table_test` 2, `player_analytics_bin_test` 1 |
+| ternary-true | 3 | 3 | 0 | `factory_table_launch_test` 2, `deepstream_apps_parts_test` 1 |
+| ternary-false | 3 | 3 | 0 | `factory_table_launch_test` 2, `deepstream_apps_parts_test` 1 |
+| turn-comparison | 3 | 3 | 0 | `factory_table_launch_test` 2, `deepstream_apps_parts_test` 1 |
+| delete-assignment | 3 | 3 | 0 | `factory_table_launch_test` 3 |
+| drop-operand | 2 | 1 | 1 | `factory_table_launch_test` 1 |
+| **All** | **22** | **21** | **1** | |
+
+The list by rule, 21 edits:
+
+| Kind of edit | Edits | Fail a test | Do not build | The test that fails first |
+| --- | ---: | ---: | ---: | --- |
+| answer | 6 | 6 | 0 | `factory_table_test` 6 |
+| other-entry | 7 | 5 | 2 | `factory_table_launch_test` 5 |
+| names-itself | 7 | 7 | 0 | `factory_table_names_test` 7 |
+| first-value | 1 | 1 | 0 | `factory_table_names_test` 1 |
+| **All** | **21** | **19** | **2** | |
+
+Both lists were run on ripper with the tests at `c57b82578`, by the shared
+runner: every test of an edit in a memory scope of 4 GB and inside a
+container that can write to the sweep's own directory alone, after the
+unedited tree had passed the five tests there. Of the 22 and the 21 edits,
+21 and 19 fail a test and 2 do not build: the two that make a library both
+backends compile ask another entry, which the test that is its own side does
+not define, so its link stops as the paragraph above has it. One edit passed
+every test, the one that was expected to: `manages_its_own_window` without
+its test of the factory, `PipelineApp.cpp:684` at that commit. No sink the
+application makes is without a factory, so no launch reaches it;
+`render_window_sink_test` was written for it in `4c2d1f27d`. The shared tool
+makes four edits of that statement. Made again at `6c0867b7b`, the list
+before any run, and run with the new test alone in a container that has no
+GPU's device files, the one that had passed and the one that turns the test
+of the factory fail it, each at the check that the application did not end
+by a signal; the other two pass it and are the launch test's, which each of
+them failed in the first list. Two edits of `video_converter_element_name`
+made `deepstream_apps_parts_test` end on a null pointer and not on a failed
+check. The test compares names as text since `629414c19`, and run again at
+that commit the two fail the check `the converter before a choice is not the
+factory table's default`. The container of the two lists left the host's
+device files where they are, and ripper has an NVIDIA GPU beside its Radeon.
+Of the five tests, `factory_table_launch_test` starts the application, and
+`deepstream_apps_parts_test` and `player_analytics_bin_test` start
+GStreamer, whose scan of the plugins loads NVIDIA's: the runs of those
+three, of an edit or of none, could open that device. None was traced.
+
+**What no check holds.**
+
+- *The link's refusal.* That a program which reaches a caller and links no
+  side of the table does not link is what the linker does with an undefined
+  function. It was shown once, under ROCm, and two edits of the list by rule
+  end the same way under CUDA: built once more with the link's own output
+  kept, each stops at an undefined reference to the entry it asks and no
+  side defines, `hm::factories::PlayerAnalytics()` and
+  `hm::factories::SourceBatchDemux()`. No test of the repository holds it: a
+  test is a program that links.
+- *A factory of the SDK that is not registered.* The launch test takes away
+  the two plugins this repository builds, the mask's and the analytics
+  element's, and holds what a launch says then. It cannot take one of the
+  SDK's: the demux, the converter, the encoder and the 3D sink answered as
+  not registered are the probe's, the same at base and head, and no test
+  holds them. It would take a library preloaded into the launch, as the
+  probe had.
+- *The encoder's answers but two.* The launch test holds that a 1280x720
+  archive that prefers H.264 is H.264 and that an archive that does not
+  prefer it asks no encoder. The answers for the other sizes are the
+  probe's, and on a device the manual `archive_codec_policy_gpu_test`'s. So
+  is what a launch says where the device gives the encoder no limits: the
+  launch test fails on such a device, and every host of this gate gives
+  them.
+- *The 3D sink where it is the default.* On x86-64 the launch test names the
+  3D sink as the render sink and holds that it is given no window and that a
+  sink that takes one has the display opened for it. Where the 3D sink is
+  the renderer that nobody names, on the Jetson, the launches of "What no
+  session does" show it asked for and no display opened, the same at master
+  and at the merge, and no test holds that: the launch test names the sink
+  there too. A picture through it was not played with this unit: the only
+  display on that board is its user's desktop session, and no launch of this
+  gate opens a window there.
+- *A graph that plays.* The repository's tests build the graph and play no
+  picture through it. The sessions and the graph launches with frames do,
+  and they are this section's, not tests.
+- *Twelve of the sixteen sessions.* The session comparison's page, at the
+  commit this gate used, has sixteen sessions and asks this unit for every
+  one. Of them four were recorded on the RTX 4090: `archive`, `bounded-run`,
+  `keys` and `seek`. The twelve others were not: `backend`,
+  `browser-preview`, `browser-seek`, `clean`, `desktop-camera`,
+  `desktop-play`, `desktop-stitched`, `low-memory`, `mute`, `runtime-info`,
+  `source-error` and `version`. So this unit has no recording under a window
+  (the three desktop sessions), none into the browser's sink, none of a
+  muted run, of the low-memory profile or of a source that fails, and none
+  of the four launches that start no pipeline. What shows the table's
+  elements in graphs like theirs is the graph launches with frames and the
+  launch test, which compare a graph and not a session's records.
+- *The RTX 4090's GPU runs at the pull request's pair.* This gate's
+  reference run, sessions, graph launches, launches of "What no session
+  does" and two manual GPU tests there are of the first pair; the second set
+  of the reference run is of the fourth. The unit is the same change on it,
+  but its programs are not the pull request's bytes: the base moved six
+  times under them. The Jetson's build, launches, sessions and graphs are of
+  the fourth pair. The unit's two commits after it, `4c2d1f27d` and
+  `6a5b57c82`, change tests and two comments. The new test,
+  `render_window_sink_test`, was built and run natively on the Jetson at
+  `4c2d1f27d`, which is the fourth pair's head with that commit: it passes
+  three times of three, with no display in its environment. The launch test
+  was not run there again: one of its launches is under a render sink, which
+  no launch of this work on that board has been since the fourth pair's
+  runs. What the two commits change in it is nothing on that board: the
+  branch that is gone was never reached there, where the device gives the
+  encoder its limits, and the expectations that stay are the ones that ran
+  at the fourth pair.
+- *The manual tests and programs on the Jetson.* On x86-64 17 of the 18 that
+  reach a changed file were built at both commits and compared, and one,
+  `configurator_scoreboard_uri_test`, links at neither. On the Jetson they
+  were not built.
+
+**Measure.** The base moved three times while the gate ran and three times
+more after the unit's first review round. The gate's measures are of five
+pairs of commits; the two merges after the fifth pair's, the second and the
+third after the round, have shorter lists of their own. The first is what
+the GPU runs on the RTX 4090 measured: the base `e70cf2006`, which is unit
+11's head of that morning, `8c8d15ddc`, with master `044779980`, against the
+unit's commits on it: `f83f30c75` is the cut with its tests; `c57b82578`
+changes one function of the launch test and nothing a build compiles;
+`55d13e2ec` adds comments to the header and to the three tests that define
+their own entry; `629414c19` makes two tests fail as checks where they ended
+otherwise. Unit 11's head then moved, to `3c368da17`, with master
+`f62785010` in it, and `57f6b5941` merges it: the second pair is `3c368da17`
+against `57f6b5941`. Unit 11 was then merged, and `58419e7ba` merges master
+`1f0578aa7`: the third pair. Master then moved under three of the four
+shared files (https://github.com/cjolivier01/HockeyMONStream/pull/717), and
+`522a61ef8` merges master `3ef00cd88`, with no conflict: the fourth pair,
+master against `522a61ef8`, is what the pull request opened with, and the
+Jetson's build, tests, launches, sessions and graphs are of it. The unit is
+one patch on the four bases, by `git patch-id`. After that round `4c2d1f27d`
+adds a test, takes a branch out of the launch test and rewords two comments,
+and `6c0867b7b` merges master `4a5e6a05d`, which holds units 12, 13 and 14
+of the plan by then: the fifth pair, master against `6c0867b7b`, is the last
+the gate measured whole, and "The first merge of master after the unit's
+first review round" below has what was measured at it. `6a5b57c82` after it
+is two lines of the launch test's head, and `cbb0a25ff` the documents as
+they stood then. Master then moved once more under a line this unit changed,
+and `4e97f0975` merges master `8e704dbf2`: "The second merge" below has the
+conflict and what was run at it. Master changed the line beside it again,
+and `52c231356` merges master `dbefa2bff`: "The third merge". The head adds
+these documents. Each line below names its commits.
+
+- *Built, x86-64* (`bazelisk build --config=opt --cpu=k8 //...
+  //src/apps/hstream-cli:configurator_guard`, on ripper): a base from
+  nothing with no cache and then the unit, in one clone and one output root,
+  every output hashed. First pair, `f83f30c75`: 8,876 of the base's 9,066
+  outputs are the same bytes, 190 differ and 34 are new. The 190 are 30
+  objects with their 30 dependency files, the 16 files of the four libraries
+  that hold them, 46 programs and tests, and 68 runfiles manifests, which
+  gain the line of the new library. Of the 46 programs and tests, the 9
+  programs and 11 of the tests link one of those objects or an archive that
+  holds one; the other 26 tests are linked from shared objects and have one
+  that differs, or the new one, on their link line. The 30 objects are the
+  six sources' in each target that compiles them (`configurator.cpp` 12,
+  `PipelineApp.cpp` 4, `deepstream_app.cpp` 5, `deepstream_dsfieldmask.cpp`
+  2, `deepstream_video_converter.cpp` 2, `PlayerAnalyticsBin.cpp` 2) and the
+  three of the tests that define their own entry. The 34 new ones are the
+  new library's and the three new tests'. Of the 848 outputs the build
+  links, the 16 shared objects that are linked as a program is, the plugins
+  among them, are the same bytes; 9 of the 62 programs differ,
+  `hstream-cli`, `hstream-ui` and `hstream-web-job` among them. Fourth pair:
+  master `3ef00cd88` and then `522a61ef8`, one after the other in the same
+  root: 8,966 of the base's 9,159 outputs are the same bytes, 193 differ and
+  34 are new, the first pair's names and 3 more, what a test that master
+  added makes: `pipeline_scoreboard_timeline_test`, `MANIFEST`,
+  `pipeline_scoreboard_timeline_test.runfiles_manifest`; the 16 shared
+  objects that are linked as a program is are the same bytes there too, and
+  9 of the 64 programs differ. The second and the third pair gave the
+  first's numbers and names. Of the 18 manual tests and programs that reach
+  a changed file and that this configuration builds, 17 were built and
+  linked at the first pair beside them: 5,012 of 5,082 outputs are the same
+  bytes, and the 14 objects that differ are the six sources'. The other one,
+  `configurator_scoreboard_uri_test`, links at neither commit, for the same
+  undefined `nppiResize_8u_C4R_Ctx`, and is compared with nothing.
+- *By symbol, x86-64, ripper's objects.* The seven sources without
+  optimisation and with `__LINE__` fixed, at the base and at `f83f30c75`:
+  20,191 of the base's 20,197 functions have the same instructions. The 6
+  that differ are the six that hold a place, `create_pipeline`,
+  `create_dsfieldmask_bin`, `manages_its_own_window`,
+  `default_video_converter_element_name`, `CreatePlayerAnalytics`,
+  `configure_archive_codecs`, each by its call of the table;
+  `create_pipeline` holds two places. The 6 that only the head has are the
+  table's, 17 bytes each. The seventh place is data, the first value of
+  `g_video_converter_element`, which moves from initialised data to zeroed.
+  NVIDIA's six names stand as strings in the six sources' objects at the
+  base, one in each, and at the head in none of them and all six in
+  `DeepStreamFactoryTable.o`. On the three later pairs the same comparison
+  gives the same six and the table's six: 20,191 of 20,197 functions the
+  same at the second and at the third, and 20,271 of 20,277 at the fourth.
+- *The optimised objects*, which are what ships, with a control between base
+  and head: the base's six sources with the `#include` line alone. As they
+  ship, 21 functions differ between the base and the control, and in each of
+  them every instruction that differs is the same instruction with an
+  immediate one higher, 206 immediates: the line numbers that messages
+  print. With `__LINE__` fixed none of the base's 2,052 functions differs
+  from the control's. Between the control and `c57b82578`, with `__LINE__`
+  fixed, 40 symbols of 27 functions differ, in three classes. *Edited*, 5:
+  the edited functions but `manages_its_own_window`, which is compiled into
+  its callers. *Hold the call*, 4: `createMainLoop`,
+  `recreate_pipeline_impl`, `set_render_window_runtime`,
+  `capture_preview_frame_runtime`, which gain a call of
+  `SinkWithItsOwnWindow()` where they compared with a constant. *Unedited*,
+  18: fourteen of the application's own, `check_for_interrupt`,
+  `apply_preview_overlay_state`, `inspect_element_properties_runtime`,
+  `perf_cb`, `lock_current_stitching_artifacts`,
+  `retire_archive_recovery_guards`,
+  `archive_cleanup_target_has_pending_transaction`,
+  `configure_rink_mask_preparation_pipeline`,
+  `recover_stale_archive_work_files`, `log_enabled_bins`, two lambdas of
+  `configure_source_preview_sinks`, a lambda of `configure_program_watch`
+  and a lambda of `recover_stale_archive_work_files`, and four functions of
+  header templates. Their statements are the base's, and what differs in
+  their instructions holds no call of the table. GCC decides what it inlines
+  over a whole file, and with one function of a file changed it decides
+  otherwise in others of `PipelineApp.cpp` and `configurator.cpp`. In six of
+  them one side makes a call that the other has inline or makes otherwise:
+  `check_for_interrupt` has `std::mutex::lock` inline at the head and called
+  at the control, and the five others differ so in a string's helper, a
+  stream's, a destructor or a deallocation. The twelve others make the same
+  calls at both sides and have other instructions, five of them in the same
+  number of bytes. Read with the lines of the tree that name them, none of
+  the 27 is on a frame's or a buffer's path: the application's own run at a
+  launch, where a graph is made again, at a command, at an archive's
+  recovery or from a timer, and the four of header templates are three
+  destructors and the step of the random engine that names a temporary file.
+  Two of them run again and again while a game plays: `check_for_interrupt`,
+  a timer's callback, 1,415 bytes at the base and 1,422 at the head, and
+  `perf_cb`, once a measuring interval, 4,028 and 4,023.
+- *The linked program.* The application's link line has 484 objects and
+  libraries at the base and 485 at `c57b82578`: NVIDIA's side of the table
+  is new, and three objects stand behind it that stood earlier,
+  `VideoConverter.o`, `ArchiveInterpolation.o` and
+  `gst_plugin_properties.o`, which the new library reaches through the
+  model. So the linker lays the same code out in another order.
+  `hstream-cli` as ripper links it is 27,520,440 bytes at the base and at
+  the control and 27,520,824 at the head, its code -112 bytes. Between base
+  and control no function symbol has another size. Between base and head 26
+  have: 21 the program's own, which are symbols of the optimised functions
+  above, and 5 weak ones, header functions of which the linker keeps one
+  copy. For each of the 5 the copy it keeps is one object's at both commits,
+  `PipelineApp.o`'s for 3 and `configurator.o`'s for 2, compiled otherwise;
+  none is another object's copy. The 46 static initialisers are the same
+  functions in the same order at base, control and head. The program the GPU
+  ran is monster's build of the same commits, with the same compiler and
+  other SDK headers: 27,543,392 and 27,543,784 bytes, its code +112 bytes.
+- *Compile command lines.* The command line of each compile action both
+  commits have is the same text, options, defines and the order of include
+  directories: 1,898 actions under CUDA at the first pair, where the head
+  has 4 more, the new library's and its test's. At the second pair and at
+  the third 1,898, each the same text, and 4 more at the head; at the fourth
+  1,922 and 4. The header's target publishes no directory.
+- *Tests.* The CUDA suite (`bazelisk test --config=opt --cpu=k8 //...`) on
+  the RTX 4090's host, first pair, at the base and at `f83f30c75`: 434 pass
+  and 8 are skipped at the base, 436 and 8 at the head, where the three more
+  are the new tests. Three tests end otherwise at the two commits, and none
+  is the commit's: `web_rotation_transaction_test` fails in the base's suite
+  and alone passes 5 times of 5 at the base and 5 times of 5 at the head;
+  `//scripts:workflow_controller_test` fails in the head's suite and alone
+  passes 2 times of 3 at the base and 3 times of 3 at the head;
+  `//scripts:install_scoreboard_layouts_test` runs out of time in the head's
+  suite and alone passes 3 times of 3 and 3 times of 3. The unit's six tests
+  pass three times of three at `c57b82578` there, and once on ripper. Second
+  pair, on a loaded host, at a one-minute load of 6.41 when the base's suite
+  began and 8.42 when the head's did: 434 pass, 8 are skipped and 1 fails at
+  the base; 436 pass, 8 are skipped and 2 fail at the head. Three tests end
+  otherwise at its two commits: `stitching_experiment_dialog_test` fails in
+  the base's suite, `hstream_ui_test` and `scoreboard_selector_test` in the
+  head's. Third pair, master `1f0578aa7` and `58419e7ba`, each in a clone of
+  its own: 435 pass, 8 are skipped and 0 fail at the base; 437 pass, 8 are
+  skipped and 1 fail at the head, and by id one test ends otherwise at the
+  two: `dsfieldmask_load_existing_mask_test` passes in the base's suite and
+  fails in the head's, where three authorizations it writes while a mask is
+  read end in `Transaction recovery root changed while synchronizing its
+  protocol marker`. Its program is the same bytes at the two commits, and
+  alone it passes 5 times of 5 at master and 5 times of 5 at the merge. The
+  three of the second pair were then run alone at the third, three times
+  each: `hstream_ui_test` passes 3 times of 3 at master and 3 times of 3 at
+  the merge, `stitching_experiment_dialog_test` 3 times of 3 and 3 times of
+  3, `scoreboard_selector_test` 3 times of 3 and 3 times of 3. Fourth pair,
+  master `3ef00cd88` and `522a61ef8`: 442 pass, 8 are skipped and 0 fail at
+  the base; 444 pass, 8 are skipped and 1 fails at the head, and by id one
+  test ends otherwise at the two: `hstream_ui_test` passes in the base's
+  suite and fails in the head's, at a check of `test_pipeline_buttons` that
+  waits fifty steps of 10 ms for a rotation to be applied, `Completed live
+  rotation authorization must not block the UI on the game config
+  transaction`. It failed at the same check in the second pair's suite. Its
+  program is not the same bytes at the two commits: it is linked from shared
+  objects, and its link line names the new library and three shared objects
+  that hold an edited object, the shared bins', the analytics bin's and that
+  of NVIDIA's sides. So it was run alone, one run at a time: it passes 3
+  times of 3 at master and 3 times of 3 at the merge. The unit's six tests
+  pass ten times of ten at `522a61ef8` on the RTX 4090's host, and once on
+  ripper. The two manual GPU tests on the unit's path pass on the RTX 4090
+  at the base and at `c57b82578`, once each:
+  `archive_codec_policy_gpu_test`, which runs `configure_archive_codecs`
+  against the device and so asks the encoder the table names for its limits,
+  and `clip_length_test`, managed Program runs whose graph holds the mask's
+  element and the default converter. The target kinds hold under CUDA at
+  `522a61ef8`: of 1,372 rules a CUDA build has 1,214 and leaves out 157 as
+  AMD-only and 1 by a constraint of its own; at `c57b82578`, `57f6b5941` and
+  `58419e7ba` before it, 1,358 rules, 1,200, 157 and 1.
+- *The reference run* (`scripts/reference_run.py measure`, one run at a
+  time), RTX 4090, the base and `c57b82578` in turn. The side that goes
+  first changes every round. The RTX 4090 is not this work's alone, so every
+  run keeps the device's processes as `nvidia-smi` lists them at its start
+  and at its end, and a pair with 300 MiB or more of another program at one
+  of its four readings is spoiled: it is named, kept and left out of every
+  number here. The first hold of each profile was made before that rule and
+  lost one pair of its three to it; the later holds make another pair for a
+  spoiled one. Standard profile, eleven pairs in three holds, two spoiled:
+  over the nine clean pairs the medians are 77.413 frames a second at the
+  base and 77.367 at the head, -0.06%, and by pair the head is -0.05%,
+  -0.04%, -0.08%, -0.20%, -0.13%, -1.17%, +0.36%, +0.03% and +0.12% of the
+  base: slower in six pairs and faster in three. Device memory above the
+  level before a run, base and head by pair: 7,347 and 7,347; 7,216 and
+  7,738; 7,347 and 7,347; 7,738 and 7,347; 7,347 and 7,347; 7,347 and 7,347;
+  7,216 and 7,999; 7,216 and 7,216; 7,216 and 7,216 MiB. Low profile, six
+  pairs in two holds, one spoiled: over the five clean pairs 68.088 and
+  67.943, -0.21%; by pair -7.96%, -3.05%, +0.09%, -0.21% and +0.61%, slower
+  in three and faster in two; memory 5,036 and 5,398; 5,267 and 5,407; 4,876
+  and 4,876; 4,876 and 4,876; 4,876 and 4,876 MiB. The first two clean pairs
+  of the low profile, -7.96% and -3.05%, ran on a loaded host, at a
+  one-minute load of 4 to 15: nothing in the rule sets them aside, and they
+  are in the numbers. The memory is the whole device's highest reading above
+  its level before the run, so it holds what anything else took for a moment
+  during a run and lacks what was there before one; the medians are 7,347
+  and 7,347 MiB in the standard profile and 4,876 and 4,876 in the low one,
+  and no log names what a higher value held. The script's `compare` of the
+  clean pairs' runs says `within the budget` for the standard profile and
+  `within the budget` for the low one. The application's own CPU seconds,
+  user and system, move with the host's load and show no direction between
+  the two programs: by pair the head has -7.00%, +3.83%, +0.38%, -2.90%,
+  +1.39%, +9.94%, +2.53%, +13.12% and -3.90% in the standard profile and
+  -3.50%, -5.21%, -1.28%, +0.52% and +0.64% in the low one. Every run
+  delivers 3,597 pairs of frames. The start-up's steps of the same runs,
+  over the 14 clean pairs of both profiles: the step that builds the graph,
+  where the table is asked, has medians of 318 ms at the base and 317 at the
+  head, and head minus base by pair runs from -218 to +390 ms with a median
+  of +2, the head the faster one in 6 pairs and the slower one in 8; from
+  the process's start to the first batch the medians are 5,234 and 5,331 ms,
+  the differences -774 to +3,910 with a median of +125, faster in 6 and
+  slower in 8. A first reference run, three runs of the base and then three
+  of the head with the device read once before them, gave 77.283 and 77.314
+  frames a second and 7,607 and 7,609 MiB in the standard profile, `within
+  the budget`; its low profile had another task's compilers beside it. It is
+  kept and is not the measure. A second set, made independently at the
+  fourth pair, master `3ef00cd88` against `522a61ef8`, in turn and by the
+  same rule for a spoiled pair (`refturn.sh`, `refturn.py`, `refsides.py`
+  and `steps.py` over the holds `ref-s1`, `ref-s2` and `ref-l1`): standard
+  profile, 7 pairs, 1 spoiled, over the 6 clean pairs medians of 76.567
+  frames a second at the base and 77.206 at the head, by pair +0.01%,
+  +0.62%, -9.29%, +1.75%, +0.04% and +0.07%, the third of them at a
+  one-minute load of 7 to 19, and the head the faster one in 5; low profile,
+  5 pairs, 2 spoiled, over the 3 clean pairs 68.667 and 68.777, by pair
+  -0.37%, +0.23% and +0.09%; device memory above the level before a run
+  takes the values 7216, 7239 and 7344 MiB at the base and 7216 and 7616 at
+  the head in the standard profile, and 4876 at both in the low one;
+  `compare` says `within the budget` for each profile. So the claim on speed
+  rests on two sets, the first on an earlier base with two loaded low pairs
+  in its medians, the second at the pair the pull request opened with. The
+  second set's step that builds the graph: 320.5 ms at the base and 322.1 at
+  the head over its 6 clean standard pairs, 314.1 and 309.5 over its 3 low
+  ones, and over the 46 pairs of launches it made in turn, those nine and 37
+  graph launches of nine cases, 316.2 and 320.5, head minus base +6.0 ms at
+  the median, the head slower in 27 pairs and faster in 19. That step runs
+  once a launch, and what the unit adds to a launch is its calls of the
+  table, each the return of a constant and none for a frame. This gate's own
+  14 clean pairs have the step at 318 and 317 ms, with the head the faster
+  one in 6 and the slower one in 8. Neither set shows the step slower or
+  faster by the unit, and nothing more is claimed of it than that.
+- *Sessions* (`scripts/session_comparison.py record` and `compare`), with
+  the session comparison of
+  https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
+  `e53f104c1`, which was in review when they were recorded and is on master
+  since December 27; the recordings are made again with the tool as merged,
+  after this unit's merge. Four sessions, ten recordings a side on the RTX
+  4090, the base's program and `c57b82578`'s as that host built them:
+  `bounded-run`, `archive`, `keys` and `seek`. The tool's `compare` of base
+  against head: of 80 recordings 77 ran to their end and are equal, 3 differ
+  and 0 are set aside. `bounded-run`, `keys` and `seek` are equal, 20
+  recordings each. The 3 that differ are `archive` recordings, one of the
+  base's ten and two of the head's, and each differs from the 17 others in
+  the place of one record among the same 68: `HSTREAM_ARCHIVE_BITRATE` comes
+  after `Pipeline running` in them and before it in the others. The tool has
+  no lane for that record. Its page settles an order that no lane allows by
+  the base's own recordings, and the base's ten show both orders: the head's
+  two are no difference of the head's. The application's whole output, every
+  recording, with numbers, times, addresses, paths and the progress line's
+  bar replaced, has 8 lines that only one side prints. Six are progress
+  lines of single base recordings: one recording of `bounded-run` and one of
+  `archive` print a second progress record, as a terminal line and as a
+  record, where the other nineteen of their session print one, and a
+  `**PERF` line is cut short in one recording of `archive` and in one of
+  `keys`. One is GStreamer's assertion in `gst_segment_clip`, in one head
+  recording of `bounded-run`; two base and two head recordings of `seek`
+  print it too. The last is in two head recordings of `keys`: the Pipeline
+  tab's graph record with the two cameras' video decoders numbered the other
+  way round. Those numbers are GStreamer's, given in the order the decoders
+  appear: over the 20 recordings the record has three texts, the first in 8
+  of the base's and 7 of the head's, and they differ in those names alone.
+  That record names the factory of each of its 86 nodes, the same at both:
+  `hstreambatchdemux` once, `dsfieldmask` once, `nvvideoconvert` six times.
+  Of what the tool's normal form reads as any value: each of the 40
+  recordings of `bounded-run` and `archive` has a horizon of five seconds,
+  delivers 300 pairs and renders every one; `keys` and `seek` render what
+  their moment allows, 471 to 551 and 1,245 to 1,916 pictures at the base
+  and 536 to 559 and 1,892 to 1,914 at the head, each recording as many as
+  it counts. A first hold's forty recordings are not counted: each launch
+  ended where the application reads the user configuration the tool hands
+  it, which that hold did not have. They are kept apart and compared with
+  nothing.
+- *The graph.* A factory's name changes nothing a session prints unless an
+  element is missing, so the graphs the application builds were compared, by
+  its own dumps (`GST_DEBUG_DUMP_DOT_DIR`), which name every element with
+  its factory's type, its name and the properties that are not at their
+  defaults, and every link. The launches have frames, seven of them, three
+  runs a side on the RTX 4090, the base's program and `c57b82578`'s:
+  Program, Stitched, Program with an archive, with an archive that prefers
+  H.264 and with pose analysis, each on a private game, and the unstitched
+  batch from two configurations of their own, plain and with the tiler. The
+  graph as built is the same text in each of the six runs of each launch,
+  with only the addresses GStreamer prints and the launch's directory
+  replaced. It holds the stitched batch's demux, `GstHStreamBatchDemux`
+  named `demuxer`, in the five launches with a game and `GstNvStreamDemux`
+  named `demuxer` in the two others; `GstDsFieldMask` named `dsfieldmask0`
+  in the four Program graphs; `GstPlayerAnalytics` named `player_analytics`
+  in the one with analytics; and `Gstnvvideoconvert`, one to seven a graph.
+  The launch that prefers H.264 prints `HSTREAM_ARCHIVE_CODEC sink=sink6
+  width=3840 height=2160 codec=h264` in each run. The dumps of a running
+  graph, at READY and at PLAYING, hold what the moment holds: whether a
+  camera's converter has its caps yet, which decoder came first, how full a
+  queue is. Over the 14 of them, read as sets of lines with proxy pads'
+  numbers and queue levels replaced, 8,324 lines are in every run of both
+  sides, 64 change from run to run on both sides and 31 on one side, and no
+  line is in every run of one side and in no run of the other.
+- *What no session does.* Launches of the two programs the reference run
+  measured, 23 a side, each from a configuration of its own with a recording
+  that is not there, so that it builds its graph, plays nothing and ends:
+  the demux of an unstitched and of a stitched batch, with the tiled display
+  off and with the tiler; the mask; player analytics; a render sink that
+  makes its own window, one that is given one and the default; an archive of
+  1280x720, of 3840x2160 and of 7680x4320, one too large for any encoder and
+  one whose size is not resolved, with H.264 preferred, and one with it not
+  preferred. In 8 of them a preloaded library answers one factory as
+  GStreamer answers for a factory nothing registers: the demux in three
+  graphs, the converter, the mask's element, the analytics element, the
+  encoder and the 3D sink. Kept for each: the status, the output, the
+  factories asked for in order and the dump of the graph, 152 files a side.
+  1 case is the same at base and head and 22 are the same but for the line
+  numbers their messages print, 40 of them, each one higher; none differs
+  otherwise. The encoder's answers at both: H.264 for 1280x720 and
+  3840x2160; HEVC for 7680x4320, for the archive that is too large and for
+  the one whose size is not resolved; and without the encoder `Could not
+  query the selected GPU's H.264 archive limits`, status 14. What of this a
+  test of the repository holds is under "The tests", and what none holds
+  under "What no check holds".
+- *The Jetson.* The Jetson's own build (`bazelisk build --config=opt
+  --config=jetson-qt`, natively) of `//...` and `configurator_guard`, master
+  `3ef00cd88` and then `522a61ef8` in one clone and one output root with no
+  cache: 8,978 of the base's 9,171 outputs are the same bytes, 193 differ
+  and 34 are new. The objects that differ are the six sources', 27, and the
+  three tests', 3. Of the 859 outputs the build links, the 16 shared objects
+  that are linked as a program is are the same bytes, and 9 of the 63
+  programs differ. By symbol, the unit's sources without optimisation and
+  with `__LINE__` fixed: 20,274 of the base's 20,280 functions are the same
+  instruction words, the 6 that differ are the six of x86-64, and the 6 new
+  ones are the table's. Optimised and with `__LINE__` fixed, 20 symbols of
+  18 functions differ, of 1,721: five edited functions, the four that hold
+  the call on x86-64, and nine whose statements are the base's: seven of the
+  application's own, `inspect_element_properties_runtime`, `vic_refusal`,
+  `archive_cleanup_target_has_pending_transaction`,
+  `is_preview_overlay_command`, `configure_rink_mask_preparation_pipeline`,
+  `log_enabled_bins` and a lambda of `configure_source_preview_sinks`, which
+  run at a launch, at a command or at an archive's cleanup, and two
+  destructors of header templates. No control was built there, where a build
+  stops the host's GPU jobs for as long as it runs: that the `#include`
+  alone changes no optimised function is x86-64's. The unit's six tests pass
+  in that build at `522a61ef8`. The launches of "What no session does", 23 a
+  side: 1 the same and 22 the same but for line numbers, 42 of them, each
+  one higher. Three of those launches render: one names the 3D sink, one
+  names no sink and one asks for `ximagesink`. On the Jetson each of the
+  three asks for `nv3dsink`, its graph as built has `GstNv3dSink` named
+  `sink_sub_bin_sink1`, and no display is opened, at master and at the merge
+  alike; with that factory answered as not registered no graph is built, at
+  both. Sessions there, with the tool at `e53f104c1` and the two programs
+  `56e0e1a855bd` and `d8088911199d` (the first twelve digits of their
+  SHA-256): `bounded-run`, four recordings a side, and `keys`, three a side.
+  Of the 14 recordings 13 ran to their end and are equal, 0 differ and 1 is
+  set aside. The one set aside is the base's first recording of
+  `bounded-run`: the engine cache of these launches lacked the detector's
+  engine, the application built it in that launch, and the timed run ended
+  before a picture. The tool sets such a recording aside; a fourth recording
+  a side was made for it, so that three of the base's ran. The application's
+  whole output has 9 lines that only one side prints, each of them a line of
+  that recording. The seven recordings of `bounded-run` that ran deliver 300
+  pairs each and render each pair; `keys` renders 59 to 87 pictures at the
+  base and 80 to 86 at the head, each recording as many as it counts. The
+  graph launches with frames that have no window, three runs a side: Program
+  into the discard sink, and the unstitched batch plain and with the tiler.
+  The graph as built is the same text in each of the six runs of each
+  launch; Program's holds `GstHStreamBatchDemux` named `demuxer` and
+  `GstDsFieldMask` named `dsfieldmask0`, and the two others hold
+  `GstNvStreamDemux` named `demuxer`. The launch with the tiler ends with 13
+  at both sides, in each run: its graph is built and dumped, and then the
+  tiler refuses the reduction of 7680x4320 to 256x144, which is more than
+  the sixteen to one VIC scales by. Over the 6 dumps of a running graph
+  2,694 lines are in every run of both sides, 64 change from run to run on
+  both sides and 24 on one side, and no line is in every run of one side and
+  in no run of the other. GStreamer's discoverer, which the application asks
+  on the Jetson for each chapter's bit depth, writes 28 dumps of its own
+  pipelines beside Program's three: read the same way they hold 3,974 lines
+  in every run of both sides, 119 and 121 that change from run to run, and
+  none of one side alone. Not run on the Jetson: the session `seek` and a
+  graph that plays into the render sink. Both launch into the 3D sink, which
+  makes its own window, and the only display on that board is its user's
+  desktop session. What stands in their place is the launches above, in
+  which the sink is asked for and stands in the graph as built with no
+  display opened, and the two sessions recorded there. Neither a reference
+  run nor an archive is made on the Jetson.
+- *The first merge of master after the unit's first review round*: master
+  `4a5e6a05d` against `6c0867b7b`, the fifth pair. The round's commit before
+  it, `4c2d1f27d`, is tests and comments: it adds `render_window_sink_test`,
+  takes a branch out of the launch test, and rewords the first comment of
+  `DeepStreamFactoryTable.cpp` and one of the launch test's. Of the 16 files
+  of the fourth pair's patch 13 are that patch here, file by file;
+  `DeepStreamFactoryTable.cpp`, `src/apps/hstream-cli/BUILD.bazel` and
+  `FactoryTableLaunchTest.py` hold the round's changes, and
+  `RenderWindowSinkTest.cpp` is new. *x86-64*, ripper, master and then the
+  merge in one clone and one output root with no cache: 9,070 of the base's
+  9,295 outputs are the same bytes, 225 differ and 40 are new. What differs
+  is the first pair's names, with the application's test library's 2
+  archives under the names Bazel gives a library that is linked whole, as
+  master links that one now, and 35 outputs of ten tests that master added
+  since and that link what the unit changes: `archive_encoder_io_mode_test`,
+  `backend_identity_main_loop_test`, `browser_session_application_test`,
+  `browser_session_test`, `deepstream_sample_features_test`,
+  `pipeline_scoreboard_timeline_test`, `sample_feature_hooks_test`,
+  `sample_features_in_library_test`, `sample_features_in_program_test` and
+  `sample_features_in_static_library_test`. The 40 new ones are the first
+  pair's and the 6 of `render_window_sink_test`. The 18 shared objects that
+  are linked as a program is are the same bytes, and 9 of the 64 programs
+  differ. The unit's seven sources have 29 objects that the fourth pair's
+  merge and this one both build: those of four sources are the same bytes at
+  the two, `deepstream_dsfieldmask.cpp`, `deepstream_video_converter.cpp`,
+  `PlayerAnalyticsBin.cpp` and `DeepStreamFactoryTable.cpp`, and those of
+  the three sources that master changed are not, `PipelineApp.cpp`,
+  `configurator.cpp` and `deepstream_app.cpp`. This merge builds four more,
+  in `deepstream_sample_features_test` and `sample_feature_hooks_test`,
+  tests that master added and that compile two of the sources. Without
+  optimisation and with `__LINE__` fixed, 20,262 of the base's 20,268
+  functions have the same instructions; the 6 that differ and the 6 that are
+  new are the first pair's by name. The command line of each of the 1,980
+  compile actions both commits have is the same text, and the head has 6
+  more. The target kinds hold under CUDA: of 1,394 rules a CUDA build has
+  1,236 and leaves out 157 as AMD-only and 1 by a constraint of its own.
+  *The CUDA suite* on the RTX 4090's host, master and the merge each in a
+  clone of its own: 456 pass, 8 are skipped and none fails at master; 459
+  pass, 8 are skipped and 1 fails at the merge. By id one test ends
+  otherwise at the two: `hstream_ui_test` passes in the base's suite and
+  fails in the head's, and the four more of the merge are the unit's new
+  tests. It fails there at a check that waits a bounded time;
+  "`hstream_ui_test`" below has every run of it and what was measured. The
+  unit's seven tests pass ten times of ten at `6c0867b7b` there, and ten
+  times of ten at `6a5b57c82`, which adds two lines to the launch test's
+  head and nothing else. *ROCm*, rocky, master and then the merge in one
+  clone and one root with no cache: 8,763 of the base's 8,788 outputs are
+  the same bytes, 25 differ, by the fourth pair's names, and 1 is new; the
+  40 programs and the 14 shared objects that are linked as a program is are
+  the same bytes; the command line of each of the 1,656 compile actions is
+  the base's; of 1,394 rules a ROCm build has 1,064 and leaves out 330 as
+  NVIDIA-only; the three tests pass. *The Jetson* was not asked again for
+  the merge. Master's 74 paths since the fourth pair's master include five
+  of the unit's files, `src/apps/apps-common/BUILD.bazel`,
+  `src/apps/hstream-cli/BUILD.bazel`, `PipelineApp.cpp`, `configurator.cpp`
+  and `deepstream_app.cpp`, and none of the six files the unit adds, so its
+  build, launches, sessions and graphs stand as the fourth pair's. One thing
+  was built and run there after it: the new test, at the round's commit on
+  the fourth pair's head, where it passes three times of three.
+- *The second merge*, of master `8e704dbf2`, in `4e97f0975`. Master had
+  moved by 29 paths (https://github.com/cjolivier01/HockeyMONStream/pull/744
+  and https://github.com/cjolivier01/HockeyMONStream/pull/745), among them
+  `PipelineApp.cpp`, where it adds 15 lines and none is this unit's, and a
+  new test rule in `src/apps/apps-common/BUILD.bazel`. One path conflicts,
+  `AGENTS.md`: master changed the paragraph on `WebPreviewTarget.*` and this
+  branch the line after it, where it dated two counts. The merge has
+  master's line and the branch's line, each whole; of the 3,066 paths of its
+  tree the other 3,065 are what `git merge-tree` writes. The builds, the
+  comparisons, the suites and the tests above stay the fifth pair's, the RTX
+  4090's GPU runs the first pair's, and the second reference set and the
+  Jetson's gate the fourth's. At this merge these were run, at the merge
+  alone where no base is named. *ROCm*, rocky: `//...` and the streaming
+  launcher build; of 1,398 rules a ROCm build has 1,066 and leaves out 332
+  as NVIDIA-only; of that build's 470 tests 386 pass and 84 are skipped.
+  *x86-64*, ripper: `//...` with the 19 manual rules that reach a file of
+  the unit's, the first base's 18 and `sample_features_in_guard_test`,
+  builds 1,120 of 1,121 targets; the one is
+  `configurator_scoreboard_uri_test`, which links at neither commit of the
+  first pair either, with the same message, an undefined
+  `nppiResize_8u_C4R_Ctx`. The seven sources without optimisation and with
+  `__LINE__` fixed, master against the merge: 20,263 of master's 20,269
+  functions have the same instructions, the six that differ are the fifth
+  pair's by name, and the six that are new are the table's. Of 1,398 rules a
+  CUDA build has 1,240 and leaves out 157 as AMD-only and 1 by a constraint
+  of its own. Six of the unit's seven tests pass ten times of ten there; the
+  seventh, `factory_table_launch_test`, starts the application, which
+  reaches a GPU, and passes ten times of ten on the RTX 4090's host. Of the
+  14 test rules that name a file of master's change among their own inputs,
+  7 reach a source or the header of the unit's: the six that are not manual
+  pass at the merge (`browser_session_application_test`,
+  `configurator_scoreboard_test`, `deepstream_sample_features_test`,
+  `pipeline_graceful_stop_test`, `plugin_property_yaml_parser_test`,
+  `sample_feature_hooks_test`), and the manual one is the test that does not
+  link. *The CUDA suite*, once, at the merge, on the RTX 4090's host: of 470
+  tests 462 pass and 8 are skipped, and none fails; `hstream_ui_test` passes
+  in it. Against the fifth pair's suite at its merge it has 2 more tests,
+  master's `web_preview_target_resume_test` and
+  `runtime_worker_storage_test`, and one test ends otherwise,
+  `hstream_ui_test`, which failed there. No reference run and no sessions
+  were made again: what is said of them above stands, as of `6c0867b7b`.
+  Nothing was built or run on *the Jetson* at this merge.
+  `docs/gpu-backend-provenance.md` is made again by its script at this
+  merge: one count of the merged file changes, the lines of
+  `PipelineApp.cpp`, by the 15 lines master added there without making the
+  report again; by its script the report differs between master and the
+  merge in 3 counts, each by the one `#include` line the unit adds to a
+  file.
+- *The third merge*, of master `dbefa2bff`, in `52c231356`. Master had moved
+  by 260 paths (https://github.com/cjolivier01/HockeyMONStream/pull/752,
+  https://github.com/cjolivier01/HockeyMONStream/pull/722 and
+  https://github.com/cjolivier01/HockeyMONStream/pull/748) and had changed
+  the line beside this unit's in `AGENTS.md` once more: the same conflict,
+  resolved the same way, with master's line and the branch's line, each
+  whole; of the 3,288 paths of the merge's tree the other 3,287 are what
+  `git merge-tree` writes. Of the files this branch changes master changed
+  three, all documents. It changed none of the unit's sources or tests and
+  neither of the two build files the unit changes; it changed one header
+  that four of the unit's sources read, `deepstream_dsfieldmask.h`. Run at
+  it, on ripper, in the root that holds the second merge's build:
+  `hstream-cli` and the unit's seven tests build. The seven sources without
+  optimisation and with `__LINE__` fixed, at master and at the merge: the
+  objects of three are the same bytes as at the second merge, at each side
+  (`DeepStreamFactoryTable.cpp`, `PlayerAnalyticsBin.cpp` and
+  `deepstream_video_converter.cpp`), and those of the four that read the
+  header are not (`PipelineApp.cpp`, `configurator.cpp`,
+  `deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`). By symbol, master
+  against the merge, 20,263 of master's 20,269 functions have the same
+  instructions, the six that differ are the fifth pair's by name, and the
+  six that are new are the table's. The unit's tests were built at this
+  merge and not run again: at the second merge six of them pass ten times of
+  ten there and the seventh on the RTX 4090's host. Nothing else was run at
+  this merge, and the provenance report was not made again: master changed
+  none of the three sources whose counts the unit changes.
+- *What shows what.* That the application does what it did: the unoptimised
+  comparison, the suite, the sessions, the graphs and the launches. That it
+  is as fast: the reference run and the start-up's steps, both in turn.
+- *Whose text.* The residue script's rows for the unit's new sources at
+  `6c0867b7b`, each against the pinned commit and three earlier releases:
+  `FactoryTable.h`, 45 lines, has no base, 0 lines in a base, 0 elsewhere in
+  9.2, 0 in an earlier release only, 9 of its first commit and 0 of later
+  commits; `DeepStreamFactoryTable.cpp`, 35 lines, has no base, 0, 0, 0, 22
+  and 0; and the test that `4c2d1f27d` adds, `RenderWindowSinkTest.cpp`, 132
+  lines, is measured against its closest file, a sample's
+  `deepstream_transfer_learning_app_main.cpp`: 5 of its code lines are
+  counted in that file and 9 elsewhere in 9.2, 0 in an earlier release only,
+  89 of its first commit and 0 of later commits. The measure empties
+  strings, and the lines it counts in the release are seven `#include`
+  lines, `int main(int argc, char** argv) {`, `gst_init(&argc, &argv);`, two
+  closing braces and three statements that write a string to `std::cerr` or
+  `std::cout`: lines that any such program has. The two sources of the seam
+  hold no line of a release's text, and none of the three carries NVIDIA's
+  notice. `docs/gpu-backend-provenance.md` is made again by its script: by
+  the script 3 line counts are one higher at the second merge than at master
+  `8e704dbf2`, and "The second merge" has the one count that the merged file
+  had short.
+
+**`hstream_ui_test`.** The desktop's test did not pass in 5 of this gate's
+19 whole runs of it at a merge of this unit, and passed in each of 20 at a
+base. By what was measured no statement of this change runs in that test; a
+run of it gets one shared object more. With a second set of runs, made
+independently, it is 5 of 27 at a merge and 1 of 27 at a base; and in trees
+that do not hold this change the test did not pass in 7 of 74 runs on that
+host since December 25, 16:00 PST.
+
+*The runs.* At a merge: 3 of 6 suites and 2 of 13 runs alone did not pass.
+At a base: 5 suites and 15 runs alone, and each passed. If the two sides
+failed alike, a split this far to one side would have a chance of 0.020
+(Fisher's exact test, one-sided). The 5 failures are at four checks, and
+each of the four follows a wait of a bounded time or one pass of the event
+loop: `Completed live rotation authorization must not block the UI on the
+game config transaction` in the second and the fourth pair's suites;
+`Pipeline exit during rejection rollback must unwind restored predecessor
+authority` in the fifth pair's suite; `Reset Controls during playback should
+restore every changed control on both previously tunable boxes`, of
+`test_camera_controls`, in the first of three runs alone in turn at the
+fifth pair; and `A real double-click on a ready GPU preview should focus it
+across the HStream app area` in one of the eight runs below. In each of the
+two runs that failed alone the window is late once, at that step. The reset
+of the camera's controls begins 307 ms after the acknowledgement before it
+and is staged in 571 ms, where the 15 kept logs that pass the step have 7 to
+11 and 265 to 315 ms; the check gives the runner 50 polls of 10 ms, and they
+are over before the reset is handed to it. And the window logs its focus
+mode 53 ms after the runner's echo, where the 18 other kept logs have 13 to
+17 ms. Up to its failure each of those two logs has the lines of a passing
+run, text for text.
+
+*Eight runs with what is not the commit made equal or crossed*: the fifth
+pair's master and merge, alone, one at a time and in turn, the order
+alternating, in two clones whose names have one length, each side twice in
+each. In the table, load is the one-minute load over the whole run and
+pressure the highest share of ten seconds in which some task waited for I/O,
+in percent (a sampler's line every five seconds). Before, reset, sent and
+live are the camera step's times in ms: from the acknowledgement before the
+reset to the reset's first line, then to its last staged line, then to the
+runner's first echo, then to its last answer. The order is the one in which
+the runner is handed the tracker's and the rotation's groups after the
+tone's. Late is how many of a thousand steps between two of the window's own
+log lines take 30 ms or more over that step's median across the kept logs,
+of about 12,307 steps a run.
+
+| Run | Side, clone | Result | Load | Pressure | Before | Reset | Sent | Live | Order | Late |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| q1b | master, `uiA` | passed, 513.6 s | 1.8 to 9.5 | 28.6 | 10 | 298 | 36 | 107 | tracker, rotation | 7.9 |
+| q1m | the merge, `uiB` | passed, 519.3 s | 2.2 to 5.7 | 10.1 | 7 | 273 | 171 | 238 | rotation, tracker | 14.6 |
+| q2m | the merge, `uiB` | passed, 505.9 s | 2.3 to 3.6 | 16.2 | 8 | 270 | 33 | 110 | tracker, rotation | 6.7 |
+| q2b | master, `uiA` | passed, 507.8 s | 2.6 to 5.1 | 4.2 | 7 | 283 | 35 | 171 | tracker, rotation | 7.2 |
+| q3b | master, `uiB` | passed, 585.0 s | 3.1 to 7.7 | 59.8 | 7 | 288 | 177 | 244 | rotation, tracker | 14.4 |
+| q3m | the merge, `uiA` | FAILED, 306.9 s | 2.5 to 4.8 | 1.3 | fails before the step | | | |  | 7.6 |
+| q4m | the merge, `uiA` | passed, 509.3 s | 1.9 to 4.4 | 2.1 | 7 | 267 | 177 | 246 | rotation, tracker | 10.2 |
+| q4b | master, `uiB` | passed, 509.7 s | 2.4 to 3.9 | 7.5 | 11 | 282 | 27 | 98 | tracker, rotation | 10.1 |
+
+Nothing in the runs that pass separates the sides. The camera step has two
+shapes at both: the tracker's group before the rotation's in 3 of master's
+runs and 1 of the merge's that reach it, and the rotation's first in 1 and
+2, with the runner's first echo then near 175 ms where it is near 30. Over
+every kept log of the test on that host that reaches the step, this unit's
+and the other units', the second set counts the rotation's group first in 7
+of 18 runs at a head and in 6 of 20 at a base: the order is no head's
+property. The window is late at 9.9 of a thousand steps at master and at 9.8
+at the merge, on average; the run that failed is among the least late. The
+runs that pass take 513.6, 507.8, 585.0, 509.7 s at master and 519.3, 505.9,
+509.3 s at the merge.
+
+*A second set, made independently.* At the fourth pair, a suite and two runs
+alone a side and one run at the merge under a library that logs the table's
+calls: 4 of 4 pass at the merge and 3 of 3 at the base. Then four runs alone
+a side, the fifth pair's master and `cbb0a25ff`, in turn: the head's four
+pass, in 516.3, 508.4, 513.1 and 505.8 s, and of master's four three pass,
+in 516.8, 508.4 and 584.1 s, and one does not: its own log's last line is
+322 s after its first, and the run is ended after 1,092.7 s. So a run alone
+has failed at a base too, and in the runs made alike, this gate's crossed
+eight and those eight, each side passes 7 of 8. With both sets, 5 of 27
+whole runs did not pass at a merge and 1 of 27 at a base; by the same test
+that is 0.096.
+
+*In trees that do not hold this change*, on the same host, counted from the
+Bazel logs that the plan's other units kept of their own gates (counted
+2026-12-27 04:28 PST): from December 25, 16:00 PST, 67 runs of the test
+passed and 7 did not, of 74; 5 of the 58 in suites and 2 of the 16 alone.
+Before that hour 35 of 35 passed.
+
+*What of the change runs in the test.* This was measured in the second set.
+The test starts no `hstream-cli`: in a whole run at `cbb0a25ff` under a
+preloaded library that writes a line as each process loads it (the run
+passes, in 810 s), 472 processes load it 692 times, under 23 names: the
+test's own program, its stand-in programs, the process guard, `hstream-job`
+twice, and small tools, those of the test's wrapper among them. The guard
+and `hstream-job` are the same bytes at master and at the merge. The same
+library counts the calls of the table's six functions: none, in any of those
+processes, and none in the 426 processes of such a run at `522a61ef8` on the
+RTX 4090's host. Every statement the unit edited is a call of the table, so
+no edited statement ran; its one other edit is the first value of
+`g_video_converter_element`, which is data. Which files differ was read in
+another run at `cbb0a25ff`, under a tracer, which ends the test at its
+stop-protocol checks: of the 548 files that run's 65 processes map as code
+or execute in its 26 s, three shared objects have other bytes at master than
+at the head, `libdeepstream_apps_bins.so`, `libdeepstream_apps_common.so`
+and `libplayer_analytics_bin.so`, and the head alone has the table's
+library. The test's program differs too, by the one library more it names:
+of its 3,235 functions 3,222 have the same instructions, and the other 13
+differ in the address of a slot of the dynamic section and nothing else. In
+the three objects 3 of 44, 12 of 215 and 1 of 52 functions differ as linked:
+three hold a call of the table, two read or write the converter's variable,
+which the unit moved, at its new address, six differ in line numbers alone
+and five in the place of a jump table. A whole run maps more than those 26 s
+show, so the names were read in every ELF file of the test's runfiles, 318,
+and of the build's output tree, 891. Among the runfiles
+`libcamera_experiment_source.so` alone names a function of the four objects
+from outside them, 9 functions; in the output tree two more libraries and 25
+other tests' programs do, and none of those is among the runfiles. From
+those 9 functions, three of the 16 that differ can be entered at all, on one
+chain: `create_multi_source_bin`, `video_converter_element_name()`,
+`default_video_converter_element_name()`, which ends in
+`hm::factories::DefaultVideoConverter()`. The chain's end was never called
+in the whole run above. And under gdb, with a breakpoint on each of the 357
+function symbols of the four shared objects, set once they are loaded, a run
+at the head enters 16 of them in the 448 s before it ends at a failed check
+of its own: the C runtime's finalisers, 12, and 4 destructors of library
+templates, which are the same instructions at both sides. This gate compared
+the three edited sources' objects as shipped on the RTX 4090's host, master
+`8e704dbf2` against the second merge: 96 of 105 functions have the same
+instructions, 9 differ and the 6 new ones are the table's. Its own count
+under gdb did not finish and is no measurement: its breakpoints were set by
+name, a name of GCC's local copies of library templates is in many of the
+test's objects, and the test under it printed no line of its own.
+
+*The loader.* The test's program has 520 shared objects at master and 521 at
+the merge. Over 1,000 starts a side in turn that end at `main`'s first
+check, a start of the merge's program takes 1.400 million cycles more in the
+loader at the median of the differences, 0.34 ms, once a run (their
+quartiles are -7.955 and +10.723 million, and the merge is the higher in 545
+of the 1,000); the table's library alone costs a process that loads nothing
+else 19.9 thousand cycles.
+
+*Two more whole runs at master*, `8e704dbf2`, alone, one after the other in
+one new clone: both pass, in 598.9 and 643.3 s, where the eight's passing
+runs take 505.9 to 585.0 s. The highest I/O pressure over each run is 38.5
+and 71.7, the load 3.3 to 11.8 and 4.0 to 12.7, and the window is late at
+32.4 and 37.2 of a thousand steps, where the eight have 6.7 to 14.6. So a
+window that is late at more than twice as many steps as in any of the eight
+still passes. What the disk does to the test's bounded waits was not
+measured call by call. A tracer on the stand-in runner ends the test: under
+`strace -f` it stops at its stop-protocol checks after 19 s, twice of two,
+and those two are no runs of the test.
+
+In the two failures that were timed, the two alone, the window is late once,
+at the step of a check that waits a bounded time or one pass of the event
+loop. The three in suites are named above by their check, and the base's one
+is a run that went silent. The test goes to the owner with these counts.
+
+**The gate under ROCm.** The plan's row for this unit says "AMD gate: None",
+and the row stays as the plan had it. It does not hold for two of the seven
+places. `PlayerAnalyticsBin.cpp` is the one source of
+`:player_analytics_bin`, a library with no kind that a ROCm build has
+compiled since before the plan was written. `deepstream_video_converter.cpp`
+is a source of `:deepstream_apps_bins`, which a ROCm build compiles since
+[unit 9](#unit-9-split-deepstream_apps_common) split it off
+`deepstream_apps_common` on December 26, 2026; before that unit no ROCm
+build compiled it. So this unit changes what a ROCm build compiles and what
+three of its tests are, and it was measured as a unit that does.
+
+A ROCm build (`bazelisk build --config=opt --config=rocm`) of `//...` and
+`hstream-cli-streaming` on rocky, master `3ef00cd88` and then `522a61ef8`,
+one after the other in one clone and one output root, with no cache, every
+output hashed: 8,747 of the base's 8,772 outputs are the same bytes at the
+head, 25 differ and 1 is new. The 25 by name: the objects of the two
+sources, `deepstream_video_converter.o` and `PlayerAnalyticsBin.o`, each
+with its position-independent twin; the objects of the three tests that
+define their own entry, `DeepstreamAppsPartsTest.o`,
+`PlayerAnalyticsBinTest.o` and `ApplicationHeaderTest.o`; the dependency
+files of those seven; the two libraries, `libdeepstream_apps_bins` and
+`libplayer_analytics_bin`, each as an archive, as a position-independent
+archive and as a shared object with its link under `_solib_k8`; and the
+three test programs. The new one is the licence check's mark for the
+header's target.
+
+Of the 807 outputs that build links, the 40 programs and the 14 shared
+objects that are linked as a program is are the same bytes: `hstream-cli`,
+`hstream-cli-streaming` and `hstream-ui` among the programs, and among the
+shared objects the two plugin files, `libgsthstreamvideoprep.so` and
+`libgstdsxvideoconvert.so`, and the batch library. The elements a ROCm build
+registers from libraries are among the 490 outputs under `src/gst-plugins`,
+and each of those is the same bytes. Of the 432 libraries' shared objects
+the two above differ, and of the 321 tests the three. The command line of
+each of the 1,652 compile actions is the base's. The target kinds hold: of
+1,372 rules a ROCm build has 1,061 and leaves out 311 as NVIDIA-only.
+`cquery` names the three tests as what reaches the header's target under
+ROCm, and nothing else. The three tests pass at `522a61ef8` under ROCm;
+every other test's program is the same bytes at both commits.
+
+The three pairs before gave the same 25 names, with 8,648 of 8,673 outputs
+the same bytes: the first base `e70cf2006` against `55d13e2ec`, unit 11's
+head `3c368da17` against `57f6b5941`, and master `1f0578aa7` against
+`58419e7ba`. On the first the whole ROCm test set was run, `//...` on ripper
+at the base and at `c57b82578`: 377 pass and 66 are skipped at the base; 376
+pass, 69 are skipped and 1 fails at the head. The three more that are
+skipped are the unit's new tests, which are NVIDIA-only. The one that fails
+is `//src/libs/stitching:scoreboard_selector_test`: its HTTP fixture got no
+answer to a POST. Its program is the same bytes at both commits, and alone
+it passes 5 times of 5 at the base and 5 times of 5 at the head.
+
+Before those four a first pair, the first base against `f83f30c75`, was
+built on rocky in a shell whose `LD_LIBRARY_PATH` Bazel hands to actions. It
+is a pair of its own, in one root, with the same 25 names, and nothing made
+in that shell is compared with anything made outside it. The builds that
+showed the link error above were made in it too, the control with them.
+
+Not done here: no AMD side of the table is written, and nothing a ROCm build
+ships asks it. The plan gives
+[unit 22](#unit-22-the-application-links-for-amd) the application's sources
+with AMD sides that refuse by name, and the application does not link for
+AMD without a side of this table, so one is written there. The plan names
+units 24 and 25 as the ones this unit unblocks: the answers for a ROCm graph
+are theirs. `hmpreviewisolation` and `hmgpupreviewsink` stay in the shared
+files until unit 17 moves the code that names them, and the converter of
+messages until unit 13.
 
 ### Unit 16: model preparation and the sampler
 
