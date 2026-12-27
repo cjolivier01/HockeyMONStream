@@ -1751,17 +1751,20 @@ void RefusesTheTypedPrivateString() {
   // A value written as a sequence or a map reaches the element as the YAML it is written as, which the element
   // splits at every `;`: one whose text holds the switch's pair is refused all the same, with the key off or on.
   // The text is the value's in the style it is written in and on all its lines: a map in block style begins with
-  // its first key, with no brace before it, and a sequence or a map of two entries has the second on a line of its
-  // own, with the pair on either line.
+  // its first key, with no brace before it, and a sequence or a map of several entries has each on a line of its
+  // own, with the pair on the first line, on the last, or on one between.
   for (const char* name : {"plugin-private-config", "plugin_private_config"})
     for (const char* shape :
          {"- show=0;look-ahead-camera=1;draw=0",
           "[show=0;look_ahead_camera=true;draw=0]",
           "{a: x=0;look-ahead-camera=1;y=0}",
           "look-ahead-camera=1;x: =0",
-          "- x=0;a\n- =1;look-ahead-camera=1;z=0",
           "- x=0;look-ahead-camera=1;a\n- =1;z=0",
-          "x=0;look-ahead-camera=1;a: =1\nb: z"})
+          "- x=0;a\n- =1;look-ahead-camera=1;z=0",
+          "- a\n- x=0;look-ahead-camera=1;b\n- c",
+          "x=0;look-ahead-camera=1;a: =1\nb: z",
+          "a: b\nx=0;look-ahead-camera=1;c: =1",
+          "a: b\nx=0;look-ahead-camera=1;c: =1\nd: e"})
       for (const bool key : {false, true}) {
         YAML::Node node = launch(name, YAML::Load(shape));
         node["rink"]["camera"]["look_ahead"]["enabled"] = key;

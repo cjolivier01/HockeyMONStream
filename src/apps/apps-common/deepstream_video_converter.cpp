@@ -1,4 +1,5 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gst/gst.h>
 
@@ -6,14 +7,14 @@
 
 namespace {
 
-std::atomic<const char*> g_video_converter_element{hm::deepstream::kNvVideoConvertElement};
+std::atomic<const char*> g_video_converter_element{nullptr};
 
 } // namespace
 
 namespace hm::deepstream {
 
 const char* default_video_converter_element_name() {
-  return kNvVideoConvertElement;
+  return hm::factories::DefaultVideoConverter();
 }
 
 const char* video_converter_element_name() {

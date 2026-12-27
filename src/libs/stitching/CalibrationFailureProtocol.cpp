@@ -283,4 +283,14 @@ absl::Status Session::Record(const std::string& raw) {
 Diagnosis Session::Analyze(const std::string& terminal, const Context* fallback, const std::string& stage) const {
   return evidence_.Analyze(terminal, error_.empty() ? contexts_ : std::map<std::uint64_t, Context>{}, fallback, stage);
 }
+std::string TerminalApplicability(const Session& session, const Diagnosis& diagnosis, bool calibration_unfinished) {
+  if (session.has_verdict() || !calibration_unfinished || diagnosis.applicability == "playback-restart")
+    return diagnosis.applicability;
+  return "calibration";
+}
+
+std::string EndedBeforeFinished(int status, bool signaled) {
+  return "The calibration process ended before it finished (exit " + std::to_string(status) + ", " +
+      (signaled ? "crashed" : "normal exit") + ").";
+}
 } // namespace hm::stitching::failure

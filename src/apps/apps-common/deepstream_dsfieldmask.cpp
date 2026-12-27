@@ -32,6 +32,7 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/program/RotationControls.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <glib-2.0/glib.h>
 #include <gst/gstelement.h>
@@ -492,7 +493,7 @@ gboolean create_dsfieldmask_bin(const NvDsDsFieldMaskConfig* config, NvDsDsField
     goto done;
   }
 
-  bin->elem_dsfieldmask = gst_element_factory_make(NVDS_ELEM_DSFIELDMASK_ELEMENT, "dsfieldmask0");
+  bin->elem_dsfieldmask = gst_element_factory_make(hm::factories::FieldMask(), "dsfieldmask0");
   if (!bin->elem_dsfieldmask) {
     NVGSTDS_ERR_MSG_V("Failed to create 'dsfieldmask0'");
     goto done;

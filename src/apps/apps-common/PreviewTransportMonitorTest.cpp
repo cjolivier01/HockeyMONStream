@@ -20,6 +20,7 @@ hm::preview::FrameIdentityMeta identity(const char* channel, std::uint64_t opera
   result.presentation_pts = sequence * GST_MSECOND;
   return result;
 }
+// An access unit and a packet at a time in milliseconds: a frame's is its sequence.
 bool encode(hm::preview::TransportMonitor& monitor, std::uint64_t sequence, bool idr) {
   const guint8 bytes[]{0, 0, 0, 1, static_cast<guint8>(idr ? 0x65 : 0x41), 0x80};
   GstBuffer* buffer = gst_buffer_new_allocate(nullptr, sizeof(bytes), nullptr);
@@ -39,6 +40,282 @@ GstBuffer* rtp_buffer(std::uint64_t sequence, bool marker) {
   gst_rtp_buffer_unmap(&rtp);
   GST_BUFFER_PTS(buffer) = sequence * GST_MSECOND;
   return buffer;
+}
+// What a frame that needs a keyframe leaves behind when the encoder keys its
+// carrier (`keyed` 1) or the frame itself (2): the counts, the events and the
+// identity are one frame's in both, and the page is told the RTP timestamp of
+// the access unit that was sent.
+bool carried_frame(unsigned keyed) {
+  hm::preview::TransportMonitor monitor(4, 8, 4);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a carried preview");
+  // Frames 10 ms apart; in this file's milliseconds the frame is at 10 and its carrier at 9.
+  auto frame = identity("program", 1, 1);
+  frame.presentation_pts = 10 * GST_MSECOND;
+  frame.pair_pts = 330 * GST_MSECOND;
+  passed &= expect(!monitor.Carry(), "A carrier was admitted before its frame");
+  const auto admission = monitor.Admit(&frame);
+  passed &= expect(admission.accepted && admission.force_keyframe, "The frame was not admitted");
+  monitor.KeyframeRequest(true);
+  uint64_t marker = 0;
+  // The admission: the carrier, its access unit, and then the frame unless the carrier was it.
+  const auto pts = monitor.Carry();
+  passed &= expect(pts && *pts == 9 * GST_MSECOND && monitor.Carrying(), "The carrier was not admitted at its time");
+  const bool carrier_keyed = keyed == 1;
+  passed &= expect(
+      encode(monitor, 9, carrier_keyed) == carrier_keyed && !monitor.Carrying(),
+      "The carrier was not judged by its access unit");
+  if (!carrier_keyed)
+    passed &= expect(monitor.TakeEvents().empty(), "A dropped carrier was reported");
+  const bool submit = monitor.Release();
+  passed &= expect(
+      submit == !carrier_keyed, "A frame its carrier had replaced was to be submitted, or one it had not was not");
+  if (submit)
+    passed &= expect(encode(monitor, 10, true), "The frame behind its carrier was not kept");
+  const std::uint64_t sent_at = submit ? 10 : 9;
+  GstBuffer* packet = rtp_buffer(sent_at, true);
+  passed &= expect(monitor.Rtp(packet, &marker) && marker == 1, "The frame did not reach RTP under its own identity");
+  gst_buffer_unref(packet);
+  monitor.ConfirmHandoff(marker);
+  const auto events = monitor.TakeEvents();
+  passed &= expect(
+      events.size() == 2 && events[0].kind == hm::preview::TransportEvent::Kind::kEncoded &&
+          events[1].kind == hm::preview::TransportEvent::Kind::kPacketized && events[1].frame.sequence == 1 &&
+          events[1].frame.presentation_pts == sent_at * GST_MSECOND &&
+          events[1].frame.source_pts == 3600 * GST_SECOND + GST_MSECOND &&
+          events[1].frame.pair_pts == 330 * GST_MSECOND && !events[1].frame.carrier &&
+          events[1].rtp_timestamp == 90000 + sent_at * 90,
+      "The frame was not reported once, as itself, under the RTP timestamp of the access unit that was sent");
+  passed &= expect(
+      monitor.Presented({events[1].frame, events[1].rtp_timestamp, events[1].ssrc}).has_value() &&
+          monitor.ReceiverFrame("program", 1, 1),
+      "The frame could not be presented under its own identity");
+  const auto counters = monitor.counters();
+  passed &= expect(
+      counters.admitted == 1 && counters.encoded == 1 && counters.packetized == 1 && counters.packets == 1 &&
+          counters.rejected_encoded == 0 && counters.rejected_rtp == 0 && counters.keyframe_requests == 1 &&
+          counters.presented == 1 && counters.carriers == 1 && counters.carrier_frames == (submit ? 0u : 1u) &&
+          counters.carriers_unlisted == 0 && monitor.pending() == 0,
+      "A carrier was counted as a frame of its own");
+  frame = identity("program", 1, 2);
+  frame.presentation_pts = 20 * GST_MSECOND;
+  passed &= expect(
+      !monitor.Admit(&frame).force_keyframe && !monitor.Carry() && monitor.Release() && encode(monitor, 20, false),
+      "The carried frame did not end the recovery");
+  return passed;
+}
+// A carrier that is kept after its frame was released is sent, and the page is told nothing of it.
+bool unlisted_carrier() {
+  hm::preview::TransportMonitor monitor(4, 8, 4);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a carried preview");
+  auto frame = identity("program", 1, 1);
+  frame.presentation_pts = 10 * GST_MSECOND;
+  monitor.Admit(&frame);
+  const auto pts = monitor.Carry();
+  passed &= expect(pts && monitor.Release(), "The frame was not released while its carrier was out");
+  uint64_t marker = 0;
+  GstBuffer* packet = rtp_buffer(9, true);
+  passed &= expect(
+      encode(monitor, 9, true) && monitor.Rtp(packet, &marker) && marker == 0 && monitor.TakeEvents().empty(),
+      "A kept carrier was not sent, or was reported or handed off under an identity");
+  gst_buffer_unref(packet);
+  // The page can know nothing of it: a receipt that names its packet is refused.
+  hm::preview::PacketFrame guess{};
+  guess.channel = "program";
+  guess.operation = guess.sequence = guess.peer = 1;
+  guess.rtp_timestamp = 90000 + 9 * 90;
+  guess.ssrc = 456;
+  passed &= expect(!monitor.Presented(guess), "An unlisted carrier was presentable");
+  packet = rtp_buffer(10, true);
+  passed &= expect(
+      encode(monitor, 10, false) && monitor.Rtp(packet, &marker) && marker == 1,
+      "The frame after a kept carrier did not reach RTP");
+  gst_buffer_unref(packet);
+  const auto events = monitor.TakeEvents();
+  const auto counters = monitor.counters();
+  passed &= expect(
+      events.size() == 2 && events[1].frame.presentation_pts == 10 * GST_MSECOND && counters.admitted == 1 &&
+          counters.encoded == 1 && counters.packetized == 1 && counters.packets == 2 && counters.carriers == 1 &&
+          counters.carrier_frames == 0 && counters.carriers_unlisted == 1 && counters.rejected_encoded == 0,
+      "An unlisted carrier changed what is reported or counted of its frame");
+  return passed;
+}
+// A rejected frame is one of three things. One that was in the encoder when
+// its peer or route went is nobody's when it comes back. One the ledger lists
+// came back as a delta while a keyframe was needed: before anything asked for
+// that keyframe it is what a closed endpoint's frames are, and after, it is a
+// frame that a request the encoder had not answered cost. Only that is a miss.
+bool missed_keyframe() {
+  hm::preview::TransportMonitor monitor(4, 8, 4);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a preview");
+  auto frame = identity("program", 1, 1);
+  frame.presentation_pts = 10 * GST_MSECOND;
+  monitor.Admit(&frame);
+  passed &= expect(monitor.SetPeer(2), "Cannot replace the peer");
+  // The next peer's first frame has asked by the time the access unit of the
+  // frame before it comes back.
+  frame = identity("program", 1, 2);
+  frame.presentation_pts = 20 * GST_MSECOND;
+  monitor.Admit(&frame);
+  monitor.KeyframeRequest(true);
+  passed &= expect(!encode(monitor, 10, false), "A frame outlived its peer");
+  auto counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 1 && counters.keyframe_misses == 0,
+      "A frame that was in the encoder when its peer went was counted as a missed keyframe");
+  // The same at a route change, and for a frame that came back keyed.
+  passed &= expect(monitor.Select("source0", 2) && !encode(monitor, 20, true), "A frame outlived its route");
+  counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 2 && counters.keyframe_misses == 0,
+      "A frame that was in the encoder when its route went was counted as a missed keyframe");
+  // A listed frame that nothing asked a keyframe for, as while the endpoint is
+  // closed: rejected, and no request's miss.
+  frame = identity("source0", 2, 3);
+  frame.presentation_pts = 30 * GST_MSECOND;
+  passed &= expect(
+      monitor.Admit(&frame).force_keyframe && !encode(monitor, 30, false),
+      "A delta was kept while a keyframe was needed");
+  counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 3 && counters.keyframe_misses == 0,
+      "A frame that no request had been made for was counted as a missed keyframe");
+  // Asked for: a carrier that comes back as a delta is no frame, and its frame
+  // behind it, listed and a delta too, is the miss. The request cost it.
+  frame = identity("source0", 2, 4);
+  frame.presentation_pts = 40 * GST_MSECOND;
+  passed &= expect(monitor.Admit(&frame).force_keyframe, "The recovery ended without a keyframe");
+  monitor.KeyframeRequest(true);
+  passed &= expect(
+      monitor.Carry() && !encode(monitor, 39, false) && monitor.Release() && !encode(monitor, 40, false),
+      "A delta was kept while a keyframe was needed");
+  counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 4 && counters.keyframe_misses == 1 && counters.carriers == 1 &&
+          counters.carriers_unlisted == 0,
+      "A listed frame that came back as a delta after its keyframe was asked for was not counted as one miss");
+  // A route change while a frame is carried: the carrier and the frame behind
+  // it both come back as nobody's. Two rejected access units of one frame,
+  // and no miss.
+  frame = identity("source0", 2, 5);
+  frame.presentation_pts = 50 * GST_MSECOND;
+  monitor.Admit(&frame);
+  monitor.KeyframeRequest(true);
+  passed &= expect(
+      monitor.Carry() && monitor.Select("program", 3) && !encode(monitor, 49, false) && monitor.Release() &&
+          !encode(monitor, 50, true),
+      "A carried frame outlived its route");
+  counters = monitor.counters();
+  passed &= expect(
+      counters.rejected_encoded == 6 && counters.keyframe_misses == 1 && counters.carriers == 2 &&
+          counters.carriers_unlisted == 0 && counters.carrier_frames == 0,
+      "A frame and its carrier that were in the encoder when their route went were not two rejected access units");
+  // A request that was refused asked for nothing.
+  frame = identity("program", 3, 6);
+  frame.presentation_pts = 60 * GST_MSECOND;
+  monitor.Admit(&frame);
+  monitor.KeyframeRequest(false);
+  passed &= expect(
+      !encode(monitor, 60, false) && monitor.counters().keyframe_misses == 1 &&
+          monitor.counters().keyframe_failures == 1,
+      "A refused request's frame was counted as a miss of the encoder's");
+  return passed;
+}
+// An IDR that is owed is not asked for again. The encoder's property is set
+// once for a request, and not again until an IDR access unit has come back: a
+// recovery or a receiver's report that finds a request outstanding is served
+// by it. An encoder's first submission since it was opened is owed an IDR
+// without any request. The second frame of a recovery that still needs its
+// keyframe asks again whatever is outstanding, and a request that was spent
+// on a frame nobody was sent is made again at once.
+bool outstanding_request() {
+  using Ask = hm::preview::TransportMonitor::KeyframeAsk;
+  hm::preview::TransportMonitor monitor(4, 8, 4);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a preview that asks");
+  const auto requests = [&] { return monitor.counters().keyframe_requests; };
+  // The stream's first submission: it asks, and sets nothing. So does a report meanwhile.
+  auto frame = identity("program", 1, 1);
+  const auto first = monitor.Admit(&frame);
+  passed &= expect(
+      first.force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kServed && requests() == 1,
+      "A stream's first frame set the property, or was not counted as asked");
+  passed &= expect(!monitor.AskPictureKeyframe() && requests() == 1, "A report before the stream's first IDR asked");
+  passed &= expect(encode(monitor, 1, true), "The stream's first IDR was not kept");
+  // A recovery after it sets the property; its next frame waits; the one after that asks again.
+  passed &= expect(monitor.SetPeer(2), "Cannot replace the peer");
+  frame = identity("program", 1, 2);
+  const auto second = monitor.Admit(&frame);
+  passed &= expect(
+      second.force_keyframe && monitor.AskKeyframe(second.recovery) == Ask::kSet && requests() == 2,
+      "A recovery's first frame did not make and count the request");
+  passed &= expect(
+      monitor.AskKeyframe(second.recovery) == Ask::kWait && requests() == 2, "The frame after a request asked again");
+  passed &= expect(
+      monitor.AskKeyframe(second.recovery) == Ask::kSet && requests() == 3,
+      "The second frame that still needed the keyframe did not make the request again");
+  // A newer recovery, and a receiver's report, while that request is unanswered.
+  passed &= expect(monitor.SetPeer(3), "Cannot replace the peer again");
+  frame = identity("program", 1, 3);
+  const auto third = monitor.Admit(&frame);
+  passed &= expect(
+      third.force_keyframe && third.recovery != second.recovery &&
+          monitor.AskKeyframe(third.recovery) == Ask::kServed && requests() == 4,
+      "A recovery that found a request outstanding set the property again, or was not counted as asked");
+  passed &= expect(
+      !monitor.AskPictureKeyframe() && requests() == 4,
+      "A report that found a request outstanding made or counted one of its own");
+  // The frame the served recovery asked for is a miss when it comes back as a delta.
+  passed &= expect(
+      !encode(monitor, 3, false) && monitor.counters().keyframe_misses == 1,
+      "A frame served by an outstanding request was not counted as that recovery's miss");
+  // A delta answers nothing; an IDR does, kept or not.
+  passed &= expect(!monitor.AskPictureKeyframe(), "A delta access unit answered a request");
+  // An IDR nobody lists answers the request without giving this recovery its
+  // keyframe: the request is spent, and the recovery's next frame asks again
+  // at once. The frame after that one waits for it.
+  encode(monitor, 98, true);
+  passed &= expect(
+      monitor.AskKeyframe(third.recovery) == Ask::kSet && requests() == 5,
+      "A recovery whose request was spent on a frame nobody was sent waited a frame before it asked again");
+  passed &= expect(
+      monitor.AskKeyframe(third.recovery) == Ask::kWait && requests() == 5,
+      "The frame after a request that is outstanding asked again");
+  // A report's request serves the recovery that follows it.
+  passed &= expect(monitor.SetPeer(4), "Cannot replace the peer a third time");
+  encode(monitor, 99, true);
+  passed &= expect(
+      monitor.AskPictureKeyframe() && requests() == 6, "A report after the IDR did not make and count a request");
+  frame = identity("program", 1, 4);
+  const auto fourth = monitor.Admit(&frame);
+  passed &= expect(
+      monitor.AskKeyframe(fourth.recovery) == Ask::kServed && requests() == 7,
+      "A recovery that found a report's request outstanding set the property again");
+  passed &= expect(encode(monitor, 4, true), "The IDR of the report's request was not kept as the recovery's");
+  passed &= expect(monitor.SetPeer(5), "Cannot replace the peer a fourth time");
+  frame = identity("program", 1, 5);
+  const auto fifth = monitor.Admit(&frame);
+  passed &= expect(
+      monitor.AskKeyframe(fifth.recovery) == Ask::kSet && requests() == 8,
+      "A recovery after the IDR did not set the property");
+  // An encoder that was closed and opened again owes its first submission an
+  // IDR as a new one does. Should that submission come back as a delta, the
+  // claim ends with it and the next frame sets the property.
+  passed &= expect(
+      monitor.Select("", 2) && monitor.ResetMediaEpoch() && monitor.Select("program", 3),
+      "Cannot reset the stopped preview");
+  frame = identity("program", 3, 6);
+  const auto reopened = monitor.Admit(&frame);
+  passed &= expect(
+      reopened.force_keyframe && monitor.AskKeyframe(reopened.recovery) == Ask::kServed && requests() == 9,
+      "A reopened encoder's first frame set the property, or was not counted as asked");
+  passed &= expect(
+      !encode(monitor, 6, false) && monitor.counters().keyframe_misses == 2,
+      "A first submission that came back as a delta was not the miss of the frame that asked");
+  frame = identity("program", 3, 7);
+  const auto next = monitor.Admit(&frame);
+  passed &= expect(
+      next.recovery == reopened.recovery && monitor.AskKeyframe(next.recovery) == Ask::kSet && requests() == 10,
+      "The frame after a first submission that came back as a delta did not set the property");
+  return passed;
 }
 bool packet(hm::preview::TransportMonitor& monitor, std::uint64_t sequence, bool marker = true) {
   GstBuffer* buffer = rtp_buffer(sequence, marker);
@@ -109,6 +386,11 @@ int main(int argc, char** argv) {
     gate.ConfirmHandoff(9);
     passed &= expect(!gate.ReceiverFrame("stitched", 1, 9), "Validated picture survived a peer change");
   }
+  passed &= expect(carried_frame(1), "A frame whose carrier the encoder keyed changed the ledger");
+  passed &= expect(carried_frame(2), "A frame the encoder keyed behind its carrier changed the ledger");
+  passed &= expect(unlisted_carrier(), "A carrier kept after its frame was released changed the ledger");
+  passed &= expect(missed_keyframe(), "A missed keyframe was not told from a frame in flight");
+  passed &= expect(outstanding_request(), "A request was made again while one was outstanding");
   hm::preview::TransportMonitor monitor(1, 2, 4);
   passed &= expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Initial binding failed");
   auto frame = identity("program", 1, 1);

@@ -152,10 +152,10 @@ void TelemetryReplayControls::markSaved() {
   // The window calls this after a load, where the control can send off for a file that says on, and after a save
   // it knows replaced the file, whether it loads that file again or not: the save's durability can go unconfirmed,
   // and the window then keeps Save enabled and loads nothing. Two ways out of a save call nothing though the file
-  // is replaced, and the window returns from each before it marks any of its controls: where a publish reports
-  // failure and the window cannot read the file back to see that it is the one it wrote, and where the game's
-  // inventory cannot be refreshed right after the settings were published. What the file holds for the planned
-  // camera is what the load read, or what `applyChanges` wrote for the save.
+  // is replaced or can be, and the window returns from each before it marks any of its controls: where a publish
+  // reports failure and the window cannot read the file back to see whether it is the one it wrote, and where the
+  // game's inventory cannot be refreshed right after the settings were published. What the file holds for the
+  // planned camera is what the load read, or what `applyChanges` wrote for the save.
   saved_ = values();
   if (written_look_ahead_) {
     stored_look_ahead_ = *written_look_ahead_;
