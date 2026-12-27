@@ -35,6 +35,14 @@ class WorkerStorageTest(WorkerTest):
     READ = 0.02  # how long each read of the slow directory waits
 
     def start(self, *, environment=None):
+        # A retirement is proved from this computer's process table within
+        # twice this limit and two polling intervals. The harness's 150 ms
+        # leave 0.4 s, and on a busy computer the proof took longer now and
+        # then: the worker then answers that the retirement is unproved. A
+        # retirement that is proved sooner ends sooner, and no test here is
+        # about how long one may take.
+        limits = self.request["limits"]
+        limits["retire_ms"] = max(limits["retire_ms"], 5000)
         super().start(environment=environment)
         if environment and "LD_PRELOAD" in environment:
             # The loader ignores a preload it cannot find, and every test
@@ -54,6 +62,14 @@ class WorkerStorageTest(WorkerTest):
             "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
             "HSTREAM_SLOW_DIRECTORY": "slow",
             "HSTREAM_SLOW_READDIR_MS": str(int(self.READ * 1000)),
+        }
+
+    def record(self, asked):
+        """The shim's record in `asked`: every question that writes a file
+        out, and every name read beneath the workspace."""
+        return {
+            "HSTREAM_ASKED_LOG": str(asked),
+            "HSTREAM_ASKED_BENEATH": str(self.workspace.resolve()),
         }
 
     def patient(self):
@@ -87,7 +103,7 @@ class WorkerStorageTest(WorkerTest):
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         entries = 200
-        environment = {**self.slow(entries), "HSTREAM_ASKED_LOG": str(asked)}
+        environment = {**self.slow(entries), **self.record(asked)}
         # The session and its task are given two minutes: a pass over this
         # directory takes seven seconds on an idle computer and several times
         # that on a busy one, and the harness's ten seconds for a task ended
@@ -129,6 +145,15 @@ class WorkerStorageTest(WorkerTest):
         )
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
+        # The record holds the names read beneath the workspace and no other:
+        # the retirement above read this computer's process table with the
+        # shim loaded, and a note for each of its thousand names made
+        # retirements late.
+        self.assertNotIn(
+            "read:self",
+            asked.read_text().split("\n"),
+            "The shim noted names read outside the workspace",
+        )
 
     def test_lease_lost_during_a_slow_storage_pass_ends_the_session_at_once(self):
         # The pass does not read the lease between two entries: the loop does
@@ -251,7 +276,7 @@ class WorkerStorageTest(WorkerTest):
         environment = {
             **os.environ,
             "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
-            "HSTREAM_ASKED_LOG": str(asked),
+            **self.record(asked),
         }
         self.patient()
         self.start(environment=environment)
@@ -261,14 +286,14 @@ class WorkerStorageTest(WorkerTest):
             # Whole lines only: the worker may be writing the last one.
             return asked.read_text().split("\n")[:-1] if asked.exists() else []
 
-        # The shim notes every name a read of a directory returns ("read:NAME")
-        # and every question that asks for a file's times ("NAME"). A pass
-        # reads the name once, and the next pass begins a second after it
-        # ended. The fourth reading is waited for, however long a busy
-        # computer or a slow file system takes over it, and each of the three
-        # passes before it must have asked: nothing is counted after a fixed
-        # time, and a pass that reads the name without asking fails here as
-        # soon as the next one has begun.
+        # The shim notes every name a read of a directory beneath the
+        # workspace returns ("read:NAME") and every question that asks for a
+        # file's times ("NAME"). A pass reads the name once, and the next pass
+        # begins a second after it ended. The fourth reading is waited for,
+        # however long a busy computer or a slow file system takes over it,
+        # and each of the three passes before it must have asked: nothing is
+        # counted after a fixed time, and a pass that reads the name without
+        # asking fails here as soon as the next one has begun.
         deadline = time.monotonic() + 30
         while noted().count("read:written") < 4 and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -339,7 +364,7 @@ class WorkerStorageTest(WorkerTest):
             environment={
                 **os.environ,
                 "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
-                "HSTREAM_ASKED_LOG": str(asked),
+                **self.record(asked),
                 "HSTREAM_STALE_DIRECTORY": "removed",
                 "HSTREAM_STALE_CALL": call,
             }
@@ -380,6 +405,25 @@ class WorkerStorageTest(WorkerTest):
 
     def test_a_directory_removed_while_it_is_read_is_passed_over(self):
         self.passed_over("readdir")
+
+    def test_the_workspace_itself_is_not_passed_over(self):
+        # Only a directory beneath the workspace is passed over. A workspace
+        # that itself answers as removed ends the session, as every other
+        # error of reading it does: nothing is left to account for.
+        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
+        self.start(
+            environment={
+                **os.environ,
+                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+                "HSTREAM_STALE_DIRECTORY": self.workspace.name,
+                "HSTREAM_STALE_CALL": "readdir",
+            }
+        )
+        try:
+            self.assertEqual(self.process.wait(timeout=30), 1)
+        except subprocess.TimeoutExpired:
+            self.fail("The session went on with a workspace that answered as removed")
+        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
 
     def writing(self, size, bound):
         """A session bound to `bound` bytes whose task writes `size` bytes,

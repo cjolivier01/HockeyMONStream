@@ -14,9 +14,16 @@
 //                                     was asked about and a newline to FILE:
 //                                     that is the question an NFS client
 //                                     answers only after writing the file
-//                                     out. Every name a read of a directory
-//                                     returns is appended as "read:NAME", so
-//                                     that a pass can be told from the next
+//                                     out
+//   HSTREAM_ASKED_BENEATH=DIRECTORY   every name a read of DIRECTORY, or of a
+//                                     directory beneath it, returns is
+//                                     appended to FILE as "read:NAME", so that
+//                                     a pass can be told from the next. Only
+//                                     there: every process that inherits the
+//                                     preload reads directories, the process
+//                                     guard its /proc among them, and a note
+//                                     for each of those names made a
+//                                     retirement late
 //   HSTREAM_STALE_DIRECTORY=NAME      a directory of that name answers as one
 //   HSTREAM_STALE_CALL=CALL           that was removed on a file server while
 //                                     this computer still held it: CALL
@@ -38,24 +45,40 @@
 #include <time.h>
 #include <unistd.h>
 
-// Whether a descriptor is open on a directory of the given name. The caller's
-// errno is left as it was.
-static int directory_is(int directory, const char* name) {
+// The path a descriptor is open on, if it can be told. The caller's errno is
+// left as it was.
+static int path_of(int directory, char path[4096]) {
   const int saved = errno;
   char link[64];
-  char path[4096];
-  int same = 0;
-  if (directory >= 0 && name != NULL && *name) {
+  ssize_t length = -1;
+  if (directory >= 0) {
     snprintf(link, sizeof(link), "/proc/self/fd/%d", directory);
-    const ssize_t length = readlink(link, path, sizeof(path) - 1);
-    if (length > 0) {
-      path[length] = '\0';
-      const char* base = strrchr(path, '/');
-      same = strcmp(base ? base + 1 : path, name) == 0;
-    }
+    length = readlink(link, path, 4095);
   }
+  if (length > 0)
+    path[length] = '\0';
   errno = saved;
-  return same;
+  return length > 0;
+}
+
+// Whether a descriptor is open on a directory of the given name.
+static int directory_is(int directory, const char* name) {
+  char path[4096];
+  if (name == NULL || !*name || !path_of(directory, path))
+    return 0;
+  const char* base = strrchr(path, '/');
+  return strcmp(base ? base + 1 : path, name) == 0;
+}
+
+// Whether a descriptor is open on the directory HSTREAM_ASKED_BENEATH names,
+// or on one beneath it.
+static int directory_is_noted(int directory) {
+  const char* beneath = getenv("HSTREAM_ASKED_BENEATH");
+  char path[4096];
+  if (beneath == NULL || !*beneath || !path_of(directory, path))
+    return 0;
+  const size_t length = strlen(beneath);
+  return strncmp(path, beneath, length) == 0 && (path[length] == '\0' || path[length] == '/');
 }
 
 // The caller's errno is left as it was: readdir reports through it, and a
@@ -115,7 +138,7 @@ struct dirent* readdir(DIR* directory) {
   }
   wait_if_slow(dirfd(directory));
   struct dirent* entry = real(directory);
-  if (entry)
+  if (entry && directory_is_noted(dirfd(directory)))
     note("read:", entry->d_name);
   return entry;
 }
@@ -130,7 +153,7 @@ struct dirent64* readdir64(DIR* directory) {
   }
   wait_if_slow(dirfd(directory));
   struct dirent64* entry = real(directory);
-  if (entry)
+  if (entry && directory_is_noted(dirfd(directory)))
     note("read:", entry->d_name);
   return entry;
 }
