@@ -35,8 +35,8 @@
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 // Application and common headers.
-#include "Int8FrameSampler.h"
 #include "InterruptRoute.h"
+#include "ModelPreparation.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
@@ -377,7 +377,7 @@ class PipelineApplication {
   gint int8_sample_count_{64};
   gint int8_sample_width_{1984};
   gint int8_sample_height_{736};
-  std::unique_ptr<hm::pipeline::Int8FrameSampler> int8_frame_sampler_;
+  std::unique_ptr<hm::application::FrameSampler> int8_frame_sampler_;
   bool player_scan_clean_completion_{false};
   volatile sig_atomic_t player_scan_interrupted_{false};
   std::vector<guint64> source_render_window_ids_;
