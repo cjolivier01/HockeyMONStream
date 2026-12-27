@@ -273,13 +273,17 @@ int main(int argc, char** argv) {
   hm::preview::RouteOwner owner;
   owner.initialize_selection("none", 0);
   std::array<SourceProbe, 2> sources;
+  std::array<GstElement*, 2> source_bins{};
   std::array<GstPad*, 2> route_pads{};
   std::array<std::uint64_t, 2> generations{};
   for (unsigned index = 0; index < sources.size(); ++index) {
     sources[index].source = index;
     const std::string channel = index ? "source0" : "program";
-    const std::string description = "videotestsrc is-live=true num-buffers=" + std::string(index ? "90" : "120") +
-        " pattern=" + (index ? "ball" : "smpte") + " ! video/x-raw,format=RGBA,width=" + (index ? "96" : "64") +
+    // No count of buffers: a source is ended below, a number of frames after
+    // the target has started, which takes the encoder a few frames or, the
+    // first time in a while on a host, some seconds.
+    const std::string description = std::string("videotestsrc is-live=true pattern=") + (index ? "ball" : "smpte") +
+        " ! video/x-raw,format=RGBA,width=" + (index ? "96" : "64") +
         ",height=64,framerate=30/1 ! "
         "nvvideoconvert gpu-id=0 nvbuf-memory-type=2 output-buffers=8 name=upload ! "
         "video/x-raw(memory:NVMM),format=" +
@@ -291,6 +295,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     gst_bin_add(GST_BIN(pipeline), source);
+    source_bins[index] = source;
     route_pads[index] = target->AddRoute(channel);
     auto* tee = gst_bin_get_by_name(GST_BIN(source), "tap");
     auto* old_queue = gst_bin_get_by_name(GST_BIN(source), "fakequeue");
@@ -347,15 +352,40 @@ int main(int argc, char** argv) {
   bool success = owner.select_current("program", 1, {}).status == hm::preview::RouteOwner::Status::kActivated;
   success &= gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
   GstBus* bus = gst_element_get_bus(pipeline);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+  // Twenty seconds for the target to start, then twelve for the four seconds
+  // of stream the checks are made on.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
   const std::array<unsigned, 5> thresholds{24, 36, 48, 60, 80};
   const std::array<const char*, 5> selections{"source0", "program", "none", "source0", "program"};
+  // The program ends forty frames after the last switch and the other source
+  // ten, as when each ended at a count of its own buffers.
+  const std::array<unsigned, 2> ends{120, 90};
+  std::array<bool, 2> ended{};
   unsigned next = 0;
   bool eof = false;
+  // The source frame at which the target had packetized its first frame. The
+  // thresholds and the sources' ends count from there, so that every check
+  // finds the same stream whether the encoder took three frames to start or
+  // a hundred. The counters say so without taking an event: the events of
+  // the first frames have to stay unpolled, which is what overflows their
+  // queue.
+  unsigned start = 0;
+  bool started = false;
   while (success && !eof && std::chrono::steady_clock::now() < deadline) {
-    if (sources[0].frames >= 23)
+    if (!started && target->counters().packetized) {
+      started = true;
+      start = sources[0].frames;
+      deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    }
+    for (unsigned index = 0; started && index < sources.size(); ++index) {
+      if (ended[index] || sources[0].frames < start + ends[index])
+        continue;
+      ended[index] = true;
+      success &= gst_element_send_event(source_bins[index], gst_event_new_eos()) != FALSE;
+    }
+    if (started && sources[0].frames >= start + 23)
       observe_events(*target, observation);
-    if (next < thresholds.size() && sources[0].frames >= thresholds[next]) {
+    if (started && next < thresholds.size() && sources[0].frames >= start + thresholds[next]) {
       if (next == 0) {
         std::lock_guard<std::mutex> lock(observation.mutex);
         success &= observation.retained_surfaces.size() == 8 && observation.raw_frames > 8;
@@ -436,19 +466,30 @@ int main(int argc, char** argv) {
       // An IDR encoded while a peer is being replaced is dropped at the closed gate.
       counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
       counters.events_dropped > 0 && counters.keyframe_failures == 0 &&
-      // Five requests and four to six rejected frames when each request is
-      // answered on the next frame; at least 86 and 84 when none is.
-      observation.keyframe_requests <= 16 && counters.rejected_encoded <= 16 && observation.rtp_operations[1] > 0 &&
-      observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 && observation.rtp_operations[4] == 0 &&
-      observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 && observation.operations[1] > 0 &&
-      observation.operations[2] > 0 && observation.operations[3] > 0 && observation.operations[4] == 0 &&
-      observation.operations[5] > 0 && observation.operations[6] > 0;
+      // Five recoveries with the endpoint open, one request each, and a
+      // carrier with each request; a sixth and a seventh request when a frame
+      // is admitted between a peer's connection and the route change that
+      // follows it here. The frame a request is made with is the frame that
+      // is sent, as its carrier or as itself, so no request misses: what is
+      // rejected is a frame, or a frame and its carrier, still in the encoder
+      // when its route or peer went: one in a few runs. Submitted once, every
+      // request but the first costs its frame: four misses and no carrier. An
+      // encoder that answers no request misses every frame after the first
+      // route change, and every second one of them asks again.
+      observation.keyframe_requests <= 8 && counters.rejected_encoded <= 16 && counters.keyframe_misses == 0 &&
+      counters.carriers >= 4 && counters.carriers <= observation.keyframe_requests && counters.carriers_unlisted == 0 &&
+      observation.rtp_operations[1] > 0 && observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 &&
+      observation.rtp_operations[4] == 0 && observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 &&
+      observation.operations[1] > 0 && observation.operations[2] > 0 && observation.operations[3] > 0 &&
+      observation.operations[4] == 0 && observation.operations[5] > 0 && observation.operations[6] > 0;
   std::cout << "NVMM frames=" << observation.raw_frames << " encoded=" << observation.encoded_frames
             << " owned=" << observation.owned_frames << " painted=" << observation.painted_frames
             << " RTP=" << counters.packetized << " observed=" << observation.rtp_frames
             << " event-drops=" << counters.events_dropped << " IDR-requests=" << observation.keyframe_requests
-            << " rejected-encoded=" << counters.rejected_encoded << " errors=" << observation.errors
-            << " source-errors=" << sources[0].errors << ',' << sources[1].errors
+            << " carriers=" << counters.carriers << " carrier-frames=" << counters.carrier_frames
+            << " unlisted-carriers=" << counters.carriers_unlisted << " rejected-encoded=" << counters.rejected_encoded
+            << " keyframe-misses=" << counters.keyframe_misses << " started-at=" << start
+            << " errors=" << observation.errors << " source-errors=" << sources[0].errors << ',' << sources[1].errors
             << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
             << " eof=" << eof << '\n';
   return success ? 0 : 1;

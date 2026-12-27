@@ -314,6 +314,8 @@ class PipelineApplication {
     uint64_t peer, operation, sequence;
   };
   bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
+  // Before (true) and after (false) a process pause changes the pipelines' state.
+  void pause_web_preview_transport(bool begin);
   void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();
