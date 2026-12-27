@@ -79,6 +79,7 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/wireless/StreamControl.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 
 #include <gst-nvevent.h>
 #include <gst/audio/gstaudiobasesink.h>
@@ -2037,7 +2038,7 @@ absl::Status PipelineApplication::createPipelines(
       cleanup_stack.push([this] { int8_frame_sampler_.reset(); });
     }
     if (stitching_player_scan_output_) {
-      if (app_contexts.size() != 1 || !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled)
+      if (app_contexts.size() != 1 || !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin))
         return absl::InvalidArgumentError(
             "Player scanning requires one pipeline with exactly two URI-MULTIPLE cameras");
       hm::stitching::PlayerFrameSelectionSettings settings;
@@ -2066,7 +2067,7 @@ absl::Status PipelineApplication::createPipelines(
         stitcher_private_properties.end());
     const uint64_t initial_position_ns = initial_pipeline_position_ns(app_contexts[i].get());
     if (app_contexts[i]->configurator().uses_calibration_position() && initial_position_ns != 0 &&
-        !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+        !hm::sources::ExactPair(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::FailedPreconditionError(
           "A nonzero calibration start requires exactly two URI-MULTIPLE camera sources so calibration can be "
           "positioned before preroll");
@@ -2075,7 +2076,7 @@ absl::Status PipelineApplication::createPipelines(
         app_contexts[i]->configurator().prepare_initial_pipeline_position(
             app_contexts[i]->pipeline, app_contexts[i]->config, initial_position_ns));
     bound_playback_frames(app_contexts[i].get());
-    if (app_contexts[i]->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
+    if (hm::sources::InitialOffsetsConfigured(&app_contexts[i]->pipeline.multi_src_bin) &&
         !arm_uri_playlist_initial_seeks(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::InternalError("Failed to arm initial URI-playlist chapter seeks before preroll");
     }
@@ -4661,13 +4662,13 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
   // replaces, which does not complete without it: the flag only says what the start owed.
   const bool rewound = stitch_frame_rewound_contexts_.count(app) != 0;
   const bool calibrates = configurator.uses_calibration_position() && !rewound;
-  const NvDsSourceConfig* clock = sources.sub_bins[0].config;
-  if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
+  const auto clock = hm::sources::PairFrameRate(&sources);
+  if (!hm::sources::ExactPair(&sources) || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
       (!rewound && configurator.rink_mask_required()) || !clock)
     return;
   const uint64_t clip_ns = clip_length_ns();
   const uint64_t length_ns = clip_ns ? clip_ns : time_limit_ns_;
-  const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
+  const auto frames = hm::media::ClipFrameCount(length_ns, clock->numerator, clock->denominator);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
 }
@@ -4708,7 +4709,7 @@ uint64_t PipelineApplication::playback_horizon_ns(AppCtx* app_ctx) const {
   source_durations.reserve(app_ctx->config.num_source_sub_bins);
   guint enabled_uri_sources = 0;
   const bool stitched_output = app_ctx->config.hmsticher_config.enable;
-  const bool exact_paired_sources = app_ctx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled;
+  const bool exact_paired_sources = hm::sources::ExactPair(&app_ctx->pipeline.multi_src_bin);
   for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i) {
     const NvDsSourceConfig& source_config = app_ctx->config.multi_source_config[i];
     if (!source_config.enable ||
@@ -4784,7 +4785,7 @@ hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx
     // absolute source seek (e.g. 09:42), before even one inferred frame exists.
     // The observer's relative timeline is the sole scan progress authority.
     processed_ns = player_frame_scan_->progress().elapsed_ns.value_or(GST_CLOCK_TIME_NONE);
-  } else if (time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) {
+  } else if (time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) {
     // A position query can report an audio sink's clock or an upstream chapter
     // offset even before the first picture. Use completed output for playlists.
     processed_ns = observed_playback_position_ns(app_ctx->index);
@@ -8398,12 +8399,7 @@ void PipelineApplication::handle_bus_message_static(AppCtx* app_ctx, GstMessage*
 
 void PipelineApplication::position_initial_sources_if_ready(AppCtx* app_ctx) {
   auto& sources = app_ctx->pipeline.multi_src_bin;
-  if (!sources.uri_playlist_barrier_initialized)
-    return;
-  g_mutex_lock(&sources.uri_playlist_barrier_mutex);
-  const bool pending = sources.uri_playlist_initial_seek_pending;
-  g_mutex_unlock(&sources.uri_playlist_barrier_mutex);
-  if (!pending || !seek_uri_playlist_initial_positions(&sources))
+  if (!hm::sources::InitialSeekPending(&sources) || !seek_uri_playlist_initial_positions(&sources))
     return;
   const guint64 fallback_ns = uri_playlist_initial_seek_fallback_ns(&sources);
   if (runtime_seek_pending_ && runtime_seek_pending_->app_ctx == app_ctx &&
@@ -9755,7 +9751,8 @@ void PipelineApplication::observe_processed_output(
       gst_structure_free(structure);
     }
   }
-  if ((time_limit_ns_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) && batch_meta && !player_frame_scan_ &&
+  if ((time_limit_ns_ > 0 || hm::sources::HasPlaylist(&app_ctx->pipeline.multi_src_bin)) && batch_meta &&
+      !player_frame_scan_ &&
       hm::pipeline_internal::stitch_frame_should_account_playback(stitching_calibration_blocks_playback_accounting())) {
     uint64_t processed_ns = GST_CLOCK_TIME_NONE;
     {
