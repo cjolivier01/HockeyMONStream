@@ -569,6 +569,26 @@ class EnabledChangeFilter : public QObject {
   std::function<void()> changed_;
 };
 
+// Marks the widget it filters once that widget has been shown. A widget of a tab page that was never the
+// current tab has no layout: Qt leaves the page at its default 100 by 30 pixels.
+class ShownOnceFilter : public QObject {
+ public:
+  using QObject::QObject;
+  static bool shown(const QWidget* widget) {
+    return widget && widget->property(kProperty).toBool();
+  }
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::Show)
+      watched->setProperty(kProperty, true);
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  static constexpr const char* kProperty = "hstreamShownOnce";
+};
+
 class WheelPassthroughSlider : public QSlider {
  public:
   explicit WheelPassthroughSlider(Qt::Orientation orientation, QWidget* parent = nullptr)
@@ -7413,6 +7433,9 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
     host->setFocusToggleCallback([this, tab_index]() { togglePreviewFocus(tab_index); });
     preview_hosts_.push_back(host);
   };
+  // What a preview tab's splitter is built with: three quarters for the preview and one for its
+  // controls drawer, which is what the tab shows until the drawer is folded or its edge is dragged.
+  static const QList<int> built_sizes{960, 320};
   auto add_controls_drawer =
       [this](QVBoxLayout* page_layout, QWidget* controls, const QString& label, const QString& object_name) {
         auto* toggle = new QToolButton();
@@ -7437,7 +7460,12 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
           QWidget* controls_column = controls ? controls->parentWidget() : nullptr;
           auto* splitter = controls_column ? qobject_cast<QSplitter*>(controls_column->parentWidget()) : nullptr;
           const QList<int> previous_sizes = splitter ? splitter->sizes() : QList<int>();
-          if (!expanded && controls_column && previous_sizes.size() >= 2 && previous_sizes.at(1) > 0)
+          // The drawer's width is remembered from a splitter that has been shown. Rendering folds
+          // the drawer of every preview tab, also of a tab that was never opened: its splitter is
+          // still 100 pixels wide and reports 48 for each pane, and a drawer that remembered 48
+          // came back at its minimum width when rendering ended.
+          if (!expanded && controls_column && ShownOnceFilter::shown(splitter) && previous_sizes.size() >= 2 &&
+              previous_sizes.at(1) > 0)
             controls_column->setProperty("hstreamExpandedControlsWidth", previous_sizes.at(1));
 
           toggle->setIcon(disclosure_icon(ActionIcon::Inspect, expanded, icon_extent));
@@ -7455,12 +7483,15 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
             total = std::max(total, 1);
             if (expanded) {
               controls_column->setMaximumWidth(QWIDGETSIZE_MAX);
-              bool saved_width_valid = false;
-              int controls_width = controls_column->property("hstreamExpandedControlsWidth").toInt(&saved_width_valid);
-              if (!saved_width_valid || controls_width <= 0)
-                controls_width = controls_column->sizeHint().width();
-              controls_width = std::clamp(controls_width, 1, std::max(1, total - 1));
-              splitter->setSizes({std::max(1, total - controls_width), controls_width});
+              int controls_width = controls_column->property("hstreamExpandedControlsWidth").toInt();
+              if (controls_width > 0) {
+                controls_width = std::clamp(controls_width, 1, std::max(1, total - 1));
+                splitter->setSizes({std::max(1, total - controls_width), controls_width});
+              } else {
+                // No width to return to: the drawer takes the share its tab was built with, which
+                // is the width of a drawer that was never folded.
+                splitter->setSizes(built_sizes);
+              }
             } else {
               const int collapsed_width = std::clamp(toggle->sizeHint().width(), 1, total);
               controls_column->setMaximumWidth(collapsed_width);
@@ -7665,7 +7696,8 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   program_splitter->setStretchFactor(1, 1);
   program_splitter->setCollapsible(0, false);
   program_splitter->setCollapsible(1, true);
-  program_splitter->setSizes({960, 320});
+  program_splitter->setSizes(built_sizes);
+  program_splitter->installEventFilter(new ShownOnceFilter(program_splitter));
   layout->addWidget(program_splitter, 1);
 
   auto* stitched = new QWidget();
@@ -7717,7 +7749,8 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   stitched_splitter->setStretchFactor(1, 1);
   stitched_splitter->setCollapsible(0, false);
   stitched_splitter->setCollapsible(1, true);
-  stitched_splitter->setSizes({960, 320});
+  stitched_splitter->setSizes(built_sizes);
+  stitched_splitter->installEventFilter(new ShownOnceFilter(stitched_splitter));
   stitched_layout->addWidget(stitched_splitter, 1);
 
   preview_tabs_->addTab(program, tab_icon("Program"), "Program");

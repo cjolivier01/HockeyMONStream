@@ -1551,6 +1551,10 @@ for line in sys.stdin:
   static bool previewRenderingLayoutCompacted(HStreamWindow* window) {
     return window->preview_layout_compacted_;
   }
+  // What a Play and a Stop do to the window's layout, without a pipeline.
+  static void setPreviewRenderingLayout(HStreamWindow* window, bool rendering) {
+    window->setPreviewRenderingLayout(rendering);
+  }
   static void selectPreviewTab(HStreamWindow* window, int tab) {
     window->preview_tabs_->setCurrentIndex(tab);
   }
@@ -18030,6 +18034,60 @@ bool test_fresh_stitching_experiments() {
   return true;
 }
 
+// A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
+// window where nothing was folded. Rendering folds every drawer, and that tab's splitter has no layout yet.
+bool test_unshown_preview_tab_drawer() {
+  const auto stitched_drawer = [](bool render, bool open_while_rendering, QList<int>* sizes, bool* open) {
+    HStreamWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = require_child<QTabWidget>(&window, "previewTabs");
+    auto* splitter = require_child<QSplitter>(&window, "stitchedPreviewControlsSplitter");
+    auto* toggle = require_child<QToolButton>(&window, "stitchedControlsToggle");
+    if (!tabs || !splitter || !toggle || tabs->currentIndex() != 0 || !toggle->isChecked())
+      return false;
+    if (render) {
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, true);
+      QApplication::processEvents();
+      if (toggle->isChecked())
+        return false;
+      if (open_while_rendering) {
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+      }
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, false);
+      QApplication::processEvents();
+    }
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    *sizes = splitter->sizes();
+    *open = toggle->isChecked();
+    return true;
+  };
+  QList<int> never_folded, opened_while_rendering, opened_after_rendering;
+  bool open = false;
+  if (!expect(
+          stitched_drawer(false, false, &never_folded, &open) && open && never_folded.size() == 2 &&
+              never_folded.at(0) > never_folded.at(1) && never_folded.at(1) > 0,
+          "The Stitched tab must open with its drawer beside a wider preview"))
+    return false;
+  bool open_during = false, open_after = false;
+  const bool ran = stitched_drawer(true, true, &opened_while_rendering, &open_during) &&
+      stitched_drawer(true, false, &opened_after_rendering, &open_after);
+  const auto text = [](const QList<int>& sizes) { return QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1)); };
+  if (!expect(
+          ran && open_during && open_after && opened_while_rendering == never_folded &&
+              opened_after_rendering == never_folded,
+          "A drawer of a tab first opened during or after rendering must be as wide as one that was never folded")) {
+    std::cerr << "Stitched drawer widths (preview,drawer): never folded " << text(never_folded).toStdString()
+              << "; first opened while rendering " << text(opened_while_rendering).toStdString()
+              << "; first opened after rendering " << text(opened_after_rendering).toStdString() << '\n';
+    return false;
+  }
+  return true;
+}
+
 bool test_preset_reload_with_missing_tracker() {
   const QString game_name = "saved-preset-missing-tracker";
   const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
@@ -27953,6 +28011,8 @@ int main(int argc, char** argv) {
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
     return test_fresh_stitching_experiments() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
+    return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
     return HStreamWindowTestAccess::finishedArchiveWaitsForRotationChecks() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_STILL_ONLY"))
@@ -28252,6 +28312,10 @@ int main(int argc, char** argv) {
       !test_control_point_limit_precedence() || !test_preset_reload_with_missing_tracker() ||
       !test_fresh_stitching_experiments() || !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
+  if (!test_unshown_preview_tab_drawer()) {
+    std::cerr << "test_unshown_preview_tab_drawer failed\n";
+    return 1;
+  }
   if (!test_nonzero_user_stitch_frame_default(window.gameDirectoryText())) {
     std::cerr << "test_nonzero_user_stitch_frame_default failed\n";
     return 1;
