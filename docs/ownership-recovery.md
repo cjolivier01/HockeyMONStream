@@ -46,6 +46,30 @@ Delayed child admission and later helper permits check the durable authority.
 The desktop's stitching cleanup runs in the desktop's own process and has no
 permit. Under an admission the window already held it makes the permit's
 check itself, and deletes nothing once cancellation has been requested.
+
+The NVIDIA pipeline application does not look for a stop request on its main
+loop. A look opens the game's private state, takes the shared admission and
+reads the owner record: about a dozen file calls, each at least one round trip
+when the game is on a file server, and that loop's thread also sends every
+frame's metadata to a page. `StartCancellationWatch` makes the look on a
+thread of the library every 0.4 s, counted from the start of one look to the
+start of the next: a look that takes longer is followed at once by the next
+and never by two. The loop's timer reads what that thread observed
+(`CancellationObserved`), and the watch runs the timer's check on the loop
+when it first observes a stop, so a stop is acted on within 0.4 s and one look
+of being recorded, as it was, without the look's time being the loop's.
+
+The watch's look holds the shared admission while it waits on the file
+system. While this process takes or holds the exclusive admission itself (a
+claim, a mutation, a completion), the watch does not ask for the shared one,
+and an exclusive transaction that begins during a look takes the look's
+admission away instead of waiting for it; a look that lost its admission
+reports nothing, as a busy admission does. The thread exists only while the
+process has an authorization, registered or inherited: forgetting the
+authorization, releasing the admission and the process's exit end it and wait
+for it first. Where no watch has a thread, the read is the look itself on the
+caller's thread, as before. The AMD application's control loop and the desktop
+window make the look themselves.
 Cancellation cannot mark a partial run successfully encoded. Managed receipts
 retain the producer token so a separate finalizer cannot resume a revoked run.
 Publication and destructive completion cleanup hold admission authority; long
