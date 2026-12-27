@@ -7717,6 +7717,22 @@ one of the two files.None needs a GPU: each passes in a container that has
 no device file of one, on the RTX 4090's host and on ripper, where CUDA
 reports that it has no device.
 
+**Sound, buses and servers.** None of the unit's tests makes an element that
+plays or records sound, a bin that holds one, or a dump of a graph: by a
+search of their sources, `seek_steps_test` makes `fakesrc`, `identity` and
+`tee`, beside the bin NVIDIA's builder makes for a playlist,
+`seek_callers_test` its own recorder and pipelines, and the admission test's
+added cases nothing. The three were traced all the same, each by itself in
+the container, for `connect`, `socket`, `open` and `openat` of the test and
+of what it starts. A test's connects, six or eight, are to two paths of
+CUDA's multi-process service and two of a tracing library, and none of the
+four is there; none is to a bus or to a sound server. Nothing is opened
+under `/dev/snd` or `/proc/asound`, and under `/run` only udev's records of
+devices are read. The application's launches under the holds have an
+environment built from nothing, with a sound configuration of their own that
+names a device that plays nothing (the session tool's `silent-sound.conf`),
+a runtime directory of their own and no sound server's address.
+
 **Which definition a test holds.** Which definition a linked test holds was
 read from the programs in both of Bazel's link modes, at `3af4c25f4` on
 ripper, each test also run. `seek_callers_test` defines the 23 itself. In
@@ -7789,7 +7805,8 @@ fails it. The other 11 are in NVIDIA's side, and each was read:
 - **The Jetson's branch of `sink_type_admits_seek` by a single edit.** The
   four edits of that branch change no byte of an x86-64 build and were not
   run on the Jetson. `seek_steps_test`'s admission case is compiled with
-  that branch on the Jetson and asks it there.
+  that branch in a Jetson build and asks it there; its run on the board is
+  among what is still to run.
 - **A seek on the Jetson, and a seek under the DRM sink anywhere.** Not run
   on the Jetson: a seek, because the only display on that board is its
   user's desktop session. What stands in its place there: the native build,
@@ -7979,30 +7996,44 @@ their SHA-256.
   of the same code with the tests' first version (465 tests, 457 pass, none
   fails). The three were then run by themselves ten times a side: at the
   base one fails (`scoreboard_selector_test` 1 of 10 runs) and the other 2
-  pass ten times; at the head the 3 pass ten times. The suite at `3af4c25f4`
-  was queued when this was written.
+  pass ten times; at the head the 3 pass ten times. At `3af4c25f4`, the
+  tests' last commit: 465 tests, 457 pass, none fails, 8 are skipped; by id
+  the two new tests pass, `managed_publication_test` passes, and every other
+  test has the status it has in the base's run.
 - **The unit's tests**: `seek_steps_test`, `seek_callers_test`,
   `pipeline_seek_admission_test`, the askers' test and unit 18's callers
-  test pass ten times each on the RTX 4090's host at `5b97cb17d`.
-  `3af4c25f4` adds one case to `seek_callers_test`; there the six tests of
-  the single edits' control pass in four clones on ripper, and the four C++
-  tests in both link modes, without a GPU's device files. The ten runs at
-  `3af4c25f4` on the RTX 4090's host were queued with the suite when this
-  was written.
+  test pass ten times each on the RTX 4090's host at `5b97cb17d` and again
+  at `3af4c25f4`, which adds one case to `seek_callers_test`. At that commit
+  the six tests of the single edits' control also pass in four clones on
+  ripper, and the four C++ tests in both link modes, without a GPU's device
+  files.
 - **The sessions**, recorded with the session comparison at its commit
   `bf35f97ef`, the base's program and the head's in turn: `seek` (a seek
   forward, a relative one back to the start, one forward, one into the
   second chapter, one while paused, which is refused), ten recordings a
-  side: the base against itself, the head against itself and the base
-  against the head are equal, 20 of 20; the application's whole output, with
-  what differs from run to run replaced, holds the same lines at both sides
-  but for two `**PERF` lines of one recording; and the raw values the
-  comparison reads as any value are the base's. Still to record when this
-  was written: `keys`, `mute` and `browser-seek`, the nine sessions without
-  a seek, this unit's four (a seek sent as soon as the pipeline runs and one
-  while paused; a seek under an archive, under a window with an archive and
-  under the WebRTC sink without a browser's session, each refused), and the
-  three with windows.
+  side; `keys`, whose seek the discard sink refuses, and `mute`, with a seek
+  between two mute commands, five a side; `browser-seek`, a seek in a
+  browser's preview with no browser connected, three a side. Recorded in
+  turn, the base against itself, the head against itself and the base
+  against the head are equal, 46 of 46. The nine sessions without a seek
+  (`bounded-run`, `archive`, `low-memory`, `source-error`,
+  `browser-preview`, `clean`, `backend`, `runtime-info`, `version`): three
+  recordings of the head against the three unit 18 made of the same base
+  program with the same tool, equal, 54 of 54. In the application's whole
+  output, with what differs from run to run replaced, the lines only one
+  side prints are of four kinds: `**PERF` lines, which a timer prints;
+  GStreamer's `gst_segment_clip` assertion, which one recording in a few has
+  at either side; the plugin scanner's two warnings in the recording that
+  built a registry; and the inspector's graph record of `keys`, which has
+  three texts among the base's five recordings. The raw values the
+  comparison reads as any value are the same at both sides, but for one of
+  the head's three `low-memory` recordings, whose run of three seconds ended
+  before the timer's first progress record, so that the two values read from
+  one are not there. Still to record when this was written: this unit's four
+  sessions (a seek sent as soon as the pipeline runs and one while paused; a
+  seek under an archive, under a window with an archive and under the WebRTC
+  sink without a browser's session, each refused), and the three with
+  windows.
 - **The seek itself**, on the RTX 4090. Scripted launches of the two
   programs in turn under the render sink without a window, the device's
   other programs read before and after each; the rule for setting a pair
@@ -8059,8 +8090,8 @@ their SHA-256.
   own functions are the base's instructions but for the calls. That is
   reasoning and not a reproduction. The same first seek, sent again in 27
   launches a side in turn, was answered in every one. Of everything this
-  unit sent on the device when this was written, the base answered 117 of
-  117 seeks and the head 97 of 98; the session recordings the other cut
+  unit sent on the device when this was written, the base answered 127 of
+  127 seeks and the head 107 of 108; the session recordings the other cut
   units keep of that host hold 603 seeks, each answered. So it is not
   explained: nothing ties it to this unit's lines, and nothing shows it at
   the base. Every scripted launch since keeps every thread's stack where a
