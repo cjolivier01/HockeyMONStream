@@ -13,6 +13,8 @@
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/apps/apps-common/deepstream_streammux.h"
 
+#include <unistd.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -45,6 +47,30 @@ void Complain(const gchar* text) {
 
 int References(gpointer object) {
   return GST_OBJECT_REFCOUNT_VALUE(object);
+}
+
+// The warnings and criticals GLib's log is given: a step that hands GStreamer a pad it does not have
+// is told so there and goes on. A case that asks for no refusal expects none.
+int logged = 0;
+GLogWriterOutput CountLogged(GLogLevelFlags level, const GLogField* fields, gsize count, gpointer) {
+  if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING)) {
+    // A step that is told off without end has to end the test, not fill a log until a time limit.
+    if (++logged > 200) {
+      std::cerr << "FAILED: GStreamer told a step off more than 200 times\n";
+      std::_Exit(1);
+    }
+  }
+  return g_log_writer_default(level, fields, count, nullptr);
+}
+
+// A pad of an element by its name, with the reference the caller gives back.
+GstPad* Pad(GstElement* element, const std::string& name) {
+  return gst_element_get_static_pad(element, name.c_str());
+}
+
+// What a ghost pad stands for, with the reference the caller gives back.
+GstPad* Target(GstPad* ghost) {
+  return gst_ghost_pad_get_target(GST_GHOST_PAD(ghost));
 }
 
 // What the sources feed: a sink pad of no element. It keeps what it is sent, in order, and can turn
@@ -244,13 +270,35 @@ void Begin() {
     auto pictures = MakePeer("pictures");
     auto heard = MakePeer("sound");
     Check(Feed(sources, "src", *pictures) && Feed(sources, sound, *heard), "the stand-in was not linked");
-    SeekRecord record;
-    Asked asked;
-    Check(SeekBegin(sources.get(), Skips, &asked, &record), "sources that feed pictures and sound were refused");
-    Check(
-        Links(record) == "src:-1 " + sound + ":0",
-        "pictures and the first source's sound were recorded as " + Links(record));
-    Check(asked.pads.size() == 3, "the test of a pad was not asked once for each of the three pads");
+    // The pads the walk passes: the two the sources feed by, the source's own for its sound, the tee's
+    // behind it, the one behind the pictures, and the one that feeds nothing.
+    GstPad* outer = Pad(sources->bin, sound);
+    GstPad* lifted = Pad(sources->sub_bins[0].bin, "uri_audio_src_0");
+    GstPad* tee = Target(lifted);
+    GstPad* shown = Pad(sources->bin, "src");
+    GstPad* behind = Target(shown);
+    GstPad* fed_nothing = Pad(sources->bin, "idle");
+    GstPad* const walked[] = {outer, lifted, tee, shown, behind, fed_nothing};
+    std::vector<int> before;
+    for (GstPad* pad : walked)
+      before.push_back(References(pad));
+    const int bin_before = References(sources->bin);
+    {
+      SeekRecord record;
+      Asked asked;
+      Check(SeekBegin(sources.get(), Skips, &asked, &record), "sources that feed pictures and sound were refused");
+      Check(
+          Links(record) == "src:-1 " + sound + ":0",
+          "pictures and the first source's sound were recorded as " + Links(record));
+      Check(asked.pads.size() == 3, "the test of a pad was not asked once for each of the three pads");
+    }
+    for (size_t i = 0; i < before.size(); ++i)
+      Check(
+          References(walked[i]) == before[i],
+          "the walk kept a reference to a pad of the sources: " + std::to_string(i));
+    Check(References(sources->bin) == bin_before, "the walk kept a reference to the sources");
+    for (GstPad* pad : walked)
+      gst_object_unref(pad);
     gst_object_unref(sources->bin);
     Drop(pictures);
     Drop(heard);
@@ -410,10 +458,19 @@ void Unlink() {
   Check(hm::sources::SeekBegin(sources.get(), SkipsNothing, nullptr, &record), "the stand-in was refused");
   // A pad the sources no longer have is passed over.
   record.links.insert(record.links.begin(), {"gone", GST_PAD(gst_object_ref(pictures->pad)), -1});
+  GstPad* shown = Pad(sources->bin, "src");
+  GstPad* outer = Pad(sources->bin, sound);
+  const int shown_before = References(shown);
+  const int outer_before = References(outer);
   hm::sources::SeekUnlink(sources.get(), record);
   Check(!gst_pad_is_linked(pictures->pad), "the pictures still feed their pad");
   Check(!gst_pad_is_linked(heard->pad), "the sound still feeds its pad");
   Check(record.links.size() == 3, "unlinking changed the record");
+  Check(
+      References(shown) == shown_before && References(outer) == outer_before,
+      "unlinking kept a reference to a pad of the sources");
+  gst_object_unref(shown);
+  gst_object_unref(outer);
   gst_object_unref(sources->bin);
   Drop(pictures);
   Drop(heard);
@@ -532,6 +589,29 @@ void CreateAndConfigure() {
     Check(printed == fenced, "the fence's hook printed: " + printed);
     g_unsetenv(hook);
 
+    // A fence that does not hold. The fence is the source's flag, which the deferral exchanges for
+    // FALSE where it is TRUE: a flag with another value stays as it is and lets a callback through,
+    // which stands here for a fence that failed. The hook's callback is then queued, the playlist and
+    // the hook say so, and the step fails.
+    g_atomic_int_set(&sources->sub_bins[0].uri_playlist_callbacks_enabled, 2);
+    printed.clear();
+    g_setenv(hook, "1", TRUE);
+    Check(!SeekConfigure(sources.get(), &mux), "a callback that the fence let through did not fail the step");
+    g_unsetenv(hook);
+    Check(
+        printed ==
+            "HSTREAM_URI_PLAYLIST_CALLBACK status=queued action=switch source=0\n"
+            "HSTREAM_URI_PLAYLIST_CALLBACK status=unsafe-queued action=replacement-switch source=0\n",
+        "a callback that the fence let through was reported as: " + printed);
+    const gint let_through = g_atomic_int_get(&sources->sub_bins[0].uri_switch_source_id);
+    Check(let_through > 0, "the callback that was let through is not the first source's");
+    if (let_through > 0)
+      g_source_remove(static_cast<guint>(let_through));
+    Check(
+        g_atomic_int_get(&sources->sub_bins[0].uri_switch_source_id) == 0,
+        "the callback that was let through is still the source's after it was taken back");
+    g_atomic_int_set(&sources->sub_bins[0].uri_playlist_callbacks_enabled, FALSE);
+
     // Sources that already asked something of the main context cannot be fenced, and are given their
     // settings first all the same.
     mux.batch_size = unset + 9;
@@ -606,7 +686,38 @@ void Link() {
     SeekRecord record;
     record_of(record, "src", *pictures, -1);
     record_of(record, "hmaudio_uri_src_sub_bin0_0", *heard, 0);
+    GstPad* shown = Pad(sources->bin, "src");
+    const int shown_before = References(shown);
     Check(SeekLink(sources.get(), record), "new sources were not linked to what the old ones fed");
+    Check(References(shown) == shown_before, "linking kept a reference to the pictures' pad");
+    gst_object_unref(shown);
+    {
+      // The same pads as the source bin makes them, fed the same way: each holds what its like holds.
+      Sources model = Replacement(3);
+      const std::string sound = AddSound(model, 0);
+      auto fed = MakePeer("model");
+      Check(Feed(model, sound, *fed), "the model was not linked");
+      GstPad* made[] = {
+          Pad(sources->bin, "hmaudio_uri_src_sub_bin0_0"), Pad(sources->sub_bins[0].bin, "uri_audio_src_3"), nullptr};
+      GstPad* like[] = {Pad(model->bin, sound), Pad(model->sub_bins[0].bin, "uri_audio_src_3"), nullptr};
+      if (made[1] && like[1]) {
+        made[2] = Target(made[1]);
+        like[2] = Target(like[1]);
+      }
+      for (int i = 0; i < 3; ++i) {
+        Check(made[i] && like[i], "a pad of the sound is missing: " + std::to_string(i));
+        if (made[i] && like[i])
+          Check(
+              References(made[i]) == References(like[i]),
+              "a pad made for the sound holds other references than the source bin's own: " + std::to_string(i));
+        if (made[i])
+          gst_object_unref(made[i]);
+        if (like[i])
+          gst_object_unref(like[i]);
+      }
+      gst_object_unref(model->bin);
+      Drop(fed);
+    }
     Check(gst_pad_is_linked(pictures->pad) && gst_pad_is_linked(heard->pad), "a pad of the record is not fed");
     Check(
         pictures->events == std::vector<std::string>{"flush-stop reset preserve other-unlinked"},
@@ -641,6 +752,24 @@ void Link() {
     gst_object_unref(sources->bin);
     Drop(pictures);
     Drop(heard);
+  }
+  // What GStreamer itself says, on this version, of the two refusals three of the failures below ask
+  // of it: of a pad asked of an element that has no such template, and of a pad whose name is taken.
+  int told_no_template = 0;
+  int told_name_taken = 0;
+  {
+    GstElement* plain = GST_ELEMENT(gst_object_ref_sink(Make("identity")));
+    int before = logged;
+    if (GstPad* none = gst_element_request_pad_simple(plain, "src_%u"))
+      gst_object_unref(none);
+    told_no_template = logged - before;
+    gst_object_unref(plain);
+    GstElement* holder = GST_ELEMENT(gst_object_ref_sink(gst_bin_new(nullptr)));
+    gst_element_add_pad(holder, gst_pad_new("taken", GST_PAD_SRC));
+    before = logged;
+    gst_element_add_pad(holder, gst_pad_new("taken", GST_PAD_SRC));
+    told_name_taken = logged - before;
+    gst_object_unref(holder);
   }
   // Each way the step fails, and that it stops there.
   struct Failure {
@@ -686,8 +815,18 @@ void Link() {
       pictures->refuses_flush_stop = true;
     }
     complained.clear();
+    const int logged_before = logged;
     Check(!SeekLink(sources.get(), record), "linking did not fail: " + what);
     Check(complained == failure.says, "linking that failed (" + what + ") said: " + complained);
+    // A step that went on after its failure would hand GStreamer what it refuses: the failure is told
+    // off as often as the one refusal it asks for is, and not once more.
+    const int told = what == "no tee"                             ? told_no_template
+        : what == "source pad taken" || what == "outer pad taken" ? told_name_taken
+                                                                  : 0;
+    Check(
+        logged - logged_before == told,
+        "linking that failed (" + what + ") was told off by GStreamer " + std::to_string(logged - logged_before) +
+            " times, not " + std::to_string(told));
     Check(!gst_pad_is_linked(last->pad) && last->events.empty(), "linking went on after it failed: " + what);
     if (sound_first)
       Check(pictures->events.empty(), "the pictures were linked after the sound failed: " + what);
@@ -759,19 +898,30 @@ void Admission() {
 } // namespace
 
 int main(int argc, char** argv) {
+  // A step that never returns ends the test here, not at the suite's time limit.
+  alarm(120);
+  g_log_set_writer_func(CountLogged, nullptr, nullptr);
   gst_init(&argc, &argv);
   GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
   g_set_print_handler(Print);
   g_set_printerr_handler(Complain);
-  Begin();
-  Flush();
-  Stop();
-  Unlink();
+  // A case that asks GStreamer for nothing it refuses is told nothing by GLib's log.
+  const auto quiet = [](const char* name, void (*body)()) {
+    const int before = logged;
+    body();
+    Check(
+        logged == before,
+        std::string(name) + " was told off by GStreamer " + std::to_string(logged - before) + " times");
+  };
+  quiet("what the sources feed", Begin);
+  quiet("the flush", Flush);
+  quiet("the stop", Stop);
+  quiet("the unlink", Unlink);
   Remove();
   CreateAndConfigure();
   Link();
-  Start();
-  Admission();
+  quiet("the start", Start);
+  quiet("admission", Admission);
   if (failures) {
     std::cerr << failures << " checks failed\n";
     return 1;
