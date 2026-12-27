@@ -281,7 +281,9 @@ creates nothing; a game without private state lists nothing. Stitching
 Experiments asks it about a link that leads out of the game, to tell the main
 window's import from a link somebody dropped there and from a candidate's own
 (`docs/stitching-experiments.md`). It says who made a name, not where the name
-leads: the caller inspects the link it is about to follow. Arbitrary
+leads: the caller inspects the link it is about to follow. The canvas
+compatibility check asks it too (`stitching/RecordedSourceNames.*`, below).
+Arbitrary
 root files and original recordings are never inferred to be owned from their
 names. Removed entries disappear on refresh. Directory entries and child files
 are both recorded; apparent file sizes are not deduplicated disk-usage totals.
@@ -312,3 +314,70 @@ requirements.
 Native archive runs require the current managed publication protocol. A runner
 that exits without the completed run manifest is rejected and its work is
 retained; it cannot fall back to the older game-root finalizer layout.
+
+## A staged game's input links and a calibration's own record
+
+A calibration keeps a record of what its canvas was made from
+(`_hockeymon/stitching_canvas_provenance`), and that record names each source
+by the path of its recording in the game the calibration was made in:
+relative to that game, or absolute for a recording outside it. Before a saved
+canvas is loaded the record is compared with the game's configuration
+(`check_stitch_algorithm_provenance_compatibility`), per source where both
+hold a record for each source.
+
+A game can hold the same recordings under other names. The web service stages
+every recording of a run under an alias of its own, as a symbolic link to the
+recording, and registers each link as an input reference before anything
+native runs; its staged configuration and calibration claim name the sources
+by those aliases. `stitch_cameras_under_recorded_names` says which configured
+source is which recorded one from what is on disk, without guessing:
+
+- a configured source counts only when its name is a symbolic link directly
+  below directories that are the game's own, the inventory lists that name as
+  an input reference that was a link, and the link leads to a regular file;
+- it corresponds to a recorded name when that name leads to the same file: an
+  absolute name as the file itself, a relative name read in a directory above
+  the recording, where it is the recording's own path or that of a link the
+  first game kept to it (the main window's import);
+- every relative name has to be read in the same directory, and the two
+  sources have to be two different recordings.
+
+Each configured record is then compared with the recorded record of its own
+source, by the equality the comparison already used. Records exchanged between
+the two sources, one changed record, or a flip on one source are a change.
+Where any of the conditions fails the comparison is by name as before, and
+the canvas is regenerated: other recordings under the staged names, a link the
+inventory does not list, a link below a directory that is itself a link, a
+link whose recording is gone, recordings that the recorded names lead to from
+two different directories only, two names of one file.
+
+The links are read for which file a name is, and for nothing else. No byte of
+a recording is read through them here, and the pipeline opens what it opened
+before, by the playlists. The comparison authorizes nothing: it only decides
+whether a saved canvas is loaded or regenerated, and a recording is admitted
+where it always was. No root holds a link here: one that the inventory lists
+is followed wherever it leads, and corresponds only where the calibration's
+own record names that very file. A link that leads anywhere else, round in a
+circle, to a directory or to nothing, a recorded name that is not a plain path
+below its game (`..`, a name that is not normalized), and two sources that are
+one file, by a second link or a hard link, are each no correspondence. None of
+them is an error and none stops a Play: the canvas is regenerated. What a
+relative name cannot tell, here as on the desktop, is a game from a copy of
+it: the name says where a file is in its game, not where the game is, so
+recordings that lie under the recorded names in another directory correspond
+as a copied game's do. Whoever stages a calibration into a game stages it with
+that calibration's own recordings. A link that is changed after the comparison
+and before the pipeline opens its recordings can at worst let a saved canvas
+be used for other footage under the same name. That window is not new: a
+recording replaced in place has it, and so has every staged game whose names
+already compare equal. The recordings' frame geometry is checked against the
+calibration's in the same pass as this comparison, through the playlists
+(`HuginProject::CheckSavedRecordingGeometry`), and has the same window.
+
+Only this comparison reads names through the links. The planner still compares
+the saved camera selection with the desired one by name, and the launch check
+still holds the calibration claim to the cameras it resolves by the playlists'
+names. On the desktop both come first: a game whose recordings were renamed or
+imported again is planned for a new canvas as before, and the pipeline is not
+started on a configuration that names its sources otherwise than its claim.
+
