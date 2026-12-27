@@ -239,10 +239,10 @@ volatile sig_atomic_t child_pid = 0;
 // How often a job's log is looked at while the job runs, in milliseconds.
 constexpr long kJobLogSyncMs = 50;
 // Synchronizes a job's log if it has grown since it last was synchronized. The size is the one this computer
-// holds (AT_STATX_DONT_SYNC): the child appends through this computer, and asking a file server for the size
-// would write the log out by itself and wait for that. A log nothing was written to is left alone, because on a
-// local disk every synchronization flushes the device's cache, written to or not. A failed synchronization is not
-// the job's failure: the next look tries again.
+// holds (AT_STATX_DONT_SYNC): the child appends through this computer, so that is the size written, and no
+// question goes to a file server for it. A log nothing was written to is left alone, because on a local disk
+// every synchronization flushes the device's cache, written to or not. A failed synchronization is not the job's
+// failure: the next look tries again.
 void synchronize_job_log(int log, std::uint64_t& synchronized) {
   struct statx seen {};
   const bool sized =

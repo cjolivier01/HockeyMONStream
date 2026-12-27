@@ -313,16 +313,30 @@ class WorkerStorageTest(WorkerTest):
         self.assertTrue(result["tasks"][task]["stopped"])
 
     def test_storage_over_its_bound_ends_the_session_during_a_slow_pass(self):
-        # 100 reads of 20 ms, three of them a slice: a pass lasts about four
-        # seconds. The file that takes the workspace over its bound is found
-        # by the pass that reaches it, the one under way or the next.
-        environment = self.slow(100)
+        # 100 reads of 20 ms, three of them a slice: a pass spends two seconds
+        # in the slow directory. The file that takes the workspace over its
+        # bound is written once the shim's record shows a pass reading that
+        # directory, so the pass under way or the next finds it: the session
+        # ends on its bound while its passes are slow. Written before the
+        # session had made a pass, the file was found in a slice on a file
+        # system that gives its name before the slow directory's, and no
+        # slow pass ran.
+        asked = Path(self.temporary.name + ".asked")
+        self.addCleanup(lambda: asked.unlink(missing_ok=True))
+        environment = {**self.slow(100), **self.record(asked)}
         self.request["limits"]["max_bytes"] = 1024 * 1024
+        self.patient()
         self.start(environment=environment)
-        task = self.launch("import time; time.sleep(100)")
+        # Two minutes for the task: ended at the harness's ten seconds it
+        # would be stopped before the session ends, whatever the bound did.
+        task = self.launch("import time; time.sleep(200)", timeout=120000)
+        self.until(
+            lambda: asked.exists()
+            and re.search(r"^read:[0-9]{5}$", asked.read_text(), re.MULTILINE)
+        )
         (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
-        # Two passes and the second between them, at most: nine seconds on an
-        # idle computer, and over twenty on a busy one. The wait is the bound.
+        # This pass and the next, with the second between them, at most. The
+        # wait is the bound.
         self.assertEqual(self.process.wait(timeout=100), 1)
         result = self.ended()
         self.assertIn("storage allowance", result["error"])
