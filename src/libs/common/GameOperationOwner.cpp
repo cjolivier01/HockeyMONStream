@@ -10,8 +10,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -19,6 +21,8 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include "hstream/src/libs/common/GameStorage.h"
@@ -52,6 +56,40 @@ struct LocalAdmission {
   std::map<std::string, std::shared_ptr<CommandProof>> commands;
 };
 std::map<std::string, LocalAdmission> local_admissions;
+
+// The cancellation watch (see the header). `mutex` guards every member.
+struct Watch {
+  std::mutex mutex;
+  std::condition_variable wake;
+  std::condition_variable stopped;
+  std::thread thread;
+  bool running{false};
+  bool stop{false};
+  bool joining{false};
+  std::function<void()> observed;
+  std::chrono::milliseconds period{400};
+  // The shared admission a look of the watch holds, by its descriptor and
+  // the lock file it is on, and how often one was taken away from it. An
+  // exclusive admission of this process unlocks `held` from its own thread:
+  // flock belongs to the open file description, not to the thread.
+  int held{-1};
+  dev_t device{0};
+  ino_t inode{0};
+  uint64_t taken{0};
+  // Exclusive admissions of this process that are being taken now: a look
+  // does not ask for its shared admission while there is one.
+  int exclusive{0};
+};
+Watch watch;
+std::atomic<bool> watch_observed{false};
+// Whether the watch has a thread, read without the watch's mutex: a thread
+// that must not wait asks, and the watch holds that mutex while it asks for
+// its shared admission.
+std::atomic<bool> watch_alive{false};
+// True on the watch's own thread, whose shared admissions give way.
+thread_local bool watching = false;
+// What `watch.taken` was when this thread's look took its shared admission.
+thread_local uint64_t looked_at = 0;
 
 std::string key(const std::filesystem::path& game) {
   std::error_code error;
@@ -171,6 +209,13 @@ absl::Status validate(const Owner& owner) {
 
 Lock::~Lock() {
   if (descriptor_ >= 0) {
+    {
+      // The watch's admission is forgotten before its descriptor is closed,
+      // so that no exclusive admission unlocks a number that was reused.
+      std::lock_guard<std::mutex> guard(watch.mutex);
+      if (watch.held == descriptor_)
+        watch.held = -1;
+    }
     ::flock(descriptor_, LOCK_UN);
     ::close(descriptor_);
   }
@@ -218,12 +263,51 @@ absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(const std::filesyst
   struct stat metadata{};
   if (::fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode))
     return absl::FailedPreconditionError("Game admission lock is not a regular file");
+  const bool exclusive = (flock_flags & LOCK_EX) != 0;
+  // A look of the watch holds its shared admission while it waits on the
+  // file system. An exclusive admission of this same process takes it away
+  // rather than wait for that look, and keeps the watch from asking again
+  // until it has its own. The look whose admission was taken answers nothing.
+  struct Wanted {
+    bool counted;
+    ~Wanted() {
+      if (counted) {
+        std::lock_guard<std::mutex> guard(watch.mutex);
+        --watch.exclusive;
+      }
+    }
+  } wanted{exclusive};
+  if (exclusive) {
+    std::lock_guard<std::mutex> guard(watch.mutex);
+    ++watch.exclusive;
+    if (watch.held >= 0 && watch.device == metadata.st_dev && watch.inode == metadata.st_ino) {
+      ::flock(watch.held, LOCK_UN);
+      watch.held = -1;
+      ++watch.taken;
+    }
+  }
+  std::unique_lock<std::mutex> looking(watch.mutex, std::defer_lock);
+  if (watching && !exclusive) {
+    // Asked for and recorded under the watch's mutex, so that an exclusive
+    // admission either sees this one or is seen by it. The call does not
+    // wait for another holder; an exclusive admission that arrives during it
+    // waits for this one call, not for the look.
+    looking.lock();
+    if (watch.exclusive)
+      return absl::UnavailableError("Game admission is busy");
+  }
   while (::flock(descriptor, flock_flags) != 0) {
     if (errno == EINTR)
       continue;
     if (errno == EWOULDBLOCK || errno == EAGAIN)
       return absl::UnavailableError("Game admission is busy");
     return io("Cannot lock game admission");
+  }
+  if (looking.owns_lock()) {
+    watch.held = descriptor;
+    watch.device = metadata.st_dev;
+    watch.inode = metadata.st_ino;
+    looked_at = watch.taken;
   }
   return lock;
 }
@@ -609,6 +693,8 @@ void RegisterAuthorization(const std::filesystem::path& game, const std::string&
 }
 
 void ForgetAuthorization(const std::filesystem::path& game, const std::string& token) {
+  // No look goes on with an authorization this process no longer has.
+  StopCancellationWatch();
   std::lock_guard<std::mutex> lock(authorizations_mutex);
   const auto found = authorizations.find(key(game));
   if (found != authorizations.end() && found->second == token)
@@ -621,10 +707,19 @@ bool CancellationRequested(const std::filesystem::path& game, const std::string&
   if (!lock.ok())
     return false;
   const auto abandoned = (*lock)->Revoked(token);
-  if (abandoned.ok() && *abandoned)
-    return true;
-  const auto owner = (*lock)->Read();
-  return owner.ok() && (!*owner || (**owner).token != token || (**owner).cancel_requested);
+  bool requested = abandoned.ok() && *abandoned;
+  if (!requested) {
+    const auto owner = (*lock)->Read();
+    requested = owner.ok() && (!*owner || (**owner).token != token || (**owner).cancel_requested);
+  }
+  if (requested && watching) {
+    // What a look of the watch read after its admission was taken away is
+    // not an observation: the admission is what makes the record whole.
+    std::lock_guard<std::mutex> guard(watch.mutex);
+    if (watch.taken != looked_at)
+      return false;
+  }
+  return requested;
 }
 
 bool CancellationRequested() {
@@ -641,6 +736,105 @@ bool CancellationRequested() {
     if (CancellationRequested(path, expected))
       return true;
   return false;
+}
+
+namespace {
+void watch_loop() {
+  watching = true;
+  std::unique_lock<std::mutex> guard(watch.mutex);
+  while (!watch.stop) {
+    const auto started = std::chrono::steady_clock::now();
+    guard.unlock();
+    const bool requested = CancellationRequested();
+    guard.lock();
+    // A look that ended after the watch was stopped is not reported.
+    if (watch.stop)
+      break;
+    if (requested && !watch_observed.exchange(true) && watch.observed) {
+      const auto observed = watch.observed;
+      guard.unlock();
+      observed();
+      guard.lock();
+    }
+    // The next look starts a period after this one started, or at once when
+    // this one took longer: one thread makes them, so there is never a second.
+    watch.wake.wait_until(guard, started + watch.period, [] { return watch.stop; });
+  }
+}
+} // namespace
+
+void StartCancellationWatch(std::function<void()> observed, std::chrono::milliseconds period) {
+  StopCancellationWatch();
+  // A process that exits while a watch runs stops it first: registered here,
+  // this runs before the registry a look reads is destroyed.
+  static std::once_flag at_exit;
+  std::call_once(at_exit, [] { std::atexit([] { StopCancellationWatch(); }); });
+  bool authorized = false;
+  {
+    std::lock_guard<std::mutex> lock(authorizations_mutex);
+    authorized = !authorizations.empty();
+  }
+  const char* game = std::getenv("HSTREAM_GAME_OPERATION_GAME");
+  const char* token = std::getenv("HSTREAM_GAME_OPERATION_TOKEN");
+  authorized = authorized || (game && *game && token && *token);
+  std::lock_guard<std::mutex> guard(watch.mutex);
+  watch_observed.store(false);
+  // Without an authorization there is nothing a look could read, and no thread.
+  if (!authorized)
+    return;
+  watch.stop = false;
+  watch.observed = std::move(observed);
+  watch.period = period;
+  try {
+    watch.thread = std::thread(watch_loop);
+  } catch (const std::system_error&) {
+    // No thread could be started: CancellationObserved() looks itself.
+    watch.observed = nullptr;
+    return;
+  }
+  watch.running = true;
+  watch_alive.store(true);
+}
+
+void StopCancellationWatch() {
+  std::unique_lock<std::mutex> guard(watch.mutex);
+  if (watching) {
+    // From the watch's own thread (its observer): it ends after this look,
+    // and a caller on another thread waits for it.
+    watch.stop = true;
+    return;
+  }
+  // Every caller returns only once the thread is gone, also one that arrives
+  // while another is already waiting for it.
+  watch.stopped.wait(guard, [] { return !watch.joining; });
+  if (!watch.running)
+    return;
+  watch.stop = true;
+  watch.running = false;
+  watch.joining = true;
+  std::thread thread = std::move(watch.thread);
+  guard.unlock();
+  watch.wake.notify_all();
+  // The look in progress ends by itself: its calls are not interrupted.
+  thread.join();
+  watch_alive.store(false);
+  guard.lock();
+  watch.observed = nullptr;
+  watch.joining = false;
+  guard.unlock();
+  watch.stopped.notify_all();
+}
+
+bool CancellationObserved() {
+  if (watch_observed.load())
+    return true;
+  if (watch_alive.load())
+    return false;
+  // No watch has a thread: none was started, this process had no
+  // authorization when one was, or it has been stopped. The caller then
+  // looks itself, as it did before there was a watch, so that a stop is
+  // never missed for want of a thread.
+  return CancellationRequested();
 }
 
 std::string Authorization(const std::filesystem::path& game) {
@@ -951,6 +1145,8 @@ absl::Status ReleaseLocal(
     bool* stopped_by_owner) {
   if (!cleanup_complete)
     return absl::FailedPreconditionError("Local cleanup is incomplete");
+  // The watch's thread is gone before the owner record it reads is retired.
+  StopCancellationWatch();
   auto stopped = LocalChildrenStopped(token);
   if (!stopped.ok())
     return stopped.status();

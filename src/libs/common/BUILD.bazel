@@ -965,6 +965,13 @@ cc_test(
 )
 
 cc_test(
+    name = "game_operation_watch_test",
+    srcs = ["GameOperationWatchTest.cpp"],
+    linkopts = ["-pthread"],
+    deps = [":game_operation_owner", ":game_storage"],
+)
+
+cc_test(
     name = "process_guard_deadline_test",
     srcs = ["ProcessGuardDeadlineTest.cpp"],
     linkstatic = True,

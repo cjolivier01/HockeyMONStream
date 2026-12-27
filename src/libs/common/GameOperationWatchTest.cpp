@@ -1,0 +1,316 @@
+#include "hstream/src/libs/common/GameOperationOwner.h"
+
+#include <sys/file.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+// The cancellation watch: the look at a game's operation record made on a
+// thread of the library, so that the thread that asks never waits on the
+// game's file system.
+//
+// This program puts its own flock and read in front of the C library's. A
+// look takes the shared admission with flock and gives it back when the look
+// is over, so the calls of any thread but this program's first are the
+// watch's looks: they are counted here. And a look reads the owner record
+// once it has its admission: that read can be made to last, as it does when
+// it waits on a file server.
+namespace {
+namespace op = hm::game_operation;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+
+std::thread::id first_thread;
+std::atomic<int> looks_begun{0};
+std::atomic<int> looks_ended{0};
+std::atomic<int> looks_now{0};
+std::atomic<int> most_at_once{0};
+// How long the watch's next looks wait at their read of the owner record,
+// with the shared admission held.
+std::atomic<int> look_lasts_ms{0};
+// The descriptor this thread's look holds its shared admission on.
+thread_local int looking_on = -1;
+// How many looks were under way when this program's first thread last asked
+// for an exclusive admission.
+std::atomic<int> looks_at_exclusive{0};
+// The looks this program's first thread made itself: its shared admissions.
+std::atomic<int> own_looks{0};
+
+// The threads of this process as /proc lists them: the watch is one more while
+// it runs. A thread that was waited for is listed a moment longer (the wait
+// ends when the thread has exited, the list forgets it when the kernel has
+// released it), so "the thread is gone" is waited for and never read at once:
+// see gone().
+int threads() {
+  int count = 0;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
+void require(bool value, const char* message) {
+  if (!value)
+    throw std::runtime_error(message);
+}
+template <typename T>
+T take(absl::StatusOr<T> result) {
+  if (!result.ok())
+    throw std::runtime_error(result.status().ToString());
+  return std::move(*result);
+}
+void check(absl::Status status) {
+  if (!status.ok())
+    throw std::runtime_error(status.ToString());
+}
+// Waits for what a look or two will bring, a minute at the most: nothing in
+// these tests is measured against a clock.
+template <typename Condition>
+bool comes(Condition condition) {
+  const auto limit = Clock::now() + std::chrono::seconds(60);
+  while (!condition()) {
+    if (Clock::now() > limit)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return true;
+}
+// Whether this process comes back to `count` threads. That the caller waited
+// for the watch's look is what the look counters say; this says that no
+// thread stays.
+bool gone(int count) {
+  return comes([count] { return threads() == count; });
+}
+} // namespace
+
+extern "C" int flock(int descriptor, int operation) {
+  const bool watch = std::this_thread::get_id() != first_thread;
+  if (!watch && (operation & LOCK_EX))
+    looks_at_exclusive = looks_now.load();
+  const int result = static_cast<int>(::syscall(SYS_flock, descriptor, operation));
+  if (!watch && result == 0 && (operation & LOCK_SH))
+    ++own_looks;
+  if (!watch || result != 0)
+    return result;
+  if (operation & LOCK_SH) {
+    looking_on = descriptor;
+    ++looks_begun;
+    const int now = ++looks_now;
+    int most = most_at_once.load();
+    while (now > most && !most_at_once.compare_exchange_weak(most, now)) {
+    }
+  } else if ((operation & LOCK_UN) && descriptor == looking_on) {
+    // The look gives its admission back, also one whose admission this
+    // process took away meanwhile. A look that never had one is not counted.
+    looking_on = -1;
+    --looks_now;
+    ++looks_ended;
+  }
+  return result;
+}
+
+extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {
+  if (looking_on >= 0)
+    if (const int lasts = look_lasts_ms.load())
+      std::this_thread::sleep_for(std::chrono::milliseconds(lasts));
+  return ::syscall(SYS_read, descriptor, buffer, count);
+}
+
+int main() {
+  first_thread = std::this_thread::get_id();
+  char pattern[] = "/tmp/hstream-game-operation-watch-XXXXXX";
+  const char* temporary = ::mkdtemp(pattern);
+  if (!temporary)
+    return 1;
+  const fs::path root(temporary);
+  struct Cleanup {
+    fs::path path;
+    ~Cleanup() {
+      op::StopCancellationWatch();
+      std::error_code ignored;
+      fs::remove_all(path, ignored);
+    }
+  } cleanup{root};
+  const auto period = std::chrono::milliseconds(20);
+  try {
+    check(op::EnableIsolatedChildProof());
+    ::unsetenv("HSTREAM_GAME_OPERATION_GAME");
+    ::unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
+    const int alone = threads();
+    {
+      // Without an authorization there is nothing to look at, and no thread.
+      op::StartCancellationWatch({}, period);
+      require(threads() == alone, "a process without an authorization must not start a thread");
+      std::this_thread::sleep_for(period * 10);
+      require(looks_begun == 0, "a process without an authorization must not look");
+      require(!op::CancellationObserved(), "nothing was observed where nothing was looked at");
+      op::StopCancellationWatch();
+    }
+    {
+      // No watch runs: the read is the look itself, on the caller's thread,
+      // as it was before there was a watch, and a stop is seen.
+      const fs::path unwatched = root / "unwatched";
+      fs::create_directory(unwatched);
+      auto owner = op::LocalOwner("pipeline", "unwatched", take(op::NewToken()));
+      check(take(op::Lock::Acquire(unwatched))->Claim(owner));
+      op::RegisterAuthorization(unwatched, owner.token);
+      const int own = own_looks;
+      require(!op::CancellationObserved(), "an unchanged owner is no cancellation without a watch either");
+      require(own_looks > own, "without a watch the caller must look itself");
+      check(take(op::Lock::Acquire(unwatched))->RequestCancel(owner.token, owner.revision));
+      require(op::CancellationObserved(), "a stop must be seen without a watch");
+      op::ForgetAuthorization(unwatched, owner.token);
+      require(threads() == alone && looks_begun == 0, "a read without a watch must start no thread");
+    }
+    const fs::path game = root / "game";
+    fs::create_directory(game);
+    auto owner = op::LocalOwner("pipeline", "local", take(op::NewToken()));
+    check(take(op::Lock::Acquire(game))->Claim(owner));
+    op::RegisterAuthorization(game, owner.token);
+    {
+      // The look goes on, a period apart, and answers nothing while the
+      // owner is as it was.
+      std::atomic<int> told{0};
+      std::atomic<int> told_at{0};
+      op::StartCancellationWatch(
+          [&told, &told_at] {
+            told_at = looks_begun.load();
+            ++told;
+          },
+          period);
+      require(threads() == alone + 1, "the watch must be one thread");
+      const int own = own_looks;
+      require(comes([] { return looks_ended >= 5; }), "the watch must go on looking");
+      require(!op::CancellationObserved() && told == 0, "an unchanged owner is no cancellation");
+      // A stop is noticed by the next look that starts after it was written,
+      // and the observer is told once.
+      const int before = looks_begun;
+      check(take(op::Lock::Acquire(game))->RequestCancel(owner.token, owner.revision));
+      require(comes([] { return op::CancellationObserved(); }), "a stop must be observed");
+      require(comes([&told] { return told == 1; }), "the observer must be told");
+      // The observer runs on the watch's thread, straight after the look
+      // that observed: at most one look, whose admission the stop's own
+      // transaction took away, lies between.
+      require(told_at - before <= 2, "a stop must be observed by the first look that keeps its admission after it");
+      require(comes([before] { return looks_begun >= before + 6; }), "the watch must go on after an observation");
+      require(told == 1, "the observer must be told once");
+      // All that time the thread that asked made no look of its own.
+      require(own_looks == own, "with a watch the caller must not look itself");
+      // Stopped, the thread is gone: no look begins afterwards.
+      op::StopCancellationWatch();
+      const int stopped = looks_begun;
+      require(looks_ended == stopped, "a stopped watch must have ended its last look");
+      require(gone(alone), "a stopped watch must have no thread");
+      std::this_thread::sleep_for(period * 10);
+      require(looks_begun == stopped, "a stopped watch must not look again");
+      // A watch started again has observed nothing yet.
+      op::StartCancellationWatch({}, period);
+      require(comes([] { return op::CancellationObserved(); }), "a watch started again must observe the stop anew");
+      op::StopCancellationWatch();
+    }
+    {
+      // A look that lasts longer than the period is followed by the next at
+      // once and never by two: one thread makes them.
+      look_lasts_ms = 100;
+      const int before = looks_ended;
+      most_at_once = 0;
+      op::StartCancellationWatch({}, period);
+      require(comes([before] { return looks_ended >= before + 4; }), "long looks must follow one another");
+      // Stopped during a look, the caller waits for that look.
+      require(comes([] { return looks_now == 1; }), "a look must be under way");
+      op::StopCancellationWatch();
+      require(looks_now == 0 && looks_begun == looks_ended, "stopping must wait for the look under way");
+      require(most_at_once == 1, "two looks must never run at once");
+      look_lasts_ms = 0;
+    }
+    {
+      // An exclusive admission of this process does not wait for a look that
+      // holds the shared admission: it takes it away. Here a look lasts two
+      // seconds, as one does that waits on a file server.
+      look_lasts_ms = 2000;
+      std::atomic<int> observed_by{0};
+      op::StartCancellationWatch([&observed_by] { observed_by = looks_begun.load(); }, period);
+      require(comes([] { return looks_now == 1; }), "a look must be under way");
+      const int under_way = looks_begun;
+      {
+        auto transaction = take(op::Lock::Acquire(game));
+        require(looks_begun == under_way && looks_ended == under_way - 1, "the admission must not wait for the look");
+        check(transaction->Authorize(owner.token));
+      }
+      look_lasts_ms = 0;
+      // The look whose admission was taken answers nothing, though the owner
+      // it read was stopped: the look after it, with its admission, observes.
+      require(comes([&observed_by] { return observed_by > 0; }), "a look after the transaction must observe");
+      require(looks_ended >= under_way, "the long look must have ended");
+      require(observed_by > under_way, "a look without its admission is no observation");
+      // While this process holds the exclusive admission the watch does not
+      // ask for the shared one, and goes on afterwards.
+      {
+        auto transaction = take(op::Lock::Acquire(game));
+        const int held = looks_begun;
+        std::this_thread::sleep_for(period * 10);
+        require(looks_begun == held, "the watch must not take a shared admission under an exclusive one");
+      }
+      const int released = looks_begun;
+      require(comes([released] { return looks_begun > released; }), "the watch must look again after the transaction");
+      op::StopCancellationWatch();
+    }
+    {
+      // Forgetting the authorization ends the watch before the authorization
+      // is gone, and so does releasing the admission.
+      // Each is called while a look is under way, one that waits at its read.
+      look_lasts_ms = 300;
+      op::StartCancellationWatch({}, period);
+      require(comes([] { return looks_now == 1; }), "a look must be under way");
+      op::ForgetAuthorization(game, owner.token);
+      const int forgotten = looks_begun;
+      require(looks_now == 0 && looks_ended == forgotten, "forgetting must wait for the look under way");
+      require(gone(alone), "forgetting must leave no thread");
+      std::this_thread::sleep_for(period * 10);
+      require(looks_begun == forgotten, "no look with an authorization the process no longer has");
+      op::RegisterAuthorization(game, owner.token);
+      op::StartCancellationWatch({}, period);
+      require(comes([] { return looks_now == 1; }), "a look must be under way again");
+      looks_at_exclusive = -1;
+      check(op::ReleaseLocal(game, owner.token, true));
+      const int released = looks_begun;
+      // The release takes the exclusive admission: the watch was gone by
+      // then, not taken from under a look.
+      require(looks_at_exclusive == 0, "releasing must stop the watch before it takes the admission");
+      require(looks_now == 0 && looks_ended == released, "releasing must wait for the look under way");
+      require(gone(alone), "releasing must leave no thread");
+      look_lasts_ms = 0;
+      std::this_thread::sleep_for(period * 10);
+      require(looks_begun == released, "no look after the admission was released");
+    }
+    {
+      // An authorization inherited through the environment is watched too.
+      const fs::path inherited = root / "inherited";
+      fs::create_directory(inherited);
+      auto other = op::LocalOwner("workflow", "outer", take(op::NewToken()));
+      check(take(op::Lock::Acquire(inherited))->Claim(other));
+      ::setenv("HSTREAM_GAME_OPERATION_GAME", inherited.c_str(), 1);
+      ::setenv("HSTREAM_GAME_OPERATION_TOKEN", other.token.c_str(), 1);
+      const int before = looks_begun;
+      op::StartCancellationWatch({}, period);
+      require(comes([before] { return looks_begun > before + 2; }), "an inherited authorization must be watched");
+      require(!op::CancellationObserved(), "an inherited owner that goes on is no cancellation");
+      check(take(op::Lock::Acquire(inherited))->RequestCancel(other.token, other.revision));
+      require(comes([] { return op::CancellationObserved(); }), "a stop of the inherited owner must be observed");
+      op::StopCancellationWatch();
+      ::unsetenv("HSTREAM_GAME_OPERATION_GAME");
+      ::unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
+    }
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+  return 0;
+}
