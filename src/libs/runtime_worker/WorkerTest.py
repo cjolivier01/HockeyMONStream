@@ -496,17 +496,20 @@ while not os.path.exists('descendant'): time.sleep(.01)
         # when SIGTERM reached the task, on the one monotonic clock.
         task = uuid.uuid4().hex
         log = self.workspace / f"{task}.log"
+        # The task writes with os.write: a handler that prints while the loop
+        # is printing raises instead (a reentrant call into the same buffer),
+        # and the task would end without its line.
         script = (
-            "import os, signal, sys, time\n"
+            "import os, signal, time\n"
             "def term(*_):\n"
-            "    print('term', time.monotonic_ns(), flush=True)\n"
-            "    sys.exit(0)\n"
+            "    os.write(1, b'term %d\\n' % time.monotonic_ns())\n"
+            "    os._exit(0)\n"
             "signal.signal(signal.SIGTERM, term)\n"
             "time.sleep(0.2)\n"
             "os.kill(os.getpid(), signal.SIGSTOP)\n"
-            "print('continued', time.monotonic_ns(), flush=True)\n"
+            "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
             "while True:\n"
-            "    print('.', flush=True)\n"
+            "    os.write(1, b'.\\n')\n"
             "    time.sleep(0.005)\n"
         )
         response = self.call(
