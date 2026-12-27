@@ -1,5 +1,5 @@
-// NVIDIA's side of a seek: the six steps by which the application's seek replaces its sources
-// (ApplicationSources.h), and which sinks a seek may run under (deepstream_sinks.h).
+// NVIDIA's side of a seek: the nine functions by which the application's seek replaces its
+// sources (ApplicationSources.h), and which sinks a seek may run under (deepstream_sinks.h).
 //
 // Each function is the lines the application's seek ran itself, on the source bin that
 // deepstream_source_bin.cpp fills, in the order it ran them. The application still pauses its

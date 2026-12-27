@@ -10,9 +10,9 @@
 // pipeline holds, beyond the functions deepstream_sources.h declares. Those files hold the bin by
 // value in NvDsPipeline, hand its address to these functions and read no member of it.
 //
-// A program links one definition of the functions it reaches. NVIDIA's is
-// DeepStreamApplicationSources.cpp, which //src/apps/apps-common:deepstream_apps_common brings
-// with it: each function there reads the bin's members as its caller did. There is no default.
+// A program links one definition of the functions it reaches. NVIDIA's are in
+// DeepStreamApplicationSources.cpp and, for a seek's steps, deepstream_seek.cpp, which
+// :deepstream_apps_common brings with it: each does what its caller did. There is no default.
 //
 // The bin is the application's own and is never null. A bin whose sources were never made, or
 // were torn down, is all zeros, and each function answers for it what it reads there: no, none,
