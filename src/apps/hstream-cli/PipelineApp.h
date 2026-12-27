@@ -1,12 +1,6 @@
 #pragma once
 
-/* clang-format off */
-// X11 stuff must come first because it defines "Status"
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
-#undef Status
-/* clang-format on */
 
 #include <gst/gst.h>
 #include <gst/video/videooverlay.h>
@@ -35,9 +29,10 @@
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 // Application and common headers.
+#include "ApplicationPreview.h"
 #include "BrowserSession.h"
-#include "Int8FrameSampler.h"
 #include "InterruptRoute.h"
+#include "ModelPreparation.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
@@ -46,11 +41,6 @@
 #include "configurator.h"
 #include "deepstream_app.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
-
-// Macro definitions.
-#define APP_TITLE "DeepStream"
-#define DEFAULT_X_WINDOW_WIDTH 1920
-#define DEFAULT_X_WINDOW_HEIGHT 1080
 
 namespace hm::scoreboard {
 class PausedLayoutFrame;
@@ -122,7 +112,7 @@ class PipelineApplication {
   absl::Status createPipelines(std::vector<std::shared_ptr<HmApp>>& app_contexts, CleanupStack& cleanup_stack);
   absl::Status createMainLoop(
       std::vector<std::shared_ptr<HmApp>>& app_contexts,
-      std::map<int, Window>& windows,
+      std::map<int, guintptr>& windows,
       CleanupStack& cleanup_stack);
   absl::Status playPipelines(std::vector<std::shared_ptr<HmApp>>& app_contexts, CleanupStack& cleanup_stack);
   absl::Status waitForPipelinesStopped(std::vector<std::shared_ptr<HmApp>>& app_contexts) const;
@@ -133,9 +123,11 @@ class PipelineApplication {
   unsigned failure_generation_{};
   friend struct PipelineToneControlsTestAccess;
   friend struct PipelineSeekAdmissionTestAccess;
+  friend struct PipelineSeekStepsTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
   friend struct PipelineScoreboardTimelineTestAccess;
   friend struct ApplicationSourcesCallersTestAccess;
+  friend struct PipelineApplicationPreviewTestAccess;
   // A stage builds its graph again after a rink-mask preparation pass and at a player scan's wrap. Each context
   // that has stopped is then replaced by a new one, with the application's callbacks and its configuration loaded
   // again.
@@ -278,9 +270,6 @@ class PipelineApplication {
   void reset_playback_timing_state(long stage);
   bool stitching_calibration_blocks_playback_accounting() const;
   uint64_t initial_pipeline_position_ns(const HmApp* app_ctx) const;
-  static int get_source_id_from_coordinates(float x_rel, float y_rel, AppCtx* app_ctx);
-  static gpointer nvds_x_event_thread_static(gpointer data);
-  gpointer nvds_x_event_thread();
   static gboolean overlay_graphics_static(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
   gboolean overlay_graphics(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
   static void observe_processed_output_static(AppCtx* app_ctx, const GstBuffer* buf, const NvDsBatchMeta* batch_meta);
@@ -333,7 +322,7 @@ class PipelineApplication {
  private:
   // std::vector<std::unique_ptr<HmApp>> app_ctx_;
   std::map<long, std::vector<std::shared_ptr<HmApp>>> stage_app_contexts_;
-  std::map<long, std::map</*instance_number=*/int, Window>> stage_windows_;
+  std::map<long, std::map</*instance_number=*/int, guintptr>> stage_windows_;
   std::set<unsigned> checked_detector_gpus_;
   std::set<AppCtx*> one_pass_calibration_contexts_;
 
@@ -380,18 +369,13 @@ class PipelineApplication {
   gint int8_sample_count_{64};
   gint int8_sample_width_{1984};
   gint int8_sample_height_{736};
-  std::unique_ptr<hm::pipeline::Int8FrameSampler> int8_frame_sampler_;
+  std::unique_ptr<hm::application::FrameSampler> int8_frame_sampler_;
   bool player_scan_clean_completion_{false};
   volatile sig_atomic_t player_scan_interrupted_{false};
   std::vector<guint64> source_render_window_ids_;
   std::map<std::string, guint64> ui_preview_window_ids_;
   std::string initial_ui_preview_channel_{"program"};
-  struct UiPreviewChannel {
-    GstElement* ingress_isolation{nullptr};
-    GstElement* isolation{nullptr};
-    GstElement* sink{nullptr};
-  };
-  std::map<std::string, UiPreviewChannel> ui_preview_channels_;
+  std::map<std::string, hm::application::PreviewChannel> ui_preview_channels_;
   hm::preview::RouteOwner preview_routes_;
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;
@@ -472,10 +456,9 @@ class PipelineApplication {
   std::chrono::steady_clock::time_point timed_run_last_progress_wall_;
   uint64_t timed_run_last_progress_ns_{GST_CLOCK_TIME_NONE};
   std::atomic<bool> timed_run_stop_requested_{false};
-  // Display / event loop
-  Display* display_ ABSL_GUARDED_BY(disp_lock_){nullptr};
-  GThread* x_event_thread_;
-  absl::Mutex disp_lock_;
+  // The preview and the windows, as the backend has them (ApplicationPreview.h). It holds what the
+  // windows need: the display, their event thread and the lock the two share were members here.
+  std::unique_ptr<hm::application::Preview> preview_;
   guint rrow_, rcol_, rcfg_;
   gboolean rrowsel_, selecting_;
   std::unique_ptr<std::thread> editor_thread_;
