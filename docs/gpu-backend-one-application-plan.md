@@ -7864,9 +7864,9 @@ returned the variable. On NVIDIA both give the same pointer.
 
 **What moved.** By tokens, with comments left out and strings kept, the six
 sources differ from their base in 14 places, 6 `#include` lines and 8 names,
-and they are the same tokens at the same places on the four bases.
+and they are the same tokens at the same places on the five bases.
 
-| At master `4a5e6a05d` | Its tokens | At `522a61ef8` | Its tokens |
+| At master `4a5e6a05d` | Its tokens | At `6c0867b7b` | Its tokens |
 | --- | --- | --- | --- |
 | `deepstream_app.cpp:2055` | `NVDS_ELEM_STREAM_DEMUX` | `:2056` | `hm::factories::SourceBatchDemux()` |
 | `deepstream_app.cpp:2168` | `NVDS_ELEM_STREAM_DEMUX` | `:2169` | `hm::factories::SourceBatchDemux()` |
@@ -8117,29 +8117,29 @@ three, of an edit or of none, could open that device. None was traced.
   times under them. The Jetson's build, launches, sessions and graphs are of
   the fourth pair. The unit's two commits after it, `4c2d1f27d` and
   `6a5b57c82`, change tests and two comments. The new test,
-  `render_window_sink_test`, was queued on the Jetson when this was written,
-  to be built and run three times at `4c2d1f27d`, which is the fourth pair's
-  head with that commit, in the board's builds' turn and with no display in
-  its environment; https://github.com/cjolivier01/HockeyMONStream/pull/751
-  has what came of it in its description. The launch test was not run there
-  again: one of its launches is under a render sink, which no launch of this
-  work on that board has been since the fourth pair's runs. What the two
-  commits change in it is nothing on that board: the branch that is gone was
-  never reached there, where the device gives the encoder its limits, and
-  the expectations that stay are the ones that ran at the fourth pair.
+  `render_window_sink_test`, was built and run natively on the Jetson at
+  `4c2d1f27d`, which is the fourth pair's head with that commit: it passes
+  three times of three, with no display in its environment. The launch test
+  was not run there again: one of its launches is under a render sink, which
+  no launch of this work on that board has been since the fourth pair's
+  runs. What the two commits change in it is nothing on that board: the
+  branch that is gone was never reached there, where the device gives the
+  encoder its limits, and the expectations that stay are the ones that ran
+  at the fourth pair.
 - *The manual tests and programs on the Jetson.* On x86-64 17 of the 18 that
   reach a changed file were built at both commits and compared, and one,
   `configurator_scoreboard_uri_test`, links at neither. On the Jetson they
   were not built.
 
-**Measure.** The base moved three times while the gate ran and once more
-after the unit's first review round, so there are five pairs of commits. The
-first is what the GPU runs on the RTX 4090 measured: the base `e70cf2006`,
-which is unit 11's head of that morning, `8c8d15ddc`, with master
-`044779980`, against the unit's commits on it: `f83f30c75` is the cut with
-its tests; `c57b82578` changes one function of the launch test and nothing a
-build compiles; `55d13e2ec` adds comments to the header and to the three
-tests that define their own entry; `629414c19` makes two tests fail as
+**Measure.** The base moved three times while the gate ran and twice more
+after the unit's first review round. The gate's measures are of five pairs
+of commits; a sixth merge, the second after the round, has a shorter list of
+its own. The first is what the GPU runs on the RTX 4090 measured: the base
+`e70cf2006`, which is unit 11's head of that morning, `8c8d15ddc`, with
+master `044779980`, against the unit's commits on it: `f83f30c75` is the cut
+with its tests; `c57b82578` changes one function of the launch test and
+nothing a build compiles; `55d13e2ec` adds comments to the header and to the
+three tests that define their own entry; `629414c19` makes two tests fail as
 checks where they ended otherwise. Unit 11's head then moved, to
 `3c368da17`, with master `f62785010` in it, and `57f6b5941` merges it: the
 second pair is `3c368da17` against `57f6b5941`. Unit 11 was then merged, and
@@ -8152,10 +8152,14 @@ tests, launches, sessions and graphs are of it. The unit is one patch on the
 four bases, by `git patch-id`. After that round `4c2d1f27d` adds a test,
 takes a branch out of the launch test and rewords two comments, and
 `6c0867b7b` merges master `4a5e6a05d`, which holds units 12, 13 and 14 of
-the plan by then: the fifth pair, master against `6c0867b7b`, is the pull
-request's, and "The last merge of master" below has what was measured at it.
-`6a5b57c82` after it is two lines of the launch test's head. The head adds
-these documents. Each line below names its commits.
+the plan by then: the fifth pair, master against `6c0867b7b`, is the last
+the gate measured whole, and "The first merge of master after the unit's
+first review round" below has what was measured at it. `6a5b57c82` after it
+is two lines of the launch test's head, and `cbb0a25ff` the documents as
+they stood then. Master then moved once more under a line this unit changed,
+and `4e97f0975` merges master `8e704dbf2`: "The second merge" below has the
+conflict and what was run at it. The head adds these documents. Each line
+below names its commits.
 
 - *Built, x86-64* (`bazelisk build --config=opt --cpu=k8 //...
   //src/apps/hstream-cli:configurator_guard`, on ripper): a base from
@@ -8277,23 +8281,23 @@ these documents. Each line below names its commits.
   `//scripts:install_scoreboard_layouts_test` runs out of time in the head's
   suite and alone passes 3 times of 3 and 3 times of 3. The unit's six tests
   pass three times of three at `c57b82578` there, and once on ripper. Second
-  pair, with this unit's GPU holds and other units' beside it: 434 pass, 8
-  are skipped and 1 fails at the base; 436 pass, 8 are skipped and 2 fail at
-  the head. Three tests end otherwise at its two commits:
-  `stitching_experiment_dialog_test` fails in the base's suite,
-  `hstream_ui_test` and `scoreboard_selector_test` in the head's. Third
-  pair, master `1f0578aa7` and `58419e7ba`, each in a clone of its own: 435
-  pass, 8 are skipped and 0 fail at the base; 437 pass, 8 are skipped and 1
-  fail at the head, and by id one test ends otherwise at the two:
-  `dsfieldmask_load_existing_mask_test` passes in the base's suite and fails
-  in the head's, where three authorizations it writes while a mask is read
-  end in `Transaction recovery root changed while synchronizing its protocol
-  marker`. Its program is the same bytes at the two commits, and alone it
-  passes 5 times of 5 at master and 5 times of 5 at the merge. The three of
-  the second pair were then run alone at the third, three times each:
-  `hstream_ui_test` passes 3 times of 3 at master and 3 times of 3 at the
-  merge, `stitching_experiment_dialog_test` 3 times of 3 and 3 times of 3,
-  `scoreboard_selector_test` 3 times of 3 and 3 times of 3. Fourth pair,
+  pair, on a loaded host, at a one-minute load of 6.41 when the base's suite
+  began and 8.42 when the head's did: 434 pass, 8 are skipped and 1 fails at
+  the base; 436 pass, 8 are skipped and 2 fail at the head. Three tests end
+  otherwise at its two commits: `stitching_experiment_dialog_test` fails in
+  the base's suite, `hstream_ui_test` and `scoreboard_selector_test` in the
+  head's. Third pair, master `1f0578aa7` and `58419e7ba`, each in a clone of
+  its own: 435 pass, 8 are skipped and 0 fail at the base; 437 pass, 8 are
+  skipped and 1 fail at the head, and by id one test ends otherwise at the
+  two: `dsfieldmask_load_existing_mask_test` passes in the base's suite and
+  fails in the head's, where three authorizations it writes while a mask is
+  read end in `Transaction recovery root changed while synchronizing its
+  protocol marker`. Its program is the same bytes at the two commits, and
+  alone it passes 5 times of 5 at master and 5 times of 5 at the merge. The
+  three of the second pair were then run alone at the third, three times
+  each: `hstream_ui_test` passes 3 times of 3 at master and 3 times of 3 at
+  the merge, `stitching_experiment_dialog_test` 3 times of 3 and 3 times of
+  3, `scoreboard_selector_test` 3 times of 3 and 3 times of 3. Fourth pair,
   master `3ef00cd88` and `522a61ef8`: 442 pass, 8 are skipped and 0 fail at
   the base; 444 pass, 8 are skipped and 1 fails at the head, and by id one
   test ends otherwise at the two: `hstream_ui_test` passes in the base's
@@ -8388,34 +8392,34 @@ these documents. Each line below names its commits.
 - *Sessions* (`scripts/session_comparison.py record` and `compare`), with
   the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
-  `e53f104c1`, which is in review; the recordings are made again with the
-  tool as merged, as a check after the merge. Four sessions, ten recordings
-  a side on the RTX 4090, the base's program and `c57b82578`'s as that host
-  built them: `bounded-run`, `archive`, `keys` and `seek`. The tool's
-  `compare` of base against head: of 80 recordings 77 ran to their end and
-  are equal, 3 differ and 0 are set aside. `bounded-run`, `keys` and `seek`
-  are equal, 20 recordings each. The 3 that differ are `archive` recordings,
-  one of the base's ten and two of the head's, and each differs from the 17
-  others in the place of one record among the same 68:
-  `HSTREAM_ARCHIVE_BITRATE` comes after `Pipeline running` in them and
-  before it in the others. The tool has no lane for that record. Its page
-  settles an order that no lane allows by the base's own recordings, and the
-  base's ten show both orders: the head's two are no difference of the
-  head's. The application's whole output, every recording, with numbers,
-  times, addresses, paths and the progress line's bar replaced, has 8 lines
-  that only one side prints. Six are progress lines of single base
-  recordings: one recording of `bounded-run` and one of `archive` print a
-  second progress record, as a terminal line and as a record, where the
-  other nineteen of their session print one, and a `**PERF` line is cut
-  short in one recording of `archive` and in one of `keys`. One is
-  GStreamer's assertion in `gst_segment_clip`, in one head recording of
-  `bounded-run`; two base and two head recordings of `seek` print it too.
-  The last is in two head recordings of `keys`: the Pipeline tab's graph
-  record with the two cameras' video decoders numbered the other way round.
-  Those numbers are GStreamer's, given in the order the decoders appear:
-  over the 20 recordings the record has three texts, the first in 8 of the
-  base's and 7 of the head's, and they differ in those names alone. That
-  record names the factory of each of its 86 nodes, the same at both:
+  `e53f104c1`, which was in review when they were recorded and is on master
+  since December 27; the recordings are made again with the tool as merged,
+  after this unit's merge. Four sessions, ten recordings a side on the RTX
+  4090, the base's program and `c57b82578`'s as that host built them:
+  `bounded-run`, `archive`, `keys` and `seek`. The tool's `compare` of base
+  against head: of 80 recordings 77 ran to their end and are equal, 3 differ
+  and 0 are set aside. `bounded-run`, `keys` and `seek` are equal, 20
+  recordings each. The 3 that differ are `archive` recordings, one of the
+  base's ten and two of the head's, and each differs from the 17 others in
+  the place of one record among the same 68: `HSTREAM_ARCHIVE_BITRATE` comes
+  after `Pipeline running` in them and before it in the others. The tool has
+  no lane for that record. Its page settles an order that no lane allows by
+  the base's own recordings, and the base's ten show both orders: the head's
+  two are no difference of the head's. The application's whole output, every
+  recording, with numbers, times, addresses, paths and the progress line's
+  bar replaced, has 8 lines that only one side prints. Six are progress
+  lines of single base recordings: one recording of `bounded-run` and one of
+  `archive` print a second progress record, as a terminal line and as a
+  record, where the other nineteen of their session print one, and a
+  `**PERF` line is cut short in one recording of `archive` and in one of
+  `keys`. One is GStreamer's assertion in `gst_segment_clip`, in one head
+  recording of `bounded-run`; two base and two head recordings of `seek`
+  print it too. The last is in two head recordings of `keys`: the Pipeline
+  tab's graph record with the two cameras' video decoders numbered the other
+  way round. Those numbers are GStreamer's, given in the order the decoders
+  appear: over the 20 recordings the record has three texts, the first in 8
+  of the base's and 7 of the head's, and they differ in those names alone.
+  That record names the factory of each of its 86 nodes, the same at both:
   `hstreambatchdemux` once, `dsfieldmask` once, `nvvideoconvert` six times.
   Of what the tool's normal form reads as any value: each of the 40
   recordings of `bounded-run` and `archive` has a horizon of five seconds,
@@ -8534,9 +8538,9 @@ these documents. Each line below names its commits.
   which the sink is asked for and stands in the graph as built with no
   display opened, and the two sessions recorded there. Neither a reference
   run nor an archive is made on the Jetson.
-- *The last merge of master*, after the unit's first review round: master
-  `4a5e6a05d` against `6c0867b7b`. The round's commit before it,
-  `4c2d1f27d`, is tests and comments: it adds `render_window_sink_test`,
+- *The first merge of master after the unit's first review round*: master
+  `4a5e6a05d` against `6c0867b7b`, the fifth pair. The round's commit before
+  it, `4c2d1f27d`, is tests and comments: it adds `render_window_sink_test`,
   takes a branch out of the launch test, and rewords the first comment of
   `DeepStreamFactoryTable.cpp` and one of the launch test's. Of the 16 files
   of the fourth pair's patch 13 are that patch here, file by file;
@@ -8575,43 +8579,70 @@ these documents. Each line below names its commits.
   pass, 8 are skipped and 1 fails at the merge. By id one test ends
   otherwise at the two: `hstream_ui_test` passes in the base's suite and
   fails in the head's, and the four more of the merge are the unit's new
-  tests. It fails at a check of `test_pipeline_buttons` that waits a bounded
-  time for a rejected rotation's authorization to be published and unwound,
-  `Pipeline exit during rejection rollback must unwind restored predecessor
-  authority`: its own line of state says that the authorization was not
-  published and that the window's worker was still pending when the wait
-  ended. It failed at another bounded wait of the same case, `Completed live
-  rotation authorization must not block the UI on the game config
-  transaction`, in the second and the fourth pair's suites at the merge, and
-  in no suite at a base. Its link line names the new library and three
-  shared objects that hold an edited object, and no object or archive that
-  differs: the edited code is in its process and nothing shows it running
-  there. Each edited statement calls the table, and in the second set of
-  measures, made independently at the fourth pair, a run of the test under a
-  preloaded library that logs the table's calls made none in its 426
-  processes (`job-uishim-monster.out`). Alone it passed 3 times of 3 at
-  master and 3 times of 3 at the merge of the fourth pair, and twice a side
-  in turn in the second set (`ui-monster-ui-b1-1.log` to
-  `ui-monster-ui-p1-2.log`). When this was written it was running alone
-  again at this pair, in turn, three times a side;
-  https://github.com/cjolivier01/HockeyMONStream/pull/751 has what came of
-  it in its description. The unit's seven tests pass ten times of ten at
-  `6c0867b7b` there, and ten times of ten at `6a5b57c82`, which adds two
-  lines to the launch test's head and nothing else. *ROCm*, rocky, master
-  and then the merge in one clone and one root with no cache: 8,763 of the
-  base's 8,788 outputs are the same bytes, 25 differ, by the fourth pair's
-  names, and 1 is new; the 40 programs and the 14 shared objects that are
-  linked as a program is are the same bytes; the command line of each of the
-  1,656 compile actions is the base's; of 1,394 rules a ROCm build has 1,064
-  and leaves out 330 as NVIDIA-only; the three tests pass. *The Jetson* was
-  not asked again for the merge. Master's 74 paths since the fourth pair's
-  master include five of the unit's files,
-  `src/apps/apps-common/BUILD.bazel`, `src/apps/hstream-cli/BUILD.bazel`,
-  `PipelineApp.cpp`, `configurator.cpp` and `deepstream_app.cpp`, and none
-  of the six files the unit adds, so its build, launches, sessions and
-  graphs stand as the fourth pair's. One thing is built and run there after
-  it, the new test, at the round's commit on the fourth pair's head: "What
-  no check holds" says where that stands.
+  tests. It fails there at a check that waits a bounded time;
+  "`hstream_ui_test`" below has every run of it and what was measured. The
+  unit's seven tests pass ten times of ten at `6c0867b7b` there, and ten
+  times of ten at `6a5b57c82`, which adds two lines to the launch test's
+  head and nothing else. *ROCm*, rocky, master and then the merge in one
+  clone and one root with no cache: 8,763 of the base's 8,788 outputs are
+  the same bytes, 25 differ, by the fourth pair's names, and 1 is new; the
+  40 programs and the 14 shared objects that are linked as a program is are
+  the same bytes; the command line of each of the 1,656 compile actions is
+  the base's; of 1,394 rules a ROCm build has 1,064 and leaves out 330 as
+  NVIDIA-only; the three tests pass. *The Jetson* was not asked again for
+  the merge. Master's 74 paths since the fourth pair's master include five
+  of the unit's files, `src/apps/apps-common/BUILD.bazel`,
+  `src/apps/hstream-cli/BUILD.bazel`, `PipelineApp.cpp`, `configurator.cpp`
+  and `deepstream_app.cpp`, and none of the six files the unit adds, so its
+  build, launches, sessions and graphs stand as the fourth pair's. One thing
+  was built and run there after it: the new test, at the round's commit on
+  the fourth pair's head, where it passes three times of three.
+- *The second merge*, of master `8e704dbf2`, in `4e97f0975`. Master had
+  moved by 29 paths (https://github.com/cjolivier01/HockeyMONStream/pull/744
+  and https://github.com/cjolivier01/HockeyMONStream/pull/745), among them
+  `PipelineApp.cpp`, where it adds 15 lines and none is this unit's, and a
+  new test rule in `src/apps/apps-common/BUILD.bazel`. One path conflicts,
+  `AGENTS.md`: master changed the paragraph on `WebPreviewTarget.*` and this
+  branch the line after it, where it dated two counts. The merge has
+  master's line and the branch's line, each whole; of the 3,066 paths of its
+  tree the other 3,065 are what `git merge-tree` writes. The gate's measures
+  above stay the fifth pair's. At this merge these were run, at the merge
+  alone where no base is named. *ROCm*, rocky: `//...` and the streaming
+  launcher build; of 1,398 rules a ROCm build has 1,066 and leaves out 332
+  as NVIDIA-only; of that build's 470 tests 386 pass and 84 are skipped.
+  *x86-64*, ripper: `//...` with the 19 manual rules that reach a file of
+  the unit's, the first base's 18 and `sample_features_in_guard_test`,
+  builds 1,120 of 1,121 targets; the one is
+  `configurator_scoreboard_uri_test`, which links at neither commit of the
+  first pair either, with the same message, an undefined
+  `nppiResize_8u_C4R_Ctx`. The seven sources without optimisation and with
+  `__LINE__` fixed, master against the merge: 20,263 of master's 20,269
+  functions have the same instructions, the six that differ are the fifth
+  pair's by name, and the six that are new are the table's. Of 1,398 rules a
+  CUDA build has 1,240 and leaves out 157 as AMD-only and 1 by a constraint
+  of its own. Six of the unit's seven tests pass ten times of ten there; the
+  seventh, `factory_table_launch_test`, starts the application, which
+  reaches a GPU, and passes ten times of ten on the RTX 4090's host. Of the
+  14 test rules that name a file of master's change among their own inputs,
+  7 reach a source or the header of the unit's: the six that are not manual
+  pass at the merge (`browser_session_application_test`,
+  `configurator_scoreboard_test`, `deepstream_sample_features_test`,
+  `pipeline_graceful_stop_test`, `plugin_property_yaml_parser_test`,
+  `sample_feature_hooks_test`), and the manual one is the test that does not
+  link. *The CUDA suite*, once, at the merge, on the RTX 4090's host: of 470
+  tests 462 pass and 8 are skipped, and none fails; `hstream_ui_test` passes
+  in it. Against the fifth pair's suite at its merge it has 2 more tests,
+  master's `web_preview_target_resume_test` and
+  `runtime_worker_storage_test`, and one test ends otherwise,
+  `hstream_ui_test`, which failed there. No reference run and no sessions
+  were made again: what is said of them above stands, as of `6c0867b7b`.
+  Nothing was built or run on *the Jetson* at this merge.
+  `docs/gpu-backend-provenance.md` is made again by its script at this
+  merge: one count of the merged file changes, the lines of
+  `PipelineApp.cpp`, by the 15 lines master added there without making the
+  report again; by its script the report differs between master and the
+  merge in 3 counts, each by the one `#include` line the unit adds to a
+  file.
 - *What shows what.* That the application does what it did: the unoptimised
   comparison, the suite, the sessions, the graphs and the launches. That it
   is as fast: the reference run and the start-up's steps, both in turn.
@@ -8630,8 +8661,151 @@ these documents. Each line below names its commits.
   closing braces and three statements that write a string to `std::cerr` or
   `std::cout`: lines that any such program has. The two sources of the seam
   hold no line of a release's text, and none of the three carries NVIDIA's
-  notice. `docs/gpu-backend-provenance.md` is made again by its script:
-  against master's report three line counts are one higher.
+  notice. `docs/gpu-backend-provenance.md` is made again by its script: by
+  the script 3 line counts are one higher at the second merge than at master
+  `8e704dbf2`, and "The second merge" has the one count that the merged file
+  had short.
+
+**`hstream_ui_test`.** The desktop's test did not pass in 5 of this gate's
+19 whole runs of it at a merge of this unit, and passed in each of 20 at a
+base. By what was measured nothing of this change runs in that test, and the
+test fails about one run in ten on that host in any tree.
+
+*The runs.* At a merge: 3 of 6 suites and 2 of 13 runs alone did not pass.
+At a base: 5 suites and 15 runs alone, and each passed. If the two sides
+failed alike, a split this far to one side would have a chance of 0.020
+(Fisher's exact test, one-sided). The 5 failures are at four checks, and
+each of the four follows a wait of a bounded time or one pass of the event
+loop: `Completed live rotation authorization must not block the UI on the
+game config transaction` in the second and the fourth pair's suites;
+`Pipeline exit during rejection rollback must unwind restored predecessor
+authority` in the fifth pair's suite; `Reset Controls during playback should
+restore every changed control on both previously tunable boxes`, of
+`test_camera_controls`, in the first of three runs alone in turn at the
+fifth pair; and `A real double-click on a ready GPU preview should focus it
+across the HStream app area` in one of the eight runs below. In each of the
+two runs that failed alone the window is late once, at that step. The reset
+of the camera's controls begins 307 ms after the acknowledgement before it
+and is staged in 571 ms, where the 15 kept logs that pass the step have 7 to
+11 and 265 to 315 ms; the check gives the runner 50 polls of 10 ms, and they
+are over before the reset is handed to it. And the window logs its focus
+mode 53 ms after the runner's echo, where the 18 other kept logs have 13 to
+17 ms. Up to its failure each of those two logs has the lines of a passing
+run, text for text.
+
+*Eight runs with what is not the commit made equal or crossed*: the fifth
+pair's master and merge, alone, one at a time and in turn, the order
+alternating, in two clones whose names have one length, each side twice in
+each. In the table, load is the one-minute load over the whole run and
+pressure the highest share of ten seconds in which some task waited for I/O,
+in percent (a sampler's line every five seconds). Before, reset, sent and
+live are the camera step's times in ms: from the acknowledgement before the
+reset to the reset's first line, then to its last staged line, then to the
+runner's first echo, then to its last answer. The order is the one in which
+the runner is handed the tracker's and the rotation's groups after the
+tone's. Late is how many of a thousand steps between two of the window's own
+log lines take 30 ms or more over that step's median across the kept logs,
+of about 12,307 steps a run.
+
+| Run | Side, clone | Result | Load | Pressure | Before | Reset | Sent | Live | Order | Late |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| q1b | master, `uiA` | passed, 513.6 s | 1.8 to 9.5 | 28.6 | 10 | 298 | 36 | 107 | tracker, rotation | 7.9 |
+| q1m | the merge, `uiB` | passed, 519.3 s | 2.2 to 5.7 | 10.1 | 7 | 273 | 171 | 238 | rotation, tracker | 14.6 |
+| q2m | the merge, `uiB` | passed, 505.9 s | 2.3 to 3.6 | 16.2 | 8 | 270 | 33 | 110 | tracker, rotation | 6.7 |
+| q2b | master, `uiA` | passed, 507.8 s | 2.6 to 5.1 | 4.2 | 7 | 283 | 35 | 171 | tracker, rotation | 7.2 |
+| q3b | master, `uiB` | passed, 585.0 s | 3.1 to 7.7 | 59.8 | 7 | 288 | 177 | 244 | rotation, tracker | 14.4 |
+| q3m | the merge, `uiA` | FAILED, 306.9 s | 2.5 to 4.8 | 1.3 | fails before the step | | | |  | 7.6 |
+| q4m | the merge, `uiA` | passed, 509.3 s | 1.9 to 4.4 | 2.1 | 7 | 267 | 177 | 246 | rotation, tracker | 10.2 |
+| q4b | master, `uiB` | passed, 509.7 s | 2.4 to 3.9 | 7.5 | 11 | 282 | 27 | 98 | tracker, rotation | 10.1 |
+
+Nothing in the runs that pass separates the sides. The camera step has two
+shapes at both: the tracker's group before the rotation's in 3 of master's
+runs and 1 of the merge's that reach it, and the rotation's first in 1 and
+2, with the runner's first echo then near 175 ms where it is near 30. The
+window is late at 9.9 of a thousand steps at master and at 9.8 at the merge,
+on average; the run that failed is among the least late. The runs that pass
+take 513.6, 507.8, 585.0, 509.7 s at master and 519.3, 505.9, 509.3 s at the
+merge.
+
+*A second set, made independently.* At the fourth pair, a suite and two runs
+alone a side and one run at the merge under a library that logs the table's
+calls: 4 of 4 pass at the merge and 3 of 3 at the base. Then four runs alone
+a side, the fifth pair's master and `cbb0a25ff`, in turn
+(`job-uq-monster.out`): the head's four pass, in 516.3, 508.4, 513.1 and
+505.8 s, and of master's four three pass, in 516.8, 508.4 and 584.1 s, and
+one does not: its own log's last line is 322 s after its first, and the run
+is ended after 1,092.7 s. So a run alone has failed at a base too. With both
+sets, 5 of 27 whole runs did not pass at a merge and 1 of 27 at a base; by
+the same test that is 0.096.
+
+*In trees that do not hold this change*, on the same host, counted from the
+Bazel logs that the plan's other units kept of their own gates (counted
+2026-12-27 04:28 PST): from December 25, 16:00 PST, 67 runs of the test
+passed and 7 did not, of 74; 5 of the 58 in suites and 2 of the 16 alone.
+Before that hour 35 of 35 passed.
+
+*What of the change runs in the test.* This was measured in the second set,
+whose files are named here. The test starts no application: in a whole run
+at `cbb0a25ff` under a preloaded library that writes a line as each process
+loads it (`job-uishim2-ripper.out`; the run passes, in 810 s), 472 processes
+load it, under 12 names: the test's stand-in runner, the process guard and
+small tools, and no `hstream-cli`. The same library counts the calls of the
+table's six functions: none, in any of those processes. Every statement the
+unit edited is a call of the table, so no edited statement ran. Of the 548
+files those processes map as code or execute, three shared objects have
+other bytes at master than at the head, `libdeepstream_apps_bins.so`,
+`libdeepstream_apps_common.so` and `libplayer_analytics_bin.so`, and the
+head alone has the table's library (`mech-cmp2.txt`). The test's program
+differs too, by the one library more it names: of its 3,235 functions 3,222
+have the same instructions, and the other 13 differ in the address of a slot
+of the dynamic section and nothing else (`mech-cmp-program.txt`). In the
+three objects 3 of 44, 12 of 215 and 1 of 52 functions differ as linked:
+three hold a call of the table, two read or write the converter's variable,
+which the unit moved, at its new address, six differ in line numbers alone
+and five in the place of a jump table. From what the processes map, three of
+those 16 can be entered at all, on one chain: `create_multi_source_bin`,
+`video_converter_element_name()`, `default_video_converter_element_name()`,
+which ends in `hm::factories::DefaultVideoConverter()`; nothing the
+processes map names any of the others (`mech-reach-head.txt`). The chain's
+end was never called in the whole run above. And under gdb, with a
+breakpoint on each of the 357 function symbols of the four shared objects,
+set once they are loaded, the first 448 s of a run at the head enter 16 of
+them: the C runtime's finalisers, 12, and 4 destructors of library
+templates, which are the same instructions at both sides
+(`job-lane-ripper.out`). This gate compared the three edited sources'
+objects as shipped on the RTX 4090's host, master `8e704dbf2` against the
+second merge: 96 of 105 functions have the same instructions, 9 differ and
+the 6 new ones are the table's. Its own count under gdb did not finish and
+is no measurement: its breakpoints were set by name, a name of GCC's local
+copies of library templates is in many of the test's objects, and the
+debugger stopped the test's process at those all through its start; the run
+was ended by hand before the test's first line.
+
+*The loader.* The test's program has 520 shared objects at master and 521 at
+the merge. Over 1,000 starts a side in turn that end at `main`'s first
+check, a start of the merge's program takes 1.400 million cycles more in the
+loader at the median of the differences, 0.34 ms, once a run (their
+quartiles are -7.955 and +10.723 million, and the merge is the higher in 545
+of the 1,000); the table's library alone costs a process that loads nothing
+else 19.9 thousand cycles.
+
+*Two more whole runs at master*, `8e704dbf2`, alone, in a clone that had
+never run the test: both pass, in 598.9 and 643.3 s, where the eight's
+passing runs take 505.9 to 585.0 s. The two builds that made the clones had
+just been written, and other jobs built on the host beside the runs: the
+highest I/O pressure over each run is 38.5 and 71.7, the load 3.3 to 11.8
+and 4.0 to 12.7, and the window is late at 32.4 and 37.2 of a thousand
+steps, where the eight have 6.7 to 14.6. So a window that is late at more
+than twice as many steps as in any of the eight still passes: a run fails
+when one late step falls on one of the bounded waits. What the disk does to
+the test's bounded waits was not measured call by call. A tracer on the
+stand-in runner ends the test: under `strace -f` it stops at its
+stop-protocol checks after 19 s, twice of two, and those two are no runs of
+the test.
+
+The test's verdict hangs on waits of half a second and of one second that a
+late window misses, in any tree. It goes to the owner as a test that fails
+about one run in ten on that host.
 
 **The gate under ROCm.** The plan's row for this unit says "AMD gate: None",
 and the row stays as the plan had it. It does not hold for two of the seven
