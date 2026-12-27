@@ -232,8 +232,11 @@ which was split out of `deepstream_app.cpp`. In each case two lines name
 one base, as for the two bin builders. A third line names the bin
 builders' base, `deepstream_dsexample.c`:
 `src/apps/apps-common/deepstream_hmaudio_bin.cpp`, the builders of the
-audio branches, which left `deepstream_dsfieldmask.cpp`. `LICENSING.md`
-names each with its upstream path.
+audio branches, which left `deepstream_dsfieldmask.cpp`. And a third names
+`deepstream_app.c`: `src/apps/apps-common/DeepStreamApplicationSinks.cpp`,
+what the application asks of an instance's sinks, with the search for the
+latency probe's pad that left `deepstream_app.cpp`. `LICENSING.md` names
+each with its upstream path.
 
 The other two `rebuilt` lines are for configuration files:
 `configs/ds_hockey_app_config.yaml` and
@@ -581,10 +584,11 @@ another file's, so its counts depend on the files measured with it: with
 lines, and 278 when they were measured by themselves, before the plan's
 unit 21 moved the audio builders out of one of them. The script therefore
 always measures the files that `scripts/application_files.txt` lists, the
-70 sources the plan measured, the three sources that units of the plan have
+70 sources the plan measured, the four sources that units of the plan have
 added since, `DeepStreamBackendIdentity.cpp` of unit 12,
 `DeepStreamSampleFeatures.cpp`, which unit 13 split out of one of the 70,
-and `deepstream_hmaudio_bin.cpp`, which unit 21 split out of another,
+and `deepstream_hmaudio_bin.cpp` and `DeepStreamApplicationSinks.cpp`,
+which unit 21 split out of two others,
 and the two structural configuration files, and prints the ones it is
 asked for, or all of them. A file named that the
 list lacks is measured beside them. The first lines of the output say how
