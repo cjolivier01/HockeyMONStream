@@ -14,9 +14,12 @@ exports_files([
 # read them. PipelineApp.cpp is exported above, to every package.
 # DeepStreamBackendIdentity.cpp holds statements that left PipelineApp.cpp
 # and is recorded with the same base.
+# DeepStreamSampleFeatures.cpp holds what left deepstream_app.cpp for NVIDIA's
+# side of the sample features' seam, and is built on the same file.
 exports_files(
     [
         "DeepStreamBackendIdentity.cpp",
+        "DeepStreamSampleFeatures.cpp",
         "deepstream_app.cpp",
     ],
     visibility = ["//third_party/deepstream:__pkg__"],
@@ -52,6 +55,16 @@ HSTREAM_CLI_COPTS = [
     "-x",
     "c++",
     "-std=c++17",
+]
+
+# deepstream_app.cpp with NVIDIA's side of the sample features' seam, for a test of NVIDIA's that
+# names its sources: nothing in the first names the second, so a program links without it and its
+# hooks then do nothing. The application takes both from HSTREAM_CLI_SRCS. A test that is to have
+# what the application has takes both from here, and deepstream_sample_features_test, which is
+# one of them, fails when the side leaves this list.
+HSTREAM_DEEPSTREAM_APP_SRCS = [
+    "DeepStreamSampleFeatures.cpp",
+    "deepstream_app.cpp",
 ]
 
 HSTREAM_CLI_LINKOPTS = [
@@ -606,15 +619,125 @@ cc_test(
     name = "pipeline_graceful_stop_test",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-        "PipelineGracefulStopTest.cpp",
-        "deepstream_app.cpp",
+    srcs = ["PipelineGracefulStopTest.cpp"] + HSTREAM_DEEPSTREAM_APP_SRCS + [
         "PreviewQueueTask.cpp",
         "configurator.cpp",
     ] + glob(["*.h"]),
     copts = HSTREAM_CLI_COPTS,
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = cuda_dependencies("pipeline_graceful_stop_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# The sample features' seam from deepstream_app.cpp's side, with NVIDIA's side left out: what a
+# build without the features does at each place, and where, in which order and with what each hook
+# is asked. It makes a pipeline of the installed SDK's elements and never starts it, and needs
+# no GPU.
+cc_test(
+    name = "sample_feature_hooks_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "SampleFeatureHooksTest.cpp",
+        "deepstream_app.cpp",
+        "PreviewQueueTask.cpp",
+        "configurator.cpp",
+    ] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("sample_feature_hooks_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# A stand-in for a protocol adaptor of the SDK's message broker library, which
+# deepstream_sample_features_test names where a configuration names libnvds_kafka_proto.so: it
+# reaches no broker and writes down what it was asked.
+cc_binary(
+    name = "libstand_in_message_adaptor.so",
+    testonly = True,
+    linkshared = True,
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["StandInMessageAdaptorTest.cpp"],
+)
+
+# NVIDIA's side of the sample features' seam with deepstream_app.cpp, as the NVIDIA application
+# links them: that the side registers itself, and each branch of its eight hooks, on the SDK's
+# own messages and elements and the stand-in adaptor. Nothing is started, and it needs no GPU.
+# The link hands the g_free() calls of the sources compiled here to the test, which sees by them
+# what the code under test frees: the sources are compiled as the application compiles them.
+cc_test(
+    name = "deepstream_sample_features_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamSampleFeaturesTest.cpp"] + HSTREAM_DEEPSTREAM_APP_SRCS + [
+        "PreviewQueueTask.cpp",
+        "configurator.cpp",
+    ] + glob(["*.h"]),
+    args = ["$(location :libstand_in_message_adaptor.so)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [":libstand_in_message_adaptor.so"],
+    linkopts = HSTREAM_CLI_LINKOPTS + ["-Wl,--wrap=g_free"],
+    deps = cuda_dependencies("deepstream_sample_features_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# The built hstream-cli holds NVIDIA's side of the sample features' seam: the application links
+# without DeepStreamSampleFeatures.cpp, and its hooks then do nothing in silence, which neither
+# test above would see, since both compile the sources themselves. Reads the program's symbols,
+# and those of pipeline_graceful_stop_test, which compiles deepstream_app.cpp by name and is to
+# have the side as the application has it.
+py_test(
+    name = "sample_features_in_program_test",
+    size = "small",
+    srcs = ["SampleFeaturesInProgramTest.py"],
+    main = "SampleFeaturesInProgramTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location :pipeline_graceful_stop_test)",
+    ],
+    data = [
+        ":hstream-cli",
+        ":pipeline_graceful_stop_test",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The same of configurator_guard, which links the application's sources with its own entry point.
+# Manual, as that program is.
+py_test(
+    name = "sample_features_in_guard_test",
+    size = "small",
+    srcs = ["SampleFeaturesInProgramTest.py"],
+    main = "SampleFeaturesInProgramTest.py",
+    args = ["$(location :configurator_guard)"],
+    data = [":configurator_guard"],
+    tags = ["manual", "nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# A program linked from pipeline_application_test_library holds the side however it is linked:
+# once as tests are linked by default, against the library's shared object, and once statically,
+# where an archive gives a link only the objects something names, and nothing names this one.
+cc_test(
+    name = "sample_features_in_library_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["SampleFeaturesInLibraryTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+cc_test(
+    name = "sample_features_in_static_library_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["SampleFeaturesInLibraryTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    linkstatic = True,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
 )
 
 cc_test(
@@ -713,12 +836,17 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The application's sources as a library, for tests that drive the application's classes. It is
+# linked whole: NVIDIA's side of the sample features' seam registers itself from a static object
+# that nothing names, and a static link takes from an archive only what something names.
+# sample_features_in_library_test and sample_features_in_static_library_test hold that.
 cc_library(
     name = "pipeline_application_test_library",
     tags = ["nvidia-only"],
     testonly = True,
     srcs = HSTREAM_CLI_SRCS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_PIPELINE_APPLICATION_LIBRARY"],
+    alwayslink = True,
     linkopts = HSTREAM_CLI_LINKOPTS,
     target_compatible_with = NVIDIA_ONLY,
     deps = HSTREAM_CLI_DEPS,

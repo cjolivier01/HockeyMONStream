@@ -36,6 +36,16 @@ inline std::string Suffix(const std::string& value) {
   return label.empty() ? std::string() : "--" + label;
 }
 
+// The label a run that planned its camera publishes under: `lookahead`, ahead of the run's own label where it
+// has one. A label that is `lookahead` or begins with `lookahead_` is left as it is. The run's own label fits its
+// 64 characters; the word and its separator come on top of them.
+inline std::string Planned(const std::string& value) {
+  const auto label = Normalize(value);
+  if (label == "lookahead" || label.rfind("lookahead_", 0) == 0)
+    return label;
+  return label.empty() ? "lookahead" : "lookahead_" + label;
+}
+
 inline std::filesystem::path WorkingPath(const std::filesystem::path& path, const std::string& value) {
   const auto suffix = Suffix(value);
   if (suffix.empty())
