@@ -371,32 +371,126 @@ bool kept_keyframe() {
   passed &= expect(
       monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(recovery.recovery) == Ask::kSet && requests() == 3,
       "The second frame admitted behind a kept keyframe that had not left did not ask again");
-  // A burst after the encoder was opened again: the first frame is served by
-  // the opening, the second waits for the IDR to come back, the IDR is kept,
-  // and the third, admitted before its last packet has left, waits too. Its
-  // last packet leaves, and nothing asks.
+  // A burst behind a recovery's own request (the IDR nobody lists answers
+  // the request the last frame made): the first frame sets the property, the
+  // second waits for the IDR to come back, the IDR is kept, and the third,
+  // admitted before its last packet has left, waits too. Its last packet
+  // leaves, and nothing asks.
+  encode(monitor, 98, true);
+  passed &= expect(monitor.SetPeer(3), "Cannot replace the peer again");
+  frame = identity("program", 1, 7);
+  const auto burst = monitor.Admit(&frame);
+  passed &= expect(
+      burst.force_keyframe && monitor.AskKeyframe(burst.recovery) == Ask::kSet && requests() == 4,
+      "A recovery's first frame did not make and count the request");
+  frame = identity("program", 1, 8);
+  passed &= expect(
+      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(burst.recovery) == Ask::kWait && requests() == 4,
+      "The frame behind a recovery's first asked before its IDR was back");
+  passed &= expect(encode(monitor, 7, true), "The recovery's IDR was not kept");
+  frame = identity("program", 1, 9);
+  passed &= expect(
+      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(burst.recovery) == Ask::kWait && requests() == 4,
+      "The third frame of a burst, admitted behind the kept IDR before its last packet had left, asked for a second "
+      "IDR: the frame that waited for the IDR to come back was counted against it");
+  frame = identity("program", 1, 10);
+  passed &= expect(
+      packet(monitor, 7) && !monitor.Admit(&frame).force_keyframe && requests() == 4,
+      "A frame admitted after the burst's IDR had left still needed a keyframe");
+  return passed;
+}
+
+// The burst a stream starts with. An opened encoder's first access unit is an
+// IDR whatever is asked, so the frames admitted before a unit is back all
+// wait, however many, and so does a receiver's report: nothing is set and one
+// IDR is made. Behind that IDR, once it is kept, one frame waits while its
+// packets leave and the second asks again, as behind any kept keyframe.
+bool opening_burst() {
+  using Ask = hm::preview::TransportMonitor::KeyframeAsk;
+  hm::preview::TransportMonitor monitor(8, 16, 8);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a preview that asks");
+  const auto requests = [&] { return monitor.counters().keyframe_requests; };
+  auto frame = identity("program", 1, 1);
+  const auto first = monitor.Admit(&frame);
+  passed &= expect(
+      first.force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kServed && requests() == 1,
+      "A stream's first frame set the property, or was not counted as asked");
+  for (std::uint64_t sequence = 2; sequence <= 4; ++sequence) {
+    frame = identity("program", 1, sequence);
+    passed &= expect(
+        monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kWait && requests() == 1,
+        "A frame behind an opened encoder's first submission asked before an access unit was back: the opening owes "
+        "that unit an IDR and has no request to lose");
+  }
+  passed &= expect(
+      !monitor.AskPictureKeyframe() && requests() == 1,
+      "A report asked while frames waited behind an opened encoder's first submission");
+  passed &= expect(encode(monitor, 1, true), "The stream's first IDR was not kept");
+  frame = identity("program", 1, 5);
+  passed &= expect(
+      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kWait && requests() == 1,
+      "The frame admitted behind the opening's kept IDR, before its last packet had left, asked for another");
+  frame = identity("program", 1, 6);
+  passed &= expect(
+      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kSet && requests() == 2,
+      "The second frame admitted behind the opening's kept IDR, which had not left, did not ask again");
+  // What ends the wait is the first access unit that can be read, whatever it
+  // is. A reopened encoder whose first unit is a delta: the frames behind the
+  // first wait for it, and the frame after it sets the property at once.
   passed &= expect(
       monitor.Select("", 2) && monitor.ResetMediaEpoch() && monitor.Select("program", 3),
       "Cannot reset the stopped preview");
   frame = identity("program", 3, 7);
-  const auto start = monitor.Admit(&frame);
+  const auto reopened = monitor.Admit(&frame);
   passed &= expect(
-      start.force_keyframe && monitor.AskKeyframe(start.recovery) == Ask::kServed && requests() == 4,
+      reopened.force_keyframe && monitor.AskKeyframe(reopened.recovery) == Ask::kServed && requests() == 3,
       "A reopened encoder's first frame set the property, or was not counted as asked");
-  frame = identity("program", 3, 8);
-  passed &= expect(
-      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(start.recovery) == Ask::kWait && requests() == 4,
-      "The frame behind a reopened encoder's first asked before its IDR was back");
-  passed &= expect(encode(monitor, 7, true), "The reopened encoder's first IDR was not kept");
-  frame = identity("program", 3, 9);
-  passed &= expect(
-      monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(start.recovery) == Ask::kWait && requests() == 4,
-      "The third frame of a burst, admitted behind the kept IDR before its last packet had left, asked for a second "
-      "IDR: the frame that waited for the IDR to come back was counted against it");
+  for (std::uint64_t sequence = 8; sequence <= 9; ++sequence) {
+    frame = identity("program", 3, sequence);
+    passed &= expect(
+        monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(reopened.recovery) == Ask::kWait && requests() == 3,
+        "A frame behind a reopened encoder's first submission asked before an access unit was back");
+  }
+  passed &= expect(!encode(monitor, 7, false), "A first submission that came back as a delta was kept");
   frame = identity("program", 3, 10);
+  const auto next = monitor.Admit(&frame);
   passed &= expect(
-      packet(monitor, 7) && !monitor.Admit(&frame).force_keyframe && requests() == 4,
-      "A frame admitted after the burst's IDR had left still needed a keyframe");
+      next.force_keyframe && next.recovery == reopened.recovery && monitor.AskKeyframe(next.recovery) == Ask::kSet &&
+          requests() == 4,
+      "The frame after a first access unit that was a delta did not set the property at once");
+  // A unit that cannot be read ends nothing: it discards what was admitted,
+  // the claim stays, and the frames of the recovery that follows go on
+  // waiting, with a report, until a unit that can be read is back.
+  passed &= expect(
+      monitor.Select("", 4) && monitor.ResetMediaEpoch() && monitor.Select("program", 5),
+      "Cannot reset the stopped preview again");
+  frame = identity("program", 5, 11);
+  const auto unread = monitor.Admit(&frame);
+  passed &= expect(
+      unread.force_keyframe && monitor.AskKeyframe(unread.recovery) == Ask::kServed && requests() == 5,
+      "A reopened encoder's first frame set the property, or was not counted as asked, the second time");
+  passed &= expect(!monitor.Encoded(nullptr), "An access unit that could not be read was kept");
+  frame = identity("program", 5, 12);
+  const auto after = monitor.Admit(&frame);
+  passed &= expect(
+      after.force_keyframe && after.recovery != unread.recovery &&
+          monitor.AskKeyframe(after.recovery) == Ask::kServed && requests() == 6,
+      "The recovery after an access unit that could not be read was not served by the opening's claim");
+  for (std::uint64_t sequence = 13; sequence <= 14; ++sequence) {
+    frame = identity("program", 5, sequence);
+    passed &= expect(
+        monitor.Admit(&frame).force_keyframe && monitor.AskKeyframe(after.recovery) == Ask::kWait && requests() == 6,
+        "A frame asked behind an opening's claim that an access unit nobody could read had left outstanding");
+  }
+  passed &= expect(
+      !monitor.AskPictureKeyframe() && requests() == 6,
+      "A report asked behind an opening's claim that an access unit nobody could read had left outstanding");
+  passed &= expect(!encode(monitor, 12, false), "A delta was kept while a keyframe was needed");
+  frame = identity("program", 5, 15);
+  const auto mended = monitor.Admit(&frame);
+  passed &= expect(
+      mended.force_keyframe && monitor.AskKeyframe(mended.recovery) == Ask::kSet && requests() == 7,
+      "The frame after the first access unit that could be read did not set the property at once");
   return passed;
 }
 // An encoder that has just been opened owes its first submission an IDR, so a
@@ -495,6 +589,7 @@ int main(int argc, char** argv) {
   passed &= expect(missed_keyframe(), "A missed keyframe was not told from a frame in flight");
   passed &= expect(outstanding_request(), "A request was made again while one was outstanding");
   passed &= expect(kept_keyframe(), "A frame behind a keyframe that was kept and had not left asked for another");
+  passed &= expect(opening_burst(), "A frame behind an opened encoder's first submission asked, or never did");
   passed &= expect(report_before_first_frame(), "A report asked before an opened encoder's first frame");
   hm::preview::TransportMonitor monitor(1, 2, 4);
   passed &= expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Initial binding failed");

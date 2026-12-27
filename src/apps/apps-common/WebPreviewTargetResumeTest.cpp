@@ -1148,6 +1148,54 @@ void start_without_keyframe() {
       name + ": the second frame did not set the property and recover the stream");
 }
 
+// The burst a stream starts with, behind an encoder that is slow with its
+// first access unit: the output is held while four frames are fed. The first
+// goes in behind its carrier when its wait has run out, and the three behind
+// it are submitted as they come. None of them sets the property, and neither
+// does a receiver's report: the opening owes that first unit an IDR and has no
+// request to lose. Let out, the stream is the keyed carrier, sent ahead of its
+// frame, and four deltas, all sent, and the frame after them is a delta too.
+// Counted like any other frames, the third of the burst set the property, and
+// the encoder keyed the frame after the burst.
+void start_in_a_burst() {
+  const std::string name = "a burst behind an opened encoder's first submission";
+  Fixture fixture(4, 1, 1);
+  hold_output(true);
+  Times fed;
+  for (int frame = 0; frame < 4; ++frame)
+    fed.push_back(fixture.Feed());
+  report_picture_loss(fixture);
+  {
+    std::lock_guard<std::mutex> lock(encoder.mutex);
+    Check(
+        encoder.submitted.size() == 5,
+        name + ": the frames admitted before the encoder's first access unit was back were not all submitted, the " +
+            "first of them behind its carrier");
+    Check(
+        encoder.asked == 0 && !encoder.requested,
+        name + ": a frame admitted before the encoder's first access unit was back, or a report, set the property");
+  }
+  Check(
+      fixture.target->counters().keyframe_requests == 1,
+      name + ": a frame that waited for the encoder's first access unit, or a report, was counted as a request");
+  hold_output(false);
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "Idddd" &&
+          times(fixture.TakeSent()) == Times{fed[0] - lead, fed[0], fed[1], fed[2], fed[3]},
+      name + ": the burst was not the opening's one IDR and the deltas behind it, all sent");
+  const auto counters = fixture.target->counters();
+  Check(
+      counters.keyframe_requests == 1 && counters.keyframe_misses == 0 && counters.rejected_encoded == 0 &&
+          counters.carriers == 1 && counters.carrier_frames == 0 && counters.carriers_unlisted == 1,
+      name + ": the burst was not counted as one request, one carrier sent ahead of its frame and nothing lost");
+  const auto next = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "d" && times(fixture.TakeSent()) == Times{next} && asked_of_encoder() == 0,
+      name + ": the frame after the burst was keyed, or the property was set for it");
+}
+
 // The first way a request is left in the encoder: a newer peer overtakes a
 // frame that has asked. Its carrier and the frame come back as nobody's, and
 // the encoder takes the request all the same when the carrier's access unit
@@ -1599,6 +1647,7 @@ int main(int argc, char** argv) {
   start_behind_peer_change();
   start_after_reset();
   start_without_keyframe();
+  start_in_a_burst();
   request_overtaken();
   report_while_a_unit_leaves();
   request_spent();

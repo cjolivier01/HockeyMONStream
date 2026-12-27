@@ -102,15 +102,19 @@ class TransportMonitor {
   // request a recovery. The frame after it waits while the request can still
   // be answered for this recovery: it is outstanding, or its keyframe was kept
   // and has not left yet. A request that was spent on a frame nobody was sent
-  // is made again at once. The second frame that still needs the keyframe asks
-  // again in any case, and then the property is set whatever is outstanding:
-  // that is for an encoder that lost the request. The count of those frames
-  // starts again when the recovery's keyframe is kept, so the frame that
-  // waited for the keyframe to come back and the one admitted while its
-  // packets leave are each the first: three frames admitted inside one
-  // keyframe's way out, as after a seek while the preview plays, make one
-  // IDR, and a fourth asks again. A recovery that asks counts as a request
-  // whoever set the property.
+  // is made again at once. How many frames wait depends on what they wait
+  // behind. Behind a request the property was set for, one: the second frame
+  // asks again, and then the property is set whatever is outstanding, for an
+  // encoder that lost the request. Behind a kept keyframe whose last packet
+  // has not left, one more, counted from when it was kept: the second asks
+  // again, for a keyframe lost on its way. Behind an opened encoder's first
+  // submission, every frame, until an access unit is back: that unit is an
+  // IDR whatever is asked, so there is no request to lose, and the first unit
+  // that can be read ends the claim, IDR or not. A frame that waits is
+  // submitted all the same, the answer deciding the property alone, so a unit
+  // follows unless the encoder returns none, and then there is no stream for
+  // a request to mend: nothing times this wait and nothing new records it.
+  // A recovery that asks counts as a request whoever set the property.
   KeyframeAsk AskKeyframe(std::uint64_t recovery);
   // For a receiver's picture-loss report: whether the caller sets the
   // property. A report that finds a request outstanding is answered by that

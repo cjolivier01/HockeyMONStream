@@ -101,6 +101,12 @@ void TransportMonitor::KeyframeRequest(bool accepted) {
 TransportMonitor::KeyframeAsk TransportMonitor::AskKeyframe(std::uint64_t recovery) {
   std::lock_guard<std::mutex> lock(mutex_);
   const bool again = recovery == asked_recovery_;
+  // An opened encoder's first access unit is an IDR whatever is asked, so
+  // there is no request for it to lose, and Encoded ends the claim with the
+  // first unit it can read. The frames behind the first submission are
+  // submitted while they wait, so they are not counted: they all wait.
+  if (again && outstanding_ && owed_by_opening_)
+    return KeyframeAsk::kWait;
   if (again && (outstanding_ || answered_recovery_ == recovery) && ++waiting_ < 2)
     return KeyframeAsk::kWait;
   asked_recovery_ = recovery;
