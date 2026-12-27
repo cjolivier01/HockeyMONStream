@@ -7660,9 +7660,8 @@ merge is measured by:
   application's test library, two of unit 13's and one of unit 12's among
   them, pass at the merge: 11 of 11. On `monster` each of the 11 passes ten
   times of ten, one at a time. Under ROCm the header's test passes. Natively
-  on the Jetson they had not run at this merge when this was written: that
-  run was queued behind the board's GPU work, and the pull request's
-  description says what it gave.
+  on the Jetson: once at the merge, 11 of 11 pass, the encoder's refusal on
+  a stand-in among them.
 - *The CUDA suite* on `monster`, by test: master 461 tests, 452 pass, 8
   skipped, 1 fail; the merge 464, 454, 8 and 2. 458 have one status at both,
   3 are the merge's alone, the unit's three, and 3 have another status:
