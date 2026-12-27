@@ -384,7 +384,14 @@ class WorkerStorageTest(WorkerTest):
     def writing(self, size, bound):
         """A session bound to `bound` bytes whose task writes `size` bytes,
         synchronizes none of them and keeps the file open."""
-        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=bound)
+        # Two minutes for the session and its task, and a minute for an
+        # operation: the task writes eight megabytes and the test waits for
+        # passes, and on a busy computer the harness's ten seconds ended the
+        # task before the test retired it.
+        self.request["limits"].update(
+            poll_ms=int(self.POLL * 1000), max_bytes=bound, timeout_ms=120000
+        )
+        self.patient()
         self.start()
         return self.launch(
             "import time\n"
@@ -392,7 +399,8 @@ class WorkerStorageTest(WorkerTest):
             f"for _ in range({size} // 65536):\n"
             "    handle.write(b'x' * 65536)\n"
             "open('written', 'w').close()\n"
-            "time.sleep(100)\n"
+            "time.sleep(200)\n",
+            timeout=120000,
         )
 
     def stored(self, *, without=()):
