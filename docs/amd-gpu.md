@@ -405,7 +405,8 @@ two libraries a ROCm build compiles ask the factory table, `FactoryTable.h`,
 for a factory's name where they named NVIDIA's: `deepstream_apps_bins` for
 the converter of a configuration that names none, and `player_analytics_bin`
 for the analytics element. A program links one side of that table, and no
-AMD side exists. A ROCm program that links one of the two libraries has to
+AMD side exists. A ROCm program that reaches one of the two callers, or that
+links one of the two libraries as a shared object, as a test does, has to
 define the entry the library asks, or its link stops at an undefined
 `hm::factories` function: `deepstream_apps_parts_test`,
 `player_analytics_bin_test` and `application_header_test` define theirs, as
