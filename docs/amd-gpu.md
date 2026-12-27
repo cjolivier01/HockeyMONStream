@@ -379,12 +379,14 @@ structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
 parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
 six helpers, ten builders of the sample's bins, which make their elements by
 name, and the cloud messages' parser. The fourth keeps the library's name and
-NVIDIA's own sources, and a ROCm build leaves it out. Of the SDK the two
+NVIDIA's sources, and a ROCm build leaves it out. Of the SDK the two
 compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
 pinned batch library has. Four NVIDIA-only libraries also have a target beside
 them that a ROCm build can name, for the header a shared file takes from
 each: `encoder_dimensions_headers`, `detector_preprocessing_check_headers`,
-`hm_gpu_preview_headers` and `bf16_engine_headers`. Nothing a ROCm build ships
+`hm_gpu_preview_headers` and `bf16_engine_headers`. No shared file takes the
+last one's header since the plan's unit 16, which put the file that includes
+it behind a seam. Nothing a ROCm build ships
 links any of this yet: three tests and one test program do, until the one
 application does at the plan's unit 22. `deepstream_apps_parts_test` includes
 every header of the model and the four headers, links both compiled parts as

@@ -110,6 +110,22 @@ int main() {
     ok &= expect(write_text(with_label, "x"), "write a labelled timeline");
     ok &=
         expect(hm::ui::ScoreboardTimelinePath(game, labelled) == with_label, "an output label sits before the number");
+    // A run that planned its camera has its label behind one dash.
+    for (const auto& [number, name] :
+         {std::pair<int, const char*>{21, "game_scoreboard-lookahead-21.jsonl"},
+          {22, "game_scoreboard-lookahead_camera_trial_2-22.jsonl"}}) {
+      ArchiveEntry planned = archive;
+      planned.generation = number;
+      ok &= expect(hm::ui::ScoreboardTimelinePath(game, planned).isEmpty(), "no timeline of that number yet");
+      ok &= expect(write_text(QDir(game).filePath(name), "x"), "write a planned run's timeline");
+      ok &= expect(
+          hm::ui::ScoreboardTimelinePath(game, planned) == QDir(game).filePath(name),
+          "a planned run's label sits before the number, behind one dash");
+    }
+    ArchiveEntry other = archive;
+    other.generation = 23;
+    ok &= expect(write_text(QDir(game).filePath("game_scoreboard-trial-23.jsonl"), "x"), "write another name");
+    ok &= expect(hm::ui::ScoreboardTimelinePath(game, other).isEmpty(), "one dash before another word is no label");
     ArchiveEntry unnumbered = archive;
     unnumbered.generation = 0;
     ok &= expect(hm::ui::ScoreboardTimelinePath(game, unnumbered).isEmpty(), "a legacy archive has no number to match");

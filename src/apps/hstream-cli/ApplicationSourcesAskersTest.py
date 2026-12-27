@@ -16,10 +16,9 @@ For each of them it holds:
 - each function of the seam is asked the number of times the table below gives for the function, and no
   other is asked there.
 
-The one member a function of the table still names is the sub-bins create_pipeline() hands to
-create_hmaudio_bin(), which is the audio builder's argument and not a question of the application's: at
-most once, in that call. configurator.cpp, whose function that listed the recorded cameras left for the
-seam's side, names no type of a source and has no such function.
+No function of the table names a member: create_pipeline() hands the audio builder the bin itself.
+configurator.cpp, whose function that listed the recorded cameras left for the seam's side, names no type
+of a source and has no such function.
 
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
@@ -162,11 +161,6 @@ def check(path):
             continue
         body = found[0]
         named = members(body)
-        if function == "create_pipeline":
-            # The audio builder's argument, until that builder is asked otherwise.
-            handed = re.findall(r"create_hmaudio_bin\s*\([^;]*?\bmulti_src_bin\s*\.\s*sub_bins\s*,[^;]*;", body)
-            if len(handed) <= 1 and named.count("multi_src_bin.sub_bins") == len(handed):
-                named = [name for name in named if name != "multi_src_bin.sub_bins"]
         for name in named:
             wrong.append("%s: %s reads %s where it is to ask the seam" % (base, function, name))
         asked = {}
