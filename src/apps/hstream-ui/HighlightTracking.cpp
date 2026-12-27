@@ -77,11 +77,11 @@ QString HighlightTrackingDatabasePath(const QString& directory, const QString& g
   const uint64_t generation = match.hasMatch() ? match.captured(1).toULongLong(&valid) : 0;
   if (match.hasMatch() && !valid)
     return {};
-  // A published archive is `GAME-ROUTE_output[-with-audio][LABEL]-N`, as the archive catalog reads it
+  // A published archive is `GAME-ROUTE_output[-with-audio][-LABEL]-N`, as the archive catalog reads it
   // (`DiscoverArchives`, `docs/output-labels.md`): its run's output label stands between the route and the number,
-  // as `--label`, or as `-lookahead` or `-lookahead_label` for a run that planned its camera, which has one always.
-  // The run's telemetry database carries the same label, in the same form, and the same number. A label is read
-  // only at that place of a name of this game, whose id can hold hyphens, or a route's name, of its own.
+  // and a run that planned its camera has one always, `lookahead` or `lookahead_label`. The run's telemetry
+  // database carries the same label and the same number. A label is read only at that place of a name of this
+  // game, whose id can hold hyphens, or a route's name, of its own.
   QString safe = game.trimmed();
   safe.replace(QRegularExpression(R"([\\/]+)"), "_");
   const QString label = QRegularExpression(

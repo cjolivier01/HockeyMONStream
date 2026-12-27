@@ -176,6 +176,7 @@ typedef struct {
   GstElement* mux;
   GstElement* sink;
   GstElement* rtppay_or_flvmux;
+  GstElement* watch_playout; // Owned by the WebRTC sub-bin for a paced batch monitor.
   gulong sink_buffer_probe;
 } NvDsSinkBinSubBin;
 
@@ -225,6 +226,11 @@ void set_local_render_video(LocalRenderVideo mode);
 // graph enables paced playback after calibration completes.
 void set_render_playback_realtime(gboolean enabled, gboolean preparing_calibration = FALSE);
 gboolean render_playback_realtime();
+// Whether a run may seek while a sink of this type is enabled: the application asks it of each
+// sink a launch requested and of each sink its configuration enables, and admits a seek only
+// where every one may. `private_browser` says that the run's pictures go to a browser's private
+// preview session, whose one sink is then the kind asked about.
+gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser);
 gboolean start_webrtc_signaling_for_sink(GstElement* webrtc, const NvDsSinkEncoderConfig* config);
 namespace hm::preview {
 struct WebPreviewSignaling;
