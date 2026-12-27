@@ -1161,6 +1161,7 @@ APPS_COMMON_BINS = [
     "deepstream_segvisual_bin.cpp",
     "deepstream_streammux.cpp",
     "deepstream_tiled_display_bin.cpp",
+    "deepstream_type_names.cpp",
     "deepstream_video_converter.cpp",
 ]
 
@@ -1495,6 +1496,21 @@ cc_test(
         ":deepstream_apps_parsers",
         "//src/libs/dsbase:deepstream",
         "@gstreamer",
+    ],
+)
+
+# The names of the model's sink and source types, which the shared bins' part
+# defines for both backends: each enumerator to its name and back. -Werror=switch
+# stops the test's build when a header gains an enumerator the test lacks.
+cc_test(
+    name = "type_names_test",
+    size = "small",
+    srcs = ["TypeNamesTest.cpp"],
+    copts = ["-Wswitch", "-Werror=switch"],
+    deps = [
+        ":deepstream_apps_bins",
+        ":deepstream_apps_model",
+        ":factory_table",
     ],
 )
 
