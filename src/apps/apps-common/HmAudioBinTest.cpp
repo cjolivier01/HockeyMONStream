@@ -1226,6 +1226,31 @@ void Graphs(std::ostream& out) {
     }
     world.Write("an encoder whose pad takes pictures: the source's tee into a file", out);
   }
+  // --- the bin's own tee with a sink pad alone: the bin's queue links to it, and a branch's queue
+  // asks it in vain for a pad of its own ---
+  {
+    World world("sink-alone-tee");
+    tee_file(world);
+    {
+      Without without("tee", StandIn::kSinkAlone);
+      world.Build();
+    }
+    world.Write("a tee that gives no pad to a branch: the source's tee into a file", out);
+  }
+  // --- a decoder's second audio pad, when its first is linked to the converter ---
+  {
+    World world("file-rtsp-second-pad");
+    world.FileSource();
+    world.NetworkSink(0, nullptr).encoder_config.udp_port = 5400;
+    world.Branch(0).rtppay_or_flvmux = world.Add("identity", "video-payloader");
+    world.Build();
+    if (GstElement* decoder = Child(world, "hmaudio_decoder")) {
+      AppearingPad(decoder, &audio_pad_template, "src_8", false);
+      AppearingPad(decoder, &audio_pad_template, "src_9", false);
+      gst_object_unref(decoder);
+    }
+    world.Write("a decoder's second audio pad, its first linked: a file's sound decoded for an RTSP sink", out);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
