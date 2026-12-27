@@ -81,13 +81,16 @@ int main() {
       paired("game", planned_archive) != dir.filePath("game_telemetry--lookahead-9.db"))
     return 1;
   // The label is the text between the route and the number, with capitals and digits, after `-with-audio` or
-  // without it. A number written with leading zeros gets the database's own form, and an archive without a label
-  // the database without one.
+  // without it, for each of the five routes: the 8K archive above, and the stitched, 4K, tracking and mobile ones
+  // here. A number written with leading zeros gets the database's own form, and an archive without a label the
+  // database without one.
   if (paired("game", "game-stitched_output-with-audio--lookahead_camera_trial_2-0012.mp4") !=
           dir.filePath("game_telemetry--lookahead_camera_trial_2-12.db") ||
       paired("game", "game-program_4k_output-with-audio--lookahead_Trial_2-14.mp4") !=
           dir.filePath("game_telemetry--lookahead_Trial_2-14.db") ||
       paired("game", "game-tracking_output--lookahead-17.mp4") != dir.filePath("game_telemetry--lookahead-17.db") ||
+      paired("game", "game-program_mobile_output-with-audio--lookahead-18.mp4") !=
+          dir.filePath("game_telemetry--lookahead-18.db") ||
       paired("game", "game-tracking_output-with-audio-9.mp4") != dir.filePath("game_telemetry-9.db"))
     return 1;
   // Under leading zeros too, the labelled database of the number comes before the one without the label.
