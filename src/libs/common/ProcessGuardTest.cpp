@@ -521,8 +521,9 @@ int main(int argc, char** argv) {
       admission.release();
     }
     {
-      // The request to every command of an operation, which the dialogs make when they are cancelled or closed,
-      // wakes each guard the same way.
+      // The request to every command of an operation, which the dialogs make when they are cancelled or closed
+      // and the main window when it retires an operation, wakes a command's guard as the request to that one
+      // command does.
       Admission admission(root / "operation-request-wakes-guard");
       Pipe ready;
       const auto command =
