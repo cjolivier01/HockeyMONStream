@@ -38,14 +38,16 @@ struct ProgramDiagnosticDrawing {
 // reads neither switch, as the NVIDIA mapping does not.
 //
 // A canonical switch is one of YAML's words for a boolean, as the NVIDIA
-// mapping reads it: `1` is not one. The element's own key is a number, which
-// the NVIDIA application hands the element as it is written. This reader
-// takes `0`, `1` and YAML's words for a boolean there, and refuses the rest
-// by name, where the element would read another number as on and other text
-// as off. The words are there because the desktop writes them: its Program
-// player boxes checkbox saves `plot-player-tracking: true` into the game
-// beside the canonical switch. The NVIDIA application takes the same values
-// for these three switches, its fields being booleans; see docs/amd-gpu.md.
+// mapping reads it: `1` is not one. The element's own key is a number to the
+// element. This reader takes `0`, `1` and YAML's words for a boolean there,
+// and refuses the rest by name, where the element would read another number
+// as on and other text as off. The words are there because the desktop
+// writes them: its Program player boxes checkbox saves
+// `plot-player-tracking: true` into the game beside the canonical switch.
+// The NVIDIA application reads `0`, `1` and the words for these three
+// switches, its fields being booleans, and hands the element 1 or 0; for
+// every other value it prints an error and keeps the switch. See
+// docs/amd-gpu.md.
 //
 // The element reads its private properties after its own key, so the same
 // name under the element's `private-properties` wins, whichever layer wrote

@@ -34,9 +34,11 @@ absl::StatusOr<bool> Canonical(const YAML::Node& node, const std::string& path) 
 // number as on and text that is no number as off.
 //
 // The NVIDIA application takes 0, 1 and the words for these three switches
-// too: their fields are booleans there. A value that is neither is where the
-// two still differ: it is refused here, and there the error is printed and
-// the switch keeps what it had; see docs/amd-gpu.md.
+// too: their fields are booleans there, and it hands the element 1 or 0.
+// Where the two still differ is every other value. Another number, or text
+// that is no such word, is refused here; there the error is printed and the
+// switch keeps what it had. A word in mixed case (`tRuE`) is refused here and
+// read there. See docs/amd-gpu.md.
 absl::StatusOr<bool> Numbered(const YAML::Node& node, const std::string& path) {
   if (!node.IsScalar())
     return absl::InvalidArgumentError(path + " must be 0 or 1, or true or false");
