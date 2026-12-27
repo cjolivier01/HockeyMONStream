@@ -23,9 +23,14 @@ seam's side, names no type of a source and has no such function.
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
 
-What this reading does not see: a member read through a macro that names the bin or is given it, and a
-member reached without its name, by its offset in the bin's type. The eleven give the bin to no macro and
-use none that names it; the sample's link macro is given the seam's answer.
+What this reading sees is a member named in these ways and no other: after `multi_src_bin` itself, also
+behind parentheses that close around it; after a name the function declares with `&` or `*` and gives, with
+`=`, the bin by its path, its address or another such name; and a name declared without `&` or `*` and
+given the bin with `=`, which is a copy. A member named any other way passes unseen. Examples: a reference
+or a pointer made with braces or parentheses in place of `=`, through a cast, from `*&` or
+`std::addressof`, or through a conditional; an index after the parenthesised address; a lambda's capture;
+a macro that names the bin or is given it; `offsetof` into the bin's type. The sample's link macro is given
+the seam's answer, not the bin.
 """
 import re
 import sys
