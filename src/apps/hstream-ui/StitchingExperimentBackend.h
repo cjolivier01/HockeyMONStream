@@ -184,8 +184,11 @@ inline constexpr char kStitchingExperimentBelongsElsewhere[] =
 // longer that one, whether or not a calibration has completed since. For a
 // game without a record the inputs its settings hold are compared instead,
 // while its calibration is not complete: a saved change then waits for its
-// calibration, and a candidate made before it does not supply one. A candidate
-// without the record, made by an earlier build, is selected as before.
+// calibration, and a candidate made before it does not supply one. Such a
+// game takes the record of the candidate selected into it, so that the next
+// candidate made under the same settings is compared with what they were and
+// not with the first one's frame policy. A candidate without the record, made
+// by an earlier build, is selected as before.
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const std::filesystem::path& experiment_config,
     const std::filesystem::path& game_config,

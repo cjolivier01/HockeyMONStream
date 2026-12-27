@@ -1277,8 +1277,10 @@ static absl::StatusOr<StitchingExperimentWorkspace> create_workspace(
     hm::stitching::restore_generated_stitching_backend_choices(config);
     // A candidate made from the game carries the game's calibration inputs as its operator last
     // saved them, which the copied settings already hold where the game keeps that record, and as
-    // they are now where it keeps none yet. A candidate made from another candidate, with linked
-    // inputs, keeps what that one carries: its own settings are not the game's.
+    // they are now where it keeps none yet. A candidate made with linked inputs keeps what its
+    // source's settings carry and gets nothing here: a copy of another candidate, whose own
+    // settings are not the game's; a copy of the Main calibration's row; and the game and the
+    // candidates Stream Studio's job stages, which are copies of one document.
     if (!allow_linked_inputs && !hm::stitching::RecordedStitchingCalibrationInputs(config).IsDefined())
       hm::stitching::RecordSavedStitchingCalibrationInputs(config);
     StitchingExperimentSettings frozen_settings = settings;
@@ -1788,6 +1790,13 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
         return absl::FailedPreconditionError("Selected candidate has no valid crop geometry");
     }
     remove_downstream_generation(current);
+    // A game that keeps no record takes the one the selected candidate carries: the inputs the
+    // game's settings held when the candidate was made. Its settings hold the candidate's own frame
+    // policy from here on, and compared by those the next candidate made under the same settings,
+    // or this one again, would be refused as soon as a review or Clean Stitching left the
+    // calibration owed. A record the game already keeps is its operator's, and is not replaced.
+    if (frozen_inputs.IsDefined() && !hm::stitching::RecordedStitchingCalibrationInputs(current).IsDefined())
+      current["hstream_ui"]["saved_calibration_inputs"] = YAML::Clone(frozen_inputs);
     // Blend is an explicit render choice, independent of the candidate's calibration settings.
     if (blend.has_value()) {
       HM_RETURN_IF_ERROR(hm::stitching::WriteBlendSettings(current, blend->mode, blend->feather_fraction));

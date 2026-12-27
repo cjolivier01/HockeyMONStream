@@ -24,9 +24,12 @@ private folder.
 
 In the browser, **Current recording · displayed settings** prepares candidates
 from the selected uploads and the main form without requiring a previous
-calibration or writing the project's saved preset. Choosing a completed source
-instead uses that run's retained inputs. Each admitted candidate freezes its
-inputs; later main-window or Defaults edits cannot alter it.
+calibration. Opening the dialog on a recording nobody saved stores the
+displayed controls as its first preset there too, and says so; once a preset
+exists the dialog stays closed over unsaved controls until **Save Preset**.
+Choosing a completed source instead uses that run's retained inputs. Each
+admitted candidate freezes its inputs; later main-window or Defaults edits
+cannot alter it.
 
 **Map renderer** (`stitching.canvas_renderer`, on the main Stitched tab's
 Alignment controls) is not an experiment setting: the dialog neither shows nor
@@ -471,27 +474,39 @@ The separate **Discard experiments and cache…** action explicitly deletes the 
 Failed promotion keeps the results available. Publishing large generations
 to network storage can take time because it copies and validates artifacts and prepares durable rollback backups.
 
-A candidate is selected only into the game it was made from, as that game's operator last saved it. The game keeps
-its calibration inputs as they were last saved, under `hstream_ui.saved_calibration_inputs` in
-`_hockeymon/config.yaml`: the reference frame, synchronization, control-point budget, frame count, matcher with its
-size, selection and filtering, mapping backend, camera profile with the optics an operator typed and each source's
-start and flips, projection with its parameters, the framing choices and the canvas width. What a calibration or its
-review decides is no input: the crop, automatic crop, the leveling angles, optics the application derived and the
-field of view Automatic resolved. The desktop writes the record with the game's first preset and with every Save
-Preset or Play that changes one of the inputs. A selection does not write it, although it writes the selected
-candidate's own frame policy into the same settings, so the record still says what the operator saved. A candidate
-carries the record of the game it was made from, and one made from another candidate carries that one's.
+A candidate is selected only into the game it was made from, as that game's operator last saved it. The game keeps its
+calibration inputs as they were last saved, under `hstream_ui.saved_calibration_inputs` in `_hockeymon/config.yaml`:
+the reference frame, synchronization, control-point budget, frame count, matcher with its size, selection and
+filtering, mapping backend, the autooptimizer switch, camera profile with the optics an operator typed and each
+source's start and flips, projection with its parameters, the framing choices and the canvas width. What a calibration
+or its review decides is no input: the crop, automatic crop, the leveling angles, optics the application derived and
+the field of view Automatic resolved. The record holds the game's own values: an input left to Defaults is absent from
+it, so a change of Defaults changes what such a game calibrates with and not its record. The desktop writes the record
+with the game's first preset and with every Save Preset or Play that changes one of the inputs. A selection never
+replaces it, although it writes the selected candidate's own frame policy into the same settings, so the record still
+says what the operator saved. A candidate carries the record of the game it was made from, and one made from another
+candidate carries that one's. A game that keeps no record yet takes the record of the first candidate selected into
+it, which is what its settings held when that candidate was made.
 
 **Use selected in main Program** compares the two records. When they differ it answers "The selected calibration
 belongs to different inputs or geometry" and publishes nothing, whether or not a calibration has completed since: an
 operator who saved another Reference frame after the candidate was made keeps it, and the calibration made with it.
-Candidates made under the same saved settings can be selected one after another. A game without the record, saved by
-an earlier build and not changed since, is compared by the inputs its settings hold, while its calibration is not
-complete: a saved change then waits for its calibration, and a candidate made before it does not supply one. A
-candidate without the record, made by an earlier build, is selected as before. The recordings are compared by the
-files, as before, while the game's are newer than its calibration or the candidate turned a camera; that refusal
-begins with the same sentence and goes on to say what differs. Stream Studio answers the same sentence where a
-promoted candidate's frozen game settings or recordings are no longer the project's saved ones.
+Candidates made under the same saved settings can be selected one after another. After a selection the window shows
+the selected candidate's frame policy, and a Save Preset that changes an input records the settings as they then are,
+that policy with them: an operator who wants candidates made under earlier settings back restores each control the
+selection changed, not the Reference frame alone. A game without the record, saved by an earlier build and neither
+saved with a changed input nor selected into since, is compared by the inputs its settings hold, as text, while its
+calibration is not complete: a saved change then waits for its calibration, and a candidate made before it does not
+supply one. Once such a game's calibration is complete it is selected into as before. A candidate without the record
+is selected as before: one made by an earlier build, a copy of one, a copy made from the Main calibration's row of a
+game that keeps no record, and one staged by Stream Studio's job from settings that carry none. The recordings are
+compared by the files, as before, while the game's are newer than its calibration or the candidate turned a camera;
+that refusal begins with the same sentence and goes on to say what differs.
+
+Stream Studio answers the same sentence where a promoted candidate's frozen game settings or recordings are no longer
+the project's saved ones, and it compares more than the desktop does: every saved native option but the ones that
+leave the geometry alone. A saved **Seam feather width** or automatic crop choice, which the desktop does not count
+among a calibration's inputs, refuses a candidate there and is adopted here.
 
 Selection does not rerun feature matching, optimization, map generation, or seam generation. The next Program run
 therefore loads the chosen artifact generation directly. Discarding the private batch afterward does not affect that
@@ -622,8 +637,9 @@ solves: two candidates are made under the saved settings, another Reference fram
 Program** on the first is refused in the one sentence with nothing written; a candidate made under the newer settings
 is selected; the second older candidate is refused again and the published calibration keeps its identity; the earlier
 settings are saved again and the two older candidates are selected one after the other, each leaving the record. The
-saves are written by the test through the routine the window's saves call, because this program has no main window;
-`hstream_ui_test` holds what **Save Preset** and Play record.
+saves are written by the test, because this program has no main window: each writes the operator's whole earlier
+settings with one Reference frame, and the record through the routine the window's saves call. `hstream_ui_test`
+holds what **Save Preset** and Play record.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
