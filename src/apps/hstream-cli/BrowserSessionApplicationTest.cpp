@@ -147,6 +147,8 @@ void stand_in_cropper_init(StandInCropper*) {}
 
 // Whether the answer to an overlay query had been printed when the session was asked to refresh.
 bool refresh_saw_answer = false;
+// Whether the resumed line had been printed when the session was told of a resume.
+bool acknowledgment_saw_line = false;
 
 // What the stand-in sessions were asked, in order, and what they answer.
 std::vector<std::string> asked;
@@ -253,6 +255,11 @@ class StandInSession final : public hm::preview::BrowserSession {
   }
   void FinishProcessPause() override {
     asked.push_back("FinishProcessPause");
+  }
+  void AcknowledgeResume(uint64_t request, uint64_t generation) override {
+    acknowledgment_saw_line = printed.find("HSTREAM_PROCESS_PAUSE status=resumed") != std::string::npos;
+    asked.push_back(
+        "AcknowledgeResume request=" + std::to_string(request) + " generation=" + std::to_string(generation));
   }
   std::optional<hm::preview::PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence) const override {
     asked.push_back("PausedProgramFrame " + (sequence ? std::to_string(*sequence) : std::string("-")));
@@ -1037,6 +1044,9 @@ struct PipelineSeekAdmissionTestAccess {
     fixture.application.pause_web_preview_transport(true);
     fixture.application.pause_web_preview_transport(false);
     expect_equal(joined(), "", "without a session a process pause asks nothing of one");
+    // A resume that names its request has nobody to tell.
+    fixture.application.acknowledge_web_preview_resume(7, 3);
+    expect_equal(joined(), "", "without a session a named resume tells nobody");
     // Stopping a pipeline where no session is held.
     GstElement* pipeline = gst_pipeline_new("never-played");
     fixture.context->pipeline.pipeline = pipeline;
@@ -1049,7 +1059,8 @@ struct PipelineSeekAdmissionTestAccess {
 
   // A session that is held: stopping a pipeline stops it; an overlay state that leaves the sinks alone sets
   // no overlays; a paused picture without a browser's request is asked for without a sequence; a process
-  // pause tells the session before its pipelines are asked to pause and after, ahead of the paused picture.
+  // pause tells the session before its pipelines are asked to pause and after, ahead of the paused picture;
+  // a process resume tells it of the request it names, before its line, and of nothing when it names none.
   static void CheckStopProducersAndUnnamedPicture(const fs::path& games) {
     PipelineSeekAdmissionTestAccess fixture(games, "held");
     expect(fixture.Prepare().ok(), "a session is prepared");
@@ -1107,6 +1118,94 @@ struct PipelineSeekAdmissionTestAccess {
         "BeginProcessPause | FinishProcessPause | PausedProgramFrame -",
         "the command tells the session around the pause and asks for the paused picture after");
     expect_equal(resume_asked, "", "a process resume asks nothing of the session");
+
+    // A resume that names the request which asked for it: the session is told of that request and of the
+    // pause's generation when the pipelines play again, before the line is printed. The line is the one a
+    // resume without a name prints, and whatever prints it tells the session.
+    pipeline = gst_pipeline_new("never-played");
+    fixture.context->pipeline.pipeline = pipeline;
+    const GPrintFunc previous = g_set_print_handler(capture);
+    const GPrintFunc previous_error = g_set_printerr_handler(capture_error);
+    // What a command did: whether it was taken, what it asked of the session, and what it printed.
+    const auto command = [&](const std::string& line) {
+      printed.clear();
+      printed_errors.clear();
+      asked.clear();
+      acknowledgment_saw_line = true;
+      const bool taken = fixture.application.handle_runtime_command_line(line);
+      return std::string(taken ? "taken" : "refused") + " [" + joined() + "] " + printed + printed_errors;
+    };
+    const auto pause = [&](const std::string& generation) {
+      const std::string did = command("process-pause " + generation);
+      expect(
+          did.rfind("taken [BeginProcessPause | FinishProcessPause | PausedProgramFrame -] ", 0) == 0 &&
+              did.find("HSTREAM_PROCESS_PAUSE status=prepared generation=" + generation + "\n") != std::string::npos,
+          "pause " + generation + " is taken as before: " + did);
+    };
+    pause("6");
+    // What a request's name must be: a decimal that is not zero, of at most twenty digits, and alone.
+    for (const char* malformed :
+         {"process-resume 6 0",
+          "process-resume 6 x7",
+          "process-resume 6 7x",
+          "process-resume 6 -7",
+          "process-resume 6 +7",
+          "process-resume 6 7.0",
+          "process-resume 6 7 8",
+          "process-resume 6 123456789012345678901",
+          "process-resume 6 99999999999999999999"}) {
+      expect_equal(
+          command(malformed),
+          "refused [] runtime command failed: process resume names its request as a positive decimal\n",
+          std::string("a malformed name is refused and resumes nothing: ") + malformed);
+      expect(fixture.application.process_pause_active_, std::string("the pause still stands after ") + malformed);
+    }
+    // A resume of another generation tells nobody, named or not.
+    expect_equal(
+        command("process-resume 5 4503599627370495"),
+        "refused [] runtime command ignored: stale process pause/resume generation=5\n",
+        "a stale resume that names its request tells nobody");
+    expect_equal(
+        command("process-resume 6 4503599627370495"),
+        "taken [AcknowledgeResume request=4503599627370495 generation=6] "
+        "HSTREAM_PROCESS_PAUSE status=resumed generation=6\n",
+        "a resume that names its request tells the session of it once");
+    expect(!acknowledgment_saw_line, "the session is told before the resumed line is printed");
+    expect(!fixture.application.process_pause_active_, "the named resume ended the pause");
+    // The generation that resumed answers again, as it always did: the line and the session alike.
+    expect_equal(
+        command("process-resume 6 12"),
+        "taken [AcknowledgeResume request=12 generation=6] HSTREAM_PROCESS_PAUSE status=resumed generation=6\n",
+        "a repeated resume prints its line again and tells the session of the request it names");
+    expect_equal(
+        command("process-resume 6"),
+        "taken [] HSTREAM_PROCESS_PAUSE status=resumed generation=6\n",
+        "and without a name it tells nobody");
+    // A pause never names anybody: a second token is refused as it always was.
+    expect_equal(
+        command("process-pause 7 8"),
+        "refused [] runtime command failed: process pause/resume requires a positive generation\n",
+        "a pause with a second token is refused");
+    // The largest name there is, between spaces and a tab.
+    pause("8");
+    expect_equal(
+        command("process-resume 8 \t 18446744073709551615"),
+        "taken [AcknowledgeResume request=18446744073709551615 generation=8] "
+        "HSTREAM_PROCESS_PAUSE status=resumed generation=8\n",
+        "the largest request is named whole");
+    // During a reconstruction nobody is told: the session is being replaced.
+    pause("9");
+    fixture.application.pipeline_recreation_active_.store(true);
+    const std::string rebuilding = command("process-resume 9 77");
+    fixture.application.pipeline_recreation_active_.store(false);
+    expect_equal(
+        rebuilding,
+        "taken [] HSTREAM_PROCESS_PAUSE status=resumed generation=9\n",
+        "during a reconstruction a named resume tells nobody and resumes all the same");
+    g_set_printerr_handler(previous_error);
+    g_set_print_handler(previous);
+    fixture.context->pipeline.pipeline = nullptr;
+    gst_object_unref(pipeline);
     g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     fixture.application.stage_app_contexts_.clear();
   }

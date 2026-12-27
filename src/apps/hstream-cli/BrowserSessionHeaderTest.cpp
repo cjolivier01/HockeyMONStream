@@ -1,7 +1,7 @@
 // BrowserSession.h first in a source of its own, with the libraries its own includes come from as the only
 // dependencies. Both backends build this: none of those libraries is one backend's. It holds that the header
 // stands alone, that it brings in no CUDA header, that the class is abstract with a virtual destructor, and
-// that a class which defines the twenty-four methods below is a whole session. A method added to the
+// that a class which defines the twenty-five methods below is a whole session. A method added to the
 // interface fails this build until the stand-in here has it too.
 #include "src/apps/hstream-cli/BrowserSession.h"
 
@@ -76,6 +76,7 @@ class StandIn final : public hm::preview::BrowserSession {
   }
   void BeginProcessPause() override {}
   void FinishProcessPause() override {}
+  void AcknowledgeResume(uint64_t, uint64_t) override {}
   std::optional<hm::preview::PacketFrame> PausedProgramFrame(std::optional<uint64_t>) const override {
     return {};
   }

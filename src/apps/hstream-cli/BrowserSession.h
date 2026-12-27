@@ -80,6 +80,10 @@ class BrowserSession {
   // handed before its own transport pauses, and Finish returns when the pause may be acknowledged.
   virtual void BeginProcessPause() = 0;
   virtual void FinishProcessPause() = 0;
+  // A process resume that named the request which asked for it, called once the pipelines play again and
+  // before the application prints its line: a session tells its browser of that request and of the pause's
+  // generation, and waits for nothing.
+  virtual void AcknowledgeResume(uint64_t request, uint64_t generation) = 0;
   // Holds the outgoing packets of the selected Program or Stitched route for a pause. With a `sequence`
   // it also gives the picture a browser named, where the session has it.
   virtual std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence) const = 0;

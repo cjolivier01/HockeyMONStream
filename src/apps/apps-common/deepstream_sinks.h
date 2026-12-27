@@ -234,6 +234,9 @@ gboolean start_webrtc_signaling_for_preview(
     GstElement* endpoint,
     const NvDsSinkEncoderConfig* config,
     std::shared_ptr<hm::preview::WebPreviewSignaling> preview);
+// A text for the client connected to the endpoint's signaling server, sent on that server's context.
+// FALSE when no server serves the endpoint; a server without a client drops it.
+gboolean send_webrtc_signaling_text(GstElement* endpoint, const std::string& text);
 gboolean link_webrtc_rtp_src_to_sink(
     GstElement* webrtc,
     GstElement* rtp_src_element,
