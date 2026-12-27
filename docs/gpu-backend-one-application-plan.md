@@ -256,7 +256,14 @@ hand.
 
 - **Unit 16** ([model preparation and the sampler](#unit-16-model-preparation-and-the-sampler)) is not built.
 
-- **Unit 17** ([windows and preview sinks](#unit-17-windows-and-preview-sinks)) is not built.
+- **Unit 17** ([windows and preview sinks](#unit-17-windows-and-preview-sinks)) is built.
+  The desktop's preview branches, the sinks a capture and a render window
+  reach and the windows the application makes for itself are NVIDIA's side
+  of `ApplicationPreview.h`, an abstract class of seven methods with a
+  factory; the stitcher's own preview sink is one function that
+  `deepstream_dsfieldmask.cpp` asks. No AMD side of it exists; a ROCm build
+  reads the one declaration `deepstream_dsfieldmask.h` gained and compiles
+  nothing else of the unit.
 
 - **Unit 18** ([sources: flags, counts and elements](#unit-18-sources-flags-counts-and-elements)) is not built.
 
@@ -2185,7 +2192,7 @@ line took 9.2's text. What building it showed:
   definition, all of them among the actions that put those three tests'
   files together, and 541 have the same definition and a declared input
   that differs, the 304 compilations among them.
-- **Residue.** The script, run on the 74 files of its list together, gives
+- **Residue.** The script, run on the 76 files of its list together, gives
   what [the order](#the-order) says it gives since unit 1: 12 lines in seven
   of the sixteen, and 119 in `deepstream_dsfieldmask.h`. The unit's
   description lists each by file and line. Three things are to be read
@@ -2679,7 +2686,7 @@ planned, and no line took 9.2's text. What building it showed:
   `deepstream_pin_test`, `deepstream_pin_installed_test` and
   `deepstream_mux_copies_sdk_test`. No compilation and no link is asked
   anything else than before.
-- **Residue.** The script, run on the 74 files of its list together, gives
+- **Residue.** The script, run on the 76 files of its list together, gives
   what [the order](#the-order) says: 42 first-commit lines in six of the
   thirteen, 108 in `WebRtcSignaling.cpp`, and the same counts before the
   unit and after it. The script emptied strings and measured no comment
@@ -3746,7 +3753,7 @@ Unit 22 links the application for AMD. These targets ask four things of it.
    the two tests this unit edits are.
 3. Give a source that one backend compiles a rule of its own, with that
    backend's kind, and name the rule to `source_partition` as one more part,
-   as the old label is the rule of NVIDIA's six. The check takes any number of
+   as the old label is the rule of NVIDIA's sources. The check takes any number of
    rules. It refuses a `select` of two branches in the `srcs` of any of them,
    and a new `deepstream_*.cpp` of this directory, or a new source under
    `deepstream-yaml/`, that is in none of them, so a `select` inside one of
@@ -7732,7 +7739,802 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 17: windows and preview sinks
 
-Not built. Its row is in [the order](#the-order).
+Built. It is the seventh of the eleven cuts by its number. Files: `ApplicationPreview.h`,
+`PreviewProtocol.h` and `DeepStreamApplicationPreview.cpp`, new, beside
+`PipelineApp.cpp` in `src/apps/hstream-cli`; `PipelineApp.cpp` and
+`PipelineApp.h`; in `src/apps/apps-common` the new
+`deepstream_hmstitcher_preview.cpp` and `deepstream_hm_bin_helpers.h`, with
+`deepstream_dsfieldmask.cpp` and `deepstream_dsfieldmask.h`;
+`ApplicationPreviewCallsTest.cpp`, `ApplicationPreviewTest.cpp`,
+`ApplicationWindowsTest.cpp` and `HmStitcherPreviewSinkTest.cpp` with their
+targets; a `rebuilt` line of the manifest for each of the two new sources,
+with the pin's list of such files and their lines in
+`scripts/application_files.txt`. `configurator.cpp` and `deepstream_app.cpp`
+are not touched.
+
+**The seam** is one abstract class with a factory,
+`hm::application::Preview` and `MakePreview` in `ApplicationPreview.h`, and
+one function beside the bin builders, `create_hmstitcher_preview_sink` in
+`deepstream_dsfieldmask.h`. The header names GLib's and GStreamer's types,
+the standard library's, abseil's status, the application's own structs and
+four portable classes of the repository (`hm::preview::RouteOwner`, the
+overlay state and selection of `program/PreviewOverlayRuntime`,
+`hm::pipeline::PlayerFrameScan`). It names no X11 type: a window is a
+`guintptr`, GStreamer's type for a window handle. The application object
+makes the preview once, in its constructor, and owns it to its end.
+
+| Question | Asked by | NVIDIA's side: the run that moved |
+| --- | --- | --- |
+| `Build(app_contexts, sources_only, restarting_after_calibration)`, a status | `configure_source_preview_sinks`, which stays as a member of one statement, so its three callers (`createPipelines`, `recreate_pipeline_impl`, `seek_runtime_sources`) are as they were | The builder: `PipelineApp.cpp:2378-2992` at the base, but for one expression (below) |
+| `CaptureProgramSink(contexts, release_sink)`, an element | `capture_preview_frame_runtime`, for the channel `main` where the desktop has no route for it | `:8237-8256`: the older renderer's Program sink by its name, else the first render sink that takes a window |
+| `CaptureSourceSink(contexts, source_index)`, an element | The same, for a channel `sourceN` | `:8267-8273`: the camera's last sink |
+| `GiveRenderSinksWindow(app_contexts, window_id)`, a count | `set_render_window_runtime` | `:8337` and `:8339-8351`: each render sink that takes a window is given it, redrawn and its last sample reported |
+| `OpenWindows(app_contexts)`, a status | `createMainLoop`, before its loop over the contexts | `:3181-3201`: the display is opened where a render sink takes a window |
+| `MakeWindows(app_contexts, i, windows, owned_windows)` | `createMainLoop`, once a context, between the two places a pipeline is paused for the models | `:3215-3288`: the launch's window or a new one, its hints, title, events and protocol, the sink given it, the event thread started |
+| `EndWindows(stage, owned_windows)` | The stage's cleanup in `createMainLoop`, after the pipelines are destroyed | `:3120-3142`: the windows the stage made are destroyed, the stage's entries zeroed, the thread joined, the display closed |
+
+The event thread (`nvds_x_event_thread_static`, `nvds_x_event_thread`,
+`get_source_id_from_coordinates`, `:9577-9695`) moved whole and has no
+question of its own: `MakeWindows` starts it and `EndWindows` joins it.
+`create_hmstitcher_preview_sink(config, bin)` is what `create_hmstitcher_bin`
+asks where a launch wants the stitcher's own preview sink
+(`deepstream_dsfieldmask.cpp:995-1065`).
+
+**What the builder is given and what it returns.** `MakePreview` is handed
+`PreviewApplication`: references to 21 of the application object's members,
+two callables and four functions of `PipelineApp.cpp`. NVIDIA's class holds
+each reference under the member's own name, so the moved statements are the
+base's tokens. The builder is given the contexts and the two flags, and it
+returns its status and, through the table it was handed
+(`ui_preview_channels_`), each channel it attached: the route's two gates and
+its sink (`hm::application::PreviewChannel`, which was the class's private
+`UiPreviewChannel`).
+
+| Member | Used by | How it reaches NVIDIA's side |
+| --- | --- | --- |
+| `ui_preview_window_ids_`, `source_render_window_ids_`, `render_window_id_` | The builder (the first two), `MakeWindows` | What the launch asked for: const references |
+| `preview_routes_` | The builder: routes forgotten, the selected channel and generation read, a route registered, the selection reconciled | The route owner: a reference |
+| `ui_preview_channels_` | The builder: cleared, written, counted, walked | The table it fills: a reference |
+| `preview_overlay_state_`, `player_drawing_layers_`, `rink_map_preview_requested_`, `game_id_`, `cintr_` | The builder: read | References, const where the member allows |
+| `rink_map_preview_active_` | The builder: written | A reference |
+| `apply_preview_overlay_state`, `update_preview_overlay_producers` | The builder: called | Callables under those names |
+| `stage_windows_`, `stage_app_contexts_`, `current_stage_` | `EndWindows` and the event thread | References; the map of windows stays the application's and holds handles |
+| `quit_`, `main_loop_`, `player_frame_scan_`, `player_scan_interrupted_`, `pipeline_recreation_active_`, `pipeline_access_mu_`, `runtime_seek_blocks_pause_` | The event thread | References |
+| `display_`, `x_event_thread_`, `disp_lock_` | The windows' three steps and the event thread | **State that moved behind the seam**: members of NVIDIA's object |
+| `instance_`, for the thread's trampoline | `nvds_x_event_thread_static` | NVIDIA's class has its own of that name, set when the object is made |
+
+Three functions of `PipelineApp.cpp`'s unnamed namespace are handed over as
+functions, because each stays in the shared file for a caller there and the
+moved statements call it: `manages_its_own_window`,
+`report_last_render_sample` and
+`select_video_converter_for_element_creation`. A fourth is new and is the
+one expression of the builder that did not move: where the builder read the
+launch's memory profile for the preview's budget
+(`...config()["runtime"]["resolved_gpu_memory_profile"].as<std::string>() == "low"`,
+`:2396-2397`), NVIDIA's side calls `low_gpu_memory_profile(config)`, a
+function of `PipelineApp.cpp` with that expression as its body. It is read
+at the same place, of the same configuration, with the same failure when the
+key is missing. The reason is the program's size: the builder's source is
+the only user of those two lookups of that library, and compiled in a unit
+of its own they are made a second time, whole, inside the builder (30,864
+bytes more code in `hstream-cli` with the expression moved, 12,160 with it
+left behind; [the measure](#unit-17-the-measure) has both). The template
+`emit_preview_protocol` went to `PreviewProtocol.h`, which both files
+include, still in an unnamed namespace so that `PipelineApp.cpp`'s
+instances keep their names. In `apps-common` the two element-making macros
+and `link_to_tee` went to `deepstream_hm_bin_helpers.h`, a private header of
+the library with no notice: the builders that began in
+`deepstream_dsfieldmask.cpp` share it.
+
+**The row's 76 places**, found by their content at `f8aa9b789` with the
+plan's scripts. The count holds: 26 fields of the source bin, 16 of the
+sink bin, 22 X11 calls, 12 elements by factory name.
+
+| Function at `f8aa9b789` | Places | Where they are now |
+| --- | --- | --- |
+| `configure_source_preview_sinks`, `PipelineApp.cpp:2374-2993` | 38: 9 elements (`hmpreviewisolation` six times, `hmgpupreviewsink` three), 6 sink fields, 23 source fields | `Build` |
+| `createMainLoop`, `:3038-3304` | 18: 14 X11 calls, 4 sink fields | `OpenWindows`, `MakeWindows`, `EndWindows` |
+| `capture_preview_frame_runtime`, `:8222-8330` | 7: 4 sink fields, 3 source fields | `CaptureProgramSink`, `CaptureSourceSink` |
+| `set_render_window_runtime`, `:8332-8367` | 2 sink fields | `GiveRenderSinksWindow` |
+| `nvds_x_event_thread`, `:9593-9695` | 8 X11 calls | Moved with the thread |
+| `create_hmstitcher_bin`, `deepstream_dsfieldmask.cpp:743-1081` | 3 elements | `create_hmstitcher_preview_sink` |
+
+**Where the plan was wrong.** The table under [the order](#the-order) and
+the list of the seams' interfaces are kept as the plan had them. Row 17's
+count holds. Two of its words do not fit the code.
+
+- *The builder does not return `PreviewRouteGraph` taps.* A tap
+  (`hm::preview::RouteTap`) is where a route is attached. It is made from
+  fields of NVIDIA's bins, which is what the 26 source fields and 6 of the
+  sink fields are, and it is consumed in the same statement by
+  `RouteAttachment::Create`, inside a transaction (create, configure,
+  commit, with the rollback when a step fails) whose every step names
+  NVIDIA's elements. No statement of the shared files reads a tap
+  afterwards. What they read afterwards is each channel's sink and which
+  channels exist. So the taps stay inside the builder, and the builder
+  returns the channels. The browser session's target does attach at taps,
+  which `WebPreviewSession.cpp` makes itself from the same bins; that file
+  is NVIDIA's and is not touched.
+- *No function of the sink bin is defined for the 16 sink fields.* Seam 3's
+  interface has "what unit 21 adds for the 46 fields"; the 16 of this unit
+  leave the shared files inside runs that move whole, and nothing is left
+  there to ask the sink bin for.
+
+`PipelineApp.h` includes no X11 header after the unit and names no X11
+type. It had the two includes first of all, with `#undef Status` after
+them, a `Display*`, the type `Window` twice and three macros of the window
+code.
+
+**What moved**, by line at `f8aa9b789`:
+
+| Lines | What | Where it is |
+| --- | --- | --- |
+| `PipelineApp.cpp:2378-2395` and `:2398-2992`, 613 | The builder's body, on both sides of the two lines whose expression stays | `DeepStreamPreview::Build` |
+| `:3120-3142`, 23 | The stage's cleanup: the windows' end | `EndWindows` |
+| `:3181-3201`, 21 | The display opened | A private `createMainLoop` of NVIDIA's class, which `OpenWindows` returns: the message of a display that does not open prints the function it is in |
+| `:3215-3288`, 74 | A context's windows | `MakeWindows` |
+| `:8237-8256`, 20, and `:8267-8273`, 7 | The capture's two lookups | `CaptureProgramSink` and `CaptureSourceSink`, with `contexts` where the statements had `stage->second` |
+| `:8337` and `:8339-8351`, 14 | The render window's count and loop | `GiveRenderSinksWindow` |
+| `:9577-9585`, `:9587-9591`, `:9593-9695`, 117 | The tile under a click, the thread's trampoline, the event thread | Members of NVIDIA's class under their names |
+| `:202-206`, 5 | The template `emit_preview_protocol` | `PreviewProtocol.h` |
+| `PipelineApp.h:51-53`, 3 | `APP_TITLE`, `DEFAULT_X_WINDOW_WIDTH`, `DEFAULT_X_WINDOW_HEIGHT` | NVIDIA's source |
+| `deepstream_dsfieldmask.cpp:995-1065`, 71 | The stitcher's own preview sink | `deepstream_hmstitcher_preview.cpp`, in a function named `create_hmstitcher_bin` inside a namespace, which `create_hmstitcher_preview_sink` returns: its three messages print the function they are in |
+| `:57-73`, 17, and `:119-136`, 18 | The two element-making macros, `link_to_tee` | `deepstream_hm_bin_helpers.h` |
+
+By tokens, with comments left out and strings kept, each run stands where
+the table says as one run of the same tokens, but for the two substitutions
+the table names: 17 ranges, 1,003 lines, 6,794 tokens (the builder's body is
+two runs, before and after the expression that stays). What is left of the
+shared files differs from the base in 17 places of `PipelineApp.cpp`, 11 of
+`PipelineApp.h` and 2 of `deepstream_dsfieldmask.cpp`: the calls of the
+table above, the function with the expression that stays, the type of a
+window (`Window` three times in `PipelineApp.cpp` and twice in the header,
+now `guintptr`), the constructor's two initialisers that left with their
+members and its one statement that makes the preview, a forward
+declaration, a friend for the test, and `#include` lines.
+
+**Two things change in letter.** The cleanup's second lock of the
+display's mutex (`:3138`) was held to the end of the cleanup's lambda,
+over `end_pipeline_recreation()`. `EndWindows` releases it when it returns,
+before that call. The mutex's other taker is the event thread, which the
+statement before has joined.
+
+And a message that prints the line it stands on prints another number, as
+in every unit that moves lines. Of the 19 such statements of
+`PipelineApp.cpp` at the base, five print a number 39 greater at the code
+commit (the constructor's hand-over stands before them), thirteen a number
+617, 690 or 848 smaller, and one left with the display's opening and prints
+line 894 of NVIDIA's source, under the function's name it had. Of the 44 of
+`deepstream_dsfieldmask.cpp`, 41 print a number 17, 36 or 104 smaller, and
+the three of the stitcher's sink print lines 49, 87 and 116 of its new
+source, under `create_hmstitcher_bin`. The comparison of the sessions'
+whole output replaces numbers and does not see these.
+
+**State behind the seam.** Before, `display_` (null until `createMainLoop`
+opened it for a stage with a render sink that takes a window; closed and
+null again in that stage's cleanup), `x_event_thread_` (null until the
+first window was made; joined and null again in the cleanup) and
+`disp_lock_` were the application object's members. They are NVIDIA's
+object's members now, under the same names, set by the same statements at
+the same moments. The application object owns that object from its
+constructor to its destructor. A second `OpenWindows` without an
+`EndWindows` between opens a second display and loses the first, as two
+`createMainLoop` without a cleanup did. The application's class is 16
+bytes shorter and every member after `display_` stands 16 bytes lower.
+
+**Threads.** Nothing changes in who starts or joins a thread.
+
+| Thread | What of the moved code runs on it | Started and joined by |
+| --- | --- | --- |
+| The main thread | The builder from `createPipelines`; the windows' three steps from `createMainLoop` and its cleanup; the capture's lookups and the render window's loop, each a command on the main context; the route callbacks the builder registered | |
+| A seek's worker | The builder, whole in `recreate_pipeline_impl` or for the cameras alone in `seek_runtime_sources` | `seek_runtime_impl`; the next seek or the stage's cleanup |
+| `nvds-window-event-thread` | X events twenty times a second under the display's mutex, each event under the graph's mutex unless the graph is being replaced | `MakeWindows` where it made a window and no thread runs; `EndWindows`, after the windows are destroyed and before the display is closed |
+| A preview queue's task | Nothing of the moved code but what it built | GStreamer and the pool `ConfigureDesktopTask` sets from the bus's synchronous handler, which is untouched; the builder still marks the queue |
+| The streaming thread above a route's ingress gate | The rate limit's probe the builder installs: **for each buffer and downstream event the gate lets through** | GStreamer |
+
+So one function of the moved code runs for a frame: the probe, a
+captureless lambda inside `Build`. It is the same function in another
+object (434 bytes and a cold part of 76 as built, the same instructions at base
+and head).
+
+**Orders that did not change.** The builder is one run, moved whole:
+routes forgotten and the table cleared; one context required; the converter
+selected; the reference geometry and the budget read; the rink map loaded
+and said; then for Program, Stitched and each camera the elements made, the
+attachment created at the tap, the path configured, the commit that
+registers the route and records the channel; the `unavailable` record for a
+window without a camera; the selection reconciled; the overlay state
+applied or the producers updated; `HSTREAM_PREVIEW_MEMORY`. Metadata before
+open (`RouteOwner::select_current`), the acknowledgments
+(`set_preview_active_runtime`, `playPipelines`) and the routes forgotten
+before a graph goes (the stage's cleanup, `recreate_pipeline_impl`, a
+source seek) are statements of the shared file that the unit does not
+touch. The rollback of a failed attachment is `RouteAttachment`'s, at the
+builder's early return, inside the run.
+
+**Places the count did not have.** Found by reading the functions the row
+names; each is said for what became of it.
+
+- *In the header.* `PipelineApp.h` had the two X11 includes with
+  `#undef Status`, a `Display*`, `Window` twice and the three macros of the
+  window code. All gone, as above.
+- *X11 names that are not calls.* The count is of calls. The types
+  (`XSizeHints`, `XTextProperty`, `XSetWindowAttributes`, `Atom`, `XEvent`,
+  `XWindowAttributes`, `XButtonEvent`, `KeySym`) and the macros
+  (`RootWindow`, `DefaultScreen`, the event masks and types, the buttons,
+  the three key symbols, `None`, `False`) stand in the runs that moved.
+  `Window` stood in three places that stay and is `guintptr` there.
+- *The stitcher's six preview members* (`HmStitcherBin::preview_*`) are
+  written by the builder and by the stitcher's own preview sink and read by
+  the capture. The struct and the capture's read stay; both writers are
+  NVIDIA's now.
+- *`ximagesink` and `videoconvert`* in the older renderer are GStreamer's
+  own factories and moved with it.
+- *`message_source_is_ui_preview`* (`deepstream_app.cpp`) knows a preview's
+  element by its name (`gpu_preview`, `hmstitcher_preview`). It names
+  nothing of NVIDIA's and is unit 20's function: left. A backend's builder
+  keeps that contract by how it names its elements, and the seam's header
+  says so.
+- *What the shared file still asks a channel's sink*: four properties
+  (`show-player-tracking`, `show-play-tracking`, `show-rink-mask`,
+  `player-drawing-layers`) and the per-sink calls of `HmGpuPreview.h`
+  (`hold_presented_frame`, `capture_presented_frame`, `renderer_available`,
+  `register_elements`, `initialize_process`). They are the plan's "24 calls
+  to 15 functions" of seam 5, which an AMD side answers in unit 28: left.
+- *`HM_RENDER_SINK=ximagesink` under `--render-window-id`* is a word for
+  the sink bin's environment: the sinks' seam's, left.
+- *`recreate_pipeline_impl` gives a rebuilt render sink the stage's
+  window*: the sink's field is unit 21's and the window is read from
+  `stage_windows_`, which stays the application's map. Untouched.
+- *`XWindow.cpp`* of `src/apps/hstream-cli`, which seam 5 names beside the
+  builder, is in no build file and nothing includes or calls it. Left as it
+  is.
+
+**When the application makes a window at all.** A launch with a render
+sink and no window named makes its own window only where the sink does not
+make one itself. On x86 the render sink is `nv3dsink` unless
+`HM_RENDER_SINK` names another, and `nv3dsink` makes its own
+(`manages_its_own_window`): the display is then not opened, no window is
+made and no event thread started. The moved window code runs for
+`ximagesink`, `xvimagesink` and `nveglglessink`, and for the launch's own
+window (`--render-window-id`, which forces `ximagesink`), where the window
+is the launch's and no thread is started. So the probe of the
+application's own window is launched with `HM_RENDER_SINK=ximagesink`.
+
+**Whose text moved.** `PipelineApp.cpp` is built on the sample
+application's `deepstream_app_main.c` and `deepstream_dsfieldmask.cpp` on
+the sample's `deepstream_dsexample.c`; the statements that left them are
+theirs in part: the window, its hints and title, the key and button
+handling and the event loop are the sample's `main`. So each new source
+opens with the notice of the file it left and the comment that names the
+base, has a `rebuilt` line in the manifest, a line in the pin's
+`BUILD.bazel` and in `scripts/application_files.txt`, and a row in
+`LICENSING.md`. The two headers of the application's own
+(`ApplicationPreview.h`, `PreviewProtocol.h`) and `deepstream_hm_bin_helpers.h`
+carry no notice: measured, of `ApplicationPreview.h`'s 179 lines 59 are its own, 16 are lines
+a release has and none comes from a listed file's first version; of
+`PreviewProtocol.h`'s 21, 5 are its own, 1 a release has and 4 are the
+template's, which later commits wrote; of `deepstream_hm_bin_helpers.h`'s
+59, 8 are its own, 12 are lines a release has (include lines and the lines
+that close a macro and a function), 10 stood in the first version of
+`deepstream_dsfieldmask.cpp` (the two macros) and 11 are `link_to_tee`,
+which later commits wrote: no line of a sample's bin builder. The residue script, with
+every listed file and these measured together:
+
+| File | Lines | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
+| --- | --- | --- | --- | --- | --- | --- |
+| `DeepStreamApplicationPreview.cpp` | 1,136 | 79 | 87 | 1 | 175 | 677 |
+| `deepstream_hmstitcher_preview.cpp` | 131 | 19 | 36 | 1 | 16 | 19 |
+| `ApplicationPreview.h` | 179 | 9 | 7 | 0 | 59 | 1 |
+| `PreviewProtocol.h` | 21 | 1 | 0 | 0 | 5 | 4 |
+| `deepstream_hm_bin_helpers.h` | 59 | 2 | 10 | 0 | 18 | 11 |
+| `PipelineApp.cpp`, after | 10,105 | 455 | 737 | 23 | 4 | 8,033 |
+| `deepstream_dsfieldmask.cpp`, after | 1,694 | 222 | 208 | 2 | 271 | 673 |
+
+The two shared sources before, at master, measured with the 74 files it
+lists: `PipelineApp.cpp` 10,953 lines, 505, 818, 24, 4 and 8,714;
+`deepstream_dsfieldmask.cpp` 1,798 lines, 241, 240, 3, 290 and 701. No
+other row of the list changes with the unit, but for
+`deepstream_dsfieldmask.h`, which is ten lines longer for the declaration
+and its comment and has the 119 first-commit lines it had.
+
+**The tests.** Four targets, NVIDIA-only; three run in the suite.
+
+- `application_preview_calls_test` (`src/apps/hstream-cli`) holds the shared
+  file's side, with a preview that is the test's own: the test defines the
+  factory, which the link takes before the library's, and its preview
+  writes down every question with what it was given and answers what a
+  case sets. Each of the seven questions is asked from the function the
+  table names, with the arguments it has there, and its answer is used as
+  the code that was there used its own; the stage's cleanup ends the
+  windows after the pipelines are destroyed; and what the preview is
+  handed is the application's own members and its four functions.
+- `application_preview_test` holds NVIDIA's side on graphs the test makes,
+  nothing started: which elements the builder makes for each channel and
+  where, by name and factory; what it sets on them; how they are linked;
+  what it registers with the route owner and records in the table, and
+  that a second build takes the first one's routes out; what it prints;
+  what it leaves when Program's attachment fails; what the rate limit's
+  probe does with caps and pictures pushed through a channel's gate (the
+  limit by the pictures' times and by the wall clock, normal speed, the
+  sample of a graph that restarts after a calibration); the older
+  renderer's branches, and that a launch which names windows both ways
+  gets the desktop's channels alone; the sinks a capture reads and a
+  render window is given, among several sinks and several contexts; and
+  the windows' three steps as far as they go without an X server.
+- `hmstitcher_preview_sink_test` (`src/apps/apps-common`) holds the
+  stitcher's own preview sink through the bin builder that asks for it:
+  when the builder asks and when it does not; the six elements, their
+  names, what is set on them and how they hang at the stitcher's tee; the
+  bin's six records; and the builder's words and its failure where the
+  branch cannot be made.
+- `application_windows_test`, manual, holds the windows and the event
+  thread on an X server of its own (Xvfb: a server in memory with no
+  window manager): the window a context gets, made or the launch's own,
+  with its place, size, border, title, hints, protocol and event mask read
+  through a second connection; the thread's start with the first window
+  made; P, R and Q, with a seek that forbids a pause, and a key that is
+  none of them; a click on each tile, on no tile, the other button and the
+  middle one; the window manager's request to close and Q, each with a
+  scan of players under way and with none; the message that ends the
+  thread alone, and one of another type; events that arrive while the
+  graph is being replaced; that the stage's end destroys the windows it
+  made and no other, and that it waits for the thread. It is manual
+  because a host's suite cannot depend on Xvfb being installed; it is not
+  run on the Jetson, where no launch of this work has a display.
+
+At the merge the four of the application pass together with
+`backend_identity_main_loop_test`, contained, on a host of the build's
+with no GPU reachable, and the windows' test passes ten times of ten there
+on an Xvfb, 6.5 s a run. The three in the suite passed in the CUDA suite at
+the code commit on the RTX 4090's host; the suite at the merge, with the
+unit's tests ten times, is not in yet (below).
+
+**Single edits.** The list is made by rule with the plan's sweep tool, and
+its rule and seed were written before a list existed. The tool makes 1,181
+edits of the unit's code with every operator: each condition made true and
+false, each operand of `&&` and `||` dropped, each `!` dropped, each
+comparison turned, each `return` in a branch removed, each statement that
+is a call, streams or assigns deleted, each string and integer literal
+changed, each `continue` and `break` removed. Not every one is run.
+
+- *Every edit* of what the unit wrote or changed: the shared files' changed
+  lines and the functions through which they ask the seam, the function
+  that stays behind, and of NVIDIA's sources everything that is not a moved
+  body (the class, the capture's two functions, the render window's, the
+  windows' three steps, the function the stitcher's builder asks): 384
+  edits.
+- *A draw of 250* of the 797 edits of the moved bodies, which are the
+  base's statements and show what a test holds of code the unit did not
+  write: ten strata (the builder's own statements and its local functions
+  for the overlays, the rate limit, a channel's path and its registration,
+  the older renderer, the tile under a click, the thread's trampoline, the
+  event thread, the stitcher's sink), one edit for every stratum and
+  operator that has any, the rest in proportion, chosen by a seeded
+  generator.
+- *A stratum of which a quarter or more of the drawn edits pass every test
+  is run whole.* Six of the ten were: the rate limit's probe (28 of
+  its 28 drawn edits), a channel's path (11 of 32), its registration (5 of
+  9), the older renderer (19 of 52), the event thread (12 of 42) and the
+  stitcher's sink (6 of 20), 412 edits more. The builder's own statements
+  (8 of 53), the overlays (1 of 6), the tile under a click (0 of 5) and the
+  trampoline (1 of 3) were not, and 135 of their edits stay not run.
+
+So 1,046 of the 1,181 are run. Each is built on x86-64 with the gate's
+options and its tests run inside a container with no GPU: an edit of
+NVIDIA's source of the application against `application_preview_test` and
+`application_windows_test`, an edit of `PipelineApp.cpp` against those two,
+`application_preview_calls_test` and `backend_identity_main_loop_test`, an
+edit of the stitcher's source against `hmstitcher_preview_sink_test`. The
+unedited tree passes the five at every commit a run was made at.
+
+| Part | Run | Fail a test | Do not build | Do not end | Same bytes | Pass every test |
+| --- | --- | --- | --- | --- | --- | --- |
+| Every edit of what the unit wrote | 384 | 281 | 1 | 0 | 16 | 86 |
+| The builder's own statements (drawn) | 53 | 46 | 0 | 1 | 0 | 6 |
+| The overlays (drawn) | 6 | 4 | 0 | 0 | 1 | 1 |
+| The rate limit's probe (whole) | 81 | 54 | 0 | 0 | 0 | 27 |
+| A channel's path (whole) | 96 | 59 | 0 | 0 | 0 | 37 |
+| Its registration (whole) | 15 | 9 | 0 | 0 | 0 | 6 |
+| The older renderer (whole) | 191 | 129 | 0 | 0 | 3 | 59 |
+| The tile under a click (drawn) | 5 | 5 | 0 | 0 | 0 | 0 |
+| The trampoline (drawn) | 3 | 2 | 0 | 0 | 0 | 1 |
+| The event thread (whole) | 139 | 100 | 0 | 0 | 3 | 36 |
+| The stitcher's sink (whole) | 73 | 54 | 0 | 0 | 0 | 19 |
+| | 1,046 | 743 | 1 | 1 | 23 | 278 |
+
+743 fail a test. One does not build, one turns a loop endless and is
+stopped by the test's time limit, and 23 build the unedited program's bytes
+(a lower bound: three more are of a line the Jetson alone compiles). **278
+pass every test.** That is more than in any cut before this one, and the
+reason is what moved: the code that makes real preview sinks, real windows
+and their event thread, which the base had no test for. The first list was
+run at the code commit and the first tests' commit, and what passed it
+again at the second (`b2014a504`), where the strata run whole were run; at
+the third and fourth, the edits those were written for. 60 edits that
+passed every test when they were first run fail one now.
+
+Each of the 278 has a class, read off its line with the code open; the list
+by line is kept with the evidence, and its script stops on an edit without
+a class.
+
+| Edits | What they are | What a test would need |
+| --- | --- | --- |
+| 66 | A statement of a shared function that the unit did not write: the stage's cleanup, the pause for the models, the capture command's records, the render window command | A real sink with a picture. The unit's tests ask the seam's question from that function; the cases on the GPU and the suite's lifecycle tests run the rest, at base and head |
+| 65 | A failure in the middle of a branch and what follows it: an element that cannot be made or linked, an attachment, a registration or a configuration refused, a renderer that is not there | A failure injected after the steps before it succeeded |
+| 38 | The same behaviour for every input: a `break` that only saves work, a check that cannot be false, arithmetic on unsigned times, an operand that follows from the other, a value nothing reads, memory overwritten before it is read, a thread's name too long for the kernel to take | Nothing can |
+| 30 | A context, an element, a pad or caps that are null or empty where a built graph has none | A graph that cannot be built |
+| 23 | A setting, a check or a call that the element's own default, the statement after it or the next X call makes anyway | Nothing can, but for a GLib warning where a property's name is not one |
+| 17 | A release of a reference or of memory, and the null checks around it | A leak check |
+| 11 | Normal speed with the pacer attached and more than one preview frame | A pipeline the pacer is attached to |
+| 4 | The rink map that loads, its record and its size on the picture | A game with a reviewed rink map |
+| 4 | The handlers of the probe for an exception that nothing throws | Nothing can |
+| 3 | Kept inside an element with nothing to read it back by: the overlays' reference geometry, a camera's window, a gate's peer for a failure | A picture drawn on a display, or a gate that fails while it plays |
+| 3 | A GLib critical message and the same result: an event that is not caps read as caps, a thread joined where there is none | GLib's messages made fatal |
+| 3 | A period on the wall clock: the limit's thirtieth of a second against a thirty-first, the event thread's sleep | The clock in the test's hand |
+| 3 | The edge of a comparison no launch reaches: a picture one pixel wide or high, a window whose number is 1 | Such a picture or window |
+| 3 | A statement the Jetson alone compiles | The Jetson's build of the test, which reads it |
+| 2 | The class's own pointer for the thread's trampoline, cleared when the one preview goes | Nothing reads it afterwards |
+| 2 | A click in the second of two windows with tiles | Two windows with tiles |
+| 1 | An event that is pending behind the one that ends the thread | Two events in one turn of the thread |
+
+**What the single edits changed in the tests.** The base had no test of
+this code, and the unit's tests were written before the list was run; the
+list then named what they did not hold, three times. The rate limit's
+probe is the one function of the moved code that runs for a picture, and
+of its 28 drawn edits 28 passed every test: nothing pushed a picture
+through it. `application_preview_test` now does, without starting
+anything: it takes the output pad of a channel's ingress gate off the
+element behind it, links a pad of its own that counts what arrives, and
+pushes caps and pictures through. The same list named a second build on
+one owner, the first place and the first context of the capture's and the
+render window's sinks, the older renderer's camera branch, a channel armed
+again, what the stage's cleanup takes with it before the windows end, and
+in the windows' test a second window (one thread, not two), a second stage
+on one preview, and that the windows are destroyed before the stage's end
+waits for the thread. Read line by line, what still passed named the
+bounds of the older renderer's Program queue, and then eleven inputs no
+case gave: a key that is none of the three, a click on the first tile, the
+middle button, a client message of another type, Q with a scan of players
+under way and a request to close with none, both lists of windows at once,
+and for the stitcher's sink its queue's time bound and the caps its bounds
+set first. Each has a case now, and the edits it was written for fail.
+The windows' test first counted the process's threads around the stage's
+end; the thread ends by itself within 50 ms of being asked to, so that
+count was a race, lost every time by the one case that leaves its main
+loop running, and the thread is now told by its number.
+
+#### Unit 17: the measure
+
+The base is `f8aa9b789`, the code commit `1d93ab6f8`, and four commits
+after it change tests alone (`0930e7134`, `b2014a504`, `cd091835e`,
+`5005bfa0f`). The branch holds master `b662eadc9` by one
+merge, `5287f73b4`, and what was measured there has a paragraph of its own
+below. Every count below is a line of a log kept
+with the evidence, made by a script from the raw files.
+
+**The program is larger.** `hstream-cli`'s code on x86-64 is 12,160 bytes
+more than at the base, 8,153,026 where it was 8,140,866, in a file 14,680
+bytes larger. By symbol of the linked program: the builder with its cold
+part is 17,813 bytes where `configure_source_preview_sinks` with its cold
+part was 12,321; `low_gpu_memory_profile`, the function that stays behind,
+is 3,950 with its cold part; the constructor is 1,616 larger, and the
+factory and the side's destructor are 915 new; `createMainLoop` and its
+cleanup gave up 3,277 and the windows' three steps are 3,157. The builder
+is the same statements. It is compiled in a unit of its own now, and there
+the compiler inlines what the large unit called as shared copies: by the
+names its relocations reach, ten string concatenations, two conversions of
+a number to text and the stream insertions, 1,058 instructions more; the
+program keeps the shared copies for their other users. The function that
+stays behind makes the only two lookups of their kind that
+`PipelineApp.cpp` has left, so they are inlined into it, and the program
+keeps another object's copies of them too. With that expression moved with
+the builder the figure was 30,864: the new source was then their only user
+and got both whole, 8,761 bytes each where the shared copies are about
+2,100. Two things were not done. The builder is not marked cold: it runs
+for every graph a process builds, and the mark is for code that runs once.
+The new source has no inlining parameter of its own: no source has one,
+and the cuts hold every compile command line unchanged. Nothing that grew
+runs for a frame or a buffer: `observe_processed_output`,
+`record_timed_run_progress` and the rate limit's probe are the same
+instructions at base and head. The reference run in both profiles and the
+preview's frame rate are the measure of it, and they are not in yet
+(below). The earlier cuts, for scale: unit 11's program was
+1,520 bytes smaller with its start-up marked cold and 48,848 larger
+without, unit 12's 416 smaller with line numbers fixed, unit 13's 752
+larger. The Jetson's program is not built at the two commits
+yet; its size comes with the Jetson's part.
+
+**By tokens.** Comments out, strings kept: the 17 ranges of the table
+above stand where it says as runs of the same tokens, 1,003 lines and
+6,794 tokens; the shared files differ from the base in 17, 11 and 2
+places, each named above.
+
+**By symbol, without optimisation** (`-O0`, `__LINE__` fixed, x86-64). The
+application's class is 16 bytes shorter, so the base is compared through a
+control: the base with the two members that left moved behind the last
+one, in which every surviving member stands where the head has it. The
+base against the control: 12,649 functions of `PipelineApp.o`, 75 differ,
+each by displacements 16 lower and nothing else. The control against the
+head, `PipelineApp.o` with NVIDIA's new object, the move's renames read as
+one name: 10,351 functions at the base and 10,490 at the head; 10,327 the
+same instructions; 1 the same but for numbers (`main`); 15 differ; 6 only
+at the base; 145 only at the head. Of the 15, 7 moved (the builder, four of
+its local functions, the event thread and its trampoline), and their
+differences are of three kinds and no other: a member of the application
+reached through a reference where the base took its address, a move or a
+call's form for an object that may not be changed or one of the things the
+side is handed, and the class's own pointer for the trampoline. 8 the unit
+edited (the constructor under its two symbols, the destructor under two,
+`createMainLoop`, its cleanup, `capture_preview_frame_runtime`,
+`set_render_window_runtime`). The 6 only at the base are functions of a
+map and a vector for an object that may be changed, which the side holds
+as one that may not. The same holds for the two other targets that compile
+the pair. In the stitcher's builder 412 of 413 are the same and 1 differs,
+`create_hmstitcher_bin`, by the run that left. The six tests that include
+`PipelineApp.h` differ in 1, 1, 16, 17, 9 and 12 functions, each the same
+once numbers are taken out: the application's object in its frame is 16
+bytes shorter.
+
+**By symbol, as built.** 844 functions of `hstream-cli`'s pair are the
+same, 7 the same but for numbers, 61 differ, 7 are only at the base and 22
+only at the head. In three classes: 16 the unit edited, 21 it moved, and
+60 it did not touch, 38 of the application's own (7 of them by numbers
+alone, a line number or a frame's offset) and 22 of headers, whose copies
+the compiler made otherwise in a unit that lost a thousand lines. The
+three that run for a frame or a buffer are named above and are the same.
+Of the untouched ones that differ, two run again and again while a game
+plays, neither for a frame: `perf_cb`, once a performance report (4,023
+bytes and 4,028), and `make_terminal_progress_snapshot`, once a picture of
+the terminal's progress screen (6,797 and 7,405). The others are commands
+(the Pipeline tab's two, a property set), the browser session's
+preparation, a graph's replacement and the scoreboard timeline's write.
+
+**Outputs.** x86-64, one root, base and head (`//...` and the manual C++
+rules that reach a file of the unit's): 9,294 outputs at the base, 9,345
+at the head; 9,206 the same bytes; 88 differ: 12 objects (the two edited
+sources in each form they are compiled in, and the six tests that include
+`PipelineApp.h`), their 12 dependency files, 4 archives and 4 shared
+objects of the two libraries, 46 programs, each of which links one of
+those, the 2 published copies of `deepstream_dsfieldmask.h`, and 8
+runfiles manifests; 51 are only the head's. Compile command lines: 1,942
+at the base, 1,954 at the head, the 1,942 identical. Target kinds: 1,378
+rules, 0 problems. One manual test, `configurator_scoreboard_uri_test`,
+does not link at the base or at the head (an NPP symbol): the base's own.
+
+**AMD.** `--config=rocm`, one root, without `LD_LIBRARY_PATH`: 8,781 outputs at
+the base and at the head, 8,770 the same bytes. The 11 that differ: the
+published copy of `deepstream_dsfieldmask.h`, which gained a declaration
+and which the model's target publishes to both backends; the runfiles
+manifests of the pin's three tests (6 files), because two more files of
+the application are held to the pin; and the licence check's markers of
+the pin and of those tests (4). No object, library or program differs. So
+the sentence for this unit is not "every output hash-equal" but "no object,
+library or program; a header's published copy, and what follows the pin's
+two new lines". Compile command lines: 1,654, identical. Target kinds: 0
+problems. The ROCm test set: 384 pass and 71 are skipped at the base, 384
+and 74 at the head; the three more are the unit's new tests, which are
+NVIDIA-only and skipped there, and no test has another status.
+
+**The suite.** The CUDA suite on the RTX 4090's host: 455 tests at the
+base, 446 pass, 8 are skipped, 1 fails; 458 at the code commit, 450 pass,
+8 are skipped, none fails. By test: the 3 more are the unit's new tests;
+454 have the status they had; `process_diagnostics_test` failed in the
+base's run and passed in the head's (it is a test of diagnostics under
+load that fails now and then on that host, and the unit touches nothing
+it compiles). At the merge the suite is run again against master's, by
+test, and the unit's tests ten times: **not in yet**; the job stands in
+the build queue of the RTX 4090's host.
+
+**At the merge.** Master `b662eadc9` against the merge `5287f73b4`, each
+in one root.
+
+- *x86-64 outputs.* 9,401 at master, 9,449 at the merge; 9,303 the same
+  bytes; 98 differ: 13 objects (the two edited sources in each form they
+  are compiled in, and the seven tests that include `PipelineApp.h`), their
+  14 dependency files, 2 archives and 4 shared objects of the two
+  libraries, the 2 published copies of `deepstream_dsfieldmask.h`, 2 link
+  libraries of the application's test library, 53 programs, each of which
+  links one of those, and 8 runfiles manifests; 48 are only the merge's.
+  Compile command lines: 1,982 at master, 1,994 at the merge, the 1,982
+  identical. Target kinds under CUDA: 1,394 rules, 0 problems.
+- *What master's changes alter in the unit's objects.* Since the base,
+  master has unit 14, which changed one call of `PipelineApp.cpp` and one
+  member's type in `PipelineApp.h`, and it edited
+  `PipelineSeekAdmissionTest.cpp`. As built on x86-64, NVIDIA's two new
+  objects, `deepstream_dsfieldmask.o` and five of the six test objects
+  measured at the base are the same bytes at the merge as at the code
+  commit. `PipelineApp.o` and that sixth test's object are not. By symbol,
+  master's control against the merge, without optimisation: 10,344
+  functions and 10,483; 10,320 the same; 1 the same but for numbers; 15
+  differ; 6 only at master; 145 only at the merge. Those are the 15, the 6
+  and the 145 of the base's comparison; each side has 7 functions fewer,
+  which unit 14 took out. As built: 848 the same, 7 the same but for
+  numbers, 62 differ, 7 only at master and 22 only at the merge, where the
+  code commit had 61 that differ: in the classes above, 16, 21, 36 of the
+  application's own and 25 of headers. The three functions that run for a
+  frame or a buffer are the same instructions on both sides here too;
+  `format_progress_status`, which runs once a progress record, is one of
+  the 36 here (1,657 bytes and 1,673) and was not at the code commit.
+- *Size.* The merge's `hstream-cli` has 13,392 bytes more code than
+  master's, 8,156,226 against 8,142,834, in a file 18,776 bytes larger.
+  The unit's own symbols are the sizes they have at the code commit, but
+  for eight bytes of the constructor's cold part (the builder 16,765 and
+  1,048, the function that stays behind 3,294 and 656, the constructor
+  1,430 and 178 more than master's). The 1,232 bytes over
+  the code commit's 12,160 are other functions: copies of header functions
+  and functions that inline them come out otherwise in a unit that lost a
+  thousand lines, 30 of them 20,798 bytes smaller and 20 of them 4,466
+  larger at the code commit, 25 of them 19,781 smaller and 24 of them 4,779
+  larger at the merge.
+- *ROCm.* 8,806 outputs at master and at the merge, 8,795 the same bytes;
+  the 11 that differ are the 11 of the base's comparison. Compile command
+  lines: 1,658, identical. Target kinds: 1,394 rules, 0 problems. The test
+  set: 465 tests at master, 386 pass and 79 are skipped; 468 at the merge,
+  386 pass and 82 are skipped; the three more are the unit's, skipped
+  there, and no test has another status.
+
+**On the GPU.** The base `f8aa9b789` against the code commit `1d93ab6f8`
+on the RTX 4090; each side's `hstream-cli` is the same bytes in two
+clones. **Three holds of the GPU are not in yet**: four more rounds of the
+capture's time together with the preview's frame rate; the reference run
+in the standard profile; the reference run in the low-memory profile. The
+reference run in both profiles is the measure that nothing got slower, and
+it is not in.
+
+**The sessions.** With the session comparison at `bf35f97ef` of its
+branch (they are recorded again with the tool as merged), on the RTX 4090,
+the base against the code commit, 55 recordings a side of ten sessions: the
+three desktop sessions ten times each (`desktop-play`: the four preview
+windows, pause, the progress reset, a seek, the channels switched, the
+layers, every channel off and Program on again, the graph;
+`desktop-stitched`; `desktop-camera`), `seek` and `mute` five times,
+`archive`, `bounded-run`, `browser-preview`, `browser-seek` and `keys`
+three times. The desktop sessions had their windows on a display with a
+window manager and no user's session; the windows are the recorder's own
+and are never mapped.
+
+- The head's 55 recordings are equal to each other.
+- 54 of the base's are equal to each other. One, of `desktop-stitched`,
+  differs in one progress record after the channel's first picture, which
+  has no rate yet where the other nine have one: which progress record
+  first carries a rate is a matter of timing at one build.
+- The base against the head: 109 of 110 equal, the one being that base
+  recording.
+- The application's whole output, every line, with numbers, times,
+  addresses and paths replaced: 19 lines that only one side prints, each in
+  some recordings of a session. 9 are progress lines of the terminal that
+  differ in the speed's digits or the bar's place; 4 are a GStreamer
+  assertion (`gst_segment_clip`) that 4 base recordings and 1 head
+  recording print; 2 are warnings of the plugin scanner in one base
+  recording; 1 is that progress record; 3 are the Pipeline tab's graph
+  record, which differs in the numbers GStreamer gives elements' names.
+
+What the tool reads as any value and this unit could change, raw: the
+preview's records are the same sequence in every recording of a session,
+at base and head, 16 records in `desktop-play` and 3 in the other two. The
+channel shown first reaches `ready`, "first GPU frame presented", in every
+recording. A channel switched to afterwards answers `failed`, "could not
+make GLX context current on the preview window", in every recording on
+both sides: on that display, with windows that are never mapped, the
+second window's context cannot be made current. So the route's branch and
+the order of activation are in the records and in the graph, and **no
+recording shows a first picture after a switch**; what the route's
+callbacks do to a channel's gates and its sink when it is selected, armed
+again and left is held by the builder's test instead.
+
+**The graph a desktop session plays.** The Pipeline tab's record is the
+application's own account of its graph while it plays, with every element
+and link, and the desktop sessions ask for it. As written it differs
+between recordings of one build by the numbers in elements' names. With
+the numbers out it is one graph of 109 elements and 91 links in each of
+the 30 recordings a side, the same at base and head.
+
+**The application's own window.** With `HM_RENDER_SINK=ximagesink` and no
+window named, the application makes its window itself (above). It was
+launched so on a display with a window manager and no user's session, the
+base and the code commit, three launches a side of each of three cases: P,
+R and Q sent to the window by its number; the window manager's request to
+close, sent the same way; a run that ends by itself. The window manager
+frames the application's window under the same name, and the probe takes
+the deepest window of that name, which is the application's. In each of
+the 18 launches the application reaches `Pipeline running`, the window is
+there with the title `DeepStream` and the hints the program gave it
+(location 0, 0, size 3840 by 2160; the window manager gives it 1024 by
+699), each request is taken, and the exit status is 0. The process has 50
+threads on both sides. From the last request to the end: after Q 4.2, 3.8
+and 4.2 s at the base and 3.8, 3.8 and 3.9 s at the head; after the request
+to close 3.6, 3.6 and 3.8 s and 4.0, 4.0 and 3.6 s; a run that ends by
+itself takes 20.8, 20.9 and 21.1 s and 21.2, 21.4 and 20.9 s. The outputs
+differ in one line, a GStreamer assertion (`gst_segment_clip`) that 1 of
+the 9 base launches and 2 of the 9 head launches print.
+
+**The graphs.** The application dumps its graph three times a launch: when
+it is built, which is before its preview's builder runs, and at READY and
+PLAYING, which have the preview's branches. Ten launches a side, three runs
+of each, the base against the code commit on the RTX 4090: no preview; a
+render sink with no window; a render sink; the desktop's four channels with
+Program shown, with Stitched shown and with a camera shown; a calibration
+with the desktop's Stitched channel; the stitcher's own preview sink; the
+older renderer with two windows; and the application's own window. A dump
+is read as structure: an element with its type, its name and the properties
+the dump prints, a pad, a link; a link's caps and the marks of a moment are
+left out. A line counts for a side when each of its three runs has it. No
+such line of one side is missing at the other in any of the 30 dumps. The
+desktop's graph is 108 elements and 244 links on both sides, the older
+renderer's 99 and 227, the application's own window's 91 and 212, the
+stitcher's own preview's 92 and 209. Lines that come and go between runs of
+one side, a decoder's pads that appear with its stream, are counted: 0 to
+18 a dump.
+
+**The capture and the commands no session sends.** Six launches a side that
+the sessions do not make, each driven through its standard input and ended
+with `q`: the desktop's channels, with a capture of a channel that has
+shown no picture, of a camera that is not there and of Program under both
+its names, the render window command where no render sink takes a window,
+and a seek with a switch right behind it; a render sink with no window,
+with a capture of `main`, `stitched`, `source0` and `source5` and the
+render window command; the older renderer, with a capture of `main` (its
+retained Program picture, 1600 by 900), of `source0` (1280 by 720), of
+`source5` and of `stitched`; the application's own window, with a capture
+of `main` and the render window command with another window, twice (one
+sink given it each time, with the sample it reports); the desktop's Program
+channel with a window for a camera that is not there (`unavailable`); and
+the desktop's Program channel with the rink's map asked for in a game that
+has none (`HSTREAM_RINK_MAP status=unavailable`). In each of the six the
+two sides print the same lines, 114 to 139 distinct ones with numbers and
+paths replaced, and none that only one side prints; each launch ends with
+status 0.
+
+The time of a capture of the desktop's Program channel, from the command
+to the application's record of the saved picture, ten captures a launch,
+two launches a side in turn so far: medians 48.4 and 56.8 ms at the base,
+61.4 and 52.7 ms at the head; head minus base +13.0 and -4.1 ms, one pair
+each way. Each of the 40 captures saves a picture of 640 by 360. A channel
+with a route is captured from the table's sink, so this path asks the seam
+nothing; four more rounds are in the plan.
+
+**The Jetson.** Not run yet. To come, natively on the board: the build at
+the base and at the code commit in one root, with the outputs compared;
+the unit's objects by symbol, as built and without optimisation against
+the same control, where the question is whether a function that runs for a
+frame, a buffer or a message differs as shipped there (on x86-64 the three
+that do are the same instructions); the compile command lines; the unit's
+three tests of the suite, run; and three sessions without a window, three
+a side in turn (the low-memory session, a bounded run, the keys). No window
+is opened on the board and nothing is launched into a render sink there,
+so the windows' test and the application's own window are x86-64's alone.
+The board's frame rate is not measured for this unit: the RTX 4090's
+reference run in both profiles is the performance measure.
+
+**What no check holds.**
+
+- *A first picture after a channel is switched to.* On the display the
+  sessions had, with windows that are never mapped, the channel shown first
+  presents and a channel switched to afterwards cannot make its GL context
+  current, at base and head alike. The route's branch, the order of
+  activation and the records are compared, and what the callbacks do to a
+  channel's gates and sink is held by the builder's test. No recording has
+  a picture after a switch.
+- *The 278 edits* above, by their classes, and the 135 edits of the
+  builder's own statements, the overlays and the tile under a click that
+  were not run.
+- *The desktop's hardware cases* of `docs/hstream-ui-e2e-testing.md` were
+  not run: they map the desktop's own windows.
+- *The older renderer's picture.* Its graph and its captures are compared
+  at base and head; nothing looks at what its window shows.
+- *Tiles on a real tiler.* The clicks are held against a stand-in with the
+  tiler's one property.
+- *Leaks.* No check counts references: 17 of the edits that pass delete a
+  release or its guard.
+- *The windows' test in the suite.* It is manual, because it needs Xvfb,
+  and runs where someone runs it: here, with the other four as the single
+  edits' control at each tests' commit, and ten times at the merge.
+- *The pin's README* counts two kinds of lines from lists made by hand, 25
+  and seven; the unit's two new sources were not read for more, and the
+  README says so.
+- *The Jetson* and *the three holds of the GPU* named above, until they
+  are in.
 
 ### Unit 18: sources: flags, counts and elements
 
@@ -7939,7 +8741,8 @@ the end, and about 10,700 kept as AMD sides.
   protocol, the paced picture and its sound, the capture behind a seek.
 - **Eleven cuts in shared NVIDIA code, with a gate that is half built.** The
   budget and the configurator comparison exist. The session comparison does
-  not. The largest moves are `configure_source_preview_sinks`, 630 lines,
+  not. The largest moves are `configure_source_preview_sinks`, 613 of its
+  620 lines as unit 17 moved them,
   the start-up, 354 as unit 11 moved it, and the surgery of the seek, 125
   lines that leave in six pieces while the 101 around them stay. Eleven is
   a floor.
