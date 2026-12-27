@@ -1381,7 +1381,7 @@ cc_test(
 )
 
 # createMainLoop's question to the backend about its device, with a side of the seam whose answer the test
-# chooses: the test defines the seam's five functions itself and gives createMainLoop pipelines with no
+# chooses: the test defines the seam's six functions itself and gives createMainLoop pipelines with no
 # element in them. It holds the one use of the seam that only a launch with a pipeline reaches, both answers,
 # and the build for aarch64, which does not ask. It needs no GPU and opens none. Like the test below, it links
 # as tests do, against the application's library as a shared object, and not with --dynamic_mode=off: that

@@ -3251,7 +3251,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
        nullptr},
       {nullptr}};
 
-  GOptionContext* ctx = g_option_context_new("Nvidia DeepStream Demo");
+  GOptionContext* ctx = g_option_context_new(hm::application::OptionsSummary());
   auto cleanup_ctx = absl::MakeCleanup([ctx] {
     if (ctx) {
       g_option_context_free(ctx);
