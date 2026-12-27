@@ -118,10 +118,11 @@ polling interval (`poll_ms`) of work, at least one entry, and between two slices
 the loop does everything it does between two passes: the deadlines, the lease
 and the cancellation watches, task supervision, the look for a command, the
 state document. The pass keeps its directories open from one slice to the next,
-each opened beneath its parent without following a symlink, and tolerates
-concurrent native cleanup. It counts every regular file beneath the workspace
-and ends the session when the count passes `max_bytes`. The next pass begins
-one second after the last one ended.
+each opened beneath its parent without following a symlink. An entry that
+concurrent native cleanup removed before the pass asked about it is skipped;
+any other error of the walk ends the session. The pass counts every regular
+file beneath the workspace and ends the session when the count passes
+`max_bytes`. The next pass begins one second after the last one ended.
 
 What a pass adds, in polling intervals. Between two deadline checks, and between
 two looks for a command, a pass in progress adds one slice: a polling interval
@@ -170,14 +171,19 @@ apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
 with looks a median 50 ms apart. These are the worker's own calls under
 `strace`, with a controller made as HockeyMONWeb's is and a task that sleeps.
 In Program sessions on two hosts a pass took a median 0.25 to 0.45 s during
-playback where it took 1.6 s. The longest pass of a whole run was 8.4 s in
-both sessions with the change, once in seconds when the file server answered
-slowly and once across a command that took the worker 7.6 s, and 7.7 s in the
-session without it: a pass that no longer keeps a command waiting is not
-thereby short.
+playback where it took 1.6 s. The longest pass of a whole run is no shorter:
+5.8 to 15.1 s in six sessions with the change and 7.7 to 11.2 s in three
+without it, all but one of them before the first picture, while the run
+prepared and its pipeline started, with the worker waiting on a file call in
+most of its samples. A pass in slices lasts as long as its own calls and the
+commands answered between them: the controller made 25 calls during the pass
+of 15.1 s, and at most one during each of the long passes without the change.
+So a pass that no longer keeps a command waiting is not thereby short, and
+what depends on its question, the write-out of a managed run's log, comes no
+sooner in such seconds.
 `WorkerStorageTest.py` checks each bound above with a directory that a
-preloaded shim makes slow to read, that every pass asks for a file's times,
-and that a file a task is writing counts for what was written.
+preloaded shim makes slow to read, that the passes go on asking for a file's
+times, and that a file a task is writing counts for what was written.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
