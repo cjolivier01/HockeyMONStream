@@ -507,7 +507,8 @@ class CameraPathPlot : public QWidget {
 
 QString completed_manifest(const QString& directory) {
   const QDir dir(directory);
-  for (const QFileInfo& info : dir.entryInfoList({"*_telemetry*.db"}, QDir::Files, QDir::Time)) {
+  for (const QFileInfo& info :
+       dir.entryInfoList({"*_telemetry*.db", "*_telemetry*.sqlite", "*_telemetry*.sqlite3"}, QDir::Files, QDir::Time)) {
     try {
       if (!hm::recording::TelemetryDatabaseGeneration(info.fileName().toStdString()))
         continue;
@@ -1066,8 +1067,31 @@ struct CameraExperimentDialog::Impl {
     return DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(root));
   }
 
+  bool recording_identity_current() {
+    const auto selected = hm::ui::SelectedCameraRecording(recording_version);
+    if (!selected)
+      return true;
+    if (manifest->text().trimmed() != selected->database_path || run_id->currentData().toString() != selected->run_id) {
+      show_status("The selected recording changed. Select its recording version again.", true);
+      return false;
+    }
+    try {
+      hm::recording::Database db(selected->database_path.toStdString());
+      db.Validate();
+      hm::recording::Statement run(db.get(), "SELECT 1 FROM runs WHERE completed=1 AND run_id=? LIMIT 1");
+      run.Bind(1, selected->run_id.toStdString());
+      if (run.Next())
+        return true;
+    } catch (const std::exception&) {
+    }
+    show_status("The selected recording changed. Select its recording version again.", true);
+    return false;
+  }
+
   void prepare_session(bool play_when_ready = false) {
     if (work.valid())
+      return;
+    if (!recording_identity_current())
       return;
     play_after_prepare = false;
     replay::PrepareOptions options;

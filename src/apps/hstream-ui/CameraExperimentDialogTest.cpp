@@ -808,6 +808,19 @@ bool recording_version_controls() {
     std::cerr << "A planned generation was not explicitly selectable with its complete media binding\n";
     return false;
   }
+  const QString sqlite3_path = manifest->text();
+  QFile::remove(sqlite3_path);
+  publish(14, "replacement-run", "", ".sqlite3");
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* status = widget<QLabel>(dialog, "experimentStatus");
+  prepare->click();
+  if (!status->text().contains("recording changed")) {
+    std::cerr << "A replaced recording did not stop before preparation\n";
+    return false;
+  }
+  QFile::remove(sqlite3_path);
+  publish(14, "run-sqlite3", "", ".sqlite3");
+  version->setCurrentIndex(0);
   confirmed->setChecked(true);
   version->setCurrentIndex(old_index);
   if (version->currentText().startsWith("Latest") || !manifest->text().endsWith("game_telemetry-2.db") ||
@@ -824,6 +837,38 @@ bool recording_version_controls() {
     return false;
   }
   return true;
+}
+
+bool recording_suffix_fallback() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString game = temporary.filePath("game");
+  if (!QDir().mkpath(game))
+    return false;
+  const QString path = QDir(game).filePath("hstream_telemetry.sqlite3");
+  QFile empty(path);
+  if (!empty.open(QIODevice::WriteOnly))
+    return false;
+  empty.close();
+  hm::recording::Database db(path.toStdString(), true);
+  db.Exec(hm::recording::Schema());
+  hm::recording::Statement insert(
+      db.get(),
+      "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+      "VALUES(?,?,?,?,?,?,1)");
+  insert.Bind(1, "legacy-sqlite3");
+  insert.Bind(2, "game");
+  insert.Bind(3, "2026-12-08T00:00:00Z");
+  insert.Bind(4, "hstream");
+  insert.Bind(5, "{}");
+  insert.Bind(6, "{}");
+  insert.Execute();
+  CameraExperimentDialog dialog(game);
+  auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
+  auto* run = widget<QComboBox>(dialog, "experimentRunId");
+  auto* mode = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  return manifest->text() == path && run->currentData().toString() == "legacy-sqlite3" && mode->isEnabled();
 }
 
 bool legacy_source_controls() {
@@ -2681,9 +2726,10 @@ int main(int argc, char** argv) {
       return e2e(app.arguments()) ? 0 : 1;
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
-    return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
-            legacy_source_controls() && control_rows_fit() && wider_dialog_shares_its_width() &&
-            controls_explain_themselves() && smoke() && screenshot_export_inventory() && responsive_worker()
+    return camera_capture_test::tests() && recording_version_controls() && recording_suffix_fallback() &&
+            recorded_only_preparation() && legacy_source_controls() && control_rows_fit() &&
+            wider_dialog_shares_its_width() && controls_explain_themselves() && smoke() &&
+            screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {
