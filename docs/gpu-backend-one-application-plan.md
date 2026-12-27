@@ -4728,7 +4728,10 @@ application's one call gives the argument, and the class keeps its own
 default.
 
 The 22, by what the application asks, with the lines of `PipelineApp.cpp`
-that ask, as they stand since this unit:
+that ask, as they stand since this unit. The lines are held to the file by a
+script that finds each place the member is named; the thread is read from
+the code by hand, and the count under the debugger, below, bears it out for
+the 10 methods a run entered:
 
 | Method | What the application asks | Where it asks | Thread, and how often |
 | --- | --- | --- | --- |
@@ -4775,15 +4778,15 @@ application's functions that run for every batch or output buffer
 frame, which is to admit it, paint it and hand it to the encoder, is inside
 NVIDIA's class and its target and crosses no call of the interface. So the
 calls through the table that this unit adds on the frame path are none.
-Counted under a debugger on the RTX 4090, the reference run's 3,597 pairs
-with the browser's session and a browser attached, for which 1,391 frames
-were encoded, enter the 22 methods 18 times in all, 10 of them at least
-once: `identity` 6, `Stop` 4, `Attach` 1, `Capability` 1,
-`ConfigureRinkMiniMap` 1, `RetireCallbacks` 1, `SetOverlays` 1,
-`SetPlayerDrawingLayers` 1, `operation` 1, `selection` 1. Each of the 10 is
-entered on one thread. The count is of entries, whoever calls: the run has
-no seek, so `RetireCallbacks` is entered from the class's own `Stop`, not
-from the application.
+Counted under a debugger on the RTX 4090 at the head `81a75af65`, and at the
+head alone, the reference run's 3,597 pairs with the browser's session and a
+browser attached, for which 1,391 frames were encoded, enter the 22 methods
+18 times in all, 10 of them at least once: `identity` 6, `Stop` 4, `Attach`
+1, `Capability` 1, `ConfigureRinkMiniMap` 1, `RetireCallbacks` 1,
+`SetOverlays` 1, `SetPlayerDrawingLayers` 1, `operation` 1, `selection` 1.
+Each of the 10 is entered on one thread. The count is of entries, whoever
+calls: the run has no seek, so `RetireCallbacks` is entered from the class's
+own `Stop`, not from the application.
 
 A call through the table costs a load of the object's table pointer, a load
 of the slot and an indirect call. For 18 of the 22 methods that stands where
@@ -4966,13 +4969,18 @@ and changed; a factory that never asks `Prepare`, and one that stops the
 session it made; NVIDIA's header included by the application's again; a CUDA
 header in the interface's; a destructor that is not virtual; a class that is
 not `final`; a twenty-third method. Each mutant was built on `ripper`, which
-builds NVIDIA's configuration and has no NVIDIA device, and run against the
-unit's tests and the three tests of the application that were there
-(`pipeline_seek_admission_test`, `pipeline_tone_controls_test`,
-`pipeline_scoreboard_corners_test`), the first that fails ending it, four
-mutants at a time, each test under a time limit of 300 s and a memory cap of
-4 GB, in a container that can write below the sweep's own directory alone,
-the unedited tree first in the same way.
+builds NVIDIA's configuration and has no NVIDIA device. The script's list
+ran against 5 tests: `browser_session_test`,
+`browser_session_application_test` and the three tests of the application
+that were there (`pipeline_seek_admission_test`,
+`pipeline_tone_controls_test`, `pipeline_scoreboard_corners_test`). The
+header's test is not among them, since it compiles neither of the two files
+that list edits; the list by hand, which edits the header too, ran against
+those and the header's test, 6 in all. "Passes every test" below is of those
+tests. The first test that fails ends a mutant; four mutants ran at a time,
+each test under a time limit of 300 s and a memory cap of 4 GB, in a
+container that can write below the sweep's own directory alone, the unedited
+tree first in the same way.
 
 | | The statement that makes the session | The other lines that name it | NVIDIA's session's own | By hand |
 | --- | --- | --- | --- | --- |
@@ -4995,14 +5003,17 @@ the next: 163 ran more than once at one commit, each time with the same
 outcome. In all 202 of the 379 fail a test, 7 do not build and 170 pass
 every test. None of them has the bytes of the unedited build, and none ended
 in an error or ran out of its time. Of the list by hand 9 fail a test, 5 do
-not build, each at the assertion or the include made for it, and 1 passes
-every test, as was written beside it beforehand: the game's directory,
-below. One of the 9 first ended the application's test by an exception no
-case caught; `6089818af` made that a failed expectation, and the edit ran
-again there. A mutant that fails is one that some test tells from the code.
-One that passes every test is told from the unedited build by the bytes of
-the application's test library, which holds the objects of both sources and
-which the tests load.
+not build and 1 passes every test, as was written beside it beforehand: the
+game's directory, below. Four of the 5 stop at the assertion or the stand-in
+made for them. The fifth, a CUDA header named in the interface's header,
+stops earlier than the header's test's `#error`: that test's target has no
+CUDA include path, so the header is not found. No edit reaches the `#error`,
+which is for a target that has such a path. One of the 9 first ended the
+application's test by an exception no case caught; `6089818af` made that a
+failed expectation, and the edit ran again there. A mutant that fails is one
+that some test tells from the code. One that passes every test is told from
+the unedited build by the bytes of the application's test library, which
+holds the objects of both sources and which the tests load.
 
 **What no check holds.** The sweep's mutants that pass every test, by the
 lines they edit, as the two files stand since this unit; the text of each of
@@ -5051,17 +5062,18 @@ In the application's file, 95 on 48 lines:
   contexts, and a paused picture with no session or with no request. The
   cases send the message from the active stage's context and ask for the
   picture under a session, with a request.
-- *The seek* (25; `:7458`, `:7670`, `:7679`, `:10361`, `:10410`, `:10549`,
-  `:10580`, `:10635`). The admission's test of the session where there is
-  none, and a seek of a built graph: the callbacks retired before it, the
-  session's bridges, the worker's test of a pending source seek and the
-  completion. Each recording of `browser-seek` and each teardown that stops
-  during a seek goes through the source seek at both sides.
-- *A rebuild* (12; `:9963` to `:9965`, `:10002`, `:10130`, `:10149`).
-  `recreate_pipeline_impl` keeps the selection, stops and destroys the
-  session and attaches the next one. No test rebuilds a graph, and no
-  session of the tool does under a browser's session: `browser-seek`
-  replaces the sources and keeps the graph.
+- *The seek* (24; `:7458`, `:7670`, `:10361`, `:10410`, `:10549`, `:10580`,
+  `:10635`). The admission's test of the session where there is none, and a
+  seek that replaces the sources: the test of the pointer before its first
+  step, the session's bridges, the worker's test of a pending source seek
+  and the completion. Each recording of `browser-seek` and each teardown
+  that stops during a seek goes through that seek at both sides.
+- *A rebuild* (13; `:7679`, `:9963` to `:9965`, `:10002`, `:10130`,
+  `:10149`). `RetireCallbacks` in the branch of a seek that rebuilds the
+  whole graph, and `recreate_pipeline_impl`, which keeps the selection,
+  stops and destroys the session and attaches the next one. No test rebuilds
+  a graph, and no recording or teardown does under a browser's session:
+  `browser-seek` replaces the sources and keeps the graph.
 
 In NVIDIA's session's file, 75 on 47 lines of `Prepare`, `Stop` and the
 destructor, which the unit does not change:
@@ -5072,11 +5084,11 @@ destructor, which the unit does not change:
   target that is not made, a frame admission or a disconnected drain that is
   refused), and the process's capture plan, which no test sets. What the
   painter is told (the game's directory, the identity, the invalidation, the
-  reference sizes and the analytics' layers) and what the target is named,
-  which show in a painted frame and in the stream. The two functions that
-  admit a frame, and the selection a session starts with. The recordings
-  with the browser's session admit and paint frames at both sides; no test
-  has a frame.
+  reference sizes and the analytics' layers), what the target is named and
+  its STUN server, which show in a painted frame, in the stream and in a
+  peer's connection. The two functions that admit a frame, and the selection
+  a session starts with. The recordings with the browser's session admit and
+  paint frames at both sides; no test has a frame.
 - *`Stop`* (13; `:673`, `:677` to `:686`, `:701`). The callbacks'
   retirement, which the test asks for itself before `Stop`; the operation
   number the gates are closed under; the loop that closes each route's
@@ -5150,16 +5162,32 @@ stitching library that gained a structure and a parameter with a default.
 What was measured at which pair: the outputs, the objects by symbol, the
 linked program, the layouts, the command lines, the target kinds, the ROCm
 test set, the CUDA suite and the unit's tests at both, and what follows
-gives the pair on master unless it says otherwise; the reference run, the
-sessions, the teardowns, the count under the debugger and the single edits
-at the pair before the merge. Four hosts built. `ripper` built x86-64 for
-the comparisons of outputs and objects and ran the single edits; `monster`,
-with the RTX 4090, ran the suite, the reference run, the sessions and the
-teardowns on its own build of the same commits; `stubby` is the Jetson,
-natively; `rocky` built for ROCm. That the application does the same is
-shown by the unoptimised comparison, the suite, the sessions, the teardowns
-and the tests; that it is as fast, by the reference run with the
-application's own CPU time beside it.
+gives the pair on master unless it says otherwise; the Jetson's recordings
+at the pair on master; the reference run, the sessions, the teardowns, the
+count under the debugger, the three manual hardware tests and the single
+edits at the pair before the merge.
+
+What carries those to the pair on master: the objects of `PipelineApp.cpp`
+and `WebPreviewSession.cpp` in the three targets that compile them are the
+same bytes at the two bases and at the two heads, 8 of 8 and 8 of 8 in the
+x86-64 snapshots. `hstream-cli` itself is not the same bytes across the
+merge: master's 58 files are in it. By symbol the two heads differ in 54
+names, 46 with another size and 8 only at the merge, and they are, name for
+name and size for size, the 54 in which the two bases differ; 49 are in
+neither of the unit's two objects, and the other 5 are names that several
+objects define each for itself, of the same size in the unit's two objects
+at both. So master's change is the same change with the unit and without it.
+That is of `ripper`'s builds; the programs that ran on `monster` are that
+host's own build of the same commits, and no hash compares the two hosts'
+programs.
+
+Four hosts built. `ripper` built x86-64 for the comparisons of outputs and
+objects and ran the single edits; `monster`, with the RTX 4090, ran the
+suite, the reference run, the sessions and the teardowns on its own build of
+the same commits; `stubby` is the Jetson, natively; `rocky` built for ROCm.
+That the application does the same is shown by the unoptimised comparison,
+the suite, the sessions, the teardowns and the tests; that it is as fast, by
+the reference run with the application's own CPU time beside it.
 
 - *Built.* `//...` and six manual C++ targets of the application, the base
   and then the head in one clone and one output root with no cache, every
@@ -5267,9 +5295,10 @@ application's own CPU time beside it.
   unit's, and pass; 442 have the same status. 1 has another:
   `process_guard_deadline_test` of `src/libs/common` failed at master, a
   deadline that the suite's own load starved, and passed at the merge. Its
-  program is the same bytes at both commits, and alone it passes 5 times of
-  5 at each. Before the merge: 443 and 446 tests, 442 with the same status,
-  the unit's three more, and 1 with another, `scoreboard_selector_test` of
+  program is the same bytes at both commits in the x86-64 snapshots, which
+  are `ripper`'s build, and on `monster` alone it passes 5 times of 5 at
+  each. Before the merge: 443 and 446 tests, 442 with the same status, the
+  unit's three more, and 1 with another, `scoreboard_selector_test` of
   `src/libs/stitching`, which passed at the base and failed at the head in a
   request to its own HTTP fixture; no source of it differs between those two
   commits, and alone it passes 5 times of 5 at each. The unit's three tests,
@@ -5293,30 +5322,48 @@ application's own CPU time beside it.
   3,597 pairs. Base and head were launched in turn, three pairs a hold of
   the device, the side that goes first changing every pair: the command as
   it stands in each profile, and the same with the browser's session and a
-  headless Chrome on the application's own viewer page, attached for the
-  run's whole length and playing. And the base's program was launched on
-  both sides, as it stands in each profile, which shows what the measurement
-  makes of one program. The host is shared in two ways. Other tasks build
-  and test on it while this unit holds the GPU's lock, so each pair waits up
-  to two minutes for a one-minute load under 8, each run writes the load at
-  its start and end, and the application runs under GNU `time` for its own
-  CPU seconds. And other work starts programs on the device outside the
-  lock, so the device's other programs are read at the start and at the end
-  of every run: a run that has 300 MiB or more of another program on the
-  device at either reading is spoiled, and it and the run it was paired with
-  are in no figure below. Nothing else sets a run aside. Of the 27 pairs 1
-  was spoiled: the first pair as it stands in the low profile, the first
-  hold, run from 12:24 to 12:26 PST: 5,052 MiB of other programs at the
-  start of the base's run and 4,028 at its end, 4,028 and 440 at the head's.
-  The low profile was recorded in three holds as it stands and in two holds
-  with the base on both sides, the first of those beside another unit's
-  suite.
+  headless Chrome on the application's own viewer page. The page's kept
+  record says `playing` in each of the 16 runs with a browser, 30 to 35
+  pictures decoded 3.6 to 10.5 s into its own time; it is left open until
+  the run's processes are stopped, and no record of it is kept at a run's
+  end. And the base's program was launched on both sides, as it stands in
+  each profile, which shows what the measurement makes of one program. The
+  host is shared in two ways. Other tasks build and test on it while this
+  unit holds the GPU's lock, so each pair waits up to two minutes for a
+  one-minute load under 8, each run writes the load at its start and end,
+  and the application runs under GNU `time` for its own CPU seconds. And
+  other work starts programs on the device outside the lock, so the device's
+  other programs are read at the start and at the end of every run: a run
+  that has 300 MiB or more of another program on the device at either
+  reading is spoiled, and it and the run it was paired with are in no figure
+  below. A pair that was read at both ends is set aside by nothing else. 35
+  pairs of the two programs in turn were made and are kept. 2 were spoiled:
+  the first pair as it stands in the low profile, the first hold, run from
+  12:24 to 12:26 PST: 5,052 MiB of other programs at the start of the base's
+  run and 4,028 at its end, 4,028 and 440 at the head's; and the first pair
+  with a browser in the standard profile, of the two made under `perf stat`,
+  run from 11:15 to 11:17 PST: 0 MiB of other programs at the start of the
+  base's run and 0 at its end, 386 and 386 at the head's. 6 were not read,
+  the six of the first driver's set, the command as it stands in both
+  profiles, made from 10:34 to 10:47 PST: that driver read the device and
+  the load once, after each run, and kept no reading at a run's start, so
+  the rule can call its pairs neither clean nor spoiled, and they are in no
+  figure. The one-minute load after their runs was 4 to 22, and 2 of their
+  base runs peaked at 10,879 and 11,133 MiB of the device: head less base
+  standard -4.06%, -5.16%, -0.08%; low -16.16%, -0.30%, +0.28%. With those
+  six counted as if clean, the medians as it stands are 77.276 and 77.299
+  fps in the standard profile over 6 pairs and 68.003 and 68.229 in the low
+  profile over 11, and `compare` is within the budget in both. The other 27
+  pairs are clean and are the figures. The low profile was recorded in three
+  holds as it stands and in two holds with the base on both sides; the
+  standard profile with a browser in two holds, the second under `perf stat`
+  in place of `time`, which gave the spoiled pair and one clean one.
 
   | Set | Base, fps | Head, fps | Head less base, pair by pair, and the pair's highest load | The application's CPU seconds | Device memory, MiB |
   | --- | --- | --- | --- | --- | --- |
   | As it stands, standard | 77.301 | 77.322 | -0.11% (7.8), +0.16% (6.8), -0.02% (10.5) | 40.8 and 40.9 | 7,347 and 7,347 |
   | As it stands, low | 68.280 | 68.383 | +0.38% (7.5), -2.32% (6.6), -10.59% (30.1), +4.69% (31.7), -0.03% (7.9), +0.33% (2.5), +1.23% (3.2), +0.00% (9.9) | 42.3 and 42.4 | 4,876 and 4,876 |
-  | With a browser, standard | 77.197 | 77.224 | -0.24% (6.0), +0.03% (4.2), +1.78% (5.1) | 48.3 and 49.1 | 7,325 and 7,325 |
+  | With a browser, standard | 76.312 | 76.999 | -0.24% (6.0), +0.03% (4.2), +1.78% (5.1), -3.87% (19.6) | 48.5 and 49.7 | 7,325 and 7,325 |
   | With a browser, low | 68.859 | 68.687 | +0.41% (2.8), +0.02% (2.7), -0.29% (2.0) | 50.4 and 48.9 | 4,987 and 4,987 |
   | The base twice, standard | 77.299 | 77.276 | -0.01% (3.1), -0.05% (1.4), -0.07% (1.4) | 41.0 and 40.9 | 7,347 and 7,347 |
   | The base twice, low | 63.921 | 66.354 | -0.02% (6.8), +1.77% (14.2), +12.84% (16.8) | 43.7 and 42.2 | 4,876 and 4,876 |
@@ -5326,26 +5373,26 @@ application's own CPU time beside it.
   pairs. A pair's load is the highest one-minute load of the host at the
   start and the end of its two runs. The memory is the device's above its
   level before the run, the lowest figure each side had. That figure is the
-  whole device's, read about once a second, so a program that comes and goes
-  between a run's two readings raises it. Of the 52 runs of the clean pairs
-  11 read 300 MiB or more above their set's lowest: 8 by 389 to 1,174 MiB,
-  where another task's tests opened the device, and 3 by 2,499 to 4,051 MiB,
-  a larger program for a part of the run. The rule leaves those runs in, and
-  so does every figure here. `compare` holds on the clean pairs of each of
-  the 7 sets: 7 are within the budget, for the frame rate and for the
-  device's memory. Of the 17 clean pairs of base against head the head is
-  the faster in 9, the slower in 7 and the same to a hundredth of a percent
-  in 1. The 3 pairs with a run beside the larger program differ by -10.59%
-  and +4.69%, base against head, and by +12.84%, the base against itself.
-  The other 15 of base against head differ by -2.32% to +1.78%, and the
-  other 8 of the base against itself by -0.07% to +1.77%; those recorded on
-  an idle host, a load under 4, by -0.29% to +1.23% in 5 pairs and by -0.07%
-  to +0.81% in 5. The medians of the application's CPU seconds differ
-  between the sides by 0.1 s as it stands, by up to 1.5 s with a browser,
-  and by up to 1.5 s where both sides are the base. With a browser attached
-  the CPU seconds move with the browser: the base's own three runs in the
-  standard profile used 48.8, 41.9 and 48.3 s, and the launch that used 41.9
-  is the one in which GUPnP made no context, under the teardowns below.
+  whole device's, read about once a second, and names no program. Of the 54
+  runs of the clean pairs 13 peaked 300 MiB or more above their set's
+  lowest: 10 by 389 to 1,174 MiB and 3 by 2,499 to 4,051 MiB, with nothing
+  of another program at either of the run's two readings. The rule leaves
+  those runs in, and so does every figure here. `compare` holds on the clean
+  pairs of each of the 7 sets: 7 are within the budget, for the frame rate
+  and for the device's memory. Of the 18 clean pairs of base against head
+  the head is the faster in 9, the slower in 8 and the same to a hundredth
+  of a percent in 1. The 3 pairs with a run that peaked 2,499 to 4,051 MiB
+  above its set's lowest differ by -10.59% and +4.69%, base against head,
+  and by +12.84%, the base against itself. The other 16 of base against head
+  differ by -3.87% to +1.78%, and the other 8 of the base against itself by
+  -0.07% to +1.77%; those recorded with a load under 4 by -0.29% to +1.23%
+  in 5 pairs and by -0.07% to +0.81% in 5. The medians of the application's
+  CPU seconds differ between the sides by 0.1 s as it stands, by up to 1.5 s
+  with a browser, and by up to 1.5 s where both sides are the base. With a
+  browser attached the CPU seconds move with the browser: the base's own
+  runs of clean pairs in the standard profile used 48.8, 41.9, 48.3 and 50.0
+  s, and the launch that used 41.9 is the one in which GUPnP made no
+  context, under the teardowns below.
 - *The sessions*, by the session comparison of
   https://github.com/cjolivier01/HockeyMONStream/pull/722 at its commit
   `e53f104c1`, which is in review; `monster`, RTX 4090. The tool has two
@@ -5392,7 +5439,9 @@ application's own CPU time beside it.
   output one more line is printed by one side alone, the pipeline's graph in
   one of the base's three `keys`, where the two cameras' audio decoders have
   the instance numbers the other way round. The tool's three desktop
-  sessions need a display and were not recorded.
+  sessions need a display and were not recorded. A first trial of the
+  recorder on that host is kept and is in none of these counts: 4
+  recordings, one a side of each browser session, 4 equal by the tool.
 - *Teardown under load*, which no session of the tool holds. A driver starts
   the application with the browser's session, as the desktop starts it, and
   takes it to one of three ends, ten launches a side with base and head in
@@ -5420,31 +5469,36 @@ application's own CPU time beside it.
   scenario; launches of both sides print it in the first. GUPnP's port is
   not the launch's signaling port, and other work on the host opens ports
   all the time: the warning is in 2 of the base's 20 launches with a browser
-  and in 0 of the head's 20, and in 1 of the base's 6 reference runs with a
-  browser, the run that used 41.9 CPU seconds where the other 11 used 47.8
-  to 50.9: what that library does with a context is the difference. A Stop
+  and in 0 of the head's 20, and in 1 of the base's 8 reference runs with a
+  browser, the run that used 41.9 CPU seconds where the other 15 used 47.8
+  to 54.4: what that library does with a context is the difference. A Stop
   during a seek ends the seek with `pipeline-stopped` after the new sources
-  are published, at both sides.
+  are published, at both sides. A trial of the driver is kept and is in none
+  of these counts: 8 launches, one a side of 4 scenarios, the three above
+  and a `q` sent right after a seek's answer `accepted`, which was not then
+  made ten times. Each ended with status 0, with no line that one side alone
+  prints and no claim left.
 - *The Jetson's hardware.* `stubby`, the pair on master. No browser session
   runs on the Jetson, at the base or at the head. The preview's target asks
-  for the hardware H.264 encoder, `nvv4l2h264enc`, with eight properties,
-  and the Jetson's element has neither `tuning-info-id` nor `gpu-id`. So
-  making the session fails with `Could not construct selectable preview: GPU
-  H.264 encoder lacks a required low-latency property`, and the application
-  ends the launch with status 9. The tool's `browser-preview` was recorded 3
-  times a side with base and head in turn. Each of the base's 3 and of the
-  head's 3 holds that line and ends with that status; the tool sets the six
-  aside, as recordings that ended before the session's first wait, each
-  ended as the first was; and their whole output is the same 43 lines in
-  every recording of both sides. That is the one path of the seam that the
-  Jetson's hardware runs: the factory's refusal, handed on by the
-  application. Two sessions without a browser were recorded three times a
-  side in turn. `version` is equal, 6 of 6. Of `keys`, the base's first
-  launch built the detector's engine, which the unit's private cache did not
-  hold, and the tool finds the other 5 different from it in that one record,
-  the cache's miss where they have its hit; those 5, 2 of the base and 3 of
-  the head, are equal. The unit's tests run natively, above. No reference
-  run and no 4K archive ran on the Jetson.
+  for the hardware H.264 encoder, `nvv4l2h264enc`, with 8 properties, and
+  GStreamer's own listing of the Jetson's element (`gst-inspect-1.0`) has 6
+  of them: neither `tuning-info-id` nor `gpu-id`. So making the session
+  fails with `Could not construct selectable preview: GPU H.264 encoder
+  lacks a required low-latency property`, and the application ends the
+  launch with status 9. The tool's `browser-preview` was recorded 3 times a
+  side with base and head in turn. Each of the base's 3 and of the head's 3
+  holds that line and ends with that status; the tool sets the six aside, as
+  recordings that ended before the session's first wait, each ended as the
+  first was; and their whole output is the same 43 lines in every recording
+  of both sides. That is the one path of the seam that the Jetson's hardware
+  runs: the factory's refusal, handed on by the application. Two sessions
+  without a browser were recorded three times a side in turn. `version` is
+  equal, 6 of 6. Of `keys`, the base's first launch built the detector's
+  engine, which the unit's private cache did not hold, and the tool finds
+  the other 5 different from it in that one record, the cache's miss where
+  they have its hit; those 5, 2 of the base and 3 of the head, are equal.
+  The unit's tests run natively, above. No reference run and no 4K archive
+  ran on the Jetson.
 - *ROCm*, the pair on master. 8,673 of 8,673 outputs are the same bytes and
   0 differ; 7 are only at the merge, the header's test's. The target kinds
   hold in both configurations at the merge: of 1,355 rules a ROCm build has
