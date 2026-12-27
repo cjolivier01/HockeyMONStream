@@ -10,10 +10,11 @@
 //
 // What is held: that a display is opened where a render sink takes a window; the window a context gets, made
 // or the launch's own; the event thread's start with the first window made, its end with the stage, and that
-// the stage's end waits for it; what P, R and Q do, with a seek that forbids a pause; a click on a tile, on
-// no tile, and the other button; the window manager's request to close; the message that ends the thread
-// alone; events that arrive while the graph is being replaced; and that the stage's end destroys the windows
-// it made, and no other.
+// the stage's end waits for it; what P, R and Q do, with a seek that forbids a pause, and that another key
+// does nothing; a click on each tile, on no tile, the other button and the middle one; the window manager's
+// request to close and Q, each with a scan of players under way and with none; the message that ends the
+// thread alone, and one of another type; events that arrive while the graph is being replaced; and that the
+// stage's end destroys the windows it made, and no other.
 //
 // Manual: it needs Xvfb on the host and fails without. Where the test cannot start a server of its own (in
 // a container whose X socket directory is read-only), HSTREAM_TEST_DISPLAY names a display to use instead:
@@ -126,10 +127,11 @@ GstElement* overlay_sink(const char* name) {
   return GST_ELEMENT(gst_object_ref_sink(g_object_new(overlay_sink_get_type(), "name", name, nullptr)));
 }
 
-// What stands for the tiler: an element with the one property a click sets.
+// What stands for the tiler: an element with the one property a click sets, which counts how often it is set.
 struct Tiler {
   GstElement parent;
   std::atomic<gint> show_source;
+  std::atomic<gint> sets;
 };
 struct TilerClass {
   GstElementClass parent;
@@ -137,6 +139,7 @@ struct TilerClass {
 G_DEFINE_TYPE(Tiler, tiler, GST_TYPE_ELEMENT)
 void tiler_set_property(GObject* object, guint, const GValue* value, GParamSpec*) {
   reinterpret_cast<Tiler*>(object)->show_source.store(g_value_get_int(value));
+  ++reinterpret_cast<Tiler*>(object)->sets;
 }
 void tiler_get_property(GObject* object, guint, GValue* value, GParamSpec*) {
   g_value_set_int(value, reinterpret_cast<Tiler*>(object)->show_source.load());
@@ -152,12 +155,16 @@ void tiler_class_init(TilerClass* klass) {
 }
 void tiler_init(Tiler* self) {
   self->show_source.store(99);
+  self->sets.store(0);
 }
 GstElement* make_tiler(const char* name) {
   return GST_ELEMENT(gst_object_ref_sink(g_object_new(tiler_get_type(), "name", name, nullptr)));
 }
 gint shown(GstElement* element) {
   return reinterpret_cast<Tiler*>(element)->show_source.load();
+}
+gint times_set(GstElement* element) {
+  return reinterpret_cast<Tiler*>(element)->sets.load();
 }
 
 // The four helpers of the application's that the side is handed, as the test has them.
@@ -692,6 +699,13 @@ void one_window_and_its_keys(const fs::path& games) {
   send_key(window, XK_P, true);
   expect(until([&] { return state_of(stage->pipeline) == GST_STATE_PAUSED; }), name + ": P pauses the pipeline");
   expect(!owner.quit, name + ": P ends nothing");
+  // A key that is none of the three does nothing; R, sent after it, shows that it was taken.
+  send_key(window, XK_A, true);
+  send_key(window, XK_R, true);
+  expect(
+      until([&] { return state_of(stage->pipeline) == GST_STATE_PLAYING; }),
+      name + ": R resumes the pipeline after another key");
+  expect(!owner.quit, name + ": a key that is none of the three ends nothing");
   // While a seek forbids it, P does nothing; the key after it shows that P was taken.
   gst_element_set_state(stage->pipeline, GST_STATE_PLAYING);
   owner.runtime_seek_blocks_pause = true;
@@ -865,6 +879,23 @@ void tiles_and_what_is_dropped(const fs::path& games) {
         until([&] { return shown(tiler) == 2; }),
         name + ": a click on the third tile shows source 2: " + std::to_string(shown(tiler)));
     expect(until([&] { return app.active_source_index == 2; }), name + ": and makes it the active source");
+    send_button(window, Button1, 100, 50);
+    expect(
+        until([&] { return shown(tiler) == 0; }),
+        name + ": a click on the first tile shows source 0: " + std::to_string(shown(tiler)));
+    expect(until([&] { return app.active_source_index == 0; }), name + ": and makes it the active source");
+    // The middle button chooses nothing and shows nothing again: the click after it, which shows that it was
+    // taken, is the one time the tiler is set.
+    const gint set_before = times_set(tiler);
+    send_button(window, Button2, 10, 10);
+    send_button(window, Button1, 300, 50);
+    expect(
+        until([&] { return shown(tiler) == 1; }),
+        name + ": a click after the middle button is taken: " + std::to_string(shown(tiler)));
+    expect(
+        times_set(tiler) == set_before + 1,
+        name + ": the middle button sets nothing on the tiler: set " + std::to_string(times_set(tiler) - set_before) +
+            " times");
     // The fourth tile has no source, and an event that names another window is no context's: neither
     // chooses. The other button, sent after them, shows that both were taken.
     app.show_bbox_text = FALSE;
@@ -896,6 +927,14 @@ void tiles_and_what_is_dropped(const fs::path& games) {
     g_usleep(300000);
     expect(!owner.quit, name + ": Q is dropped when the replacement began while the thread waited for the graph");
     owner.pipeline_recreation_active = false;
+
+    // A message of another type ends nothing; the click after it shows that it was taken.
+    send_message(window, "HM_SOME_OTHER_MESSAGE", nullptr);
+    send_button(window, Button1, 100, 150);
+    expect(
+        until([&] { return shown(tiler) == 2; }),
+        name + ": a click after a message of another type is taken: " + std::to_string(shown(tiler)));
+    expect(!owner.quit, name + ": a message of another type ends nothing");
 
     // The message that ends the event thread: the application is asked to end, its main loop is not quit.
     const std::string ended = run_loop(
@@ -962,7 +1001,10 @@ void one_tile(const fs::path& games) {
           " names: " + described(seen));
   expect(until([&] { return threads() == at_first + 1; }), name + ": the event thread runs");
   const int event_thread = started_since(before);
-  // No main loop: Q still asks the application to end.
+  // No main loop: Q still asks the application to end, and interrupts the scan of players that is under way
+  // (the side only asks whether one is: an address stands for it).
+  static char scan;
+  owner.player_frame_scan.reset(reinterpret_cast<hm::pipeline::PlayerFrameScan*>(&scan));
   XEvent event;
   std::memset(&event, 0, sizeof event);
   event.xkey.type = KeyPress;
@@ -974,6 +1016,8 @@ void one_tile(const fs::path& games) {
   XSendEvent(check, window, 0, NoEventMask, &event);
   XFlush(check);
   expect(until([&] { return owner.quit == TRUE; }), name + ": Q asks the application to end where it has no main loop");
+  expect(owner.player_scan_interrupted == TRUE, name + ": and interrupts a scan of players that is under way");
+  (void)owner.player_frame_scan.release();
   owner.quit = TRUE;
   owner.preview->EndWindows(0, owned);
   expect(
@@ -1062,6 +1106,13 @@ void the_end_waits_for_the_thread(const fs::path& games) {
       name + ": the second stage's window starts a thread again");
   const Window third = later.count(0) ? later[0] : 0;
   expect(third != 0 && on_root(third), name + ": the second stage's window stands");
+  // The window manager asks this window to close, with no main loop and no scan of players: the application
+  // is asked to end and no scan is interrupted.
+  send_message(third, "WM_PROTOCOLS", "WM_DELETE_WINDOW");
+  expect(
+      until([&] { return owner.quit == TRUE; }),
+      name + ": the request to close asks the application to end where it has no main loop");
+  expect(owner.player_scan_interrupted == 0, name + ": and interrupts no scan where none is under way");
   owner.quit = TRUE;
   owner.preview->EndWindows(2, owned_later);
   expect(

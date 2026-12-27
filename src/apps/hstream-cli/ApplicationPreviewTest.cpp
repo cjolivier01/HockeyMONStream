@@ -1326,6 +1326,28 @@ void older_renderer(const fs::path& games) {
         absl::IsFailedPrecondition(refused) && refused.message() == "Source 0 does not expose a preview tee branch",
         name + ": a camera without a branch of its own is refused: " + refused.ToString());
   }
+  {
+    // A launch that names windows both ways gets the desktop's channels alone: the build ends with them, and
+    // the camera keeps its own sink.
+    auto both = make_graph(games, true, 1);
+    Owner desktop;
+    desktop.ui_preview_window_ids = {{"program", 101}};
+    desktop.source_render_window_ids = {401};
+    desktop.preview_routes.initialize_selection("program", 1);
+    take(printed);
+    const absl::Status built = desktop.preview->Build({both->context}, false, false);
+    expect(built.ok(), name + ": with the desktop's channels named too the build succeeds: " + built.ToString());
+    expect(
+        desktop.ui_preview_channels.count("program") == 1 && !child(both->output, "program_preview_queue"),
+        name + ": the desktop's Program channel is made and the older renderer's retained picture is not");
+    expect(
+        children(both->camera_bins[0]) == 3 &&
+            both->context->pipeline.multi_src_bin.sub_bins[0].fakesink == both->camera_sinks[0],
+        name + ": and the camera keeps its own branch");
+    expect(
+        take(printed).find("Using external source") == std::string::npos,
+        name + ": no camera's window is said for the desktop's channels");
+  }
 }
 
 // The sinks a capture reads where a channel has no route.

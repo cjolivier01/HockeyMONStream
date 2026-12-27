@@ -90,6 +90,21 @@ bool flag_property(GstElement* element, const char* name) {
   g_object_get(element, name, &value, nullptr);
   return value != FALSE;
 }
+guint64 wide_property(GstElement* element, const char* name) {
+  guint64 value = 0;
+  g_object_get(element, name, &value, nullptr);
+  return value;
+}
+std::string caps_property(GstElement* element) {
+  GstCaps* caps = nullptr;
+  g_object_get(element, "caps", &caps, nullptr);
+  gchar* text = caps ? gst_caps_to_string(caps) : nullptr;
+  const std::string result = text ? text : "";
+  g_free(text);
+  if (caps)
+    gst_caps_unref(caps);
+  return result;
+}
 
 // The stitcher's bin for a launch with these two flags, on device 2.
 struct Built {
@@ -189,7 +204,14 @@ int main(int argc, char** argv) {
             "the sink keeps no time, does not preroll, drops nothing for lateness and retains no picture");
         expect(signed_property(bin.preview_queue, "leaky") == 2, "the queue drops the older picture");
         expect(number_property(bin.preview_queue, "max-size-buffers") == 1, "the queue holds one picture");
-        expect(number_property(bin.preview_queue, "max-size-bytes") == 0, "the queue is bounded by pictures alone");
+        expect(
+            number_property(bin.preview_queue, "max-size-bytes") == 0 &&
+                wide_property(bin.preview_queue, "max-size-time") == 0,
+            "the queue is bounded by pictures alone");
+        expect(
+            caps_property(bin.preview_caps_filter) == "video/x-raw(memory:NVMM), format=(string)RGBA",
+            "the preview's bounds are configured, which first asks for RGBA in the device's memory: " +
+                caps_property(bin.preview_caps_filter));
         expect(number_property(bin.preview_converter, "gpu-id") == 2, "the converter is on the stitcher's device");
         expect(
             signed_property(bin.preview_converter, "nvbuf-memory-type") == NVBUF_MEM_CUDA_DEVICE,
