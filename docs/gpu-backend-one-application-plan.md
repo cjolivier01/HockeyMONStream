@@ -252,7 +252,13 @@ hand.
 
 - **Unit 17** ([windows and preview sinks](#unit-17-windows-and-preview-sinks)) is not built.
 
-- **Unit 18** ([sources: flags, counts and elements](#unit-18-sources-flags-counts-and-elements)) is not built.
+- **Unit 18** ([sources: flags, counts and elements](#unit-18-sources-flags-counts-and-elements)) is built.
+  Where twelve functions of `PipelineApp.cpp`, `configurator.cpp` and
+  `deepstream_app.cpp` reached into the source bin their pipeline holds, at
+  39 places, they ask `src/apps/apps-common/ApplicationSources.h`, a seam of
+  thirteen functions that take the bin as a handle. NVIDIA's side is the
+  reads that were there, and one store. No AMD side of it exists and no AMD
+  build compiles any of it.
 
 - **Unit 19** ([the seek: the replacement of the sources, and admission](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)) is not built.
 
@@ -6680,7 +6686,615 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 18: sources: flags, counts and elements
 
-Not built. Its row is in [the order](#the-order).
+Built. Files: `ApplicationSources.h` and `DeepStreamApplicationSources.cpp`,
+new, in `src/apps/apps-common`, with a target each; `PipelineApp.cpp`,
+`configurator.cpp` and `deepstream_app.cpp`; one line of `PipelineApp.h`,
+which names a test's access as a friend; and three tests' sources with their
+targets, `ApplicationSourcesTest.cpp` beside NVIDIA's side and
+`ApplicationSourcesAskersTest.py` and `ApplicationSourcesCallersTest.cpp`
+beside the application. The manifest gets no line: the new files hold none
+of the sample's text.
+
+**The seam** is one header, `src/apps/apps-common/ApplicationSources.h`:
+thirteen functions of `hm::sources`. Each takes the application's source bin
+as a handle, `NvDsSrcParentBin*`, `const` where the function reads and takes
+no lock. The header names the bin by a forward declaration and includes
+GStreamer's header, `<optional>` and `<vector>`: nothing of the model and
+nothing only NVIDIA's build has. A caller passes the address of the bin its
+pipeline holds by value, so the handle is never null and no function tests
+it.
+
+| Function | What the application asks | NVIDIA's side, which is the read that was there |
+| --- | --- | --- |
+| `gboolean ExactPair(const NvDsSrcParentBin*)` | Are the sources two cameras whose frames are delivered in exact pairs | `uri_playlist_exact_pairing_enabled` |
+| `gboolean HasPlaylist(const NvDsSrcParentBin*)` | Does a source play on a playlist's timeline | `has_uri_playlist` |
+| `gboolean AllPlaylists(const NvDsSrcParentBin*)` | Is there a source, and is each of them a playlist | `num_bins > 0` and, over `sub_bins` to `num_bins`, `uri_list && num_uri_list > 0`: the expression `Configurator::prepare_initial_pipeline_position` had |
+| `gboolean Live(const NvDsSrcParentBin*)` | Is a source live | `live_source` |
+| `guint Count(const NvDsSrcParentBin*)` | How many sources were made | `num_bins` |
+| `GstElement* Element(const NvDsSrcParentBin*)` | The element the pipeline adds and links | `bin` |
+| `GstElement* Mux(const NvDsSrcParentBin*)` | The element that batches the sources, which takes the configuration's `streammux` settings | `streammux` |
+| `gboolean MuxIsLossless(const NvDsSrcParentBin*)` | Were the sources given the mux that keeps every frame and passes ten-bit frames | `lossless_nvstreammux` |
+| `void ForgetMux(NvDsSrcParentBin*)` | A statement, the one store: no mux has been made for these sources yet | `lossless_nvstreammux = FALSE` |
+| `std::optional<FrameRate> PairFrameRate(const NvDsSrcParentBin*)` | The rate at which the first source delivers frames, which counts an exact pair's frames; nothing where that source has no configuration | `sub_bins[0].config`, and of it `camera_fps_n` and `camera_fps_d` |
+| `std::vector<RecordedCamera> RecordedCameras(const NvDsSrcParentBin*)` | Each camera that plays a recording, in the sources' order: the element that takes its position, and whether it is a playlist | The loop of `recorded_camera_bins`, which was `configurator.cpp`'s, and for each camera its `bin` and `uri_list && num_uri_list` |
+| `gboolean InitialOffsetsConfigured(const NvDsSrcParentBin*)` | Were the sources given the start's positions | `uri_playlist_initial_offsets_configured` |
+| `gboolean InitialSeekPending(NvDsSrcParentBin*)` | Are the start's seeks still to be made | `uri_playlist_barrier_initialized` with no lock held, then `uri_playlist_initial_seek_pending` under `uri_playlist_barrier_mutex` |
+
+`FrameRate`, a numerator and a denominator, and `RecordedCamera`, an element
+and a flag, are structs of the header. An element is borrowed: no function
+takes a reference to one.
+
+There are thirteen because the 39 reads are thirteen questions. Six members
+are read alone, at 14 places, and each is one question (`ExactPair`,
+`HasPlaylist`, `Live`, `InitialOffsetsConfigured`, `MuxIsLossless`,
+`Count`). Two elements are handed to GStreamer at three places (`Element`,
+`Mux`). Twenty-one accesses are read together and are four questions:
+`AllPlaylists` six, `RecordedCameras` nine, five of them in the function it
+replaces, `InitialSeekPending` four and `PairFrameRate` two. The store is
+one. One function over an enumeration of flags would be a getter for each
+member under another spelling, and a place that named the wrong enumerator
+would compile. The three questions about playlists stay three because they
+are asked at different places, and `observe_processed_output` asks its one
+for every output buffer of a run without a time limit.
+
+There is no default and no table of hooks: a program links one definition of
+the functions it reaches, and one that reaches a function and links no side
+does not link. NVIDIA's side comes with `:deepstream_apps_common`, which
+every NVIDIA program that compiles one of the three files already links, so
+no other rule of the build changes.
+
+**A bin that was never made, or was torn down.** The bin is a member of
+`NvDsPipeline`, which the application's context holds by value and starts at
+zero. `reset_pipeline_generation_state` assigns the whole record `{}` first
+thing in `create_pipeline` and last thing in `destroy_pipeline`, and the
+seek assigns the bin `{}` before it makes the sources again. So in both
+states every member is zero and NVIDIA's functions answer what they read:
+`FALSE` for the six flags and for `InitialSeekPending`, which takes no lock
+where the barrier is not initialised; 0 for `Count`; null for `Element` and
+`Mux`; nothing for `PairFrameRate`; no camera for `RecordedCameras`; and
+`ForgetMux` stores `FALSE` over `FALSE`. No function has a branch for the
+case. That is what the application read there before, because the side is
+those reads.
+
+Each call stands in the statement its read stood in, so the application asks
+in the state it read in. Two kinds of read moved by a few statements, on the
+same thread, with nothing between that writes what is read. A recorded
+camera's `uri_list`, `num_uri_list` and `bin` were read inside the loops of
+`prepare_scoreboard_timeline` and `post_config_pipeline`, after the
+scoreboard's clock was installed on the cameras before it or after those
+were sent their seek; `RecordedCameras` reads them when the list is made,
+before the loop. They are set where the sources are made and released where
+they are destroyed, on the thread that does either, which is the thread the
+two functions run on. And `bound_playback_frames` read the two numbers of
+the frame rate where it counts the frames, after its tests; `PairFrameRate`
+reads them with the pointer, before the tests. They are the configuration's,
+filled before the pipeline is made.
+
+**The lock.** `position_initial_sources_if_ready` read
+`uri_playlist_barrier_initialized` with no lock held and returned where it
+was false; then locked `uri_playlist_barrier_mutex`, read
+`uri_playlist_initial_seek_pending` and unlocked; then, where a seek was
+pending, called `seek_uri_playlist_initial_positions` with no lock held.
+`InitialSeekPending` is the first three steps in that order, and the
+application makes the call where it answers true. The mutex is held across
+the same one read as before, and the application holds no lock of the bin
+across a call of the seam.
+
+**The one store.** `create_pipeline` set `lossless_nvstreammux` to `FALSE`
+before either way its sources are made, so that a pipeline whose sources are
+one `nvmultiurisrcbin`, which never sets the flag, could not inherit an
+earlier pipeline's answer to the stitcher's question. The store writes
+`FALSE` over `FALSE` today: `create_pipeline` assigns the whole record `{}`
+before it, which is newer than the store, and `create_multi_source_bin` sets
+the flag itself. It is `ForgetMux`, at the store's place, and NVIDIA's side
+is the store. It was not removed: a cut leaves NVIDIA's operations as they
+are. And it was not moved into the creation step that lacks it: that would
+be a statement added to `deepstream_source_bin.cpp`, at another point of the
+run, on one of two paths. So NVIDIA's side is twelve reads and this store.
+
+**State behind the seam.** None is added. Every member that is read stays in
+the bin the pipeline holds, and the functions `deepstream_sources.h`
+declares set them as before. A question asked twice reads twice.
+
+**The 39 places**, by the count's script with one line an access, at the
+unit's base, which is unit 13's head with master `f8aa9b789`:
+
+| Function | Accesses on the source bin | Asks now |
+| --- | --- | --- |
+| `createPipelines` (`PipelineApp.cpp`) | 3: the pair's flag twice, the offsets' flag | `ExactPair` twice, `InitialOffsetsConfigured` |
+| `bound_playback_frames` | 3: `sub_bins[0]`, its `config`, the pair's flag | `PairFrameRate`, `ExactPair` |
+| `playback_horizon_ns` | 1: the pair's flag | `ExactPair` |
+| `collect_progress_metrics` | 1: `has_uri_playlist` | `HasPlaylist` |
+| `position_initial_sources_if_ready` | 4: `uri_playlist_barrier_initialized`, the mutex twice, `uri_playlist_initial_seek_pending` | `InitialSeekPending` |
+| `observe_processed_output` | 1: `has_uri_playlist` | `HasPlaylist` |
+| `recorded_camera_bins` (`configurator.cpp`) | 5: `sub_bins`, a source's `bin`, its `config` three times | The function is gone: its loop is NVIDIA's `RecordedCameras` |
+| `prepare_scoreboard_timeline` | 4: `live_source`, and a camera's `uri_list`, `num_uri_list` and `bin` | `Live`, `RecordedCameras` |
+| `Configurator::prepare_initial_pipeline_position` | 7: the pair's flag, `num_bins` twice, `sub_bins` twice, a source's `uri_list` and `num_uri_list` | `ExactPair`, `AllPlaylists` |
+| `Configurator::post_config_pipeline` | 4: the pair's flag, the offsets' flag, `live_source`, a camera's `bin` | `ExactPair`, `InitialOffsetsConfigured`, `Live`, `RecordedCameras` |
+| `create_common_elements` (`deepstream_app.cpp`) | 1: `lossless_nvstreammux` | `MuxIsLossless` |
+| `create_pipeline` | 6: `lossless_nvstreammux` stored, `bin` twice, `streammux`, `num_bins`, and `sub_bins` handed to `create_hmaudio_bin` | `ForgetMux`, `Element` twice, `Mux`, `Count`; the sixth stays |
+
+That is the plan's 40 in its twelve functions. The fortieth is not this
+unit's: the `sub_bins` that `create_pipeline` hands to `create_hmaudio_bin`
+is the audio builder's argument, which [unit 21](#the-order) changes with
+the builder, and the line stands as it stood. At the head the script finds
+that one access in the twelve functions and 73 on the source bin in the four
+files where the base has 112; the sink bin's 62 are as they were. The eleven
+functions that are left name the seam at 23 places.
+
+Beyond the count, in the twelve functions. The type's name:
+`recorded_camera_bins` returned a vector of `NvDsSrcBin*`, and the test for
+playlists took a `const NvDsSrcBin&`. The search counts accesses, not a type
+named, and both went with the code that moved: `configurator.cpp` does not
+name `NvDsSrcBin` at the head. A reference to the bin itself (`auto& sources
+= app_ctx->pipeline.multi_src_bin;`) stays where it is: it is the handle.
+Not this unit's and left as they stand: the audio bin's element in the two
+configurator functions (unit 21), and the calls through
+`deepstream_sources.h` in the twelve, which an AMD side answers as calls
+already. `try_complete_runtime_seek` reads `has_uri_playlist` beside a call
+of `playback_horizon_ns`: that read is among [unit 19](#the-order)'s, which
+asks `HasPlaylist` there.
+
+**Where the plan was wrong.**
+
+- Its row says that 40 fields become calls. 39 do; the fortieth is unit
+  21's, above.
+- The interface of seam 1 says "a function for each flag and count the
+  application reads". There are thirteen functions for 39 accesses, because
+  the application reads 21 of them together: a function a member would have
+  handed the playlists' test, the list of recorded cameras and the read
+  under the lock to every side as code of the shared files.
+- The same sentence puts what units 18 to 20 add with "the functions of
+  `deepstream_sources.h`". They are in a header of their own.
+  `deepstream_sources.h` is a rebuilt file of the model that a ROCm build
+  publishes and that nearly every compile action of the application reads
+  through `deepstream_app.h`: a line added to it is one more output of a
+  ROCm build with other bytes and a new action for each of those. The new
+  header changes neither, and it names nothing of the model, which the
+  seek's steps and teardown of units 19 and 20 are not part of either.
+- The row's write. The plan counts a write among the 40 and does not say
+  what it is for. It is the store above, which is dead today and stays,
+  behind `ForgetMux`.
+
+The plan's numbers for seam 1 (121 fields, 40 of them this unit's) are its
+counts when it was written and stand in its text.
+
+**What moved**, by tokens. Three pieces left the shared files for NVIDIA's
+side, 152 tokens at the base, and each differs from its new body in the
+handle's spelling and in what it returns, and in nothing else:
+
+| What | From | Tokens at the base, and in NVIDIA's side | What differs |
+| --- | --- | --- | --- |
+| The list of recorded cameras | `recorded_camera_bins`, `configurator.cpp` | 62, 70 | The element's type, `RecordedCamera` for `NvDsSrcBin*`; `sources->` for `pipeline.multi_src_bin.`; and what is pushed, the camera's element with its playlist test, for the source's address |
+| The test for playlists | `Configurator::prepare_initial_pipeline_position` | 57, 46 | `return` for the declaration of a `bool`, and `sources->` for `pipeline.multi_src_bin.` three times |
+| The pending initial seek under its lock | `position_initial_sources_if_ready`, `PipelineApp.cpp` | 33, 34 | `->` for `.` four times, and `return FALSE` for `return` |
+
+The ten other functions of NVIDIA's side are one statement each, the member
+the caller read. In the three shared files 64 runs of tokens differ between
+base and head: the include line in each, and at each place the member's name
+gone and the call's name come, with the list's element where a loop used it.
+
+**NVIDIA's side is a library of its own**,
+`:deepstream_application_sources`, which `:deepstream_apps_common` names
+last among its dependencies. It stands in `src/apps/apps-common`, beside
+`deepstream_source_bin.cpp`, whose state it reads, and not in that file: the
+file carries `LicenseRef-NvidiaProprietary` and stays tagged, and what this
+unit writes is the repository's. It is not beside its callers in
+`src/apps/hstream-cli` because the targets that compile `configurator.cpp`
+or `deepstream_app.cpp` without the application's other sources link
+`:deepstream_apps_common`, and so get the side with no change to their
+rules. And it is a target of its own, not a seventh source of
+`:deepstream_apps_common`, for unit 15's reasons: that library's rule and
+unit 9's section say "NVIDIA's six sources", and a target gives the side a
+test that links nothing else of the application. The header's target,
+`:application_sources`, builds for both backends and has no include prefix:
+a source names it by its path from the repository's root, so a target that
+depends on it gets no directory on its compile line.
+
+**Whose text moved.** `PipelineApp.cpp` and `deepstream_app.cpp` are built
+on the sample's files; `configurator.cpp` is not.
+`scripts/application_residue.py` at the unit's first commit, with the two
+new files named beside the 74 it measures, gives NVIDIA's side this row: 81
+lines; no base in the manifest, so it is measured against the closest file
+of the pinned commit, a parser of the SDK's YOLO sample that makes no row of
+the report, with 1% of its runs there and 0% of that file's in it; and by
+column:
+
+- *In the base, 3*: its three `#include` lines.
+- *Elsewhere in 9.2, 0*, *earlier only, 0*, *later commits, 0*.
+- *First commit, 58*: the lines that are new with the file, the three moved
+  pieces among them. None of those is a line the sample's files or an
+  earlier release's have.
+
+The header's row: 84 lines; closest file a header of the SDK's that makes no
+row either, 3% and 2%; 2 in the base, 1 elsewhere in 9.2 (an `#include`
+line), 0 earlier only, 25 first commit, 0 later commits. So neither file
+opens with a notice or has a line of the manifest.
+`docs/gpu-backend-provenance.md` is the report script's output at this tree:
+no row for either new file, and two rows moved, `deepstream_app.cpp` at
+2,796 lines where the base's reads 2,794, with 48% of its runs in any file
+of the SDK where it read 49%, and `PipelineApp.cpp` at 10,950 lines where it
+read 10,953. Run at the base, the script gives the file the base has, byte
+for byte.
+
+**Where the lines of the three files stand.** A line the base has at L
+stands at:
+
+| File | L at the base | Stands at |
+| --- | --- | --- |
+| `PipelineApp.cpp`, 10,953 lines, 10,950 at the head | 1 to 81 | L |
+| | 82 to 8400 | L + 1 |
+| | 8407 to 9757 | L - 4 |
+| | 9759 to 10953 | L - 3 |
+| `configurator.cpp`, 9,969 lines, 9,957 at the head | 1 to 105 | L |
+| | 106 to 9604 | L + 1 |
+| | 9615 to 9773 | L - 9 |
+| | 9778 to 9969 | L - 12 |
+| `deepstream_app.cpp`, 2,794 lines, 2,796 at the head | 1 to 38 | L |
+| | 39 to 2340 | L + 1 |
+| | 2342 to 2794 | L + 2 |
+
+The lines between two rows are the ones the unit changed, and so are these
+inside a row: 2040, 2069, 2078, 4664, 4665, 4670, 4711 and 4787 of
+`PipelineApp.cpp`; 9628, 9637, 9640, 9642, 9647, 9742, 9797, 9820, 9848,
+9857, 9859 and 9863 of `configurator.cpp`; and 1747, 1962, 1989, 2011 and
+2334 of `deepstream_app.cpp`. The link of the sources to what follows them
+is two lines where it was one, which is why `deepstream_app.cpp` grows.
+
+**The tests.** Three targets, NVIDIA-only, in the ordinary suite.
+
+- `//src/apps/apps-common:application_sources_test` links NVIDIA's side with
+  the model alone and asks each of the thirteen functions over source bins
+  it fills by hand: a bin that was never made; one flag set at a time, so
+  that a function which read its neighbour's member would answer for the
+  wrong one; the count and the two elements; `ForgetMux` over a bin whose
+  every other byte is set, which has to change that one member; the frame
+  rate with and without a first source's configuration; the playlists' test
+  over every way a source fails it; the recorded cameras over every type of
+  source, over sources without an element or a configuration, and in the
+  array's last place; and the pending initial seek held to its lock from a
+  second thread, which has to wait while the test holds the mutex and has to
+  return at once, mutex held or not, where the barrier is not initialised.
+  It makes no element and starts nothing.
+- `//src/apps/hstream-cli:application_sources_callers_test` links the
+  application's test library, which holds the three files, and defines the
+  thirteen functions itself: its definitions are the program's own and are
+  the ones called. Each writes down that it was asked, and about which bin,
+  and answers what the case set, whatever the bin's members hold. So a case
+  gives the seam one answer and the bin the other, and what the application
+  does says which it went by; NVIDIA's side cannot show that, because it
+  reads the members. The cases run the functions that ask with no pipeline
+  that plays: the horizon, the progress record, the outputs' observer, the
+  initial seeks, the bound of a timed run and `createPipelines`; the
+  positioning before and after preroll, with stand-ins for the cameras, a
+  scoreboard camera configured and not, readings on and off, sources live
+  and recorded; and `create_pipeline`, for sources without a camera: plain,
+  with a stand-in for the bin's element and one for its mux, measured, and
+  with a stitcher of eight bits and of ten behind a mux that is and is not
+  lossless.
+- `//src/apps/hstream-cli:application_sources_askers_test` reads the three
+  files. The eleven functions hand the bin on, name no member of it, and ask
+  what its table says, as often: 23 calls. `create_pipeline` may name
+  `multi_src_bin.sub_bins` once, in the call of `create_hmaudio_bin`, and
+  `configurator.cpp` names no type of a source. On NVIDIA a function that
+  read the member again where it asks would launch as it did, because the
+  side reads that member, so no launch tells the two apart: this test does,
+  and over the base's three files it fails with 40 lines.
+
+The three pass on x86-64 and natively on the Jetson. None of the three needs
+a GPU: the single edits below run them, and five of the repository's tests
+that compile an edited file, inside a container that holds no device file of
+a GPU, and the unedited tree's tests pass there in each of its four clones.
+
+**Single edits.** The list is made by rule, by the script the cut units
+share, and was made at the unit's first commit before an edit was run: 99
+edits. Every place of NVIDIA's side (32 edits) is edited by each of the
+script's sixteen operators that applies there: the condition of an `if` or
+of a `?:` made true and made false, an operand of `&&` or `||` dropped, a
+`!` dropped, a comparison turned, a `return` in a branch removed, a
+statement that is a call or an assignment deleted, a number changed. The
+lines of the three files that the unit touched (38 edits of
+`PipelineApp.cpp`, 19 of `configurator.cpp`, 10 of `deepstream_app.cpp`) are
+edited by the operators it applies by default. Each edit is built in a clone
+at the head, and the unit's three tests and five of the repository's that
+compile the edited file are run against it, the cheapest first, each under a
+time limit, in a memory scope and inside a container that holds no device
+file of a GPU; the unedited tree's tests pass that way first.
+
+Of the 99, 1 does not build, 95 fail a test, 1 does not end and 2 pass every
+test with other bytes in the test library. The test that fails first, or
+does not end, is the side's own for 31, the callers' for 53 and the reading
+of the sources for 12. No edit of NVIDIA's side that builds, of
+`PipelineApp.cpp` or of `configurator.cpp` passes. The one that does not end
+deletes the unlock in `InitialSeekPending`: the side's test asks again on
+the thread that then holds the mutex, and its time limit ends it. The two
+that pass are of `deepstream_app.cpp` and leave a failure unheeded, where
+the unit changed an argument and not the test of the result: of
+`set_streammux_properties`, which returns true whatever it is given, so the
+edit changes nothing a call can reach; and of `create_hmstitcher_bin`, where
+the creation of the pipeline then fails at its next step instead, and the
+callers' test, which expects the creation to fail, cannot tell at which.
+
+**Measure.** The base against the head, by the gate every cut shows. The
+base is `5e8e6f249`, unit 13's head, which master holds since unit 13
+landed; the head is `d3be06e64`, and the application's sources are the same
+blobs there as at the unit's first commit, `893c9777d`: on x86-64
+`hstream-cli` built at `893c9777d` and at `d3be06e64` in one output root is
+the same bytes. The comparisons by symbol are of `5e8e6f249` and
+`893c9777d`; the hashes, the command lines, the tests and the target kinds
+are of `5e8e6f249` and `d3be06e64`. The objects compared were built on
+ripper; the programs that the reference run, the sessions and the launches
+ran are the RTX 4090 host's builds of the same two commits, `78f7ce054c35`
+and `da7206a73daa` by the first twelve digits of their SHA-256.
+
+- **The outputs**, each side built from nothing in one output root: on
+  x86-64 9,183 of the base's 9,398 are the same bytes at the head; 215
+  differ; 30 are only the head's, the new library and the three tests with
+  their files. What differs: the 27 objects of the three files in the
+  targets that compile one, with their dependency files; the test library's
+  two archives and two shared objects; 98 runfiles manifests, which list the
+  new library's shared object; and 59 programs. Each of the 59 was kept at
+  both sides and compared by symbol, with what the linker fills in named or
+  set aside: 14 hold other code, which are the 13 that hold an object of the
+  three files (the application, `configurator_guard` and eleven tests) and
+  `sample_features_in_static_library_test`, which links the test library's
+  archive; the other 45 compile none of the unit's sources and hold the same
+  symbols with the same bytes at both sides. 7 of those, linked statically,
+  differ in their build identifier and their symbol and string tables and in
+  no other section; the rest are linked against one more shared object at
+  the head, so their sections lie elsewhere. Under ROCm 8,781 of 8,781 are
+  the same bytes, none differs, and one is only the head's: the licence
+  check of the header's target.
+- **The compile command lines**: the 2,626 both have on x86-64 are
+  identical, and six are only the head's, two each for NVIDIA's side, its
+  test and the callers' test; the 2,210 both have under ROCm are identical
+  and neither side has one the other lacks.
+- **Unoptimised, by symbol** (`-O0 -D__LINE__=0`, the three files' objects
+  and, at the head, NVIDIA's side): of 19,901 functions at the base and
+  19,940 at the head, 19,829 are the same instructions, 11 differ, which are
+  the eleven that ask, 61 are only the base's and 100 only the head's. Only
+  the base has `recorded_camera_bins` and what the compiler instantiated for
+  its vector of `NvDsSrcBin*` and for the playlists' test; only the head has
+  the seam's thirteen and the same instances for the vector of
+  `RecordedCamera`, for the optional frame rate and for the test at its new
+  place. Inside the eleven, 39 places differ, a place being a run of
+  instructions that differ with the runs within four instructions of it: 24
+  hold a call of the seam, and 9 of those are nothing else, one load or one
+  store at the base and the bin made the argument and the call at the head;
+  10 call a member of the vector of cameras where the base calls it of the
+  vector of sources; 2 call a member of the optional frame rate; 2 save or
+  restore a register; and one is the end of the block that left
+  `position_initial_sources_if_ready`, a jump and a `nop`. The places that
+  are more than the call hold what the compiler arranges around it: the
+  other arguments of the statement set up in another order, a value kept in
+  a register across the call, a `gboolean` that a function returned tested
+  where an `int` was loaded, and, where a piece moved, the piece:
+  `g_mutex_lock` and `g_mutex_unlock`, the playlists' test and the call of
+  `recorded_camera_bins` are named only by the base. The objects name the
+  seam 25 times where the sources name it 23 times: the sample's link macro
+  writes its argument three times, once for the link and twice in its
+  failure message, as it wrote the member.
+- **Optimised, by symbol** (the build's options, `__LINE__` fixed): of 2,000
+  functions both sides have by name, 1,962 are the same instructions and 38
+  differ. 12 are edited: nine of the eleven and three of their cold parts;
+  the other two, `create_common_elements` and `prepare_scoreboard_timeline`,
+  have no symbol of their own there, at either side: the compiler puts each
+  into its one caller. 20 are functions of the three files that the unit did
+  not touch and 6 are inline functions of headers (yaml-cpp's and Abseil's):
+  for each the log gives the sizes and whether numbers, the symbols named or
+  the instructions differ. 3 are only the base's and 17 only the head's,
+  which are the seam's thirteen, one cold part and the vector's three
+  instances at their new element. The seam's functions are not inlined into
+  their callers, which are in other objects of a build without link-time
+  optimisation: `ExactPair`, `HasPlaylist`, `Live`,
+  `InitialOffsetsConfigured`, `MuxIsLossless` and `Count` are 11 bytes each,
+  a load and a return; `Element` 8, `Mux` 9, `ForgetMux` 15, `PairFrameRate`
+  47, `InitialSeekPending` 68, `RecordedCameras` 221 and 29, `AllPlaylists`
+  389.
+- **What runs while frames flow.** Of the functions that differ in the
+  optimised objects, these run after a pipeline plays:
+  `observe_processed_output`, for every completed output buffer, 1,553 bytes
+  at the base and 1,537 at the head bytes; `collect_progress_metrics`, for
+  every progress record, 1,366 bytes at the base and 1,384 at the head;
+  `playback_horizon_ns`, at a pipeline's first progress record and at a
+  seek, 1,818 bytes at the base and 1,841 at the head;
+  `position_initial_sources_if_ready`, at the sources' message that the
+  start's seeks can be made and while a seek waits, 352 bytes at the base
+  and 288 at the head; and, unedited, `check_for_interrupt`, which a timer
+  runs every 400 ms, 1,422 bytes at the base and 1,415 at the head. How
+  often they ask: `observe_processed_output` and `collect_progress_metrics`
+  ask `HasPlaylist` only in a run without a time limit, since the limit's
+  test stands before it in the same condition, so the reference run, which
+  has one, asks it never; a run without a limit asks it once for each output
+  buffer and once for each progress record. Counted in the head's program
+  under a debugger that counts each entry of the thirteen and lets the
+  program go on: a run that a time limit bounds (600 pairs) enters them 13
+  times in all, at its start, and `HasPlaylist` never; a run that nothing
+  bounds, to the recording's end (328 pictures), enters them 339 times,
+  `HasPlaylist` 328 times from two threads and the rest at its start.
+
+- **The linked program**, the snapshots' own `hstream-cli`: 27,642,496 bytes
+  at the base and 27,643,752 at the head; its `.text` is 8,141,618 bytes at
+  both.
+- **The CUDA suite** on the RTX 4090's host, by test id. At the base 460
+  tests: 452 pass and 8 are skipped (unit 13's run of its head but for the
+  plan's text, `e62459110`). At the head 463: 454 pass, 8 are skipped and
+  one fails. By test id: 3 are only the head's, the unit's three, which
+  pass; 459 have the same status; and one has another,
+  `//src/apps/hstream-ui:managed_publication_test`, a test of the desktop
+  with a stand-in runner, which waits fifteen seconds for a publication to
+  finish and ran beside other jobs of the host. Run alone, 10 times at each
+  side, it passes every time: in 8.6 to 43.4 s at the base and 5.8 to 9.7 s
+  at the head, where the suite's failed run took 22.0 s. On ripper the
+  unit's three tests, nine of the repository's that compile one of the three
+  files, link the library that does or hold the library's parts and the
+  application's header, and `//scripts/...` pass at the head: 56 pass and 1
+  is skipped. The target kinds at the head: a CUDA build has 1,229 of the
+  1,387 rules and leaves out 157 as AMD-only and 1 by a constraint of its
+  own, a ROCm build has 1,063 and leaves out 324 as NVIDIA-only, and neither
+  has a problem.
+- **The reference run**, base and head in turn on the RTX 4090, the side
+  that goes first changing every round, three pairs a profile; the device's
+  other programs were read at both ends of every run and no pair had to be
+  set aside. Standard profile: 77.185, 77.330, 77.402 fps at the base and
+  77.160, 77.306, 77.415 at the head, head minus base by pair -0.03%,
+  -0.03%, +0.02%. Low profile: 67.679, 68.870, 68.007 and 68.352, 68.392,
+  68.135, by pair +0.99%, -0.69%, +0.19%. The device's memory above the
+  level before a run, in MiB: standard, base 7,216, 7,216, 7,347; head
+  7,216, 7,216, 7,216; low, base 4,876, 4,876, 4,876; head 4,876, 4,876,
+  4,876. The run's own comparison holds in both profiles.
+- **Start-up.** The unit's functions run in two of start-up's stages,
+  `pipeline`, the creation, and `video`, the positioning. Over 41 rounds
+  made in turn on the RTX 4090 (the reference run's six, eight of the
+  launches below, each with the base twice, and the 27 pairs of recordings
+  of the nine sessions that play), the head printed the base's 16 records,
+  by step and detail, in the base's order in 41 of 41. Head minus base by
+  round, in milliseconds at the median: `pipeline` -5.3 (25 rounds faster,
+  16 slower; each side's median 184.4 and 180.9); `video` +5.6 (19 and 22;
+  1663.9 and 1677.4); `first-batch` -1.7 (25 and 16); the stages' sum to the
+  first batch +17.4 (20 and 21; 5160.2 and 5153.0). In the 8 rounds with two
+  launches of the base, its second launch minus its first is -12.4 for
+  `pipeline`, -11.3 for `video` and -0.2 for `first-batch`, which is what
+  the method makes of one program. The spread between launches is start-up's
+  reading of files, at both sides alike: the step `artifacts`, which hashes
+  the game's saved calibration before a pipeline is made, takes 722.5 to
+  11761.2 ms at the base and 702.9 to 18526.2 at the head over these
+  launches.
+- **The sessions**, with the session comparison of [unit
+  8](#unit-8-the-session-comparison) at its commit `bf35f97ef`. The thirteen
+  sessions that need no window, three recordings a side, base and head in
+  turn: 78 recordings of 13 sessions, 78 ran to their end and are equal, 0
+  differ, 0 set aside; each side against itself is equal too. The
+  application's whole output, with numbers, times, addresses and paths
+  replaced, has 10 lines that recordings of only one side print: 9 are lines
+  of the terminal's progress display, whose bar and speed differ from run to
+  run, and 1 is a line of GStreamer's, `gst_segment_clip: assertion
+  'segment->format == format' failed`, which one recording of `seek` at the
+  base has and no other; the tool's page knows it of seeks. What the
+  comparison reads as any value, raw from the recordings: the pairs a
+  bounded run delivers (300 and 180), the horizon of every progress record
+  (5 s, 3 s, and in the sessions that nothing bounds the rest of the
+  recording, 5,187,457,837,505 ns from a start a minute in), the position
+  each camera is given at the start and after each seek, the topology's
+  generations and the pictures drawn are the same values at both sides in
+  each of the thirteen sessions (0 compared values are at one side only); a
+  session that its own key ends draws another count of pictures each time,
+  at the base too, and that count is printed and not compared.
+- **What no session does**, by launches on a private copy of the reference
+  game made new for each launch: the base's program, the head's, the base's
+  again, so that what two launches of one program print differently is known
+  before the head is read. Compared: how each ended, the pairs, the horizon
+  of every progress record, the position each camera was given at the start,
+  every line the two base launches agree on and the kinds of the others, the
+  names of the files left and the sizes the base agrees on; lines that a
+  timer prints are counted and not compared.
+
+| Launch | What it reaches | Base and head |
+| --- | --- | --- |
+| `--start-time=60 -t 5` | A start that is not at zero, with the saved offset between the cameras | 300 pairs, horizon 5 s, cameras at 1:00.017729161 and 1:00.000000000 |
+| no start given | The game's saved start | 300 pairs; cameras at 4:30.017729161 and 4:30.000000000 |
+| `--start-time=780 -t 5` | A start in the second chapter | 300 pairs; chapter 1 at 0:11.249729161 and 0:11.232000000 |
+| `--start-time=60 --clip-end-time=00:01:05` | A clip end bounds the run, no limit | 300 pairs, horizon 5 s |
+| the same with `-t 10` | A limit that covers its clip | 300 pairs, horizon 5 s |
+| `--start-time=5242`, no bound | A run to the recording's end | horizon 5,457,837,505 ns; chapter 6 at 10:29.409729161 and 10:29.392000000; status 0 |
+| `pipeline.streammux.live-source=1` | The mux told that its sources are live, with the recorded cameras | as the first row |
+| the first row's launch with an independent scoreboard camera configured: a recorded one, twenty seconds of a chapter, sampled a minute earlier than the output's time | The scoreboard's timeline prepared with a camera | 300 pairs, horizon 5 s; the line "Scoreboard overlay disabled by config reload" of the other launches is not printed |
+| one panorama file as the game's only video, with and without a start, and with the stitcher switched off by an option | Sources that are not an exact pair | Not reached: the configurator ends the launch before a pipeline is made, alike at both sides: status 9, "Native orientation did not identify exactly one left and one right camera"; with the stitcher off, status 13, "No URI configured for source id 0" |
+
+In each the head is as the base. The messages that name their line read
+`<bus_callback:425>` for 424, 438 for 437 and, where the recording ends, 486
+for 485, and `<configureInstances:1722>` for 1721: each as the tables of the
+files' lines give it. Nothing a launch prints depends on the mux's live
+setting in this game, so that row shows that the launch still plays and no
+more. The scoreboard camera's first launches ended with status 13 at the
+three alike ("No scoreboard frame covers the requested output time"): the
+clip was sampled at the output's own time, past its end; the row above is
+the launch with the clip's offset set. A launch's duration is not compared:
+start-up hashes the game's fresh copy in a step that takes one to eighteen
+seconds from launch to launch, at both sides.
+
+- **A manual hardware test on this path.** The repository's manual hardware
+  test of which frames a bounded run publishes,
+  `//src/apps/hstream-cli:clip_length_test`, passes at the base and at the
+  head on the RTX 4090, each on a private copy of the game made new for it,
+  and 10 of its 10 cases publish the same frame counts at both sides: a time
+  limit, clip ends with every archive, a clip of a quarter second, a limit
+  that covers its clip, a clip that ends a nanosecond past its start, and a
+  first run that owes its rink mask.
+- **The Jetson**, native. The base and the unit's first commit were each
+  built from nothing in one output root on the board: 9,195 of the base's
+  9,410 outputs are the same bytes, 215 differ, which are the kinds of file
+  that differ on x86-64, and 8 are only the head's; the 2,624 compile
+  command lines both have are identical. Unoptimised, by symbol: of 19,904
+  functions at the base and 19,943 at the head, 19,832 are the same
+  instruction words, 11 differ, the eleven that ask, 61 are only the base's
+  and 100 only the head's. Optimised: of 1,676 functions both sides have,
+  1,652 are the same and 24 differ, 9 of them edited, 9 of the three files
+  that the unit did not touch and 6 inline functions of headers; of the
+  functions that run while frames flow, `observe_processed_output` is 1,376
+  and 1,368 bytes at the base and at the head, `collect_progress_metrics`
+  1,060 and 1,060, `playback_horizon_ns` 1,800 and 1,764 and
+  `position_initial_sources_if_ready` 376 and 312. The unit's three tests
+  pass there natively, and with them `pipeline_seek_admission_test` and
+  `sample_feature_hooks_test`; `configurator_scoreboard_test` fails there
+  before it reaches the application: it cannot make its fixture, because the
+  board's `ffmpeg` has no `lavfi` input. The steps on the board's GPU are
+  still running and their results are added here when they have run: the
+  sessions `bounded-run`, `archive` and `keys`, three recordings a side in
+  turn, which show whether the head's recordings are the base's on the
+  board; and the reference run in three pairs, base and head back to back
+  with the side that goes first changing, which shows the board's frame rate
+  at both sides. A run that meets a compiler or another launch on the board
+  is set aside with its pair, by a rule written before the first run.
+- **AMD**: nothing. The hashes and the command lines above; no ROCm target
+  compiles a line the unit adds.
+
+**What no check holds.**
+
+- A source that is live. No fixture has one: the application's structural
+  file has no group for a network camera, and a game's launch requires its
+  recordings. The flag a live source turns is the mux's own setting, which a
+  configuration with recorded cameras can turn; a launch with that setting
+  on plays as without it at the base and at the head, and nothing a launch
+  prints depends on the flag in a game without a scoreboard camera, so it
+  shows that the launch still runs and no more. What a live game changes in
+  the eleven functions is held by the callers' test, where the seam answers
+  live over stand-in cameras, and by the compiled comparison.
+- A recorded camera that is not a playlist: a source of the plain URI type,
+  which a game's launch never configures. `post_config_pipeline` seeks such
+  cameras after preroll and `prepare_scoreboard_timeline` installs the
+  scoreboard's clock on them. The callers' test runs both with stand-in
+  cameras; no launch does.
+- Sources that are one panorama file. Two ways to launch such a game were
+  tried and the configurator ends both before a pipeline is made, at the
+  base and at the head alike. What the eleven functions do for sources that
+  are not an exact pair is held by the callers' test alone.
+- A `camN` layout: no fixture has one, and the layout changes which files
+  are a camera's chapters, not what the application asks of the source bin.
+- The 45 programs that compile none of the unit's sources and have other
+  bytes were compared by symbol, not byte by byte: the comparison leaves out
+  what no symbol covers (padding, the linkage table's stubs, unwinding
+  tables, the hash tables, the build identifier and the order of anything).
+- The desktop's three sessions of the session comparison (`desktop-play`,
+  `desktop-stitched`, `desktop-camera`) were not recorded: a session with
+  windows takes the caller's display, and the recordings were made without
+  one. The unit touches nothing that a window changes; the thirteen sessions
+  without a window were recorded.
+- On the Jetson, the sessions under a render sink and the browser's: a
+  render sink there draws on the board's own display, which no launch of
+  this work uses, and the application refuses a browser preview there. What
+  runs on the board is the discard sink, the file archives and the reference
+  run.
+- Two single edits pass, both of `deepstream_app.cpp`, both at a check of a
+  result that is the base's, where the unit changed an argument of the call.
+  At `:1745` the failure of `create_hmstitcher_bin` is left unheeded: the
+  pipeline's creation then fails at the step after it, and the callers' test
+  expects only that the creation fails. A case that reads where it ended
+  would hold it: that after a refused stitcher the pipeline has no stitcher
+  bin and nothing was added behind it, or the case run with GLib's critical
+  messages fatal. At `:2012` the failure of `set_streammux_properties` is
+  left unheeded: that function returns true whatever it is given, so no case
+  can hold the edit until the function can fail.
 
 ### Unit 19: the seek: the replacement of the sources, and admission
 
