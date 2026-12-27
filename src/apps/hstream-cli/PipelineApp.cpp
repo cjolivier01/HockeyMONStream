@@ -82,7 +82,6 @@
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <gst-nvevent.h>
-#include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
 #include <gst/video/video.h>
 #include <gst/video/videooverlay.h>
@@ -704,26 +703,8 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       });
   NvDsSinkBin* video_output = nullptr;
   for (auto& instance : app.pipeline.instance_bins) {
-    if (!instance.hmaudio_bin.bin)
-      continue;
-    auto* iterator = gst_bin_iterate_recurse(GST_BIN(instance.hmaudio_bin.bin));
-    GValue item = G_VALUE_INIT;
-    while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-      auto* element = GST_ELEMENT(g_value_get_object(&item));
-      if (GST_IS_AUDIO_BASE_SINK(element)) {
-        audio_sinks.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      auto* factory = gst_element_get_factory(element);
-      if (private_web && factory &&
-          std::string(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))) == "opusenc") {
-        audio_transports.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      g_value_reset(&item);
-    }
-    g_value_unset(&item);
-    gst_iterator_free(iterator);
+    if (hmaudio_bin_paced_outputs(&instance.hmaudio_bin, private_web, &audio_sinks, &audio_transports))
+      video_output = &instance.sink_bin;
   }
   const auto release_audio = absl::MakeCleanup([&] {
     for (auto* sink : audio_sinks)
@@ -733,11 +714,11 @@ absl::Status configure_paced_local_playback(HmApp& app) {
   });
   if (audio_sinks.empty() && audio_transports.empty())
     return absl::OkStatus();
-  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !video_output->tee)
+  if (audio_sinks.size() > 1 || audio_transports.size() > 1 || !video_output || !sink_bin_tee(video_output))
     return absl::FailedPreconditionError("Paced playback requires one source-correlated monitor and browser track");
   hm::gst::PacedPlaybackSettings settings;
   HM_ASSIGN_OR_RETURN(settings, hm::gst::ReadPacedPlaybackSettings(app.configurator().config()));
-  auto* ingress = gst_element_get_static_pad(video_output->tee, "sink");
+  auto* ingress = gst_element_get_static_pad(sink_bin_tee(video_output), "sink");
   auto owner = hm::gst::PacedPlayback::Create(app.pipeline.pipeline, ingress, settings);
   if (ingress)
     gst_object_unref(ingress);
@@ -745,23 +726,24 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       (!audio_transports.empty() && !owner->AttachAudioTransport(audio_transports.front())))
     return absl::InternalError("Could not attach shared paced audio/video presentation");
   if (!audio_transports.empty()) {
-    auto* clock_sink = gst_bin_get_by_name(GST_BIN(video_output->bin), "playback_clock");
+    auto* clock_sink = gst_bin_get_by_name(GST_BIN(sink_bin_element(video_output)), "playback_clock");
     const bool attached = clock_sink && owner->AttachVideoSink(clock_sink, settings.preview_frames);
     if (clock_sink)
       gst_object_unref(clock_sink);
     if (!attached)
       return absl::InternalError("Could not attach the shared browser playback clock");
   }
-  for (auto& branch : video_output->sub_bins) {
-    if (!branch.sink || !GST_IS_BASE_SINK(branch.sink))
+  for (guint branch = 0; branch < MAX_SINK_BINS; ++branch) {
+    GstElement* const sink = sink_bin_branch_sink(video_output, branch);
+    if (!sink || !GST_IS_BASE_SINK(sink))
       continue;
     gboolean synchronized = FALSE;
-    g_object_get(branch.sink, "sync", &synchronized, nullptr);
+    g_object_get(sink, "sync", &synchronized, nullptr);
     if (!synchronized)
       continue;
-    if (branch.queue)
+    if (GstElement* const queue = sink_bin_branch_queue(video_output, branch))
       g_object_set(
-          branch.queue,
+          queue,
           "leaky",
           0,
           "max-size-buffers",
@@ -771,7 +753,7 @@ absl::Status configure_paced_local_playback(HmApp& app) {
           "max-size-time",
           guint64{0},
           nullptr);
-    if (!owner->AttachVideoSink(branch.sink, settings.preview_frames))
+    if (!owner->AttachVideoSink(sink, settings.preview_frames))
       return absl::InternalError("Could not attach the paced Program video clock");
   }
   return absl::OkStatus();
@@ -789,7 +771,7 @@ absl::Status pause_pipeline_for_model_initialization(
     // The headless lifecycle test needs real preroll: ordinary fake sinks have
     // async disabled and would otherwise skip the initialization wait entirely.
     for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i) {
-      GstElement* sink = app_ctx->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+      GstElement* sink = sink_bin_branch_sink(&app_ctx->pipeline.instance_bins[0].sink_bin, i);
       if (sink && app_ctx->config.sink_bin_sub_bin_config[i].type == NV_DS_SINK_FAKE)
         g_object_set(G_OBJECT(sink), "async", TRUE, nullptr);
     }
@@ -5920,20 +5902,7 @@ bool PipelineApplication::set_render_audio_muted_runtime(bool muted) {
       continue;
     }
     for (size_t instance_id = 0; instance_id < MAX_SOURCE_BINS; ++instance_id) {
-      GstElement* hmaudio_bin = app->pipeline.instance_bins[instance_id].hmaudio_bin.bin;
-      if (!hmaudio_bin) {
-        continue;
-      }
-      for (size_t sink_id = 0; sink_id < MAX_SINK_BINS; ++sink_id) {
-        const std::string element_name = "hmaudio_render_sink" + std::to_string(sink_id) + "_volume";
-        GstElement* volume = gst_bin_get_by_name(GST_BIN(hmaudio_bin), element_name.c_str());
-        if (!volume) {
-          continue;
-        }
-        g_object_set(G_OBJECT(volume), "mute", muted ? TRUE : FALSE, nullptr);
-        gst_object_unref(volume);
-        ++updated;
-      }
+      updated += hmaudio_bin_set_render_muted(&app->pipeline.instance_bins[instance_id].hmaudio_bin, muted);
     }
   }
   if (updated == 0) {
@@ -10293,7 +10262,7 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   if (player_drawing_layers_)
     apply_player_drawing_layers(*player_drawing_layers_);
   for (i = 0; i < app_ctx_ptr->config.num_sink_sub_bins; i++) {
-    GstElement* sink = app_ctx_ptr->pipeline.instance_bins[0].sink_bin.sub_bins[i].sink;
+    GstElement* sink = sink_bin_branch_sink(&app_ctx_ptr->pipeline.instance_bins[0].sink_bin, i);
     if (!GST_IS_VIDEO_OVERLAY(sink) || manages_its_own_window(sink))
       continue;
     gst_video_overlay_set_window_handle(
@@ -10512,9 +10481,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // waiting for video paced by the same clock. Reset only the lightweight
   // audio branches to READY so their ring buffers start a fresh sample epoch.
   for (auto& instance : app->pipeline.instance_bins) {
-    if (instance.hmaudio_bin.bin &&
-        (gst_element_set_state(instance.hmaudio_bin.bin, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE ||
-         !gst_element_sync_state_with_parent(instance.hmaudio_bin.bin)))
+    if (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin))
       return FALSE;
   }
   for (const auto& link : links) {

@@ -39,6 +39,7 @@ PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 APPLICATION_FILES = [
     "//configs:ds_hockey_app_config.yaml",
     "//configs:ds_hockey_configure_stitching.yaml",
+    "//src/apps/apps-common:DeepStreamApplicationSinks.cpp",
     "//src/apps/apps-common:deepstream-yaml/deepstream_config_yaml.cpp",
     "//src/apps/apps-common:deepstream-yaml/deepstream_dewarper_yaml.cpp",
     "//src/apps/apps-common:deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
@@ -77,6 +78,7 @@ APPLICATION_FILES = [
     "//src/apps/apps-common:deepstream_dsfieldmask.cpp",
     "//src/apps/apps-common:deepstream_dsfieldmask.h",
     "//src/apps/apps-common:deepstream_gie.h",
+    "//src/apps/apps-common:deepstream_hmaudio_bin.cpp",
     "//src/apps/apps-common:deepstream_image_save.h",
     "//src/apps/apps-common:deepstream_osd.h",
     "//src/apps/apps-common:deepstream_osd_bin.cpp",

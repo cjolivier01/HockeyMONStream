@@ -9796,8 +9796,7 @@ absl::Status Configurator::post_config_pipeline(
       return absl::OkStatus();
     }
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
@@ -9805,9 +9804,8 @@ absl::Status Configurator::post_config_pipeline(
   }
   if (hm::sources::InitialOffsetsConfigured(&pipeline.multi_src_bin)) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin && config.hmaudio_config[i].enable &&
-          config.hmaudio_config[i].src == SRC_FILE &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (config.hmaudio_config[i].enable && config.hmaudio_config[i].src == SRC_FILE &&
+          !hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
@@ -9857,8 +9855,7 @@ absl::Status Configurator::post_config_pipeline(
   }
   if (start_time_ns && has_standalone_file_audio) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
