@@ -19,6 +19,7 @@
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -611,6 +612,17 @@ struct ApplicationSourcesCallersTestAccess {
       side.offsets_configured = TRUE;
       message = create(run);
       Check(has(message, arm), "The initial seeks were not armed for sources the seam says have positions: " + message);
+      // The question comes after the sources were given their start. With a start, the positioning before
+      // preroll asks whether every source is a playlist, and it is that positioning which gives the sources
+      // the positions the arming's question is about.
+      run.start_time_ns_ = 2 * GST_SECOND;
+      Start(sources);
+      message = create(run);
+      const auto positioned = std::find(asked.begin(), asked.end(), "AllPlaylists");
+      const auto armed = std::find(asked.begin(), asked.end(), "InitialOffsetsConfigured");
+      Check(
+          positioned != asked.end() && armed != asked.end() && positioned < armed,
+          "createPipelines asked whether the sources were given positions before it positioned them: " + Joined(asked));
     }
     g_free(report);
   }
@@ -952,6 +964,8 @@ struct ApplicationSourcesCallersTestAccess {
 
 int main() {
   namespace fs = std::filesystem;
+  // GStreamer starts with the caller's home, as in the repository's other tests that start it: its registry
+  // of plugins is the caller's, and a home of the test's own here would have every plugin scanned again.
   gst_init(nullptr, nullptr);
   g_set_print_handler(Capture);
   // The games, the account's settings and the working output are the test's own.
