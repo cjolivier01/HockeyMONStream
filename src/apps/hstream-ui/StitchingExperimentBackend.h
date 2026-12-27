@@ -184,19 +184,30 @@ inline constexpr char kStitchingExperimentBelongsElsewhere[] =
 // longer that one, whether or not a calibration has completed since. For a
 // game without a record the inputs its settings hold are compared instead,
 // while its calibration is not complete: a saved change then waits for its
-// calibration, and a candidate made before it does not supply one. Such a
-// game takes the record of the candidate selected into it, so that the next
-// candidate made under the same settings is compared with what they were and
-// not with the first one's frame policy. A candidate without the record, made
-// by an earlier build, is selected as before.
+// calibration, and a candidate made before it does not supply one. A candidate
+// without the record is selected as before: one made by an earlier build, a
+// copy of one, or a copy of the Main calibration's row of a game that keeps
+// none.
+//
+// With `record_game_inputs` a game without a record takes one at the
+// selection: its own inputs as its settings held them before it, whatever the
+// candidate carries. The settings hold the selected candidate's frame policy
+// afterwards, and the record keeps the next candidate made under the earlier
+// settings, this one again, and one made after the selection answering to the
+// same inputs. The desktop passes true. Stream Studio's job passes false: the
+// game it promotes into is a document its service staged, and the service
+// compares a candidate with its project itself.
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const std::filesystem::path& experiment_config,
     const std::filesystem::path& game_config,
-    const std::optional<StitchingExperimentBlend>& blend = std::nullopt);
+    const std::optional<StitchingExperimentBlend>& blend = std::nullopt,
+    bool record_game_inputs = true);
 
 // Publishes the already-generated candidate maps/seam without recalibrating,
 // then updates only stitching-owned config and invalidates dependent rink data.
+// `record_game_inputs` as above.
 absl::Status PromoteStitchingExperiment(
     const StitchingExperimentWorkspace& experiment,
     const std::filesystem::path& game_directory,
-    const std::optional<StitchingExperimentBlend>& blend = std::nullopt);
+    const std::optional<StitchingExperimentBlend>& blend = std::nullopt,
+    bool record_game_inputs = true);

@@ -95,8 +95,9 @@ YAML::Node SavedStitchingCalibrationInputs(const YAML::Node& config);
 // selection of a stitching experiment replaces it: a selected candidate's own
 // frame policy replaces the game's settings, and the record still says what
 // the operator saved. A stitching experiment candidate carries the record of
-// the game it was made from under the same key, and a game that keeps none
-// takes the record of the first candidate selected into it.
+// the game it was made from under the same key. A game that keeps none takes
+// one at the desktop's first selection into it: its own inputs as its
+// settings held them before that selection.
 void RecordSavedStitchingCalibrationInputs(YAML::Node& config);
 // Undefined for a document without the record.
 YAML::Node RecordedStitchingCalibrationInputs(const YAML::Node& config);

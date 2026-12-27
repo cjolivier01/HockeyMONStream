@@ -485,8 +485,9 @@ it, so a change of Defaults changes what such a game calibrates with and not its
 with the game's first preset and with every Save Preset or Play that changes one of the inputs. A selection never
 replaces it, although it writes the selected candidate's own frame policy into the same settings, so the record still
 says what the operator saved. A candidate carries the record of the game it was made from, and one made from another
-candidate carries that one's. A game that keeps no record yet takes the record of the first candidate selected into
-it that carries one, which is what its settings held when that candidate was made.
+candidate carries that one's. A game that keeps no record yet takes one at the desktop's first selection into it: its
+own inputs as its settings held them before that selection, which is the record of a candidate made under those
+settings.
 
 **Use selected in main Program** compares the two records. When they differ it answers "The selected calibration
 belongs to different inputs or geometry" and publishes nothing, whether or not a calibration has completed since: an
@@ -499,12 +500,15 @@ saved with a changed input nor selected into since, is compared by the inputs it
 calibration is not complete: a saved change then waits for its calibration, and a candidate made before it does not
 supply one. Once such a game's calibration is complete it is selected into as before. A candidate without the record
 is selected as before: one made by an earlier build, a copy of one, a copy made from the Main calibration's row of a
-game that keeps no record, and one staged by Stream Studio's job from settings that carry none. Such a candidate gives
-a game that keeps no record none: that game is still compared by the inputs its settings hold while a calibration is
-owed, and after the selection those are the selected candidate's own, so a candidate made before that selection waits
-for the calibration to complete. The recordings are compared by the files, as before, while the game's are newer than
-its calibration or the candidate turned a camera; that refusal begins with the same sentence and goes on to say what
-differs.
+game that keeps no record, and one staged by Stream Studio's job from settings that carry none. A game that keeps no
+record takes its own from such a selection too, so a candidate made before it and one made after it answer to the same
+inputs. Where such a game's settings were changed with no record written, by an earlier build or by hand, after a
+candidate was made, and its calibration completed, that candidate is still selected as before; the record the game then
+takes holds the newer settings, so a candidate made under them is selected afterwards and the older one is refused from
+then on. Stream Studio's job writes no record into the game it promotes into: that document is its service's, which
+compares a candidate with its project itself. The recordings are compared by the files, as before, while the game's are
+newer than its calibration or the candidate turned a camera; that refusal begins with the same sentence and goes on to
+say what differs.
 
 Stream Studio answers the same sentence where a promoted candidate's frozen game settings or recordings are no longer
 the project's saved ones, and it compares more than the desktop does: every saved native option but the ones that
