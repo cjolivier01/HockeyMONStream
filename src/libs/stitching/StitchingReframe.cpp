@@ -182,8 +182,15 @@ std::string solver_text(const YAML::Node& solver) {
   // Version-1 intents saved before the switch used the Legacy matcher policy.
   if (!normalized["control_point_selection"])
     normalized["control_point_selection"] = "legacy";
-  for (const char* key : {"camera_fov", "frame_offsets", "offsets", "source_rotation"})
+  for (const char* key : {"camera_fov", "frame_offsets", "offsets", "source_rotation", "input_start_times"})
     normalize_numbers(node_at(normalized, {key}));
+  // The reference is a time, whatever its text. A YAML 1.1 writer such as the
+  // web service's reads a plain HH:MM:SS.mmm, or a plain HH:MM:SS of ten hours
+  // and more, as a number in base 60 and writes its seconds: 00:00:05.500
+  // comes back as 5.5. Text that is no time is still compared as it is.
+  if (const auto reference = node_at(normalized, {"stitch_frame_time"}); reference.IsScalar())
+    if (const auto time = ParseRinkMaskFrameTime(reference.as<std::string>()); time.ok())
+      normalized["stitch_frame_time"] = FormatRinkMaskFrameTime(*time);
   for (const char* key : {"distortion", "center_offset"})
     normalize_numbers(node_at(normalized, {"input_lens", key}));
   const auto cameras = node_at(normalized, {"input_cameras"});

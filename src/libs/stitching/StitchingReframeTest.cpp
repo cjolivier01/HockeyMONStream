@@ -489,6 +489,76 @@ bool test_camera_start_reframe(const fs::path& root, int version) {
   return ok;
 }
 
+// The web service writes a game's file again between a saved view request and
+// its Play, with PyYAML. A double comes back in its shortest spelling (3.2 for
+// the 3.2000000000000002 yaml-cpp wrote), and a plain time with a fraction of a
+// second comes back as the number YAML 1.1 reads it as (5.5 for 00:00:05.500).
+// The request is still the same request.
+bool test_rewritten_starts_and_reference(const fs::path& root) {
+  auto before = fixture(root);
+  auto camera = value(read_stitch_camera_selection(before));
+  camera.input_start_times["right.mp4"] = 3.2;
+  write_stitch_camera_selection(before, camera);
+  // The game's own setting as the service's writer leaves it: a quoted string.
+  before["stitching"]["stitch_frame_time"] = YAML::Load("'00:00:05.500'");
+  before["hstream_ui"]["stitching_calibration"].remove("backend_generation");
+  require(reserve_stitching_backend_generation_in_config(before, "completed-solve", choices(before)));
+  provenance(root);
+  auto artifact_lock = value(lock_canvas_constraint_artifacts(root));
+  auto config_lock = value(GameConfigTransactionLock::Acquire(root));
+  auto desired = desired_view(before);
+  const auto prepared = PrepareStitchingReframeIntentLocked(root, before, desired, "rewritten-view", desired);
+  bool ok = expect(
+      prepared.ok() && *prepared, "a view edit keeps the alignment of a game with a source start and a reference");
+  if (!prepared.ok() || !*prepared)
+    return false;
+  pending(desired, "rewritten-view");
+  auto written = YAML::Dump(desired);
+  const auto respell = [&](const std::string& from, const std::string& to) {
+    size_t count = 0;
+    for (auto at = written.find(from); at != std::string::npos; at = written.find(from, at + to.size())) {
+      written.replace(at, from.size(), to);
+      ++count;
+    }
+    return count;
+  };
+  // The request's own copy of the reference is plain; the game's setting is quoted and stays a string.
+  ok &= expect(
+      respell("right.mp4: 3.2000000000000002\n", "right.mp4: 3.2\n") >= 2 &&
+          respell("stitch_frame_time: 00:00:05.500\n", "stitch_frame_time: 5.5\n") == 1,
+      "the fixture holds the start and the request's reference as yaml-cpp writes them");
+  const auto rewritten = YAML::Load(written);
+  const auto valid = ValidateStitchingReframeIntentLocked(root, rewritten);
+  ok &= expect(valid.ok(), "a request is still valid after the service wrote its source start and reference again");
+  if (!valid.ok())
+    std::cerr << valid.status() << '\n';
+  for (const char* change : {"start", "reference"}) {
+    auto changed = YAML::Clone(rewritten);
+    auto solver = changed["hstream_ui"]["stitching_calibration"]["reframe"]["source_solver"];
+    if (std::string(change) == "start")
+      solver["input_start_times"]["right.mp4"] = YAML::Load("3.25");
+    else
+      solver["stitch_frame_time"] = YAML::Load("5.501");
+    ok &= expect(
+        !ValidateStitchingReframeIntentLocked(root, changed).ok(),
+        std::string("another ") + change + " is still another request after the service's rewrite");
+  }
+  // The same holds where two forms are compared: a reference is a time, however it is written.
+  for (const char* reference : {"5.5", "00:00:05.501"}) {
+    auto other = desired_view(before);
+    other["stitching"]["stitch_frame_time"] = YAML::Load(reference);
+    bool inputs_changed = false;
+    const auto result =
+        PrepareStitchingReframeIntentLocked(root, before, other, "another-spelling", other, &inputs_changed);
+    const bool same = std::string(reference) == "5.5";
+    ok &= expect(
+        result.ok() && *result == same && inputs_changed == !same,
+        same ? "the same reference written as its seconds is no changed solve input"
+             : "another reference is a changed solve input");
+  }
+  return ok;
+}
+
 bool test_auto_playlist_materialization(const fs::path& root, bool legacy, bool camera_directories) {
   auto before = fixture(root);
   const std::vector<std::string> left = camera_directories
@@ -1417,6 +1487,7 @@ int main() {
     ok &= test_serialized_intent(root / "serialized");
     for (int version : {10, 16, 17})
       ok &= test_camera_start_reframe(root / ("camera-start-" + std::to_string(version)), version);
+    ok &= test_rewritten_starts_and_reference(root / "rewritten");
     for (bool legacy : {false, true})
       for (bool camera_directories : {false, true})
         ok &= test_auto_playlist_materialization(
