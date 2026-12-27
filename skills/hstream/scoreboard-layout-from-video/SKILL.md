@@ -337,7 +337,7 @@ python3 $S/program_window.py ~/Videos/GAME --work /tmp/GAME-work --layout /tmp/G
 python3 $S/check_readings.py /tmp/GAME-work/runs/draft-1860/readings.jsonl
 ```
 
-Ten readings a second by default. Run one stretch with `--per-second 1` too: that is what a user
+Ten readings a second by default. Run one stretch with `--per-second 3` too: that is what a user
 gets. A layout changed after a stretch has not been through Program: run the stretch again.
 
 `check_readings.py` counts, for each field, the readings with and without a value and the longest

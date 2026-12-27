@@ -139,6 +139,10 @@ absl::Status ValidateAmdProgramAdmission(
     reject({"pipeline.osd.enable"}, "DeepStream OSD");
     if (!frames_by_rink_map)
       reject({"pipeline.ds-playtracker.private-properties.rink-camera-enable"}, "rink framing");
+    // The NVIDIA application plans the camera over the recording it replays and tells the play tracker so. This
+    // launcher has no such half: it is the one application's (docs/gpu-backend-one-application-plan.md). The
+    // follower must not be shown where the planned camera was asked for.
+    reject({"rink.camera.look_ahead.enabled"}, "the look-ahead camera");
     // The telemetry directory, under either of its names and spelled with
     // dashes or underscores, in each place a play tracker setting can sit.
     for (const std::string bag : {"", "properties.", "private-properties."}) {

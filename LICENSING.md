@@ -61,6 +61,11 @@ use those copies under the terms they received.
   `src/apps/apps-common/deepstream_dsfieldmask.cpp`. None of the three
   carried a notice. Each descends from a sample of NVIDIA's and is built on
   the sample file it came from. They are listed in the same table.
+- `src/apps/hstream-cli/DeepStreamBackendIdentity.cpp` holds
+  statements that were in `PipelineApp.cpp`, and two passages of them are
+  the sample's: the version the application prints, and a question to CUDA
+  about the device. So it is built on the sample file `PipelineApp.cpp` is
+  built on, opens with the same notice and is listed in the same table.
 - `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` holds the sample
   application's optional features, which were split out of
   `deepstream_app.cpp`. It is built on the file that source is built on,
@@ -260,6 +265,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | `src/apps/common/src/deepstream_tiled_display_bin.c` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
+| `src/apps/hstream-cli/DeepStreamBackendIdentity.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/deepstream_app.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
