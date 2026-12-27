@@ -447,6 +447,14 @@ void ScoreboardLayoutDialog::Editor::build() {
       pan->setChecked(false);
   });
   canvas->drawn = [this] { drawBox->setChecked(false); };
+  auto* cancelDraw = new QShortcut(QKeySequence(Qt::Key_Escape), dialog);
+  cancelDraw->setEnabled(false);
+  cancelDraw->setAutoRepeat(false);
+  QObject::connect(drawBox, &QPushButton::toggled, cancelDraw, &QShortcut::setEnabled);
+  QObject::connect(cancelDraw, &QShortcut::activated, dialog, [this] {
+    canvas->cancelGesture();
+    drawBox->setChecked(false);
+  });
   canvas->moveGroup = [this](const auto& ids, QPoint delta) {
     for (const auto& id : ids) {
       auto variants = fields[id.field].toObject();
@@ -596,6 +604,9 @@ void ScoreboardLayoutDialog::Editor::build() {
   canvas->select = [this](const ScoreboardBoxId& id) { selectBox(id); };
   canvas->commit = [this](QRect box, bool append) { storeRect(box, append); };
   canvas->remove = [this] { removeCell->click(); };
+  canvas->groupChanged = [this](bool grouped) {
+    removeCell->setEnabled(!grouped && !frozen && cell->currentIndex() >= 0 && cell->currentData().toInt() >= 0);
+  };
   debounce.setSingleShot(true);
   debounce.setInterval(180);
   QObject::connect(&debounce, &QTimer::timeout, dialog, [this] { recognize(); });
@@ -1483,19 +1494,25 @@ QString ScoreboardLayoutDialog::selection() const {
 }
 QJsonObject ScoreboardLayoutDialog::playbackLayout() const {
   QJsonObject fit;
+  const auto profile = editor_->frozen ? editor_->selectedProfile : editor_->profile();
   if (editor_->canvas->alignGame)
     fit = editor_->alignment();
   else if (editor_->scoreboard.IsMap()) {
     const auto saved = editor_->scoreboard["layout_alignment"];
     if (saved.IsMap() && saved["layout"].as<std::string>("") == editor_->key.toStdString()) {
       const auto bounds = saved["bounds"].as<hm::scoreboard::LayoutBox>();
+      // Edits can expand the profile's extent and shrink a digit below the
+      // reader's minimum size when the previous game alignment is applied.
+      const auto aligned = hm::scoreboard::AlignedReadingProfile(
+          QJsonDocument(profile).toJson(QJsonDocument::Compact).toStdString(), bounds);
+      if (!aligned.ok())
+        throw std::runtime_error(
+            "Layout saved. Review the game alignment before applying it to playback. " +
+            std::string(aligned.status().message()));
       fit = {{"layout", editor_->key}, {"bounds", QJsonArray{bounds[0], bounds[1], bounds[2], bounds[3]}}};
     }
   }
-  return {
-      {"key", editor_->key},
-      {"profile", editor_->frozen ? editor_->selectedProfile : editor_->profile()},
-      {"alignment", fit}};
+  return {{"key", editor_->key}, {"profile", profile}, {"alignment", fit}};
 }
 QJsonObject ScoreboardLayoutDialog::gameAlignment() const {
   return editor_->alignment();

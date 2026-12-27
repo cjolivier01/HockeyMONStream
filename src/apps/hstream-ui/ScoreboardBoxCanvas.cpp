@@ -24,6 +24,7 @@ ScoreboardBoxCanvas::ScoreboardBoxCanvas() {
 
 void ScoreboardBoxCanvas::setBoxes(const QJsonObject& fields, ScoreboardBoxId id, QString label) {
   cancelGesture();
+  constrainPan();
   group_.clear();
   selected_ = std::move(id);
   label_ = std::move(label);
@@ -268,8 +269,10 @@ void ScoreboardBoxCanvas::mousePressEvent(QMouseEvent* e) {
   const bool picked = std::any_of(hits.begin(), hits.end(), [&](const auto& id) {
     return std::find(group_.begin(), group_.end(), id) != group_.end();
   });
-  if (!picked)
+  if (!picked && !group_.empty()) {
     group_.clear();
+    groupChanged(false);
+  }
   if (!picked && !edges && !hits.empty() && std::find(hits.begin(), hits.end(), selected_) == hits.end())
     select(hits.front());
   const auto box = picked ? groupBounds() : selectedRect();
@@ -345,12 +348,15 @@ void ScoreboardBoxCanvas::mouseReleaseEvent(QMouseEvent* e) {
             picked.push_back(b.id);
         if (!picked.empty())
           select(picked.front());
-        if (picked.size() > 1)
+        if (picked.size() > 1) {
           group_ = std::move(picked);
+          groupChanged(true);
+        }
       } else if (g.action == Action::Move && group_.size() > 1) {
         const auto ids = group_;
         moveGroup(ids, g.preview.topLeft() - g.original.topLeft());
         group_ = ids;
+        groupChanged(true);
       } else {
         commit(g.preview, g.action == Action::Draw);
         if (g.action == Action::Draw)

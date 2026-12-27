@@ -22,7 +22,12 @@ class PausedLayoutFrame {
  public:
   using Polygon = std::array<std::array<float, 2>, 4>;
   static bool Requested();
-  // Checked on the video thread. Only a published pause causes a file read.
+  // A private video worker can drain queued frames during a pause. Arm the
+  // one-shot check only once the editor has finished, just before resuming.
+  void BeforeResume(uint64_t generation) {
+    if (generation && published_pause_.compare_exchange_strong(generation, 0))
+      editor_pause_.store(generation, std::memory_order_release);
+  }
   uint64_t TakeEditorPause() {
     return editor_pause_.load(std::memory_order_acquire) ? editor_pause_.exchange(0) : 0;
   }
@@ -90,7 +95,7 @@ class PausedLayoutFrame {
       Artifact artifact = Artifact::kInitial);
 
  private:
-  std::atomic<uint64_t> editor_pause_{0};
+  std::atomic<uint64_t> published_pause_{0}, editor_pause_{0};
   struct Impl;
   PausedLayoutFrame();
   void EnableReceiverHistory();

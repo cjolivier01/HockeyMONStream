@@ -33,6 +33,7 @@ class ScoreboardBoxCanvas final : public QWidget {
   void zoomBy(qreal factor, QPointF anchor);
   void fit();
   std::function<void(const std::vector<ScoreboardBoxId>&, QPoint)> moveGroup;
+  std::function<void(bool)> groupChanged;
   std::function<void()> drawn;
   void setRegistrationOffset(QPoint offset);
   const ScoreboardBoxId& selection() const {

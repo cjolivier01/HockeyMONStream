@@ -409,7 +409,7 @@ void PausedLayoutFrame::Observe(
 }
 
 std::string PausedLayoutFrame::EditedPanoramaCorners(uint64_t generation) const {
-  if (!generation || editor_pause_.load(std::memory_order_acquire) != generation)
+  if (!generation || published_pause_.load(std::memory_order_acquire) != generation)
     return {};
   ReadingSettings saved{};
   if (!saved.LoadEditorLayout(generation).value_or(false))
@@ -528,7 +528,7 @@ bool PausedLayoutFrame::Publish(
   }
   if (receipt.Has("error"))
     return false;
-  owner->editor_pause_.store(generation, std::memory_order_release);
+  owner->published_pause_.store(generation, std::memory_order_release);
   return true;
 }
 } // namespace hm::scoreboard

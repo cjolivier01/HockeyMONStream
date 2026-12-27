@@ -2274,16 +2274,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       }
       scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation, presented);
     });
-  if (crop && stitch && !scoreboard_camera && !reading_stitcher && scoreboard::PausedLayoutFrame::Requested())
-    control->SetBeforeResume([&, cropper = crop, stitcher = stitch](uint64_t generation) {
-      if (reading_stitcher)
-        return;
+  if (crop && scoreboard::PausedLayoutFrame::Requested())
+    control->SetBeforeResume([&, cropper = crop, stitcher = scoreboard_camera ? nullptr : stitch](uint64_t generation) {
       const auto owner = scoreboard::PausedLayoutFrame::From(cropper);
-      const auto corners = owner ? owner->EditedPanoramaCorners(generation) : std::string{};
-      if (!corners.empty()) {
-        reading_stitcher = stitcher;
-        set_reading_corners(corners);
+      if (!owner)
+        return;
+      if (stitcher && !reading_stitcher) {
+        const auto corners = owner->EditedPanoramaCorners(generation);
+        if (!corners.empty()) {
+          reading_stitcher = stitcher;
+          set_reading_corners(corners);
+        }
       }
+      owner->BeforeResume(generation);
     });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {

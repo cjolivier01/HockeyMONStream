@@ -2383,7 +2383,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           {},
           capture_preview,
       }));
-  if (layout_frame)
+  if (layout_frame) {
+    control->SetBeforeResume([&](uint64_t generation) { layout_frame->BeforeResume(generation); });
     control->SetPauseCapture([&](uint64_t generation) {
       std::optional<GstClockTime> presented;
       if (preview_output && (args.preview_windows.empty() || preview_channel == "program")) {
@@ -2393,6 +2394,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       }
       hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation, presented);
     });
+  }
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (layout_frame)
     hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);

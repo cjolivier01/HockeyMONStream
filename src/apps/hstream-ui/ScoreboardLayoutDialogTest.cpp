@@ -195,8 +195,17 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
   click(15, 20);
   check(field->currentText() == "away_score", "Clicking an overlapping box escaped the edited field and format");
   field->setCurrentText("home_penalty_2_player");
+  auto* addBox = widget<QPushButton>(editor, "layoutDrawBox");
+  addBox->click();
+  key(addBox, Qt::Key_Escape);
+  check(editor.isVisible() && !addBox->isChecked(), "Escape did not disarm Add box before a drag");
+  addBox->click();
+  mouse(canvas, QEvent::MouseButtonPress, point(5, 5));
+  mouse(canvas, QEvent::MouseMove, point(28, 48));
+  key(canvas, Qt::Key_Escape);
+  mouse(canvas, QEvent::MouseButtonRelease, point(28, 48));
   drag(canvas, point(15, 20), point(50, 25));
-  check(coords() == QList<int>{40, 10, 24, 44}, "Dragging a selected box did not move it");
+  check(cell->count() == 2 && coords() == QList<int>{40, 10, 24, 44}, "Escape left Add box armed for the next move");
   // The bottom-right handle sits at the boundary just beyond the last pixel.
   const QPoint handle = (point(63, 53) + point(64, 54)) / 2;
   const QPoint resized = handle + point(60, 50) - point(63, 53);
@@ -234,6 +243,11 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
       cell->currentData().toInt() == 1 && canvas->accessibleDescription().endsWith("Digit 2"),
       "Empty drag failed to append");
   drag(canvas, point(62, 52), point(1, 0));
+  cell->setFocus();
+  key(cell, Qt::Key_Delete);
+  check(
+      cell->count() == 3 && !widget<QPushButton>(editor, "layoutRemoveCell")->isEnabled(),
+      "A group allowed removal of one arbitrary member");
   drag(canvas, point(50, 25), point(49, 26));
   check(
       cell->itemText(cell->findData(0)).contains("(39, 11)") && cell->itemText(cell->findData(1)).contains("(1, 2)"),
@@ -757,6 +771,19 @@ int main(int argc, char** argv) {
       check(fit.result() == QDialog::Accepted && fit.selection() == "@rink", "Game alignment lost the rink selection");
       auto savedBoard = YAML::Clone(board);
       savedBoard["layout_alignment"] = YAML::Load(QJsonDocument(saved).toJson().toStdString());
+      {
+        auto collapsed = YAML::Clone(savedBoard);
+        collapsed["layout_alignment"]["bounds"] = YAML::Load("[0,0,2,44]");
+        ScoreboardLayoutDialog narrow(helper, installed, "managed:home-arena", {}, game, collapsed);
+        widget<QPushButton>(narrow, "layoutAlignGame")->click();
+        bool refused = false;
+        try {
+          (void)narrow.playbackLayout();
+        } catch (const std::runtime_error& error) {
+          refused = std::string(error.what()).find("Review the game alignment") != std::string::npos;
+        }
+        check(refused, "A saved game alignment that collapses a digit reached playback");
+      }
       auto runningProfile = owned["home-arena"].toObject();
       runningProfile["name"] = "Frozen run profile";
       QFile sample(lit);
