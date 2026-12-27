@@ -19,6 +19,7 @@
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -611,6 +612,17 @@ struct ApplicationSourcesCallersTestAccess {
       side.offsets_configured = TRUE;
       message = create(run);
       Check(has(message, arm), "The initial seeks were not armed for sources the seam says have positions: " + message);
+      // The question comes after the sources were given their start. With a start, the positioning before
+      // preroll asks whether every source is a playlist, and it is that positioning which gives the sources
+      // the positions the arming's question is about.
+      run.start_time_ns_ = 2 * GST_SECOND;
+      Start(sources);
+      message = create(run);
+      const auto positioned = std::find(asked.begin(), asked.end(), "AllPlaylists");
+      const auto armed = std::find(asked.begin(), asked.end(), "InitialOffsetsConfigured");
+      Check(
+          positioned != asked.end() && armed != asked.end() && positioned < armed,
+          "createPipelines asked whether the sources were given positions before it positioned them: " + Joined(asked));
     }
     g_free(report);
   }
@@ -925,6 +937,10 @@ struct ApplicationSourcesCallersTestAccess {
     Check(!Create(app.get()), "A high-bit-depth stitcher was made behind a mux that is not lossless");
     Check(Has(refused), "The stitcher was not refused for its mux: " + output);
     CheckAsked({"ForgetMux", "Element", "MuxIsLossless"}, "create_pipeline() with a high-bit-depth stitcher");
+    // The refusal ends the creation where it stands: the stitcher that was refused is not put into the pipeline.
+    Check(
+        app->pipeline.hmstitcher_bin.bin == nullptr || GST_OBJECT_PARENT(app->pipeline.hmstitcher_bin.bin) == nullptr,
+        "create_pipeline() went on with a stitcher that was refused for its mux");
     Destroy(app.get());
     Start(sources);
     side.lossless = TRUE;
@@ -948,6 +964,8 @@ struct ApplicationSourcesCallersTestAccess {
 
 int main() {
   namespace fs = std::filesystem;
+  // GStreamer starts with the caller's home, as in the repository's other tests that start it: its registry
+  // of plugins is the caller's, and a home of the test's own here would have every plugin scanned again.
   gst_init(nullptr, nullptr);
   g_set_print_handler(Capture);
   // The games, the account's settings and the working output are the test's own.

@@ -43,6 +43,12 @@ bool TransportMonitor::ResetMediaEpoch() {
   frames_.ResetMediaEpoch();
   events_.clear();
   ClearHistory();
+  // The caller has closed the encoder and opened it again, and withdraws
+  // whatever request it had not taken as soon as this returns: it holds none,
+  // and owes its first submission an IDR as a new one does. Until that
+  // submission a report is left to the opening's IDR (AskPictureKeyframe).
+  opening_ = true;
+  first_ = outstanding_ = owed_by_opening_ = false;
   return true;
 }
 
@@ -68,16 +74,60 @@ TransportFrames::Admission TransportMonitor::Admit(const FrameIdentityMeta* iden
     if (result.force_keyframe)
       ClearHistory();
     ++counters_.admitted;
+    first_ = opening_;
+    opening_ = false;
   } else
     ++counters_.rejected_raw;
   return result;
 }
 
+std::optional<GstClockTime> TransportMonitor::Carry() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto pts = frames_.Carry();
+  if (pts)
+    ++counters_.carriers;
+  return pts;
+}
+
 void TransportMonitor::KeyframeRequest(bool accepted) {
   std::lock_guard<std::mutex> lock(mutex_);
   ++counters_.keyframe_requests;
-  if (!accepted)
+  if (accepted)
+    requested_recovery_ = frames_.recovery();
+  else
     ++counters_.keyframe_failures;
+}
+
+TransportMonitor::KeyframeAsk TransportMonitor::AskKeyframe(std::uint64_t recovery) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool again = recovery == asked_recovery_;
+  if (again && (outstanding_ || answered_recovery_ == recovery) && ++waiting_ < 2)
+    return KeyframeAsk::kWait;
+  asked_recovery_ = recovery;
+  waiting_ = 0;
+  ++counters_.keyframe_requests;
+  requested_recovery_ = recovery;
+  if (first_) {
+    first_ = false;
+    outstanding_ = owed_by_opening_ = true;
+    return KeyframeAsk::kServed;
+  }
+  if (outstanding_ && !again)
+    return KeyframeAsk::kServed;
+  outstanding_ = true;
+  owed_by_opening_ = false;
+  return KeyframeAsk::kSet;
+}
+
+bool TransportMonitor::AskPictureKeyframe() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (outstanding_ || opening_)
+    return false;
+  outstanding_ = true;
+  owed_by_opening_ = false;
+  ++counters_.keyframe_requests;
+  requested_recovery_ = frames_.recovery();
+  return true;
 }
 
 void TransportMonitor::ProbeFailure() noexcept {
@@ -100,21 +150,40 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
   std::lock_guard<std::mutex> lock(mutex_);
   GstMapInfo map{};
   std::optional<TransportFrame> frame;
+  auto unit = TransportFrames::Unit::kFrame;
   if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
     const bool idr = H264AccessUnitHasIdr(map.data, map.size);
     gst_buffer_unmap(buffer, &map);
-    frame = frames_.Encoded(GST_BUFFER_PTS(buffer), idr);
+    // An IDR, kept or not, is the encoder's answer to the request outstanding.
+    // A first submission that came back as a delta ends the opening's claim.
+    if (idr || owed_by_opening_)
+      outstanding_ = false;
+    owed_by_opening_ = false;
+    frame = frames_.Encoded(GST_BUFFER_PTS(buffer), idr, &unit);
   } else {
     // Unknown compressed output may be a decoder reference; no later delta
     // can be trusted until a newly requested IDR has crossed the RTP boundary.
     frames_.DiscardPending();
     ClearHistory();
+    unit = TransportFrames::Unit::kUnknown;
   }
+  if (unit == TransportFrames::Unit::kCarrier) {
+    // Not a frame: dropped, or sent unreported ahead of its frame.
+    if (frame)
+      ++counters_.carriers_unlisted;
+    return frame.has_value();
+  }
+  if (unit == TransportFrames::Unit::kReplacement)
+    ++counters_.carrier_frames;
   if (!frame) {
     ++counters_.rejected_encoded;
+    if (unit == TransportFrames::Unit::kFrame && requested_recovery_ == frames_.recovery())
+      ++counters_.keyframe_misses;
     return false;
   }
   ++counters_.encoded;
+  if (frame->keyframe)
+    answered_recovery_ = frames_.recovery();
   Push({TransportEvent::Kind::kEncoded, std::move(*frame)});
   return true;
 }
@@ -141,7 +210,9 @@ bool TransportMonitor::Rtp(GstBuffer* buffer, uint64_t* marker_sequence) {
     return false;
   }
   ++counters_.packets;
-  if (packet.completed) {
+  // A carrier that was sent has no identity to report, to hand off or to be
+  // presented under: its frame follows with all three.
+  if (packet.completed && !packet.completed->carrier) {
     ++counters_.packetized;
     history_.Record(*packet.completed);
     if (marker_sequence) {
@@ -214,6 +285,10 @@ TransportCounters TransportMonitor::counters() const {
   auto result = counters_;
   result.history_evicted = history_.evicted();
   return result;
+}
+
+std::size_t TransportMonitor::pending() const {
+  return frames_.pending();
 }
 
 std::optional<PacketFrame> TransportMonitor::Presented(const PacketFrame& receipt) {

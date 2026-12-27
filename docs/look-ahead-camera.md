@@ -102,6 +102,13 @@ planned camera at its first players, where the live camera would start too. A po
 takes no plan: its one box is the play target the plan was made from, and the run ends with "The look-ahead camera
 requires separate fast and follower camera boxes".
 
+A managed run that plans its camera publishes under the output label `lookahead` (`docs/output-labels.md`):
+`game-program_8k_output-with-audio--lookahead-18.mp4`, with its other archives, its telemetry database and its
+scoreboard timeline named the same way, and `--lookahead_<label>` where the run has an output label of its own.
+The number is the game's next, as for any run, so the files of a game stay in the order they were made whether
+their camera was planned or followed. The play tracker marks the run's manifest when it starts with its switch
+(`publication::SetCameraPlanned`), and publication names the files from the mark.
+
 ## The plan
 
 The play target is the recording's `fast` camera box: the native policy's own estimate of where the play is, with
@@ -261,12 +268,13 @@ run named.
   for the planned camera and run by such a runner publishes the follower's camera. A deployment installs the
   desktop and its runner together.
 * Reading a game's camera rows cannot be cancelled once it has begun; Stop is answered when it ends.
-* Two ways out of a save replace a game's settings and leave the window's controls unmarked: a publish that
-  reports failure whose file the window then cannot read back, and an inventory that cannot be refreshed right
-  after the publish, which the window reports as saved with the inventory not updated. The window marks none of
-  its controls saved then, as before the planned camera, and takes the file to hold what it held. The next save
-  can leave the key as that save wrote it; the box shows the file's value again once a save completes, and a
-  change made after that is written.
+* Two ways out of a save leave the window's controls unmarked though the game's settings are replaced, or can
+  be: a publish that reports failure whose file the window then cannot read back, which may have replaced the
+  file or not, and an inventory that cannot be refreshed right after a publish that did replace it, which the
+  window reports as saved with the inventory not updated. The window marks none of its controls saved then, as
+  before the planned camera, and takes the file to hold what it held. The next save can leave the key as that
+  save wrote it; the box shows the file's value again once a save completes, and a change made after that is
+  written.
 * The shortest path is found by a walk that starts again at every bend. A stretch along which the path follows
   a floor or a ceiling that curves one way throughout costs time that grows with the square of its length. A
   game's corridor bends both ways every few seconds. Nothing bounds the time for a recording whose corridor does

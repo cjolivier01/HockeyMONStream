@@ -1,0 +1,8 @@
+HStream diagnostics: /work/run/state/hstream/diagnostics/run-1798275651054939138-hstream-cli-Goz40n
+deepstream-app version 7.1.0
+DeepStreamSDK 9.2.0
+CUDA Driver Version: 13.2
+CUDA Runtime Version: 13.5
+TensorRT Version: 10.16
+cuDNN Version: 9.29
+libNVWarp360 Version: 2.0.1d3
