@@ -198,6 +198,81 @@ void run(const fs::path& root) {
         "recordings under the recorded names in one other directory are those of a copy of the game");
   }
 
+  // Names that fit both ways round: one directory above the recordings holds
+  // each recorded name as a link to the other's recording. Which source is
+  // which is then not on disk, and no order of trying may decide it.
+  {
+    const fs::path inner = root / "crossed/inner";
+    const auto one = recording(inner / "GX01.MP4"), other = recording(inner / "GX02.MP4");
+    fs::create_symlink(other, root / "crossed/GX01.MP4");
+    fs::create_symlink(one, root / "crossed/GX02.MP4");
+    // The staged names sort one way, then the other.
+    for (const bool reversed : {false, true}) {
+      const Staged staged(root / (reversed ? "crossed-staged-reversed" : "crossed-staged"));
+      const auto a = staged.link(reversed ? "right" : "left", one), b = staged.link(reversed ? "left" : "right", other);
+      check(
+          !stitch_cameras_under_recorded_names(staged.game, recorded, selection({{a, wide}, {b, narrow}})).has_value(),
+          "names that lead to the recordings both ways round say nothing of which is which");
+    }
+  }
+
+  // A record whose names the game itself has is that game's own: compared by
+  // name, and never read above the recordings. The links of a game the main
+  // window imported can cross the names of the place their recordings are in
+  // (two cards that hold one file name, the second camera imported first):
+  // read there, each name would be the other source's file.
+  {
+    const fs::path footage = root / "footage";
+    const auto one = recording(footage / "cam1/X.MP4"), other = recording(footage / "cam2/X.MP4");
+    const Staged imported(root / "crossed-import");
+    const auto import = [&](const std::string& name, const fs::path& target) {
+      fs::create_directories((imported.game / name).parent_path());
+      fs::create_symlink(target, imported.game / name);
+      imported.list(name);
+    };
+    import("cam1/X.MP4", other);
+    import("cam2/X.MP4", one);
+    const auto names = selection({{"cam1/X.MP4", wide}, {"cam2/X.MP4", narrow}});
+    check(
+        !stitch_cameras_under_recorded_names(
+             imported.game, names, selection({{"cam1/X.MP4", narrow}, {"cam2/X.MP4", wide}}))
+             .has_value(),
+        "a game's own recorded names are compared by name, whatever answers to them above their recordings");
+    // A source imported again under a third name: the game still has both recorded names.
+    import("cam3/X.MP4", one);
+    check(
+        !stitch_cameras_under_recorded_names(
+             imported.game, names, selection({{"cam1/X.MP4", narrow}, {"cam3/X.MP4", wide}}))
+             .has_value(),
+        "a game that has both recorded names is compared by name under whatever names it is configured");
+  }
+
+  // A staged name can be a recorded name too, of another recording: the web
+  // service stages a camera folder's recordings one directory on (`cam2/` as
+  // `cam3/`, `cam3/` as `cam4/`). The staged game has not both recorded
+  // names, so they are read, and each through its own link.
+  {
+    const fs::path folder = root / "camera-folders";
+    const auto second_camera = recording(folder / "cam2/X.MP4"), third_camera = recording(folder / "cam3/X.MP4");
+    const Staged staged(root / "staged-camera-folders");
+    fs::create_directories(staged.game / "cam3");
+    fs::create_directories(staged.game / "cam4");
+    fs::create_symlink(second_camera, staged.game / "cam3/X.MP4");
+    fs::create_symlink(third_camera, staged.game / "cam4/X.MP4");
+    staged.list("cam3/X.MP4");
+    staged.list("cam4/X.MP4");
+    const auto names = selection({{"cam2/X.MP4", wide}, {"cam3/X.MP4", narrow}});
+    check(
+        corresponds(
+            stitch_cameras_under_recorded_names(
+                staged.game, names, selection({{"cam3/X.MP4", wide}, {"cam4/X.MP4", narrow}})),
+            names),
+        "a staged name that is another recording's recorded name is read through its own link");
+    const auto exchanged = stitch_cameras_under_recorded_names(
+        staged.game, names, selection({{"cam3/X.MP4", narrow}, {"cam4/X.MP4", wide}}));
+    check(exchanged.has_value() && *exchanged != names, "and the two records exchanged are a change there");
+  }
+
   // A link the inventory does not list.
   {
     const Staged staged(root / "unlisted");
@@ -362,11 +437,19 @@ void run(const fs::path& root) {
              staged.game, recorded, selection({{first.string(), wide}, {"../original/GX02.MP4", narrow}}))
              .has_value(),
         "a configured name outside the game is no link of it");
+    const auto c = staged.link("third", recording(original / "GX10.MP4"));
     check(
         !stitch_cameras_under_recorded_names(staged.game, selection({}), selection({{a, wide}, {b, narrow}}))
                 .has_value() &&
             !stitch_cameras_under_recorded_names(staged.game, recorded, selection({})).has_value() &&
-            !stitch_cameras_under_recorded_names(staged.game, recorded, selection({{a, wide}})).has_value(),
+            !stitch_cameras_under_recorded_names(staged.game, recorded, selection({{a, wide}})).has_value() &&
+            !stitch_cameras_under_recorded_names(staged.game, recorded, selection({{a, wide}, {b, narrow}, {c, wide}}))
+                 .has_value() &&
+            !stitch_cameras_under_recorded_names(
+                 staged.game,
+                 selection({{"GX01.MP4", wide}, {"GX02.MP4", narrow}, {"GX10.MP4", wide}}),
+                 selection({{a, wide}, {b, narrow}}))
+                 .has_value(),
         "only two recorded sources and two configured ones correspond");
     check(
         !stitch_cameras_under_recorded_names(root / "no-such-game", recorded, selection({{a, wide}, {b, narrow}}))

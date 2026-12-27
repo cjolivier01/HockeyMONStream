@@ -89,6 +89,18 @@ std::optional<StitchCameraSelection> stitch_cameras_under_recorded_names(
   const fs::path root = fs::canonical(game, error);
   if (error)
     return std::nullopt;
+  // A record whose names this game itself has is this game's own, and the
+  // comparison by name has answered for it. Its names are never looked for
+  // above a recording, where they can be other files': the links a main
+  // window's import keeps may cross the names of the place their recordings
+  // are in. A staged game has its own names and not the recorded ones; one
+  // of them may be a recorded name too, of another recording.
+  if (std::all_of(recorded.input_cameras.begin(), recorded.input_cameras.end(), [&](const auto& camera) {
+        const fs::path name(camera.first);
+        std::error_code missing;
+        return name.is_relative() && fs::exists(fs::symlink_status(root / name, missing));
+      }))
+    return std::nullopt;
   std::array<std::string, 2> sources, names;
   std::array<fs::path, 2> recordings;
   size_t index = 0;
@@ -106,7 +118,10 @@ std::optional<StitchCameraSelection> stitch_cameras_under_recorded_names(
   for (const auto& [name, optics] : recorded.input_cameras)
     names[index++] = name;
   // Each source its own name, and one directory in which every relative name
-  // leads to its recording. Two different recordings fit one way round at most.
+  // leads to its recording. The names can fit both ways round, where one
+  // directory above the recordings holds each name as a link to the other's
+  // recording: then nothing on disk says which is which, and nothing is said.
+  std::optional<StitchCameraSelection> restated;
   for (const std::array<size_t, 2>& order : {std::array<size_t, 2>{0, 1}, std::array<size_t, 2>{1, 0}}) {
     const auto first = recorded_name_of(recordings[0], names[order[0]]);
     const auto second = recorded_name_of(recordings[1], names[order[1]]);
@@ -117,13 +132,14 @@ std::optional<StitchCameraSelection> stitch_cameras_under_recorded_names(
           return std::find(second.directories.begin(), second.directories.end(), directory) != second.directories.end();
         }))
       continue;
-    StitchCameraSelection result = configured;
-    result.input_cameras.clear();
+    if (restated.has_value())
+      return std::nullopt;
+    restated = configured;
+    restated->input_cameras.clear();
     for (size_t source = 0; source < 2; ++source)
-      result.input_cameras.emplace(names[order[source]], configured.input_cameras.at(sources[source]));
-    return result;
+      restated->input_cameras.emplace(names[order[source]], configured.input_cameras.at(sources[source]));
   }
-  return std::nullopt;
+  return restated;
 }
 
 } // namespace hm::stitching
