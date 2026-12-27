@@ -13,7 +13,9 @@
 // program does not link: the test defines it, sees which source would be started again, and
 // resets nothing. Those cases end the test if they have not finished in half a minute, which is
 // half of what the rule's size allows the whole test, since a walk that does not end cannot be
-// stopped from outside it.
+// stopped from outside it. GStreamer is started for them with nothing of the host's: it is given
+// no directory to look for plugins in and a registry of the test's own, and the one element the
+// sources ask for by its factory's name, a file reader, is a type of this file.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
@@ -240,6 +242,62 @@ G_DEFINE_TYPE(Plain, plain, GST_TYPE_ELEMENT)
 void plain_class_init(PlainClass*) {}
 void plain_init(Plain*) {}
 
+// The file reader of these cases. The sources ask two things of one: that a factory named
+// filesrc made it, and its `location`. This type is registered under that name, so the cases
+// load no plugin for their readers (CheckRecoverFromError() says how GStreamer is started).
+struct Reader {
+  GstElement parent;
+  gchar* location;
+};
+struct ReaderClass {
+  GstElementClass parent;
+};
+G_DEFINE_TYPE(Reader, reader, GST_TYPE_ELEMENT)
+constexpr guint kReaderLocation = 1;
+void reader_set_property(GObject* object, guint id, const GValue* value, GParamSpec* spec) {
+  if (id != kReaderLocation) {
+    G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, spec);
+    return;
+  }
+  Reader* reader = reinterpret_cast<Reader*>(object);
+  g_free(reader->location);
+  reader->location = g_value_dup_string(value);
+}
+void reader_get_property(GObject* object, guint id, GValue* value, GParamSpec* spec) {
+  if (id != kReaderLocation) {
+    G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, spec);
+    return;
+  }
+  g_value_set_string(value, reinterpret_cast<Reader*>(object)->location);
+}
+void reader_finalize(GObject* object) {
+  g_free(reinterpret_cast<Reader*>(object)->location);
+  G_OBJECT_CLASS(reader_parent_class)->finalize(object);
+}
+void reader_class_init(ReaderClass* reader_class) {
+  GObjectClass* object_class = G_OBJECT_CLASS(reader_class);
+  object_class->set_property = reader_set_property;
+  object_class->get_property = reader_get_property;
+  object_class->finalize = reader_finalize;
+  g_object_class_install_property(
+      object_class,
+      kReaderLocation,
+      g_param_spec_string(
+          "location",
+          "location",
+          "The file this reader would read",
+          nullptr,
+          static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
+  // A type without these four texts is not registered as a factory's.
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(reader_class),
+      "The test's file reader",
+      "Source/File",
+      "Holds a location and reads nothing",
+      "application_sources_test");
+}
+void reader_init(Reader*) {}
+
 // Two sources as create_multi_source_bin() leaves them, as far as an error's walk goes: the bin
 // of them all, in a pipeline; in it each source's own bin; in that the source's element, which
 // here is a bin with a file reader inside, and one more element beside it. And a file reader
@@ -381,7 +439,33 @@ class Deadline {
 // An error of the pipeline's bus: which source posted it, the line for a file that could not be
 // read, and the restart.
 void CheckRecoverFromError() {
+  // GStreamer starts with nothing of the host's. Its registry is a file of the test's own, which
+  // is not there to be read, and it is given no directory to look for plugins in: so it loads no
+  // plugin, starts no scanner of plugins and opens no device. Both spellings of each name are
+  // set, since GStreamer reads the one that ends in its version first.
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  const std::string registry =
+      std::string(scratch ? scratch : g_get_tmp_dir()) + "/application-sources-test-registry.bin";
+  for (const char* name : {"GST_REGISTRY_1_0", "GST_REGISTRY"})
+    g_setenv(name, registry.c_str(), TRUE);
+  for (const char* name :
+       {"GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_PATH"})
+    g_setenv(name, "", TRUE);
+  g_setenv("GST_REGISTRY_FORK", "no", TRUE);
   gst_init(nullptr, nullptr);
+  {
+    // Held here, since the cases below pass with the host's file reader too: every plugin this
+    // GStreamer knows is one of the library's own, which has no file.
+    GList* plugins = gst_registry_get_plugin_list(gst_registry_get());
+    for (GList* plugin = plugins; plugin; plugin = plugin->next) {
+      const gchar* file = gst_plugin_get_filename(GST_PLUGIN(plugin->data));
+      Check(file == nullptr, std::string("GStreamer was started with a plugin of the host's: ") + (file ? file : ""));
+    }
+    gst_plugin_list_free(plugins);
+  }
+  Check(
+      gst_element_register(nullptr, "filesrc", GST_RANK_NONE, reader_get_type()),
+      "The test's file reader was not registered under the name filesrc");
   const Deadline deadline(std::chrono::seconds(30), "RecoverFromError's cases: a walk up an element's parents");
   const GPrintFunc earlier = g_set_printerr_handler(Capture);
   {
