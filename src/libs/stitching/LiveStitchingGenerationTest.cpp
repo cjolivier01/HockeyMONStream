@@ -517,6 +517,59 @@ int main() {
               !cropper["scoreboard_perspective_polygon"].IsDefined() && stitcher["unrelated-value"].as<int>() == 23,
           "saved rotation must retire every typed/generic/private alias without removing unrelated settings");
     }
+    // The publication of a turned output's rink mask removes the seven keys of
+    // the authorization and leaves the record that the rotation retired saved
+    // scoreboard corners. No process owns that record: the game is complete.
+    const std::string retired = "stitched_output_pending_scoreboard_polygon_invalidated";
+    const std::string unknown = "stitched_output_pending_unknown";
+    const auto holding = [&](const std::vector<std::string>& keys) {
+      YAML::Node config = YAML::Load(original_config);
+      config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+      for (const std::string& key : keys)
+        config["rink"][key] = key == retired ? YAML::Node(true) : YAML::Node(std::string("another-process"));
+      std::ofstream(saved_state(stage_root) / "config.yaml") << config << '\n';
+      return read_bytes(saved_state(stage_root) / "config.yaml");
+    };
+    const auto refused = [&](const std::vector<std::string>& keys, const std::string& message) {
+      const std::string held = holding(keys);
+      const auto result = hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), source, 9.25);
+      return absl::IsFailedPrecondition(result.status()) && result.status().message() == message &&
+          read_bytes(saved_state(stage_root) / "config.yaml") == held;
+    };
+    const std::string retired_config = holding({retired});
+    const auto retired_unchanged =
+        hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), source, 0.0);
+    ok &= expect(
+        retired_unchanged.ok() && !retired_unchanged->changed &&
+            read_bytes(saved_state(stage_root) / "config.yaml") == retired_config,
+        "an unchanged saved rotation must keep the record of retired scoreboard corners");
+    const auto retired_changed = hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), source, 9.25);
+    staged_config = YAML::LoadFile((saved_state(stage_root) / "config.yaml").string());
+    ok &= expect(
+        retired_changed.ok() && retired_changed->changed && !staged_config["rink"][retired].IsDefined() &&
+            staged_config["rink"]["scoreboard"]["perspective_polygon"].IsNull() &&
+            staged_config["stitching"]["post_stitch_rotate_degrees"].as<double>() == 9.25 &&
+            staged_config["hstream_ui"]["stitching_calibration"]["rink_mask_status"].as<std::string>() == "pending",
+        "a changed saved rotation must retire the record of retired scoreboard corners with the output it described");
+    for (const std::string key :
+         {"stitched_output_pending_generation",
+          "stitched_output_pending_authorization_id",
+          "stitched_output_pending_owner_process",
+          "stitched_output_pending_previous_generation",
+          "stitched_output_pending_previous_authorization_id",
+          "stitched_output_pending_previous_owner_process",
+          "stitched_output_pending_completed_scoreboard_polygon"}) {
+      const std::string adopted = "Saved rotation cannot adopt a pending live authorization";
+      ok &= expect(
+          refused({key}, adopted), ("private staging must refuse a live authorization's key by name: " + key).c_str());
+      ok &= expect(
+          refused({retired, key}, adopted),
+          ("the record of retired scoreboard corners must admit no live authorization beside it: " + key).c_str());
+    }
+    for (const auto& keys : {std::vector<std::string>{unknown}, std::vector<std::string>{retired, unknown}})
+      ok &= expect(
+          refused(keys, "Saved rotation cannot adopt an unknown pending stitched-output key: " + unknown),
+          "private staging must refuse a pending key that it does not know");
     std::ofstream(saved_state(stage_root) / "config.yaml") << original_config;
     std::ofstream(saved_state(stage_root) / "hm_project.pto", std::ios::app) << "replacement";
     const auto changed_hugin = hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), source, 9.25);

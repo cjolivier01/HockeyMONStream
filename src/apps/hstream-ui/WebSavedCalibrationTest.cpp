@@ -1361,6 +1361,84 @@ void saved_view_controls_staging(const QString& binary, const fs::path& source) 
   }
   expect(read(source / "_hockeymon/config.yaml") == original, "Staging checks changed the saved-crop source");
 }
+// The publication of a turned output's rink mask removes the seven keys of a
+// live rotation's authorization and leaves the record that the rotation retired
+// saved scoreboard corners. No process owns that record: the game is complete,
+// and both private stagings take it. The authorization stays another process's.
+void retired_scoreboard_staging(const QString& binary, const fs::path& source) {
+  const std::string retired = "stitched_output_pending_scoreboard_polygon_invalidated";
+  const std::string unknown = "stitched_output_pending_unknown";
+  const std::string adopted = " cannot adopt a pending live authorization";
+  const std::string unrecognized = " cannot adopt an unknown pending stitched-output key: " + unknown;
+  std::vector<std::pair<std::vector<std::string>, std::string>> cases{
+      {{retired}, ""}, {{unknown}, unrecognized}, {{retired, unknown}, unrecognized}};
+  for (const char* key :
+       {"stitched_output_pending_generation",
+        "stitched_output_pending_authorization_id",
+        "stitched_output_pending_owner_process",
+        "stitched_output_pending_previous_generation",
+        "stitched_output_pending_previous_authorization_id",
+        "stitched_output_pending_previous_owner_process",
+        "stitched_output_pending_completed_scoreboard_polygon"}) {
+    cases.push_back({{key}, adopted});
+    cases.push_back({{retired, key}, adopted});
+  }
+  const auto refusal = [](const fs::path& root) {
+    return hm::web::ReadObject(root / "operation-result.json").value("error").toString().toStdString();
+  };
+  for (const auto& [keys, error] : cases) {
+    QTemporaryDir temporary;
+    const fs::path root(temporary.path().toStdString()), game = root / "game";
+    fs::copy(source, game, fs::copy_options::recursive);
+    auto payload = controls_payload(game, {}, {});
+    auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+    for (const auto& key : keys)
+      config["rink"][key] = key == retired ? YAML::Node(true) : YAML::Node(std::string("another-process"));
+    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+    const auto initial = read(game / "_hockeymon/config.yaml");
+    auto identity = payload.value("source").toObject();
+    identity["config_sha256"] = digest(initial);
+    payload["source"] = identity;
+    const auto result = invoke(binary, root, "calibration-controls-stage", payload, error.empty());
+    const std::string held = "Controls staging of a game that holds " + keys.back();
+    if (!error.empty()) {
+      expect(
+          refusal(root) == "Calibration staging" + error && read(game / "_hockeymon/config.yaml") == initial,
+          (held + " must refuse it by its name and leave the game as it was").c_str());
+      continue;
+    }
+    const auto staged = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    expect(
+        !result.value("pending").toBool() && result.value("cleanup").toString() == "none" &&
+            staged["rink"][retired].as<bool>(false) && staged["rink"]["scoreboard"]["perspective_polygon"].IsNull() &&
+            staged["rink"]["stitched_output_generation"].as<std::string>() ==
+                config["rink"]["stitched_output_generation"].as<std::string>(),
+        (held + " must carry it into the staged copy of the completed game").c_str());
+  }
+  QTemporaryDir temporary;
+  const fs::path root(temporary.path().toStdString()), game = root / "game";
+  fs::copy(source, game, fs::copy_options::recursive);
+  const auto generation = controls_payload(game, {}, {}).value("source").toObject().value("generation");
+  auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+  config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+  config["rink"][retired] = true;
+  write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+  const auto marked = read(game / "_hockeymon/config.yaml");
+  const QJsonObject unchanged{{"source_generation", generation}, {"post_stitch_rotate_degrees", 0.0}};
+  expect(
+      !invoke(binary, root, "calibration-view-rotation-stage", unchanged).value("changed").toBool() &&
+          read(game / "_hockeymon/config.yaml") == marked,
+      "Rotation staging of a completed game must keep the record of retired scoreboard corners");
+  config["rink"]["stitched_output_pending_owner_process"] = "another-process";
+  write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+  const auto owned = read(game / "_hockeymon/config.yaml");
+  invoke(binary, root, "calibration-view-rotation-stage", unchanged, false);
+  expect(
+      refusal(root) == "FAILED_PRECONDITION: Saved rotation" + adopted &&
+          read(game / "_hockeymon/config.yaml") == owned,
+      "Rotation staging must refuse a live authorization beside the record of retired scoreboard corners");
+}
 void sparse_controls_changed_defaults(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");
   const auto source_config = YAML::Load(original);
@@ -1867,6 +1945,7 @@ esac
         "Crop save must publish a new view");
     saved_view_renderer(argv[1], game);
     saved_view_controls_staging(argv[1], game);
+    retired_scoreboard_staging(argv[1], game);
     const auto hugin = [&]() {
       auto lock = value(lock_canvas_constraint_artifacts(game));
       return value(stitch_artifact_generation_id_locked(game));
