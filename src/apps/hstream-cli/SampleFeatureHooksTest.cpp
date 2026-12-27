@@ -822,7 +822,10 @@ int main(int argc, char** argv) {
       std::cerr << "FAILED: " << name << ": " << error.what() << "\n";
     }
   };
-  // First, while this process has one thread: the case that makes a child.
+  // First, the case that makes a child: before the cases that start pipelines, and so threads. The process is
+  // not single-threaded even then: a thread that is made while the program's libraries load lives to its end.
+  // The child is a fork of a process with those two threads and goes on into GLib and GStreamer, which holds
+  // while that thread holds no lock at the fork.
   run("smart record under the watchdog", SmartRecordUnderTheWatchdog);
   run("nothing registered", NothingRegistered);
   run("one-member tables", OneMemberTables);
