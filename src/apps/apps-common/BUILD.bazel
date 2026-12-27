@@ -1285,6 +1285,21 @@ cc_library(
     deps = [":application_sources"],
 )
 
+# NVIDIA's side with the model alone, over source bins the test fills by hand:
+# no element is made and nothing is started.
+cc_test(
+    name = "application_sources_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ApplicationSourcesTest.cpp"],
+    deps = [
+        ":deepstream_application_sources",
+        ":deepstream_apps_model",
+        "@gstreamer",
+    ],
+)
+
 cc_binary(
     name = "uri_playlist_switch_test",
     tags = ["nvidia-only"],

@@ -1052,6 +1052,28 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# The eleven functions of the three files that ask the sources seam hand the source bin on and read no
+# member of it, and each asks what the test's table says. On NVIDIA a function that read the member again
+# would launch as it did, since the seam's side reads that member, so this reads the sources.
+py_test(
+    name = "application_sources_askers_test",
+    size = "small",
+    srcs = ["ApplicationSourcesAskersTest.py"],
+    main = "ApplicationSourcesAskersTest.py",
+    args = [
+        "$(location PipelineApp.cpp)",
+        "$(location configurator.cpp)",
+        "$(location deepstream_app.cpp)",
+    ],
+    data = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+        "deepstream_app.cpp",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
 # The limit as a length in the application's own file, with a side of the seam whose limit is not whole
 # seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
 # the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
