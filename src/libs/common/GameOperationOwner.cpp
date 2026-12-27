@@ -764,6 +764,10 @@ void watch_loop() {
 } // namespace
 
 void StartCancellationWatch(std::function<void()> observed, std::chrono::milliseconds period) {
+  // One start at a time: a second one, between the first one's stop and its
+  // new thread, would give the watch a thread while it still has one.
+  static std::mutex starting;
+  std::lock_guard<std::mutex> start(starting);
   StopCancellationWatch();
   // A process that exits while a watch runs stops it first: registered here,
   // this runs before the registry a look reads is destroyed.

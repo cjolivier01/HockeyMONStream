@@ -1,7 +1,11 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 
+#include "hstream/src/libs/common/GameStorage.h"
+
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <atomic>
 #include <chrono>
@@ -9,6 +13,7 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 // The cancellation watch: the look at a game's operation record made on a
@@ -41,6 +46,15 @@ thread_local int looking_on = -1;
 std::atomic<int> looks_at_exclusive{0};
 // The looks this program's first thread made itself: its shared admissions.
 std::atomic<int> own_looks{0};
+// The watch's requests for a shared admission that the lock refused.
+std::atomic<int> refused{0};
+// The looks that had begun when this program's first thread last asked for an
+// exclusive admission, and when that request returned.
+std::atomic<int> begun_at_exclusive{0};
+std::atomic<int> begun_after_exclusive{0};
+// The test's directory, removed when the process exits: after the library has
+// stopped a watch that was left running, whose look would make it again.
+std::string doomed;
 
 // The threads of this process as /proc lists them: the watch is one more while
 // it runs. A thread that was waited for is listed a moment longer (the wait
@@ -92,11 +106,17 @@ bool gone(int count) {
 
 extern "C" int flock(int descriptor, int operation) {
   const bool watch = std::this_thread::get_id() != first_thread;
-  if (!watch && (operation & LOCK_EX))
+  if (!watch && (operation & LOCK_EX)) {
     looks_at_exclusive = looks_now.load();
+    begun_at_exclusive = looks_begun.load();
+  }
   const int result = static_cast<int>(::syscall(SYS_flock, descriptor, operation));
+  if (!watch && (operation & LOCK_EX))
+    begun_after_exclusive = looks_begun.load();
   if (!watch && result == 0 && (operation & LOCK_SH))
     ++own_looks;
+  if (watch && result != 0 && (operation & LOCK_SH))
+    ++refused;
   if (!watch || result != 0)
     return result;
   if (operation & LOCK_SH) {
@@ -130,14 +150,20 @@ int main() {
   if (!temporary)
     return 1;
   const fs::path root(temporary);
+  // Registered before the library registers its own exit handler, so that it
+  // runs after it.
+  doomed = root.string();
+  std::atexit([] {
+    std::error_code ignored;
+    fs::remove_all(doomed, ignored);
+  });
   struct Cleanup {
-    fs::path path;
+    bool leave_running{false};
     ~Cleanup() {
-      op::StopCancellationWatch();
-      std::error_code ignored;
-      fs::remove_all(path, ignored);
+      if (!leave_running)
+        op::StopCancellationWatch();
     }
-  } cleanup{root};
+  } cleanup;
   const auto period = std::chrono::milliseconds(20);
   try {
     check(op::EnableIsolatedChildProof());
@@ -189,16 +215,20 @@ int main() {
       const int own = own_looks;
       require(comes([] { return looks_ended >= 5; }), "the watch must go on looking");
       require(!op::CancellationObserved() && told == 0, "an unchanged owner is no cancellation");
-      // A stop is noticed by the next look that starts after it was written,
-      // and the observer is told once.
-      const int before = looks_begun;
-      check(take(op::Lock::Acquire(game))->RequestCancel(owner.token, owner.revision));
+      // A stop is noticed by the first look that begins after it was written,
+      // and the observer is told once. The looks are counted under the stop's
+      // own exclusive admission, where none begins.
+      int before = 0;
+      {
+        auto transaction = take(op::Lock::Acquire(game));
+        before = looks_begun;
+        check(transaction->RequestCancel(owner.token, owner.revision));
+      }
       require(comes([] { return op::CancellationObserved(); }), "a stop must be observed");
       require(comes([&told] { return told == 1; }), "the observer must be told");
-      // The observer runs on the watch's thread, straight after the look
-      // that observed: at most one look, whose admission the stop's own
-      // transaction took away, lies between.
-      require(told_at - before <= 2, "a stop must be observed by the first look that keeps its admission after it");
+      // The observer runs on the watch's thread, straight after the look that
+      // observed and before the next one begins.
+      require(told_at == before + 1, "a stop must be observed by the first look that begins after it");
       require(comes([before] { return looks_begun >= before + 6; }), "the watch must go on after an observation");
       require(told == 1, "the observer must be told once");
       // All that time the thread that asked made no look of its own.
@@ -250,17 +280,119 @@ int main() {
       require(comes([&observed_by] { return observed_by > 0; }), "a look after the transaction must observe");
       require(looks_ended >= under_way, "the long look must have ended");
       require(observed_by > under_way, "a look without its admission is no observation");
-      // While this process holds the exclusive admission the watch does not
-      // ask for the shared one, and goes on afterwards.
+      // While this process holds the exclusive admission the watch gets no
+      // shared one: it asks every period and the lock refuses it. The refusal
+      // is the lock's, and the library does not ask less. It goes on
+      // afterwards.
       {
         auto transaction = take(op::Lock::Acquire(game));
         const int held = looks_begun;
-        std::this_thread::sleep_for(period * 10);
-        require(looks_begun == held, "the watch must not take a shared admission under an exclusive one");
+        const int asked = refused;
+        require(comes([asked] { return refused >= asked + 3; }), "the watch must go on asking under a held admission");
+        require(looks_begun == held, "the watch must get no shared admission under an exclusive one");
       }
       const int released = looks_begun;
       require(comes([released] { return looks_begun > released; }), "the watch must look again after the transaction");
       op::StopCancellationWatch();
+      // An exclusive admission of another game is on another lock: it takes
+      // nothing from the look, which observes when its read returns.
+      const fs::path other = root / "other";
+      fs::create_directory(other);
+      look_lasts_ms = 300;
+      std::atomic<int> kept{0};
+      op::StartCancellationWatch([&kept] { kept = looks_begun.load(); }, period);
+      require(comes([] { return looks_now == 1; }), "a look must be under way");
+      const int lasting = looks_begun;
+      { auto elsewhere = take(op::Lock::Acquire(other)); }
+      look_lasts_ms = 0;
+      require(comes([&kept] { return kept > 0; }), "the look that kept its admission must observe");
+      require(kept == lasting, "an exclusive admission of another game must leave the look its admission");
+      op::StopCancellationWatch();
+    }
+    {
+      // While this process is taking an exclusive admission the watch asks
+      // for no shared one. Another process holds a shared admission here for
+      // ten periods, so the exclusive one waits that long, and a watch that
+      // asked meanwhile would be given its own beside the other process's.
+      const fs::path lock_file = hm::game_storage::StateDirectory(game) / ".game-operation.lock";
+      int ready[2];
+      require(::pipe(ready) == 0, "a pipe for the other process");
+      const pid_t holder = ::fork();
+      if (holder == 0) {
+        const int file = ::open(lock_file.c_str(), O_RDWR | O_CLOEXEC);
+        if (file < 0 || ::syscall(SYS_flock, file, LOCK_SH) != 0 || ::syscall(SYS_write, ready[1], "r", 1) != 1)
+          ::_exit(2);
+        ::usleep(static_cast<useconds_t>(std::chrono::duration_cast<std::chrono::microseconds>(period * 10).count()));
+        ::_exit(0);
+      }
+      char byte = 0;
+      require(holder > 0 && ::syscall(SYS_read, ready[0], &byte, 1) == 1, "the other process must hold its admission");
+      const int beside = looks_begun;
+      op::StartCancellationWatch({}, period);
+      require(comes([beside] { return looks_begun > beside; }), "the watch must look beside the other process");
+      { auto transaction = take(op::Lock::Acquire(game)); }
+      require(
+          begun_after_exclusive == begun_at_exclusive,
+          "the watch must ask for no shared admission while an exclusive one is being taken");
+      op::StopCancellationWatch();
+      int status = 0;
+      require(
+          ::waitpid(holder, &status, 0) == holder && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the other process");
+      ::close(ready[0]);
+      ::close(ready[1]);
+    }
+    {
+      // A look that ends after the watch was stopped is not reported. The
+      // owner here is stopped already, and the watch's first look is still at
+      // its read when the stop comes.
+      look_lasts_ms = 300;
+      std::atomic<int> late{0};
+      const int before = looks_begun;
+      op::StartCancellationWatch([&late] { ++late; }, period);
+      require(
+          comes([before] { return looks_begun == before + 1 && looks_now == 1; }), "the first look must be under way");
+      op::StopCancellationWatch();
+      require(looks_now == 0 && late == 0, "a look that ended after the watch was stopped must tell no observer");
+      // Two threads stop the watch at once during a look: each returns only
+      // when the look is over.
+      op::StartCancellationWatch({}, period);
+      require(comes([] { return looks_now == 1; }), "a look must be under way");
+      std::atomic<int> under_way_for_other{-1};
+      std::thread other([&under_way_for_other] {
+        op::StopCancellationWatch();
+        under_way_for_other = looks_now.load();
+      });
+      op::StopCancellationWatch();
+      const int under_way = looks_now;
+      other.join();
+      look_lasts_ms = 0;
+      require(under_way == 0 && under_way_for_other == 0, "each of two stops at once must wait for the look under way");
+      require(gone(alone), "two stops at once must leave no thread");
+      // The observer may stop the watch: its call returns at once, the watch
+      // ends with that look, and a stop from another thread waits for it.
+      std::atomic<int> stopped_itself{0};
+      op::StartCancellationWatch(
+          [&stopped_itself] {
+            op::StopCancellationWatch();
+            ++stopped_itself;
+          },
+          period);
+      require(comes([&stopped_itself] { return stopped_itself == 1; }), "the observer must be told");
+      op::StopCancellationWatch();
+      require(gone(alone), "a watch that its observer stopped must leave no thread");
+      // Two threads start the watch at once, many times over: one start waits
+      // for the other, and one watch is left.
+      std::thread starter([period] {
+        for (int round = 0; round < 200; ++round)
+          op::StartCancellationWatch({}, period);
+      });
+      for (int round = 0; round < 200; ++round)
+        op::StartCancellationWatch({}, period);
+      starter.join();
+      require(comes([alone] { return threads() == alone + 1; }), "two starts at once must leave one watch");
+      op::StopCancellationWatch();
+      require(gone(alone), "the watch that two starts left must stop");
     }
     {
       // Forgetting the authorization ends the watch before the authorization
@@ -305,8 +437,12 @@ int main() {
       check(take(op::Lock::Acquire(inherited))->RequestCancel(other.token, other.revision));
       require(comes([] { return op::CancellationObserved(); }), "a stop of the inherited owner must be observed");
       op::StopCancellationWatch();
-      ::unsetenv("HSTREAM_GAME_OPERATION_GAME");
-      ::unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
+      // This process exits while a watch runs. The library stops it when the
+      // process exits, before what a look reads is destroyed: a thread left
+      // running then would end the process with an abort.
+      op::StartCancellationWatch({}, period);
+      require(comes([alone] { return threads() == alone + 1; }), "the watch that the exit finds must run");
+      cleanup.leave_running = true;
     }
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

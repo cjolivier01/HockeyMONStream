@@ -113,18 +113,29 @@ bool CancellationRequested(const std::filesystem::path& game, const std::string&
 // one look to the start of the next: a look that takes longer is followed at
 // once by the next and never by two. `observed` is called once, on that
 // thread, when a look first answers that an owner stopped or replaced this
-// process's authorization; it must not call back into this library.
+// process's authorization. It must not call back into this library, except
+// to stop the watch: that call returns at once, and the watch ends with the
+// look that observed.
 //
 // The watch starts a thread only while this process has an authorization to
 // watch, registered or inherited. It is stopped, and its thread waited for,
-// by StopCancellationWatch and by ForgetAuthorization and ReleaseLocal
-// before they retire anything a look reads. A process that forks without
-// exec while a watch runs leaves the child without the thread.
+// by StopCancellationWatch, by ForgetAuthorization, whichever authorization
+// is forgotten, and by ReleaseLocal, also one that then refuses, before they
+// retire anything a look reads. Nothing but StartCancellationWatch starts it
+// again: until then CancellationObserved() is the caller's own look. A
+// process that forks without exec while a watch runs leaves the child
+// without the thread.
 //
 // A look holds the shared admission while it waits on the file system. An
 // exclusive admission of this process (Lock::Acquire, Mutation, Completion)
 // takes that shared admission away instead of waiting for the look, and the
 // look whose admission was taken answers nothing, as a busy admission does.
+// While this process is taking an exclusive admission the watch asks for no
+// shared one. Under one that this process already holds it does ask, every
+// period, and the lock refuses it. Each request is one flock call under a
+// mutex that an exclusive admission takes while it is taken and every
+// admission when it is released: a thread that begins or ends a transaction
+// can wait for that one call to return.
 void StartCancellationWatch(
     std::function<void()> observed = {},
     std::chrono::milliseconds period = std::chrono::milliseconds(400));
