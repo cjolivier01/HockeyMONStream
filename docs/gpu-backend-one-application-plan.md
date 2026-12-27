@@ -3416,14 +3416,17 @@ source of the application.
    come to, and then ends. A recorder that is killed outright runs no code:
    the kernel ends the application with it, which the recorder asks for when
    it starts it, and each recording has a guard, a process of its own that
-   holds a pipe from the recorder and ends everything the recording started
-   when the pipe closes unannounced: a helper in the application's own
-   group or in a session of its own, and in a desktop launch an application
-   that refuses SIGTERM or was stopped. A guard signals a process only if
-   it holds the recording's mark or is in the application's process group,
-   and started no earlier than the guard itself. What a recorder killed
+   holds a pipe from the recorder and ends what the recording started when
+   the pipe closes unannounced: a helper in the application's own group or
+   in a session of its own, and in a desktop launch an application that
+   refuses SIGTERM or was stopped. A guard signals a process only if it
+   holds the recording's mark or is in the application's process group, and
+   started no earlier than the guard itself. What a recorder killed
    together with its guard can leave all the same, the next recording names
-   and refuses to record beside.
+   and refuses to record beside. A helper that the application gives a
+   session and an environment of its own carries neither the mark nor the
+   group: a killed recorder leaves it, and the next recording does not name
+   it.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
@@ -3570,15 +3573,16 @@ what an archive holds, the playback horizon of a bounded run, a line no
 rule keeps, what a run leaves in the caches that are kept from one run to
 the next, and what the application does in a home that is not new.
 
-**What is not settled.** The RTX 4090 host has had no desktop session since
-noon of December 25, 2026: its recordings of the three desktop sessions are
-round 1's, made by the first recorder, of `desktop-play` as it was before it
-waited for progress after its seek. No edit recorded since has a recording
-with a window there, and `desktop-stitched` and `desktop-camera` compared
-equal under each of the four edits that were recorded with one. The
-recorder as it is has run under a window on the Jetson alone. Units 13,
-15, 17 and 18 record the desktop sessions, and each starts with its own
-base under a window. Unit 14 has no Jetson session.
+**What is not settled.** A session with windows takes the caller's display,
+and the RTX 4090's host had one for the recordings of round 1 alone: its
+recordings of the three desktop sessions are round 1's, made by the first
+recorder, of `desktop-play` as it was before it waited for progress after
+its seek. No edit recorded since has a recording with a window there, and
+`desktop-stitched` and `desktop-camera` compared equal under each of the
+four edits that were recorded with one. The recorder as it is has run under
+a window on the Jetson alone. Units 13, 15, 17 and 18 record the desktop
+sessions, and each starts with its own base under a window. Unit 14 has no
+Jetson session.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Each
@@ -3635,7 +3639,8 @@ its models and engines as seeds, and a build of master `f2235f946`: two
 recordings of each of the thirteen sessions without a window in a scratch
 directory made new, equal in twelve sessions, the directory's first launch
 among them. The thirteenth, `low-memory`, built an engine its seed did not
-hold in its first recording; with that engine in the seed, two more in
+hold in its first recording, and that launch then met the application's own
+watchdog and played nothing; with that engine in the seed, two more in
 another new directory are equal. The refusal's changed reason and the lost
 picture were recorded again at that master and caught, and `keys` twice
 more with the tool as it is, equal to the round's two. On the Jetson, two

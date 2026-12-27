@@ -233,8 +233,9 @@ followed, obeyed or built into anything:
 - a plain string that YAML would read as something else than a string: it
   is written in quotes, where it is the string it looks like;
 - a mapping in braces, a list in brackets other than the two lists of
-  words, a literal block, a value over more than one line, an escape in
-  double quotes other than `\\` and `\"`;
+  words, a literal block, a value over more than one line other than the
+  description's folded block, an escape in double quotes other than `\\`
+  and `\"`;
 - a byte that is not printable ASCII or a line end: a tab, a carriage
   return, a byte order mark, a control character, a letter or a digit of
   another script.
@@ -243,12 +244,12 @@ Everything has a bound: the file's length, how deep it nests, how many
 steps, rules, arguments and windows it has, how long a text is, and every
 number. A file is refused in one line, and no file ends the tool in a
 traceback. The hostile ones the test and the recordings below gave it, a
-megabyte, sixty thousand brackets, nine levels of aliases, four thousand
-steps, each took the reader under a quarter of a second and 33 MB. A
-generator of such files wrote 2,656, one for each place of a session file
-and each of these forms; the reader was given all of them
-([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds one
-case of each kind.
+megabyte, 65,000 brackets, nine levels of aliases, four thousand steps,
+each took the tool under a quarter of a second and under 33 MB, from its
+start to its one line. A generator of such files wrote 2,656, one for each
+place of a session file and each of these forms; the reader was given all
+of them ([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds
+one case of each kind.
 
 Four places are free text, and each can do one thing only. Each takes
 printable ASCII within its length:
@@ -463,13 +464,19 @@ recorder lists before and after every run and the run only reads.
 | The models | `--models` | `SCRATCH/run/home/.hstream/models` is a link to it: the alias the application takes for a private home's model store. Without the option the home has no models: what the application then fetches would go into its own home, which is new for every recording. No recording was made that way |
 | An engine cache | `--tensorrt-cache` | The recorder copies into `SCRATCH/tensorrt` each file of the seed that is missing there or is another by size and time, and leaves what the application added there |
 
-A seed is a directory outside the scratch directory that holds ordinary
-files; a link in one is refused. A run that changes a seed has written where
-no run may: the application fetched the detector's labels into the models
-it was given, in the first launch of this arrangement, and the recorder
-said `the run changed what it was given and only reads: added
-models/...` and made no further recording. A seed has to be whole before a
-recording counts.
+The state and the engine cache are copied, and each holds ordinary files: a
+link in one is refused. The models and the engine cache are held to be
+directories outside the scratch directory. The models are used where they
+lie, through the link in the application's home: a link in that seed is
+listed by its name alone, and the application follows it to a file the
+recorder does not list. A chapter given as a link is followed, and listed
+by the size and the time of the file it leads to.
+
+A run that changes a seed has written where no run may: the application
+fetched the detector's labels into the models it was given, in the first
+launch of this arrangement, and the recorder said `the run changed what it
+was given and only reads: added models/...` and made no further recording.
+A seed has to be whole before a recording counts.
 
 **Every recording is a first launch in a new home**, so no recording
 differs from the next by what a first launch makes there. What a run adds to
@@ -534,17 +541,17 @@ code, so two things act for it:
   that holds the reading end of a pipe from the recorder and nothing else
   of it. The recorder tells it the application's process group, and tells
   it when the recording is over. A pipe that closes without that word is a
-  recorder that is gone, however it went. The guard then ends everything
-  the recording started: the application's process group, and every process
+  recorder that is gone, however it went. The guard then ends what the
+  recording started: the application's process group, and every process
   whose environment holds the recording's own mark, which the application
-  is given and everything it starts inherits. Each is let run, in case it
-  was stopped, and told to end; what is left after the grace, five seconds
-  at most, is killed. Then the guard goes: when two looks, a twentieth of a
-  second apart, find nothing. One look is not enough, because a process
-  that is replacing its program has no environment for a moment, some tens
-  of microseconds, and so no mark. A guard that dies before its recorder
-  takes nothing with it: the recorder goes on, ends its application itself
-  and writes the recording.
+  is given and what it starts inherits with its environment. Each is let
+  run, in case it was stopped, and told to end; what is left after the
+  grace, five seconds at most, is killed. Then the guard goes: when two
+  looks, a twentieth of a second apart, find nothing. One look is not
+  enough, because a process that is replacing its program has no
+  environment for a moment, some tens of microseconds, and so no mark. A
+  guard that dies before its recorder takes nothing with it: the recorder
+  goes on, ends its application itself and writes the recording.
 
 **A guard signals a process only if it holds the recording's mark or is in
 the application's process group, and started no earlier than the guard
@@ -571,9 +578,14 @@ What a killed recorder leaves:
   second after the recorder's SIGKILL no process ran on the private game
   and none of the recorder's held the device.
 
-One case is left: a recorder that is killed together with its guard, as by
-a kill of everything a caller started. What the kernel's signal does not end
-then stays, and still holds its claim.
+Two cases are left. A recorder that is killed together with its guard, as
+by a kill of everything a caller started: what the kernel's signal does not
+end then stays, and still holds its claim. And a process that the
+application started in a session of its own with an environment of its own:
+it holds neither the recording's mark nor the application's group. A
+recorder that ends by itself or is told to end ends it, as an orphan that
+came to it. A guard after a recorder that was killed outright does not find
+it.
 
 **The next recording says what it found, and does not record beside it.**
 Before it touches the private game, the recorder looks for processes of an
@@ -692,6 +704,22 @@ scripts/session_comparison.py record \
   another: build the seed's engines with the models seed the recordings
   use. The engines a first launch built are in `SCRATCH/tensorrt`, and
   become a seed by a copy.
+- **A recording has a guard.** Beside the application the recorder starts a
+  process that ends what the recording started if the recorder dies: the
+  application's process group, and every process that carries the
+  recording's mark in its environment and is no older than the guard
+  ([How the application is ended](#how-the-application-is-ended)). A
+  recorder that ends by itself, or is told to end, ends its application
+  itself: an interrupt to its process group, and a kill of what is left
+  after `--grace-seconds`, 20 by default.
+- **Record on a host with memory to spare, and under a limit on memory.**
+  Every wait of a session is by the clock, and a host that is short of
+  memory makes the application late, so that a wait times out that the
+  application would have met. An application that grows without bound can
+  take a host's memory itself: under a limit it ends there instead. From
+  the fourth recorder on, the batches of recordings here were made under
+  one, `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`
+  around the recorder.
 - **The first recording in a new `SCRATCH` is equal to the ones after it**,
   with seeds that are whole. Its launch is the first to build GStreamer's
   registry of plugins there, and the scanner that builds it, a process of
@@ -1110,10 +1138,12 @@ the same way.
 
 A recording of the base that is set aside is the application's failure or
 the host's. Say which, with the recording, and record that session again.
-The first recorder met one of each kind: the application's own seek timed
-out in one recording while the host was out of memory, and the application
-crashed in a browser's seek in others. The second kind does not go away by
-recording again.
+The recordings here have one of each kind: the application's own seek timed
+out in a recording made on a host short of memory, and the application
+crashed in a browser's seek in others. The first kind is why a recording is
+made on a host with memory to spare, and under a limit of its own so that
+it is not the one that takes it ([Recording](#recording)). The second does
+not go away by recording again.
 
 ### The failure the table knows: the crash of a browser's seek
 
@@ -1305,12 +1335,24 @@ way, the item says how.
   and in a desktop launch an application that refuses SIGTERM or was
   stopped. The next recording names what an earlier one left running on its
   game, and refuses to record beside it.
+- **What a killed recorder leaves of a helper that has a session of its own
+  and none of the application's environment.** Neither the mark nor the
+  group tells it, so the guard does not end it, and the next recording does
+  not name it either: that look goes by the game's root in the environment.
+  No case has such a helper; the stand-in's helper without the
+  application's environment stays in the application's group.
 - **Whether a process that started while a recording ran is the
-  recording's.** What the guard and the recorder signal is on a list and no
-  older than the guard. A process that was there before the recording is
-  held out by its age, whatever the list says. One of the same account that
-  started while the recording ran is held out by the list alone: by the
-  mark in its environment, its process group or its parent.
+  recording's.** What the guard's sweep signals, and what the recorder
+  signals where it ends the orphans the application left, is on a list and
+  no older than the guard. A process that was there before the recording is
+  held out there by its age, whatever the list says. One of the same
+  account that started while the recording ran is held out by the list
+  alone: by the mark in its environment, its process group or its parent.
+- **A group that is signalled by its number.** The recorder's own interrupt
+  and kill of the application's process group, and a session's `signal`
+  step, go to the kernel by the group's number, which is the number of the
+  process the recorder started, and ask no age: there the number is the
+  only bound.
 - **A first picture after a switch of channels, on the RTX 4090.** There the
   renderer of the channel a command switches to fails every time under the
   recorder's windows, so a recording holds `activated`, the branch's caps
@@ -1343,9 +1385,10 @@ way, the item says how.
 
 ### What is not settled, and what that means for a unit
 
-- **The desktop sessions on the RTX 4090.** That host's desktop session
-  ended at noon on December 25, 2026. Its thirty recordings of the three
-  desktop sessions are round 1's: made by the first recorder, of
+- **The desktop sessions on the RTX 4090.** A session with windows takes
+  the caller's display, and the recorder starts none. That host had a
+  display for the recordings of round 1 alone, so its thirty recordings of
+  the three desktop sessions are round 1's: made by the first recorder, of
   `desktop-play` as it was before it waited for progress after its seek. No
   edit of the application recorded since has a recording with a window
   there. `desktop-stitched` and `desktop-camera` compared equal under each
@@ -1409,7 +1452,7 @@ which the recorder writes in one spelling. The bytes the application is sent
 are round 2's in fifteen of the sixteen sessions: the text kept for each
 session against the stand-in did not change. `keys` changed in one number:
 its seek, which the discard sink refuses, asks for five minutes in where it
-asked for ten seconds. With the recorder and the sessions as they are: ten
+asked for ten seconds. With that recorder and those sessions: ten
 recordings of each of `keys`, `seek` and `mute`, and two of each of the ten
 other sessions without a window. All 50 ran to their session's end, and
 each is equal to its session's first. Status 0.
@@ -1423,7 +1466,13 @@ whose first recording was the directory's first launch and has the
 scanner's two lines. `low-memory` differs, its first recording from its
 second: the engine seed held the standard profile's engine alone, so that
 launch found no engine for batch one in FP16, built it and says `cache
-miss` where the second says `hit`. With the engine it built added to the
+miss` where the second says `hit`. And it did not play: once the engine was
+built the launch met the application's own watchdog (`Timed run saw no
+video-time progress for 60 wall-clock seconds; stopping`), so it has no
+`Pipeline running`, no first batch and no picture, and ended by itself with
+status 0 after 127 s. The session's two steps, a wait for a line of the
+launch and for its end, both came: the recording ran to its session's end
+and holds a run that played nothing. With the engine it built added to the
 seed, `low-memory` was recorded twice more in another directory made new,
 where its first recording is the first launch: the two are equal, and equal
 to the second of the first directory. Status 1 for the 26, and 0 for
@@ -1457,7 +1506,7 @@ what:
 
 | Recorder | What changed | What it recorded |
 | --- | --- | --- |
-| The first | | 390 base recordings: ten of each of the fifteen sessions of that morning, and twenty more of the twelve without a window, those twenty while the host ran out of memory five times. Two recordings of every session with each of the first four edits below. The Jetson's 81 of round 1. The thirty recordings of the three desktop sessions among the 160 are from these |
+| The first | | 390 base recordings: ten of each of the fifteen sessions as they then were, and twenty more of the twelve without a window, those twenty with no limit on memory, on a host short of it. Two recordings of every session with each of the first four edits below. The Jetson's 81 of round 1. The thirty recordings of the three desktop sessions among the 160 are from these |
 | The second | It waits a moment for the status of an application whose output has closed | The 130 recordings of the thirteen sessions without a window among the 160, and the two browser sessions with each of the first four edits |
 | The third | An application that dies of a signal of its own while it is being stopped ended by that signal | Twelve: two of each of six sessions |
 | The fourth | A session may set three variables only; the recorder ends what the application left in a session of its own | 26 of the base, two of each of the thirteen sessions without a window, and 104 with the edits e to h below |
@@ -1471,7 +1520,7 @@ the application: its output byte for byte, and each step's outcome. The
 second recorder's recordings of the thirteen sessions that ran to their end
 are equal to the fourth's and to the fifth's, and the third's to the
 second's. The fifth's and the sixth's are not compared by the tool as it
-is: they are of two formats of the recorder, and nine of the thirteen
+is: they are of two formats of the recorder, and ten of the thirteen
 sessions are of two session files besides. Their normal forms, set side by
 side as text, are the same in nine sessions: the ones whose steps did not
 change and that leave nothing in their cache directory. `keys`, `seek` and
@@ -1487,8 +1536,8 @@ The eighth's are of another format again, and of another master on the RTX
 
 Of the first recorder's 390, 360 are of the fourteen sessions that were then
 as they stayed through round 1. 359 are equal to their session's first. One
-of `seek` is set aside: the application's own seek timed out
-(`first-frame-timeout`) a minute after the host first ran out of memory.
+of `seek` is set aside as the host's failure: the application's own seek
+timed out (`first-frame-timeout`) on a host short of memory.
 The thirty of the browser session as it first was, which sent its commands
 without waiting for the artifact reports, are not a base for anything: one
 crashed, and 11 of the 29 others differ from the first by where a report
@@ -1588,8 +1637,8 @@ session files: 92 that the schema of round 3 allowed, and 2,564 that it did
 not, one for each place of a file and each thing that does not belong
 there. The reader of round 3 read 214 of the 2,564: a merge key, aliases,
 other spellings of a flag and a number, tags, a byte order mark, and texts
-of a megabyte. The reader as it is was given all 2,656, and none took it a
-fiftieth of a second:
+of a megabyte. The reader as it is was given all 2,656, and the slowest
+took it 0.027 s:
 
 | The generator expects | Files | Read | Refused |
 | --- | --- | --- | --- |
@@ -1627,7 +1676,7 @@ played, three times: before the guard was held to its own age, after, and
 with the tool as it is, which is what follows. Before: one process on the
 private game, and 7,084 MiB of the device in use. Half a second after, and
 at each look over ten seconds: no process on the private game, and the
-device at the 130 MiB it had before the recorder. The recording's
+device at 130 MiB, where it had 132 before the recorder. The recording's
 directory held `output.log` and `timeline.log`. The claim's file was still
 in the private game. The next recording in that scratch directory said
 that it found the claim of an earlier run, and ran to its session's end.
@@ -1837,15 +1886,15 @@ there came every time, and were not recorded on an idle host.
   `scripts/session_comparison_testdata/recordings/`: one of every session,
   the pairs that show why each rule is there, and the builds with one edit
   each. **They are fixtures of the comparison, not a description of today's
-  application**: all but two are of master `de0d25c2f`, which says
+  application**: all 61 are of builds of master `de0d25c2f`, which says
   `deepstream-app version 7.1.0` where master now says 9.2.0, and what they
   are for is what the table's rules, the lanes and the statuses are held
   to. `rtx-4090` holds recordings of the sessions by the recorder of round
   3, and the builds with one edit are recorded under the same session
   files, but for b, which needs a window; `jetson` holds the Jetson's
   recordings of six sessions by that recorder, the three desktop sessions
-  among them; `jetson-first-launch` holds two of `keys` by the recorder as
-  it is, the first launch in a new scratch directory and the next;
+  among them; `jetson-first-launch` holds two of `keys` by round 4's
+  recorder, the first launch in a new scratch directory and the next;
   `rtx-4090-round-1` and `jetson-round-1` hold round 1's, by the recorder
   as it was then, the three desktop sessions among them. A directory holds
   the recordings of one build, by the hash of the binary each names: the
