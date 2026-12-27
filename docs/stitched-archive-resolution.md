@@ -55,8 +55,8 @@ showed the picture's first 2,144 rows over its 2,160, one row repeated every
 its last 6; Main10 did the same. So did `nvv4l2h264enc`, which codes a
 multiple of 16 rows, at 1920x1080 (coded as 1088 rows, it lost its last 8),
 and not at 2160. An imported frame, and one handed over in the element's
-default mode, came out row for row, with the last row repeated only in the
-rows the stream crops.
+default mode, came out row for row. The rows the stream crops then repeat the
+picture's last row in HEVC; in H.264 at 1920x1080 they are one flat level.
 `gst-launch-1.0` shows it with the SDK's elements and GStreamer's and nothing
 else in the process: a picture whose rows all differ, through `nvvideoconvert`
 into `nvv4l2h265enc output-io-mode=2`, and the same with `output-io-mode=5`.
@@ -111,6 +111,7 @@ Validation tools:
 ```
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_test
 bazelisk run --config=opt //src/apps/apps-common:archive_converter_compute_test
+bazelisk run --config=opt //src/apps/apps-common:archive_encoder_io_mode_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- h264
 bazelisk run --config=opt //src/apps/apps-common:encoder_dimensions_gpu_test -- main10
@@ -123,9 +124,17 @@ archive gets on each platform, the table of the encoders' io mode
 (`archive_encoder_io_mode`) and this build's constant, that the limit's
 installer sets the converter for both bit depths, VIC's bounds on each side of
 each, and the error the Jetson's build puts on the bus at the CAPS. It does
-not hold that the sink bin asks an encoder for that mode: only the two manual
-Program archive tests below do, which read `output-io-mode` from every encoder
-the factory built.
+not hold that the sink bin asks an encoder for that mode.
+`archive_encoder_io_mode_test` does, also without a GPU: one stand-in,
+registered under the converter's and the two hardware encoders' factory names,
+keeps the io mode it is given, and the test builds the Program master's branch
+from the factory for HEVC and for H.264, with a sink that names no mode, one
+that names `mmap` and one that names the import. The derived copies and the
+stitched archive get their mode from the same statement; they are not built
+there, because they ask the encoder's device for its sizes first. What the
+mode does to a picture is held only by the two manual Program archive tests
+below, which also read `output-io-mode` from every real encoder the factory
+built.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM
