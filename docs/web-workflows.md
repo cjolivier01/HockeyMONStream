@@ -592,17 +592,22 @@ it. A calibration older than that setting names none and was matched by the
 legacy policy: a Reset to today's default selection is a solve for it, and one
 that keeps the legacy selection can keep the alignment.
 
-Two Resets are refused with nothing written, and the desktop's Save Preset
-refuses the same two. One asks for another reference time while a selected-frame
-plan stays ("Restore the saved reference time or change the frame count before
-resetting selected frames"). The page's Reset asks for the account's default
-reference time, so a game that keeps frames selected at another time is refused
-until its frame count changes. The other changes the view in a way the planner
-cannot make from the saved alignment, and carries the planner's sentence: the
-default framing has Auto canvas off ("Reframing this saved alignment requires
+A Reset can be refused, with nothing written, where the desktop's Save Preset
+refuses the same. Two refusals follow from what the page asks for. One asks for
+another reference time while a selected-frame plan stays ("Restore the saved
+reference time or change the frame count before resetting selected frames").
+The page's Reset asks for the account's default reference time, so a game that
+keeps frames selected at another time is refused until its frame count changes.
+The other changes the view in a way the planner cannot make from the saved
+alignment, and carries the planner's sentence: the default framing has Auto
+canvas off ("Reframing this saved alignment requires
 projection_framing.auto_canvas=true"), or the calibration has no optimized NONA
 alignment and the request keeps its backend ("Reframing requires an optimized
-NONA alignment; explicitly recalibrate to change the solver").
+NONA alignment; explicitly recalibrate to change the solver"). A view-changing
+Reset also gets the planner's refusals that follow from the state of the saved
+calibration, as on the desktop: no saved control-point budget or frame count,
+missing stills or provenance, a changed lens calibration file, a missing
+retained bundle.
 
 The adapter compares those two settings of its own as values: the method's
 text, and the reference time as a time. `YAML::Dump` is no such comparison:
@@ -632,9 +637,12 @@ are, where it compares a saved request with the game it was saved for. Two
 forms that were never saved keep the reference's text there: written another
 way it is a changed solve input, as it always was, and the desktop's Save
 Preset depends on that. A reference that comes back with more than three
-decimals
-(`61.028999999999996` for `00:01:01.029`) is no time to any native reader, and
-its request is refused like every other use of that reference.
+decimals (`61.028999999999996` for `00:01:01.029`) is float noise around the
+millisecond it was. The frame time grammar reads it as that millisecond
+(`common/RewrittenTime.*`, `docs/rink-mask-frame-time-design.md`), and the
+planner reads such a request through the grammar, so it is the same request.
+In a build without that reading no native reader took such a number, and the
+request was refused like every other use of that reference.
 
 Reset keeps the crop review record (`hstream_ui.projection_crop_geometry`)
 whatever it leaves pending, as the desktop does: only Clean Stitching and the
