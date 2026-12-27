@@ -330,7 +330,7 @@ int main() {
   // live run printed it). This is what the analysis makes of the cut form: the
   // candidate is still counted and the cause is the same, but the evidence
   // holds the two halves in place of the line, so the two reports of one
-  // failure differ. The runner therefore writes its lines whole
+  // failure differ. The NVIDIA runner therefore writes its lines whole
   // (common/RuntimeConsole, WholeLineStreams); the analysis is not changed.
   const auto skipped_pairs = [](bool cut) {
     const std::string skipped = "Skipping stitching calibration frame pair ";

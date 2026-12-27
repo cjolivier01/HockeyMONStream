@@ -55,39 +55,64 @@ void write_lines_in_pieces() {
             << "; falling back to audio" << std::endl;
 }
 
-// What a child process wrote to its two streams, both on one pipe as a
-// runner's are.
-bool captured_from(void (*child_body)(), std::string* captured) {
-  int output[2];
-  if (::pipe(output) != 0)
+bool read_all(int descriptor, std::string* text) {
+  char buffer[4096];
+  for (;;) {
+    const ssize_t count = ::read(descriptor, buffer, sizeof(buffer));
+    if (count > 0)
+      text->append(buffer, static_cast<size_t>(count));
+    else if (count == 0)
+      return true;
+    else if (errno != EINTR)
+      return false;
+  }
+}
+
+// What a child process wrote to its two streams: both on one pipe, as a
+// runner's are, or stderr on a pipe of its own when `error` is given. The
+// separate pipes hold a few lines only, so one is read after the other.
+bool captured_from(void (*child_body)(), std::string* captured, std::string* error = nullptr) {
+  int output[2], errors[2] = {-1, -1};
+  if (::pipe(output) != 0 || (error && ::pipe(errors) != 0))
     return false;
   const pid_t child = ::fork();
   if (child < 0)
     return false;
   if (child == 0) {
     ::close(output[0]);
-    if (::dup2(output[1], STDOUT_FILENO) < 0 || ::dup2(output[1], STDERR_FILENO) < 0)
+    if (error)
+      ::close(errors[0]);
+    if (::dup2(output[1], STDOUT_FILENO) < 0 || ::dup2(error ? errors[1] : output[1], STDERR_FILENO) < 0)
       ::_exit(2);
     ::close(output[1]);
+    if (error)
+      ::close(errors[1]);
     child_body();
     std::fflush(nullptr);
     ::_exit(0);
   }
   ::close(output[1]);
-  char buffer[4096];
-  for (;;) {
-    const ssize_t count = ::read(output[0], buffer, sizeof(buffer));
-    if (count > 0)
-      captured->append(buffer, static_cast<size_t>(count));
-    else if (count == 0)
-      break;
-    else if (errno != EINTR)
-      return false;
-  }
+  if (error)
+    ::close(errors[1]);
+  bool read = read_all(output[0], captured);
   ::close(output[0]);
+  if (error) {
+    read = read_all(errors[0], error) && read;
+    ::close(errors[0]);
+  }
   int status = 0;
-  return ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  return ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0 && read;
 }
+
+// Writes when its thread's storage is taken down. A thread that makes one
+// before its first write to a stream has it destroyed after the text the
+// stream buffer held for that thread.
+struct LateWriter {
+  ~LateWriter() {
+    std::cout << "out, after the thread's text\n";
+    std::clog << "log, after the thread's text\n";
+  }
+};
 
 int lines_are_whole() {
   // Without the buffer the record cuts the line, as it did in a live run.
@@ -113,6 +138,23 @@ int lines_are_whole() {
       // A thread that ends leaves nothing behind.
       std::thread([] { std::cerr << "left by a thread that ended"; }).join();
       hm::WriteRuntimeRecord("HSTREAM_MARK thread");
+      // A piece that holds line ends: the finished lines go, the rest waits.
+      std::cerr << "one\ntwo\nthree" << RecordFromAnotherThread() << " ends\n";
+      // A finished std::cout line is in the log when its statement returns,
+      // although stdout is a pipe here and stdio would keep it in a block.
+      std::cout << "a finished line on stdout\n";
+      std::fputs("then a line on stderr\n", stderr);
+      // So is text that a flush is asked for.
+      std::cout << "flushed text" << std::flush;
+      std::fputs("|then stderr\n", stderr);
+      // A second object does nothing, when it is made and when it ends.
+      { const hm::WholeLineStreams second; }
+      std::cerr << "after a second object: " << RecordFromAnotherThread() << "still whole" << std::endl;
+      // What a thread left on stdout is flushed when the thread ends.
+      std::thread([] { std::cout << "stdout text left by a thread|"; }).join();
+      std::fputs("then stderr once more\n", stderr);
+      // This thread's unfinished text is written when the object ends.
+      std::cerr << "left at the object's end";
     }
     if (std::cerr.rdbuf() != before || !(std::cerr.flags() & std::ios_base::unitbuf))
       ::_exit(3);
@@ -125,8 +167,39 @@ int lines_are_whole() {
   expected +=
       "flushed before its end\nHSTREAM_MARK flushed\n and ended\n"
       "left by a thread that ended\nHSTREAM_MARK thread\n";
+  expected += std::string("one\ntwo\n\n") + kTiming + "\nthree ends\n";
+  expected += "a finished line on stdout\nthen a line on stderr\nflushed text|then stderr\n";
+  expected += std::string("\n") + kTiming + "\nafter a second object: still whole\n";
+  expected += "stdout text left by a thread|then stderr once more\nleft at the object's end";
   if (whole != expected) {
     std::cerr << "A line written in pieces did not reach the log whole:\n" << whole;
+    return 1;
+  }
+  // Each stream's text reaches its own C stream, also what a thread leaves
+  // when it ends and what is written after that; all three are put back.
+  std::string out, error;
+  const auto routed = [] {
+    std::streambuf* const before[] = {std::cout.rdbuf(), std::cerr.rdbuf(), std::clog.rdbuf()};
+    {
+      const hm::WholeLineStreams streams;
+      std::cout << "out " << 1 << '\n';
+      std::cerr << "error " << 2 << '\n';
+      std::clog << "log " << 3 << '\n';
+      std::thread([] {
+        thread_local LateWriter late;
+        (void)late;
+        std::cout << "out, thread end|";
+        std::cerr << "error, thread end|";
+      }).join();
+    }
+    if (std::cout.rdbuf() != before[0] || std::cerr.rdbuf() != before[1] || std::clog.rdbuf() != before[2])
+      ::_exit(3);
+  };
+  if (!captured_from(routed, &out, &error))
+    return 1;
+  if (out != "out 1\nout, thread end|out, after the thread's text\n" ||
+      error != "error 2\nlog 3\nerror, thread end|log, after the thread's text\n") {
+    std::cerr << "A stream's text did not reach its own C stream:\nstdout:\n" << out << "\nstderr:\n" << error;
     return 1;
   }
   return 0;
