@@ -9,6 +9,15 @@
 //   request, not before;
 // - a recovery asks the encoder once, and again only when two more frames have
 //   needed the keyframe;
+// - the encoder's property is not set while a request has not been answered by
+//   an IDR, whoever made it: a recovery whose frame a newer peer overtook, or a
+//   receiver's picture-loss report, leaves a request that keys the next
+//   recovery's carrier, and a second one made with that carrier would key the
+//   frame after it too;
+// - an encoder that has just been opened keys its first submission whatever
+//   is asked, so a stream's first frame sets nothing, at a start and after the
+//   target's reset, and the reset withdraws a request the encoder had not
+//   taken when it was closed;
 // - a frame admitted while a peer has not connected waits for the gate once,
 //   for at most a frame's interval, and a stop waits neither for that nor for
 //   an encoder that does not answer;
@@ -22,7 +31,12 @@
 // takes a keyframe request as nvv4l2h264enc was measured to on x86 DeepStream
 // 9.1.1 and 9.2: a little after an access unit has left it, here on its output
 // thread, and then its force-idr property reads back false and its next
-// submission is keyed.
+// submission is keyed. A request it has taken keys that submission whatever
+// is asked of it meanwhile, and a request made meanwhile is taken in its turn:
+// two requests, two keyframes. A request it has not taken outlives its closing
+// (measured on 9.1.1: the property still reads back, and the request is taken
+// behind the first access unit of the next start) and is withdrawn when the
+// property is written false.
 // How many access units have to leave first is the case: none (it keys the
 // submission the request is made with), one (the measured encoder), two (too
 // late for the frame) or never. Its access units leave on a thread of its own
@@ -83,6 +97,14 @@ struct Encoder {
   // and answered by the first submission after that.
   unsigned answer_after{1};
   bool requested{false}, taken{false}, first{true}, emitting{false}, stop{true};
+  // A request the encoder had taken when the next one was made.
+  bool armed{false};
+  // No access unit leaves while this is set: a case's hold on the output.
+  bool hold{false};
+  // How often the request was made of this encoder.
+  unsigned asked{0};
+  // Held by a case while it changes what the request reads back as.
+  std::mutex reading;
   unsigned left_since{0};
   std::thread output;
   GstPad* src{nullptr};
@@ -92,17 +114,26 @@ void set_property(GObject*, guint, const GValue*, GParamSpec*) {}
 void get_property(GObject*, guint, GValue* value, GParamSpec* spec) {
   // The request reads back until the encoder has taken it.
   if (g_str_equal(spec->name, "force-idr")) {
+    std::lock_guard<std::mutex> reading(encoder.reading);
     std::lock_guard<std::mutex> lock(encoder.mutex);
     g_value_set_boolean(value, encoder.requested && !encoder.taken);
   }
 }
 void set_encoder_property(GObject*, guint, const GValue* value, GParamSpec* spec) {
-  if (g_str_equal(spec->name, "force-idr") && g_value_get_boolean(value)) {
-    std::lock_guard<std::mutex> lock(encoder.mutex);
-    encoder.requested = true;
-    encoder.taken = encoder.answer_after == 0;
-    encoder.left_since = 0;
+  if (!g_str_equal(spec->name, "force-idr"))
+    return;
+  std::lock_guard<std::mutex> lock(encoder.mutex);
+  if (!g_value_get_boolean(value)) {
+    // Written false, a request the encoder has not taken is withdrawn.
+    if (!encoder.taken)
+      encoder.requested = false;
+    return;
   }
+  ++encoder.asked;
+  encoder.armed = encoder.armed || (encoder.requested && encoder.taken);
+  encoder.requested = true;
+  encoder.taken = encoder.answer_after == 0;
+  encoder.left_since = 0;
 }
 
 void install(
@@ -185,7 +216,10 @@ GstFlowReturn submit(GstPad*, GstObject*, GstBuffer* frame) {
     // An encoder's first submission is a keyframe whatever it was asked.
     bool keyframe = encoder.first;
     encoder.first = false;
-    if (encoder.requested && encoder.taken) {
+    if (encoder.armed) {
+      keyframe = true;
+      encoder.armed = false;
+    } else if (encoder.requested && encoder.taken) {
       keyframe = true;
       encoder.requested = encoder.taken = false;
     }
@@ -218,6 +252,12 @@ void emit_access_units() {
     const Submission next = encoder.queue.front();
     encoder.queue.pop_front();
     encoder.emitting = true;
+    encoder.changed.notify_all();
+    encoder.changed.wait(lock, [] { return encoder.stop || !encoder.hold; });
+    if (encoder.stop) {
+      encoder.emitting = false;
+      return;
+    }
     lock.unlock();
     std::this_thread::sleep_for(std::chrono::milliseconds(3));
     const guint8 bytes[]{0, 0, 0, 1, static_cast<guint8>(next.keyframe ? 0x65 : 0x41), 0x80};
@@ -240,6 +280,17 @@ void emit_access_units() {
 }
 
 GstStateChangeReturn encoder_change_state(GstElement* element, GstStateChange transition) {
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY) {
+    // An encoder that is opened keys its first submission. A request it had
+    // not taken is its property's and outlives the closing, as the hardware
+    // encoder's was measured to; one it had taken is taken here to go with
+    // the device.
+    std::lock_guard<std::mutex> lock(encoder.mutex);
+    encoder.first = true;
+    if (encoder.taken)
+      encoder.requested = encoder.taken = false;
+    encoder.armed = false;
+  }
   if (transition == GST_STATE_CHANGE_READY_TO_PAUSED) {
     std::lock_guard<std::mutex> lock(encoder.mutex);
     encoder.stop = false;
@@ -414,7 +465,8 @@ struct Fixture {
     {
       std::lock_guard<std::mutex> lock(encoder.mutex);
       encoder.answer_after = answer_after;
-      encoder.requested = encoder.taken = false;
+      encoder.requested = encoder.taken = encoder.armed = encoder.hold = false;
+      encoder.asked = 0;
       encoder.first = true;
       encoder.left_since = 0;
       // A fixture that was stopped under a held frame leaves that frame's submission behind.
@@ -677,10 +729,9 @@ using Times = std::vector<GstClockTime>;
 const auto lead = hm::preview::kCarrierLead;
 
 // The stream's first frame, which every case begins with. An encoder's first
-// submission is a keyframe whatever it was asked, so the carrier is the frame.
-// The stand-in still holds the request that frame made (a real encoder answers
-// it with one more keyframe); it is dropped here, so that what follows starts
-// from a request of its own.
+// submission is a keyframe whatever it was asked, so the carrier is the frame,
+// and nothing is asked of the encoder for it: a request made with that
+// submission would be taken behind its IDR and key the second frame as well.
 void first_frame(Fixture& fixture, const std::string& name) {
   const auto first = fixture.Feed();
   fixture.Settle();
@@ -697,7 +748,10 @@ void first_frame(Fixture& fixture, const std::string& name) {
           counters.carrier_frames == 1 && counters.carriers_unlisted == 0,
       name + ": the stream's first frame was not counted as one frame");
   std::lock_guard<std::mutex> lock(encoder.mutex);
-  encoder.requested = encoder.taken = false;
+  Check(
+      encoder.asked == 0 && !encoder.requested && !encoder.armed,
+      name + ": the stream's first frame set the encoder's property: an opened encoder keys its first submission " +
+          "whatever it is asked, and a request made with it keys the frame after it too");
 }
 
 // A recovery while frames flow, with an encoder that takes a request once
@@ -911,6 +965,485 @@ void unanswered_request() {
   Check(Clock::now() - start < interval / 2, "A stop waited for an encoder that did not take its request");
 }
 
+// A receiver's picture-loss report: the event a peer's session makes of a PLI,
+// given at the endpoint as selected_preview_stream_gpu_test gives it, so that
+// it goes up through the drain that stands for a peer.
+void report_picture_loss(Fixture& fixture) {
+  gst_element_send_event(
+      fixture.endpoint,
+      gst_event_new_custom(
+          GST_EVENT_CUSTOM_UPSTREAM,
+          gst_structure_new(
+              "GstForceKeyUnit", "ssrc", G_TYPE_UINT, 1u, "all-headers", G_TYPE_BOOLEAN, FALSE, nullptr)));
+}
+unsigned asked_of_encoder() {
+  std::lock_guard<std::mutex> lock(encoder.mutex);
+  return encoder.asked;
+}
+// Keep the encoder's next access unit inside it, or let it out.
+void hold_output(bool hold) {
+  {
+    std::lock_guard<std::mutex> lock(encoder.mutex);
+    encoder.hold = hold;
+  }
+  encoder.changed.notify_all();
+}
+void wait_held() {
+  std::unique_lock<std::mutex> lock(encoder.mutex);
+  Check(
+      encoder.changed.wait_for(
+          lock, std::chrono::seconds(10), [] { return encoder.emitting && encoder.queue.empty(); }),
+      "The encoder's stand-in did not hold an access unit");
+}
+// The stream's first frame and one ordinary frame behind it, taken out of the fixture's records.
+void begin(Fixture& fixture, const std::string& name) {
+  first_frame(fixture, name);
+  fixture.Feed();
+  fixture.Settle();
+  fixture.TakeSubmitted();
+  fixture.TakeSent();
+  fixture.TakePacketized();
+}
+// What a recovery's frame must be when a request left in the encoder keys its
+// carrier: that carrier, sent once, with nothing asked again, and an ordinary
+// frame after it. Asked again, the encoder takes the second request behind the
+// IDR the first one made, and keys the frame after it too: two IDRs in a row
+// for one new peer.
+void served_by_left_over_request(Fixture& fixture, const std::string& name, unsigned asked) {
+  const auto before = fixture.target->counters();
+  const auto frame = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "I" && times(fixture.TakeSent()) == Times{frame - lead},
+      name + ": the new peer's first frame was not sent once, as the carrier that the request left over had keyed");
+  const auto next = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "d" && times(fixture.TakeSent()) == Times{next},
+      name + ": the frame after the keyed carrier was keyed too: a request was made again while the one left over " +
+          "had not been answered, and the encoder took it behind that IDR");
+  const auto counters = fixture.target->counters();
+  Check(asked_of_encoder() == asked, name + ": the encoder's property was set while a request was outstanding");
+  Check(
+      counters.keyframe_requests == before.keyframe_requests + 1 && counters.carriers == before.carriers + 1 &&
+          counters.carrier_frames == before.carrier_frames + 1 && counters.keyframe_misses == before.keyframe_misses,
+      name + ": the recovery that an outstanding request served was not counted as asked, carried and sent");
+}
+
+// What an encoder owes when it is opened, held where the first frame is not the
+// whole case. A peer replaced before the stream's first frame asks for nothing
+// more: the frame is served by the IDR the opening owes.
+void start_behind_peer_change() {
+  const std::string name = "a peer replaced before the stream's first frame";
+  Fixture fixture(4, 1, 1);
+  fixture.Recover();
+  first_frame(fixture, name);
+  const auto next = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "d" && times(fixture.TakeSent()) == Times{next},
+      name + ": the frame after the stream's first was keyed");
+}
+
+// Stop the target as a seek does between two starts, reset it
+// (WebPreviewTarget::ResetMediaEpoch) and start it again.
+void reset_and_start(Fixture& fixture, const std::string& name) {
+  Check(
+      fixture.target->Select(nullptr, ++fixture.operation) &&
+          gst_element_set_state(fixture.pipeline, GST_STATE_READY) != GST_STATE_CHANGE_FAILURE &&
+          fixture.target->ResetMediaEpoch(),
+      name + ": could not stop the target and reset it");
+  Check(
+      gst_element_set_state(fixture.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
+          fixture.target->Select(fixture.route, ++fixture.operation),
+      name + ": could not start the target again");
+  fixture.WaitOpen();
+  // The route's stream begins again.
+  fixture.started = false;
+}
+// The first frame of a reopened encoder is its keyed carrier with nothing set,
+// and the frame after it a delta.
+void first_frames_after_reset(Fixture& fixture, const std::string& name) {
+  const unsigned asked = asked_of_encoder();
+  const auto before = fixture.target->counters();
+  const auto frame = fixture.Feed();
+  fixture.Settle();
+  const auto counters = fixture.target->counters();
+  Check(
+      shape(fixture.TakeSubmitted()) == "I" && times(fixture.TakeSent()) == Times{frame - lead} &&
+          asked_of_encoder() == asked,
+      name + ": the first frame of a reopened encoder was not its keyed carrier, sent once, with nothing set");
+  Check(
+      counters.keyframe_requests == before.keyframe_requests + 1 && counters.carriers == before.carriers + 1 &&
+          counters.carrier_frames == before.carrier_frames + 1,
+      name + ": the first frame of a reopened encoder was not counted as asked and carried");
+  const auto next = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "d" && times(fixture.TakeSent()) == Times{next},
+      name + ": the frame after a reopened encoder's first was keyed: a property set with the first submission, or " +
+          "a request that outlived the reset, was taken behind its IDR");
+}
+
+// The same after the encoder was closed and opened again, as a seek does.
+void start_after_reset() {
+  const std::string name = "a start after the encoder was opened again";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  reset_and_start(fixture, name);
+  first_frames_after_reset(fixture, name);
+}
+
+// And with a request pending at the reset: a receiver's report made while
+// nothing was encoded, which the encoder has not taken. The hardware encoder's
+// property outlives its closing, and the request would be taken behind the
+// first access unit of the next start. The reset withdraws it.
+void start_after_reset_with_request() {
+  const std::string name = "a start after a reset with a request pending";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  const auto requests = fixture.target->counters().keyframe_requests;
+  report_picture_loss(fixture);
+  Check(
+      fixture.target->counters().keyframe_requests == requests + 1,
+      name + ": the report with the encoder at rest was not counted as one request");
+  {
+    std::lock_guard<std::mutex> lock(encoder.mutex);
+    Check(
+        encoder.requested && !encoder.taken,
+        name + ": the report did not leave the encoder a request it has not taken");
+  }
+  reset_and_start(fixture, name);
+  first_frames_after_reset(fixture, name);
+}
+
+// The premise failing: an encoder whose first submission comes back as a
+// delta. The first frame asked for nothing and is lost, without waiting for a
+// request nobody made; the claim of the opening ends with that access unit,
+// and the second frame sets the property and is the keyframe that is sent.
+void start_without_keyframe() {
+  const std::string name = "an encoder whose first submission is a delta";
+  // One frame a second: a frame that waited out its interval would wait a second.
+  Fixture fixture(1, 1, 1);
+  {
+    std::lock_guard<std::mutex> lock(encoder.mutex);
+    encoder.first = false;
+  }
+  const auto began = Clock::now();
+  fixture.Feed();
+  const auto waited = Clock::now() - began;
+  fixture.Settle();
+  const auto counters = fixture.target->counters();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dd" && fixture.TakeSent().empty() && asked_of_encoder() == 0 &&
+          counters.keyframe_requests == 1 && counters.keyframe_misses == 1,
+      name + ": the first frame was not one lost frame that had asked and set nothing");
+  Check(
+      waited < std::chrono::milliseconds(500),
+      name + ": the first frame waited out its interval for a request nobody had made");
+  const auto second = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dI" && times(fixture.TakeSent()) == Times{second} && asked_of_encoder() == 1,
+      name + ": the second frame did not set the property and recover the stream");
+}
+
+// The first way a request is left in the encoder: a newer peer overtakes a
+// frame that has asked. Its carrier and the frame come back as nobody's, and
+// the encoder takes the request all the same when the carrier's access unit
+// leaves.
+void request_overtaken() {
+  const std::string name = "a request that a newer peer overtook";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  fixture.Recover();
+  // The frame of this recovery asks and is carried, and the next peer replaces
+  // this one while the carrier's access unit is still in the encoder.
+  hold_output(true);
+  auto feeding = std::async(std::launch::async, [&] { fixture.Feed(); });
+  wait_held();
+  const unsigned asked = asked_of_encoder();
+  fixture.Recover();
+  feeding.get();
+  hold_output(false);
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()).find('I') == std::string::npos && fixture.TakeSent().empty(),
+      name + ": an overtaken frame or its carrier was keyed or sent");
+  fixture.TakePacketized();
+  served_by_left_over_request(fixture, name, asked);
+}
+
+// The second way: a receiver's report while an access unit is still on its way
+// out of the encoder, as three seconds into a Pause of a sender that still has
+// a push under way. The report's request is taken when that unit has left.
+void report_while_a_unit_leaves() {
+  const std::string name = "a picture-loss report while an access unit was leaving";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  hold_output(true);
+  fixture.Feed();
+  wait_held();
+  const unsigned asked = asked_of_encoder();
+  const auto requests = fixture.target->counters().keyframe_requests;
+  report_picture_loss(fixture);
+  Check(
+      asked_of_encoder() == asked + 1 && fixture.target->counters().keyframe_requests == requests + 1,
+      name + ": the report did not make and count one request");
+  hold_output(false);
+  fixture.Settle();
+  fixture.TakeSubmitted();
+  fixture.TakeSent();
+  fixture.TakePacketized();
+  // The page's new peer at the Resume.
+  fixture.Recover();
+  served_by_left_over_request(fixture, name, asked + 1);
+}
+
+// A recovery served by a request that is already spent. The request was taken
+// and the frame it keys is still in the encoder when a newer peer clears the
+// ledger and its first frame is admitted: that frame finds the request
+// outstanding and sets nothing, the keyframe comes back as nobody's, and the
+// carrier and the frame behind it are deltas. That frame is lost. The next one
+// asks again at once: the request is neither outstanding nor answered for this
+// recovery, so there is nothing to wait a frame for.
+void request_spent() {
+  const std::string name = "a request that was spent before the recovery it served";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  // A report's request, taken behind an ordinary frame; the frame it keys is held in the encoder.
+  report_picture_loss(fixture);
+  fixture.Feed();
+  fixture.Settle();
+  hold_output(true);
+  fixture.Feed();
+  wait_held();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dI", name + ": the report's request did not key the frame after the next one");
+  fixture.TakeSent();
+  fixture.TakePacketized();
+  fixture.Recover();
+  const unsigned asked = asked_of_encoder();
+  const auto before = fixture.target->counters();
+  auto feeding = std::async(std::launch::async, [&] { fixture.Feed(); });
+  // The new peer's frame has asked and its carrier is in, behind the held keyframe.
+  const auto deadline = Clock::now() + std::chrono::seconds(10);
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lock(encoder.mutex);
+      if (!encoder.submitted.empty() || Clock::now() >= deadline)
+        break;
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+  }
+  hold_output(false);
+  feeding.get();
+  fixture.Settle();
+  auto counters = fixture.target->counters();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dd" && fixture.TakeSent().empty() && asked_of_encoder() == asked &&
+          counters.keyframe_requests == before.keyframe_requests + 1 &&
+          counters.keyframe_misses == before.keyframe_misses + 1,
+      name + ": the frame that a spent request served was not one lost frame that had asked");
+  const auto frame = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dI" && times(fixture.TakeSent()) == Times{frame} &&
+          asked_of_encoder() == asked + 1,
+      name + ": the frame after it waited a frame before it asked again");
+}
+
+// The report as a Pause brings it, and the control for the two above, which
+// holds with the rule and without it. The owner has bracketed the pause, the
+// pipeline and then the endpoint are paused, and nothing is on its way out of
+// the encoder. The report is answered as at any time. The encoder keeps a
+// request until an access unit leaves it, which is the carrier of the frame
+// the page's new peer begins with, so the frame behind that carrier is the one
+// IDR: the Resume is as without a report.
+void report_in_a_pause() {
+  const std::string name = "a picture-loss report in a Pause";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  fixture.target->BeginPause();
+  Check(
+      gst_element_set_state(fixture.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+      name + ": the pipeline did not pause");
+  fixture.target->FinishPause(true);
+  const unsigned asked = asked_of_encoder();
+  const auto requests = fixture.target->counters().keyframe_requests;
+  report_picture_loss(fixture);
+  Check(
+      asked_of_encoder() == asked + 1 && fixture.target->counters().keyframe_requests == requests + 1,
+      name + ": the report did not make and count one request while the target was paused");
+  // The Resume: the page's new peer, and the pipeline plays again.
+  Check(fixture.target->DetachPeer(++fixture.peer), name + ": could not give the target the Resume's peer");
+  Check(
+      gst_element_set_state(fixture.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE,
+      name + ": the pipeline did not play again");
+  fixture.WaitOpen();
+  const auto frame = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "dI" && times(fixture.TakeSent()) == Times{frame},
+      name + ": the frame behind the carrier that took the report's request was not the one keyframe sent");
+  const auto next = fixture.Feed();
+  fixture.Settle();
+  Check(
+      shape(fixture.TakeSubmitted()) == "d" && times(fixture.TakeSent()) == Times{next},
+      name + ": the frame after the Resume's was not an ordinary frame");
+}
+
+// The reports of 300 ms make one request, counted from the report that was
+// answered: reports can come together or be repeated. A later report is
+// answered again, unless the request before it is still outstanding:
+// then that request's IDR is its answer. Each check is conditioned on times
+// taken around the case's own reports, with the clock the target reads, so a
+// slow thread repeats the attempt.
+void report_interval() {
+  const std::string name = "the picture-loss reports of 300 ms";
+  Fixture fixture(4, 1, 1);
+  begin(fixture, name);
+  const gint64 interval = 300 * G_TIME_SPAN_MILLISECOND;
+  // Two frames, each with its access unit out before the next: what is taken behind the first keys the second.
+  const auto two_frames = [&] {
+    fixture.Feed();
+    fixture.Settle();
+    fixture.Feed();
+    fixture.Settle();
+    fixture.TakeSent();
+    fixture.TakePacketized();
+    return shape(fixture.TakeSubmitted());
+  };
+  // Another upstream event of an application is no report: a retransmission
+  // request has this type too, and the peer answers those before the gate.
+  {
+    const unsigned asked = asked_of_encoder();
+    const auto requests = fixture.target->counters().keyframe_requests;
+    gst_element_send_event(
+        fixture.endpoint,
+        gst_event_new_custom(
+            GST_EVENT_CUSTOM_UPSTREAM,
+            gst_structure_new("GstRTPRetransmissionRequest", "seqnum", G_TYPE_UINT, 1u, nullptr)));
+    Check(
+        asked_of_encoder() == asked && fixture.target->counters().keyframe_requests == requests,
+        name + ": an upstream event that is no force-key-unit event asked the encoder");
+  }
+  bool held = false;
+  for (int attempt = 0; attempt < 8 && !held; ++attempt) {
+    // An attempt this thread was too slow in may have had a report answered.
+    if (attempt) {
+      two_frames();
+      g_usleep(interval);
+    }
+    const unsigned asked = asked_of_encoder();
+    const auto requests = fixture.target->counters().keyframe_requests;
+    const auto made = [&](unsigned count) {
+      return asked_of_encoder() == asked + count && fixture.target->counters().keyframe_requests == requests + count;
+    };
+    const gint64 before = g_get_monotonic_time();
+    report_picture_loss(fixture);
+    // Not earlier than the answer.
+    const gint64 answered = g_get_monotonic_time();
+    Check(made(1), name + ": a report did not set the encoder's property once and count one request");
+    // Its IDR is the frame after the next, and comes back: nothing is outstanding from here.
+    Check(two_frames() == "dI", name + ": the report's request did not key the frame after the next one");
+    // Two more inside the interval, at once and 270 ms on.
+    report_picture_loss(fixture);
+    while (g_get_monotonic_time() < before + 9 * interval / 10)
+      g_usleep(G_TIME_SPAN_MILLISECOND);
+    report_picture_loss(fixture);
+    if (g_get_monotonic_time() - before >= interval)
+      continue;
+    Check(made(1), name + ": a report within 300 ms of an answered one made a request of its own");
+    // The interval is counted from the answered report: the two that were not
+    // answered do not put the next answer off.
+    while (g_get_monotonic_time() < answered + interval)
+      g_usleep(G_TIME_SPAN_MILLISECOND);
+    report_picture_loss(fixture);
+    Check(made(2), name + ": a report 300 ms after the last answered one made no request");
+    // Nothing has left the encoder since, so that request is outstanding: a
+    // report after another interval is answered by it.
+    g_usleep(interval + interval / 10);
+    report_picture_loss(fixture);
+    Check(made(2), name + ": a report made a request while the one before it had not been answered by an IDR");
+    held = true;
+  }
+  Check(held, name + ": this thread could not send three reports within 300 ms in eight attempts");
+  Check(two_frames() == "dI", name + ": the outstanding request did not key the frame after the next one");
+}
+
+// A report between an admission's request and its frame. The admission finds
+// its request taken by reading the property back, and the IDR of its recovery
+// is on its way: the report finds that request outstanding and sets nothing.
+// Set again in that moment, the property would read as pending and hold the
+// frame behind its carrier for its whole interval.
+//
+// The report comes from another thread: the thread that feeds the frame is the
+// one that waits. The encoder here takes the request when the case says so,
+// with the admission's reading held back meanwhile, so that the report lands
+// exactly between the encoder taking the request and the admission reading
+// that it has.
+void report_behind_carrier() {
+  const std::string name = "a picture-loss report behind a carrier";
+  // One frame a second: a frame that waited for a request it had not made
+  // would wait a second, and one that did not goes in within milliseconds.
+  Fixture fixture(1, 1, kNever);
+  begin(fixture, name);
+  fixture.Recover();
+  const auto before = fixture.target->counters();
+  const unsigned asked = asked_of_encoder();
+  bool reported = false;
+  std::thread reporter([&] {
+    // The carrier is in and its access unit has left the encoder: the frame is held.
+    const auto deadline = Clock::now() + std::chrono::seconds(10);
+    for (;;) {
+      const bool carried = fixture.target->counters().carriers != before.carriers;
+      {
+        std::lock_guard<std::mutex> lock(encoder.mutex);
+        if ((carried && !encoder.submitted.empty() && encoder.queue.empty() && !encoder.emitting) ||
+            Clock::now() >= deadline)
+          break;
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    std::lock_guard<std::mutex> reading(encoder.reading);
+    {
+      // The encoder takes the recovery's request: the property reads false from here.
+      std::lock_guard<std::mutex> lock(encoder.mutex);
+      encoder.taken = encoder.requested;
+    }
+    report_picture_loss(fixture);
+    reported = true;
+  });
+  const auto began = Clock::now();
+  const auto frame = fixture.Feed();
+  const auto waited = Clock::now() - began;
+  reporter.join();
+  fixture.Settle();
+  auto counters = fixture.target->counters();
+  Check(reported && counters.carriers == before.carriers + 1, name + ": no report landed behind a carrier");
+  Check(
+      waited < std::chrono::milliseconds(500),
+      name + ": the frame waited out its interval for a request the report made behind the admission's back");
+  Check(
+      shape(fixture.TakeSubmitted()) == "dI" && times(fixture.TakeSent()) == Times{frame},
+      name + ": the frame behind its carrier was not the one keyframe that was sent");
+  Check(
+      asked_of_encoder() == asked + 1 && counters.keyframe_requests == before.keyframe_requests + 1,
+      name + ": the report made or counted a request while the recovery's IDR was on its way");
+  // That IDR answered the report: one more within its 300 ms asks for nothing.
+  report_picture_loss(fixture);
+  Check(
+      asked_of_encoder() == asked + 1 && fixture.target->counters().keyframe_requests == before.keyframe_requests + 1,
+      name + ": a report within 300 ms of one that an IDR on its way had answered asked again");
+  // Later, with the IDR back, a report is answered with a request of its own.
+  std::this_thread::sleep_for(std::chrono::milliseconds(350));
+  report_picture_loss(fixture);
+  Check(
+      asked_of_encoder() == asked + 2 && fixture.target->counters().keyframe_requests == before.keyframe_requests + 2,
+      name + ": a report after the recovery's IDR was not answered with a request");
+}
+
 // A pause the owner brackets leaves the endpoint playing until the owner finishes it.
 void bracketed_pause() {
   Fixture fixture(4, 1, 1);
@@ -1063,6 +1596,16 @@ int main(int argc, char** argv) {
   recovery(kNever, "an encoder that does not take the request");
   closed_gate();
   unanswered_request();
+  start_behind_peer_change();
+  start_after_reset();
+  start_without_keyframe();
+  request_overtaken();
+  report_while_a_unit_leaves();
+  request_spent();
+  report_in_a_pause();
+  report_behind_carrier();
+  report_interval();
+  start_after_reset_with_request();
   bracketed_pause();
   connected_pause();
   std::cout << "PASS\n";
