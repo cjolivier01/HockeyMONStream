@@ -62,6 +62,13 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   of any other name for a reader that anchors one at the start of a
   line. Both NVIDIA and AMD CLI GLib stdout
   handlers use it; preserve complete protocol lines for Qt and web readers.
+  A record starts on a new line, so one that another thread writes between
+  two pieces of a `std::cerr << a << b` statement cuts that line in two, and
+  the calibration failure analysis reads lines. `WholeLineStreams`, made
+  first in both CLI mains, holds each thread's `std::cout`, `std::cerr` and
+  `std::clog` text until its line ends and writes it in one call. It does not
+  cover a line that C stdio writes in several calls: write such a line with
+  one call.
 
 ## Project Structure & Modules
 - Code: `src/` with libraries in `src/libs/*`, apps in `src/apps`, optional plugins in `src/gst-plugins`.

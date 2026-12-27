@@ -2618,6 +2618,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
 } // namespace
 
 int main(int argc, char** argv) {
+  // Before any thread: a line of this process reaches its log whole.
+  const hm::WholeLineStreams whole_lines;
   if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
     std::cout << "amd\n";
     return 0;

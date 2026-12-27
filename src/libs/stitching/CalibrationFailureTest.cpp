@@ -1,5 +1,6 @@
 #include "hstream/src/libs/stitching/CalibrationFailureProtocol.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -324,6 +325,55 @@ int main() {
     check(!has(item, "first reading"), "The notice of a second load from the files was kept as failure evidence");
     check(!has(item, "could not fill"), "The notice of images that could not be used was kept as failure evidence");
   }
+  // A record that another thread writes inside one of the runner's lines cuts
+  // the line in two (a match worker's timing inside "Skipping ... 3/4: ", as a
+  // live run printed it). This is what the analysis makes of the cut form: the
+  // candidate is still counted and the cause is the same, but the evidence
+  // holds the two halves in place of the line, so the two reports of one
+  // failure differ. The runner therefore writes its lines whole
+  // (common/RuntimeConsole, WholeLineStreams); the analysis is not changed.
+  const auto skipped_pairs = [](bool cut) {
+    const std::string skipped = "Skipping stitching calibration frame pair ";
+    const std::string reason = "NOT_FOUND: AKAZE produced no usable M-LDB descriptors";
+    failure::Session solve(binding);
+    scope(solve, 1, context());
+    line(solve, "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points");
+    for (int pair = 1; pair <= 4; ++pair) {
+      if (cut && pair == 3) {
+        line(solve, skipped + "3/4: ");
+        line(solve, "HSTREAM_TIMING scope=calibration step=feature-match ms=378.3 detail=pair 3");
+        line(solve, reason);
+      } else {
+        line(solve, skipped + std::to_string(pair) + "/4: " + reason);
+      }
+    }
+    line(solve, "HSTREAM_CALIBRATION stage=features status=complete message=Control points found in 0/4 pairs");
+    line(solve, "HSTREAM_CALIBRATION stage=matching status=started message=Selecting control-point matches");
+    line(solve, "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches");
+    line(
+        solve,
+        "HSTREAM_CALIBRATION stage=calibration status=failed message=FAILED_PRECONDITION: No stitching calibration "
+        "frame pair produced usable matches");
+    return solve.Analyze("INTERNAL: App run failed");
+  };
+  const auto whole_line = skipped_pairs(false);
+  const auto cut_line = skipped_pairs(true);
+  const std::string third =
+      "Skipping stitching calibration frame pair 3/4: NOT_FOUND: AKAZE produced no usable M-LDB "
+      "descriptors";
+  const auto holds = [](const failure::Diagnosis& diagnosis, const std::string& item) {
+    return std::find(diagnosis.evidence.begin(), diagnosis.evidence.end(), item) != diagnosis.evidence.end();
+  };
+  check(holds(whole_line, third), "A whole skipped-pair line is not in the evidence");
+  check(whole_line.rejected_candidates == 4 && cut_line.rejected_candidates == 4, "A cut line changed the count");
+  check(
+      whole_line.reported_cause == cut_line.reported_cause && whole_line.category == cut_line.category,
+      "A cut line changed the reported cause");
+  check(
+      !holds(cut_line, third) && holds(cut_line, "Skipping stitching calibration frame pair 3/4:") &&
+          holds(cut_line, "NOT_FOUND: AKAZE produced no usable M-LDB descriptors"),
+      "A cut skipped-pair line is no longer read as its two halves");
+  check(whole_line.rendered_text != cut_line.rendered_text, "A cut line no longer changes the report");
   // A native stitch render that was declined, or that failed, is followed by nona and enblend,
   // which finish the maps. Its log line names enblend and is kept as evidence, and it must never
   // be reported as the cause of what fails later: it carries no status code in upper case.
