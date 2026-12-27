@@ -23,8 +23,9 @@ seam's side, names no type of a source and has no such function.
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
 
-What this reading does not see: a member read inside a macro the bin is given to. The eleven give the bin
-to no macro; the sample's link macro is given the seam's answer.
+What this reading does not see: a member read through a macro that names the bin or is given it, and a
+member reached without its name, by its offset in the bin's type. The eleven give the bin to no macro and
+use none that names it; the sample's link macro is given the seam's answer.
 """
 import re
 import sys
