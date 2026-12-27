@@ -974,6 +974,88 @@ bool expect_mapping_algorithm_changes_require_regeneration(const fs::path& tmpdi
   return expect_configured(dir, false, "a direct YAML mapping backend change must invalidate existing maps");
 }
 
+// A canvas made in one game and loaded in a game that is staged under names of
+// its own: the canvas's record names each source by its recording's path in the
+// first game, the staged configuration by a link the staged game lists as an
+// input reference. The record is held to each source's own configured record.
+bool expect_staged_source_links_keep_camera_provenance(const fs::path& tmpdir) {
+  const fs::path recordings = tmpdir / "staged-source-recordings";
+  fs::remove_all(recordings);
+  fs::create_directories(recordings);
+  if (!write_text_file(recordings / "GX01.MP4", "left recording") ||
+      !write_text_file(recordings / "GX02.MP4", "right recording"))
+    return false;
+  hm::stitching::StitchCameraOptics wide, narrow;
+  wide.horizontal_fov = 125.1;
+  wide.vertical_fov = 70;
+  narrow.horizontal_fov = 97.1;
+  narrow.vertical_fov = 60;
+  const hm::stitching::StitchInputCameras recorded{{"GX01.MP4", wide}, {"GX02.MP4", narrow}};
+  const auto stage = [&](const std::string& name, bool listed, std::array<std::string, 2>* sources) {
+    const fs::path dir = tmpdir / name;
+    fs::remove_all(dir);
+    if (!write_valid_stitching_artifacts(dir) ||
+        !write_canvas_provenance(dir, 0, 160, 32, 0, 0, 0, false, false, "nona", "cylindrical"))
+      return fs::path();
+    // The fixture's record, with its two sources added as the canvas writer adds them.
+    std::ifstream input(saved_state(dir) / "stitching_canvas_provenance");
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);)
+      lines.push_back(line);
+    if (lines.size() != 33 || lines[0] != "version=14")
+      return fs::path();
+    lines[0] = "version=16";
+    lines.insert(lines.end() - 1, "input-cameras=" + hm::stitching::SerializeStitchInputCameras(recorded));
+    std::string text;
+    for (const auto& line : lines)
+      text += line + "\n";
+    if (!write_text_file(saved_state(dir) / "stitching_canvas_provenance", text))
+      return fs::path();
+    size_t index = 0;
+    for (const char* role : {"left", "right"}) {
+      const std::string directory = std::string("_hockeymon/hstream-ui/") + role + "/set";
+      const std::string file = index ? "GX02.MP4" : "GX01.MP4";
+      fs::create_directories(dir / directory);
+      fs::create_symlink(recordings / file, dir / directory / file);
+      if (listed &&
+          (!hm::game_storage::RegisterInput(dir, directory, "source-staging").ok() ||
+           !hm::game_storage::RegisterInput(dir, directory + "/" + file, "source-staging").ok()))
+        return fs::path();
+      (*sources)[index++] = directory + "/" + file;
+    }
+    return dir;
+  };
+  const auto configure = [&](const fs::path& dir, const hm::stitching::StitchInputCameras& cameras) {
+    YAML::Node config;
+    config["stitching"]["mapping_backend"] = "nona";
+    config["stitching"]["projection"] = "cylindrical";
+    config["stitching"]["control_point_resolution"] = "native";
+    config["stitching"]["control_point_selection"] = "legacy";
+    config["stitching"]["control_point_matcher"] = "superpoint-lightglue";
+    config["stitching"]["input_cameras"] = hm::stitching::WriteStitchInputCameras(cameras);
+    return write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(config) + "\n");
+  };
+  std::array<std::string, 2> sources;
+  const fs::path dir = stage("staged-source-links", /*listed=*/true, &sources);
+  if (dir.empty())
+    return false;
+  // Under the recorded names themselves the comparison is the one it was.
+  if (!configure(dir, recorded) || !expect_configured(dir, true, "a canvas keeps its own sources' records") ||
+      !configure(dir, {{"GX01.MP4", wide}, {"GX02.MP4", wide}}) ||
+      !expect_configured(dir, false, "a changed record under the recorded names must regenerate the canvas"))
+    return false;
+  if (!configure(dir, {{sources[0], wide}, {sources[1], narrow}}) ||
+      !expect_configured(dir, true, "listed links to the recorded sources must keep the canvas") ||
+      !configure(dir, {{sources[0], narrow}, {sources[1], wide}}) ||
+      !expect_configured(dir, false, "two records exchanged between the staged sources must regenerate the canvas") ||
+      !configure(dir, {{sources[0], wide}, {sources[1], wide}}) ||
+      !expect_configured(dir, false, "one staged source's changed record must regenerate the canvas"))
+    return false;
+  const fs::path unlisted = stage("staged-source-links-unlisted", /*listed=*/false, &sources);
+  return !unlisted.empty() && configure(unlisted, {{sources[0], wide}, {sources[1], narrow}}) &&
+      expect_configured(unlisted, false, "links nobody registered as inputs must regenerate the canvas");
+}
+
 bool expect_akaze_profile_changes_require_regeneration(const fs::path& tmpdir) {
   constexpr const char* kProfileA = R"({
     "left_uniforms":{"width":7680,"height":4320,"fx":4975.75,"fy":4983.25,"cx":3824.5,"cy":2173.5,"d":[0.217,0.103,0.205,0.112]},
@@ -5107,6 +5189,10 @@ int main() {
 
   if (!expect_mapping_algorithm_changes_require_regeneration(tmpdir)) {
     finish(tmpdir, 48);
+  }
+
+  if (!expect_staged_source_links_keep_camera_provenance(tmpdir)) {
+    finish(tmpdir, 71);
   }
 
   if (!expect_akaze_profile_changes_require_regeneration(tmpdir)) {
