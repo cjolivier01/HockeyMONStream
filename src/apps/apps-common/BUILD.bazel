@@ -578,6 +578,7 @@ exports_files(
         "deepstream_dsexample.h",
         "deepstream_dsfieldmask.cpp",
         "deepstream_dsfieldmask.h",
+        "deepstream_dsfieldmask_bin.cpp",
         "deepstream_gie.h",
         "deepstream_hmaudio_bin.cpp",
         "deepstream_hmstitcher_preview.cpp",
@@ -1066,7 +1067,9 @@ cc_test(
 
 # The sources that ask the table spell none of NVIDIA's answers out themselves.
 # On NVIDIA a place that named its factory again would launch as it did, since
-# the name is the same, so this reads the sources.
+# the name is the same, so this reads the sources. deepstream_dsfieldmask.cpp
+# asks the table nothing since the mask bin's builder left it, and is read all
+# the same: both backends compile it, and it is to name no factory of NVIDIA's.
 py_test(
     name = "factory_table_names_test",
     size = "small",
@@ -1078,6 +1081,7 @@ py_test(
         "$(location //src/libs/program:VideoConverter.h)",
         "--",
         "$(location deepstream_dsfieldmask.cpp)",
+        "$(location deepstream_dsfieldmask_bin.cpp)",
         "$(location deepstream_video_converter.cpp)",
         "$(location PlayerAnalyticsBin.cpp)",
         "$(locations //src/apps/hstream-cli:factory_table_askers)",
@@ -1087,6 +1091,7 @@ py_test(
         "PlayerAnalyticsBin.cpp",
         "deepstream_config.h",
         "deepstream_dsfieldmask.cpp",
+        "deepstream_dsfieldmask_bin.cpp",
         "deepstream_video_converter.cpp",
         "//src/apps/hstream-cli:factory_table_askers",
         "//src/libs/program:VideoConverter.h",
@@ -1176,6 +1181,7 @@ APPS_COMMON_BINS = [
 APPS_COMMON_NVIDIA = [
     "deepstream_c2d_msg.cpp",
     "deepstream_dsfieldmask.cpp",
+    "deepstream_dsfieldmask_bin.cpp",
     "deepstream_hm_bin_helpers.h",
     "deepstream_hmaudio_bin.cpp",
     "deepstream_hmstitcher_preview.cpp",
@@ -1665,6 +1671,21 @@ cc_test(
         ":gst_plugin_properties",
         "@gstreamer",
         "@yaml-cpp",
+    ], testonly = True),
+)
+
+# NVIDIA's mask bin, which the application's graph asks its backend for: the element the factory table
+# names, what it is given by name, how the bin hangs together, and the builder's words where it fails.
+# Stand-in elements; no plugin is loaded and nothing is started.
+cc_test(
+    name = "dsfieldmask_bin_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DsFieldMaskBinTest.cpp"],
+    deps = cuda_dependencies("dsfieldmask_bin_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
     ], testonly = True),
 )
 
