@@ -8,10 +8,13 @@
 // sound, for each way a configuration picks its sinks and for each way it ends without a bin.
 // Every element it makes is plain GStreamer's; the sinks' muxers and the source bin are stand-ins
 // of GStreamer's own, and the browser's sink is this repository's endpoint with no peer. Nothing
-// is started: no device, no file and no network is opened. A case is written down as its result
-// and, for the bin it made, each element with its factory, every property whose value is not a
-// newly made element's, and every pad with what it is linked to. Nothing in those lines is
-// GStreamer's own count or default, so they are the builder's. The golden file is those lines as the
+// is started: no device, no file and no network is opened. A case is written down as its result,
+// what the builder said while it worked and, for the bin it made, each element with its factory,
+// every property whose value is not a newly made element's, and every pad with what it is linked
+// to. Nothing in those lines is GStreamer's own count or default, or a build's or a run's own
+// number, so they are the builder's. A host that lacks a plugin is made here by taking the
+// plugin's factory out of the registry for one case, and an element that cannot be linked by
+// putting one without pads in a factory's place. The golden file is those lines as the
 // builder gave them while it still stood in deepstream_dsfieldmask.cpp: it was printed at the
 // commit before the builder moved, by this source with the builder's fourth argument written as
 // that commit takes it, so a difference here is a difference from the builder before the move.
@@ -23,14 +26,19 @@
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 
+#include <fcntl.h>
+#include <glib/gstdio.h>
 #include <gst/gst.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -64,6 +72,31 @@ static void recording_bin_class_init(RecordingBinClass* klass) {
   GST_ELEMENT_CLASS(klass)->change_state = recording_bin_change_state;
 }
 static void recording_bin_init(RecordingBin*) {}
+
+// An element without a pad: what a builder gets in a factory's place for a case, so that nothing
+// can be linked to it. A type of its own for each factory it stands in for: an element's class
+// remembers the one factory it was first registered with.
+static void padless_class_init(gpointer klass, gpointer) {
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(klass), "Padless", "Generic", "An element without pads", "hmaudio_bin_test");
+}
+static GType padless_type(const std::string& factory) {
+  std::string name = "HmAudioBinTestPadless";
+  for (const char c : factory) {
+    name += g_ascii_isalnum(c) ? c : '_';
+  }
+  if (const GType known = g_type_from_name(name.c_str())) {
+    return known;
+  }
+  return g_type_register_static_simple(
+      GST_TYPE_ELEMENT,
+      name.c_str(),
+      sizeof(GstElementClass),
+      padless_class_init,
+      sizeof(GstElement),
+      nullptr,
+      static_cast<GTypeFlags>(0));
+}
 
 namespace {
 
@@ -246,6 +279,154 @@ void Describe(GstElement* bin, std::ostream& out) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// What a builder says while it works.
+
+// A line as it is kept: without what a build or a run owns. A source line's number in the SDK's
+// message macros, an address, and the caps of the two elements a failed link names (their text is
+// GStreamer's, by version; whether there were any is the builder's) are taken out. A message of
+// GLib's own logging is kept as its domain and level alone: its text is the library's.
+std::string Plain(std::string line) {
+  static const std::regex glib(
+      R"(^\(.*:[0-9]+\): ([A-Za-z0-9_-]+-(CRITICAL|WARNING|ERROR|Message|INFO|DEBUG)) \*\*: .*$)");
+  static const std::regex line_number(R"(<([A-Za-z_][A-Za-z0-9_]*):[0-9]+>)");
+  static const std::regex address(R"(0x[0-9a-fA-F]+)");
+  static const std::regex link(R"((Failed to link '[^']*') \((none|.*)\) and ('[^']*') \((none|.*)\))");
+  while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+    line.pop_back();
+  }
+  std::smatch match;
+  if (std::regex_match(line, match, glib)) {
+    return "a message of " + match[1].str();
+  }
+  line = std::regex_replace(line, line_number, "<$1>");
+  line = std::regex_replace(line, address, "0x");
+  if (std::regex_search(line, match, link)) {
+    const std::string first = match[2].str() == "none" ? "none" : "caps";
+    const std::string second = match[4].str() == "none" ? "none" : "caps";
+    line = match.prefix().str() + match[1].str() + " (" + first + ") and " + match[3].str() + " (" + second + ")" +
+        match.suffix().str();
+  }
+  return line;
+}
+
+// Standard output and standard error, each turned into a file of the test's own from the
+// construction on. Stop() reads them back in order, puts them out again where they would have
+// gone, and gives the lines: "says ..." for standard output, then "warns ..." for standard error.
+class Heard {
+ public:
+  Heard() {
+    Start(STDOUT_FILENO, &out_);
+    Start(STDERR_FILENO, &err_);
+  }
+  ~Heard() {
+    Stop();
+  }
+  Heard(const Heard&) = delete;
+  Heard& operator=(const Heard&) = delete;
+
+  std::vector<std::string> Stop() {
+    std::vector<std::string> lines;
+    if (stopped_) {
+      return lines;
+    }
+    stopped_ = true;
+    Flush();
+    const std::string said = End(STDOUT_FILENO, &out_), warned = End(STDERR_FILENO, &err_);
+    for (const auto& [prefix, text] : {std::pair<const char*, const std::string&>{"says ", said}, {"warns ", warned}}) {
+      std::istringstream stream(text);
+      for (std::string line; std::getline(stream, line);) {
+        line = Plain(line);
+        if (!line.empty()) {
+          lines.push_back(prefix + line);
+        }
+      }
+    }
+    return lines;
+  }
+
+ private:
+  struct Stream {
+    int saved = -1;
+    int file = -1;
+  };
+  static void Flush() {
+    std::cout.flush();
+    std::cerr.flush();
+    fflush(nullptr);
+  }
+  static void Start(int fd, Stream* stream) {
+    Flush();
+    gchar* name = nullptr;
+    stream->file = g_file_open_tmp("hmaudio-bin-test-XXXXXX", &name, nullptr);
+    if (name) {
+      g_unlink(name);
+      g_free(name);
+    }
+    stream->saved = dup(fd);
+    if (stream->file < 0 || stream->saved < 0 || dup2(stream->file, fd) < 0) {
+      std::cerr << "cannot listen to descriptor " << fd << '\n';
+      std::exit(2);
+    }
+  }
+  static std::string End(int fd, Stream* stream) {
+    dup2(stream->saved, fd);
+    close(stream->saved);
+    std::string text;
+    char buffer[4096];
+    lseek(stream->file, 0, SEEK_SET);
+    for (ssize_t count; (count = read(stream->file, buffer, sizeof buffer)) > 0;) {
+      text.append(buffer, static_cast<size_t>(count));
+    }
+    close(stream->file);
+    if (!text.empty() && write(fd, text.data(), text.size()) < 0) {
+      // What was said is still in the lines.
+    }
+    return text;
+  }
+  Stream out_, err_;
+  bool stopped_ = false;
+};
+
+// A factory taken out of the registry for a while, as on a host that lacks its plugin; with
+// `padless`, an element without pads is made in its place under its name.
+class Without {
+ public:
+  explicit Without(const char* factory, bool padless = false)
+      : registry_(gst_registry_get()), feature_(gst_registry_lookup_feature(registry_, factory)), name_(factory) {
+    if (!feature_) {
+      std::cerr << "FAILED: no factory " << factory << " to take away\n";
+      ++failures;
+      return;
+    }
+    gst_registry_remove_feature(registry_, feature_);
+    if (padless) {
+      stand_in_ = gst_element_register(nullptr, factory, GST_RANK_NONE, padless_type(factory));
+    }
+  }
+  ~Without() {
+    if (!feature_) {
+      return;
+    }
+    if (stand_in_) {
+      // The stand-in's factory leaves the registry and is kept: the elements it made name it.
+      if (GstPluginFeature* mine = gst_registry_lookup_feature(registry_, name_.c_str())) {
+        gst_registry_remove_feature(registry_, mine);
+      }
+    }
+    gst_registry_add_feature(registry_, feature_);
+    gst_object_unref(feature_);
+  }
+  Without(const Without&) = delete;
+  Without& operator=(const Without&) = delete;
+
+ private:
+  GstRegistry* registry_;
+  GstPluginFeature* feature_;
+  std::string name_;
+  bool stand_in_ = false;
+};
+
+// ---------------------------------------------------------------------------------------------
 // A case's world: a pipeline, the sinks' configurations and record, the sources' record.
 
 GstStaticPadTemplate audio_pad_template =
@@ -361,13 +542,20 @@ struct World {
     g_strlcpy(audio.audio_location, "/no/such/directory/sound.mp4", sizeof(audio.audio_location));
   }
 
+  // The builder, heard from here until the case is written: what its callbacks say afterwards is
+  // the case's too.
   void Build() {
+    heard = std::make_unique<Heard>();
     built = create_hmaudio_bin(GST_BIN(pipeline), &audio, &bin, sources.get(), sink_configs.get(), sinks.get());
   }
 
-  void Write(const std::string& name, std::ostream& out) const {
+  void Write(const std::string& name, std::ostream& out) {
+    const std::vector<std::string> said = heard ? heard->Stop() : std::vector<std::string>();
     out << "case " << name << '\n';
     out << "result " << (built ? "TRUE" : "FALSE") << '\n';
+    for (const std::string& line : said) {
+      out << line << '\n';
+    }
     if (bin.bin) {
       Describe(bin.bin, out);
     } else {
@@ -384,6 +572,7 @@ struct World {
   NvDsHmAudioConfig audio{};
   NvDsHmAudioBin bin{};
   gboolean built{FALSE};
+  std::unique_ptr<Heard> heard;
 };
 
 void Environment(const char* muted, const char* batch_directory, const char* watch) {
@@ -759,6 +948,120 @@ void Graphs(std::ostream& out) {
     world.FakeSink(2);
     world.Build();
     world.Write("the second of three branches cannot be made", out);
+  }
+
+  // --- a sink whose own element takes no sound ---
+  {
+    World world("file-muxer-without-audio");
+    world.SourceWithTee();
+    world.Sink(0, NV_DS_SINK_ENCODE_FILE);
+    world.Branch(0).mux = world.Add("identity", "mux0");
+    world.Build();
+    world.Write("a file sink whose muxer takes no sound", out);
+  }
+  {
+    World world("rtmp-muxer-without-audio");
+    world.SourceWithTee();
+    world.NetworkSink(0, "rtmp://localhost/live/key");
+    world.Branch(0).rtppay_or_flvmux = world.Add("identity", "flvmux0");
+    world.Build();
+    world.Write("an RTMP sink whose muxer takes no sound", out);
+  }
+  {
+    World world("browser-sink-no-endpoint");
+    world.SourceWithTee();
+    world.Sink(0, NV_DS_SINK_WEBRTC);
+    world.Branch(0).sink = world.Add("identity", "no-endpoint");
+    world.Build();
+    world.Write("a browser's sink that is no endpoint", out);
+  }
+
+  // --- a host that lacks a plugin, and an element nothing links to ---
+  // Each factory the builders ask for, in a setting that makes its element: first taken out of
+  // the registry, then, for the elements of a sink's branch, with an element without pads in its
+  // place. The elements before the bin's tee are linked by the SDK's macro, which reads the pads
+  // of an element that would not link without asking whether it has any: no stand-in for those.
+  using Setting = std::function<void(World&)>;
+  const Setting tee_discard = [](World& world) {
+    world.SourceWithTee();
+    world.FakeSink(0);
+  };
+  const Setting tee_render = [](World& world) {
+    world.SourceWithTee();
+    world.RenderSink(0);
+  };
+  const Setting tee_file = [](World& world) {
+    world.SourceWithTee();
+    world.FileSink(0);
+  };
+  const Setting tee_rtsp = [](World& world) {
+    world.SourceWithTee();
+    world.NetworkSink(0, nullptr).encoder_config.udp_port = 5400;
+    world.Branch(0).rtppay_or_flvmux = world.Add("identity", "video-payloader");
+  };
+  const Setting tee_browser = [](World& world) {
+    world.SourceWithTee();
+    world.BrowserSink(0);
+  };
+  const Setting file_file = [](World& world) {
+    world.FileSource();
+    world.FileSink(0);
+  };
+  const Setting file_render = [](World& world) {
+    world.FileSource();
+    world.RenderSink(0);
+  };
+  const Setting file_watch = [](World& world) {
+    world.FileSource();
+    world.BrowserSink(0).encoder_config.watch_max_age_ms = 750;
+  };
+  const Setting device_discard = [](World& world) { world.FakeSink(0); };
+  struct Asked {
+    const char* factory;
+    const char* setting_name;
+    const Setting* setting;
+    bool watch;
+    bool of_a_branch;
+  };
+  const Asked asked[] = {
+      {"audioconvert", "the source's tee into the discard sink", &tee_discard, false, false},
+      {"audioresample", "the source's tee into the discard sink", &tee_discard, false, false},
+      {"queue", "the source's tee into the discard sink", &tee_discard, false, false},
+      {"tee", "the source's tee into the discard sink", &tee_discard, false, false},
+      {"fakesink", "the source's tee into the discard sink", &tee_discard, false, true},
+      {"volume", "the source's tee into the local monitor", &tee_render, false, true},
+      {"alsasink", "the source's tee into the local monitor", &tee_render, false, true},
+      {"voaacenc", "the source's tee into a file", &tee_file, false, true},
+      {"aacparse", "the source's tee into a file", &tee_file, false, true},
+      {"capsfilter", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
+      {"rtpL16pay", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
+      {"udpsink", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
+      {"opusenc", "the source's tee into a browser's sink", &tee_browser, false, true},
+      {"rtpopuspay", "the source's tee into a browser's sink", &tee_browser, false, true},
+      {"filesrc", "a file's sound into a file", &file_file, false, false},
+      {"qtdemux", "a file's sound into a file", &file_file, false, false},
+      {"decodebin", "a file's sound for the local monitor", &file_render, false, false},
+      {"avdec_aac", "a file's sound for a batch viewer's browser", &file_watch, true, true},
+      {"alsasrc", "a device's sound into the discard sink", &device_discard, false, false},
+  };
+  for (const bool padless : {false, true}) {
+    for (const Asked& one : asked) {
+      if (padless && !one.of_a_branch) {
+        continue;
+      }
+      Environment(nullptr, nullptr, one.watch ? "1" : nullptr);
+      World world(std::string(padless ? "padless-" : "without-") + one.factory);
+      (*one.setting)(world);
+      {
+        Without without(one.factory, padless);
+        world.Build();
+      }
+      world.Write(
+          std::string(padless ? "nothing links to the element of " : "a host without ") + one.factory + ": " +
+              one.setting_name,
+          out);
+      Environment(nullptr, nullptr, nullptr);
+    }
   }
 }
 
