@@ -3393,9 +3393,12 @@ source of the application.
    text and reads the page's copy, and a file with anything else is refused
    before anything starts. A file is written in a small part of YAML, which
    the tool reads from the parser's events: an anchor, an alias, a merge
-   key, a tag or another spelling of a flag or a number is refused in one
-   line, with its line and column, before it is followed or built, and
-   everything in a file has a bound. A session's arguments are a list of
+   key, a tag, another spelling of a flag or a number, a key written
+   `? key` or a value on the line after its key is refused in one line,
+   with its line and column, before it is followed or built, and everything
+   in a file has a bound. One function compiles every pattern the tool is
+   given, and refuses in one line what Python's compiler raises or warns
+   of. A session's arguments are a list of
    options the tool holds by name, none of which takes a path, and three
    launch preferences; every spelling of the game's option and every other
    option is refused.
@@ -3421,12 +3424,16 @@ source of the application.
    in a session of its own, and in a desktop launch an application that
    refuses SIGTERM or was stopped. A guard signals a process only if it
    holds the recording's mark or is in the application's process group, and
-   started no earlier than the guard itself. What a recorder killed
-   together with its guard can leave all the same, the next recording names
-   and refuses to record beside. A helper that the application gives a
-   session and an environment of its own carries neither the mark nor the
-   group: a killed recorder leaves it, and the next recording does not name
-   it.
+   started no earlier than the guard itself. Every signal leaves the tool
+   through one function, and a list of a recording's processes only says
+   where to look: the function reads of its target that it is the
+   recording's and no older than the guard, and refuses a number that can
+   be no recording's, the tool's own process and its parent among them.
+   What a recorder killed together with its guard can leave all the same,
+   the next recording names and refuses to record beside. A helper that the
+   application gives a session and an environment of its own carries
+   neither the mark nor the group: a killed recorder leaves it, and the
+   next recording does not name it.
 2. The sessions, one file each: `bounded-run`, `archive`, `keys` (`q`, `p`
    and `r`, each at its byte), `clean`, `backend`, `version`,
    `runtime-info`, `low-memory`, `seek`, `mute`, `source-error`,
@@ -3478,9 +3485,11 @@ source of the application.
    the table knows or one that ended as a base recording did; 1 when two
    differ, a head stopped in a way of its own, or a side has nothing that
    ran to its end; and 2 for what the table does not classify, for a
-   recording that names no session file, and for a session whose recordings
-   were made under two session files or by recorders of two formats: a
-   recording names its session file by the file's hash. It says
+   recording that cannot be read or names no session file, and for a
+   session whose recordings were made under two session files or by
+   recorders of two formats: a recording names its session file by the
+   file's hash. An error of the tool's own that it did not foresee is one
+   line and status 70, whatever it was asked for. It says
    where two recordings part: the section, the record before, and the lines
    of the two outputs. A recording that did not run to its end is never
    compared and never "equal": it is named with its end and the step it
@@ -3511,8 +3520,8 @@ printed by one side only. The base and the head are recorded under the same
 session files: after any edit of a session file both are recorded again. A
 unit that touches a Jetson path also records on the Jetson the sessions that
 host runs. A unit that records the desktop sessions records its base under
-a window first: the recorder as it is has run under a window on the Jetson
-alone.
+a window first: no recorder since round 4's has run under a window, and
+that one on the Jetson alone.
 
 **A recording that did not run to its end** is set aside on both sides,
 counted and reported: base N of M, head N of M. For every session but one
@@ -3579,8 +3588,9 @@ recordings of the three desktop sessions are round 1's, made by the first
 recorder, of `desktop-play` as it was before it waited for progress after
 its seek. No edit recorded since has a recording with a window there, and
 `desktop-stitched` and `desktop-camera` compared equal under each of the
-four edits that were recorded with one. The recorder as it is has run under
-a window on the Jetson alone. Units 13, 15, 17 and 18 record the desktop
+four edits that were recorded with one. No recorder since round 4's has run
+under a window, and that one on the Jetson alone; the recorder as it is has
+recorded `keys` on the RTX 4090. Units 13, 15, 17 and 18 record the desktop
 sessions, and each starts with its own base under a window. Unit 14 has no
 Jetson session.
 
@@ -3642,8 +3652,9 @@ among them. The thirteenth, `low-memory`, built an engine its seed did not
 hold in its first recording, and that launch then met the application's own
 watchdog and played nothing; with that engine in the seed, two more in
 another new directory are equal. The refusal's changed reason and the lost
-picture were recorded again at that master and caught, and `keys` twice
-more with the tool as it is, equal to the round's two. On the Jetson, two
+picture were recorded again at that master and caught, and `keys` six
+times more as the tool changed, the last two with the tool as it is, each
+two equal to the round's two. On the Jetson, two
 recordings each of `keys`, `seek` and `desktop-play`: equal but for the
 first of `keys`, which built an engine in the same way, and two more of
 `keys` with the seed whole, equal.
