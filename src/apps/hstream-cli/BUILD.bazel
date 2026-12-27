@@ -80,6 +80,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/scoreboard:paused_layout_frame",
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/scoreboard:source_segment_clock",
+    "//src/libs/scoreboard:game_timeline",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
     "//src/libs/media:clip_frames",
@@ -114,6 +115,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/program:preview_overlay_runtime",
     "//src/libs/common:config_layers",
     "//src/libs/tracking:program_camera_mapping",
+    "//src/libs/tracking:look_ahead_camera",
     "//src/libs/publication",
     "//src/libs/stitching:auto_input_lens",
     "//src/apps/apps-common:async_inference_seek_recovery",
@@ -662,6 +664,18 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The scoreboard timeline the application keeps for a run: the readings taken off the bus on the contexts it
+# makes, the file a run that ended well writes and its registration for publication. Stand-in elements, no GPU.
+cc_test(
+    name = "pipeline_scoreboard_timeline_test",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineScoreboardTimelineTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 cc_library(
     name = "pipeline_application_test_library",
     tags = ["nvidia-only"],
@@ -860,6 +874,63 @@ cc_test(
         "PipelineRuntimeEnvironmentTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
+)
+
+# NVIDIA's side of the start-up, with the helpers it calls, started as a launch from a made-up Bazel output
+# tree: no GPU and no GStreamer. Linked statically so that the copy the test makes of itself runs there.
+cc_test(
+    name = "application_startup_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "ApplicationStartup.h",
+        "ApplicationStartupTest.cpp",
+        "DeepStreamApplicationStartup.cpp",
+        "InputPoll.h",
+        "PipelineRuntimeEnvironment.cpp",
+        "PipelineRuntimeEnvironment.h",
+        "PipelineRuntimePaths.cpp",
+        "PipelineRuntimePaths.h",
+        "RunningExecutablePath.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    linkstatic = True,
+    deps = [
+        "//src/libs/common:utils_base",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@gstreamer",
+    ],
+)
+
+# The built hstream-cli, launched in trees the test makes: the two sides of the start-up's seam together.
+# It needs no GPU, builds no pipeline and opens no game. Where a host has an NVIDIA device, the first launch
+# that reaches GStreamer opens it for a moment: the plugin scanner loads DeepStream's plugins.
+py_test(
+    name = "application_launch_test",
+    size = "medium",
+    srcs = ["ApplicationLaunchTest.py"],
+    main = "ApplicationLaunchTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The limit as a length in the application's own file, with a side of the seam whose limit is not whole
+# seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
+# the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
+# that is not whole seconds.
+cc_test(
+    name = "application_limit_length_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationLimitLengthTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
 )
 
 cc_test(
@@ -1395,7 +1466,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["ConfiguratorScoreboardTest.cpp", "configurator.cpp"] + glob(["*.h"]),
     copts = HSTREAM_CLI_COPTS,
-    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    data = ["//configs:baseline.yaml", "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = cuda_dependencies("configurator_scoreboard_test", HSTREAM_CLI_DEPS + [
         "//src/gst-plugins/testutils:gst_plugin_test_harness",

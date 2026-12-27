@@ -118,7 +118,7 @@ that qualifies:
 1. `HSTREAM_RUNTIME_CACHE_DIR`, the launch's runtime cache: the directory a
    supervisor gave the run, or the one the desktop or the NVIDIA `hstream-cli`
    chose for the launch and exported (`select_runtime_cache_root` in
-   `PipelineApp.cpp`). An ordinary launch chooses `~/.hstream`
+   `DeepStreamApplicationStartup.cpp`). An ordinary launch chooses `~/.hstream`
    (`docs/user-storage.md`), which qualifies when the home is on local disk.
    The AMD `hstream-cli` exports none, so it has this candidate only when its
    launcher set it.

@@ -11,6 +11,7 @@
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/DetectionSnapshotMeta.h"
+#include "hstream/src/libs/common/PlannedCameraMeta.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 namespace {
@@ -108,6 +109,12 @@ struct State {
     frame->bInferDone = sample->inferred;
     if (!tracks && !hm::detection_snapshot::add_meta(batch, component_id))
       return absl::ResourceExhaustedError("Cannot preserve historical detector metadata");
+    // A recording whose camera was planned gives each frame its Program frame, for the play tracker downstream.
+    // The plan is in the recording's stitched pixels, which ConfigureClock held to this frame's source size.
+    if (tracks && sample->camera &&
+        !hm::planned_camera::add_meta(
+            batch, frame, {sample->camera->left, sample->camera->top, sample->camera->width, sample->camera->height}))
+      return absl::ResourceExhaustedError("Cannot attach the planned camera to its frame");
     return absl::OkStatus();
   }
 };
