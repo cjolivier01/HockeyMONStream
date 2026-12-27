@@ -7088,12 +7088,16 @@ In the application's file, 69 on 33 lines:
 - *The rotation's transaction and record* (8; `:2222`, `:2231`, `:2316` to
   `:2320`, `:2335`). The transaction that the capability makes for a
   rotation, the operation that its callback asks the session for, and the
-  fields of its record, `HSTREAM_WEB_ROTATION_CONTROLS`: the capability's
+  fields of its record, `HSTREAM_WEB_ROTATION_CONTROLS`. The transaction is
+  made, and the record printed, only where the stage has a stitcher's
+  element: in the capability's case, which has no graph, neither is, and the
   case reads the records of the drawing, the camera controls and the
-  scoreboard, and not the rotation's, which is printed only where a stitcher
-  stands. One more is a field of the scoreboard's request that its record
-  does not hold. Each recording of `browser-preview` holds the rotation's
-  record, equal at both sides; a rotation asks the callback in none.
+  scoreboard. To read the rotation's a case would need a stand-in for the
+  stitcher's element, as the scoreboard's case has one for the cropper, and
+  none has one. One more is a field of the scoreboard's request that its
+  record does not hold. Each recording of `browser-preview` holds the
+  rotation's record, equal at both sides; a rotation asks the callback in
+  none.
 - *The progress record* (7; `:5068`). `perf_cb` prints `HSTREAM_PROGRESS`
   for a desktop or a browser's session once a measurement interval of a
   running pipeline. The recordings hold the record at both sides.
@@ -7231,8 +7235,15 @@ linked program, the layouts, the command lines, the target kinds, the ROCm
 test set, the CUDA suite and the unit's tests at both, and what follows
 gives the pair on master unless it says otherwise; the Jetson's recordings
 at the pair on master; the reference run, the sessions, the teardowns, the
-count under the debugger, the three manual hardware tests and the single
-edits at the pair before the merge.
+count under the debugger and the three manual hardware tests at the pair
+before the merge. The single edits ran at commits that change tests alone,
+where the two files they edit are the blobs the lists were made of: the
+script's list at `1d13f8683` and `c5b40c249` and the list by hand at
+`1d13f8683` and `6089818af`, before the first merge; and the 170 of the
+script's that had passed every test once more at `e56155088`, after it, with
+a second list by hand. None ran at the second merge, where `PipelineApp.cpp`
+holds master's change too: the 379 as a whole ran before the first merge
+alone.
 
 What carries those to the pair on master: the objects of `PipelineApp.cpp`
 and `WebPreviewSession.cpp` in the three targets that compile them are the
@@ -7640,19 +7651,20 @@ merge is measured by:
   the same bytes before the merge and after: `WebPreviewSession.o` in the
   three targets that compile it, 4 of 4, and the header's test's. The two
   NVIDIA-only tests and the seek admission's include `PipelineApp.h` and are
-  compiled against master's now. `PipelineApp.o` is compared by symbol,
-  master against the merge, as the pair on master was. Unoptimised, 65 of
-  14,142 functions differ, by class calls 19, edited 1, names 3, owner 4,
-  session 38: which is class for class the count of the pair on master.
-  Optimised, in `ripper`'s build, 80 of 1,207 differ. The classes the unit's
-  change is in are what they were: 24 that call the session, 2 of
-  `prepare_web_preview`, 3 of the constructor and destructor, 37 of NVIDIA's
-  session and the painter, 4,175 to 4,228 bytes. Of the unedited functions
-  that GCC compiles otherwise there are 13 symbols where there were 10:
-  `check_for_interrupt`, `inspect_pipeline_graph_runtime` with those of
-  before, the two that `monster`'s build of the pair on master had as well,
-  and one more symbol of the lambda; `perf_cb` is the same instructions at
-  this master. None of them runs for a frame.
+  compiled against master's now. Master against the merge, the two objects
+  of `hstream-cli`, `PipelineApp.o` and `WebPreviewSession.o`, are compared
+  by symbol as at the pair on master, and each count is of the two together.
+  Unoptimised, 65 of their 14,142 functions differ, by class calls 19,
+  edited 1, names 3, owner 4, session 38: which is class for class the count
+  of the pair on master. Optimised, in `ripper`'s build, 80 of 1,207 differ.
+  The classes the unit's change is in are what they were: 24 that call the
+  session, 2 of `prepare_web_preview`, 3 of the constructor and destructor,
+  37 of NVIDIA's session and the painter, 4,175 to 4,228 bytes. Of the
+  unedited functions that GCC compiles otherwise there are 13 symbols where
+  there were 10: `check_for_interrupt`, `inspect_pipeline_graph_runtime`
+  with those of before, the two that `monster`'s build of the pair on master
+  had as well, and one more symbol of the lambda; `perf_cb` is the same
+  instructions at this master. None of them runs for a frame.
 - *Command lines.* 2,610 compile command lines of the x86-64 build are
   identical at both, and 2,210 of the ROCm build.
 - *The tests.* In the x86-64 root the unit's three,
