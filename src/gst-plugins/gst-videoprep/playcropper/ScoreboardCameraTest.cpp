@@ -115,10 +115,15 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     hm::scoreboard::PausedLayoutFrame::SetRecordingOrigin(element, time);
   }
 
-  void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal, std::string home = "JETS") {
+  // `keep`: the run keeps its readings, and the cropper posts each one through `Element`.
+  void ReadScore(
+      hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal,
+      std::string home = "JETS",
+      bool keep = false) {
     const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
         "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
     hm::scoreboard::ReadingSettings settings{mode, profile, 10, false, std::nullopt};
+    settings.record_timeline = keep;
     if (mode == hm::scoreboard::DisplayMode::kGenerated || mode == hm::scoreboard::DisplayMode::kBoth)
       settings.teams = hm::scoreboard::Teams{{std::move(home), 0x30ff20}, {"Oaks", 0xfbdb20}};
     const auto value = hm::program::EncodeReadingProperty(settings);
@@ -126,6 +131,9 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   }
   const hm::scoreboard::Observation* Latest() const {
     return scoreboard_reader_->latest();
+  }
+  void Element(GstElement* element) {
+    m_element = GST_BASE_TRANSFORM(element);
   }
 
   std::pair<int, int> RealExtent() const {
@@ -540,7 +548,15 @@ void CheckMixedOverlay(
     Check(hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, 320, 192), "Stitcher setup failed");
     std::unique_ptr<GstElement, decltype(&gst_object_unref)> clock_element(gst_pipeline_new(nullptr), gst_object_unref);
     Cropper cropper(stream);
-    cropper.ReadScore();
+    // The run keeps its readings: the board's own camera is read on another path than the panorama, and posts
+    // each reading it publishes like that one.
+    std::unique_ptr<GstElement, decltype(&gst_object_unref)> poster(
+        gst_element_factory_make("identity", nullptr), gst_object_unref);
+    Check(poster != nullptr, "Could not make an element to post through");
+    std::unique_ptr<GstBus, decltype(&gst_object_unref)> posted(gst_bus_new(), gst_object_unref);
+    gst_element_set_bus(poster.get(), posted.get());
+    cropper.Element(poster.get());
+    cropper.ReadScore(hm::scoreboard::DisplayMode::kReal, "JETS", true);
     Check(cropper.SetProperty({"scoreboard-camera", Encoded(prepared)}), "Camera property rejected");
     const auto plan = Take(
         hm::scoreboard::MakePlan(
@@ -644,6 +660,14 @@ void CheckMixedOverlay(
         }
       }
     }
+    size_t readings = 0;
+    while (GstMessage* message = gst_bus_pop_filtered(posted.get(), GST_MESSAGE_ELEMENT)) {
+      const GstStructure* structure = gst_message_get_structure(message);
+      readings += structure && gst_structure_has_name(structure, "hstream-scoreboard-reading");
+      gst_message_unref(message);
+    }
+    Check(readings > 0, "The scoreboard camera's reader posted none of the readings a run keeps");
+    gst_element_set_bus(poster.get(), nullptr);
   }
 }
 } // namespace

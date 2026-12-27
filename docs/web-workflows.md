@@ -612,6 +612,21 @@ completion metadata. No video is copied, decoded or mapped to the CPU for this
 description. Active readers retain the source's cleanup exclusion until the
 supervisor retires them.
 
+`highlight-scoreboard-goals` (`highlight-scoreboard-goals-v1`) returns the
+desktop's clips for the goals of a run's scoreboard timeline, for the browser's
+Highlights to merge. Its payload names the timeline, which the service stages
+inside the request's workspace from the run's published `scoreboard` artifact,
+the archive's game and, where the service knows it, its start, and the earliest
+time a clip may begin. It shares `HighlightEvents` with Qt: a file whose header
+names another game or another start is refused, the lengths come from
+`hstream_ui.highlights`, and the team names from the request's game or else
+from the baseline, whose missing names fail the operation. A timeline outside
+the request's workspace is refused. It reads that file and the game's
+configuration, and no archive. Each clip carries its event's id, for a page to
+merge by and to remember a removed clip with, as the desktop does; HockeyMONWeb's
+companion change is that page. The receipt of a managed run names the timeline with kind `scoreboard`:
+it is none of the run's videos and has no sidecar.
+
 `calibration-view-rotation-stage` is an internal prelaunch operation advertised
 by `calibration-view-rotation-stage-v1`. Its payload contains the private copy's
 exact `source_generation` and finite `post_stitch_rotate_degrees`. It locks the

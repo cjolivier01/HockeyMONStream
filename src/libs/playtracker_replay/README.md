@@ -52,6 +52,9 @@ The guide's independent `rink_camera_guide` target also serves optional native
 Program framing. Database `program` cameras retain actual adjusted output, with
 `program-native` providing the native trajectory for parity checks. Original and
 baseline therefore intentionally differ when the recorded run used the guide.
+The same holds for a run that showed a camera planned over a recording
+(`docs/look-ahead-camera.md`): its `program` rows are the planned frames and
+`program-native` the follower's. Trials recompute the follower; none plans.
 
 `SaveTrial` writes a YAML descriptor containing the checkpoint, base state,
 recording manifest, exact selected inputs, trial overrides/results, and the

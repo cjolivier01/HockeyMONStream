@@ -235,16 +235,21 @@ For the focused Drawing/source-seek regression, use
 framing, mini-map and diagnostic overlays, opens the visible Players controls,
 records the five Drawing controls and their acknowledged request generations,
 applies masks 0 then 31, and verifies that a paused Pose edit remains a draft
-until Resume applies mask 29. While Program renders, the window leaves the
-Players page a pane shorter than its Drawing group: 126 px for five boxes that
-span 162 px, at the bottom of a page of about 1,800 px. The page scrolls, as
-Runtime and Detection do, and no position shows all five boxes, which this
-mode used to require before its first click. It now brings each box into view
-with the page's own scroll bar, a line at a time (`ScrollAreaReveal.h`),
-requires it to be fully visible and enabled then, and reports the pane's
-height and the key presses it took as `drawing-pane`.
-`player_analytics_controls_test` reaches the same five boxes in a pane of that
-height without a GPU. It returns from a source-only seek to Stitched
+until Resume applies mask 29. The Players page is wider than the pane the
+Program Controls drawer leaves it: on the test's display, with the window
+1480 px wide, the page is 571 px in a pane of 305 by 373 px. The form gives
+each Drawing box a whole row of the page, 529 px, so the end of the row, which
+is empty, lies beyond the pane's edge and the page scrolls sideways. This mode
+used to require a box's whole rectangle in view, which no scroll position
+gives, and stopped at the first box. It now judges what an operator reads and
+presses of a box, its indicator and its label (`checkbox_face` in
+`ScrollAreaReveal.h`): it brings that into view with the pane's own scroll
+bars, down the page and across it, a line at a time, requires the box enabled,
+clicks the indicator, and reports the pane's and the page's sizes and the key
+presses it took as `drawing-pane`. Idle, the same pane is 126 px high and
+shows the five boxes a few at a time. `player_analytics_controls_test` reaches
+the five boxes in panes of both sizes without a GPU, and from the far side of
+the page. It returns from a source-only seek to Stitched
 and requires two advancing, different images, then ordinary Stop and process
 retirement. It rejects synthetic fixture preparation and the unrelated live
 camera-tuning/Reset mode. It does not qualify tone effects by itself.
