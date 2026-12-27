@@ -9,10 +9,11 @@
 // and sends its windows the events a keyboard, a pointer and a window manager would.
 //
 // What is held: that a display is opened where a render sink takes a window; the window a context gets, made
-// or the launch's own; the event thread's start with the first window made and its end with the stage; what
-// P, R and Q do, with a seek that forbids a pause; a click on a tile, on no tile, and the other button; the
-// window manager's request to close; the message that ends the thread alone; events that arrive while the
-// graph is being replaced; and that the stage's end destroys the windows it made, and no other.
+// or the launch's own; the event thread's start with the first window made, its end with the stage, and that
+// the stage's end waits for it; what P, R and Q do, with a seek that forbids a pause; a click on a tile, on
+// no tile, and the other button; the window manager's request to close; the message that ends the thread
+// alone; events that arrive while the graph is being replaced; and that the stage's end destroys the windows
+// it made, and no other.
 //
 // Manual: it needs Xvfb on the host and fails without. Where the test cannot start a server of its own (in
 // a container whose X socket directory is read-only), HSTREAM_TEST_DISPLAY names a display to use instead:
@@ -290,17 +291,36 @@ GstState state_of(GstElement* pipeline) {
   return state;
 }
 
-// How many threads the process has. The event thread is told by the count going up by one around the call
-// that starts it and down by one around the call that joins it: its name is longer than the fifteen
-// characters a thread may be given, so the kernel never has it.
-int threads() {
-  int count = 0;
+// The process's threads, by the kernel's numbers. The event thread's name is longer than the fifteen
+// characters a thread may be given, so the kernel never has it: the thread is told by being the one thread
+// more around the call that starts it, and from then on by its number.
+std::set<int> tasks() {
+  std::set<int> found;
   std::error_code error;
-  for (const auto& entry : fs::directory_iterator("/proc/self/task", error)) {
-    (void)entry;
-    ++count;
+  for (const auto& entry : fs::directory_iterator("/proc/self/task", error))
+    found.insert(std::atoi(entry.path().filename().c_str()));
+  return found;
+}
+
+int threads() {
+  return static_cast<int>(tasks().size());
+}
+
+// The one thread the process has now and had not in `before`; 0 unless there is exactly one.
+int started_since(const std::set<int>& before) {
+  int started = 0, count = 0;
+  for (const int task : tasks()) {
+    if (!before.count(task)) {
+      started = task;
+      ++count;
+    }
   }
-  return count;
+  return count == 1 ? started : 0;
+}
+
+bool runs(int task) {
+  std::error_code error;
+  return task != 0 && fs::exists("/proc/self/task/" + std::to_string(task), error);
 }
 
 // The server the test starts, and the test's own connection to it.
@@ -629,6 +649,7 @@ void one_window_and_its_keys(const fs::path& games) {
   expect(threads() == at_first, name + ": opening the display starts no thread");
   if (!opened.ok())
     return;
+  const std::set<int> before = tasks();
   owner.preview->MakeWindows(contexts, 0, windows, owned);
   expect(windows.size() == 1 && windows.count(0) == 1 && windows[0] != 0, name + ": the context has a window");
   const Window window = windows[0];
@@ -661,6 +682,7 @@ void one_window_and_its_keys(const fs::path& games) {
   expect(
       until([&] { return threads() == at_first + 1; }),
       name + ": the first window made starts one thread, the event thread: " + std::to_string(threads() - at_first));
+  const int event_thread = started_since(before);
 
   // R resumes every pipeline of the stage, P pauses them.
   gst_element_set_state(stage->pipeline, GST_STATE_PAUSED);
@@ -685,13 +707,13 @@ void one_window_and_its_keys(const fs::path& games) {
 
   // The stage's end: the window is destroyed, its entry zeroed, the thread gone. (A stage ends once the
   // application has been asked to end; the test says so again, so that a step that failed above cannot
-  // leave the thread running under the join.)
+  // leave the thread running under the join. Q has ended the thread already or is about to: that the end
+  // waits for a thread is the last case's.)
   owner.quit = TRUE;
-  const int running = threads();
   owner.preview->EndWindows(4, owned);
   expect(
-      threads() == running - 1,
-      name + ": the event thread has ended when the stage's end returns: " + std::to_string(threads() - running));
+      event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
+      name + ": the event thread is gone once the stage has ended");
   expect(windows.size() == 1 && windows[0] == 0, name + ": the stage's window is zeroed");
   expect(until([&] { return !on_root(window); }), name + ": the window the stage made is destroyed");
   owner.main_loop = nullptr;
@@ -741,6 +763,7 @@ void the_launchs_window_and_a_made_one(const fs::path& games) {
     g_usleep(100000);
     expect(threads() == at_first, name + ": the launch's window starts no event thread");
 
+    const std::set<int> before = tasks();
     owner.preview->MakeWindows(contexts, 1, windows, owned);
     expect(
         windows.size() == 2 && windows[1] != 0 && windows[1] != launch,
@@ -754,6 +777,7 @@ void the_launchs_window_and_a_made_one(const fs::path& games) {
         name + ": the second window has the tiles' size: " + described(seen));
     expect(seen.title == "DeepStream-1", name + ": its title carries the context's number: " + described(seen));
     expect(until([&] { return threads() == at_first + 1; }), name + ": the window made starts the event thread");
+    const int event_thread = started_since(before);
     expect(take_printed().empty(), name + ": a window made is not said");
 
     // The window manager asks the window to close: the application ends, and a scan of players is interrupted.
@@ -763,9 +787,10 @@ void the_launchs_window_and_a_made_one(const fs::path& games) {
     expect(owner.player_scan_interrupted == TRUE, name + ": and interrupts the scan of players");
 
     owner.quit = TRUE;
-    const int running = threads();
     owner.preview->EndWindows(0, owned);
-    expect(threads() == running - 1, name + ": the event thread has ended when the stage's end returns");
+    expect(
+        event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
+        name + ": the event thread is gone once the stage has ended");
     expect(windows.size() == 2 && windows[0] == 0 && windows[1] == 0, name + ": both entries are zeroed");
     expect(until([&] { return !on_root(made); }), name + ": the window the stage made is destroyed");
     expect(on_root(launch), name + ": the launch's window is left");
@@ -812,6 +837,7 @@ void tiles_and_what_is_dropped(const fs::path& games) {
   expect(opened.ok(), name + ": the display opens: " + opened.ToString());
   if (opened.ok()) {
     const int at_first = threads();
+    const std::set<int> before = tasks();
     owner.preview->MakeWindows(contexts, 0, windows, owned);
     const Window window = windows.count(0) ? windows[0] : 0;
     const Seen seen = see(window);
@@ -824,6 +850,7 @@ void tiles_and_what_is_dropped(const fs::path& games) {
         name + ": with tiles the window asks for the events the mask " + std::to_string(ButtonPress | KeyRelease) +
             " names: " + described(seen));
     expect(until([&] { return threads() == at_first + 1; }), name + ": the event thread runs");
+    const int event_thread = started_since(before);
 
     // The first button on the right tile of the upper row: source 1. On the left tile of the lower row: 2.
     send_button(window, Button1, 300, 50);
@@ -879,10 +906,13 @@ void tiles_and_what_is_dropped(const fs::path& games) {
     expect(owner.quit == TRUE, name + ": the message asks the application to end");
     expect(owner.player_scan_interrupted == 0, name + ": and interrupts no scan");
 
+    // The message has ended the thread by itself, with no stage ending: the stage's end then joins a thread
+    // that has returned.
+    expect(
+        event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
+        name + ": the message ends the event thread");
     owner.quit = TRUE;
-    const int running = threads();
     owner.preview->EndWindows(2, owned);
-    expect(threads() == running - 1, name + ": the event thread has ended when the stage's end returns");
     expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");
     expect(on_root(other), name + ": a window of another client's is left");
   }
@@ -918,6 +948,7 @@ void one_tile(const fs::path& games) {
   if (!opened.ok())
     return;
   const int at_first = threads();
+  const std::set<int> before = tasks();
   owner.preview->MakeWindows(contexts, 0, windows, owned);
   const Window window = windows.count(0) ? windows[0] : 0;
   const Seen seen = see(window);
@@ -930,6 +961,7 @@ void one_tile(const fs::path& games) {
       name + ": one tile of one asks for the events the mask " + std::to_string(KeyPress) +
           " names: " + described(seen));
   expect(until([&] { return threads() == at_first + 1; }), name + ": the event thread runs");
+  const int event_thread = started_since(before);
   // No main loop: Q still asks the application to end.
   XEvent event;
   std::memset(&event, 0, sizeof event);
@@ -943,10 +975,53 @@ void one_tile(const fs::path& games) {
   XFlush(check);
   expect(until([&] { return owner.quit == TRUE; }), name + ": Q asks the application to end where it has no main loop");
   owner.quit = TRUE;
-  const int running = threads();
   owner.preview->EndWindows(0, owned);
-  expect(threads() == running - 1, name + ": the event thread has ended when the stage's end returns");
+  expect(
+      event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
+      name + ": the event thread is gone once the stage has ended");
   expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");
+}
+
+// The stage's end waits for the event thread. Nothing has asked the application to end when the end begins;
+// a thread of the test's asks 600 ms later. The end returns only then, with the event thread gone.
+void the_end_waits_for_the_thread(const fs::path& games) {
+  const std::string name = "the end";
+  auto stage = make_stage(games);
+  HmApp& app = *stage->context;
+  app.config.sink_bin_sub_bin_config[0].render_config.width = 200;
+  app.config.sink_bin_sub_bin_config[0].render_config.height = 100;
+  Owner owner;
+  const Contexts contexts = {stage->context};
+  owner.current_stage = 1;
+  owner.stage_app_contexts[1] = contexts;
+  std::map<int, guintptr>& windows = owner.stage_windows[1];
+  auto owned = std::make_shared<std::set<guintptr>>();
+  const absl::Status opened = owner.preview->OpenWindows(contexts);
+  expect(opened.ok(), name + ": the display opens: " + opened.ToString());
+  if (!opened.ok())
+    return;
+  const std::set<int> before = tasks();
+  owner.preview->MakeWindows(contexts, 0, windows, owned);
+  const Window window = windows.count(0) ? windows[0] : 0;
+  int event_thread = 0;
+  expect(until([&] { return (event_thread = started_since(before)) != 0; }), name + ": the event thread runs");
+  const auto began = std::chrono::steady_clock::now();
+  std::thread asks([&] {
+    g_usleep(600000);
+    owner.quit = TRUE;
+  });
+  owner.preview->EndWindows(1, owned);
+  const auto took =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+  asks.join();
+  expect(
+      took >= 550,
+      name + ": the stage's end waits until the event thread has been asked to end: " + std::to_string(took) + " ms");
+  expect(
+      event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
+      name + ": the event thread is gone once the stage has ended");
+  expect(windows.size() == 1 && windows[0] == 0, name + ": the stage's window is zeroed");
+  expect(until([&] { return !on_root(window); }), name + ": the window the stage made is destroyed");
 }
 
 void out_of_time(int) {
@@ -1013,6 +1088,7 @@ int main(int argc, char* argv[]) {
   the_launchs_window_and_a_made_one(games);
   tiles_and_what_is_dropped(games);
   one_tile(games);
+  the_end_waits_for_the_thread(games);
 
   g_set_print_handler(nullptr);
   end_server();
