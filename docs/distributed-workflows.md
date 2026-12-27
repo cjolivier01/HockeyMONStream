@@ -472,22 +472,24 @@ descendant is gone and not a poll interval later. Where a sandbox's system
 call filter refuses that wait, the guard sleeps the whole interval instead and
 reports the command at its next reading. A descendant being retired is
 still signalled once per interval, and at once when the signal changes.
-A request (a Pause, a Resume, an interrupt, a kill) is a byte the launcher
-writes into the receipt. It does not wait for the next reading either: the
-launcher wakes the guard it started with the signal that sleep ends on
-(`process_guard::Wake`), and the guard reads the receipt at once. Measured at
-the guard with the bundled interval of one second, a stop or a continue took
-effect 3 to 950 ms after it was written, 600 ms at the median, before; a
-desktop Resume was a second from the click to the first picture where the
-click fell just after a reading. Only the caller's own child is woken, and
-only while it is unreaped and running: the kernel is asked through a pidfd, so
-a number that has passed to a process that is not the caller's child is never
-signalled. A guard that
-another process launched, and one that sleeps the plain way, read the receipt
-at their next reading as before. The runtime worker wakes its tasks' guards
-the same way for `signal`, `retire-task`, `retire`, `finish` and an expired
-deadline; with the 20 ms the web service asks for that is at most 20 ms sooner,
-with the standalone workflow's interval up to the whole interval.
+A request (a Pause, a Resume, an interrupt, a termination, a kill) is a byte
+the launcher writes into the receipt. It does not wait for the next reading
+either: the launcher wakes the guard it started with the signal that sleep
+ends on (`process_guard::Wake`), and the guard reads the receipt at once.
+Measured at the guard with the bundled interval of one second, a stop or a
+continue took effect 3 to 950 ms after it was written, 600 ms at the median,
+before; a desktop Resume was a second from the click to the first picture
+where the click fell just after a reading. Only the caller's own child is
+woken, and only while it is unreaped and running: the kernel is asked through
+a pidfd, so a number that has passed to a process that is not the caller's
+child is never signalled. A guard that another process launched, and one that
+sleeps the plain way, read the receipt at their next reading as before. The
+runtime worker wakes its tasks' guards the same way: for `signal` and
+`retire-task`, for an expired deadline, and for every task when its session
+is retired (`retire`, `finish`, a cancellation, an error). With the 20 ms the
+web service asks for, that is at most 20 ms sooner. A standalone workflow's
+worker runs a batch and takes no commands: its deadline and its cancellation
+reach the task up to its whole interval sooner.
 A missing local supervisor or killed guard cannot prove
 that escaped children died, so ambiguous local shutdown retains ownership and capacity.
 Restoring accounting, the expected deployment, storage or controller is safer

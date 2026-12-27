@@ -629,7 +629,9 @@ way, with exit status 130. A runner that outlives the dialog's three seconds is 
 cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
 `--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
 that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
-either way from one run to the next. A row also reads Cancelled for a runner that ignored the interrupt, was
+either way from one run to the next, in runs made while the process guard acted on the kill within its one-second
+poll, mostly after the dialog's one look for the stop; a request now wakes the guard, and those runs have not
+been repeated since. A row also reads Cancelled for a runner that ignored the interrupt, was
 killed after the dialog's three seconds and was then confirmed stopped. The dialog's line for the candidate tells
 the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
 Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one). The mode requires the status of the
