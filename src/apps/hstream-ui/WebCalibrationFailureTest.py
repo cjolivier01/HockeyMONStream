@@ -63,7 +63,33 @@ def records(generation=1, context=None):
     )
 
 
-def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
+# What the runner printed, after its scope record, for a recording whose
+# cameras could not be synchronized: it ends in configuration, before its
+# context record and before any calibration stage.
+EARLY = (
+    b"Using persisted stitching calibration control-point limit 1500\n"
+    b"Using persisted stitching calibration frame count 4\n"
+    b"HSTREAM_TIMING scope=startup step=sync ms=120.4 detail=audio\n"
+    b"FAILED_PRECONDITION: Audio synchronization could not find a reliable match. "
+    b"Set each camera's source start to roughly the same event before retrying synchronization.\n"
+)
+
+
+def launch(pending):
+    return lambda value: value.update(launch={"calibration_pending": pending})
+
+
+def run(
+    binary,
+    root,
+    name,
+    log,
+    *,
+    alter=None,
+    prepare=None,
+    success=True,
+    invocation=INVOCATION,
+):
     directory = root / name
     directory.mkdir()
     (directory / "game").mkdir()
@@ -143,7 +169,7 @@ def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
         assert result == receipt["result"]
         assert result["binding"] == request["payload"]["binding"]
         assert result["log"] == request["payload"]["log"]
-        assert result["invocation"] == INVOCATION
+        assert result["invocation"] == invocation
         return result
     assert not (directory / "operation-data.json").exists()
     return None
@@ -152,6 +178,7 @@ def run(binary, root, name, log, *, alter=None, prepare=None, success=True):
 def test(binary, root):
     capabilities = json.loads(subprocess.check_output([str(binary), "--capabilities"]))
     assert "calibration-failure-diagnosis-v1" in capabilities["features"]
+    assert "calibration-failure-launch-v1" in capabilities["features"]
     assert "calibration-failure-diagnose" in capabilities["operations"]
     log = (
         records()
@@ -229,6 +256,169 @@ def test(binary, root):
     assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
     assert result["configuration"] == "Native launch context unavailable"
     assert "8192" not in result["action"]
+
+    # A launch that ends before the runner's context has no verdict of its
+    # own. The supervisor's launch statement decides, as the desktop's pending
+    # state does: a calibration that was still to be made has failed.
+    scope_only = records().splitlines()[0] + b"\n" + EARLY
+    result = run(binary, root, "early-pending", scope_only, alter=launch(True))
+    assert result["applicability"] == "calibration"
+    assert result["solve_outcome"] == result["restart_outcome"] == "not-observed"
+    assert result["stage"] == "calibration" and result["category"] == "terminal"
+    assert result["configuration"] == "Native launch context unavailable"
+    assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
+    assert result["reported_cause"].startswith(
+        "FAILED_PRECONDITION: Audio synchronization could not find a reliable match."
+    )
+    assert result["rendered_text"].startswith(
+        "Failed stage: calibration\nConfiguration: Native launch context unavailable\n"
+    )
+    assert result["evidence"] == [result["reported_cause"]]
+    # Without a pending calibration, and for a supervisor that says nothing,
+    # such a run has no diagnosis, as before.
+    run(binary, root, "early-settled", scope_only, alter=launch(False), success=False)
+    run(binary, root, "early-unstated", scope_only, success=False)
+    # A runner that ends before its scope record is the same failure.
+    result = run(
+        binary, root, "unscoped-pending", EARLY, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "calibration" and result["cause_generation"] == 0
+    # Rejected records leave no verdict either; the rest is still read.
+    result = run(
+        binary,
+        root,
+        "duplicate-pending",
+        records() + records() + EARLY,
+        alter=launch(True),
+    )
+    assert result["applicability"] == "calibration"
+    assert result["configuration"] == "Native launch context unavailable"
+    assert result["cause_generation"] == 0 and result["context_record_sha256"] == ""
+    assert "Audio synchronization" in result["reported_cause"]
+    # A verdict stands whatever the launch statement says, and a calibration
+    # the log shows complete and restarted is no longer pending.
+    result = run(binary, root, "later-output-pending", completed, alter=launch(True))
+    assert result["applicability"] == "none"
+    done = (
+        b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        b"HSTREAM_CALIBRATION stage=playback-restart status=complete\n"
+        b"PERMISSION_DENIED: archive output failed\n"
+    )
+    result = run(
+        binary, root, "unscoped-done", done, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "none"
+    assert result["solve_outcome"] == result["restart_outcome"] == "complete"
+    restart = (
+        b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        b"HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback could not restart\n"
+    )
+    result = run(
+        binary, root, "unscoped-restart", restart, alter=launch(True), invocation=""
+    )
+    assert result["applicability"] == "playback-restart"
+    # A solve that is interrupted: the runner's process is ended while a stage
+    # is in progress and prints no cause. The supervisor has the exit status
+    # and no words of its own; the helper tells the analysis how the process
+    # ended in the sentence the desktop uses, made in one place for both.
+    interrupted = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps\n"
+    )
+    unnamed = "The calibration process ended without reporting a specific cause."
+
+    def ended(code, message=""):
+        return lambda value: value["terminal"].update(returncode=code, message=message)
+
+    result = run(binary, root, "killed-wrapper", interrupted, alter=ended(137))
+    wrapped = "The calibration process ended before it finished (exit 137, normal exit)."
+    assert result["applicability"] == "calibration"
+    assert result["solve_outcome"] == "started"
+    assert result["stage"] == "Build stitch maps and panorama"
+    assert result["reported_cause"] == wrapped
+    assert "Reported cause\n" + wrapped + "\n" in result["rendered_text"]
+    # A runner that a signal ended is the desktop's "crashed", by the signal.
+    result = run(binary, root, "killed-signal", interrupted, alter=ended(-9))
+    assert (
+        result["reported_cause"]
+        == "The calibration process ended before it finished (exit 9, crashed)."
+    )
+    # The ends of the two ranges: 1 to 255 is an exit status, -2 to -64 a signal.
+    for name, code, words in (
+        ("exit-lowest", 1, "exit 1, normal exit"),
+        ("exit-highest", 255, "exit 255, normal exit"),
+        ("signal-lowest", -2, "exit 2, crashed"),
+        ("signal-highest", -64, "exit 64, crashed"),
+    ):
+        result = run(binary, root, "ended-" + name, interrupted, alter=ended(code))
+        assert (
+            result["reported_cause"]
+            == "The calibration process ended before it finished (" + words + ")."
+        ), name
+    # -1 is also what a supervisor holds that observed no status, and a number
+    # outside both ranges is neither an exit status nor a signal: no sentence
+    # prints a number the supervisor does not have.
+    for name, code in (("unobserved", -1), ("no-status", 256), ("no-signal", -65)):
+        result = run(binary, root, "ended-" + name, interrupted, alter=ended(code))
+        assert result["applicability"] == "calibration"
+        assert result["reported_cause"] == unnamed
+    # The supervisor's own cause stands, and so does one the output names.
+    result = run(
+        binary,
+        root,
+        "ended-reason",
+        interrupted,
+        alter=ended(137, "Processing log allowance exceeded."),
+    )
+    assert result["reported_cause"] == "Processing log allowance exceeded."
+    result = run(
+        binary,
+        root,
+        "ended-named",
+        interrupted + b"FAILED_PRECONDITION: Hugin could not write the panorama\n",
+        alter=ended(137),
+    )
+    assert (
+        result["reported_cause"]
+        == "FAILED_PRECONDITION: Hugin could not write the panorama"
+    )
+    # A playback restart that failed has said why in its record. The desktop's
+    # dialog failed on that record, and no exit status replaces its message.
+    refused = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        + b"HSTREAM_CALIBRATION stage=playback-restart status=failed"
+        + b" message=Playback did not start\n"
+    )
+    result = run(binary, root, "ended-restart", refused, alter=ended(1))
+    assert result["applicability"] == "playback-restart"
+    assert result["restart_outcome"] == "failed"
+    assert result["reported_cause"] == "Playback did not start"
+    # A run whose calibration had completed and restarted did not end before
+    # its calibration finished, and is not said to have.
+    later = (
+        records()
+        + b"HSTREAM_CALIBRATION stage=calibration status=complete\n"
+        + b"HSTREAM_CALIBRATION stage=playback-restart status=complete\n"
+    )
+    result = run(binary, root, "ended-later", later, alter=ended(137))
+    assert result["applicability"] in ("none", "runtime")
+    assert result["solve_outcome"] == result["restart_outcome"] == "complete"
+    assert result["reported_cause"] == unnamed
+    for name, statement in (
+        ("launch-empty", {}),
+        ("launch-text", {"calibration_pending": "yes"}),
+        ("launch-extra", {"calibration_pending": True, "start_stage": "input"}),
+        ("launch-list", [True]),
+    ):
+        run(
+            binary,
+            root,
+            name,
+            scope_only,
+            alter=lambda value, statement=statement: value.update(launch=statement),
+            success=False,
+        )
 
     for name, altered in (
         ("token", lambda value: value["binding"].update(binding_token="c" * 64)),

@@ -985,12 +985,17 @@ with the baseline's value in seconds.
     Where the clock is then at its whole minute a period starts all the
     same, where the board names one. What runs from that minute with no
     period named is a countdown, whether it is read running at once or
-    after more readings went unread, and so is what the clock did from a
-    value it was read at once, at the minute or below it, and then went
-    unread to nothing left or to the clock's next setting: the period that
-    ended stays ended, or, where the minute was seen standing for
-    `clock_standing_seconds`, the period in hand goes on as after a clock
-    set with every reading there.
+    after more readings went unread. So is what the clock did from the
+    value the reset left it at, the minute or another, or from one it was
+    set to after the reset with every reading there, where readings go
+    unread again and the clock next shows nothing left, a value it was set
+    to, or, from no whole minute, less than it showed. In each of these
+    the period that ended stays ended, or, where the clock was seen
+    standing at that value for `clock_standing_seconds`, the period in
+    hand goes on as after a clock set with every reading there. A value
+    the clock came down to while nothing was read is not one a reset left
+    it at: the period in hand goes on through readings that go unread
+    after the 0:00 of a count from a minute seen standing.
     Where the readings come back with it running, that play counts for
     the period the board names while it goes on, and not at all where it
     names none. A period that ended so goes on, with no second start, where
@@ -1136,7 +1141,10 @@ period it plays.
   play. What is played before that is not counted, and a period the board is
   not read to name again before its 0:00 has no end. A timeout counted down
   from another value after such a reset reads the same way, seen standing or
-  not.
+  not. So does the period's own clock where it is read at the value such a
+  reset left it at for less than `clock_standing_seconds` before more goes
+  unread: put right while nothing was read and played on from no whole
+  minute, or put right a second time before its next reading.
 - Up to three seconds taken off the clock at a whistle read as play and begin
   another stoppage: a clock in whole seconds can fall a second or two between
   two readings by itself, and a reading that fits only one of its neighbours
