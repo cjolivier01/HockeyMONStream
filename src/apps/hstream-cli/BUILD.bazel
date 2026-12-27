@@ -8,6 +8,20 @@ exports_files([
   "configurator.cpp",
 ])
 
+# The three sources of this directory that ask the factory table, for the test
+# that reads them (//src/apps/apps-common:factory_table_names_test).
+filegroup(
+    name = "factory_table_askers",
+    srcs = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+        "deepstream_app.cpp",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    visibility = ["//src/apps/apps-common:__pkg__"],
+)
+
 # deepstream_app.cpp and PipelineApp.cpp are built on NVIDIA's files:
 # third_party/deepstream/MANIFEST records each one's base at the pinned commit
 # with a `rebuilt` line. The pin's file group names them so that its check can
@@ -445,6 +459,7 @@ cc_test(
         "//src/apps/apps-common:deepstream_apps_model",
         "//src/apps/apps-common:detector_preprocessing_check_headers",
         "//src/apps/apps-common:encoder_dimensions_headers",
+        "//src/apps/apps-common:factory_table",
         "//src/apps/apps-common:hm_gpu_preview_headers",
         "//src/apps/apps-common:player_analytics_bin",
         "//src/apps/int8-calib-builder:bf16_engine_headers",
@@ -782,6 +797,18 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The command that gives a render sink its window, on a sink that has the overlay interface and no factory:
+# manages_its_own_window() takes it for one that is given a window. A stand-in element, no graph.
+cc_test(
+    name = "render_window_sink_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["RenderWindowSinkTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The scoreboard corners the application gives a running stitcher, on stand-in elements.
 cc_test(
     name = "pipeline_scoreboard_corners_test",
@@ -1097,6 +1124,70 @@ py_test(
     main = "ApplicationLaunchTest.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The eleven functions of the three files that ask the sources seam hand the source bin on and read no
+# member of it, and each asks what the test's table says. On NVIDIA a function that read the member again
+# would launch as it did, since the seam's side reads that member, so this reads the sources.
+py_test(
+    name = "application_sources_askers_test",
+    size = "small",
+    srcs = ["ApplicationSourcesAskersTest.py"],
+    main = "ApplicationSourcesAskersTest.py",
+    args = [
+        "$(location PipelineApp.cpp)",
+        "$(location configurator.cpp)",
+        "$(location deepstream_app.cpp)",
+    ],
+    data = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+        "deepstream_app.cpp",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The application's files that ask the sources seam, with a side of the seam that the test defines: its
+# thirteen functions are the program's own and are the ones called, so a case gives the seam one answer and
+# the source bin's member the other, and what the application does says which it went by. It makes
+# pipelines of the installed SDK's elements and never starts one that has a source.
+cc_test(
+    name = "application_sources_callers_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationSourcesCallersTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
+    ],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [
+        ":pipeline_application_test_library",
+        "//src/gst-plugins/testutils:gst_plugin_test_harness",
+    ],
+)
+
+# The built hstream-cli, launched as far as its graph with configurations the test writes: which factory each
+# place that asks the factory table gets, and what a launch says where that factory is not there. No picture
+# is played and no game is opened: each launch names a recording that is not there. A host needs DeepStream's
+# plugins. Where it has an NVIDIA device a launch opens it for a moment.
+py_test(
+    name = "factory_table_launch_test",
+    size = "medium",
+    srcs = ["FactoryTableLaunchTest.py"],
+    main = "FactoryTableLaunchTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//configs:baseline.yaml",
+    ],
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
 )

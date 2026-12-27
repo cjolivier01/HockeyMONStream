@@ -125,6 +125,7 @@ class PipelineApplication {
   friend struct PipelineSeekAdmissionTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
   friend struct PipelineScoreboardTimelineTestAccess;
+  friend struct ApplicationSourcesCallersTestAccess;
   friend struct PipelineApplicationPreviewTestAccess;
   // A stage builds its graph again after a rink-mask preparation pass and at a player scan's wrap. Each context
   // that has stopped is then replaced by a new one, with the application's callbacks and its configuration loaded
@@ -302,6 +303,8 @@ class PipelineApplication {
     uint64_t peer, operation, sequence;
   };
   bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
+  // Before (true) and after (false) a process pause changes the pipelines' state.
+  void pause_web_preview_transport(bool begin);
   void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();

@@ -1,7 +1,7 @@
 // BrowserSession.h first in a source of its own, with the libraries its own includes come from as the only
 // dependencies. Both backends build this: none of those libraries is one backend's. It holds that the header
 // stands alone, that it brings in no CUDA header, that the class is abstract with a virtual destructor, and
-// that a class which defines the twenty-two methods below is a whole session. A method added to the
+// that a class which defines the twenty-four methods below is a whole session. A method added to the
 // interface fails this build until the stand-in here has it too.
 #include "src/apps/hstream-cli/BrowserSession.h"
 
@@ -74,6 +74,8 @@ class StandIn final : public hm::preview::BrowserSession {
   std::string selection() const override {
     return "none";
   }
+  void BeginProcessPause() override {}
+  void FinishProcessPause() override {}
   std::optional<hm::preview::PacketFrame> PausedProgramFrame(std::optional<uint64_t>) const override {
     return {};
   }
@@ -92,7 +94,7 @@ static_assert(std::is_abstract_v<hm::preview::BrowserSession>, "the session's in
 static_assert(
     std::has_virtual_destructor_v<hm::preview::BrowserSession>,
     "a session is destroyed through the interface");
-static_assert(!std::is_abstract_v<StandIn>, "the twenty-two methods are the whole interface");
+static_assert(!std::is_abstract_v<StandIn>, "the twenty-four methods are the whole interface");
 // The factory's five parameters and what it gives.
 static_assert(
     std::is_same_v<

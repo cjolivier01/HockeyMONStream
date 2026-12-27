@@ -170,16 +170,44 @@ struct StitchingExperimentBlend {
   std::optional<double> feather_fraction;
 };
 
+// What Use selected answers when the candidate does not belong to the game any more: the game's
+// recordings, or the calibration settings its operator saved, are not the ones the candidate was
+// made from. Stream Studio's experiment session says the same sentence for the same refusal.
+inline constexpr char kStitchingExperimentBelongsElsewhere[] =
+    "The selected calibration belongs to different inputs or geometry";
+
 // Builds the exact config document published by selection. Exposed so the
 // geometry invalidation contract can be checked without generating images.
+// A candidate made from the game carries the game's calibration inputs as its
+// operator had last saved them (hm::stitching::RecordSavedStitchingCalibrationInputs).
+// Selection is refused with the sentence above when the game's record is no
+// longer that one, whether or not a calibration has completed since. For a
+// game without a record the inputs its settings hold are compared instead,
+// while its calibration is not complete: a saved change then waits for its
+// calibration, and a candidate made before it does not supply one. A candidate
+// without the record is selected as before: one made by an earlier build, a
+// copy of one, or a copy of the Main calibration's row of a game that keeps
+// none.
+//
+// With `record_game_inputs` a game without a record takes one at the
+// selection: its own inputs as its settings held them before it, whatever the
+// candidate carries. The settings hold the selected candidate's frame policy
+// afterwards, and the record keeps the next candidate made under the earlier
+// settings, this one again, and one made after the selection answering to the
+// same inputs. The desktop passes true. Stream Studio's job passes false: the
+// game it promotes into is a document its service staged, and the service
+// compares a candidate with its project itself.
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const std::filesystem::path& experiment_config,
     const std::filesystem::path& game_config,
-    const std::optional<StitchingExperimentBlend>& blend = std::nullopt);
+    const std::optional<StitchingExperimentBlend>& blend = std::nullopt,
+    bool record_game_inputs = true);
 
 // Publishes the already-generated candidate maps/seam without recalibrating,
 // then updates only stitching-owned config and invalidates dependent rink data.
+// `record_game_inputs` as above.
 absl::Status PromoteStitchingExperiment(
     const StitchingExperimentWorkspace& experiment,
     const std::filesystem::path& game_directory,
-    const std::optional<StitchingExperimentBlend>& blend = std::nullopt);
+    const std::optional<StitchingExperimentBlend>& blend = std::nullopt,
+    bool record_game_inputs = true);
