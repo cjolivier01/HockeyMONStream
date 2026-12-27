@@ -270,9 +270,12 @@ int main(int argc, char** argv) {
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before_reset).count();
   const bool request_after_reset = request_reads(encoder);
   const DeviceCycles cycles = take_device_cycles(bus, encoder);
+  // Where the second start begins is read before the route is opened: a
+  // thread held up after that could count the start's first access unit as
+  // the first start's.
+  const unsigned stopped = frames;
   success = reset && gst_element_sync_state_with_parent(target->bin()) &&
       owner.select_current("program", 3, {}).status == hm::preview::RouteOwner::Status::kActivated;
-  const unsigned stopped = frames;
   success = success && encoded(bus, frames, stopped + kFramesEachStart);
   const unsigned second = frames - stopped;
   // Each start's first ten access units.
@@ -306,9 +309,11 @@ int main(int argc, char** argv) {
                  "first frame on that premise\n";
     success = false;
   }
-  if (!request_kept) {
+  if (!request_kept || !request_at_ready) {
+    // An access unit that left between the report and READY would have taken
+    // the request, and the reset would have had nothing to withdraw.
     std::cerr << "a picture-loss report with the route closed did not leave the encoder one request that reads "
-                 "back: the second start is then no test of the reset's withdrawal\n";
+                 "back until the target was at READY: the second start is then no test of the reset's withdrawal\n";
     success = false;
   }
   if (request_after_reset) {
