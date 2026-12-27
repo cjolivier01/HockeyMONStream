@@ -8,7 +8,9 @@
 // sound, for each way a configuration picks its sinks and for each way it ends without a bin.
 // Every element it makes is plain GStreamer's; the sinks' muxers and the source bin are stand-ins
 // of GStreamer's own, and the browser's sink is this repository's endpoint with no peer. Nothing
-// is started: no device, no file and no network is opened. A case is written down as its result,
+// is started: no device, no file and no network is opened, and the host's sound is not read: the
+// process gives itself a sound configuration of its own before GStreamer is initialised (OwnSound,
+// below). A case is written down as its result,
 // what the builder said while it worked and, for the bin it made, each element with its factory,
 // every property whose value is not a newly made element's, and every pad with what it is linked
 // to. Nothing in those lines is GStreamer's own count or default, or a build's or a run's own
@@ -1504,6 +1506,88 @@ std::vector<std::string> Lines(const std::string& text) {
   return lines;
 }
 
+// The host's sound is not this test's to touch. A builder's callback dumps the graph when a
+// decoder's pad appears; the dump reads every property of every element, and the card's name of
+// an ALSA sink is one. For that name ALSA reads its configuration, which on a desktop is the
+// host's and names a sound server's plugin, and the plugin looks for its server and for the
+// system bus. So the process gives itself this before GStreamer is initialised:
+//
+//   ALSA_CONFIG_PATH  one file in the test's own directory, read in the place of the host's (it
+//       names the one file ALSA starts from): a default device that plays and records nothing,
+//       a default control that is none, and nothing of the host's included. The two sound
+//       elements the builders make are ALSA's, so this keeps the cases from the host's sound,
+//       and the check after the cases (SoundPluginsMapped) holds it.
+//
+// The rest is for a run in which a sound server's client comes into the process all the same,
+// so that a run which fails that check has reached nothing of the host's either. Each address
+// such a client asks is a name in the test's own directory, where nothing listens:
+//
+//   PIPEWIRE_REMOTE, PULSE_SERVER  the two servers' sockets;
+//   DBUS_SYSTEM_BUS_ADDRESS, DBUS_SESSION_BUS_ADDRESS  the buses a client asks for the real-time
+//       kit and for the desktop's portal;
+//   XDG_RUNTIME_DIR  taken out of the environment: it is where the account's servers and its
+//       session bus are found by a client that is given no address. Bazel hands a test none.
+class OwnSound {
+ public:
+  OwnSound() {
+    if (const char* given = std::getenv("TEST_TMPDIR")) {
+      directory_ = given;
+    } else if (gchar* made = g_dir_make_tmp("hmaudio-bin-test-XXXXXX", nullptr)) {
+      directory_ = made;
+      made_ = true;
+      g_free(made);
+    }
+    file_ = directory_ + "/hmaudio-bin-test-asound.conf";
+    std::ofstream file(file_);
+    file << "pcm.hmaudio_bin_test_null { type null }\n"
+            "pcm.!default { type linear slave { pcm hmaudio_bin_test_null format S16_LE } }\n"
+            "ctl.!default { type null }\n";
+    file.close();
+    const std::string nowhere = directory_ + "/hmaudio-bin-test-no-";
+    ok_ = !directory_.empty() && file && g_setenv("ALSA_CONFIG_PATH", file_.c_str(), TRUE) &&
+        g_setenv("PIPEWIRE_REMOTE", (nowhere + "pipewire").c_str(), TRUE) &&
+        g_setenv("PULSE_SERVER", ("unix:" + nowhere + "pulse").c_str(), TRUE) &&
+        g_setenv("DBUS_SYSTEM_BUS_ADDRESS", ("unix:path=" + nowhere + "system-bus").c_str(), TRUE) &&
+        g_setenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + nowhere + "session-bus").c_str(), TRUE);
+    g_unsetenv("XDG_RUNTIME_DIR");
+  }
+  ~OwnSound() {
+    g_unlink(file_.c_str());
+    if (made_) {
+      g_rmdir(directory_.c_str());
+    }
+  }
+  OwnSound(const OwnSound&) = delete;
+  OwnSound& operator=(const OwnSound&) = delete;
+  bool ok() const {
+    return ok_;
+  }
+
+ private:
+  std::string directory_, file_;
+  bool made_ = false;
+  bool ok_ = false;
+};
+
+// ALSA's plugins that the process has mapped. A sound server's client comes into a process as
+// one (libasound_module_ctl_pipewire.so and its kind), and only where a sound configuration
+// names it: the test's own names none.
+std::string SoundPluginsMapped() {
+  std::string found;
+  std::ifstream maps("/proc/self/maps");
+  for (std::string line; std::getline(maps, line);) {
+    const size_t at = line.find("libasound_module_");
+    if (at == std::string::npos) {
+      continue;
+    }
+    const std::string name = line.substr(at);
+    if (found.find(name) == std::string::npos) {
+      found += (found.empty() ? "" : " ") + name;
+    }
+  }
+  return found;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1511,6 +1595,11 @@ int main(int argc, char** argv) {
   const std::string second = argc > 2 ? argv[2] : "";
   if (first.empty() || (first == "--print" && second.empty())) {
     std::cerr << "usage: hmaudio_bin_test GOLDEN | --print FILE\n";
+    return 2;
+  }
+  const OwnSound own_sound;
+  if (!own_sound.ok()) {
+    std::cerr << "cannot write the test's own sound configuration\n";
     return 2;
   }
   // The golden file is named from where the test was started.
@@ -1528,6 +1617,9 @@ int main(int argc, char** argv) {
 
   std::ostringstream graphs;
   Graphs(graphs);
+  Check(
+      SoundPluginsMapped().empty(),
+      "the cases read a sound configuration that is not the test's own: mapped " + SoundPluginsMapped());
   if (first == "--print") {
     std::ofstream file(second, std::ios::binary);
     file << graphs.str();
