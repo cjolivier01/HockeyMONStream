@@ -10822,6 +10822,8 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  // Before any thread: a line of this process reaches its log whole.
+  const hm::WholeLineStreams whole_lines;
   if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
     std::cout << hm::application::BackendName() << "\n";
     return 0;

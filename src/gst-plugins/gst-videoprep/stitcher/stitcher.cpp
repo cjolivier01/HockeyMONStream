@@ -2635,7 +2635,7 @@ absl::Status StitcherPriv::GenerateOutput(
           }
           release_captured_calibration_surfaces();
           if (!post_force_pipeline_eos(GST_ELEMENT(m_element))) {
-            std::cerr << "Failed to post pipeline EOS, returning an error to stop the pipeline";
+            std::cerr << "Failed to post pipeline EOS, returning an error to stop the pipeline\n";
           }
           return absl::CancelledError("Stitching has been configured");
         }
