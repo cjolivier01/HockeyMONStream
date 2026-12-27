@@ -151,8 +151,9 @@ cc_test(
 
 # What the application asks of an instance's sinks (deepstream_sinks.h), on
 # NVIDIA's side: of a bin never made, of bins filled branch by branch, and of
-# the one the builder makes for a browser's shared target. It starts nothing
-# and needs no GPU.
+# the one the builder makes for a browser's shared target; and the render sink
+# NVIDIA's side chooses for a launch with a window. It starts nothing and needs
+# no GPU.
 cc_test(
     name = "sink_bin_questions_test",
     size = "small",

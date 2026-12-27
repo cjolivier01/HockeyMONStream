@@ -219,6 +219,10 @@ void set_rtsp_audio_sink_ids(const gint* sink_ids, guint num_sink_ids);
 // Both embedded previews and external calibration windows use the launch's playback clock.
 enum class LocalRenderVideo { kConfigured, kEmbedded, kCalibrationWindow };
 void set_local_render_video(LocalRenderVideo mode);
+// The launch was given a window for its render sink (`--render-window-id`): take the sink that can be
+// shown in one. Asked once, before any pipeline is made, with the id as the launch gave it; an id that
+// is not above 0 is no window and changes nothing.
+void prefer_render_sink_for_window(gint64 window_id);
 // Next-run local playback policy. Does not change encoder sinks or media timestamps.
 // Construction policy: calibration must reach PLAYING without output preroll
 // so it can collect multiple frames and advance URI chapters. Its replacement

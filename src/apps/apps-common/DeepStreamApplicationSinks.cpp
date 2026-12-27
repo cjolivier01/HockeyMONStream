@@ -25,9 +25,12 @@
 // NVIDIA's side of what the application asks of an instance's sinks (deepstream_sinks.h): the
 // record that deepstream_sink_bin.cpp's builders fill, each member read as the application's own
 // files read it before they asked here, and the search create_pipeline made for its latency
-// probe, taken out of deepstream_app.cpp. Only the NVIDIA application compiles this file.
+// probe, taken out of deepstream_app.cpp. And the render sink a launch with a window takes, which
+// PipelineApp.cpp chose itself. Only the NVIDIA application compiles this file.
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+
+#include <cstdlib>
 
 GstElement* sink_bin_element(const NvDsSinkBin* bin) {
   return bin->bin;
@@ -68,4 +71,26 @@ GstPad* sink_bin_first_input_pad(const NvDsSinkBin* bin) {
     }
   }
   return NULL;
+}
+
+// The sink a window is given: the render sink is chosen by HM_RENDER_SINK, which the sink bin reads when it
+// builds one, and a window needs the sink that is shown in it. The choice is made here for a launch with a
+// window, and a choice the launch's environment made otherwise is said to be set aside. Off the Jetson only:
+// there the render sink is another.
+void prefer_render_sink_for_window(gint64 window_id) {
+#ifndef IS_TEGRA
+  if (window_id > 0) {
+    const char* configured_sink = std::getenv("HM_RENDER_SINK");
+    if (configured_sink != nullptr && *configured_sink != '\0' &&
+        g_ascii_strcasecmp(configured_sink, "ximagesink") != 0 && g_ascii_strcasecmp(configured_sink, "ximage") != 0) {
+      g_printerr(
+          "Ignoring HM_RENDER_SINK=%s because --render-window-id requires the stable ximagesink X11 embedding "
+          "path\n",
+          configured_sink);
+    }
+    ::setenv("HM_RENDER_SINK", "ximagesink", 1);
+  }
+#else
+  (void)window_id;
+#endif
 }

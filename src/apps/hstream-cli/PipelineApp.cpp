@@ -3386,19 +3386,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
     g_unsetenv(kCalibrationInvalidationEnvironment);
   }
 
-#ifndef IS_TEGRA
-  if (render_window_id_ > 0) {
-    const char* configured_sink = std::getenv("HM_RENDER_SINK");
-    if (configured_sink != nullptr && *configured_sink != '\0' &&
-        g_ascii_strcasecmp(configured_sink, "ximagesink") != 0 && g_ascii_strcasecmp(configured_sink, "ximage") != 0) {
-      g_printerr(
-          "Ignoring HM_RENDER_SINK=%s because --render-window-id requires the stable ximagesink X11 embedding "
-          "path\n",
-          configured_sink);
-    }
-    ::setenv("HM_RENDER_SINK", "ximagesink", 1);
-  }
-#endif
+  prefer_render_sink_for_window(render_window_id_);
 
   if (print_version_) {
     hm::application::PrintVersion(/*with_dependencies=*/false);
