@@ -1170,6 +1170,23 @@ int main() {
     std::cerr << "Caps replacement lost the previous recording's ownership\n";
     return 53;
   }
+  // A play tracker that is told the run plans its camera says so in the managed run's manifest when it is
+  // initialized, which is what gives the run's published names their `lookahead`. One that is not told says
+  // nothing: the three above were not.
+  if (managed_run["planned_camera"]) {
+    std::cerr << "A play tracker that plans no camera marked the managed run as planned\n";
+    return 96;
+  }
+  {
+    TestPlayTrackerPriv planned_priv(/*gpu_id=*/0, /*batch_size=*/1);
+    if (!planned_priv.SetProperty(hm::Property("look-ahead-camera", "1")) || !planned_priv.PreCapsInit(&params).ok())
+      return 97;
+    const auto initialized = planned_priv.PostCapsInit(&params);
+    if (!initialized.ok() || !YAML::LoadFile(manifest.string())["planned_camera"].as<bool>(false)) {
+      std::cerr << "A play tracker that plans its camera must mark the managed run as planned: " << initialized << '\n';
+      return 98;
+    }
+  }
   unsetenv("HSTREAM_JOB_MANIFEST");
   params.m_element = nullptr;
   gst_object_unref(managed_element);

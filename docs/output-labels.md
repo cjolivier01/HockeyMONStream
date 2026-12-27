@@ -27,6 +27,27 @@ keep the original destinations. Archive origin sidecars follow their video names
 Private working files and protocol identities remain owned by their existing
 run; a standalone CLI's working video also carries the label.
 
+A run that plans its camera over a recording (`rink.camera.look_ahead.enabled`,
+`docs/look-ahead-camera.md`) publishes under `lookahead`, ahead of its own
+label where it has one:
+
+```
+game-program_8k_output-with-audio--lookahead-18.mp4
+game_telemetry--lookahead-18.db
+game_scoreboard--lookahead-18.jsonl
+game-program_8k_output-with-audio--lookahead_camera_trial_2-19.mp4
+```
+
+The word is part of the label, so what is said of a label holds for it. The
+number is the game's next whatever the outputs before it are named, planned or
+not, and `--symlink-plex` keeps the newest planned output beside the newest of
+the follower's. A label that is `lookahead` or begins with `lookahead_` is
+left as it is. The run's own label still has to fit 64 characters; the word and
+its separator come on top of them. The play tracker marks a managed run's
+manifest (`planned_camera`) when it starts with the planned camera's switch,
+and the finalizer names the outputs from the mark, so a retry keeps them. A
+direct CLI run's working video has no such word: nothing publishes it.
+
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.
 Unlabeled existing exports remain readable by Highlights, Camera Experiments and

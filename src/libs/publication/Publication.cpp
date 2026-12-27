@@ -314,8 +314,9 @@ void fault(const char* point) {
 bool is_video(const std::string& kind) {
   return kind != "telemetry" && kind != "scoreboard";
 }
+// `label` is the label as the names carry it: the run's own, normalized, or its planned form.
 std::string basename(const std::string& game, const std::string& kind, uint64_t generation, const std::string& label) {
-  const std::string suffix = hm::output_label::Suffix(label) + "-" + std::to_string(generation);
+  const std::string suffix = (label.empty() ? std::string() : "--" + label) + "-" + std::to_string(generation);
   if (kind == "telemetry")
     return hm::recording::TelemetryDatabaseStem(game) + suffix + ".db";
   if (kind == "scoreboard")
@@ -487,6 +488,19 @@ void SetOutputLabel(const std::string& label) {
     fail("Output label changed after admission");
   if (!run["output_label"]) {
     run["output_label"] = normalized;
+    save_run(run);
+  }
+}
+void SetCameraPlanned() {
+  const auto manifest = EnvironmentManifest();
+  if (manifest.empty())
+    return;
+  ManifestLock lock(manifest);
+  auto run = load(manifest);
+  if (run["state"].as<std::string>() != "running")
+    fail("A planned camera requires a running manifest");
+  if (!run["planned_camera"].as<bool>(false)) {
+    run["planned_camera"] = true;
     save_run(run);
   }
 }
@@ -902,6 +916,10 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
     }
     snapshot_tree(work, run["scratch"], {"run.yaml", "run.yaml.next", ".manifest.lock", ".run.lock"});
     std::set<std::string> kinds;
+    // A run that planned its camera publishes under the label's planned form.
+    const auto own_label = run["output_label"].as<std::string>("");
+    const auto label = run["planned_camera"].as<bool>(false) ? hm::output_label::Planned(own_label)
+                                                             : hm::output_label::Normalize(own_label);
     for (auto output : run["outputs"]) {
       if (output["retired"].as<bool>(false))
         continue;
@@ -913,13 +931,8 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
       artifact["source_identity"] = output["identity"];
       artifact["kind"] = kind;
       artifact["hevc"] = output["hevc"];
-      artifact["destination"] = (game /
-                                 basename(
-                                     run["game_id"].as<std::string>(),
-                                     kind,
-                                     run["generation"].as<uint64_t>(),
-                                     run["output_label"].as<std::string>("")))
-                                    .string();
+      artifact["destination"] =
+          (game / basename(run["game_id"].as<std::string>(), kind, run["generation"].as<uint64_t>(), label)).string();
       run["artifacts"].push_back(artifact);
       if (is_video(kind)) {
         YAML::Node sidecar;
