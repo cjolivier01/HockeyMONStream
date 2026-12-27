@@ -39,9 +39,9 @@ struct ModelPreparation {
 // Prepares the models the launch's pipeline names, before the pipeline is created: `pipeline` is
 // the launch's resolved pipeline document and `config_directory` the directory its relative paths
 // start from. What the detector's bin and the other bins that run a model are given is written
-// into the document, which the application parses after the call. On an error nothing is kept for
-// the launch. What a successful call keeps for the time the models initialise is let go by
-// ReleasePreparedModels.
+// into the document, which the application parses after the call. What the call keeps for the
+// time the models initialise is let go by ReleasePreparedModels, and a call that fails after a
+// part of it succeeded may have kept that part's.
 absl::Status PrepareModels(
     YAML::Node pipeline,
     const std::filesystem::path& config_directory,
