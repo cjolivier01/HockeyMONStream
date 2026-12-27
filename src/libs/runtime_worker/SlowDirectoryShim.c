@@ -7,6 +7,9 @@
 //   HSTREAM_SLOW_READDIR_MS=N         how long each readdir of it waits: every
 //                                     read of a directory can wait on a file
 //                                     server
+//   HSTREAM_READDIR_ERROR=N           fail reads of that directory with errno N
+//   HSTREAM_REMOVE_ON_READ=PATH       remove that empty directory before failing
+//                                     only if its full path matches PATH
 //   HSTREAM_ASKED_LOG=FILE            every question that asks for a file's
 //                                     times (fstatat, or statx with them in
 //                                     its mask) appends the name it was asked
@@ -25,22 +28,30 @@
 #include <time.h>
 #include <unistd.h>
 
-// The caller's errno is left as it was: readdir reports through it, and a
-// wait must not be mistaken for its failure.
-static void wait_if_slow(int directory) {
+// Leave errno alone unless simulating a failed read. A wait must not be
+// mistaken for a failure.
+static int before_read(int directory) {
   const int saved = errno;
   const char* name = getenv("HSTREAM_SLOW_DIRECTORY");
   const char* value = getenv("HSTREAM_SLOW_READDIR_MS");
   const long milliseconds = value ? strtol(value, NULL, 10) : 0;
+  const char* error = getenv("HSTREAM_READDIR_ERROR");
   char link[64];
   char path[4096];
-  if (directory >= 0 && name != NULL && *name && milliseconds > 0) {
+  if (directory >= 0 && name != NULL && *name && (milliseconds > 0 || error)) {
     snprintf(link, sizeof(link), "/proc/self/fd/%d", directory);
     const ssize_t length = readlink(link, path, sizeof(path) - 1);
     if (length > 0) {
       path[length] = '\0';
       const char* base = strrchr(path, '/');
       if (strcmp(base ? base + 1 : path, name) == 0) {
+        if (error) {
+          const char* remove = getenv("HSTREAM_REMOVE_ON_READ");
+          if (remove && strcmp(path, remove) == 0 && rmdir(path) != 0)
+            return -1;
+          errno = atoi(error);
+          return -1;
+        }
         struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
         while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {
         }
@@ -48,6 +59,7 @@ static void wait_if_slow(int directory) {
     }
   }
   errno = saved;
+  return 0;
 }
 
 static void note_asked(const char* name) {
@@ -70,16 +82,14 @@ struct dirent* readdir(DIR* directory) {
   static struct dirent* (*real)(DIR*);
   if (!real)
     real = (struct dirent * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir");
-  wait_if_slow(dirfd(directory));
-  return real(directory);
+  return before_read(dirfd(directory)) == 0 ? real(directory) : NULL;
 }
 
 struct dirent64* readdir64(DIR* directory) {
   static struct dirent64* (*real)(DIR*);
   if (!real)
     real = (struct dirent64 * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir64");
-  wait_if_slow(dirfd(directory));
-  return real(directory);
+  return before_read(dirfd(directory)) == 0 ? real(directory) : NULL;
 }
 
 int statx(int directory, const char* restrict path, int flags, unsigned int mask, struct statx* restrict result) {
