@@ -18,7 +18,9 @@ For each of them it holds:
 
 No function of the table names a member: create_pipeline() hands the audio builder the bin itself.
 configurator.cpp, whose function that listed the recorded cameras left for the seam's side, names no type
-of a source and has no such function.
+of a source and has no such function. deepstream_app.cpp, whose lines about an error a source posted and
+about the sources' depayloaders left for the seam's side, names neither type of the source bin and not
+the restart of a source.
 
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
@@ -60,6 +62,9 @@ ASKED = {
         },
         "PipelineApplication::position_initial_sources_if_ready": {"InitialSeekPending": 1},
         "PipelineApplication::observe_processed_output": {"HasPlaylist": 1},
+        "pause_pipeline_for_model_initialization": {"InitialOffsetsConfigured": 1},
+        "PipelineApplication::playPipelines": {"Mux": 1},
+        "PipelineApplication::recreate_pipeline_impl": {"InitialOffsetsConfigured": 1},
     },
     "configurator.cpp": {
         "prepare_scoreboard_timeline": {"Live": 1, "RecordedCameras": 1},
@@ -72,6 +77,9 @@ ASKED = {
         },
     },
     "deepstream_app.cpp": {
+        "pipeline_bus_sync_handler": {"ExactPair": 1},
+        "bus_callback": {"ExactPair": 1, "RecoverFromError": 1},
+        "destroy_pipeline": {"TearDown": 1},
         "create_common_elements": {"MuxIsLossless": 1},
         "create_pipeline": {"ForgetMux": 1, "Element": 2, "Mux": 1, "Count": 1},
         "stop_sources_for_seek": {"SeekStop": 1},
@@ -176,6 +184,14 @@ def check(path):
             wrong.append("configurator.cpp names NvDsSrcBin, the type of a source")
         if re.search(r"\brecorded_camera_bins\b", text):
             wrong.append("configurator.cpp has recorded_camera_bins, which the seam's side holds")
+    if base == "deepstream_app.cpp":
+        for name, what in (
+            ("NvDsSrcParentBin", "the type of the source bin"),
+            ("NvDsSrcBin", "the type of a source"),
+            ("reset_source_pipeline", "the restart of a source, which the seam's side hands to the main loop"),
+        ):
+            if re.search(r"\b%s\b" % name, text):
+                wrong.append("deepstream_app.cpp names %s, %s" % (name, what))
     return wrong
 
 
