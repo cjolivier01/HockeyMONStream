@@ -173,15 +173,6 @@ bool refuse_sigtimedwait() {
   const sock_fprog program{sizeof(filter) / sizeof(filter[0]), filter};
   return ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
 }
-int bystander_output = -1;
-// Reports each SIGCHLD that reaches it, and leaves at SIGTERM.
-void bystander_fixture(int number) {
-  const char seen = number == SIGCHLD ? 'C' : 'T';
-  if (::write(bystander_output, &seen, 1) != 1)
-    ::_exit(126);
-  if (number == SIGTERM)
-    ::_exit(0);
-}
 int cadence_output = -1;
 volatile sig_atomic_t cadence_signals = 0;
 // Reports when each SIGTERM arrives, and leaves at the second.
@@ -215,14 +206,33 @@ int worker(int argc, char** argv) {
     return 3;
   }
   if (std::string(argv[1]) == "--worker-bystander") {
-    // A process with no children of its own: any SIGCHLD it reports was sent to it.
-    bystander_output = output;
-    ::signal(SIGCHLD, bystander_fixture);
-    ::signal(SIGTERM, bystander_fixture);
+    // A process with no children of its own: any SIGCHLD it reports was sent to it. It reports each as 'C' and
+    // leaves at SIGTERM with 'T'. Both stay blocked and are taken one at a time, and it looks for a SIGCHLD
+    // once more before it leaves: one sent before the SIGTERM is reported before the 'T' however closely the
+    // two follow each other, which two handlers would not promise.
+    sigset_t watched;
+    sigset_t wake;
+    ::sigemptyset(&watched);
+    ::sigaddset(&watched, SIGCHLD);
+    ::sigaddset(&watched, SIGTERM);
+    ::sigemptyset(&wake);
+    ::sigaddset(&wake, SIGCHLD);
+    require(::sigprocmask(SIG_BLOCK, &watched, nullptr) == 0, "cannot hold the bystander's signals");
+    const auto report = [output](char seen) { require(::write(output, &seen, 1) == 1, "bystander report failed"); };
     const pid_t own = ::getpid();
     require(::write(output, &own, sizeof(own)) == sizeof(own), "bystander ready failed");
-    for (;;)
-      ::pause();
+    for (;;) {
+      const int number = ::sigwaitinfo(&watched, nullptr);
+      if (number == SIGCHLD)
+        report('C');
+      if (number != SIGTERM)
+        continue;
+      const timespec at_once{};
+      if (::sigtimedwait(&wake, nullptr, &at_once) == SIGCHLD)
+        report('C');
+      report('T');
+      return 0;
+    }
   }
   if (std::string(argv[1]) == "--worker-mask") {
     // Whether the guard handed its own SIGCHLD mask to the command.
@@ -552,11 +562,39 @@ int main(int argc, char** argv) {
       const pid_t exited = gone.pid;
       eventually([&] { return process_state(exited) == 'Z'; }, "exiting child did not exit");
       hm::process_guard::Wake(exited);
-      const int left = gone.wait();
-      require(WIFEXITED(left) && WEXITSTATUS(left) == 9, "Wake() took an exited child's status from its owner");
+      int left = 0;
+      const pid_t collected = ::waitpid(exited, &left, 0);
+      gone.pid = -1;
+      require(
+          collected == exited && WIFEXITED(left) && WEXITSTATUS(left) == 9,
+          "Wake() took an exited child's status from its owner");
       hm::process_guard::Wake(exited);
       hm::process_guard::Wake(0);
       hm::process_guard::Wake(-1);
+      // A child that reports its exit without SIGCHLD is its parent's child all the same, and the kernel names
+      // it only to a caller that asks for every kind of child. The library a launcher starts its guard with
+      // chooses that signal, not the launcher.
+      Pipe quiet;
+      std::string quiet_output = std::to_string(quiet.descriptors[1]);
+      char* const quiet_arguments[] = {
+          const_cast<char*>(self.c_str()), const_cast<char*>("--worker-bystander"), quiet_output.data(), nullptr};
+      const pid_t silent = static_cast<pid_t>(::syscall(SYS_clone, 0UL, nullptr, nullptr, nullptr, 0UL));
+      require(silent >= 0, "cannot start a child without an exit signal");
+      if (!silent) {
+        ::execv(self.c_str(), quiet_arguments);
+        ::_exit(127);
+      }
+      require(quiet.receive<pid_t>() == silent, "unexpected silent child");
+      hm::process_guard::Wake(silent);
+      require(
+          quiet.receive<char>("Wake() did not reach a child that reports its exit without SIGCHLD") == 'C',
+          "the silent child saw another signal than the wake");
+      require(::kill(silent, SIGKILL) == 0, "cannot end the silent child");
+      pid_t ended;
+      do {
+        ended = ::waitpid(silent, nullptr, __WALL);
+      } while (ended < 0 && errno == EINTR);
+      require(ended == silent, "cannot reap the silent child");
     }
     {
       Admission admission(root / "old-receipt-version");

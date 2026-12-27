@@ -242,8 +242,9 @@ void Wake(pid_t guard) {
   // The descriptor stays one process whatever becomes of its number. Asked
   // through it, the kernel says whether that process is a child of this one
   // that has not been reaped (no error) and is still running (no status yet).
-  // WNOWAIT leaves an exit status to its owner; __WALL finds a child that
-  // reports its exit without SIGCHLD, as one started by QProcess does.
+  // WNOWAIT leaves an exit status to its owner; __WALL counts a child whatever
+  // signal it reports its exit with, which the library a launcher starts its
+  // guard with chooses.
   Descriptor pinned{static_cast<int>(::syscall(SYS_pidfd_open, guard, 0))};
   if (pinned.value < 0)
     return;
