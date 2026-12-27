@@ -1,6 +1,8 @@
 #include "ScoreboardObserver.h"
 
+#include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 
 #include "hstream/src/libs/program/ScoreboardReadingProperty.h"
@@ -30,6 +32,34 @@ uint64_t DevicePoolBytes() {
       "Cannot measure CUDA allocations");
 #endif
   return bytes;
+}
+
+void StopWhileAnotherStreamIsBusy(GstElement* pipeline) {
+  struct Work {
+    std::promise<void> started, resume;
+    std::promise<bool> stopped_first;
+  } work;
+  cudaStream_t other;
+  Check(cudaStreamCreateWithFlags(&other, cudaStreamNonBlocking) == cudaSuccess, "Cannot create independent stream");
+  Check(
+      cudaLaunchHostFunc(
+          other,
+          [](void* data) {
+            auto& work = *static_cast<Work*>(data);
+            work.started.set_value();
+            work.stopped_first.set_value(
+                work.resume.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+          },
+          &work) == cudaSuccess,
+      "Cannot queue independent work");
+  work.started.get_future().wait();
+  const auto stopped = gst_element_set_state(pipeline, GST_STATE_NULL);
+  work.resume.set_value();
+  Check(work.stopped_first.get_future().get(), "Stopping the observer waited for an unrelated GPU stream");
+  Check(stopped != GST_STATE_CHANGE_FAILURE, "Cannot stop observer");
+  Check(
+      cudaStreamSynchronize(other) == cudaSuccess && cudaStreamDestroy(other) == cudaSuccess,
+      "Cannot finish independent work");
 }
 
 void ObserveStream(bool record) {
@@ -131,9 +161,8 @@ void ObserveStream(bool record) {
   Check(gst_pad_send_event(pad, gst_event_new_segment(&segment)), "Seek segment rejected");
   send(0, false, true);
   Check(observer->reads() == 3 && observer->latest()->time_ns == 0, "Seek did not publish the first eligible frame");
-  Check(
-      gst_element_set_state(pipeline, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE && !observer->latest(),
-      "Stop kept the previous score");
+  StopWhileAnotherStreamIsBusy(pipeline);
+  Check(!observer->latest(), "Stop kept the previous score");
   Check(DevicePoolBytes() == producer_bytes, "Stopped observer kept its device workspace");
   // Reuse the very same sink on a new stream. Use a second device when available.
   Check(

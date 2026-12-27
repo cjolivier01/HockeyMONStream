@@ -294,8 +294,11 @@ void Benchmark(
         begin = std::chrono::steady_clock::now();
       auto l = Take(left->Read()), r = Take(right->Read());
       Check(l && r && l->time == r->time, "Benchmark main inputs lost frame alignment");
-      const auto expected_time = l->time;
-      Check(GST_CLOCK_TIME_IS_VALID(expected_time), "Benchmark main decoder lost the input timestamp");
+      Check(
+          track.start_ns >= 0 && GST_CLOCK_TIME_IS_VALID(l->time) && l->time >= uint64_t(track.start_ns),
+          "Benchmark frame precedes the main track origin");
+      // CameraSession maps each track's PTS to game time by subtracting its own MP4 origin.
+      const auto expected_time = l->time - uint64_t(track.start_ns);
 #ifdef HSTREAM_USE_HIP
       auto* ls = left_rgb.value;
       auto* rs = right_rgb.value;
@@ -357,6 +360,32 @@ void Benchmark(
               << " seconds=" << seconds << " fps=" << measured / seconds << std::endl;
   }
 }
+void CheckBenchmarkWithTrackOrigin(const std::filesystem::path& baseline, cudaStream_t stream) {
+  hm::media::test::Directory directory;
+  const auto path = directory.path / "offset.mp4";
+  hm::media::test::Ffmpeg(
+      {"-f",
+       "lavfi",
+       "-i",
+       "color=red:s=384x216:r=60",
+       "-frames:v",
+       "640",
+       "-c:v",
+       "libx264",
+       "-threads",
+       "1",
+       "-preset",
+       "ultrafast",
+       "-x264-params",
+       "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off:chromaloc=0",
+       "-output_ts_offset",
+       "0.032",
+       path.string()});
+  const auto track = Take(hm::media::ReadMp4VideoTrack(path, 5 * GST_SECOND, {}));
+  Check(track.start_ns > 0 && track.frames == 640, "Expected a nonzero origin and exactly 640 frames");
+  Benchmark(path, path, baseline, stream, true);
+}
+
 void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream) {
 #ifdef HSTREAM_USE_HIP
   constexpr auto plugin = "src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so";
@@ -708,6 +737,7 @@ int main(int argc, char** argv) {
       Cuda(cudaStreamDestroy(stream));
       return 0;
     }
+    CheckBenchmarkWithTrackOrigin(argv[1], stream);
     CheckFullPanoramaInset(stream);
     CheckLiveOverlay(argv[1], stream);
     CheckMixedOverlay(argv[1], 25, 50, false, stream);

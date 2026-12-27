@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <regex>
 
 #include <opencv2/imgproc.hpp>
@@ -23,6 +25,37 @@ using Quad = std::array<std::array<float, 2>, 4>;
 absl::Status Gpu(cudaError_t error) {
   return error == cudaSuccess ? absl::OkStatus() : absl::InternalError(cudaGetErrorString(error));
 }
+// HIP can wait for other streams' host callbacks when destroying even an idle stream.
+// Reuse one nonblocking stream per device for retirement. It only receives frees for
+// observations whose producer work has finished; a reader never borrows it to do a read.
+class RetirementStreams {
+ public:
+  cudaError_t Get(int device, cudaStream_t& result) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto found = streams_.find(device);
+    if (found != streams_.end()) {
+      result = found->second;
+      return cudaSuccess;
+    }
+    const auto error = cudaStreamCreateWithFlags(&result, cudaStreamNonBlocking);
+    if (error == cudaSuccess)
+      streams_.emplace(device, result);
+    return error;
+  }
+  ~RetirementStreams() {
+    int former;
+    if (cudaGetDevice(&former) != cudaSuccess)
+      return;
+    for (auto [device, stream] : streams_)
+      if (cudaSetDevice(device) == cudaSuccess)
+        (void)cudaStreamDestroy(stream);
+    (void)cudaSetDevice(former);
+  }
+
+ private:
+  std::mutex mutex_;
+  std::map<int, cudaStream_t> streams_;
+};
 absl::Status CheckRate(uint64_t per_second) {
   if (per_second < 1 || per_second > uint64_t{kMaximumReadingsPerSecond})
     return absl::InvalidArgumentError(
@@ -314,17 +347,26 @@ struct Reader::Impl {
     auto status = cudaGetDevice(&former);
     if (status != cudaSuccess)
       return status;
-    if (former != device && (status = cudaSetDevice(device)) != cudaSuccess)
+    const bool change_device = former != device;
+    if (change_device && (status = cudaSetDevice(device)) != cudaSuccess)
       return status;
-    status = gpu::FreeDeviceReady(board);
-    if (former != device) {
+    // Read drains every use, even on error. The producer's stream may already be gone.
+    static RetirementStreams streams;
+    cudaStream_t retirement;
+    status = streams.Get(device, retirement);
+    if (status == cudaSuccess)
+      status = cudaFreeAsync(board, retirement);
+    if (status == cudaSuccess) {
+      board = nullptr;
+      uploaded = false;
+      device = -1;
+      status = cudaStreamSynchronize(retirement);
+    }
+    if (change_device) {
       const auto restored = cudaSetDevice(former);
       if (status == cudaSuccess)
         status = restored;
     }
-    board = nullptr;
-    uploaded = false;
-    device = -1;
     return status;
   }
   absl::Status Prepare(cudaStream_t stream) {
