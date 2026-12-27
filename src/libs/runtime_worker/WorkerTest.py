@@ -23,6 +23,9 @@ WORKER = Path(
 
 
 class WorkerTest(unittest.TestCase):
+    # Seconds the harness waits for the worker: an answer, a file, its exit.
+    patience = 5
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.workspace = Path(self.temporary.name)
@@ -54,7 +57,7 @@ class WorkerTest(unittest.TestCase):
         if self.process is not None:
             if self.process.poll() is None:
                 self.process.terminate()
-            self.process.communicate(timeout=5)
+            self.process.communicate(timeout=self.patience)
         self.temporary.cleanup()
 
     def write(self, path, value):
@@ -63,8 +66,8 @@ class WorkerTest(unittest.TestCase):
         temporary.chmod(0o600)
         temporary.replace(path)
 
-    def until(self, predicate, seconds=5):
-        deadline = time.monotonic() + seconds
+    def until(self, predicate, seconds=None):
+        deadline = time.monotonic() + (seconds or self.patience)
         while time.monotonic() < deadline:
             value = predicate()
             if value:
@@ -345,7 +348,7 @@ class WorkerTest(unittest.TestCase):
 
     def finish(self):
         self.assertTrue(self.call("finish")["ok"])
-        self.assertEqual(self.process.wait(timeout=5), 0)
+        self.assertEqual(self.process.wait(timeout=self.patience), 0)
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
 
@@ -476,6 +479,10 @@ while not os.path.exists('descendant'): time.sleep(.01)
         # answer for seconds; the guard's next reading may then come first, and
         # such an attempt says nothing of the wake. It is made again with a new
         # task, and the case is skipped when the worker was late every time.
+        #
+        # At this poll the worker looks for a command once a second while no
+        # task prints, so the harness waits longer for it than the other cases.
+        self.patience = 30
         self.request["limits"].update(poll_ms=1000, retire_ms=1000, timeout_ms=120000)
         self.start()
         for _ in range(4):
@@ -533,10 +540,10 @@ while not os.path.exists('descendant'): time.sleep(.01)
                     return int(line.split()[1])
             return None
 
-        continued = self.until(lambda: stamp("continued"), 15)
+        continued = self.until(lambda: stamp("continued"))
         self.assertTrue(self.call("signal", task=task, signal=15)["ok"])
         answered = time.monotonic_ns()
-        ended = self.until(lambda: stamp("term"), 15)
+        ended = self.until(lambda: stamp("term"))
         self.assertEqual(self.completed(task)["returncode"], 0)
         return continued, answered, ended
 
