@@ -18200,6 +18200,31 @@ bool test_saved_calibration_inputs_record() {
   if (!expect(
           first.IsDefined() && same(first, inputs()), "The first preset must record the calibration inputs it saves"))
     return false;
+  // A game that has no recordings yet: its first preset changes no input the window knows of, since
+  // there is no camera whose optics or start could differ, and it is recorded all the same.
+  {
+    const QString empty_name = "saved-calibration-inputs-without-recordings";
+    const QString empty_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(empty_name);
+    if (!QDir().mkpath(empty_directory))
+      return false;
+    HStreamWindow empty;
+    empty.show();
+    empty.openGame(empty_name, false, false);
+    if (!HStreamWindowTestAccess::savePreset(&empty)) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+    const YAML::Node preset = YAML::LoadFile((empty_directory + "/_hockeymon/config.yaml").toStdString());
+    if (!expect(
+            hm::stitching::RecordedStitchingCalibrationInputs(preset).IsDefined() &&
+                same(
+                    hm::stitching::RecordedStitchingCalibrationInputs(preset),
+                    hm::stitching::SavedStitchingCalibrationInputs(preset)),
+            "The first preset of a game without recordings must record the calibration inputs it saves")) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+  }
   // A setting that is no calibration input, then a review's decision.
   blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
   if (!save() || !expect(same(record(), first), "A saved blend must leave the record"))
