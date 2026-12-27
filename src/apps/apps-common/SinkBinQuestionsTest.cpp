@@ -3,7 +3,8 @@
 // The six functions read the bin the sink builders fill. Each is asked of a bin that was never
 // made, which is zeros, of bins filled here as a builder fills one, branch by branch, and of the
 // bin create_sink_bin() makes for a browser's shared target, which needs no device. No pipeline
-// is started.
+// is started. Up to the builder's bin the questions are held to saying nothing: neither GLib nor
+// GStreamer has a warning or a failed check of theirs.
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
@@ -23,6 +24,20 @@ void Check(bool value, const std::string& what) {
     std::cerr << "FAILED: " << what << '\n';
     ++failures;
   }
+}
+
+// What GLib and GStreamer complain of while the questions are asked. A question that asks an
+// element that is not there for its pad is answered as if it had not asked, and complained of:
+// the answers alone do not show it.
+int complaints = 0;
+std::string last_complaint;
+
+void Complained(const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer data) {
+  if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING)) {
+    ++complaints;
+    last_complaint = std::string(domain ? domain : "no domain") + ": " + (message ? message : "");
+  }
+  g_log_default_handler(domain, level, message, data);
 }
 
 // An element that is owned by the test until it is given away, so that a bin filled by hand
@@ -307,9 +322,14 @@ void Built() {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
+  g_log_set_default_handler(Complained, nullptr);
   NeverMade();
   EachItsOwn();
   Search();
+  Check(
+      complaints == 0,
+      "the questions made GLib or GStreamer complain " + std::to_string(complaints) +
+          " times, last: " + last_complaint);
   Built();
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";

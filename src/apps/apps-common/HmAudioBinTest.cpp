@@ -13,11 +13,13 @@
 // every property whose value is not a newly made element's, and every pad with what it is linked
 // to. Nothing in those lines is GStreamer's own count or default, or a build's or a run's own
 // number, so they are the builder's. A host that lacks a plugin is made here by taking the
-// plugin's factory out of the registry for one case, and an element that cannot be linked by
-// putting one without pads in a factory's place. The golden file is those lines as the
-// builder gave them while it still stood in deepstream_dsfieldmask.cpp: it was printed at the
-// commit before the builder moved, by this source with the builder's fourth argument written as
-// that commit takes it, so a difference here is a difference from the builder before the move.
+// plugin's factory out of the registry for one case, an element that cannot be linked by
+// putting one without pads in a factory's place, one that has nothing to give on by putting one
+// with a sink pad alone there, and one that takes no sound by putting one there whose pad takes
+// pictures. The golden file is those lines as the builder gave them while it still stood in
+// deepstream_dsfieldmask.cpp: it was printed at the commit before the builder moved, by this
+// source with the builder's fourth argument written as that commit takes it, so a difference
+// here is a difference from the builder before the move.
 //
 // The four questions are asked of a bin never made and of bins filled here.
 
@@ -73,15 +75,49 @@ static void recording_bin_class_init(RecordingBinClass* klass) {
 }
 static void recording_bin_init(RecordingBin*) {}
 
-// An element without a pad: what a builder gets in a factory's place for a case, so that nothing
-// can be linked to it. A type of its own for each factory it stands in for: an element's class
+// What a builder gets in a factory's place for a case. An element without a pad, so that nothing
+// can be linked to it; one with a sink pad alone, which takes what it is given and has nothing to
+// give on; or one whose only pad takes pictures, so that a link of sound to it fails with pads
+// on both sides. A type of its own for each factory it stands in for: an element's class
 // remembers the one factory it was first registered with.
+static GstStaticPadTemplate sink_alone_template =
+    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
+static GstStaticPadTemplate pictures_template =
+    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS("video/x-raw"));
 static void padless_class_init(gpointer klass, gpointer) {
   gst_element_class_set_static_metadata(
       GST_ELEMENT_CLASS(klass), "Padless", "Generic", "An element without pads", "hmaudio_bin_test");
 }
-static GType padless_type(const std::string& factory) {
+static void sink_alone_class_init(gpointer klass, gpointer) {
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(klass), "Sink alone", "Generic", "An element with a sink pad alone", "hmaudio_bin_test");
+  gst_element_class_add_static_pad_template(GST_ELEMENT_CLASS(klass), &sink_alone_template);
+}
+static void sink_alone_init(GTypeInstance* instance, gpointer) {
+  gst_element_add_pad(GST_ELEMENT(instance), gst_pad_new_from_static_template(&sink_alone_template, "sink"));
+}
+static void pictures_class_init(gpointer klass, gpointer) {
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(klass), "Pictures", "Generic", "An element whose only pad takes pictures", "hmaudio_bin_test");
+  gst_element_class_add_static_pad_template(GST_ELEMENT_CLASS(klass), &pictures_template);
+}
+static void pictures_init(GTypeInstance* instance, gpointer) {
+  gst_element_add_pad(GST_ELEMENT(instance), gst_pad_new_from_static_template(&pictures_template, "sink"));
+}
+enum class StandIn { kNone, kPadless, kSinkAlone, kPictures };
+static GType stand_in_type(const std::string& factory, StandIn kind) {
   std::string name = "HmAudioBinTestPadless";
+  GClassInitFunc class_init = padless_class_init;
+  GInstanceInitFunc instance_init = nullptr;
+  if (kind == StandIn::kSinkAlone) {
+    name = "HmAudioBinTestSinkAlone";
+    class_init = sink_alone_class_init;
+    instance_init = sink_alone_init;
+  } else if (kind == StandIn::kPictures) {
+    name = "HmAudioBinTestPictures";
+    class_init = pictures_class_init;
+    instance_init = pictures_init;
+  }
   for (const char c : factory) {
     name += g_ascii_isalnum(c) ? c : '_';
   }
@@ -92,9 +128,9 @@ static GType padless_type(const std::string& factory) {
       GST_TYPE_ELEMENT,
       name.c_str(),
       sizeof(GstElementClass),
-      padless_class_init,
+      class_init,
       sizeof(GstElement),
-      nullptr,
+      instance_init,
       static_cast<GTypeFlags>(0));
 }
 
@@ -387,11 +423,11 @@ class Heard {
   bool stopped_ = false;
 };
 
-// A factory taken out of the registry for a while, as on a host that lacks its plugin; with
-// `padless`, an element without pads is made in its place under its name.
+// A factory taken out of the registry for a while, as on a host that lacks its plugin; with a
+// stand-in, an element of that kind is made in its place under its name.
 class Without {
  public:
-  explicit Without(const char* factory, bool padless = false)
+  explicit Without(const char* factory, StandIn stand_in = StandIn::kNone)
       : registry_(gst_registry_get()), feature_(gst_registry_lookup_feature(registry_, factory)), name_(factory) {
     if (!feature_) {
       std::cerr << "FAILED: no factory " << factory << " to take away\n";
@@ -399,8 +435,8 @@ class Without {
       return;
     }
     gst_registry_remove_feature(registry_, feature_);
-    if (padless) {
-      stand_in_ = gst_element_register(nullptr, factory, GST_RANK_NONE, padless_type(factory));
+    if (stand_in != StandIn::kNone) {
+      stand_in_ = gst_element_register(nullptr, factory, GST_RANK_NONE, stand_in_type(factory, stand_in));
     }
   }
   ~Without() {
@@ -771,6 +807,31 @@ void Graphs(std::ostream& out) {
     set_render_playback_realtime(FALSE);
   }
   {
+    World world("tee-browser-private");
+    world.SourceWithTee();
+    NvDsSinkSubBinConfig& config = world.BrowserSink(0);
+    config.encoder_config.preview_endpoint = world.Branch(0).sink;
+    world.Build();
+    world.Write("a browser's private session as fast as the processing", out);
+  }
+  {
+    World world("tee-browser-bound");
+    world.SourceWithTee();
+    world.BrowserSink(0).encoder_config.watch_max_age_ms = 750;
+    world.Build();
+    world.Write("a browser's sink with a playout bound and no batch viewer", out);
+  }
+  {
+    Environment(nullptr, nullptr, "1");
+    World world("tee-discard-bound");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.sink_configs[0].encoder_config.watch_max_age_ms = 750;
+    world.Build();
+    world.Write("a discard sink with a playout bound under a batch viewer", out);
+    Environment(nullptr, nullptr, nullptr);
+  }
+  {
     set_render_playback_realtime(TRUE);
     World world("tee-browser-public-paced");
     world.SourceWithTee();
@@ -803,6 +864,27 @@ void Graphs(std::ostream& out) {
     world.audio.sink_id = 1;
     world.Build();
     world.Write("two sinks named of three", out);
+  }
+  {
+    World world("first-of-two");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.FakeSink(1);
+    world.audio.sink_id = 0;
+    world.Build();
+    world.Write("the first sink named of two", out);
+  }
+  {
+    World world("ids-for-one-sink");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.FakeSink(1);
+    world.FakeSink(2);
+    // The ids of several sinks count only where several sinks are asked for.
+    world.audio.multi_sink_ids[0] = 2;
+    world.audio.sink_id = 1;
+    world.Build();
+    world.Write("several sinks' ids named where one sink is asked for", out);
   }
   {
     World world("made-by-any-member");
@@ -891,11 +973,28 @@ void Graphs(std::ostream& out) {
     Environment(nullptr, nullptr, nullptr);
   }
   {
+    Environment(nullptr, "/no/such/batch", nullptr);
+    World world("file-batch-bound");
+    world.FileSource();
+    world.BrowserSink(0).encoder_config.watch_max_age_ms = 750;
+    world.Build();
+    world.Write("a file's sound for a batch preview with a playout bound", out);
+    Environment(nullptr, nullptr, nullptr);
+  }
+  {
     World world("file-browser");
     world.FileSource();
     world.BrowserSink(0);
     world.Build();
     world.Write("a file's sound decoded for a browser's sink", out);
+  }
+  {
+    World world("file-rtsp");
+    world.FileSource();
+    world.NetworkSink(0, nullptr).encoder_config.udp_port = 5400;
+    world.Branch(0).rtppay_or_flvmux = world.Add("identity", "video-payloader");
+    world.Build();
+    world.Write("a file's sound decoded for an RTSP sink", out);
   }
 
   // --- a device ---
@@ -904,6 +1003,26 @@ void Graphs(std::ostream& out) {
     world.FakeSink(0);
     world.Build();
     world.Write("a device's sound into the discard sink", out);
+  }
+
+  // --- a bin that cannot be begun ---
+  {
+    World world("name-taken");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.Add("identity", "hmaudio_bin");
+    world.Build();
+    // GStreamer lets go of an element its parent refuses: the record's bin is gone.
+    world.bin.bin = nullptr;
+    world.Write("a parent that has an element of the bin's name", out);
+  }
+  {
+    World world("source-bin-gone");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.sources->sub_bins[0].bin = nullptr;
+    world.Build();
+    world.Write("a source whose own bin is not there", out);
   }
 
   // --- a sink whose branch cannot be finished ---
@@ -977,10 +1096,11 @@ void Graphs(std::ostream& out) {
   }
 
   // --- a host that lacks a plugin, and an element nothing links to ---
-  // Each factory the builders ask for, in a setting that makes its element: first taken out of
-  // the registry, then, for the elements of a sink's branch, with an element without pads in its
-  // place. The elements before the bin's tee are linked by the SDK's macro, which reads the pads
-  // of an element that would not link without asking whether it has any: no stand-in for those.
+  // Each factory the builders ask for, in each setting in which a host without it gets as far as
+  // asking: first taken out of the registry, then, for the elements of a sink's branch, with an
+  // element without pads in its place. The elements before the bin's tee are linked by the SDK's
+  // macro, which reads the pads of an element that would not link without asking whether it has
+  // any: no stand-in for those.
   using Setting = std::function<void(World&)>;
   const Setting tee_discard = [](World& world) {
     world.SourceWithTee();
@@ -998,6 +1118,11 @@ void Graphs(std::ostream& out) {
     world.SourceWithTee();
     world.NetworkSink(0, nullptr).encoder_config.udp_port = 5400;
     world.Branch(0).rtppay_or_flvmux = world.Add("identity", "video-payloader");
+  };
+  const Setting tee_rtmp = [](World& world) {
+    world.SourceWithTee();
+    world.NetworkSink(0, "rtmp://localhost/live/key");
+    world.Branch(0).rtppay_or_flvmux = world.Add("flvmux", "flv");
   };
   const Setting tee_browser = [](World& world) {
     world.SourceWithTee();
@@ -1033,14 +1158,21 @@ void Graphs(std::ostream& out) {
       {"alsasink", "the source's tee into the local monitor", &tee_render, false, true},
       {"voaacenc", "the source's tee into a file", &tee_file, false, true},
       {"aacparse", "the source's tee into a file", &tee_file, false, true},
+      {"voaacenc", "the source's tee into an RTMP sink", &tee_rtmp, false, true},
+      {"aacparse", "the source's tee into an RTMP sink", &tee_rtmp, false, true},
       {"capsfilter", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
       {"rtpL16pay", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
       {"udpsink", "the source's tee into an RTSP sink", &tee_rtsp, false, true},
+      {"capsfilter", "the source's tee into a browser's sink", &tee_browser, false, true},
       {"opusenc", "the source's tee into a browser's sink", &tee_browser, false, true},
       {"rtpopuspay", "the source's tee into a browser's sink", &tee_browser, false, true},
       {"filesrc", "a file's sound into a file", &file_file, false, false},
       {"qtdemux", "a file's sound into a file", &file_file, false, false},
+      {"aacparse", "a file's sound into a file", &file_file, false, true},
       {"decodebin", "a file's sound for the local monitor", &file_render, false, false},
+      {"audioconvert", "a file's sound for a batch viewer's browser", &file_watch, true, true},
+      {"audioresample", "a file's sound for a batch viewer's browser", &file_watch, true, true},
+      {"aacparse", "a file's sound for a batch viewer's browser", &file_watch, true, true},
       {"avdec_aac", "a file's sound for a batch viewer's browser", &file_watch, true, true},
       {"alsasrc", "a device's sound into the discard sink", &device_discard, false, false},
   };
@@ -1053,7 +1185,7 @@ void Graphs(std::ostream& out) {
       World world(std::string(padless ? "padless-" : "without-") + one.factory);
       (*one.setting)(world);
       {
-        Without without(one.factory, padless);
+        Without without(one.factory, padless ? StandIn::kPadless : StandIn::kNone);
         world.Build();
       }
       world.Write(
@@ -1062,6 +1194,35 @@ void Graphs(std::ostream& out) {
           out);
       Environment(nullptr, nullptr, nullptr);
     }
+  }
+
+  // --- elements that take the sound and have no pad to give it on, and one that takes none ---
+  {
+    World world("sink-alone-aacparse");
+    tee_file(world);
+    {
+      Without without("aacparse", StandIn::kSinkAlone);
+      world.Build();
+    }
+    world.Write("a parser with a sink pad alone: the source's tee into a file", out);
+  }
+  {
+    World world("sink-alone-voaacenc");
+    tee_file(world);
+    {
+      Without without("voaacenc", StandIn::kSinkAlone);
+      world.Build();
+    }
+    world.Write("an encoder with a sink pad alone: the source's tee into a file", out);
+  }
+  {
+    World world("pictures-voaacenc");
+    tee_file(world);
+    {
+      Without without("voaacenc", StandIn::kPictures);
+      world.Build();
+    }
+    world.Write("an encoder whose pad takes pictures: the source's tee into a file", out);
   }
 }
 
@@ -1094,14 +1255,34 @@ GstElement* AddTo(GstElement* bin, const char* factory, const std::string& name)
   return element;
 }
 
+// What GLib and GStreamer complain of while a bin never made is asked. A question that goes on
+// into a bin that is not there answers as if it had not, and is complained of: the answers alone
+// do not show it.
+int complaints = 0;
+std::string last_complaint;
+
+void Complained(const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer data) {
+  if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING)) {
+    ++complaints;
+    last_complaint = std::string(domain ? domain : "no domain") + ": " + (message ? message : "");
+  }
+  g_log_default_handler(domain, level, message, data);
+}
+
 void NeverMade() {
   NvDsHmAudioBin bin{};
+  const GLogFunc usual = g_log_set_default_handler(Complained, nullptr);
   Check(hmaudio_bin_set_render_muted(&bin, TRUE) == 0, "a bin never made muted a branch");
   std::vector<GstElement*> device_sinks, transports;
   Check(!hmaudio_bin_paced_outputs(&bin, TRUE, &device_sinks, &transports), "a bin never made paces playback");
   Check(device_sinks.empty() && transports.empty(), "a bin never made has outputs");
   Check(hmaudio_bin_reset_for_seek(&bin), "a bin never made refused a seek's reset");
   Check(hmaudio_bin_seek_to_start(&bin, 5 * GST_SECOND), "a bin never made refused its start");
+  g_log_set_default_handler(usual, nullptr);
+  Check(
+      complaints == 0,
+      "a bin never made was asked into: GLib or GStreamer complained " + std::to_string(complaints) +
+          " times, last: " + last_complaint);
 }
 
 void Mute() {
@@ -1151,6 +1332,20 @@ void PacedOutputs() {
     gst_object_unref(bin.bin);
     return;
   }
+  // An element that no factory made has no factory's name to compare: it is neither.
+  GstElement* made_here = GST_ELEMENT(g_object_new(recording_bin_get_type(), "name", "made-here", nullptr));
+  gst_bin_add(GST_BIN(bin.bin), made_here);
+  // The walk leaves the bin and its elements with the references they had, once its answers are
+  // given back.
+  const std::vector<GstElement*> members{
+      bin.bin, device, discard, encoder, inner, inner_device, inner_encoder, made_here};
+  const auto references = [&members] {
+    std::vector<gint> counts;
+    for (GstElement* member : members) {
+      counts.push_back(GST_OBJECT_REFCOUNT_VALUE(member));
+    }
+    return counts;
+  };
   // The order the bin holds its elements in, which is the order of the answer.
   std::vector<GstElement*> expected_devices, expected_encoders;
   GstIterator* iterator = gst_bin_iterate_recurse(GST_BIN(bin.bin));
@@ -1168,6 +1363,7 @@ void PacedOutputs() {
   g_value_unset(&item);
   gst_iterator_free(iterator);
 
+  const std::vector<gint> held_at_first = references();
   {
     GstElement* held = GST_ELEMENT(gst_object_ref(discard));
     std::vector<GstElement*> device_sinks{held}, transports;
@@ -1202,6 +1398,7 @@ void PacedOutputs() {
       gst_object_unref(element);
     }
   }
+  Check(references() == held_at_first, "the walk kept a reference to the bin or to one of its elements");
   gst_object_unref(bin.bin);
 
   // An encoder alone paces only a browser's session; a discard sink paces nothing.
