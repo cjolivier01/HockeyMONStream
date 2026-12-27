@@ -1075,7 +1075,7 @@ py_test(
 )
 
 # The application's files that ask the sources seam, with a side of the seam that the test defines: its
-# thirteen functions are the program's own and are the ones called, so a case gives the seam one answer and
+# fifteen functions are the program's own and are the ones called, so a case gives the seam one answer and
 # the source bin's member the other, and what the application does says which it went by. It makes
 # pipelines of the installed SDK's elements and never starts one that has a source.
 cc_test(
