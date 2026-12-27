@@ -182,8 +182,9 @@ int main() {
                                       const QString& game,
                                       bool completed,
                                       const QString& started = "2026-12-08T00:00:00Z",
-                                      const QString& prefix = "game") {
-    const QString path = published.filePath(QString("%1_telemetry-%2.db").arg(prefix).arg(generation));
+                                      const QString& prefix = "game",
+                                      const QString& label = {}) {
+    const QString path = published.filePath(QString("%1_telemetry%2-%3.db").arg(prefix, label).arg(generation));
     if (!write_file(path, ""))
       throw std::runtime_error("Cannot create recording database fixture");
     hm::recording::Database db(path.toStdString(), true);
