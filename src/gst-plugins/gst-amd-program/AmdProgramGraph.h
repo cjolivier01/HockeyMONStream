@@ -34,13 +34,14 @@ class AmdProgramGraph {
       const GstVideoInfo& info,
       const ProgramRenderSettings& settings,
       const ProgramPreviewBoxes* preview = nullptr);
+  absl::Status ConfigureScoreboard(const scoreboard::ReadingSettings& settings);
   // One observation for all branches before this completed pair is rendered.
-  absl::Status ReadScoreboard(
-      scoreboard::Reader& reader,
+  absl::StatusOr<const scoreboard::Observation*> ReadScoreboard(
       const gpu::Image* independent,
       const std::array<std::array<float, 2>, 4>& polygon,
       scoreboard::Orientation flip,
-      uint64_t game_time);
+      uint64_t game_time,
+      bool camera_delayed);
   void RetainLayoutFrame(
       scoreboard::PausedLayoutFrame& owner,
       const gpu::Image* camera,

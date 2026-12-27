@@ -362,22 +362,21 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
       g_printerr("Scoreboard readings: %s\n", settings.status().ToString().c_str());
       return false;
     }
-    std::unique_ptr<scoreboard::Reader> reader;
+    scoreboard::ObserverPtr observer;
     if (!settings->profile.empty()) {
-      auto created = settings->CreateReader();
+      auto created = scoreboard::Observer::Create(*settings);
       if (!created.ok()) {
         g_printerr("Scoreboard readings: %s\n", created.status().ToString().c_str());
         return false;
       }
-      reader = std::move(*created);
+      observer = std::move(*created);
     }
     scoreboard_.reset();
     scoreboard_camera_plan_.reset();
     scoreboard_display_ = settings->display;
     scoreboard_teams_ = settings->teams;
     scoreboard_reading_settings_ = *settings;
-    scoreboard_reader_ = std::move(reader);
-    scoreboard_record_timeline_ = settings->record_timeline;
+    scoreboard_observer_ = std::move(observer);
     return true;
   } else if (key == "scoreboard-camera") {
     const auto status = ConfigureScoreboardCamera(prop.value);
@@ -520,8 +519,8 @@ bool PlayCropperPriv::SetScoreboardPerspectiveValue(std::string_view value) {
   parsed_polygon.reserve(corners->size());
   for (const auto& corner : *corners)
     parsed_polygon.emplace_back(corner[0], corner[1]);
-  if (scoreboard_reader_)
-    scoreboard_reader_->Reset();
+  if (scoreboard_observer_)
+    scoreboard_observer_->Reset();
   scoreboard_perspective_polygion_ = std::move(parsed_polygon);
   scoreboard_.reset();
   scoreboard_camera_plan_.reset();
@@ -925,7 +924,7 @@ absl::Status PlayCropperPriv::GenerateOutput(
       completion_fence.MarkSubmitted();
       ObserveLayoutPanorama(incoming_surface, frame_meta);
     }
-    if (ShowRealScoreboard() || scoreboard_reader_ ||
+    if (ShowRealScoreboard() || scoreboard_observer_ ||
         (scoreboard_camera_config_ && scoreboard_camera_config_->decoder.live)) {
       completion_fence.MarkSubmitted();
       HM_RETURN_IF_ERROR(RenderScoreboard(incoming_surface, outgoing_surface, frame_meta, cuda_stream_));
@@ -1084,11 +1083,11 @@ absl::Status PlayCropperPriv::LoadScoreboardPerspectiveFromConfig() {
 
   try {
     YAML::Node cfg = **loaded_config;
-    if (scoreboard_reader_) {
+    if (scoreboard_observer_) {
       auto settings = scoreboard_reading_settings_;
       HM_RETURN_IF_ERROR(settings.ReadAlignment(cfg["rink"]["scoreboard"]["layout_alignment"]));
       if (settings.alignment != scoreboard_reading_settings_.alignment) {
-        HM_ASSIGN_OR_RETURN(scoreboard_reader_, settings.CreateReader());
+        HM_RETURN_IF_ERROR(scoreboard_observer_->Configure(settings));
         scoreboard_reading_settings_ = std::move(settings);
       }
     }
@@ -1126,8 +1125,8 @@ absl::Status PlayCropperPriv::LoadScoreboardPerspectiveFromConfig() {
       scoreboard_perspective_polygion_.clear();
     scoreboard_.reset();
     scoreboard_camera_plan_.reset();
-    if (scoreboard_reader_)
-      scoreboard_reader_->Reset();
+    if (scoreboard_observer_)
+      scoreboard_observer_->Reset();
     std::cout << (scoreboard_disabled_ ? "Scoreboard overlay disabled by config reload"
                                        : "Loaded scoreboard perspective polygon from config reload")
               << std::endl;
@@ -1175,7 +1174,7 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     }
     const bool detached = g_strcmp0(g_getenv("HSTREAM_PROGRAM_BATCH"), "1") == 0;
     const bool prompts_disabled = g_strcmp0(g_getenv("HM_NO_SCOREBOARD"), "1") == 0;
-    if (scoreboard_reader_ && (detached || prompts_disabled))
+    if (scoreboard_observer_ && (detached || prompts_disabled))
       return absl::FailedPreconditionError(
           "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts disabled.");
     if (scoreboard_configure_attempted_ || detached)
@@ -1365,7 +1364,7 @@ bool PlayCropperPriv::ShowRealScoreboard() const {
 }
 
 absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
-  if (!show_scoreboard_ || !scoreboard_reader_ || !scoreboard_reader_->latest() || !scoreboard_teams_)
+  if (!show_scoreboard_ || !scoreboard_observer_ || !scoreboard_observer_->latest() || !scoreboard_teams_)
     return absl::OkStatus();
   int real_width = 0, real_height = 0;
   if (ShowRealScoreboard()) {
@@ -1379,7 +1378,7 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
   }
   if (!draw_display::AppendScorebug(
           &player_overlay_commands_,
-          *scoreboard_reader_->latest(),
+          *scoreboard_observer_->latest(),
           *scoreboard_teams_,
           width,
           height,
@@ -1390,18 +1389,6 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
     return absl::FailedPreconditionError(
         "Cannot fit the generated scoreboard. Reduce scoreboard scale or select generated only");
   return absl::OkStatus();
-}
-
-bool PlayCropperPriv::ScoreboardUntoned(const NvDsFrameMeta* frame_meta) const {
-  if (scoreboard_perspective_polygion_.size() != 4)
-    return false;
-  const auto* stitched = stitching::find_stitched_output_generation_meta(frame_meta);
-  if (!stitched)
-    return true;
-  stitching::StitchedScoreboardTone::Corners corners;
-  for (size_t i = 0; i < corners.size(); ++i)
-    corners[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
-  return stitched->scoreboard_tone().Leaves(corners);
 }
 
 void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFrameMeta* frame) {
@@ -1436,27 +1423,46 @@ void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFr
       image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_, frame->buf_pts);
 }
 
-absl::Status PlayCropperPriv::ObserveScoreboard(
-    const gpu::Image& image,
-    const std::array<std::array<float, 2>, 4>& polygon,
-    uint64_t game_time_ns,
+absl::Status PlayCropperPriv::ObservePanorama(
+    surface::Surface in_surface,
+    const NvDsFrameMeta* frame_meta,
     cudaStream_t stream) {
-  if (!scoreboard_record_timeline_ || !m_element)
-    return scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream);
-  const auto published = scoreboard_reader_->published();
-  HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream));
-  // The application keeps the run's timeline: a seek can replace this element, and the file is written once.
-  if (scoreboard_reader_->published() != published)
-    gst_element_post_message(
-        GST_ELEMENT(m_element),
-        gst_message_new_element(
-            GST_OBJECT(m_element),
-            gst_structure_new(
-                "hstream-scoreboard-reading",
-                "reading",
-                G_TYPE_STRING,
-                scoreboard_reader_->latest()->JsonLine().c_str(),
-                nullptr)));
+  // A high-bit stitcher stamps which board corners it left untoned on this particular frame.
+  const bool selected = !scoreboard_selection_cancelled_ && scoreboard_perspective_polygion_.size() == 4;
+  scoreboard::Polygon polygon;
+  bool toned = false;
+  if (selected) {
+    for (size_t i = 0; i < polygon.size(); ++i)
+      polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
+    const auto* stitched = stitching::find_stitched_output_generation_meta(frame_meta);
+    toned = stitched && !stitched->scoreboard_tone().Leaves(polygon);
+  }
+  if (!scoreboard_observer_->AcceptPanorama(selected, toned))
+    return absl::OkStatus();
+  gpu::Image image{};
+  image.plane0 = in_surface.dataptr();
+  image.pitch0 = in_surface.pitch();
+  image.width = in_surface.width();
+  image.height = in_surface.height();
+  switch (in_surface->colorFormat) {
+    case NVBUF_COLOR_FORMAT_RGBA:
+      image.format = gpu::PixelFormat::kRgba8;
+      break;
+    case NVBUF_COLOR_FORMAT_RGB:
+      image.format = gpu::PixelFormat::kRgb8;
+      break;
+    case NVBUF_COLOR_FORMAT_GRAY8:
+      image.format = gpu::PixelFormat::kGray8;
+      break;
+    default:
+      return absl::InvalidArgumentError("Unsupported scoreboard input format");
+  }
+  auto time = ScoreboardGameTime(frame_meta);
+  if (!time.ok())
+    return time.status();
+  if (GST_CLOCK_TIME_IS_VALID(*time))
+    HM_RETURN_IF_ERROR(
+        scoreboard_observer_->Observe(image, polygon, scoreboard_flip_, *time, stream, GST_ELEMENT_CAST(m_element)));
   return absl::OkStatus();
 }
 
@@ -1470,57 +1476,8 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   if (scoreboard_perspective_polygion_.empty()) {
     HM_RETURN_IF_ERROR(EnsureScoreboardPerspectiveConfigured(in_surface, frame_meta));
   }
-  const bool reads =
-      scoreboard_reader_ && !scoreboard_selection_cancelled_ && scoreboard_perspective_polygion_.size() == 4;
-  // A high-bit stitcher tones the panorama and leaves the board as the cameras gave it only inside the
-  // corners it has, which each of its frames names. It is given a selection's corners, and on NVIDIA a
-  // command's, after the frames it stitched meanwhile, and one that is never given them tones every frame
-  // there. A frame toned where the reader would sample it is not read, and the reader forgets what it had:
-  // the first frame it reads publishes what it read, from an untoned board. Until then nothing is published.
-  const bool toned = reads && !ScoreboardUntoned(frame_meta);
-  // Each line is written whole: other threads print between this thread's writes.
-  if (toned) {
-    scoreboard_reader_->Reset();
-    if (!scoreboard_frames_toned_++)
-      std::cout << "Scoreboard readings wait for a frame the stitcher left untoned at their corners\n" << std::flush;
-  } else {
-    if (reads && scoreboard_frames_toned_)
-      std::cout << absl::StrCat(
-                       "Scoreboard readings resume after ",
-                       scoreboard_frames_toned_,
-                       scoreboard_frames_toned_ == 1 ? " frame" : " frames",
-                       " the stitcher toned at their corners\n")
-                << std::flush;
-    scoreboard_frames_toned_ = 0;
-  }
-  if (reads && !toned) {
-    std::array<std::array<float, 2>, 4> polygon;
-    for (size_t i = 0; i < polygon.size(); ++i)
-      polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
-    gpu::Image image{};
-    image.plane0 = in_surface.dataptr();
-    image.pitch0 = in_surface.pitch();
-    image.width = in_surface.width();
-    image.height = in_surface.height();
-    switch (in_surface->colorFormat) {
-      case NVBUF_COLOR_FORMAT_RGBA:
-        image.format = gpu::PixelFormat::kRgba8;
-        break;
-      case NVBUF_COLOR_FORMAT_RGB:
-        image.format = gpu::PixelFormat::kRgb8;
-        break;
-      case NVBUF_COLOR_FORMAT_GRAY8:
-        image.format = gpu::PixelFormat::kGray8;
-        break;
-      default:
-        return absl::InvalidArgumentError("Unsupported scoreboard input format");
-    }
-    auto time = ScoreboardGameTime(frame_meta);
-    if (!time.ok())
-      return time.status();
-    if (GST_CLOCK_TIME_IS_VALID(*time))
-      HM_RETURN_IF_ERROR(ObserveScoreboard(image, polygon, *time, stream));
-  }
+  if (scoreboard_observer_)
+    HM_RETURN_IF_ERROR(ObservePanorama(in_surface, frame_meta, stream));
   if (!ShowRealScoreboard())
     return absl::OkStatus();
   if (scoreboard_display_ == scoreboard::DisplayMode::kBoth &&
