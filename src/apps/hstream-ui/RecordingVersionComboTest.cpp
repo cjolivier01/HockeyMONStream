@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
   try {
     const QString merged = "/game/game_telemetry-4.db";
     const QVector<hm::ui::CameraRecordingEntry> recordings = {
+        Recording(6, "/game/game_telemetry-6.db", "run-duplicate-a"),
+        Recording(6, "/other/game_telemetry-6.db", "run-duplicate-b"),
         Recording(5, "/game/game_telemetry-lookahead-5.db", "run-planned-a", true),
         Recording(5, "/game/game_telemetry-lookahead-5.db", "run-ordinary-b", true),
         Recording(4, merged, "run-a"),
@@ -43,7 +45,7 @@ int main(int argc, char** argv) {
     };
     QComboBox combo;
     Check(hm::ui::PopulateRecordingVersionCombo(&combo, recordings) == 0, "Latest row");
-    Check(combo.count() == 8 && combo.itemText(0) == "Latest unplanned (2)", "Latest unplanned label and all rows");
+    Check(combo.count() == 10 && combo.itemText(0) == "Latest unplanned (2)", "Latest unplanned label and all rows");
     Check(hm::ui::LatestCameraRecordingSelected(&combo), "Latest selected");
     Check(hm::ui::SelectedCameraRecording(&combo)->run_id == "run-two", "Latest binds an exact run");
     const int second = hm::ui::FindCameraRecordingVersion(&combo, merged, "run-b");
@@ -57,9 +59,13 @@ int main(int argc, char** argv) {
     combo.setCurrentIndex(combo.count() - 1);
     Check(!hm::ui::SelectedCameraRecording(&combo), "Custom recording has no catalog binding");
 
+    QComboBox duplicates;
+    Check(
+        hm::ui::PopulateRecordingVersionCombo(&duplicates, {recordings[0], recordings[1]}) == -1,
+        "duplicate generations have no Latest row");
     QComboBox planned_only;
     Check(
-        hm::ui::PopulateRecordingVersionCombo(&planned_only, {recordings[4]}) == -1,
+        hm::ui::PopulateRecordingVersionCombo(&planned_only, {recordings[6]}) == -1,
         "a planned-only catalog has no Latest row");
     Check(
         hm::ui::LatestCameraRecordingVersionIndex(&planned_only) == -1 && planned_only.count() == 2,

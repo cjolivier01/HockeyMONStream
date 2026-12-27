@@ -299,10 +299,14 @@ int main() {
   }
   ok &= expect(planned == 2, "a planned run's recordings are discovered");
   recording_database(32, "run-labelled-lookahead", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead");
+  recording_database(34, "run-duplicate-a", "game", true, "2026-12-09T00:00:00Z", "game");
+  recording_database(34, "run-duplicate-b", "game", true, "2026-12-09T00:00:00Z", "foreign");
   const auto with_labels = hm::ui::DiscoverCameraRecordings(published.path(), "game");
-  QVector<hm::ui::CameraRecordingEntry> planned_only;
+  QVector<hm::ui::CameraRecordingEntry> planned_only, duplicate_generations;
   int labelled = 0;
   for (const auto& entry : with_labels) {
+    if (entry.generation == 34)
+      duplicate_generations.push_back(entry);
     if (entry.generation == 30 || entry.generation == 31) {
       ok &= expect(entry.planned_camera, "a one-dash lookahead recording is marked planned");
       planned_only.push_back(entry);
@@ -312,6 +316,9 @@ int main() {
       ok &= expect(!entry.planned_camera, "an operator label spelled lookahead is not a planned recording");
     }
   }
+  ok &= expect(
+      duplicate_generations.size() == 2 && !hm::ui::LatestCameraRecording(duplicate_generations),
+      "duplicate generations in separate single-run databases have no automatic Latest candidate");
   const auto latest = hm::ui::LatestCameraRecording(with_labels);
   ok &= expect(latest && latest->generation == 32, "Latest chooses the newest unplanned recording");
   ok &= expect(

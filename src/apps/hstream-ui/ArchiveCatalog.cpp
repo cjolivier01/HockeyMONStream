@@ -253,13 +253,15 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
 std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings) {
   for (int index = 0; index < recordings.size(); ++index) {
     const auto& recording = recordings[index];
-    bool merged = false;
+    bool ambiguous = false;
     for (int other = 0; other < recordings.size(); ++other)
-      if (other != index && recordings[other].database_path == recording.database_path) {
-        merged = true;
+      if (other != index &&
+          (recordings[other].database_path == recording.database_path ||
+           recordings[other].generation == recording.generation)) {
+        ambiguous = true;
         break;
       }
-    if (!recording.planned_camera && !merged)
+    if (!recording.planned_camera && !ambiguous)
       return recording;
   }
   return std::nullopt;

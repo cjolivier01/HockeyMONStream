@@ -114,15 +114,25 @@ TelemetryReplayControls::TelemetryReplayControls(const YAML::Node& baseline, QWi
     }
     changed();
   });
-  const auto edited_recording = [this, changed] {
+  const auto edited_database = [this, changed] {
+    if (!loading_) {
+      automatic_recording_ = false;
+      loading_ = true;
+      run_->clear();
+      loading_ = false;
+      syncRecordingVersion();
+    }
+    changed();
+  };
+  const auto edited_run = [this, changed] {
     if (!loading_) {
       automatic_recording_ = false;
       syncRecordingVersion();
     }
     changed();
   };
-  connect(database_, &QComboBox::currentTextChanged, this, edited_recording);
-  connect(run_, &QLineEdit::textChanged, this, edited_recording);
+  connect(database_, &QComboBox::currentTextChanged, this, edited_database);
+  connect(run_, &QLineEdit::textChanged, this, edited_run);
   connect(look_ahead_, &QCheckBox::toggled, this, changed);
   setValues(defaults_);
 }

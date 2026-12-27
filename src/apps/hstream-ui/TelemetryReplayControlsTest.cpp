@@ -364,6 +364,13 @@ int main(int argc, char** argv) {
       Check(
           recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
           "a saved explicit generation reloads as that version");
+      database->setEditText("game_telemetry-2.db");
+      const auto manual_arguments = controls->arguments();
+      Check(
+          run->text().isEmpty() && recording_version->currentText().startsWith("Version 2 ·") &&
+              controls->validateForRun().isEmpty() && manual_arguments.contains("--options=telemetry.reuse.run_id=") &&
+              !manual_arguments.contains("--options=telemetry.reuse.run_id=" + planned_run),
+          "a manual database change clears the previous run UUID");
       const QString newest_run = "44444444-4444-4444-8444-444444444444";
       controls->loadConfig(baseline->values, directory.path());
       mode->setCurrentIndex(mode->findData("tracks"));

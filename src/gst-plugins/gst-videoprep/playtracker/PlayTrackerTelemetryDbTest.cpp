@@ -32,6 +32,11 @@ int main(int argc, char** argv) {
         !TelemetryDatabaseGeneration("game-one_telemetry-camera_trial_2-7.db") &&
             !TelemetryDatabaseGeneration("game-one_telemetry-lookaheads-8.db"),
         "one dash before another word is no label");
+    check(
+        TelemetryDatabaseGeneration("game-one_telemetry--camera_trial_2-7.sqlite3") == 7 &&
+            TelemetryDatabaseGeneration("game-one_telemetry-lookahead-8.sqlite3") == 8 &&
+            TelemetryDatabaseGeneration("hstream_telemetry-9.sqlite3") == 9,
+        "labelled, planned and legacy recordings accept the sqlite3 suffix");
     // The older stems: with a number they are read as any database's name is, and without one they take a label
     // behind two dashes alone, as before a run could plan its camera.
     check(

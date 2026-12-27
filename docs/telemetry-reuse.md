@@ -9,9 +9,10 @@ Program → Detection has an **Observation source (next run)** selector:
   player IDs and tracked boxes go directly to the downstream Program stages.
 
 **Recording version** defaults to **Latest unplanned**, the highest positive
-publication generation with one completed native run in its database whose own
-run did not plan its camera. Planned generations and merged databases remain
-explicit, with planned runs marked **Lookahead**. A version selection binds its
+publication generation that is unique in the catalog, has one completed native
+run in its database and did not plan its camera. Planned generations, duplicate
+generations and merged databases remain explicit, with planned runs marked
+**Lookahead**. A version selection binds its
 exact database and native run UUID for the launch. Latest resolves again at
 launch, so a newer unplanned publication takes effect without another manual
 selection. An empty saved database selection keeps Latest dynamic; an explicitly

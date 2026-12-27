@@ -50,9 +50,10 @@ outside that crop.
 ## Choose a recording and trajectory
 
 **Recording version** defaults to **Latest unplanned**, meaning the highest
-positive numeric publication generation with one completed native run in its
-database whose own run did not plan its camera. Planned generations and merged
-databases remain explicitly selectable, with planned runs marked **Lookahead**.
+positive numeric publication generation that is unique in the catalog, has one
+completed native run in its database and did not plan its camera. Planned
+generations, duplicate generations and merged databases remain explicitly
+selectable, with planned runs marked **Lookahead**.
 Each explicit version binds its exact database and native run UUID. Preparation
 freezes that selection. A unique
 stitched archive with the same generation is paired as its panorama candidate
