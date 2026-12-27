@@ -15,8 +15,45 @@ together. Recorded-track cues must be removed and attached again at the new
 times before moving it. **Archive starts at** remains the selected file's
 independent game-time origin. Legacy plans retain their absolute clip moments;
 their initial playback reference is lowered if needed to avoid negative offsets.
+**Add** and **Apply changes** save a clip to the game immediately. **Close** keeps the saved reel. Use **Save** in the annotation or card editor to commit its edits.
 The table is the reel sequence: move, duplicate, or remove rows. **Add card**
 inserts a row after the selection, so titles and intermissions can appear anywhere.
+
+## Goals from the scoreboard
+
+A run that kept its scoreboard readings (**Keep timeline** in the Program scoreboard row) publishes them beside its
+archives as `<game-id>_scoreboard-N.jsonl`; see
+[the scoreboard timeline](scoreboard-readings.md#keep-the-readings-the-scoreboard-timeline). When an archive with such
+a file is selected, Highlights reads the game's goals from it and adds clips of them, as below. It reads the file
+and no video. The file is the one of the archive's own run, by its number. An archive whose run kept no timeline
+gets no goals: Highlights takes no other run's timeline for it, since another run can have another start or other
+settings.
+
+A goal sits three quarters into its clip. Where the game clock stopped for the goal the clip is 20 seconds, 15 before
+the whistle and 5 after. Where the clock ran through it, the clip is placed by when the board changed and is 30
+seconds. `hstream_ui.highlights.goal_seconds` and `unanchored_goal_seconds` in the baseline hold the two lengths. A
+clip that would begin before the later of the archive's start and the plan's Playback start begins there, and a goal
+whose clip would end before that has none. The label names the scoring team as the game's saved
+scoreboard does, with the score, home first, the period and the game clock: `Goal: Bears, 2-1, period 2 at 7:43`. A
+goal whose time lies between two readings far apart says `(time uncertain)`.
+
+Each goal's clip goes after the last clip that begins no later, or before the first clip when none does, so cards
+that open a reel stay first. From then on it is an ordinary clip: trim it, move it, annotate it. It keeps the goal's
+id, so opening Highlights again, or selecting another archive whose timeline gives the goal that id, adds nothing
+twice. Two archives of one game give a goal one id unless one of their timelines holds changes of score the other
+began after: an earlier game on the board, or scores a scorer showed and cleared before the game. Where those
+repeat a score the goal has two ids, and gets a clip under each;
+[the timeline's limits](scoreboard-readings.md#what-the-timeline-says-happened) say what its ids are then. Two goals
+the
+board showed at one whistle have one moment and two ids, and each gets its clip. A clip saved by a build from before
+the ids has none: a goal at that clip's moment is taken to be it and is not added. **Remove** is
+remembered and the goal does not come back. **Duplicate** makes a copy that is the author's own. The added clips are
+saved with the plan's next change; opening alone writes nothing to the game. The status line says how many clips
+were added and from which file, and the log repeats it.
+
+A file of another game, or of a run with another start than the archive's, is not used, and the log says why. A plan
+that did not load takes no goals. A reel holds a thousand items and takes no goal past that. Penalties and periods are
+in the timeline and get no clips.
 
 ## Cues and detail annotations
 
@@ -63,9 +100,9 @@ Video and stereo 48 kHz PCM audio are placed on one output timeline. Audio is tr
 
 AAC uses GStreamer's `avenc_aac` element from `gstreamer1.0-libav`, included in the desktop package dependencies. The MP4 mux interleaves the earliest available packet, as AMD's `VaProgramSink` does, so an item's bounded audio producer never waits for a later item's video to complete a mux chunk. After mux EOS closes the file, `HighlightMp4Audio` updates the audio track's standard MP4 edit list to skip the 1024-sample priming interval and end at the authored reel duration. Encoded preroll remains intact for decoder overlap state, and the encoder drains its tail at EOS. This step reads bounded metadata headers and changes fixed fields without reading video payloads or moving media/chunk offsets. Unexpected metadata prevents publication.
 
-Completed files use `<game-id>-<base-name>-<route>-<number>.mp4`. Publication happens only after mux EOS, file synchronization and a non-overwriting hard link. Success and cancellation remove the private game-local `.highlights-export-*` directory. Failed exports retain nonempty work output for diagnosis. A cards-only reel uses the `cards` route when no archive is selected.
+Completed files use `<game-id>-<base-name>-<route>-<source-generation>-<reel-generation>.mp4`. For example, two exports from Program 7 end in `-program-7-1.mp4` and `-program-7-2.mp4`. An unnumbered archive or a reel with no archive omits the source generation. Publication happens only after mux EOS, file synchronization and a non-overwriting hard link. Success and cancellation remove the private game-local `.highlights-export-*` directory. Failed exports retain nonempty work output for diagnosis. A cards-only reel uses the `cards` route when no archive is selected.
 
-`HighlightPlan` saves schema 2 in game-local `highlights.json` and reads legacy schema 1 interval-only plans. The selected archive is retained; a missing saved archive cannot silently select a different generation. Cue times are stored in absolute source/game time: changing earlier card durations or row order cannot move an event. Trimming clips also preserves those times; only the portion inside the new clip is rendered. Extend or recapture moving cues when new footage needs additional positions. Unsaved authoring changes are committed only when the item dialog is saved.
+`HighlightPlan` saves schema 2 in game-local `highlights.json` and reads legacy schema 1 interval-only plans. A clip added for a scoreboard goal carries an optional `event_id`, and the plan an optional `dismissed_events` list; a plan without either is written as before, and a build that predates them reads the plan and drops them when it saves. The selected archive is retained; a missing saved archive cannot silently select a different generation. Cue times are stored in absolute source/game time: changing earlier card durations or row order cannot move an event. Trimming clips also preserves those times; only the portion inside the new clip is rendered. Extend or recapture moving cues when new footage needs additional positions. Unsaved authoring changes are committed only when the item dialog is saved.
 
 New reels resolve their Base name from required `hstream_ui.highlights.base_name`
 in `configs/baseline.yaml`. The browser contract reads the same value. Saved

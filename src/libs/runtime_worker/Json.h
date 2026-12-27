@@ -54,6 +54,12 @@ class Json {
     json_node_set_string(result.node_, value.c_str());
     return result;
   }
+  bool IsNull() const {
+    return JSON_NODE_HOLDS_NULL(node_);
+  }
+  bool IsObject() const {
+    return JSON_NODE_HOLDS_OBJECT(node_);
+  }
   bool Has(const char* key) const {
     return json_object_has_member(Object(), key);
   }
@@ -121,6 +127,9 @@ class Json {
   }
   void Null(const char* key) {
     json_object_set_null_member(Object(), key);
+  }
+  void Append(int64_t value) {
+    json_array_add_int_element(json_node_get_array(node_), value);
   }
   void Append(const Json& value) {
     json_array_add_element(json_node_get_array(node_), json_node_copy(value.node_));

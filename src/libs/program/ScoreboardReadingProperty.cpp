@@ -10,7 +10,11 @@ std::string EncodeReadingProperty(const scoreboard::ReadingSettings& settings) {
   payload["display"] = static_cast<int>(settings.display);
   payload["per_second"] = settings.per_second;
   payload["log"] = settings.log_readings;
+  payload["record"] = settings.record_timeline;
   payload["profile"] = settings.profile;
+  payload["layout_key"] = settings.layout_key;
+  if (settings.alignment)
+    payload["bounds"] = *settings.alignment;
   if (settings.teams) {
     const auto put = [&](const char* side, const scoreboard::TeamLabel& label) {
       payload["teams"][side]["name"] = label.name;
@@ -34,8 +38,12 @@ absl::StatusOr<scoreboard::ReadingSettings> DecodeReadingProperty(const std::str
     scoreboard::ReadingSettings result;
     result.per_second = payload["per_second"].as<uint64_t>();
     result.log_readings = payload["log"].as<bool>();
+    result.record_timeline = payload["record"].as<bool>();
     result.display = static_cast<scoreboard::DisplayMode>(payload["display"].as<int>());
     result.profile = payload["profile"].as<std::string>();
+    result.layout_key = payload["layout_key"].as<std::string>("");
+    if (payload["bounds"])
+      result.alignment = payload["bounds"].as<scoreboard::LayoutBox>();
     using Mode = scoreboard::DisplayMode;
     switch (result.display) {
       case Mode::kGenerated:

@@ -679,7 +679,8 @@ MatchEditorDialog::MatchEditorDialog(CalibrationMatchSet matches, CalibrationMat
           (!s.set.input_fingerprint.empty() || s.automatic.frames[i].images == s.set.frames[i].images);
   actions->addStretch();
   action("Cancel", "matchEditorCancel", ActionIcon::Cancel, [this] { reject(); });
-  s.save = action("Save & recalibrate", "matchEditorSave", ActionIcon::Save, [this] {
+  // A button reads one '&' as a mnemonic marker and draws "Save _recalibrate"; two show one.
+  s.save = action("Save && recalibrate", "matchEditorSave", ActionIcon::Save, [this] {
     auto& state = *impl_;
     if (!state.editable() || state.adding || state.invoking_save)
       return;

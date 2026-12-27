@@ -370,6 +370,35 @@ camera, it has to be given the bus with `-i`, and
 [the plan](gpu-backend-one-application-plan.md#unit-10-three-fenced-libraries)
 says what the library's call does on a host without that camera.
 
+Since
+[unit 9 of the plan](gpu-backend-one-application-plan.md#unit-9-split-deepstream_apps_common)
+the NVIDIA application's common library,
+`//src/apps/apps-common:deepstream_apps_common`, is four targets, and a ROCm
+build has three of them. `deepstream_apps_model` is the configuration and bin
+structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
+parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
+six helpers, ten builders of the sample's bins, which make their elements by
+name, and the cloud messages' parser. The fourth keeps the library's name and
+NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
+pinned batch library has. Four NVIDIA-only libraries also have a target beside
+them that a ROCm build can name, for the header a shared file takes from
+each: `encoder_dimensions_headers`, `detector_preprocessing_check_headers`,
+`hm_gpu_preview_headers` and `bf16_engine_headers`. Nothing a ROCm build ships
+links any of this yet: three tests and one test program do, until the one
+application does at the plan's unit 22. `deepstream_apps_parts_test` includes
+every header of the model and the four headers, links both compiled parts as
+shared objects, parses one stream mux group as YAML and as a key file and
+gives it to `hstreamlosslessmux` through the shared helper.
+`application_header_test` compiles `deepstream_app.h` with `configurator.h`
+behind it. `sink_interpolation_parser_test` and
+`player_analytics_routing_test` needed only the parsers and the model, and
+run on both backends now. Since
+[unit 12 of the plan](gpu-backend-one-application-plan.md#unit-12-version-and-device-identity)
+a fifth NVIDIA-only library has such a target,
+`//src/libs/common:tensorrt_gpu_identity_headers` for `TensorRtGpuIdentity.h`,
+which `tensorrt_gpu_identity_headers_test` includes on both backends.
+
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
 Panorama, Laplacian blending, pitched/batched images, and packed RGB10 remapping
@@ -3729,6 +3758,36 @@ and existing scoreboard interpolation regression), and the full x86 build pass.
 Both scoreboard reviews found no necessary fixes. ARM/Jetson validation was not
 available for that change: no local sysroot or native ARM64 host, and `stubby`
 was unreachable.
+
+### The scoreboard timeline on AMD
+
+`rink.scoreboard.readings.record` is read on AMD and nothing is kept. In the
+streaming runner's graph the shared cropper posts each reading as it does on
+NVIDIA, and no AMD application collects them; the default runner's own reader
+posts nothing. A Program launch on either runner that reads a board prints
+one line while the key is on, as the baseline has it, and the run goes on. Collecting the readings and publishing the file
+is the NVIDIA application's code, so its AMD half is the one application's:
+unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
+at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
+`hstream-game-events`, builds for both backends.
+
+### The look-ahead camera on AMD
+
+`rink.camera.look_ahead.enabled` is refused on AMD, by name, before the GPU is
+prepared (`AmdProgramAdmission`), on both runners. Everything the planned
+camera is made of builds for a ROCm build and is tested in it: the planner
+(`tracking/LookAheadCamera`), the plan the telemetry reader keeps, the
+planned-camera metadata, `gst-telemetry-replay`, which attaches a frame's
+planned box in the shared graph too, and the shared play tracker, which shows
+it. What is missing is the call that makes the plan when a run opens its
+recording. That call is the NVIDIA application's, so its AMD half is the one
+application's: unit 31 of `docs/gpu-backend-one-application-plan.md`, with its
+row at the cutover's gate. A refusal is better than the follower here: a run
+asked for the planned camera must not publish another one. A ROCm desktop
+shows the checkbox. A launch that plans, with historical tracks selected and
+the box checked, ends with that refusal; with another source the box's state
+goes as off and the launch is admitted.
+See `docs/look-ahead-camera.md`.
 
 ### Scoreboard selection on AMD
 

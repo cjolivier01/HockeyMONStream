@@ -616,10 +616,17 @@ absl::Status configure_orientation(
 
 bool is_scoreboard_configured(const std::string& game_dir);
 
+// The reader's resolved, unaligned profile for this playback.
+struct ScoreboardLayoutSource {
+  std::string key, profile;
+  bool flip_horizontal, flip_vertical;
+};
+
 absl::Status configure_scoreboard(
     const std::string& game_dir,
     const std::function<bool()>& is_cancelled = {},
-    bool explicit_request = false);
+    bool explicit_request = false,
+    const ScoreboardLayoutSource* layout = nullptr);
 
 // The fingerprint is frozen before frame capture. Empty explicitly identifies ordinary
 // frame spacing; a changed, cleared, or newly added selection aborts before extraction

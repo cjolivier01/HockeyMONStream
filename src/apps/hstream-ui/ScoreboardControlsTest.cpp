@@ -4,6 +4,7 @@
 #include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "src/apps/hstream-ui/HStreamWindow.h"
+#include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
 #include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
@@ -99,6 +100,8 @@ struct HStreamWindowTestAccess {
                                  {"version", 1},
                                  {"generation", QString::number(window.process_pause_generation_)},
                                  {"source", "stitched"},
+                                 {"flip_horizontal", true},
+                                 {"flip_vertical", false},
                                  {"width", board.width()},
                                  {"height", board.height()},
                                  {"time_ns", "1230000000"}})
@@ -127,6 +130,9 @@ struct HStreamWindowTestAccess {
     manage->click();
     const auto gen = window.pending_process_pause_generation_;
     ok &= gen != 0 && window.scoreboard_manage_pause_ == gen && publish();
+    QString frameError;
+    const auto captured = readPausedScoreboardFrame(frames.path(), gen, &frameError);
+    ok &= captured && captured->flips == std::optional(std::array{true, false});
     QTimer::singleShot(100, &window, closeEditor);
     window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(gen));
     ok &= QTest::qWaitFor([&] { return window.pending_process_resume_generation_ == gen && sawFrame; });
@@ -200,6 +206,12 @@ struct HStreamWindowTestAccess {
   }
 };
 namespace {
+
+// What the timeline's box says while the next Play writes no archive: the window's own sentence, whole, which the
+// generated contract carries to the browser.
+const char kTimelineNeedsArchive[] =
+    "Enable an archive output to keep the scoreboard timeline: it is saved with the run's archives, and Highlights "
+    "reads it with the archive of the same run.";
 void Check(bool value, const char* message) {
   if (!value)
     throw std::runtime_error(message);
@@ -349,9 +361,67 @@ void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
         job["rink"]["scoreboard"]["readings"]["layout"].Scalar() == "@rink",
         "Export substituted the account's Eagles assignment for an explicit game catalog");
     const auto graphic = hm::scoreboard::ResolveReadingSettings(job);
-    if (entry.IsScalar() && entry.Scalar() == game_catalog.Scalar())
+    if (entry.IsScalar() && entry.Scalar() == game_catalog.Scalar()) {
       Check(graphic.ok() && graphic->profile == vallco.toStdString(), "Export did not read Vallco from the game");
-    else
+      QImage frame(200, 90, QImage::Format_RGB32);
+      frame.fill(Qt::black);
+      const auto framePath = root.filePath("alignment-board.png");
+      Check(frame.save(framePath), "Could not create the alignment frame");
+      for (const bool changeDuringEdit : {false, true}) {
+        bool checked = false;
+        QTimer::singleShot(0, &window, [&] {
+          auto* editor = dynamic_cast<ScoreboardLayoutDialog*>(QApplication::activeModalWidget());
+          if (!editor)
+            return;
+          editor->addBoardImages({framePath});
+          auto* profiles = Find<QComboBox>(*editor, "layoutLibrary");
+          checked = profiles->currentData() == "vallco";
+          Find<QPushButton>(*editor, "layoutAlignGame")->click();
+          if (changeDuringEdit) {
+            auto concurrent = YAML::LoadFile(file.toStdString());
+            concurrent["rink"]["scoreboard"]["layout_alignment"] = YAML::Load("{layout: vallco, bounds: [5,5,100,60]}");
+            Write(file, QByteArray::fromStdString(YAML::Dump(concurrent)));
+          }
+          Find<QPushButton>(*editor, "layoutSave")->click();
+          if (changeDuringEdit) {
+            checked &= Find<QLabel>(*editor, "layoutStatus")->text().contains("changed") && editor->isVisible();
+            editor->reject();
+          } else {
+            checked &= editor->result() == QDialog::Accepted;
+            if (!checked)
+              editor->reject();
+          }
+        });
+        HStreamWindowTestAccess::openLayoutEditor(window);
+        const auto after = YAML::LoadFile(file.toStdString())["rink"]["scoreboard"];
+        Check(checked && after["readings"]["catalog"].Scalar() == game_catalog.Scalar() &&
+                  bool(after["layout_alignment"]) == changeDuringEdit,
+              "Saving the alignment replaced the game's pinned catalog or lost a newer alignment");
+      }
+      // A second Defaults window can change an inherited orientation without touching the game file.
+      auto inherited = YAML::LoadFile(file.toStdString());
+      inherited["rink"]["scoreboard"].remove("flip_horizontal");
+      inherited["rink"]["scoreboard"].remove("layout_alignment");
+      Write(file, QByteArray::fromStdString(YAML::Dump(inherited)));
+      const auto originalDefaults = Read(defaults);
+      QString conflict;
+      QTimer::singleShot(0, &window, [&] {
+        auto* editor = dynamic_cast<ScoreboardLayoutDialog*>(QApplication::activeModalWidget());
+        if (!editor)
+          return;
+        auto changed = YAML::Load(originalDefaults.toStdString());
+        changed["rink"]["scoreboard"]["flip_horizontal"] = !editor->savedGameFlips->at(0);
+        Write(defaults, QByteArray::fromStdString(YAML::Dump(changed)));
+        conflict = editor->saveGameAlignment({{"layout", "vallco"}, {"bounds", QJsonArray{5, 5, 100, 60}}}, "@rink");
+        editor->reject();
+      });
+      HStreamWindowTestAccess::openLayoutEditor(window);
+      Write(defaults, originalDefaults);
+      Check(
+          conflict.contains("flip settings changed") &&
+              !YAML::LoadFile(file.toStdString())["rink"]["scoreboard"]["layout_alignment"],
+          "A changed inherited orientation allowed the obsolete fit to be saved");
+    } else
       Check(!graphic.ok(), "A null or malformed game catalog fell back to the account's rink assignment");
   }
   // A concurrent writer removed the game catalog after the window loaded it.
@@ -597,7 +667,7 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
     Check(
         home->currentData() == "HOME" && home->findData(club) >= 0 &&
             Find<QComboBox>(picker, "scoreboardAwayTeam")->currentData() == "AWAY",
-        "Game switch kept the previous game’s draft or lost the global catalog");
+        "Game switch kept the previous game’s draft or lost the saved teams");
     DialogButton(picker, QDialogButtonBox::Cancel)->click();
   });
   Write(catalog, "not JSON");
@@ -795,7 +865,7 @@ int main(int argc, char** argv) {
         reset_path,
         "game: {videos: {single: clip.mp4}}\n"
         "rink: {scoreboard: {scoreboard_scale: 1.5, position: upper-right, display: both, flip_horizontal: true, "
-        "flip_vertical: true, readings: {layout: eagles, per_second: 30}}}\n");
+        "flip_vertical: true, readings: {layout: eagles, per_second: 30, record: false}}}\n");
     record("games/reset/clip.mp4", "60");
     // A game whose board comes from its own camera.
     QDir().mkpath(root.filePath("games/board-camera/_hockeymon"));
@@ -829,7 +899,7 @@ int main(int argc, char** argv) {
     TestLayoutExport(window, root);
     game->setCurrentIndex(game->findText("two"));
     Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
-    // One reading a second is the baseline's. The most is the frame rate of the selected recording, 25 here,
+    // Three readings a second are the baseline's. The most is the frame rate of the selected recording, 25 here,
     // which the window reads from the recording's header on the worker that checks the scoreboard's frame.
     const auto labels = window.findChildren<QLabel*>();
     Check(
@@ -850,12 +920,12 @@ int main(int argc, char** argv) {
           "The readings a second do not follow Manage in the readings row");
     }
     Check(
-        rate->value() == 1 && rate->minimum() == 1 && rate->singleStep() == 1 && rate->isEnabled(),
-        "The baseline is one reading a second, and a step is one");
+        rate->value() == 3 && rate->minimum() == 1 && rate->singleStep() == 1 && rate->isEnabled(),
+        "The baseline is three readings a second, and a step is one");
     Check(
         QTest::qWaitFor([&] { return rate->maximum() == 25; }),
         "The most readings a second did not follow the recording's frame rate");
-    Check(rate->value() == 1 && !save->isEnabled(), "Learning the frame rate changed the readings a second");
+    Check(rate->value() == 3 && !save->isEnabled(), "Learning the frame rate changed the readings a second");
     // A read of recordings that are no longer the selected ones is not taken. 59.94 frames a second round up.
     HStreamWindowTestAccess::recordingRate(window, false, 120, 1);
     Check(rate->maximum() == 25, "A read the selection had overtaken bounded the readings a second");
@@ -951,7 +1021,7 @@ int main(int argc, char** argv) {
         rate->value() == 30 && save->isEnabled() &&
             HStreamWindowTestAccess::args(window).contains("--options=rink.scoreboard.readings.per_second=30"),
         "A draft stayed above the recording's frame rate");
-    rate->setValue(1);
+    rate->setValue(3);
     Check(save->isEnabled() == unsaved, "The saved readings a second count as a change");
     // A header that was read is not opened again while its file stays as it was: the check is repeated
     // whenever the window is raised. A file that changed is read again.
@@ -1035,6 +1105,7 @@ int main(int argc, char** argv) {
     auto* position = Find<QComboBox>(window, "scoreboardPositionCombo");
     const auto launched_rate = [](const QStringList& arguments) { return arguments.filter("readings.per_second"); };
     const auto launched_board = [](const QStringList& arguments) { return arguments.filter("=rink.scoreboard."); };
+    auto* keeps_timeline = Find<QCheckBox>(window, "scoreboardTimelineCheck");
     select_and_check("reset");
     Check(
         rate->value() == 30 && rate->maximum() == 60 && !save->isEnabled() &&
@@ -1043,17 +1114,17 @@ int main(int argc, char** argv) {
     Check(
         display->currentData() == "both" && layout->currentData() == "eagles" && scale->value() == 1.5 &&
             horizontal->isChecked() && vertical->isChecked() && position->currentData() == "upper-right" &&
-            launched_board(HStreamWindowTestAccess::args(window)).isEmpty(),
+            !keeps_timeline->isChecked() && launched_board(HStreamWindowTestAccess::args(window)).isEmpty(),
         "A game's saved scoreboard settings did not load as saved");
     reset_controls->click();
     Check(
-        rate->value() == 1 && rate->maximum() == 60, "Reset Controls did not put in the baseline's readings a second");
+        rate->value() == 3 && rate->maximum() == 60, "Reset Controls did not put in the baseline's readings a second");
     Check(
         save->isEnabled() &&
             launched_rate(HStreamWindowTestAccess::args(window)) ==
-                QStringList{"--options=rink.scoreboard.readings.per_second=1"} &&
+                QStringList{"--options=rink.scoreboard.readings.per_second=3"} &&
             launched_rate(HStreamWindowTestAccess::jobArgs(window)) ==
-                QStringList{"--options=rink.scoreboard.readings.per_second=1"},
+                QStringList{"--options=rink.scoreboard.readings.per_second=3"},
         "The readings a second Reset Controls shows are not what the next playback and Save Preset take");
     // The same for the scoreboard's other controls: each shows the account's value or the baseline's, and that
     // is what the next playback and an exported job are given.
@@ -1081,6 +1152,22 @@ int main(int argc, char** argv) {
     Check(
         launches("--options=rink.scoreboard.position=upper-left"),
         "The position Reset Controls shows is not what the next playback takes");
+    // The baseline keeps a run's readings. An exported job is told so, and so is a Play that writes an archive;
+    // a Play that writes none keeps none, which is what this game saved, and is told nothing.
+    {
+      bool publishes = false;
+      for (const char* archive :
+           {"outputToggle_archive-file",
+            "outputToggle_archive-program-4k",
+            "outputToggle_archive-program-mobile",
+            "outputToggle_archive-stitched"})
+        publishes = publishes || Find<QCheckBox>(window, archive)->isChecked();
+      const QStringList kept = {"--options=rink.scoreboard.readings.record=true"};
+      Check(
+          keeps_timeline->isChecked() && HStreamWindowTestAccess::jobArgs(window).filter("readings.record") == kept &&
+              HStreamWindowTestAccess::args(window).filter("readings.record") == (publishes ? kept : QStringList{}),
+          "The timeline choice Reset Controls shows is not what the next playback takes");
+    }
     // With every other control back at what the game saved, the position alone is a change to save and to launch
     // with. A position the operator picks is saved at once, so only Reset Controls leaves one that is not.
     display->setCurrentIndex(display->findData("both"));
@@ -1089,6 +1176,7 @@ int main(int argc, char** argv) {
     horizontal->setChecked(true);
     vertical->setChecked(true);
     rate->setValue(30);
+    keeps_timeline->setChecked(false);
     // A job exported with the graphic shown carries its display, its layout and its two teams whatever was saved,
     // because it can run on a host with other account defaults. Those are no change of this game's.
     const auto changed_board = [&](const QStringList& arguments) {
@@ -1138,7 +1226,7 @@ int main(int argc, char** argv) {
             [&] { return !manage->isEnabled() && manage->toolTip().contains("calibrat", Qt::CaseInsensitive); }),
         "Missing stitching calibration had no actionable tooltip");
     // A game without recordings has no frame rate.
-    Check(rate->maximum() == 1000 && rate->value() == 1, "A game without recordings bounded the readings a second");
+    Check(rate->maximum() == 1000 && rate->value() == 3, "A game without recordings bounded the readings a second");
     QHelpEvent hover(QEvent::ToolTip, manage->rect().center(), manage->mapToGlobal(manage->rect().center()));
     QApplication::sendEvent(manage, &hover);
     Check(QToolTip::text() == manage->toolTip(), "Disabled Manage control did not display its prerequisite on hover");
@@ -1210,7 +1298,7 @@ int main(int argc, char** argv) {
       window.setAutoFillBackground(filled);
       Check(scrolled, "A wheel over the readings a second changed them or did not scroll the pane above it");
     }
-    rate->setValue(1);
+    rate->setValue(3);
     QWheelEvent wheel(
         QPointF(1, 1), QPointF(1, 1), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(scale, &wheel);
@@ -1255,6 +1343,144 @@ int main(int argc, char** argv) {
     Check(!save->isEnabled() && rate_option().isEmpty(), "Saved readings a second still count as a change");
     HStreamWindowTestAccess::reload(window);
     Check(rate->value() == 5 && rate_option().isEmpty(), "Saved readings a second did not reload");
+    // Whether the next playback keeps its readings as a timeline: a draft goes to the next playback and to an
+    // exported job as an option, until Save Preset writes it.
+    auto* timeline = Find<QCheckBox>(window, "scoreboardTimelineCheck");
+    const auto timeline_option = [&] {
+      return HStreamWindowTestAccess::args(window).filter("rink.scoreboard.readings.record");
+    };
+    // A timeline goes with a run's archives, and Highlights reads it with the archive of its run. A Play that
+    // writes no archive keeps none, also where it records telemetry; an exported job always encodes.
+    const QStringList archives = {
+        "outputToggle_archive-file",
+        "outputToggle_archive-program-4k",
+        "outputToggle_archive-program-mobile",
+        "outputToggle_archive-stitched"};
+    const QStringList without_archive = {"", "telemetry"};
+    auto* telemetry = Find<QCheckBox>(window, "drivegptCsvCheck");
+    const auto publish = [&](const QString& output) {
+      for (const auto& name : archives)
+        Find<QCheckBox>(window, name.toUtf8().constData())->setChecked(name == output);
+      telemetry->setChecked(output == "telemetry");
+    };
+    const auto job_option = [&] {
+      return HStreamWindowTestAccess::jobArgs(window).filter("rink.scoreboard.readings.record");
+    };
+    const auto which = [](const char* message, const QString& output) {
+      return (QByteArray(message) + ": " + (output.isEmpty() ? QByteArray("no output") : output.toUtf8()));
+    };
+    const QStringList keep = {"--options=rink.scoreboard.readings.record=true"};
+    const QStringList drop = {"--options=rink.scoreboard.readings.record=false"};
+    // The baseline keeps a run's readings: a game that saved no choice shows the box checked, and a Play that
+    // writes an archive is given no option, since the run's own baseline keeps them.
+    publish("outputToggle_archive-file");
+    const QString help = timeline->toolTip();
+    Check(
+        timeline->isChecked() && timeline->isEnabled() && rate->isEnabled() && timeline_option().isEmpty() &&
+            job_option().isEmpty() && help.contains("Highlights finds the game's goals"),
+        "A game that saved no choice does not keep the baseline's timeline, or launches with an option");
+    Check(
+        !YAML::LoadFile(config_path.toStdString())["rink"]["scoreboard"]["readings"]["record"].IsDefined(),
+        "Save wrote a choice to keep the timeline that nobody made");
+    // With no archive output enabled the box is disabled, keeps its state and says what to enable; the Play is
+    // told to keep none, and an exported job nothing.
+    for (const QString& output : without_archive) {
+      publish(output);
+      Check(
+          !timeline->isEnabled() && timeline->isChecked() && rate->isEnabled() &&
+              timeline->toolTip() == kTimelineNeedsArchive && timeline_option() == drop && job_option().isEmpty(),
+          which("A Play that writes no archive left the box enabled, or was left the baseline's timeline", output)
+              .constData());
+    }
+    // Each archive enables it again, with its help.
+    for (const QString& output : archives) {
+      publish(output);
+      Check(
+          timeline->isEnabled() && timeline->isChecked() && timeline->toolTip() == help && timeline_option().isEmpty(),
+          which("An archive output did not enable the box again", output).constData());
+    }
+    // A draft to keep none reaches the next playback and an exported job as an option, until Save Preset writes it.
+    publish("outputToggle_archive-file");
+    timeline->setChecked(false);
+    Check(save->isEnabled(), "A draft to keep no timeline did not mark the preset changed");
+    for (const QString& output : archives + without_archive) {
+      publish(output);
+      Check(
+          timeline_option() == drop,
+          which("A draft to keep no timeline did not reach the next playback", output).constData());
+    }
+    // A job that exports Program is told too. One of the stitched archive alone runs no Program, and takes none of
+    // the scoreboard's options.
+    publish("outputToggle_archive-file");
+    Check(job_option() == drop, "A draft to keep no timeline did not reach an exported job");
+    Check(HStreamWindowTestAccess::save(window), "Could not save the choice to keep no timeline");
+    Check(
+        !YAML::LoadFile(config_path.toStdString())["rink"]["scoreboard"]["readings"]["record"].as<bool>(true),
+        "The choice to keep no timeline did not persist");
+    Check(
+        !save->isEnabled() && timeline_option().isEmpty() && job_option().isEmpty(),
+        "A saved choice to keep no timeline still counts as a change");
+    HStreamWindowTestAccess::reload(window);
+    Check(!timeline->isChecked() && timeline_option().isEmpty(), "The saved choice to keep no timeline did not reload");
+    // A draft to keep one, in a game that saved that it keeps none: an exported job is asked for it, and a Play
+    // only where it writes an archive.
+    timeline->setChecked(true);
+    Check(save->isEnabled(), "A draft to keep the timeline did not mark the preset changed");
+    for (const QString& output : without_archive) {
+      publish(output);
+      Check(
+          timeline_option().isEmpty() && job_option() == keep,
+          which("A Play that writes no archive was asked for a timeline, or an exported job was not", output)
+              .constData());
+    }
+    for (const QString& output : archives) {
+      publish(output);
+      Check(
+          timeline_option() == keep,
+          which("A draft to keep the timeline did not reach a Play that writes an archive", output).constData());
+    }
+    publish("outputToggle_archive-file");
+    Check(HStreamWindowTestAccess::save(window), "Could not save the choice to keep the timeline");
+    Check(
+        YAML::LoadFile(config_path.toStdString())["rink"]["scoreboard"]["readings"]["record"].as<bool>(false),
+        "The choice to keep the timeline did not persist");
+    Check(
+        !save->isEnabled() && timeline_option().isEmpty(),
+        "A saved choice to keep the timeline still counts as a change");
+    HStreamWindowTestAccess::reload(window);
+    Check(timeline->isChecked() && timeline_option().isEmpty(), "The saved choice to keep the timeline did not reload");
+    // The game saved the choice, and a Play that writes no archive still keeps none: it is told so.
+    for (const QString& output : without_archive) {
+      publish(output);
+      Check(
+          timeline->isChecked() && !timeline->isEnabled() && timeline_option() == drop && job_option().isEmpty(),
+          which("A Play that writes no archive kept a timeline the game saved", output).constData());
+    }
+    publish("outputToggle_archive-file");
+    Check(timeline_option().isEmpty(), "A Play that writes an archive did not take the game's saved choice");
+    // A saved value that is no boolean does not load: the window names the key, as the reader does.
+    {
+      const QByteArray good = Read(config_path);
+      const QString refusal = "could not load saved camera controls: rink.scoreboard.readings.record must be a boolean";
+      for (const char* saved : {"sometimes", "2", "[true]"}) {
+        auto odd = YAML::Load(good.toStdString());
+        odd["rink"]["scoreboard"]["readings"]["record"] = YAML::Load(saved);
+        Write(config_path, QByteArray::fromStdString(YAML::Dump(odd)));
+        const auto refusals = window.logText().count(refusal);
+        HStreamWindowTestAccess::reload(window);
+        Check(window.logText().count(refusal) - refusals == 1, "A saved choice that is no boolean was taken for one");
+      }
+      Write(config_path, good);
+      HStreamWindowTestAccess::reload(window);
+      Check(timeline->isChecked(), "The saved choice did not load again");
+    }
+    timeline->setChecked(false);
+    Check(
+        save->isEnabled() && timeline_option() == QStringList{"--options=rink.scoreboard.readings.record=false"},
+        "A draft to keep no timeline did not reach the next playback");
+    Check(HStreamWindowTestAccess::save(window), "Could not save the choice to keep no timeline");
+    HStreamWindowTestAccess::reload(window);
+    Check(!timeline->isChecked() && timeline_option().isEmpty(), "The saved choice to keep no timeline did not reload");
     auto imported = YAML::Clone(saved);
     for (const auto& name : {QString("local-arena"), QString("file:///recordings/A%2CB.json")}) {
       imported["rink"]["scoreboard"]["readings"]["layout"] = name.toStdString();
@@ -1301,7 +1527,7 @@ int main(int argc, char** argv) {
     game->setCurrentIndex(game->findText("two"));
     Check(!horizontal->isChecked() && !vertical->isChecked(), "Scoreboard flips leaked into another game");
     Check(scale->value() == 1, "Game scale leaked into another game");
-    Check(rate->value() == 1, "Readings a second leaked into another game");
+    Check(rate->value() == 3, "Readings a second leaked into another game");
     Check(QTest::qWaitFor([&] { return rate->maximum() == 25; }), "Lost the recording's frame rate");
     {
       // A saved value above the recording's frame rate stays as saved, and the range holds it: loading a game
@@ -1337,7 +1563,7 @@ int main(int argc, char** argv) {
         return window.logText().count(refusal) - refusals;
       };
       for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 ", "5\n"})
-        Check(load(refused) == 1 && rate->value() == 1, "A saved number the reader would refuse was loaded");
+        Check(load(refused) == 1 && rate->value() == 3, "A saved number the reader would refuse was loaded");
       Check(
           load("1000") == 0 && rate->value() == 1000 && rate->maximum() == 1000 && !save->isEnabled(),
           "The most readings a second the reader takes did not load");
@@ -1492,7 +1718,12 @@ int main(int argc, char** argv) {
     vertical->click();
     scale->setValue(2);
     // Defaults select no recording: the readings a second go up to the reader's bound.
-    Check(rate->value() == 1 && rate->maximum() == 1000 && rate->isEnabled(), "Defaults bounded the readings a second");
+    Check(rate->value() == 3 && rate->maximum() == 1000 && rate->isEnabled(), "Defaults bounded the readings a second");
+    // The Defaults editor launches nothing: its box edits the default whatever the outputs are.
+    publish("");
+    Check(
+        timeline->isEnabled() && timeline->toolTip() == help,
+        "Defaults disabled the timeline box for want of an archive output");
     rate->setValue(4);
     Check(HStreamWindowTestAccess::save(window), "Could not save default scale");
     Check(
@@ -1504,7 +1735,7 @@ int main(int argc, char** argv) {
         root.filePath(".config/hstream-ui/defaults.yaml").toStdString())["rink"]["scoreboard"]["readings"];
     Check(default_readings["per_second"].as<int>(0) == 4, "Default readings a second did not persist");
     HStreamWindowTestAccess::reset(window);
-    Check(rate->value() == 1, "Reset did not restore the baseline's readings a second");
+    Check(rate->value() == 3, "Reset did not restore the baseline's readings a second");
     Check(
         layout->currentData() == "@rink" && display->currentData() == "real",
         "Reset did not restore baseline scoreboard settings");
@@ -1517,8 +1748,19 @@ int main(int argc, char** argv) {
         !Find<QComboBox>(python_window, "scoreboardDisplayCombo")->isEnabled() &&
             !Find<QComboBox>(python_window, "scoreboardLayoutCombo")->isEnabled() &&
             !Find<QSpinBox>(python_window, "scoreboardReadingRateSpin")->isEnabled() &&
+            !Find<QCheckBox>(python_window, "scoreboardTimelineCheck")->isEnabled() &&
             !Find<QPushButton>(python_window, "scoreboardTeamsButton")->isEnabled(),
         "The Python Program backend exposed native-only scoreboard artwork controls");
+    {
+      // The timeline's box is disabled there with the layout choice, which that backend does not take. An archive
+      // output does not enable it, and it keeps its help: only a box that waits for an archive output says so.
+      auto* python_timeline = Find<QCheckBox>(python_window, "scoreboardTimelineCheck");
+      Find<QCheckBox>(python_window, "outputToggle_archive-file")->setChecked(true);
+      Check(
+          !python_timeline->isEnabled() && python_timeline->toolTip().contains("Highlights finds the game's goals"),
+          "An archive output enabled the timeline's box where the layout choice is disabled, or took its help");
+      Find<QCheckBox>(python_window, "outputToggle_archive-file")->setChecked(false);
+    }
     {
       // That backend takes none of the readings' settings: the number Reset Controls shows there is neither a
       // change to save nor an option of the next playback, and Save Preset leaves the saved number.
@@ -1536,7 +1778,7 @@ int main(int argc, char** argv) {
           python_rate->value() == 30 && !python_save->isEnabled(), "The Python backend did not load the saved number");
       Find<QPushButton>(python_window, "resetCameraButton")->click();
       Check(
-          python_rate->value() == 1 && !python_rate->isEnabled() && !python_save->isEnabled() &&
+          python_rate->value() == 3 && !python_rate->isEnabled() && !python_save->isEnabled() &&
               launched_rate(HStreamWindowTestAccess::args(python_window)).isEmpty() &&
               launched_rate(HStreamWindowTestAccess::jobArgs(python_window)).isEmpty(),
           "The Python backend took the readings a second Reset Controls shows for a change");
@@ -1581,9 +1823,19 @@ int main(int argc, char** argv) {
           kept["scoreboard_scale"].as<double>(0) == 1 && !kept["flip_horizontal"].as<bool>(true) &&
               !kept["flip_vertical"].as<bool>(true),
           "Save Preset did not keep the scale and the flips Reset Controls put in");
+      // A Play that writes no archive is told to keep no timeline whatever the game saved: that is no change of
+      // the game's left to launch with.
+      bool account_archives = false;
+      for (const char* archive :
+           {"outputToggle_archive-file",
+            "outputToggle_archive-program-4k",
+            "outputToggle_archive-program-mobile",
+            "outputToggle_archive-stitched"})
+        account_archives = account_archives || Find<QCheckBox>(account, archive)->isChecked();
       Check(
           kept["position"].as<std::string>("") == "upper-left" &&
-              launched_board(HStreamWindowTestAccess::args(account)).isEmpty(),
+              launched_board(HStreamWindowTestAccess::args(account)) ==
+                  (account_archives ? QStringList{} : QStringList{"--options=rink.scoreboard.readings.record=false"}),
           "Save Preset did not keep the position Reset Controls put in");
     }
     {

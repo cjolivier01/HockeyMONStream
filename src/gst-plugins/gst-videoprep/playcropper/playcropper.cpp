@@ -364,7 +364,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     }
     std::unique_ptr<scoreboard::Reader> reader;
     if (!settings->profile.empty()) {
-      auto created = scoreboard::Reader::Create(settings->profile, settings->per_second, settings->log_readings);
+      auto created = settings->CreateReader();
       if (!created.ok()) {
         g_printerr("Scoreboard readings: %s\n", created.status().ToString().c_str());
         return false;
@@ -375,7 +375,9 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     scoreboard_camera_plan_.reset();
     scoreboard_display_ = settings->display;
     scoreboard_teams_ = settings->teams;
+    scoreboard_reading_settings_ = *settings;
     scoreboard_reader_ = std::move(reader);
+    scoreboard_record_timeline_ = settings->record_timeline;
     return true;
   } else if (key == "scoreboard-camera") {
     const auto status = ConfigureScoreboardCamera(prop.value);
@@ -1082,6 +1084,14 @@ absl::Status PlayCropperPriv::LoadScoreboardPerspectiveFromConfig() {
 
   try {
     YAML::Node cfg = **loaded_config;
+    if (scoreboard_reader_) {
+      auto settings = scoreboard_reading_settings_;
+      HM_RETURN_IF_ERROR(settings.ReadAlignment(cfg["rink"]["scoreboard"]["layout_alignment"]));
+      if (settings.alignment != scoreboard_reading_settings_.alignment) {
+        HM_ASSIGN_OR_RETURN(scoreboard_reader_, settings.CreateReader());
+        scoreboard_reading_settings_ = std::move(settings);
+      }
+    }
     YAML::Node polygon = cfg["rink"]["scoreboard"]["perspective_polygon"];
     if (!polygon || !polygon.IsSequence() || polygon.size() != 4) {
       return absl::NotFoundError("Scoreboard perspective_polygon is not configured yet");
@@ -1223,7 +1233,12 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
               gst_structure_new("hstream-operator-selection-phase", "active", G_TYPE_BOOLEAN, selecting, nullptr)));
     }
   } activity(scoreboard_selection_active_, GST_ELEMENT(m_element));
-  const auto selection = stitching::configure_scoreboard(game_dir.string(), is_cancelled, reselect);
+  const stitching::ScoreboardLayoutSource layout{
+      scoreboard_reading_settings_.layout_key,
+      scoreboard_reading_settings_.profile,
+      scoreboard_flip_.horizontal,
+      scoreboard_flip_.vertical};
+  const auto selection = stitching::configure_scoreboard(game_dir.string(), is_cancelled, reselect, &layout);
   if (absl::IsCancelled(selection) && !is_cancelled()) {
     // Cancelling an initial selection is also a valid choice: retain the
     // empty polygon and let playback continue. A worker error here strands
@@ -1421,6 +1436,30 @@ void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFr
       image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_, frame->buf_pts);
 }
 
+absl::Status PlayCropperPriv::ObserveScoreboard(
+    const gpu::Image& image,
+    const std::array<std::array<float, 2>, 4>& polygon,
+    uint64_t game_time_ns,
+    cudaStream_t stream) {
+  if (!scoreboard_record_timeline_ || !m_element)
+    return scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream);
+  const auto published = scoreboard_reader_->published();
+  HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, game_time_ns, stream));
+  // The application keeps the run's timeline: a seek can replace this element, and the file is written once.
+  if (scoreboard_reader_->published() != published)
+    gst_element_post_message(
+        GST_ELEMENT(m_element),
+        gst_message_new_element(
+            GST_OBJECT(m_element),
+            gst_structure_new(
+                "hstream-scoreboard-reading",
+                "reading",
+                G_TYPE_STRING,
+                scoreboard_reader_->latest()->JsonLine().c_str(),
+                nullptr)));
+  return absl::OkStatus();
+}
+
 absl::Status PlayCropperPriv::RenderScoreboard(
     surface::Surface in_surface,
     surface::Surface out_surface,
@@ -1480,7 +1519,7 @@ absl::Status PlayCropperPriv::RenderScoreboard(
     if (!time.ok())
       return time.status();
     if (GST_CLOCK_TIME_IS_VALID(*time))
-      HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, *time, stream));
+      HM_RETURN_IF_ERROR(ObserveScoreboard(image, polygon, *time, stream));
   }
   if (!ShowRealScoreboard())
     return absl::OkStatus();
