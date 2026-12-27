@@ -1173,8 +1173,8 @@ APPS_COMMON_NVIDIA = [
     "deepstream_hm_bin_helpers.h",
     "deepstream_hmaudio_bin.cpp",
     "deepstream_primary_gie_bin.cpp",
-    # A seek: the six steps that replace the source bin under the application's
-    # seek, and the sinks a seek may run under.
+    # A seek: the nine functions that replace the source bin under the
+    # application's seek, and the sinks a seek may run under.
     "deepstream_seek.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
