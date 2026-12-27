@@ -1395,13 +1395,13 @@ cc_library(
   hdrs = ["RinkMaskFrameTime.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  deps = ["@com_google_absl//absl/status:statusor"],
+  deps = ["//src/libs/common:rewritten_time", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
   name = "rink_mask_frame_time_test",
   srcs = ["RinkMaskFrameTimeTest.cpp"],
-  deps = [":rink_mask_frame_time", ":game_config", "@yaml-cpp"],
+  deps = [":rink_mask_frame_time", ":game_config", "//src/libs/common:yaml11_frame_times", "@yaml-cpp"],
 )
 
 cc_test(

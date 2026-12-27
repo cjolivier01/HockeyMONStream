@@ -528,14 +528,14 @@ cc_library(
     srcs = ["ProgramCalibration.cpp"],
     hdrs = ["ProgramCalibration.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:game_storage", "//src/libs/common:config_path",
+    deps = ["//src/libs/common:game_storage", "//src/libs/common:config_path", "//src/libs/common:rewritten_time",
             "//src/libs/stitching:game_config", "//src/libs/stitching:hugin_project"],
 )
 
 cc_test(
     name = "calibration_test",
     srcs = ["ProgramCalibrationTest.cpp"],
-    deps = [":calibration"],
+    deps = [":calibration", "//src/libs/common:yaml11_frame_times"],
 )
 
 cc_library(

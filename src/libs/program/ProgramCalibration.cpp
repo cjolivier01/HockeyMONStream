@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/RewrittenTime.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 
 namespace hm::program {
@@ -35,15 +36,28 @@ int64_t ReferenceNanoseconds(std::string_view text) {
         if (digits.empty())
           invalid();
         uint64_t place = billion;
+        bool exact = true;
         for (const char digit : digits) {
           if (digit < '0' || digit > '9')
             invalid();
           place /= 10;
           if (!place && digit != '0')
-            invalid(); // Do not silently admit a different subnanosecond reference.
+            exact = false; // Do not silently admit a different subnanosecond reference.
           fraction += uint64_t(digit - '0') * place;
         }
         component = component.substr(0, dot);
+        if (!exact) {
+          // Decimal seconds as a YAML 1.1 writer leaves a claim's HH:MM:SS.mmm,
+          // which it read as a number: a whole millisecond with float noise is
+          // that millisecond, and nothing else with such digits is a reference.
+          const auto milliseconds = components == 1 ? hm::NoisyMilliseconds(component, digits) : std::nullopt;
+          if (!milliseconds)
+            invalid();
+          const int64_t result = *milliseconds * int64_t(billion / 1000);
+          if (negative && result == 0)
+            invalid();
+          return negative ? -result : result;
+        }
       }
     }
     uint64_t value = 0;

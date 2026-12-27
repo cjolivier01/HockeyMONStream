@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/libs/common/testdata/Yaml11FrameTimes.h"
 
 namespace {
 void Check(bool ok, const std::string& message) {
@@ -49,6 +50,26 @@ int main() {
     claim["invalidation_id"] = "original";
     inherited["stitching"]["stitch_frame_time"] = "00:01:00";
     Check(!ValidateProgramCalibrationSelection(inherited, requested).ok(), "Conflicting game reference accepted");
+    // The web service's YAML writer leaves a claim's plain HH:MM:SS.mmm as a number: seconds with float
+    // noise, or an integer from ten hours on. A launch that asks for the time native bound still matches.
+    for (const auto& row : hm::testdata::kYaml11FrameTimes) {
+      auto rewritten = YAML::Clone(inherited);
+      rewritten["stitching"].remove("stitch_frame_time");
+      rewritten["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] =
+          YAML::Load(row.left);
+      Check(
+          ValidateProgramCalibrationSelection(rewritten, {row.written, "original"}).ok(),
+          std::string("A claim's reference the web service's writer left as ") + row.left + " differs from " +
+              row.written + " (" + row.kind + ")");
+    }
+    auto finer = YAML::Clone(inherited);
+    finer["stitching"].remove("stitch_frame_time");
+    for (const auto* left : {"61.0289999995", "61.02900000001", "61.02900000000006", "1:01.028999999999996"}) {
+      finer["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = YAML::Load(left);
+      Check(
+          !ValidateProgramCalibrationSelection(finer, {"00:01:01.029", "original"}).ok(),
+          "A claim finer than a millisecond accepted");
+    }
     auto fractional = YAML::Clone(saved);
     fractional["stitching"]["stitch_frame_time"] = "00:03:39.125";
     Check(
