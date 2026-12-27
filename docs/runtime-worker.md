@@ -147,14 +147,15 @@ a reader on another computer depends on it for a file whose writer never
 synchronizes it: a managed run's pipeline log, which the finalizer opens
 without `O_DSYNC` and from which the web's supervisor reads the session record
 and every acknowledgment. With such a file appended to every quarter second,
-what the other computer read was a median 0.4 s old and 1.2 s at the longest;
-with a pass that asked for the size alone, which this change briefly had, a
-median 15 s and 33 s at the longest. The question stays as it is until that
-log is written synchronously. Asking the file system to start the write-out
-without waiting for it (`sync_file_range`) is no way round: it needs the file
-opened, the close of that descriptor waits for the write-out as the stat does,
-and a file that is open cannot be removed cleanly on NFS, which a task's
-cleanup would then meet.
+what the other computer read was a median 0.4 s old and 1.2 s at the longest
+in one run, and 0.6 s and 4.9 s in another beside other work on the writer's
+computer; with a pass that asked for the size alone, which this change briefly
+had, a median 15 s and 32 to 33 s at the longest in both. The question stays
+as it is until that log is written synchronously. Asking the file system to
+start the write-out without waiting for it (`sync_file_range`) is no way
+round: it needs the file opened, the close of that descriptor waits for the
+write-out as the stat does, and a file that is open cannot be removed cleanly
+on NFS, which a task's cleanup would then meet.
 
 Until this change a pass ran to its end in one call and made the deadline
 check, with its read of the lease, at every directory entry. A local disk
@@ -168,10 +169,12 @@ tenth of a pass. In slices the same workspace takes a median 0.23 s a pass
 apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
 with looks a median 50 ms apart. These are the worker's own calls under
 `strace`, with a controller made as HockeyMONWeb's is and a task that sleeps.
-In Program sessions on two hosts a pass took a median 0.25 to 0.45 s where it
-took 1.6 s, and 8.4 s at the longest, in seconds when the file server answered
-slowly (7.7 s without the change in the same setup): a pass that no longer
-keeps a command waiting is not thereby short.
+In Program sessions on two hosts a pass took a median 0.25 to 0.45 s during
+playback where it took 1.6 s. The longest pass of a whole run was 8.4 s in
+both sessions with the change, once in seconds when the file server answered
+slowly and once across a command that took the worker 7.6 s, and 7.7 s in the
+session without it: a pass that no longer keeps a command waiting is not
+thereby short.
 `WorkerStorageTest.py` checks each bound above with a directory that a
 preloaded shim makes slow to read, that every pass asks for a file's times,
 and that a file a task is writing counts for what was written.

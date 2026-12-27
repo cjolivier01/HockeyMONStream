@@ -191,7 +191,11 @@ class WorkerStorageTest(WorkerTest):
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         (self.workspace / "written").write_bytes(b"x" * 4096)
-        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
+        # The session is given a minute, since the wait below can take half
+        # of one.
+        self.request["limits"].update(
+            poll_ms=int(self.POLL * 1000), max_bytes=1024**3, timeout_ms=60000
+        )
         environment = {
             **os.environ,
             "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
@@ -199,13 +203,18 @@ class WorkerStorageTest(WorkerTest):
         }
         self.start(environment=environment)
         task = self.launch("import time; time.sleep(100)")
-        # A pass begins a second after the last one ended.
-        time.sleep(4.5)
-        self.assertGreaterEqual(
-            asked.read_text().split("\n").count("written"),
-            3,
-            "The pass does not ask for a file's times",
-        )
+        # A pass begins a second after the last one ended, so the third
+        # question comes after two or three seconds. It is waited for, up to
+        # half a minute: counted after a fixed time, the passes of a busy
+        # computer, or of a workspace on a slow file system, came out one
+        # short now and then.
+        questions = 0
+        deadline = time.monotonic() + 30
+        while questions < 3 and time.monotonic() < deadline:
+            time.sleep(0.1)
+            if asked.exists():
+                questions = asked.read_text().split("\n").count("written")
+        self.assertGreaterEqual(questions, 3, "The pass does not ask for a file's times")
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
 
