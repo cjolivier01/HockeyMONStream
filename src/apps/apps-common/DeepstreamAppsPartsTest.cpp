@@ -1,7 +1,7 @@
 // The application's model, parsers and shared bins on either backend, with
 // nothing of NVIDIA's sides in the program: every header of the model and the
-// four headers a shared file takes from NVIDIA's libraries compile, the two
-// parsers fill the same struct, and a parsed group reaches a real element
+// four headers of NVIDIA's libraries that a ROCm build can name compile, the
+// two parsers fill the same struct, and a parsed group reaches a real element
 // through the shared helpers.
 #include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"

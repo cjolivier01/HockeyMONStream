@@ -684,6 +684,50 @@ int main() {
               "config_infer_yolov8s_hockey_fp16.yaml",
       "The low-memory FP16 upgrade must follow the catalogued model rather than the default");
 
+  // The profile's other answer: a detector file that is no catalogued model's as shipped, set where
+  // the catalogued one is set. Model preparation has no file for it, so the profile keeps the file
+  // in force and still applies its other settings.
+  for (const char* own : {"detectors/own_detector.yaml", "config_infer_yolov8_hockey_bf16.yaml"}) {
+    hm::Configurator own_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+    YAML::Node own_detector_fixture = memory_profile_fixture();
+    own_detector_fixture["pipeline"]["primary-gie"]["config-file"] = own;
+    hm::ConfiguratorTestAccess::set_config(&own_detector_memory, own_detector_fixture);
+    const bool applied = hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&own_detector_memory, 8 * kGiB).ok();
+    const YAML::Node kept = own_detector_memory.config()["pipeline"]["primary-gie"]["config-file"];
+    const std::string message =
+        std::string("The low-memory profile must keep a detector file it is answered no FP16 file for: ") + own;
+    ok &= expect(
+        applied && kept.IsScalar() && kept.as<std::string>() == own &&
+            own_detector_memory.config()["pipeline"]["hmstitcher"]["num-output-buffers"].as<int>() == 1,
+        message.c_str());
+  }
+
+  // The question is asked of the structural file's detector alone. A file that a layer above it names is the
+  // operator's, a bundled FP32 file like any other: the profile keeps it, and sizes the detector as it does
+  // for every bundled one.
+  hm::Configurator chosen_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+  hm::ConfiguratorTestAccess::set_config(&chosen_detector_memory, memory_profile_fixture());
+  ok &= expect(
+      chosen_detector_memory.apply_config_item("pipeline.primary-gie.config-file", "config_infer_yolov8_hockey.yaml")
+              .ok() &&
+          hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&chosen_detector_memory, 8 * kGiB).ok() &&
+          chosen_detector_memory.config()["pipeline"]["primary-gie"]["config-file"].as<std::string>() ==
+              "config_infer_yolov8_hockey.yaml" &&
+          chosen_detector_memory.config()["pipeline"]["primary-gie"]["batch-size"].as<int>() == 1,
+      "The low-memory profile must keep a bundled detector file that a layer above the structural file names");
+
+  // The question is asked with the detector's path as the pipeline has it, directory and all. The answer is a
+  // file beside the one asked about: a bundled detector's file in a directory gets the profile's file there.
+  hm::Configurator placed_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+  YAML::Node placed_detector_fixture = memory_profile_fixture();
+  placed_detector_fixture["pipeline"]["primary-gie"]["config-file"] = "detectors/config_infer_yolov8_hockey.yaml";
+  hm::ConfiguratorTestAccess::set_config(&placed_detector_memory, placed_detector_fixture);
+  ok &= expect(
+      hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&placed_detector_memory, 8 * kGiB).ok() &&
+          placed_detector_memory.config()["pipeline"]["primary-gie"]["config-file"].as<std::string>() ==
+              "detectors/config_infer_yolov8_hockey_fp16.yaml",
+      "The low-memory profile's detector file must stand in the directory of the bundled file it replaces");
+
   hm::Configurator custom_engine_memory("", "", hm::Configurator::kUseConfigFileGpu);
   hm::ConfiguratorTestAccess::set_config(&custom_engine_memory, memory_profile_fixture());
   ok &= expect(
