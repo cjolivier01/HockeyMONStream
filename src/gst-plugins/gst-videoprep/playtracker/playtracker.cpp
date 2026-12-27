@@ -484,6 +484,14 @@ bool PlayTrackerPriv::SetProperty(const Property& prop) {
       return false;
     return true;
   }
+  if (key == "look-ahead-camera") {
+    // A next-run choice, like rink framing: the plan is made before frames.
+    std::lock_guard<std::mutex> lk(context_mu_);
+    if (pt_context_ || (prop.value != "0" && prop.value != "1" && prop.value != "false" && prop.value != "true"))
+      return false;
+    init_params_.look_ahead_camera = prop.value == "1" || prop.value == "true";
+    return true;
+  }
   auto apply_camera_geometry_locked = [this](const DsPlayTrackerRuntimeTuning& tuning) {
     return !pt_context_ || DsPlayTrackerCtxApplyRuntimeTuning(pt_context_, tuning).ok();
   };
