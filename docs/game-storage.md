@@ -120,7 +120,8 @@ The web service applies the rule to a registered game within what it reads,
 which is the registered state and its own deployment, so four things differ
 there. It leaves out a name of the flat layout whether or not the folder
 still holds the file. It never uses a base that is a full path. It stages a
-relative base by name and copies no file for it, so a base that is a file of
+relative base by name, and copies a file for it only where the base is itself
+a registered sidecar under `_hockeymon/hstream-ui`; a base that is a file of
 the game folder is not there for its launch. And a sidecar that was in the
 folder when the game was registered is registered state: removed afterwards,
 it stops the run before submission until the game is registered again. The

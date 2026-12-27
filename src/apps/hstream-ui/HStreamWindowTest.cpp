@@ -18824,7 +18824,8 @@ bool test_preset_reload_with_missing_tracker() {
 
 // A play-tracker sidecar that a save generated and the game still records, and whose file is gone: the
 // settings are read with the sidecar's recorded base, a line of the log says so, nothing is written until a
-// save, and a save writes the game as it was read.
+// save, and a save writes the game as it was read. One of the eight games still holds its file, where the
+// flat layout had it: that one is read as the game names it, and nothing is said.
 bool test_preset_reload_with_missing_generated_tracker() {
   const QString games = qEnvironmentVariable("HM_GAME_DIR");
   const std::string file_key = "pipeline.ds-playtracker.config-file";

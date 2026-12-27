@@ -60,9 +60,9 @@ std::string GeneratedPlaytrackerNotice(const GeneratedPlaytrackerFallback& fallb
 // It is removed, so that the layers below supply the file, where that base is null, absent or empty, and where
 // it is a full path that cannot be read, which then stops being the recorded base. Nothing else is generated:
 // an operator's own reference, a name put in the generated one's place and a relative base all stay as written
-// and fail as before when they are missing. `readable` answers for a reference of the game's layer. The saved
-// file is the caller's: a launch gives this the copy it merges and never the one it saves back from, and a
-// save gives it what it is about to write.
+// and fail as before when they are missing, and an empty name, which names no file, is left as it is.
+// `readable` answers for a reference of the game's layer. The saved file is the caller's: a launch gives this
+// the copy it merges and never the one it saves back from, and a save gives it what it is about to write.
 std::optional<GeneratedPlaytrackerFallback> RestoreUnreadableGeneratedPlaytracker(
     YAML::Node& game,
     const std::function<bool(const std::string&)>& readable);
