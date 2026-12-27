@@ -32,6 +32,14 @@ int main(int argc, char** argv) {
         !TelemetryDatabaseGeneration("game-one_telemetry-camera_trial_2-7.db") &&
             !TelemetryDatabaseGeneration("game-one_telemetry-lookaheads-8.db"),
         "one dash before another word is no label");
+    // The older stems: with a number they are read as any database's name is, and without one they take a label
+    // behind two dashes alone, as before a run could plan its camera.
+    check(
+        TelemetryDatabaseGeneration("hstream_telemetry-lookahead-6.db") == 6 &&
+            TelemetryDatabaseGeneration("hm_telemetry--trial.db") == 0 &&
+            !TelemetryDatabaseGeneration("hstream_telemetry-lookahead.db") &&
+            !TelemetryDatabaseGeneration("hm_telemetry-lookahead_trial.db"),
+        "an older stem without a number takes no planned label");
     char tmp[] = "/tmp/hstream-db-test-XXXXXX";
     check(mkdtemp(tmp), "mkdtemp");
     const std::filesystem::path directory = argc > 1 ? argv[1] : tmp;

@@ -47,19 +47,23 @@ have no label of their own is `GAME-ID-lookahead.mp4`, beside the follower's
 any label. Highlights finds a planned archive's telemetry database and
 scoreboard timeline under the same label and number.
 
-What reads a published name takes either form between the name's stem and its
-number: `--label`, or `-lookahead` and `-lookahead_label`
-(`output_label::kPublishedPattern`; HockeyMON and the browser service read the
-same two). One dash before any other word is no label.
+What reads a published name with a label takes either form between the name's
+stem and its number: `--label`, or `-lookahead` and `-lookahead_label`
+(`output_label::kPublishedPattern`; HockeyMON's telemetry reader and its
+publisher's numbering, and the browser service's name patterns, repeat it). One
+dash before any other word is no label. HockeyMON's workspace catalog lists no
+labelled archive, in either form.
 
-Two things said of a label above do not hold for the word. It comes on top of
-the 64 characters of the run's own label, with its separator. And a direct CLI
-run's working video does not carry it: nothing publishes that file.
+Three things said of a label above do not hold for the word. It stands behind
+one dash, not two. It comes on top of the 64 characters of the run's own label,
+with its separator. And a direct CLI run's working video does not carry it:
+nothing publishes that file.
 
 A planned run whose own label is `lookahead` or begins with `lookahead_` gets
 the word once: its label is left as it is. A run that did not plan keeps its
-two dashes whatever its label, so `--lookahead-18` is a label the operator
-wrote and `-lookahead-18` a camera that was planned.
+two dashes whatever its label, so `-lookahead-18` is a camera that was planned
+and `--lookahead-18` a label the operator wrote, or the name of a planned run
+published in the day before the one dash, which stays as it is.
 
 The play tracker marks a managed run's manifest (`planned_camera`) when it
 starts with the planned camera's switch, and the finalizer names the outputs
@@ -77,7 +81,9 @@ to this tracked script; no separate copy needs maintenance.
 
 `--symlink-plex` selects the largest numeric index separately for each label,
 including an unlabeled group. Plex links are named `GAME-ID--LABEL.mp4` and
-`GAME-ID.mp4`, respectively, so labeled experiments can be compared. Within
+`GAME-ID.mp4`, respectively, and `GAME-ID-lookahead.mp4` or
+`GAME-ID-lookahead_LABEL.mp4` for a planned run, as the file has its label, so
+labeled experiments can be compared. Within
 each group's newest generation it prefers 4K, then 8K/tracking, then mobile;
 audio wins within the same preference. Old links into that game are replaced
 by the selected set. As before, combining `--clean` with `--symlink-plex`

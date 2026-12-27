@@ -54,8 +54,8 @@ inline std::string Published(const std::string& value, bool planned) {
   return label.empty() ? std::string() : (planned ? "-" : "--") + label;
 }
 
-// That part of a published name as a pattern, for what reads one: either form. A reader follows it with `?`,
-// since a name can have none.
+// That part of a published name as a pattern, for what reads one: either form. A reader of names with and without
+// a label follows it with `?`; one that reads the label itself takes it as it is.
 inline constexpr char kPublishedPattern[] = "(?:--[A-Za-z0-9_]+|-lookahead(?:_[A-Za-z0-9_]+)?)";
 
 inline std::filesystem::path WorkingPath(const std::filesystem::path& path, const std::string& value) {

@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 
-from find_obsolete_mp4s import cleanup_targets, find_obsolete_mp4s, remove_obsolete, symlink_plex_programs
+from find_obsolete_mp4s import (TELEMETRY_RE, cleanup_targets, find_obsolete_mp4s, generation_stem, remove_obsolete,
+                                symlink_plex_programs)
 
 
 class PlexLinksTest(unittest.TestCase):
@@ -96,6 +97,16 @@ class PlexLinksTest(unittest.TestCase):
         # One dash before any other word is no label: that file is none of the game's exports.
         self.assertTrue(other.is_file())
         self.assertNotIn(other, set(find_obsolete_mp4s(self.root)))
+        # A planned run's database is the same kind of file as any other of its game: its label goes out of the
+        # stem with its number. A game whose id ends in the word keeps its id.
+        stems = {name: generation_stem(TELEMETRY_RE.fullmatch(name)) for name in (
+            'game_telemetry-7.db', 'game_telemetry-lookahead-18.db', 'game_telemetry-lookahead_trial_2-21.db',
+            'game_telemetry--trial-9.db', 'a-lookahead_telemetry-3.db')}
+        self.assertEqual(stems, {
+            'game_telemetry-7.db': 'game_telemetry.db', 'game_telemetry-lookahead-18.db': 'game_telemetry.db',
+            'game_telemetry-lookahead_trial_2-21.db': 'game_telemetry.db',
+            'game_telemetry--trial-9.db': 'game_telemetry.db',
+            'a-lookahead_telemetry-3.db': 'a-lookahead_telemetry.db'})
 
     def test_game_named_database_generations_and_legacy_recordings(self):
         legacy = self.video('game/hstream_telemetry-2.db')
