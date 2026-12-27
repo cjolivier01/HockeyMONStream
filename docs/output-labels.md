@@ -38,15 +38,25 @@ game_scoreboard--lookahead-18.jsonl
 game-program_8k_output-with-audio--lookahead_camera_trial_2-19.mp4
 ```
 
-The word is part of the label, so what is said of a label holds for it. The
-number is the game's next whatever the outputs before it are named, planned or
-not, and `--symlink-plex` keeps the newest planned output beside the newest of
-the follower's. A label that is `lookahead` or begins with `lookahead_` is
-left as it is. The run's own label still has to fit 64 characters; the word and
-its separator come on top of them. The play tracker marks a managed run's
-manifest (`planned_camera`) when it starts with the planned camera's switch,
-and the finalizer names the outputs from the mark, so a retry keeps them. A
-direct CLI run's working video has no such word: nothing publishes it.
+In a published name the word is part of the label. The number is the game's
+next whatever the outputs before it are named, planned or not. `--symlink-plex`
+links the newest planned video as `GAME-ID--lookahead.mp4` beside the newest of
+the follower's, and cleanup compares numbers across labels as for any label.
+Highlights finds a planned archive's telemetry database and scoreboard timeline
+under the same label and number.
+
+Two things said of a label above do not hold for the word. It comes on top of
+the 64 characters of the run's own label, with its separator. And a direct CLI
+run's working video does not carry it: nothing publishes that file.
+
+A label that is `lookahead` or begins with `lookahead_` is left as it is. So a
+run that did not plan, and whose operator typed such a label, is named like one
+that did: the word in a name says that the camera was planned only where the
+operator did not write it.
+
+The play tracker marks a managed run's manifest (`planned_camera`) when it
+starts with the planned camera's switch, and the finalizer names the outputs
+from the mark when it first lists them, so a retry keeps them.
 
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.

@@ -28,7 +28,8 @@ int main() {
     if (Planned("") != "lookahead" || Planned(" ") != "lookahead" ||
         Planned("camera trial-2") != "lookahead_camera_trial_2" || Planned("lookahead") != "lookahead" ||
         Planned("lookahead trial") != "lookahead_trial" || Planned("Lookahead") != "lookahead_Lookahead" ||
-        Planned("lookaheads") != "lookahead_lookaheads")
+        Planned("lookaheads") != "lookahead_lookaheads" ||
+        Planned("my lookahead trial") != "lookahead_my_lookahead_trial")
       throw std::runtime_error("a planned run's label differs");
     // The run's own label keeps its 64 characters under the word, and is refused past them as without it.
     if (Planned(std::string(64, 'a')) != "lookahead_" + std::string(64, 'a'))

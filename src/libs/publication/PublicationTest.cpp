@@ -62,6 +62,18 @@ int main(int argc, char** argv) {
   try {
     if (argc >= 3 && std::string(argv[1]) == "--produce") {
       const std::string mode = argc > 3 ? argv[3] : "";
+      if (mode == "--long-label" || mode == "--long-label-planned" || mode == "--word-plan") {
+        // A manifest that holds what neither setter writes: a label past its length, or a mark that is no boolean.
+        const auto manifest = pub::EnvironmentManifest();
+        auto run = YAML::LoadFile(manifest.string());
+        if (mode == "--word-plan")
+          run["planned_camera"] = "lookahead";
+        else
+          run["output_label"] = std::string(65, 'a');
+        std::ofstream(manifest) << run << "\n";
+        if (mode == "--long-label-planned")
+          pub::SetCameraPlanned();
+      }
       if (mode == "--label" || mode == "--planned-label")
         pub::SetOutputLabel("camera trial-2");
       // A run that planned its camera says so, twice here as a graph that is built again does.
@@ -102,6 +114,15 @@ int main(int argc, char** argv) {
           argc > 3 && std::string(argv[3]) == "--calibration",
           (argc > 3 && std::string(argv[3]) == "--telemetry-only") ||
               (argc > 4 && std::string(argv[4]) == "--telemetry-only"));
+      if (mode == "--planned-late") {
+        bool refused = false;
+        try {
+          pub::SetCameraPlanned();
+        } catch (const std::exception& error) {
+          refused = std::string(error.what()).find("running manifest") != std::string::npos;
+        }
+        return refused ? 0 : 43;
+      }
       return argc > 3 && std::string(argv[3]) == "--fail-after-completion" ? 42 : 0;
     }
     const fs::path base = fs::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
@@ -163,19 +184,61 @@ int main(int argc, char** argv) {
       require(pub::RunJob(game, root, "planned-first", {"/bin/false"}) == 0, "a planned run's retry retains names");
       require(count(game, ".mp4") == 4, "the retry publishes nothing again");
       require(pub::RunJob(game, root, "follower-next", command) == 0, "a run with no plan follows a planned run");
-      require(fs::exists(game / "game-program_8k_output-with-audio-5.mp4"), "it has the next number and no label");
-      require(!fs::exists(game / "game-program_8k_output-with-audio--lookahead-5.mp4"), "and is not named planned");
+      for (const auto& name :
+           {"game-program_8k_output-with-audio-5.mp4",
+            "game-program_4k_output-with-audio-5.mp4",
+            "game-stitched_output-with-audio-5.mp4",
+            "game-program_8k_output-with-audio-5.mp4.hstream-archive.json",
+            "game_telemetry-5.db"})
+        require(fs::is_regular_file(game / name), std::string("the next number and no label: ") + name);
+      for (const auto& name :
+           {"game-program_8k_output-with-audio--lookahead-5.mp4",
+            "game_telemetry--lookahead-5.db",
+            "game_scoreboard-5.jsonl",
+            "game_scoreboard--lookahead-5.jsonl"})
+        require(
+            !fs::exists(game / name),
+            std::string("a run with no plan is not named planned, and kept no timeline: ") + name);
       auto both = command;
       both.push_back("--planned-label");
       require(pub::RunJob(game, root, "planned-labeled", both) == 0, "publish a planned run with a label of its own");
       for (const auto& name :
            {"game-program_8k_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-program_4k_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-stitched_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-program_8k_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
             "game_telemetry--lookahead_camera_trial_2-6.db",
             "game_scoreboard--lookahead_camera_trial_2-6.jsonl"})
         require(fs::is_regular_file(game / name), std::string("a planned and labelled run's artifact: ") + name);
       require(
           hm::recording::TelemetryDatabaseGeneration("game_telemetry--lookahead_camera_trial_2-6.db") == 6,
           "the planned and labelled run's telemetry has the run's number");
+      // A manifest that holds what the setters do not write is refused where the names are made, and nothing of
+      // that run is published: a label past its 64 characters, for a run that planned and for one that did not,
+      // and a mark that is no boolean.
+      for (const auto& [mode, reason] :
+           {std::pair<std::string, std::string>{"--long-label", "Output label must fit 64 filename characters"},
+            {"--long-label-planned", "Output label must fit 64 filename characters"},
+            {"--word-plan", "planned_camera is not a boolean"}}) {
+        const auto before = count(game, ".mp4");
+        auto odd = command;
+        odd.push_back(mode);
+        std::string refused;
+        try {
+          pub::RunJob(game, root, "odd" + mode, odd);
+        } catch (const std::exception& error) {
+          refused = error.what();
+        }
+        require(refused.find(reason) != std::string::npos, "a manifest the setters did not write is refused: " + mode);
+        require(count(game, ".mp4") == before, "and publishes nothing: " + mode);
+      }
+      // The mark is made while the run runs: once its pipeline has completed it is refused, and the run is
+      // published as it was, with no plan.
+      auto late = command;
+      late.push_back("--planned-late");
+      require(pub::RunJob(game, root, "planned-late", late) == 0, "a mark after the pipeline completed is refused");
+      require(fs::exists(game / "game-program_8k_output-with-audio-7.mp4"), "and the run is published with no plan");
+      require(!fs::exists(game / "game-program_8k_output-with-audio--lookahead-7.mp4"), "under no planned name");
     }
     {
       // A scoreboard timeline is published with the run's archives, under their number, and is none of them.
@@ -281,9 +344,8 @@ int main(int argc, char** argv) {
       fs::remove(latest);
       fs::create_directory(latest);
       std::ofstream(latest / "keep") << "keep";
-      require(
-          fs::exists(pub::CreateRun(game, root, "browse-directory")) && fs::file_size(latest / "keep") == 4,
-          "a real directory named latest is preserved without blocking admission");
+      require(fs::exists(pub::CreateRun(game, root, "browse-directory")) && fs::file_size(latest / "keep") == 4,
+              "a real directory named latest is preserved without blocking admission");
     }
     const auto exercise = [&](const std::string& name,
                               const fs::path& work_root,

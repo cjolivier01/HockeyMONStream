@@ -61,6 +61,26 @@ int main() {
   if (HighlightTrackingDatabasePath(dir.path(), "game", dir.filePath("game-tracking_output-with-audio.mp4")) !=
       named_zero.fileName())
     return 1;
+  // An archive with an output label, as every run that planned its camera publishes: its database carries the
+  // label too, and the database of the same number without it is another name, for no run.
+  const QString planned = dir.filePath("game_telemetry--lookahead-9.db");
+  const QString planned_archive = dir.filePath("game-program_8k_output-with-audio--lookahead-9.mp4");
+  if (HighlightTrackingDatabasePath(dir.path(), "game", planned_archive) != planned)
+    return 1;
+  for (const QString& name : {QString("game_telemetry-9.db"), planned}) {
+    QFile recorded(name == planned ? planned : dir.filePath(name));
+    if (!recorded.open(QIODevice::WriteOnly))
+      return 1;
+    recorded.close();
+    if (HighlightTrackingDatabasePath(dir.path(), "game", planned_archive) != planned)
+      return 1;
+  }
+  if (HighlightTrackingDatabasePath(
+          dir.path(), "game", dir.filePath("game-stitched_output-with-audio--lookahead_camera_trial_2-0012.mp4")) !=
+          dir.filePath("game_telemetry--lookahead_camera_trial_2-12.db") ||
+      HighlightTrackingDatabasePath(dir.path(), "game", dir.filePath("game-tracking_output-with-audio-9.mp4")) !=
+          dir.filePath("game_telemetry-9.db"))
+    return 1;
   const QString path = dir.filePath("tracks.sqlite");
   QString error;
   QFile file(path);
