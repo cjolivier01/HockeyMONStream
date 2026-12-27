@@ -44,9 +44,8 @@ struct ProgramDiagnosticDrawing {
 // by name, where the element would read another number as on and other text
 // as off. The words are there because the desktop writes them: its Program
 // player boxes checkbox saves `plot-player-tracking: true` into the game
-// beside the canonical switch. The NVIDIA application reads neither word,
-// its field being a `gboolean` whose conversion throws, so the two backends
-// differ here on purpose; see docs/amd-gpu.md.
+// beside the canonical switch. The NVIDIA application takes the same values
+// for these three switches, its fields being booleans; see docs/amd-gpu.md.
 //
 // The element reads its private properties after its own key, so the same
 // name under the element's `private-properties` wins, whichever layer wrote
