@@ -3638,9 +3638,10 @@ natively on the Jetson, where the Jetson configuration's tests run. Under
 Bazel on those hosts the test is in no process namespace of its own, so it
 runs the 246 cases that end no process by a list and skips the 146 that
 start a recorder, a guard or a sweep. All 392 run in a process namespace of
-the test's own, and were run so on each of the three hosts: twenty whole
-runs four at a time on the CUDA host, three on the Jetson and six on
-`rocky`, under Python 3.12 and 3.14. Each rule of the table, each behaviour
+the test's own. Whole runs were made so on the CUDA host, twenty of them
+four at a time, and on `rocky`, six under Python 3.12 and 3.14; the unit's
+pull request has them, and the Jetson's as that board's queue comes to
+them. Each rule of the table, each behaviour
 of the recorder, each key of a session file's schema, each kind of file
 outside the file's language and each session file has a case; everything the
 table lets through has two kept recordings of one build and one session file
