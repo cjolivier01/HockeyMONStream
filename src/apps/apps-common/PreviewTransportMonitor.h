@@ -104,8 +104,13 @@ class TransportMonitor {
   // and has not left yet. A request that was spent on a frame nobody was sent
   // is made again at once. The second frame that still needs the keyframe asks
   // again in any case, and then the property is set whatever is outstanding:
-  // that is for an encoder that lost the request. A recovery that asks counts
-  // as a request whoever set the property.
+  // that is for an encoder that lost the request. The count of those frames
+  // starts again when the recovery's keyframe is kept, so the frame that
+  // waited for the keyframe to come back and the one admitted while its
+  // packets leave are each the first: three frames admitted inside one
+  // keyframe's way out, as after a seek while the preview plays, make one
+  // IDR, and a fourth asks again. A recovery that asks counts as a request
+  // whoever set the property.
   KeyframeAsk AskKeyframe(std::uint64_t recovery);
   // For a receiver's picture-loss report: whether the caller sets the
   // property. A report that finds a request outstanding is answered by that
@@ -115,7 +120,9 @@ class TransportMonitor {
   // leaves before the property is set, finds the property pending afterwards
   // with nothing left to take it: it waits its interval and its frame goes in
   // as a delta. That takes a reporting thread held for a carrier's round trip
-  // during a peer or route change, and costs that one frame.
+  // during a peer or route change, and costs that one frame. Held until the
+  // served frame's own access unit has left as well, it costs the next frame
+  // too: that one waits and is a delta, and the third asks again.
   bool AskPictureKeyframe();
   // An exception after encoder admission may have dropped a reference picture.
   void ProbeFailure() noexcept;

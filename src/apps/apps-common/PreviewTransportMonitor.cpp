@@ -182,8 +182,13 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
     return false;
   }
   ++counters_.encoded;
-  if (frame->keyframe)
+  if (frame->keyframe) {
+    // The recovery has its keyframe. The frames admitted until its last packet
+    // has left still need it, and the count of them starts again here: a frame
+    // that waited for the keyframe to come back is not held against them.
     answered_recovery_ = frames_.recovery();
+    waiting_ = 0;
+  }
   Push({TransportEvent::Kind::kEncoded, std::move(*frame)});
   return true;
 }
