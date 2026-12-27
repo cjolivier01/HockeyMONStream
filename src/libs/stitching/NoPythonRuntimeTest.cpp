@@ -15,8 +15,8 @@ std::string trimmed(const std::string& line) {
 }
 
 // hmscoreboardobserve is the native scoreboard observer's GStreamer element,
-// not the Python launcher its name begins with. Keep every other use of the
-// token forbidden, including on a line that also names the element.
+// so a use of the token that begins that name is the element's. Every other
+// use is forbidden, including on a line that also names the element.
 bool names_scoreboard_launcher(const std::string& line) {
   const std::string token = "hmscoreboard";
   const std::string element = "hmscoreboardobserve";
@@ -44,9 +44,12 @@ int main(int argc, char** argv) {
   bool audited_backend_module = false;
   bool ui_binary_backend_module = false;
   // Hold the hmscoreboard exemption to its cases before reading any file:
-  // the launcher alone, the native element alone, and both on one line.
+  // the launcher alone, the native element once and twice, and both on one
+  // line in either order.
   if (!names_scoreboard_launcher("hmscoreboard --game-id x") || names_scoreboard_launcher("hmscoreboardobserve") ||
-      !names_scoreboard_launcher("hmscoreboardobserve hmscoreboard --game-id x")) {
+      !names_scoreboard_launcher("hmscoreboardobserve hmscoreboard --game-id x") ||
+      !names_scoreboard_launcher("hmscoreboard --game-id x hmscoreboardobserve") ||
+      names_scoreboard_launcher("hmscoreboardobserve hmscoreboardobserve")) {
     std::cerr << "FAIL: the hmscoreboard exemption does not tell the Python launcher from the native element\n";
     ok = false;
   }
