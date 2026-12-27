@@ -94,7 +94,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | none recognised | 264 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 58% | 69% | 59% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_primary_gie_bin.cpp` | Apache-2.0 | 281 | `apps/common/src/deepstream_primary_gie_bin.c` | 52% | 79% | 62% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | Apache-2.0 | 208 | `apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | 90% | 49% | Apache-2.0 |
-| `src/apps/hstream-cli/deepstream_app.cpp` | Apache-2.0 | 2,794 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 47% | 54% | 49% | Apache-2.0 |
+| `src/apps/hstream-cli/deepstream_app.cpp` | Apache-2.0 | 2,797 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 47% | 54% | 48% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | none recognised | 1,370 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 45% | 68% | 47% | Apache-2.0 |
 | `src/libs/nvdstracker_bytetrack/Tracker.h` | none recognised | 59 | `libs/nvmultiobjecttracker/include/modules/NvMultiObjectTracker/context.hpp` | 45% | 43% | 50% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | Apache-2.0 | 127 | `apps/common/src/deepstream_tracker_bin.c` | 42% | 79% | 45% | Apache-2.0 |
@@ -129,8 +129,8 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/dual-record/gopro_remote_bridge.cpp` | none recognised | 262 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 6% | 1% | 12% | Apache-2.0 |
 | `src/apps/dual-record/dual_record.cpp` | none recognised | 381 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | 3% | 9% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none recognised | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | Apache-2.0 | 1,798 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 10% | Apache-2.0 |
-| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 10,940 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | Apache-2.0 | 1,799 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 10% | Apache-2.0 |
+| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 10,953 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
 
 94 files are listed; 3 of them carry `LicenseRef-NvidiaProprietary` and 91 do not.
 

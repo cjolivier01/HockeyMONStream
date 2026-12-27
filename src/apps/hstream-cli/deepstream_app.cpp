@@ -36,6 +36,8 @@
 #include "hstream/src/libs/common/ShutdownWatchdog.h"
 #include "hstream/src/libs/common/TrackColorMeta.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
+#include "src/apps/apps-common/ApplicationSources.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gst/gst.h>
 #include <math.h>
@@ -1744,7 +1746,7 @@ static gboolean create_common_elements(
     if (!create_hmstitcher_bin(
             &config->hmsticher_config,
             &pipeline->hmstitcher_bin,
-            pipeline->multi_src_bin.lossless_nvstreammux,
+            hm::sources::MuxIsLossless(&pipeline->multi_src_bin),
             config->num_source_sub_bins == 2 && config->multi_source_config[0].stitch_input_width &&
                 config->multi_source_config[1].stitch_input_width)) {
       goto done;
@@ -1959,7 +1961,7 @@ gboolean create_pipeline(
    */
   // Only create_multi_source_bin() can raise this. Clear it for every path so
   // an nvmultiurisrcbin pipeline cannot inherit an earlier pipeline's mux.
-  pipeline->multi_src_bin.lossless_nvstreammux = FALSE;
+  hm::sources::ForgetMux(&pipeline->multi_src_bin);
   if (config->use_nvmultiurisrcbin) {
     if (config->num_source_sub_bins > 0) {
       if (!create_nvmultiurisrcbin_bin(
@@ -1986,7 +1988,7 @@ gboolean create_pipeline(
     if (!create_multi_source_bin(config->num_source_sub_bins, config->multi_source_config, &pipeline->multi_src_bin))
       goto done;
   }
-  gst_bin_add(GST_BIN(pipeline->pipeline), pipeline->multi_src_bin.bin);
+  gst_bin_add(GST_BIN(pipeline->pipeline), hm::sources::Element(&pipeline->multi_src_bin));
 
   if (appCtx->pipeline_create_attempt_count == 2 && g_getenv("HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE")) {
     g_print("HSTREAM_PIPELINE_RECREATE status=injected-failure phase=during-create\n");
@@ -2008,7 +2010,7 @@ gboolean create_pipeline(
       config->streammux_config.batch_size = config->max_batch_size;
     }
 
-    if (!set_streammux_properties(&config->streammux_config, pipeline->multi_src_bin.streammux)) {
+    if (!set_streammux_properties(&config->streammux_config, hm::sources::Mux(&pipeline->multi_src_bin))) {
       NVGSTDS_WARN_MSG_V("Failed to set streammux properties");
     }
   }
@@ -2052,7 +2054,7 @@ gboolean create_pipeline(
       goto done;
     }
     pipeline->demuxer =
-        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX, "demuxer");
+        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : hm::factories::SourceBatchDemux(), "demuxer");
     if (!pipeline->demuxer) {
       NVGSTDS_ERR_MSG_V("Failed to create element 'demuxer'");
       goto done;
@@ -2165,7 +2167,7 @@ gboolean create_pipeline(
       goto done;
     }
     pipeline->demuxer =
-        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX, "demuxer");
+        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : hm::factories::SourceBatchDemux(), "demuxer");
     if (!pipeline->demuxer) {
       NVGSTDS_ERR_MSG_V("Failed to create element 'demuxer'");
       goto done;
@@ -2331,14 +2333,15 @@ gboolean create_pipeline(
     last_elem = tmp_elem1;
   }
 
-  NVGSTDS_LINK_ELEMENT(pipeline->multi_src_bin.bin, last_elem);
+  NVGSTDS_LINK_ELEMENT(hm::sources::Element(&pipeline->multi_src_bin), last_elem);
 
   // enable performance measurement and add call back function to receive
   // performance data.
   if (config->enable_perf_measurement) {
     appCtx->perf_struct.context = appCtx;
     appCtx->perf_struct.aggregate_output_fps = config->hmsticher_config.enable;
-    const guint perf_num_instances = appCtx->perf_struct.aggregate_output_fps ? 1 : pipeline->multi_src_bin.num_bins;
+    const guint perf_num_instances =
+        appCtx->perf_struct.aggregate_output_fps ? 1 : hm::sources::Count(&pipeline->multi_src_bin);
     if (config->use_nvmultiurisrcbin) {
       appCtx->perf_struct.stream_name_display = config->stream_name_display;
       appCtx->perf_struct.use_nvmultiurisrcbin = config->use_nvmultiurisrcbin;

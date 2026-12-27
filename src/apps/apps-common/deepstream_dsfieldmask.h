@@ -88,7 +88,11 @@ struct NvDsDsPlayTrackerConfig {
   // Struct members to store config / properties for the element
   guint unique_id;
   guint gpu_id;
-  gboolean draw;
+  // A diagnostic drawing switch. The configurator maps the canonical `plot` switches onto it as 0 or
+  // 1, and a game or a launch that writes the element's own key may write one of YAML's words for a
+  // boolean. A `bool` is read both ways. A `gboolean` is read as a number: the word was refused with
+  // an error and the switch stayed off.
+  bool draw;
   gboolean show;
   gfloat fixed_edge_rotation_angle;
   gboolean fixed_edge_rotation_angle_set;
@@ -175,8 +179,11 @@ struct HmPlayCropperConfig : public NvDsHmVideoPrepConfig {
   gchar scoreboard_projected_height[32];
   gchar scoreboard_position[32];
   gfloat scoreboard_scale;
-  gboolean plot_play_tracking;
-  gboolean plot_player_tracking;
+  // Diagnostic drawing switches, read as the play tracker's `draw` is: 0, 1 or one of YAML's words
+  // for a boolean. The desktop's Program player boxes checkbox saves and passes
+  // `plot-player-tracking: true`.
+  bool plot_play_tracking;
+  bool plot_player_tracking;
   gboolean transform_object_meta;
   gfloat fixed_edge_rotation_angle;
   gboolean fixed_edge_rotation_angle_set;

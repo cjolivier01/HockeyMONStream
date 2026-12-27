@@ -35,13 +35,13 @@
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 // Application and common headers.
+#include "BrowserSession.h"
 #include "InterruptRoute.h"
 #include "ModelPreparation.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
 #include "TerminalProgressUi.h"
-#include "WebPreviewSession.h"
 #include "WebRotationTransaction.h"
 #include "configurator.h"
 #include "deepstream_app.h"
@@ -135,6 +135,7 @@ class PipelineApplication {
   friend struct PipelineSeekAdmissionTestAccess;
   friend struct PipelineScoreboardCornersTestAccess;
   friend struct PipelineScoreboardTimelineTestAccess;
+  friend struct ApplicationSourcesCallersTestAccess;
   // A stage builds its graph again after a rink-mask preparation pass and at a player scan's wrap. Each context
   // that has stopped is then replaced by a new one, with the application's callbacks and its configuration loaded
   // again.
@@ -314,6 +315,8 @@ class PipelineApplication {
     uint64_t peer, operation, sequence;
   };
   bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
+  // Before (true) and after (false) a process pause changes the pipelines' state.
+  void pause_web_preview_transport(bool begin);
   void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();
@@ -392,7 +395,7 @@ class PipelineApplication {
   hm::preview::RouteOwner preview_routes_;
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;
-  std::unique_ptr<hm::preview::WebPreviewSession> web_preview_;
+  std::unique_ptr<hm::preview::BrowserSession> web_preview_;
   // The readings the play cropper posts in a run that keeps them (rink.scoreboard.readings.record). The
   // application holds them because a seek replaces the cropper, and writes them once when the run ends. Made
   // before the first graph and kept for the run: the cropper's thread appends to it.

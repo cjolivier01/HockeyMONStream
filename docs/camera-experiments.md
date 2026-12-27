@@ -435,8 +435,17 @@ choice. Both modes retain late video frames, and the setting does not change tri
 trajectories or saved recordings. Camera Experiments has no audio playback branch.
 
 An animated progress bar identifies pending work. Source and camera settings are
-disabled during preparation and playback; pause the preview to edit them. The dialog can resize and maximize, and the
-icon at the Program preview's top right expands or restores the preview layout. **Stop** closes the preview and
+disabled during preparation and playback; pause the preview to edit them.
+The dialog can resize and maximize, and the icon at the Program preview's top right expands or restores the preview
+layout. A wider dialog shares its width between the preview and the controls by one rule from the moment it opens:
+each keeps the share the dialog opens with, 1,024 px to 390 px, so the controls have 390 / 1,414 of the two panes and
+never less than their 390 px; dragging the handle between them changes the shares. Restoring the preview from its
+maximized layout returns the widths the panes had, with their shares: the same shares, unless the dialog was then
+narrower than it opens and the controls at their minimum, after which a wider dialog gives the controls more. The same
+shares are the rule for Stream Studio's dialog, which computes them from its width alone and so has no handle and none
+of that history; the web repository's parity record says which of its revisions carries the rule and what the two
+dialogs measure. `camera_experiment_dialog_test` holds the rule for a newly opened dialog and after the preview was
+maximized and restored (`--wider-dialog` runs that check alone). **Stop** closes the preview and
 restores the normal layout. Cancel stops pending work, and closing the dialog keeps the window responsive while the
 renderer finishes using its native video window. Cancellation can take time while
 a decoder operation finishes.

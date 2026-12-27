@@ -258,6 +258,22 @@ cc_test(
     ], testonly = True),
 )
 
+# What a new peer, a new route and a pause must not cost the browser's
+# preview, held on stand-ins for the encoder, the parser and the payloader.
+cc_test(
+    name = "web_preview_target_resume_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["WebPreviewTargetResumeTest.cpp"],
+    copts = ["-DGST_USE_UNSTABLE_API"],
+    deps = cuda_dependencies("web_preview_target_resume_test", [
+        ":preview_rtp_gate",
+        ":web_preview_target",
+        ":webrtc_endpoint",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_library(
     name = "preview_gpu_surface",
     tags = ["nvidia-only"],
@@ -989,6 +1005,73 @@ cc_test(
     ], testonly = True),
 )
 
+# The factory table: the header the files of both backends ask through, which
+# names no factory of a backend's own, and NVIDIA's side of it. The header's
+# target has no include_prefix: a source names the file by its path from the
+# root, so a rule that takes the target hands its sources no new directory.
+cc_library(
+    name = "factory_table",
+    hdrs = ["FactoryTable.h"],
+    visibility = ["//visibility:public"],
+)
+
+# A program links one side of the table. NVIDIA's programs get this one from
+# :deepstream_apps_common, which names it last, behind the library's own
+# dependencies: it hands a dependent one header and no directory. A program
+# that links :deepstream_apps_bins or :player_analytics_bin without it defines
+# what that library asks itself.
+cc_library(
+    name = "deepstream_factory_table",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamFactoryTable.cpp"],
+    visibility = ["//visibility:public"],
+    implementation_deps = [":deepstream_apps_model"],
+    deps = [":factory_table"],
+)
+
+cc_test(
+    name = "factory_table_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["FactoryTableTest.cpp"],
+    deps = [
+        ":deepstream_factory_table",
+        "//src/libs/program:video_converter",
+    ],
+)
+
+# The sources that ask the table spell none of NVIDIA's answers out themselves.
+# On NVIDIA a place that named its factory again would launch as it did, since
+# the name is the same, so this reads the sources.
+py_test(
+    name = "factory_table_names_test",
+    size = "small",
+    srcs = ["FactoryTableNamesTest.py"],
+    main = "FactoryTableNamesTest.py",
+    args = [
+        "$(location DeepStreamFactoryTable.cpp)",
+        "$(location deepstream_config.h)",
+        "$(location //src/libs/program:VideoConverter.h)",
+        "--",
+        "$(location deepstream_dsfieldmask.cpp)",
+        "$(location deepstream_video_converter.cpp)",
+        "$(location PlayerAnalyticsBin.cpp)",
+        "$(locations //src/apps/hstream-cli:factory_table_askers)",
+    ],
+    data = [
+        "DeepStreamFactoryTable.cpp",
+        "PlayerAnalyticsBin.cpp",
+        "deepstream_config.h",
+        "deepstream_dsfieldmask.cpp",
+        "deepstream_video_converter.cpp",
+        "//src/apps/hstream-cli:factory_table_askers",
+        "//src/libs/program:VideoConverter.h",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
 # The application's common library is four targets. Three build for both
 # backends: the model, the parsers and the shared bins. The fourth is NVIDIA's
 # sides, and it keeps the name the library had, so every dependent of
@@ -1178,6 +1261,7 @@ cc_library(
         "//src/libs/program:video_converter",
         "@glib",
         "@gstreamer",
+        ":factory_table",
     ],
 )
 
@@ -1242,6 +1326,8 @@ cc_library(
         "@json_glib",
         "@libsoup",
         "@opencv_linux//:opencv",
+        ":deepstream_application_sources",
+        ":deepstream_factory_table",
     ]),
 )
 
@@ -1256,6 +1342,47 @@ source_partition(
         "deepstream_apps_common",
     ],
     sources = APPS_COMMON_SOURCES,
+)
+
+# The application's sources: the header through which the files both backends
+# compile ask the source bin's flags, counts and elements, and NVIDIA's side of
+# it. The header's target has no include_prefix: a source names the file by its
+# path from the root, so a rule that takes the target hands its sources no new
+# directory.
+cc_library(
+    name = "application_sources",
+    hdrs = ["ApplicationSources.h"],
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+# A program links one side. NVIDIA's programs get this one from
+# :deepstream_apps_common, which names it last, behind the library's own
+# dependencies: it hands a dependent one header and no directory. It reads the
+# members of the source bin that deepstream_source_bin.cpp fills.
+cc_library(
+    name = "deepstream_application_sources",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamApplicationSources.cpp"],
+    visibility = ["//visibility:public"],
+    implementation_deps = [":deepstream_apps_model"],
+    deps = [":application_sources"],
+)
+
+# NVIDIA's side with the model alone, over source bins the test fills by hand:
+# no element is made and nothing is started.
+cc_test(
+    name = "application_sources_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ApplicationSourcesTest.cpp"],
+    deps = [
+        ":deepstream_application_sources",
+        ":deepstream_apps_model",
+        "@gstreamer",
+    ],
 )
 
 cc_binary(
@@ -1335,6 +1462,7 @@ cc_test(
         ":deepstream_apps_parsers",
         ":detector_preprocessing_check_headers",
         ":encoder_dimensions_headers",
+        ":factory_table",
         ":hm_gpu_preview_headers",
         ":hstream_lossless_nvstreammux",
         "//src/apps/int8-calib-builder:bf16_engine_headers",
@@ -1445,6 +1573,7 @@ cc_library(
     hdrs = ["PlayerAnalyticsBin.h"],
     include_prefix = "hstream/src/apps/apps-common",
     visibility = ["//visibility:public"],
+    implementation_deps = [":factory_table"],
     deps = [
         "//src/libs/player_analytics:config",
         "@com_google_absl//absl/status:statusor",
@@ -1456,7 +1585,10 @@ cc_library(
 cc_test(
     name = "player_analytics_bin_test",
     srcs = ["PlayerAnalyticsBinTest.cpp"],
-    deps = [":player_analytics_bin"],
+    deps = [
+        ":factory_table",
+        ":player_analytics_bin",
+    ],
 )
 
 # Of the application's library it takes two header-only functions of the model.
