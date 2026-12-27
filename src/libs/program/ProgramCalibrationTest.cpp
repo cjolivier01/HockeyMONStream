@@ -70,6 +70,22 @@ int main() {
           !ValidateProgramCalibrationSelection(finer, {"00:01:01.029", "original"}).ok(),
           "A claim finer than a millisecond accepted");
     }
+    // Float noise is read of a number of seconds alone. After a colon it is no reference, whichever time a
+    // launch asks for, and neither is a negative zero.
+    struct Refused {
+      const char* claim;
+      const char* asked;
+    };
+    for (const Refused& row :
+         {Refused{"1:01.028999999999996", "00:00:01.029"},
+          Refused{"1:01.028999999999996", "00:01:01.029"},
+          Refused{"-0.00000000000000001", "00:00:00"}}) {
+      finer["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = YAML::Load(row.claim);
+      Check(
+          !ValidateProgramCalibrationSelection(finer, {row.asked, "original"}).ok(),
+          std::string("The claim ") + row.claim + " is no reference, but a launch asking for " + row.asked +
+              " was matched to it");
+    }
     auto fractional = YAML::Clone(saved);
     fractional["stitching"]["stitch_frame_time"] = "00:03:39.125";
     Check(

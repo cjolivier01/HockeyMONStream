@@ -21,8 +21,9 @@ namespace hm {
 // The milliseconds of a number of seconds that is a whole millisecond with
 // float noise. `seconds` and `decimals` are the digits before and after the
 // point: one to six of seconds, and up to twenty decimals. nullopt when the
-// number is not a whole millisecond to fifteen significant digits, which is
-// what a double holds:
+// number is further from a whole millisecond than half a unit of its fifteenth
+// digit, counted from the first digit of the seconds, or from the units digit
+// below one second. Fifteen significant digits are what a double holds:
 //
 //   x  = the number in units of 1e-20 s, exactly
 //   ms = floor((x + 5e16) / 1e17), the nearest millisecond

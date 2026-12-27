@@ -7,7 +7,6 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -68,10 +67,10 @@ inline std::string Yaml11Written(int64_t milliseconds) {
 // Yaml11Digest over a range says whether this is the library's result for every time in it.
 inline std::string Yaml11Seconds(int64_t milliseconds) {
   const int64_t whole = milliseconds / 1000;
-  char part[16];
-  std::snprintf(part, sizeof part, "%02d.%03d", int(whole % 60), int(milliseconds % 1000));
+  // The library parses "SS.mmm". The quotient of the two integers is the same double, since a division and a
+  // parse both round the exact value once, and it does not follow the process locale as strtod does.
   double value = 0.0;
-  value += std::strtod(part, nullptr) * 1;
+  value += double(milliseconds % 60000) / 1000.0 * 1;
   value += double(whole / 60 % 60) * 60;
   value += double(whole / 3600) * 3600;
   char text[64];

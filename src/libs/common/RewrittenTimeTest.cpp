@@ -58,9 +58,9 @@ int main() {
   ok &= expect(noisy == range.noisy && noisy == 32048, "32048 of those times must come back with float noise");
   ok &= expect(unread == 0, "Every millisecond of one to ten minutes must read back from the writer's number");
 
-  // The bound itself: half a unit of the fifteenth significant digit, counted from the first digit of the
-  // seconds, on either side of the millisecond, and inclusive. One unit of the last decimal further is no
-  // millisecond.
+  // The bound itself: half a unit of the fifteenth digit, counted from the first digit of the seconds (from
+  // the units digit below one second), on either side of the millisecond, and inclusive, for one to six digits
+  // of seconds. One unit of the last decimal further is no millisecond.
   struct Bound {
     const char* seconds;
     const char* decimals;
@@ -82,10 +82,15 @@ int main() {
            Bound{"0", "500000000000005", 500},
            Bound{"0", "500000000000006", -1},
            Bound{"00", "500000000000005", 500},
+           // Below one second the digits are counted from the units digit: fifteen decimals.
+           Bound{"0", "0290000000000049", 29},
+           Bound{"0", "0290000000000051", -1},
            Bound{"061", "02900000000005", 61029},
            Bound{"061", "02900000000006", -1},
            Bound{"599", "9990000000005", 599999},
            Bound{"599", "9990000000006", -1},
+           Bound{"3599", "999000000005", 3599999},
+           Bound{"3599", "999000000006", -1},
            Bound{"86285", "98300000005", 86285983},
            Bound{"86285", "98300000006", -1},
            Bound{"123456", "7890000005", 123456789},
