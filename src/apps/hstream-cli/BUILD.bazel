@@ -274,6 +274,17 @@ cc_library(
     ],
 )
 
+# NVIDIA's answer by itself: a bundled detector as shipped runs at FP16 under the low-memory
+# profile, and every other file is kept. It needs no GPU and opens none.
+cc_test(
+    name = "low_memory_detector_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["LowMemoryDetectorTest.cpp"],
+    deps = [":deepstream_low_memory_detector"],
+)
+
 # What the application compiles from this directory, for each backend. The NVIDIA
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 # What the AMD application itself compiles from this directory, for its two executables.
@@ -1035,6 +1046,52 @@ cc_test(
     data = ["//configs:baseline.yaml"],
     target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],
+)
+
+# NVIDIA's side of ModelPreparation.h, with the model cache and the sampler it hands on to, linked without
+# the application: what the one call makes of a pipeline document, what it keeps and lets go, where each
+# thing it is given goes, and what the sampler's factory and the verification answer with nothing to sample.
+# Every case runs in a child, from a tree of the test's own in which the player models' builder is the test.
+# No engine is built and no model fetched. It asks CUDA for device 0's name and holds on a host with a
+# device and on one without.
+cc_test(
+    name = "model_preparation_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "DeepStreamModelPreparation.cpp",
+        "Int8FrameSampler.cpp",
+        "ModelPreparationTest.cpp",
+        "OnnxExternalData.cpp",
+        "TensorRtModelCache.cpp",
+    ] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("model_preparation_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# The built application launched as far as the preparation of its models, in a tree the test makes: one
+# preparation, the detector and then the player models; a model that is not there; the detector each memory
+# profile takes; the player models' word under a desktop and on the console; an interrupt while a builder
+# runs; and the sampler's two launches with nothing to sample. No engine is built, no model fetched and no
+# picture played. A host needs DeepStream's plugins. Where it has an NVIDIA device a launch opens it for a
+# moment.
+py_test(
+    name = "model_preparation_launch_test",
+    size = "medium",
+    srcs = ["ModelPreparationLaunchTest.py"],
+    main = "ModelPreparationLaunchTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//configs:baseline.yaml",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
 )
 
 # NVIDIA's side of the backend's identity with a CUDA whose two questions about a device are the test's own:
