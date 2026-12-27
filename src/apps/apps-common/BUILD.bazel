@@ -1430,6 +1430,22 @@ cc_test(
     ], testonly = True),
 )
 
+# NVIDIA's side of a seek (deepstream_seek.cpp): the nine functions that
+# replace the sources, over source bins the test builds from GStreamer's own
+# elements and over the bin the builder makes for a playlist, and the sinks a
+# seek may run under. Nothing is decoded and no source is started.
+cc_test(
+    name = "seek_steps_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SeekStepsTest.cpp"],
+    deps = cuda_dependencies("seek_steps_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_test(
     name = "gst_plugin_properties_test",
     srcs = ["GstPluginPropertiesTest.cpp"],
