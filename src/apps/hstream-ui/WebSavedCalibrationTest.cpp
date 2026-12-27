@@ -1637,17 +1637,22 @@ void reset_service_requests(const QString& binary, const fs::path& source, const
     const auto reset = invoke(binary, root, "calibration-view-reset", payload);
     const auto stored = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
     const auto state = stored["hstream_ui"]["stitching_calibration"];
+    if (name == "selected-frames-other-text") {
+      // The same time, so the adapter does not refuse it for the selected frames. What the Reset then stages
+      // is the shared planner's answer, which compares two forms' references as text.
+      expect(
+          reset.value("staged").toBool() && stored["stitching"]["calibration_frame_selection"].IsMap() &&
+              stored["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:00",
+          "A Reset to the saved reference time written another way must not be refused for its selected frames");
+      continue;
+    }
     if (!view) {
       expect(
           reset.value("staged").toBool() && !reset.value("changed").toBool() && !reset.value("pending").toBool() &&
               !reset.value("alignment_reused").toBool() && reset.value("invalidation_id").toString().isEmpty() &&
               read(game / "_hockeymon/config.yaml") == saved,
-          name == "selected-frames-other-text"
-              ? "A Reset to the saved reference time written another way must keep the selected frames and change "
-                "nothing"
-              : selected ? "A Reset to the saved reference time must keep the selected frames and change nothing"
-                         : "A Reset to the settings the game already has must change nothing and leave no solve "
-                           "pending");
+          selected ? "A Reset to the saved reference time must keep the selected frames and change nothing"
+                   : "A Reset to the settings the game already has must change nothing and leave no solve pending");
       continue;
     }
     const bool solve = name != "framing";

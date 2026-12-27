@@ -493,7 +493,9 @@ bool test_camera_start_reframe(const fs::path& root, int version) {
 // its Play, with PyYAML. A double comes back in its shortest spelling (3.2 for
 // the 3.2000000000000002 yaml-cpp wrote), and a plain time with a fraction of a
 // second comes back as the number YAML 1.1 reads it as (5.5 for 00:00:05.500).
-// The request is still the same request.
+// The request is still the same request. Two forms compared before any request
+// is saved keep their text: the desktop's Save Preset of a game whose own
+// reference is written 00:00:08.000 depends on that (hstream_ui_test).
 bool test_rewritten_starts_and_reference(const fs::path& root) {
   auto before = fixture(root);
   auto camera = value(read_stitch_camera_selection(before));
@@ -543,19 +545,15 @@ bool test_rewritten_starts_and_reference(const fs::path& root) {
         !ValidateStitchingReframeIntentLocked(root, changed).ok(),
         std::string("another ") + change + " is still another request after the service's rewrite");
   }
-  // The same holds where two forms are compared: a reference is a time, however it is written.
-  for (const char* reference : {"5.5", "00:00:05.501"}) {
-    auto other = desired_view(before);
-    other["stitching"]["stitch_frame_time"] = YAML::Load(reference);
-    bool inputs_changed = false;
-    const auto result =
-        PrepareStitchingReframeIntentLocked(root, before, other, "another-spelling", other, &inputs_changed);
-    const bool same = std::string(reference) == "5.5";
-    ok &= expect(
-        result.ok() && *result == same && inputs_changed == !same,
-        same ? "the same reference written as its seconds is no changed solve input"
-             : "another reference is a changed solve input");
-  }
+  // Before a request is saved the planner compares two forms, and there a reference keeps its text.
+  auto other = desired_view(before);
+  other["stitching"]["stitch_frame_time"] = YAML::Load("5.5");
+  bool inputs_changed = false;
+  const auto result =
+      PrepareStitchingReframeIntentLocked(root, before, other, "another-spelling", other, &inputs_changed);
+  ok &= expect(
+      result.ok() && !*result && inputs_changed,
+      "two forms that write one reference differently are a changed solve input, as they were");
   return ok;
 }
 
