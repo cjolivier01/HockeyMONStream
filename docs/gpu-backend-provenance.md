@@ -130,7 +130,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/dual-record/gopro_remote_bridge.cpp` | none recognised | 262 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 6% | 1% | 12% | Apache-2.0 |
 | `src/apps/dual-record/dual_record.cpp` | none recognised | 381 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | 3% | 9% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none recognised | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
-| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 10,935 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
+| `src/apps/hstream-cli/PipelineApp.cpp` | Apache-2.0 | 10,922 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 26% | 3% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_hmaudio_bin.cpp` | Apache-2.0 | 945 | `apps/common/src/deepstream_dsanalytics.c` | 1% | 20% | 6% | Apache-2.0 |
 
 95 files are listed; 3 of them carry `LicenseRef-NvidiaProprietary` and 92 do not.

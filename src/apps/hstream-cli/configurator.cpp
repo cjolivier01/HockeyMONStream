@@ -67,6 +67,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "ModelPreparation.h"
 #include "StitcherOnePassConfig.h"
 #include "WebPreviewOptions.h"
 #include "absl/cleanup/cleanup.h"
@@ -4940,13 +4941,9 @@ absl::Status Configurator::apply_gpu_memory_profile(
     }
     if (explicit_value_rank("pipeline.primary-gie.config-file") < 1 && primary_gie["config-file"] &&
         primary_gie["config-file"].IsScalar()) {
-      // Upgrade whichever bundled detector is in force to its FP16 variant.
-      for (const std::string& prefix : detector_prefixes) {
-        if (detector_name != prefix + ".yaml")
-          continue;
-        primary_gie["config-file"] = (detector_config.parent_path() / (prefix + "_fp16.yaml")).string();
-        break;
-      }
+      // Model preparation says which inference file the profile takes for the detector in force.
+      if (const auto file = hm::application::LowMemoryDetectorFile(detector_config, detector_prefixes))
+        primary_gie["config-file"] = *file;
     }
   }
 
