@@ -169,7 +169,7 @@ Snapshot snapshot(const Request& request) {
 // holds them as plain scalars and the service's request as JSON strings, and yaml-cpp as this build patches
 // it (yaml_cpp_preserve_quoted_scalars.patch) dumps a scalar that was parsed from a quoted string in quotes:
 // the dumps of two equal settings differ, and every Reset would be a new solve. A setting that is no such
-// value on either side still counts as changed.
+// value, on one side or on both, counts as changed.
 bool same_reference_time(const YAML::Node& before, const YAML::Node& desired) {
   const auto time = [](const YAML::Node& effective) -> std::optional<int64_t> {
     const auto value = effective["stitching"]["stitch_frame_time"];
@@ -266,10 +266,14 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
   bool solve_changed = false;
   const bool force_solve =
       request.payload.value("source_changed").toBool() || !same_sync_method(source.effective, effective);
+  // The planner is given the match selection the calibration was saved with, as the desktop's Save Preset
+  // and Play's staging give it. A calibration older than that setting names none, and was matched by the
+  // legacy policy, which the baseline's default no longer is.
+  auto before = YAML::Clone(source.effective);
+  before["stitching"]["control_point_selection"] =
+      rink::ControlPointSelectionName(take(rink::read_saved_control_point_selection(source.config)));
   const bool reframe = !force_solve &&
-      take(
-          rink::PrepareStitchingReframeIntentLocked(
-              request.game, source.effective, effective, owner, desired, &solve_changed));
+      take(rink::PrepareStitchingReframeIntentLocked(request.game, before, effective, owner, desired, &solve_changed));
   solve_changed = solve_changed || force_solve;
   const bool pending = reframe || solve_changed;
   const bool output_changed = request.payload.value("output_changed").toBool();

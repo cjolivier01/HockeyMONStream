@@ -7,6 +7,7 @@
 #include <QtGui/QGuiApplication>
 #include <array>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
@@ -1496,77 +1497,137 @@ void sparse_still_defaults(const QString& binary) {
 // build's yaml-cpp both write them so. The fixture above is a dump of the bundled baseline instead, which
 // keeps the quotes the baseline has, and the requests above name neither setting, so neither shows what a
 // Reset of a real game compares.
+
+// The crop review record of the completed solve, as its publication writes it.
+std::string crop_review_record(const fs::path& game) {
+  return projection_crop_geometry(
+      read(game / "_hockeymon/autooptimiser_out.pto"),
+      value(read_stitch_projection_framing(YAML::LoadFile((game / "_hockeymon/config.yaml").string()))));
+}
+// A copy of the completed game whose file is as the product writes one: the two settings as plain scalars,
+// the crop review record of its own project, inspected matches. `edit` changes the configuration before it
+// is written. Returns the file's text.
+std::string service_game(
+    const fs::path& source,
+    const fs::path& game,
+    const std::function<void(YAML::Node&)>& edit = {}) {
+  fs::copy(source, game, fs::copy_options::recursive);
+  auto config = YAML::LoadFile((source / "_hockeymon/config.yaml").string());
+  // Parsed plain scalars: assigning a string to the baseline's quoted scalar would keep its quotes.
+  config["stitching"]["sync_method"] = YAML::Load("audio");
+  config["stitching"]["stitch_frame_time"] = YAML::Load("00:00:00");
+  config["hstream_ui"]["projection_crop_geometry"] = crop_review_record(source);
+  config["hstream_ui"]["stitching_calibration"]["match_snapshot"] = "inspected-matches";
+  if (edit)
+    edit(config);
+  write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+  return read(game / "_hockeymon/config.yaml");
+}
+// What the page's form holds after Reset Controls, beside the cameras' optics: the saved settings where they
+// are the defaults. And the request that states them.
+QJsonObject reset_controls(QJsonObject controls, const char* rink) {
+  controls.insert("rink_config", rink);
+  controls.insert("sync_method", "audio");
+  controls.insert("stitch_frame_time", "00:00:00");
+  controls.insert("calibration_frame_count", 2);
+  controls.insert("control_point_matcher", "superpoint-lightglue");
+  controls.insert("control_point_selection", "legacy");
+  controls.insert("control_point_resolution", "native");
+  controls.insert("mapping_backend", "nona");
+  controls.insert("projection", "general-panini");
+  controls.insert("run_autooptimizer", true);
+  return controls;
+}
+QJsonObject reset_payload(const QJsonObject& controls, const QJsonObject& defaults, bool settings_changed) {
+  return {
+      {"config", QJsonObject{{"stitching", controls}}},
+      {"defaults", QJsonObject{{"stitching", defaults}}},
+      {"source_changed", false},
+      {"settings_changed", settings_changed},
+      {"output_changed", false}};
+}
+// The account's defaults: a rink whose inherited angles are another view, or the saved framing itself.
+QJsonObject another_view() {
+  return {{"rink_config", "sharks-ice"}};
+}
+QJsonObject saved_view() {
+  return {
+      {"projection_framing",
+       QJsonObject{{"auto_fov", false}, {"horizontal_fov", 180}, {"rotation_degrees", QJsonArray{0, -15, 3}}}}};
+}
+
 void reset_service_requests(const QString& binary, const fs::path& source, const QJsonObject& optics) {
   const auto original = read(source / "_hockeymon/config.yaml");
-  const auto project = read(source / "_hockeymon/autooptimiser_out.pto");
-  // The crop review record of the completed solve, as its publication writes it, and the same of a solve
-  // whose first camera came out with another field of view.
-  const auto reviewed = projection_crop_geometry(project, value(read_stitch_projection_framing(YAML::Load(original))));
-  auto other_project = project;
+  // The crop review record of the completed solve, and the same of a solve whose first camera came out with
+  // another field of view.
+  const auto reviewed = crop_review_record(source);
+  auto other_project = read(source / "_hockeymon/autooptimiser_out.pto");
   const auto camera = other_project.find(" v109");
   expect(camera != std::string::npos, "The fixture's project must state its first camera's field of view");
   other_project.replace(camera, 5, " v110");
   const auto another =
       projection_crop_geometry(other_project, value(read_stitch_projection_framing(YAML::Load(original))));
   expect(!reviewed.empty() && !another.empty() && another != reviewed, "The fixture needs two crop geometries");
-  for (const std::string name : {"defaults", "framing", "sync", "time", "selected-frames", "selected-frames-time"}) {
+  for (const std::string name :
+       {"defaults",
+        "framing",
+        "sync",
+        "time",
+        "no-method",
+        "auto-canvas-off",
+        "selected-frames",
+        "selected-frames-time",
+        "selected-frames-no-time"}) {
     QTemporaryDir temporary;
     const fs::path root(temporary.path().toStdString()), game = root / "game";
-    fs::copy(source, game, fs::copy_options::recursive);
-    auto config = YAML::Load(original);
-    // Parsed plain scalars: assigning a string to the baseline's quoted scalar would keep its quotes.
-    config["stitching"]["sync_method"] = YAML::Load("audio");
-    config["stitching"]["stitch_frame_time"] = YAML::Load("00:00:00");
-    config["hstream_ui"]["projection_crop_geometry"] = reviewed;
-    config["hstream_ui"]["stitching_calibration"]["match_snapshot"] = "inspected-matches";
-    const bool selected = name == "selected-frames" || name == "selected-frames-time";
-    if (selected) {
+    const bool selected = name.rfind("selected-frames", 0) == 0;
+    const auto saved = service_game(source, game, [&](YAML::Node& config) {
+      if (!selected)
+        return;
       config["stitching"]["calibration_frame_selection"] = selected_frames();
       config["stitching"]["calibration_frame_inputs_fingerprint"] =
           config["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>();
       config["hstream_ui"]["stitching_calibration"].remove("backend_generation");
       require(reserve_stitching_backend_generation_in_config(config, "completed-solve", choices(config)));
-    }
-    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
-    const auto saved = read(game / "_hockeymon/config.yaml");
+    });
     expect(
         saved.find("\n  sync_method: audio\n") != std::string::npos &&
             saved.find("\n  stitch_frame_time: 00:00:00\n") != std::string::npos,
         "The game file must hold its synchronization method and reference time as the product writes them");
-    // What the page's form holds after Reset Controls: the saved settings where they are the defaults.
-    const bool view = name == "framing" || name == "sync" || name == "time";
-    auto controls = optics;
-    controls.insert("rink_config", view ? "sharks-ice" : "");
-    controls.insert("sync_method", name == "sync" ? "imu" : "audio");
-    controls.insert("stitch_frame_time", name == "time" || name == "selected-frames-time" ? "00:00:05" : "00:00:00");
-    controls.insert("calibration_frame_count", 2);
-    controls.insert("control_point_matcher", "superpoint-lightglue");
-    controls.insert("control_point_selection", "legacy");
-    controls.insert("control_point_resolution", "native");
-    controls.insert("mapping_backend", "nona");
-    controls.insert("projection", "general-panini");
-    controls.insert("run_autooptimizer", true);
-    // The account's defaults: the saved framing itself, or a rink whose inherited angles are another view.
-    const QJsonObject defaults = view
-        ? QJsonObject{{"rink_config", "sharks-ice"}}
-        : QJsonObject{
-              {"projection_framing",
-               QJsonObject{{"auto_fov", false}, {"horizontal_fov", 180}, {"rotation_degrees", QJsonArray{0, -15, 3}}}}};
-    const QJsonObject payload{
-        {"config", QJsonObject{{"stitching", controls}}},
-        {"defaults", QJsonObject{{"stitching", defaults}}},
-        {"source_changed", false},
-        {"settings_changed", view},
-        {"output_changed", false}};
-    if (name == "selected-frames-time") {
+    // Two requests state no value for one setting (a JSON null), which the service never does.
+    const bool view = !selected && name != "defaults";
+    auto controls = reset_controls(optics, view ? "sharks-ice" : "");
+    if (name == "sync")
+      controls.insert("sync_method", "imu");
+    if (name == "no-method")
+      controls.insert("sync_method", QJsonValue());
+    if (name == "time" || name == "selected-frames-time")
+      controls.insert("stitch_frame_time", "00:00:05");
+    if (name == "selected-frames-no-time")
+      controls.insert("stitch_frame_time", QJsonValue());
+    auto defaults = view ? another_view() : saved_view();
+    if (name == "auto-canvas-off") {
+      // The account's default framing has Auto canvas off, which no saved alignment can be reframed to.
+      controls.insert("projection_framing", QJsonObject{{"auto_canvas", false}});
+      defaults.insert("projection_framing", QJsonObject{{"auto_canvas", false}});
+    }
+    const auto payload = reset_payload(controls, defaults, view);
+    const bool no_reframe = name == "auto-canvas-off";
+    if (no_reframe || name == "selected-frames-time" || name == "selected-frames-no-time") {
       invoke(binary, root, "calibration-view-reset", payload, false);
       expect(
           hm::web::ReadObject(root / "operation-result.json")
                   .value("error")
                   .toString()
-                  .contains("Restore the saved reference time") &&
+                  .contains(
+                      no_reframe ? "requires projection_framing.auto_canvas=true"
+                                 : "Restore the saved reference time") &&
               read(game / "_hockeymon/config.yaml") == saved,
-          "A Reset to another reference time must be refused while the selected frames stay, and change nothing");
+          no_reframe ? "A Reset to a view the saved alignment cannot be reframed to must be refused with the "
+                       "planner's reason, as the desktop's Save Preset is, and change nothing"
+              : name == "selected-frames-time"
+              ? "A Reset to another reference time must be refused while the selected frames stay, and change nothing"
+              : "A Reset that states no reference time must be refused as one to another time, and change nothing");
       continue;
     }
     const auto reset = invoke(binary, root, "calibration-view-reset", payload);
@@ -1587,24 +1648,58 @@ void reset_service_requests(const QString& binary, const fs::path& source, const
             reset.value("alignment_reused").toBool() == !solve && state["status"].as<std::string>() == "pending" &&
             state["stale_from"].as<std::string>() == (solve ? "input" : "canvas") && bool(state["reframe"]) == !solve &&
             state["artifacts_invalidated"].as<bool>() == !solve,
-        solve ? "A Reset that changes the synchronization method or the reference time must stage a new solve"
-              : "A Reset that changes the view alone must reuse the saved alignment");
+        name == "no-method"
+            ? "A Reset that states no synchronization method must stage a new solve, as one that changes it"
+            : solve ? "A Reset that changes the synchronization method or the reference time must stage a new solve"
+                    : "A Reset that changes the view alone must reuse the saved alignment");
     expect(
         bool(state["match_snapshot"]) == !solve,
         "Only a Reset that stages a new solve may release the matches of the saved alignment");
-    // The record is the text of the geometry that was reviewed. A Reset keeps it, as the desktop's does,
-    // and the solve asks for the crop again when its own geometry is another.
+    // The record is the text of the geometry that was reviewed. A Reset keeps it, as the desktop's does. The
+    // solve's own check of the staged configuration then finds this geometry reviewed and another one not.
     expect(
         stored["hstream_ui"]["projection_crop_geometry"].as<std::string>("") == reviewed &&
             projection_crop_reviewed(stored, reviewed) && !projection_crop_reviewed(stored, another),
         solve ? "A Reset that stages a new solve must keep the crop review record, for the solve to compare"
               : "A Reset that reuses the saved alignment must keep its crop review record");
     expect(
-        stored["stitching"]["sync_method"].as<std::string>() == (name == "sync" ? "imu" : "audio") &&
+        (name == "no-method" ||
+         stored["stitching"]["sync_method"].as<std::string>() == (name == "sync" ? "imu" : "audio")) &&
             stored["stitching"]["stitch_frame_time"].as<std::string>() == (name == "time" ? "00:00:05" : "00:00:00"),
         "Reset must stage the synchronization method and reference time its request states");
   }
   expect(read(source / "_hockeymon/config.yaml") == original, "Reset changed the selected source");
+}
+
+// A calibration older than the match-selection setting: neither its file nor its claim names a selection,
+// which reads back as the legacy policy it was matched by. The baseline's default is another one today, so
+// the saved calibration's own selection, not the baseline's, is what a Reset is compared with.
+void reset_of_an_older_calibration(const QString& binary, const fs::path& source, const QJsonObject& optics) {
+  const auto today = value(hm::baseline_config::load()).values["stitching"]["control_point_selection"];
+  expect(today.as<std::string>() != "legacy", "The baseline's match selection must be another than the legacy one");
+  for (const std::string name : {"default-selection-view", "default-selection", "legacy-selection-view"}) {
+    QTemporaryDir temporary;
+    const fs::path root(temporary.path().toStdString()), game = root / "game";
+    service_game(source, game, [](YAML::Node& config) {
+      config["stitching"].remove("control_point_selection");
+      config["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("control_point_selection");
+    });
+    const bool view = name != "default-selection", solve = name != "legacy-selection-view";
+    auto controls = reset_controls(optics, view ? "sharks-ice" : "");
+    if (solve)
+      controls.insert("control_point_selection", QString::fromStdString(today.as<std::string>()));
+    const auto reset = invoke(
+        binary, root, "calibration-view-reset", reset_payload(controls, view ? another_view() : saved_view(), view));
+    const auto state =
+        YAML::LoadFile((game / "_hockeymon/config.yaml").string())["hstream_ui"]["stitching_calibration"];
+    expect(
+        reset.value("changed").toBool() && reset.value("pending").toBool() &&
+            reset.value("alignment_reused").toBool() == !solve &&
+            state["stale_from"].as<std::string>() == (solve ? "input" : "canvas") && bool(state["reframe"]) == !solve,
+        solve ? "A Reset to another match selection than an older calibration was made with must stage a new solve"
+              : "A Reset that keeps an older calibration's match selection and changes the view must reuse the "
+                "saved alignment");
+  }
 }
 } // namespace
 
@@ -1922,6 +2017,7 @@ esac
           "Identical default framing does not invalidate or adopt a new calibration");
     }
     reset_service_requests(argv[1], game, optics);
+    reset_of_an_older_calibration(argv[1], game, optics);
     const auto unchanged_bytes = [&] {
       std::ifstream input(game / "_hockeymon/config.yaml");
       return std::string(std::istreambuf_iterator<char>(input), {});
