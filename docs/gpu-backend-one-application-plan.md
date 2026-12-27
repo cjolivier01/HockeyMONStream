@@ -5255,16 +5255,16 @@ master and at the head:
   start and at the end of every run, and a pair set aside where another
   program held 300 MiB or more at any of its four readings. In the standard
   profile 17 pairs were made in four holds of the device and 16 count: nine
-  of the two programs in their clones, of ten made, with one set aside for
-  another work's test that held 386 MiB as the head's run ended, and seven
-  from one place, the program file swapped for each launch as for the
-  start-up below. The head less the base, in fps: in the clones -0.044,
-  -0.184, -0.220, -0.242, -2.548, +3.646, -0.098, +0.020 and +0.027; from
-  one place -0.019, -0.043, -0.499, +1.318, -0.254, -0.048 and -0.079. In
-  the low profile four pairs were made and three count, the first having
-  another unit's application on the device, 4,869 MiB, as the base's run
-  began: +0.057, +0.497 and +1.143. The run's own comparison over the
-  pairs that count is within the budget in each set. The head is the
+  of the ten in which each program stood in its own clone, one being set
+  aside for another work's test that held 386 MiB as the head's run ended,
+  and the seven from one place, where the program file is swapped for each
+  launch as for the start-up below. The head less the base, in fps: in the
+  clones -0.044, -0.184, -0.220, -0.242, -2.548, +3.646, -0.098, +0.020 and
+  +0.027; from one place -0.019, -0.043, -0.499, +1.318, -0.254, -0.048 and
+  -0.079. In the low profile four pairs were made and three count, the
+  first having another unit's application on the device, 4,869 MiB, as the
+  base's run began: +0.057, +0.497 and +1.143. The run's own comparison
+  over the pairs that count is within the budget in each set. The head is the
   slower one in 12 of the 16 standard pairs and the faster one in the 3
   low ones, and what sets a pair's runs apart is a short interval. The
   application prints a progress record every five seconds, a run's rate is
