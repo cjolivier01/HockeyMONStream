@@ -1101,6 +1101,28 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# The four files both backends compile say nothing in a string that only
+# NVIDIA's build means: a record with the backend's name, properties of
+# NVIDIA's elements, a variable its sink bin reads, words a user reads. On
+# NVIDIA a file that said them again itself would launch as it did, so this
+# reads the sources, and where PipelineApp.cpp asks the seams instead.
+py_test(
+    name = "application_words_test",
+    size = "small",
+    srcs = ["ApplicationWordsTest.py"],
+    main = "ApplicationWordsTest.py",
+    args = [
+        "$(locations //src/apps/hstream-cli:factory_table_askers)",
+        "$(location deepstream_dsfieldmask.cpp)",
+    ],
+    data = [
+        "deepstream_dsfieldmask.cpp",
+        "//src/apps/hstream-cli:factory_table_askers",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
 # The application's common library is four targets. Three build for both
 # backends: the model, the parsers and the shared bins. The fourth is NVIDIA's
 # sides, and it keeps the name the library had, so every dependent of

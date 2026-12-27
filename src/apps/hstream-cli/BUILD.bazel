@@ -1303,6 +1303,25 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# Three places where the application once said NVIDIA's words itself and asks a seam now, with sides that are
+# the test's own: the test defines the device's check of ModelPreparation.h, the window's sink of
+# deepstream_sinks.h, the summary and the version's answer of BackendIdentity.h, and a preview. It holds that
+# createMainLoop asks the check for every context of the stage, in order and with the application's own set,
+# before a window is opened or a pipeline paused, and that a check's error ends the stage there; that run
+# hands the launch's window to the sinks as the command line gave it, once, before the version is answered and
+# not for a command line it refuses earlier; and that --help's first line ends with the seam's words. It needs
+# no GPU, no display and no plugin.
+cc_test(
+    name = "application_asks_seams_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationAsksSeamsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The limit as a length in the application's own file, with a side of the seam whose limit is not whole
 # seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
 # the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
