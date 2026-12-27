@@ -3635,13 +3635,16 @@ Jetson session.
 
 Checks: `//scripts:session_comparison_test`, on a CUDA host, on `rocky` and
 natively on the Jetson, where the Jetson configuration's tests run. Under
-Bazel on those hosts the test is in no process namespace of its own, so it
-runs the 246 cases that end no process by a list and skips the 146 that
-start a recorder, a guard or a sweep. All 392 run in a process namespace of
-the test's own. Whole runs were made so on the CUDA host, twenty of them
-four at a time, and on `rocky`, six under Python 3.12 and 3.14; the unit's
-pull request has them, and the Jetson's as that board's queue comes to
-them. Each rule of the table, each behaviour
+Bazel on those hosts the test is in the machine's first process namespace,
+so it runs the 246 cases that end no process by a list and skips the 146
+that start a recorder, a guard or a sweep. All 392 run in any other process
+namespace: the test tells the machine's first from another and no more, and
+the page's two commands give it one of its own. No target, rule or script
+runs those two: the 146 run by hand. Whole runs were made in one
+of its own on the CUDA host, twenty of them four at a time, on `rocky`, six
+under Python 3.12 and 3.14, and on the Jetson, three one after the other;
+the unit's pull request has them. Each rule of the table, each
+behaviour
 of the recorder, each key of a session file's schema, each kind of file
 outside the file's language and each session file has a case; everything the
 table lets through has two kept recordings of one build and one session file
@@ -3654,22 +3657,39 @@ last steps; 140 more change what the one function for signals is handed at
 one of its ten calls, and six what that function's two calls to the kernel
 are given. Each was run in a process namespace of its own, where it sees and
 can signal only what it started, beside two processes older than every guard
-of the test and two more started every third of a second. They fail the
-test, but 43 that change nothing a case can see, each named by its line in
-the unit's pull request: a bound on elapsed time moved between `>` and `>=`,
+of the test and two more started every third of a second. 889 failed the
+test as it was when the sweep began, and 79 passed it or did not end under
+it. 36 of those showed a case that was missing and fail the test as it is,
+each run again against the cases added for it. The 43 others change nothing
+that a case there is can see, each named by its line in the unit's pull
+request: a bound on elapsed time moved between `>` and `>=`,
 the pause of a loop that looks again, a line that an exception takes anyway,
-an argument that is not read, a size or a length that no case can tell, and
-what is refused a step later in the same words or cannot be reached. One of
+an argument that is not read, a size or a length that no case tells, and
+what is refused a step later in the same words or cannot be reached. Of
+fifteen of them drawn and read again, nine can be seen by no case, and six
+by a case that is not there: one changes a recording, in which an
+application that ends by itself a second after a wait gave up is recorded
+with its own status under the edit and as stopped by the recorder without
+it; one turns the wait for the application's exit into a loop without a
+pause; one cuts a refusal a character later; and three move a bound by an
+instant. One of
 the processes beside the test got a signal under one edit, the one that
 hands the kernel -1 for a process: it ended everything in its namespace, and
 the test now fails under it in a case that reads what the kernel is handed
 and sends nothing. The 140, the 56 syntax-tree edits of that function, the
 six, and 149 edits of the functions that make a list of a recording's
-processes were also each run through fifteen recorders that are killed, told
-to end or run to their end, beside six processes older than the recording's
-guard and nine not older. Under none of the 140, the 149 and the 56 did one
-of the fifteen get a signal; three of the six reached processes that were
-none of the recording's, as the page says. The 172 edits of the table as it
+processes were also each run through recorders that are killed, told to end
+or run to their end, each beside six processes older than its recording's
+guard and nine not older. There are fifteen such scenarios. An edit inside
+the function ran through all of them, but for the three of the six that
+ended the process that ran them, after twelve, after eight and before the
+first. An edit at a call ran through fourteen, and the fourteen edits at the
+guard's own kill through the fifteenth too, in which a guard has to be
+killed. An edit of a function that makes a list ran through nine, and the
+eleven edits of the guard's own code through all fifteen. Under none of the
+140, the 149 and the 56 did one of those processes get a signal; three of
+the six reached processes that were none of the recording's, as the page
+says. The 172 edits of the table as it
 is, every one a table the reader accepts, fail the test too. Of the tool as
 it was in the fourth round, 791 edits on the lines that round changed and on
 every line of the fifteen functions that then listed, signalled or ended a

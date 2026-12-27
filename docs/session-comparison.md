@@ -267,7 +267,11 @@ pattern may name, and every number. A file is refused in one line, and no
 file ends the tool in a traceback. The hostile ones the test and the
 recordings below gave it, a megabyte, 65,000 brackets, nine levels of
 aliases, four thousand steps, each took the tool under a quarter of a
-second and under 33 MB, from its start to its one line. A generator of such
+second and under 33 MB, from its start to its one line. Those are ordinary
+files. The tool reads what it is given whole and asks its length then, so a
+file far over the bound is in memory before it is refused, and a path that
+is no ordinary file has no bound; the numbers are
+[below](#what-it-holds-and-what-it-cannot-see). A generator of such
 files wrote 2,656, one for each place of a session file and each of these
 forms; the reader was given all of them
 ([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds one
@@ -671,7 +675,11 @@ N, one to seven digits, and the time in nanoseconds for T, nineteen digits.
 The list by the mark, the sweep and the guard take nothing else for a mark.
 The empty text is in every environment, so a list by it would name every
 process: it is refused before a list is made, and so is a name alone and a
-value of any other form.
+value of any other form. The function for signals reads the mark last: of a
+process that descends from its caller or is in the application's group it
+asks no mark, and so does not refuse a text that is none. No process is
+reached by that: the sweep is the one caller that hands it a mark, and it
+refuses such a text before it makes a list.
 
 What a killed recorder leaves:
 
@@ -698,11 +706,14 @@ Three shapes are left, and the application has shown none of them:
 - A process in a session of its own that holds the mark and replaces its
   program again and again without end. While a program is being replaced
   the process has no environment to read, and one look by the mark misses
-  such a process in a quarter to a third of its looks: 749 and 915 of 3,000
-  in two measurements. It outlived 21 of 400 sweeps that gave up after two
-  looks. With three looks, and with what a look found once pursued by its
-  number, it outlived 8 of 1,000. In the application's process group such a
-  process is found by the group, whatever its environment reads.
+  such a process in a sixth to a third of its looks: 538, 749 and 915 of
+  3,000 in three measurements. It outlived 21 of 400 sweeps that gave up
+  after two looks. With three looks, and with what a look found once
+  pursued by its number, it outlived 8 of 1,000 sweeps in one measurement
+  and 10 of 600 in another, that one under Python 3.14 on a host busy with
+  other work. Each number is one host at one moment, and none is a bound.
+  In the application's process group such a process is found by the group,
+  whatever its environment reads.
 
 **The next recording says what it found, and does not record beside it.**
 Before it touches the private game, the recorder looks for processes of an
@@ -729,9 +740,9 @@ application's group and what the application left. Where one of the two
 did not come to its end, the guard's pipe closes without the word, as a
 dead recorder's does, and the guard ends what is left.
 
-**The test's cases that end processes run only in a process namespace of
-their own.** The recorder, its guard and a sweep end processes that they
-find in `/proc`, and what keeps them to a recording's own is the tool's
+**The test's cases that end processes are skipped in the machine's first
+process namespace.** The recorder, its guard and a sweep end processes that
+they find in `/proc`, and what keeps them to a recording's own is the tool's
 code. In a tool that a change has broken, a signal can go to any process the
 account has on the machine: under `bazel test //...` those are the other
 tests of the same run. So the test looks where it is. In the machine's first
@@ -741,9 +752,14 @@ commands below. What it runs there signals no process by a list, and ends
 none but a stand-in it started and holds itself: the reader of session
 files, the table, the normal form, each rule, the comparison, the kept
 recordings, `keep`, the entry point, and the one function for signals with
-what it refuses and with the signal that is delivered to nobody. In a
-process namespace of its own, where `/proc` holds the test and what it
-started and nothing else, it runs every case:
+what it refuses and with the signal that is delivered to nobody. In any
+other process namespace it runs every case. It tells the machine's first
+namespace from another and no more. In one that other work shares, as a
+container that a whole suite runs in, `/proc` holds that work too, and the
+test runs every case beside it: nothing in the test holds it to a namespace
+of its own. A count of what `/proc` holds when the test starts would, and
+the test makes none. The two commands give it one of its own, where `/proc`
+holds the test and what it started and nothing else:
 
 ```sh
 bwrap --unshare-pid --dev-bind / / --proc /proc python3 scripts/session_comparison_test.py
@@ -757,7 +773,10 @@ makes it, and the test runs in it as the account.
 Bazel's sandbox gives a test a process namespace. On the three hosts this
 test was run on it gives none, so there Bazel runs the cases that end no
 process and skips the rest, and the whole test is run by one of the two
-commands.
+commands. Nothing in the repository runs one of them: no target, no
+Makefile rule and no script. On such a host the 146 cases run when somebody
+types a command, and until then a change that only they can tell passes
+([below](#what-it-holds-and-what-it-cannot-see)).
 
 The test holds itself to what it asks of the tool. A case that fails ends
 what it started before its directory goes: what runs in the case's
@@ -1517,8 +1536,9 @@ way, the item says how.
   application's environment stays in the application's group.
 - **What a killed recorder leaves of a process in a session of its own that
   replaces its program without end.** One look by the mark misses it in a
-  quarter to a third of its looks, and it outlived 8 of 1,000 sweeps of
-  three looks, as [above](#how-the-application-is-ended).
+  sixth to a third of its looks, and it outlived 8 of 1,000 sweeps of three
+  looks in one measurement and 10 of 600 in another: each is one host at one
+  moment, as [above](#how-the-application-is-ended).
 - **A process whose environment cannot be read.** A list by the mark and
   the look before a recording read each process's environment. One that the
   account may not read, as that of a program that changed its account or
@@ -1543,7 +1563,37 @@ way, the item says how.
   processes run in a process namespace of their own, and why the function
   is short. One case reads what the two calls are given from stand-ins for
   them and sends nothing, so the test fails under such a change wherever it
-  runs, also where it skips the cases that end processes.
+  runs, also where it skips the cases that end processes. A fourth place is
+  the code that reads a process: its line in `/proc`, its tasks, its
+  environment, when it started and what it descends from. The lists and
+  the function for signals read through the same code, so the two bounds
+  hold twice against a wrong list and not against a wrong reader, which
+  reads wrong for both. 20 of the 149 edits were of that code and none
+  reached a process; the nine edits of the descent were run against the
+  test alone. One edit of that code reaches further, and none of the 149
+  was of its kind: the environment read as one text and not as its entries,
+  which is one edit to the list by the mark and to the function's own
+  reading. A process whose environment holds nearly the mark is then the
+  recording's for both. A second check made that edit, and under it three
+  such processes were signalled in three scenarios, none of them older than
+  the guard. The test fails under it in a case that runs wherever the test
+  runs.
+- **A change that only the cases that end processes can tell, where Bazel
+  gives a test no process namespace.** There `bazel test` runs 246 of the
+  392 cases, and the other 146 run by one of the two commands
+  [above](#how-the-application-is-ended), which nothing in the repository
+  runs: no target, no Makefile rule, no script. A second check made 75
+  single edits of its own at the calls of the function for signals, in the
+  lists and inside the function. 40 of them pass all that `bazel test`
+  runs on such a host: 27 of the 28 at the calls and 13 of the 20 in the
+  lists and in what they read through, and none of the 27 inside the
+  function. None of the 40 reached a process that was none of the
+  recording's. 39 fail the whole test in a namespace of its own. One passes
+  that too: the recorder's note of the children it had before it started
+  the application, emptied. What the note holds is older than the guard,
+  and the bound of age keeps it out alone. A target tagged `manual` or a
+  Makefile rule for the first command would give the repository a check of
+  its own. That is not done here.
 - **A group that is signalled by its number.** The recorder's own interrupt
   and kill of the application's process group, and a session's `signal`
   step, go to the kernel by the group's number. The number is that of the
@@ -1552,6 +1602,19 @@ way, the item says how.
   that joined the group since is signalled with it; only what the
   application started can join it, because the group is in a session the
   recorder made for the application alone.
+- **An input far over its bound, and a path that is no ordinary file.** The
+  tool reads a session file, the table and a recording's `output.log` and
+  `recording.json` whole, and asks a bound then. Under a limit of 1 GiB of
+  address space, a file of 600 MiB named for `--session` is refused for its
+  length, in one line, after it has taken 631 MiB of memory. `/dev/zero`,
+  which never ends, named for `--session` or `--table` or standing for one
+  of a recording's two files, is read until memory is refused: one line and
+  status 70. Without a limit it is read until the host gives no more. A
+  FIFO named for `--session` or `--table` waits for a writer, and an
+  interrupt ends the wait in one line. What this page says a hostile file
+  costs is of ordinary files, as the test's and the generators' all are. To
+  read the bound and one byte more, and to refuse what is no ordinary file,
+  would hold all three. That is not done here.
 - **A first picture after a switch of channels, on the RTX 4090.** There the
   renderer of the channel a command switches to fails every time under the
   recorder's windows, so a recording holds `activated`, the branch's caps
