@@ -43,6 +43,11 @@ class WorkerStorageTest(WorkerTest):
         # about how long one may take.
         limits = self.request["limits"]
         limits["retire_ms"] = max(limits["retire_ms"], 5000)
+        # The harness ends a session after twenty seconds. Several tests here
+        # wait for a pass over a slow directory or for a few passes, which a
+        # busy computer stretches past that: the session then ends on its
+        # deadline, and the test fails on the wrong error.
+        limits["timeout_ms"] = max(limits["timeout_ms"], 120000)
         super().start(environment=environment)
         if environment and "LD_PRELOAD" in environment:
             # The loader ignores a preload it cannot find, and every test
@@ -88,6 +93,17 @@ class WorkerStorageTest(WorkerTest):
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
         return result
+
+    def finish(self):
+        # The harness's own, with a minute for the session to end where it
+        # gives five seconds: a session publishes its result through files it
+        # synchronizes, and proves its tasks gone first.
+        self.assertTrue(self.call("finish")["ok"])
+        try:
+            self.assertEqual(self.process.wait(timeout=60), 0)
+        except subprocess.TimeoutExpired:
+            self.fail("The session did not end within a minute of being told to")
+        self.ended()
 
     def test_commands_are_answered_while_a_storage_pass_is_slow(self):
         # 200 reads of 20 ms: one pass needs four seconds of the directory,
@@ -197,9 +213,9 @@ class WorkerStorageTest(WorkerTest):
             done.set()
             thread.join(timeout=2)
         try:
-            self.assertEqual(self.process.wait(timeout=10), 1)
+            self.assertEqual(self.process.wait(timeout=30), 1)
         except subprocess.TimeoutExpired:
-            self.fail("The session went on ten seconds after its lease ran out")
+            self.fail("The session went on half a minute after its lease ran out")
         self.assertIn("lease expired", self.ended()["error"])
         retired = float((self.workspace / "retired").read_text())
         began, written = renewed[-1]
@@ -207,11 +223,11 @@ class WorkerStorageTest(WorkerTest):
         # found expired within one iteration of its timeout; an iteration is
         # two polling intervals and one read, and the task's guard looks for
         # its signal once a polling interval: six in all, a third of a second.
-        # Five seconds allow a busy computer, where the task's own answer to
-        # its signal is late too. A pass that did not return to the loop
+        # Twenty seconds allow a busy computer, where the task's own answer
+        # to its signal is late too. A pass that did not return to the loop
         # would take a minute.
         self.assertGreaterEqual(retired - began, timeout)
-        self.assertLess(retired - written, timeout + 5)
+        self.assertLess(retired - written, timeout + 20)
 
     def test_storage_over_its_bound_ends_the_session(self):
         self.request["limits"]["max_bytes"] = 1024 * 1024
@@ -219,9 +235,9 @@ class WorkerStorageTest(WorkerTest):
         task = self.launch("import time; time.sleep(100)")
         (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
         # A pass begins a second after the last one ended, and this one is
-        # over in a slice. The wait is the bound: a separate one of five
-        # seconds was passed at 6.9 s on a busy computer.
-        self.assertEqual(self.process.wait(timeout=10), 1)
+        # over in a slice. The wait is the bound, a minute: a separate one of
+        # five seconds was passed at 6.9 s on a busy computer.
+        self.assertEqual(self.process.wait(timeout=60), 1)
         result = self.ended()
         self.assertIn("storage allowance", result["error"])
         self.assertTrue(result["tasks"][task]["stopped"])
@@ -236,8 +252,8 @@ class WorkerStorageTest(WorkerTest):
         task = self.launch("import time; time.sleep(100)")
         (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
         # Two passes and the second between them, at most: nine seconds on an
-        # idle computer. The wait is the bound.
-        self.assertEqual(self.process.wait(timeout=30), 1)
+        # idle computer, and over twenty on a busy one. The wait is the bound.
+        self.assertEqual(self.process.wait(timeout=100), 1)
         result = self.ended()
         self.assertIn("storage allowance", result["error"])
         self.assertTrue(result["tasks"][task]["stopped"])
@@ -248,7 +264,7 @@ class WorkerStorageTest(WorkerTest):
         environment = self.slow(40, size=64 * 1024)
         self.request["limits"]["max_bytes"] = 1024 * 1024
         self.start(environment=environment)
-        self.assertEqual(self.process.wait(timeout=30), 1)
+        self.assertEqual(self.process.wait(timeout=100), 1)
         self.assertIn("storage allowance", self.ended()["error"])
 
     def test_every_pass_asks_for_what_writes_a_file_out(self):
@@ -463,7 +479,7 @@ class WorkerStorageTest(WorkerTest):
         size = 8 * 1024 * 1024
         task = self.writing(size, size)
         try:
-            self.assertEqual(self.process.wait(timeout=10), 1)
+            self.assertEqual(self.process.wait(timeout=60), 1)
         except subprocess.TimeoutExpired:
             self.fail("The session went on with a file of its bound's size")
         result = self.ended()
