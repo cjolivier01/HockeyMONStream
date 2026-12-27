@@ -1,7 +1,7 @@
 // NVIDIA's side of the factory table (FactoryTable.h): the factories of DeepStream's build, each by
-// the name its caller had before it asked here. Three are the SDK's macros of deepstream_config.h,
-// one is the converter's name of program/VideoConverter.h, and two were written out where they
-// were used.
+// the name its caller had before it asked here. Three are macros of deepstream_config.h, two that
+// the SDK's sample has and the field mask's, which is this repository's; one is the converter's
+// name of program/VideoConverter.h; and two were written out where they were used.
 #include "src/apps/apps-common/FactoryTable.h"
 
 #include "hstream/src/apps/apps-common/deepstream_config.h"

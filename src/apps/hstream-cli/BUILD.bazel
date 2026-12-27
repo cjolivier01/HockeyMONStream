@@ -668,6 +668,18 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The command that gives a render sink its window, on a sink that has the overlay interface and no factory:
+# manages_its_own_window() takes it for one that is given a window. A stand-in element, no graph.
+cc_test(
+    name = "render_window_sink_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["RenderWindowSinkTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The scoreboard corners the application gives a running stitcher, on stand-in elements.
 cc_test(
     name = "pipeline_scoreboard_corners_test",

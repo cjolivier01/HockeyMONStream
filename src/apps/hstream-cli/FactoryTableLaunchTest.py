@@ -342,15 +342,12 @@ def test_archive_encoder(launches, program):
     expect(preferred.factories[:1] == ["nvv4l2h264enc"] and "pipeline" in preferred.factories[1:],
            "The first factory a launch that prefers H.264 asks for is the encoder it asks for limits:\n  %s"
            % preferred.describe())
+    # The answer needs a device that gives the encoder's limits. Where it gives none the launch says so and
+    # makes no pipeline: the expectation above fails there, and the two below with it.
     answered = [line for line in preferred.output if line.startswith("HSTREAM_ARCHIVE_CODEC ")]
-    if answered:
-        expect_equal(answered, ["HSTREAM_ARCHIVE_CODEC sink=sink1 width=1280 height=720 codec=h264"],
-                     "A 1280x720 archive that prefers H.264 is H.264")
-        expect_equal(preferred.factories.count("nvv4l2h264enc"), 2, "The limits' encoder, and the archive's own")
-    else:
-        # A host whose device gives no limits: the launch ends there, having asked for the encoder.
-        expect(preferred.said("Could not query the selected GPU's H.264 archive limits"),
-               "A launch that gets no limits says so:\n  %s" % preferred.describe())
+    expect_equal(answered, ["HSTREAM_ARCHIVE_CODEC sink=sink1 width=1280 height=720 codec=h264"],
+                 "A 1280x720 archive that prefers H.264 is H.264")
+    expect_equal(preferred.factories.count("nvv4l2h264enc"), 2, "The limits' encoder, and the archive's own")
 
     ordinary = launches.launch(
         "h264-not-preferred", program, groups(0, 1, 1, ARCHIVE), "ENCODE_FILE",
