@@ -3064,6 +3064,21 @@ absl::Status PipelineApplication::createMainLoop(
     if (GSource* source = g_main_context_find_source_by_id(nullptr, interrupt_timer))
       g_source_destroy(source);
   });
+  // The look at the game's operation record is a dozen file calls on the
+  // game's file system, and this loop's thread sends every frame's metadata
+  // to the page. The library makes the look on a thread of its own; the timer
+  // above reads its answer, and the watch runs the timer's check on this loop
+  // when it first has one, so that a stop is acted on as soon as it was.
+  hm::game_operation::StartCancellationWatch([] {
+    g_main_context_invoke(
+        nullptr,
+        [](gpointer) -> gboolean {
+          (void)check_for_interrupt_static(nullptr);
+          return G_SOURCE_REMOVE;
+        },
+        nullptr);
+  });
+  cleanup_stack.push([] { hm::game_operation::StopCancellationWatch(); });
 
   auto owned_windows = std::make_shared<std::set<Window>>();
   cleanup_stack.push([this, contexts = app_contexts, stage = current_stage_, owned_windows] {
@@ -5106,7 +5121,7 @@ gboolean PipelineApplication::check_for_interrupt_static(gpointer data) {
 gboolean PipelineApplication::check_for_interrupt() {
   if (quit_)
     return FALSE;
-  if (hm::game_operation::CancellationRequested()) {
+  if (hm::game_operation::CancellationObserved()) {
     player_scan_interrupted_ = TRUE;
     cintr_ = TRUE;
   }
