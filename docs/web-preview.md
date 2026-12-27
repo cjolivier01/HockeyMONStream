@@ -855,8 +855,96 @@ again. The period's pair stays: ending it would mean counting submissions
 against the configured interval inside the monitor, where a miscount costs a
 frame and the pair costs one IDR. Held on stand-ins, by what the encoder alone
 does with a second request and with one it keeps through its closing, and at a
-start and a reset by the hardware restart test; the Highlights renewal has not
-been run again with it.
+start and a reset by the hardware restart test; the sessions on a build of both
+changes follow.
+
+Known beside the period's pair, and left as it is here: a start in a burst. The
+admission gives the frame behind a request one wait and lets the second frame
+that still needs the keyframe ask again, and it counts frames, not time. After
+a seek while the preview played, three frames were admitted within 6.1 ms. The
+first asked for nothing, being the opened encoder's first submission; the
+second waited; the third came after the IDR had left the encoder and 1.4 ms
+before its last packet left the target, so it still needed the keyframe and set
+the property, and the encoder made a second IDR three access units after the
+first (`request recovery=258 ask=served`, `encoded seq=3025 idr=1`, `request
+recovery=258 ask=set` 6.8 ms after the first request, then `encoded seq=3029
+idr=1`). Before this rule the same burst makes three, by reading. Nobody
+received either IDR in that session: the page had closed its peer for the seek
+and made the next one 0.86 s after the click. The count is to start again when
+the recovery's keyframe is kept, in a follow-up; no test holds the wait behind
+a kept keyframe yet. A criterion written after that attempt, one IDR and one
+request after a seek while playing, is what the session does not hold.
+
+Sessions on a build of both changes, December 27 (`9733f0048` with lines that
+date the preview's steps; Chrome on the sender's host, no relay). The
+Highlights preview's renewal, traced in three sessions: at every renewal one
+request, the carrier a delta, the frame the IDR and a delta after it, and the
+new peer decoded one keyframe at its first reading and still one at 29 frames.
+No renewal overtook an admission in any of the three, which is the order that
+made two IDRs before, so the rule's case for it was not shown live:
+`web_preview_target_resume_test` holds it on stand-ins, and no hardware test
+makes that order. Two Program sessions of twelve Pause and Resume cycles, with
+Pauses of about three seconds and of six: Chrome's report reached the target in
+9 of 12 and in 12 of 12 Pauses, 3.07 to 3.12 s after the pause command, and the
+target set the property once for each. At all 24 Resumes the new peer was
+connected before the first frame; the recovery set nothing where a report's
+request was waiting (21 of them) and set the property once where none was (3);
+the carrier came back a delta, the frame was the one IDR among the first five
+sent, and the new peer decoded one keyframe at its first reading. A start asks
+for nothing where its first frame is admitted with the endpoint open: one
+Highlights start of three, whose first access unit was the keyed carrier, sent,
+with a delta after it. In the other two, and at both Program starts (the page's
+peer came 15 to 17 s after the route), the first frame was admitted with the
+endpoint closed and went in unasked, and the frame that asked behind it set the
+property, as before. A Camera Experiments start selected its route twice 33 ms
+apart: the first selection's IDR was made with no property set and retired by
+the second selection 1.9 ms after it left the encoder, the second selection
+asked once, and its IDR was the first frame sent: two IDRs for two selections,
+each selection's own, where pull request 745's sessions show three. The
+criterion written before the runs (the first access unit an IDR, sent first, a
+delta after it) did not hold there as written. One for a start with two
+selections was written after that attempt and has had no run: run again, the
+Camera start had one selection, and held the first (the keyed carrier with no
+property set, sent, a delta after it). A seek made in a Pause, which would
+leave the reset a report's request to withdraw, was not shown: the page takes
+the click while paused and sends the seek after the Resume. The reset's write
+is held by `web_preview_target_restart_gpu_test` on both SDKs, by the stand-in
+case of a start after a reset with a request pending, and by the encoder alone.
+Seen in these sessions and not this change's: when a page leaves, the sender
+recovers for the disconnected drain and asks for an IDR that no peer receives
+(1.2 s after each Highlights renewal, when the driver stopped the preview).
+
+Through a relay that holds each packet 20 ms each way and drops none, twelve
+cycles with Pauses of six seconds, the page's new peer connects only after the
+pipeline plays again: the first admission that asks came 106 to 156 ms after
+the Resume's command, and before it three or four frames were admitted with the
+endpoint closed, unasked and unsent. The Pause's request is taken there. The
+first admission waits its frame interval for the gate, the first two frames go
+in together and come back deltas, and the third is an IDR that nobody is sent,
+in 12 of 12: the encoder takes the request when the first access unit leaves,
+and two submissions are inside it by then. From the frame the endpoint opens
+with it is the ordinary recovery: the property set once, the carrier a delta,
+the frame the one IDR among the first five sent, and one keyframe decoded at
+the new peer's first reading, in 12 of 12. Under loss through the same relay,
+the peer made at a Resume observed for 35 s after one Pause of seven seconds:
+at 0.5 % it decoded 1,052 of 1,056 frames with no freeze, 136 packets lost and
+136 received again; at 2 %, 1,048 of 1,056, frozen for 0.69 s in three freezes
+of at most 0.23 s, 543 lost and 543 received again; at 5 %, 1,035 of 1,055,
+frozen for 2.7 s in eleven freezes of at most 0.27 s, 1,420 lost and 1,411
+received again. None of those peers reported picture loss. One report that loss
+made a browser send reached the target, from the first peer of the 2 % session,
+86 ms after its first frame's request: the property was set once and the IDR
+was the second access unit after it, 48.8 ms later. Twelve cycles at 2 %: 1,385
+of 1,403 frames decoded over thirteen peers, one freeze of 0.25 s, 691 packets
+lost and 682 received again, no report while playing, and every Resume as at no
+loss. In that session the page froze in 5 of 12 Pauses on a frame one or two
+before the last one sent, and so it did in the one Pause at 2 % and the one at
+5 % of the other sessions; at no loss and at 0.5 % it froze on the last one
+sent in every Pause. A packet of the last frames before a Pause that is lost is
+not sent again, the endpoint following into PAUSED within a frame of the drain:
+about 40 % of Pauses at 2 % by that reading, written down before the runs. It
+is the Pause's and not the loss recovery's, and is left for the follow-up to
+the sender work.
 
 `selected_preview_stream_gpu_test` sets the periodic interval longer than its
 fixture: on an RTX 5090 it makes five requests across its route and peer
