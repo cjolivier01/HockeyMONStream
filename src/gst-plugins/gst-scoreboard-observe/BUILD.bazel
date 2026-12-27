@@ -1,0 +1,17 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+cc_library(
+    name = "scoreboard_observe",
+    srcs = ["ScoreboardObserver.cpp"],
+    hdrs = ["ScoreboardObserver.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-scoreboard-observe",
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/program:scoreboard_reading_property", "//src/libs/scoreboard:polygon", "//src/libs/scoreboard:readings", "@gstreamer"],
+)
+
+cc_test(
+    name = "scoreboard_observer_test",
+    srcs = ["ScoreboardObserverTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":scoreboard_observe", "//src/libs/program:scoreboard_reading_property", "//src/libs/gpu:runtime", "@gstreamer"],
+)

@@ -72,6 +72,15 @@ class Reader {
       Orientation flip,
       uint64_t game_time_ns,
       cudaStream_t stream);
+  // With a publication receiver, return the observation made by this frame, or
+  // nullptr when none was due. Its lifetime is the same as latest().
+  absl::Status Observe(
+      const gpu::Image& image,
+      const std::array<std::array<float, 2>, 4>& polygon,
+      Orientation flip,
+      uint64_t game_time_ns,
+      cudaStream_t stream,
+      const Observation** published);
 
  private:
   struct Impl;

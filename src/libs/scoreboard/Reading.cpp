@@ -379,6 +379,18 @@ absl::Status Reader::Observe(
     Orientation flip,
     uint64_t time,
     cudaStream_t stream) {
+  return Observe(image, polygon, flip, time, stream, nullptr);
+}
+
+absl::Status Reader::Observe(
+    const gpu::Image& image,
+    const Quad& polygon,
+    Orientation flip,
+    uint64_t time,
+    cudaStream_t stream,
+    const Observation** published) {
+  if (published)
+    *published = nullptr;
   auto& p = *impl_;
   if (time > INT64_MAX) {
     Reset();
@@ -414,6 +426,8 @@ absl::Status Reader::Observe(
   p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
   p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
   ++p.published;
+  if (published)
+    *published = &*p.observation;
   if (p.log_readings)
     WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();

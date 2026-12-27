@@ -834,7 +834,7 @@ publication, is the run's failure, as a telemetry database that cannot be
 written is: the run ends with the reason and publishes nothing, like any run
 that fails (`LIFECYCLE.md`).
 
-The play cropper posts each reading on the pipeline's bus. The application
+The scoreboard observer posts each reading through the play cropper on the pipeline's bus. The application
 takes it there, on the thread that posts it, and keeps it in memory: no frame
 waits for a disk, a reading posted while the run stops is kept, and a seek
 that rebuilds the graph loses none. At one reading a second, an hour and a
@@ -1263,6 +1263,22 @@ for each set of dead segments its formats read it with, in the layout tool
 too. A box that a row with a
 colon of its own shares with another field is read once for each. A cell spans at most
 512 pixels per axis, and a separator spans at most 4096 pixels in total.
+
+## Measuring the observer
+
+On NVIDIA, run the optimized camera benchmark with the recordings you want to compare.
+
+```sh
+bazelisk run --config=opt //src/gst-plugins/gst-videoprep/playcropper:scoreboard_camera_test -- --benchmark-readings recording.mp4
+```
+
+Pass an absolute recording path with at least 640 frames and an optional second
+recording for the independent camera. Use the private VA runtime and
+`--config=rocm` on AMD. The test decodes a stereo pair, stitches it and renders
+4K Program. It measures 600 frames after a 40-frame warmup with observation
+disabled, with a hidden reader, and with the real board and reader together.
+Each run checks output frame numbers and timestamps. Compare the same recording
+on the same idle GPU and alternate revisions between runs.
 
 ## Checks on arena footage
 

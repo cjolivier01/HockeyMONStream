@@ -130,7 +130,7 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     Check(SetProperty({"scoreboard-readings", value}), "Scoreboard reader rejected its layout");
   }
   const hm::scoreboard::Observation* Latest() const {
-    return scoreboard_reader_->latest();
+    return scoreboard_observer_->latest();
   }
   void Element(GstElement* element) {
     m_element = GST_BASE_TRANSFORM(element);
@@ -237,7 +237,8 @@ void Benchmark(
     const std::filesystem::path& recording,
     const std::filesystem::path& scoreboard_recording,
     const std::filesystem::path& baseline,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    bool benchmark_readings) {
   const auto track = Take(hm::media::ReadMp4VideoTrack(recording, 5 * GST_SECOND, {}));
   const auto scoreboard_track = Take(hm::media::ReadMp4VideoTrack(scoreboard_recording, 5 * GST_SECOND, {}));
   YAML::Node prepared;
@@ -257,13 +258,22 @@ void Benchmark(
   main_config.codec = track.codec == hm::media::VideoCodec::kHevc ? hm::scoreboard::CameraCodec::kHevc
                                                                   : hm::scoreboard::CameraCodec::kH264;
   main_config.region = {0, 0, track.width, track.height, {}};
-  for (bool enabled : {false, true}) {
+  // Keep the existing camera benchmark's two cases. The observation benchmark adds a
+  // hidden reader between the disabled run and the visible board with readings.
+  const int cases = benchmark_readings ? 3 : 2;
+  const unsigned warmup = benchmark_readings ? 40 : 20;
+  const unsigned measured = benchmark_readings ? 600 : 100;
+  for (int trial = 0; trial < cases; ++trial) {
+    const bool enabled = trial == cases - 1;
+    const bool read = benchmark_readings && trial > 0;
     Surface stitched(track.width, track.height), output(3840, 2160);
     hm::stitcher::StitcherPriv stitcher(0, 2);
     Check(
         hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, track.width, track.height),
         "Benchmark stitcher setup failed");
     Cropper cropper(stream);
+    if (read)
+      cropper.ReadScore();
     Check(cropper.SetProperty({"scoreboard-camera", Encoded(prepared)}), "Benchmark camera config failed");
     Check(
         cropper.SetProperty(
@@ -279,8 +289,8 @@ void Benchmark(
     Surface left_rgb(track.width, track.height), right_rgb(track.width, track.height);
 #endif
     auto begin = std::chrono::steady_clock::now();
-    for (unsigned i = 0; i < 120; ++i) {
-      if (i == 20)
+    for (unsigned i = 0; i < warmup + measured; ++i) {
+      if (i == warmup)
         begin = std::chrono::steady_clock::now();
       auto l = Take(left->Read()), r = Take(right->Read());
       Check(l && r && l->time == r->time, "Benchmark main inputs lost frame alignment");
@@ -338,8 +348,13 @@ void Benchmark(
       nvds_destroy_batch_meta(batch);
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
-    std::cout << "SCOREBOARD_BENCH enabled=" << enabled << " frames=100 width=" << track.width
-              << " height=" << track.height << " seconds=" << seconds << " fps=" << 100 / seconds << std::endl;
+    if (read)
+      Check(cropper.Latest() != nullptr, "Reading benchmark did not observe the board");
+    std::cout << "SCOREBOARD_BENCH enabled=" << enabled;
+    if (benchmark_readings)
+      std::cout << " readings=" << read;
+    std::cout << " frames=" << measured << " width=" << track.width << " height=" << track.height
+              << " seconds=" << seconds << " fps=" << measured / seconds << std::endl;
   }
 }
 void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream) {
@@ -676,8 +691,10 @@ int main(int argc, char** argv) {
   cudaStream_t stream = nullptr;
   try {
     Check(
-        argc == 2 || ((argc == 4 || argc == 5) && std::string(argv[2]) == "--benchmark"),
-        "Expected baseline [--benchmark recording [scoreboard]]");
+        argc == 2 ||
+            ((argc == 4 || argc == 5) &&
+             (std::string(argv[2]) == "--benchmark" || std::string(argv[2]) == "--benchmark-readings")),
+        "Expected baseline [--benchmark|--benchmark-readings recording [scoreboard]]");
 #ifdef HSTREAM_USE_HIP
     const auto mode =
         hm::gpu::ParseVaImportMode(YAML::LoadFile(argv[1])["runtime"]["amd"]["va_import"].as<std::string>());
@@ -686,7 +703,8 @@ int main(int argc, char** argv) {
     Cuda(cudaSetDevice(0));
     Cuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     if (argc >= 4) {
-      Benchmark(argv[3], argc == 5 ? argv[4] : argv[3], argv[1], stream);
+      Benchmark(
+          argv[3], argc == 5 ? argv[4] : argv[3], argv[1], stream, std::string(argv[2]) == "--benchmark-readings");
       Cuda(cudaStreamDestroy(stream));
       return 0;
     }
