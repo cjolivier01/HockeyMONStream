@@ -1275,6 +1275,14 @@ static absl::StatusOr<StitchingExperimentWorkspace> create_workspace(
     if (!config || !config.IsMap())
       return absl::InvalidArgumentError("The selected game config must contain a YAML map");
     hm::stitching::restore_generated_stitching_backend_choices(config);
+    // A candidate made from the game carries the game's calibration inputs as its operator last
+    // saved them, which the copied settings already hold where the game keeps that record, and as
+    // they are now where it keeps none yet. A candidate made with linked inputs keeps what its
+    // source's settings carry and gets nothing here: a copy of another candidate, whose own
+    // settings are not the game's; a copy of the Main calibration's row; and the game and the
+    // candidates Stream Studio's job stages, which are copies of one document.
+    if (!allow_linked_inputs && !hm::stitching::RecordedStitchingCalibrationInputs(config).IsDefined())
+      hm::stitching::RecordSavedStitchingCalibrationInputs(config);
     StitchingExperimentSettings frozen_settings = settings;
     const YAML::Node source_stitching = static_cast<const YAML::Node&>(config)["stitching"];
     const YAML::Node source_matcher = source_stitching && source_stitching.IsMap()
@@ -1612,7 +1620,8 @@ absl::StatusOr<StitchingExperimentWorkspace> CreateEditedStitchingExperimentWork
 absl::Status PromoteStitchingExperiment(
     const StitchingExperimentWorkspace& experiment,
     const fs::path& game_directory,
-    const std::optional<StitchingExperimentBlend>& blend) {
+    const std::optional<StitchingExperimentBlend>& blend,
+    bool record_game_inputs) {
   return hm::stitching::HuginProject::PromoteArtifactsAndConfig(
       experiment.game_directory, game_directory, [&]() -> absl::StatusOr<std::string> {
         try {
@@ -1630,7 +1639,8 @@ absl::Status PromoteStitchingExperiment(
             BuildStitchingExperimentSelectionConfig(
                 experiment.game_directory / "_hockeymon/config.yaml",
                 game_directory / "_hockeymon/config.yaml",
-                blend));
+                blend,
+                record_game_inputs));
         try {
           const YAML::Node selected_config = YAML::Load(selected);
           HM_RETURN_IF_ERROR(copy_match_bundles(experiment.game_directory, game_directory, selected_config));
@@ -1646,13 +1656,44 @@ absl::Status PromoteStitchingExperiment(
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const fs::path& experiment_config,
     const fs::path& game_config,
-    const std::optional<StitchingExperimentBlend>& blend) {
+    const std::optional<StitchingExperimentBlend>& blend,
+    bool record_game_inputs) {
   try {
     YAML::Node selected = YAML::LoadFile(experiment_config.string());
     YAML::Node current = YAML::LoadFile(game_config.string());
     const fs::path game = game_config.parent_path().parent_path();
     YAML::Node selected_stitching = selected["stitching"];
     YAML::Node current_stitching = current["stitching"];
+    // The candidate has to belong to the game as it is now. Its settings: the calibration inputs
+    // the game's operator last saved have to be the ones the candidate was made from, whatever has
+    // completed since, because selection writes the candidate's own frame policy over them. A game
+    // that keeps no record of them is compared by the inputs its settings hold, while a calibration
+    // is still owed for them. Its recordings: checked below, where the game's are newer than its
+    // calibration or the candidate turned one.
+    const YAML::Node frozen_inputs = hm::stitching::RecordedStitchingCalibrationInputs(selected);
+    const YAML::Node recorded_inputs = hm::stitching::RecordedStitchingCalibrationInputs(current);
+    // For a game that keeps no record: the inputs its settings hold now, before the selection writes
+    // the candidate's frame policy over them. What a candidate made from it at this moment carries.
+    YAML::Node unrecorded_inputs(YAML::NodeType::Undefined);
+    if (!recorded_inputs.IsDefined()) {
+      YAML::Node unrecorded = YAML::Clone(current);
+      hm::stitching::restore_generated_stitching_backend_choices(unrecorded);
+      unrecorded_inputs.reset(hm::stitching::SavedStitchingCalibrationInputs(unrecorded));
+    }
+    if (frozen_inputs.IsDefined()) {
+      // The game's record; for a game that keeps none, the inputs its settings hold while a
+      // calibration is owed for them, and nothing once it is complete.
+      const bool owed = current["hstream_ui"]["stitching_calibration"]["status"].as<std::string>("") != "complete";
+      const YAML::Node& game_inputs = recorded_inputs.IsDefined() || !owed ? recorded_inputs : unrecorded_inputs;
+      if (game_inputs.IsDefined() && !hm::stitching::SameStitchingCalibrationInputs(game_inputs, frozen_inputs))
+        return absl::FailedPreconditionError(kStitchingExperimentBelongsElsewhere);
+    }
+    // The same sentence where the recordings are the ones that differ, with what differs after it.
+    const auto same_recordings = [](const absl::Status& status) {
+      return absl::IsAborted(status)
+          ? absl::AbortedError(std::string(kStitchingExperimentBelongsElsewhere) + ": " + std::string(status.message()))
+          : status;
+    };
     hm::stitching::CameraFrameFlips previous_flips, selected_flips;
     HM_ASSIGN_OR_RETURN(previous_flips, hm::stitching::ReadCameraFrameFlips(current_stitching["input_cameras"]));
     HM_ASSIGN_OR_RETURN(selected_flips, hm::stitching::ReadCameraFrameFlips(selected_stitching["input_cameras"]));
@@ -1675,11 +1716,11 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
             paths[i] = hm::stitching::stitch_input_camera_key(candidate_directory, path);
         }
       }
-      HM_RETURN_IF_ERROR(reconcile_oriented_video_paths(current, selected, game));
+      HM_RETURN_IF_ERROR(same_recordings(reconcile_oriented_video_paths(current, selected, game)));
       for (const char* role : {"left", "right"})
         current["game"]["videos"][role] = YAML::Clone(selected["game"]["videos"][role]);
     } else {
-      HM_RETURN_IF_ERROR(reconcile_selected_video_paths(current, selected, game));
+      HM_RETURN_IF_ERROR(same_recordings(reconcile_selected_video_paths(current, selected, game)));
     }
     const YAML::Node request = selected["hstream_ui"]["stitching_calibration"]["reframe"];
     if (request && !request.IsNull())
@@ -1758,6 +1799,17 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
         return absl::FailedPreconditionError("Selected candidate has no valid crop geometry");
     }
     remove_downstream_generation(current);
+    // A game that keeps no record takes one here: its own inputs as its settings held them before
+    // this selection, which for a candidate made under those settings is the candidate's record.
+    // Its settings hold the candidate's frame policy from here on, and compared by those the next
+    // candidate made under the same settings, or this one again, would be refused as soon as a
+    // review or Clean Stitching left the calibration owed; a candidate made afterwards would carry
+    // that policy as the game's inputs. The game's own, and not the candidate's: a candidate made by
+    // an earlier build carries none, and one made before the settings were changed outside this
+    // application carries older ones. A record the game already keeps is its operator's, and is not
+    // replaced.
+    if (record_game_inputs && unrecorded_inputs.IsDefined())
+      current["hstream_ui"]["saved_calibration_inputs"] = unrecorded_inputs;
     // Blend is an explicit render choice, independent of the candidate's calibration settings.
     if (blend.has_value()) {
       HM_RETURN_IF_ERROR(hm::stitching::WriteBlendSettings(current, blend->mode, blend->feather_fraction));

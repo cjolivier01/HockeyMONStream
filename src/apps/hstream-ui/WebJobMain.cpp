@@ -914,7 +914,9 @@ QJsonObject experiments(const Request& request, QJsonArray& artifacts) {
       if (object.contains("feather_fraction"))
         blend->feather_fraction = Number(object, "feather_fraction", 0, 1, 0);
     }
-    check(PromoteStitchingExperiment(saved, request.game, blend));
+    // The game is a document the service staged for this job: it gets no record of calibration
+    // inputs here, and the service compares the candidate with its project itself.
+    check(PromoteStitchingExperiment(saved, request.game, blend, false));
     return {
         {"workspace", workspace_json(request, saved)},
         {"promoted", true},
