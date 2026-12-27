@@ -4845,27 +4845,32 @@ finds 3 of its lines in the SDK header nearest to it, a Prometheus header:
 `#pragma once` and its two `#include` lines. It finds 0 elsewhere in the
 pinned commit, 0 in an earlier release alone and 0 of a later commit, and
 the other 7 that it measures are the file's own. It carries no notice. Nor
-do the 6 test sources, of 392, 388, 198, 314, 5, 20 lines: the measure finds
-8, 7, 13, 4, 0, 2 of their lines in the SDK file nearest to each and 30, 32,
+do the 6 test sources, of 429, 426, 198, 314, 5, 20 lines: the measure finds
+8, 7, 13, 4, 0, 2 of their lines in the SDK file nearest to each and 31, 33,
 11, 11, 0, 1 elsewhere in the pinned commit, by lines such as an `#include`
 or the first line of a `main`, and none of them has a base in the sample.
 The source is listed in `scripts/application_files.txt`, which
 `application_residue_test` holds to the manifest: the list has 73 files with
 it, the 70 the plan measured, the two structural files and this one. With
-every listed file measured at unit 11's head with master and at this unit's
-merged head, the rows of 71 of the 72 files both list are the same text; the
-one that differs is `PipelineApp.cpp`'s. `docs/gpu-backend-provenance.md` is
-the script's output at this tree: the row of `PipelineApp.cpp` reads 10,848
-lines where it read 10,881, no share moves, and the new file makes no row,
-since it shares fewer than 40 runs with any file of the SDK.
+every listed file measured at master `1f0578aa7` and at this unit's last
+commit of sources, the rows of 71 of the 72 files both list are the same
+text; the one that differs is `PipelineApp.cpp`'s.
+`docs/gpu-backend-provenance.md` is the script's output at this tree: the
+row of `PipelineApp.cpp` reads 10,848 lines where it read 10,881, no share
+moves, and the new file makes no row, since it shares fewer than 40 runs
+with any file of the SDK.
 
 **The header's target.** `TensorRtGpuIdentity.h` is in
 `//src/libs/common:tensorrt_gpu_identity_headers`, which carries no kind,
-and the NVIDIA-only library depends on it first, as unit 9's pull request
-does for four other headers (unit 9 is not built in this tree).
-`PipelineApp.cpp` still reaches the header through `TensorRtModelCache.h`,
-and names `hm::inference::TensorRtGpuName` once, where it hands model
-preparation its name provider: both are unit 16's.
+and the NVIDIA-only library depends on it first and no longer lists the
+header. Unit 9's four header targets are made otherwise: each of its
+libraries keeps the header among its own, so that what compiles against the
+library is compiled by the command it was. Here the header left the library,
+and every compile action that took the library's directory for it takes the
+target's at the same place: those are the command lines that differ in the
+measure below. `PipelineApp.cpp` still reaches the header through
+`TensorRtModelCache.h`, and names `hm::inference::TensorRtGpuName` once,
+where it hands model preparation its name provider: both are unit 16's.
 `tensorrt_gpu_identity_headers_test` includes the header with that target
 alone and runs on both backends.
 
@@ -5404,6 +5409,114 @@ it was run against, and it fails with the edit there, where the device's
 memory is not the one the test's cases give. So 97 of the 97 fail a test of
 the repository and none is left.
 
+**The merge of master with unit 11 in it.** Unit 11 is on master,
+`1f0578aa7`, and the branch took that master in one merge, `dd4d34ff1`, with
+no conflict: git merged the three files that both sides change, `AGENTS.md`,
+this document and `src/apps/hstream-cli/BUILD.bazel`. Against what the
+branch held, unit 11's `8c8d15ddc` with master `de8b5d316`, that master
+differs in 67 files: 5 in `src/apps/hstream-cli`, which are unit 11's last
+cases, in `ApplicationStartupTest.cpp` and `PipelineSeekAdmissionTest.cpp`,
+unit 9's `ApplicationHeaderTest.cpp` with its target in the build file, and
+one statement of `AmdPipelineApp.cpp`; 4 of unit 9's split of
+`deepstream_apps_common`, which are that library's build file, its new test,
+`bazel/source_partition.bzl` and the build file of the INT8 builder; 30 of
+the desktop; 19 of the scoreboard and stitching libraries, the cropper and
+two libraries beside them; the web contract's script; and 8 documents. None
+is a file measured together and none is a source of this unit. From here the
+base is master, `1f0578aa7`. The token comparison of this unit, made again
+from master to the merge, prints what it printed from the earlier base to
+the earlier merged head, line for line: the pieces, the places, and where
+`PipelineApp.cpp`'s lines stand. Against master the merge changes 70 of
+9,099 outputs on x86-64 and adds 49; natively on the Jetson 70 of 9,111 and
+49; under ROCm, in one root and without `LD_LIBRARY_PATH`, 10 of 8,673
+and 9. One output only master has, on x86-64 and on the Jetson: the header's
+copy under the library's old target. The unit before the merge, `7754f5967`
+against `4e4f9ef74`, stands in the same output roots (under ROCm what stands
+there is `36224b3b2`, the documents' commit after it), and by path the
+outputs are the ones that differed and were new there: on x86-64 and on the
+Jetson all 70 and all 49; under ROCm all 10 and all 9, which are 4 stamps of
+the licence check and 6 lists of files among the ten, and no object, library
+or program. Where master did not reach what an output is made of, its bytes
+are the ones it had there: on x86-64 and on the Jetson alike, 35 of the 70
+at the merge and 35 at master, the objects of `PipelineApp.cpp` among them,
+and 46 of the 49 new ones, every object of `DeepStreamBackendIdentity.cpp`
+among them; the other 35 are the 14 objects of `configurator.cpp`, which
+reads three headers of the scoreboard and stitching libraries that master
+changes, and what holds them, 4 library files, 15 programs and 2 lists of
+files; the 3 new ones with other bytes are the program of
+`backend_identity_main_loop_test`, which links the application's test
+library, and its two lists of files; under ROCm every one, at both sides. On
+x86-64 the five commits were also built in a second root, made new on the
+RTX 4090's host with the unit before the merge first: every count above is
+the same there. In the object of `configurator.cpp` in `hstream-cli`, as
+shipped, 1,135 of 1,136 functions on x86-64 and 942 of 943 on the Jetson
+have the same instructions with this unit and without, and the one that
+differs is `apply_gpu_memory_profile`, which the unit edits. The command
+lines of the compile actions both have, against a base that holds unit 9's
+split: 192 of 2,530 differ on x86-64 and 192 of 2,528 on the Jetson, each by
+the one directory at its place, as measured; under ROCm 2,186 of 2,186 are
+the same text and the 2 new ones are the portable test's.
+
+**A limit on the tests' waits.** `backend_identity_launch_test` waited for
+each launch of the application, and `backend_identity_test` for each child
+it asks one question, with no limit, so one that hung ended the test at
+Bazel's timeout with nothing of what it had printed. `5c94502c3` gives each
+wait a limit, 60 s for a launch and 30 s for a child, well under the tests'
+own timeouts of 300 s and 60 s: one that has not ended by then is killed,
+and the test ends there with a failed expectation that shows what was asked
+and the standard output and standard error so far. It changes the two tests
+and no source of the application. Against the merge, on x86-64 9,141 of
+9,147 outputs are the same bytes and the 6 that differ are the two tests'
+objects, dependency files and programs; natively on the Jetson 9,153 of
+9,159 and the same 6; under ROCm, which leaves both tests out, all 8,682.
+The kept objects of this unit's sources and `hstream-cli` are the merge's
+bytes on both, and the command lines of the compile actions are the same
+text (2,552 on x86-64, 2,550 on the Jetson, 2,188 under ROCm). Three edits
+by hand that make a function of NVIDIA's side never return were run against
+the two tests at that commit, on the RTX 4090's host, inside the sweep
+tool's container, the unedited control first, each test under its own
+timeout. With `PrintVersion` not returning after its first line
+(`DeepStreamBackendIdentity.cpp:53`), `backend_identity_launch_test` fails
+after 60 s with `FAILED: a launch ends within 60 s`, the launch's arguments,
+`--version`, its one line of standard output and its standard error. With
+`PrintInferenceRuntime` not returning after its record (`:78`),
+`backend_identity_test` fails after 31 s with `FAILED: the child asked
+--inference-runtime ends within 30 s` and the child's one line on standard
+error; the record, which was still in the child's buffer, is not shown. With
+`DeviceIsIntegrated` not returning (`:97`), it fails after 30 s with the
+same expectation for `--device-integrated`, the child the test asks before
+it calls the function itself. None of the three ends at Bazel's timeout. The
+first edit was also run against `backend_identity_test`, which calls
+`PrintVersion` in its own process: there the test ends at Bazel's timeout,
+after 60 s. The limits are on a launch and on a child, and a call in the
+test's own process has none (below). Tests at `5c94502c3`: this unit's 5 on
+the RTX 4090's host, 10 times each; with unit 11's, unit 9's header test and
+the scripts', 54 of 55 on the RTX 3060 Ti's host, the one skipped being
+AMD's; natively on the Jetson, with the identity library's test, unit 11's
+three and unit 9's header test, 10 of 10, 3 times each; under ROCm 378 pass,
+70 are skipped and none fails. The CUDA suite by test id, master against the
+head: 448 tests where master has 443, the 5 more being this unit's
+(`backend_identity_device_test`, `backend_identity_launch_test`,
+`backend_identity_main_loop_test`, `backend_identity_test`,
+`tensorrt_gpu_identity_headers_test`), which pass; 441 have the status they
+had and 2 have another. `web_preview_signaling_test` failed in master's run,
+where the port it listens on was in use (`Address already in use`), and
+passed in the head's; `scoreboard_selector_test` passed in master's run and
+failed in the head's at its selector's `POST`, as in two of the suite runs
+above. The program of each is the same bytes in the two builds. Run by
+themselves, one at a time, ten times each at master and ten at the head, the
+first passes every time at both; the second fails once at master, at the
+same `POST`, and passes every time at the head: a test of master's that
+fails now and then. The four tests that start processes, ask CUDA or define
+its questions, run once more under `strace` on the RTX 4090's host, make
+3,098 calls that name a file to write, and no name is under the account's
+home. The target kinds hold: cuda 1,359 rules, 1,201 built, 157 amd-only, 1
+by its own constraint; rocm 1,050 built, 309 nvidia-only. The provenance
+report at master and at the head is the committed document of each, byte for
+byte. The residue script's rows of every listed file are the text they were
+before the merge, at master and at the head; of this unit's own files the
+two tests' rows alone moved, by the lines of the limit.
+
 **What no check holds.** Of the sweep's 97 edits none is left. The list is
 what the tool's operators make of the lines it was given. It exchanges no
 name for another, so it has no edit of the two flags the runtime's library
@@ -5425,7 +5538,15 @@ prints without a CUDA device is held by no test: `backend_identity_test` and
 above, which need a recording to play, were run by hand.
 `backend_identity_main_loop_test` expects the Jetson's branch of
 `createMainLoop` only where it is built for the Jetson: an x86-64 suite does
-not run it.
+not run it. A function of NVIDIA's side that does not return when a test
+calls it in its own process ends that test at Bazel's timeout and not as an
+expectation: `backend_identity_test` calls `PrintVersion`, `DeviceName`,
+`EnginePath` and `DeviceIsIntegrated` so, and `backend_identity_device_test`
+the three it asks. The limits are on a launch of the application and on a
+child of `backend_identity_test`: the edit that makes `PrintVersion` hang is
+an expectation in the launch test and the timeout in
+`backend_identity_test`. It would take a watchdog in each test, or every
+call in a child.
 
 Not done here: no AMD side is written. [Unit 22](#the-order) writes the one
 that refuses. The help texts of the two options still name the SDK.
