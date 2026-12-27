@@ -209,8 +209,13 @@ void TelemetryReplayControls::refreshRecordings() {
   if (!automatic_recording_)
     return;
   const auto stored = storedValues();
+  const bool look_ahead_draft = look_ahead_->isChecked();
   loadRecordings();
   setValues(stored);
+  loading_ = true;
+  look_ahead_->setChecked(look_ahead_draft);
+  loading_ = false;
+  refresh();
 }
 void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QString& game) {
   // Read first: a value that is refused leaves the control as it was.

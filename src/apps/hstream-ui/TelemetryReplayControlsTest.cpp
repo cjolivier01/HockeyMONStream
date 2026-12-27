@@ -374,6 +374,18 @@ int main(int argc, char** argv) {
               launch_arguments.contains("--options=telemetry.reuse.run_id=" + newest_run) &&
               recording_version->currentText() == "Latest unplanned (4)",
           "Latest resolves again at launch after a newer unplanned generation is published");
+      controls->loadConfig(baseline->values, directory.path());
+      mode->setCurrentIndex(mode->findData("tracks"));
+      look_ahead->setChecked(true);
+      mode->setCurrentIndex(mode->findData("detections"));
+      Check(look_ahead->isChecked(), "detection-only replay retains the planned-camera draft");
+      const auto detection_arguments = controls->arguments();
+      Check(
+          look_ahead->isChecked() && detection_arguments.contains(followed),
+          "a catalog refresh preserves the draft while sending no planned camera");
+      Check(controls->validateForRun().isEmpty() && look_ahead->isChecked(), "validation preserves the draft too");
+      mode->setCurrentIndex(mode->findData("tracks"));
+      Check(controls->plansCamera(), "the retained draft plans again with recorded tracks");
       controls->loadConfig(saved, directory.path());
       Check(controls->plansCamera() && !controls->isDirty(), "the original saved replay is restored");
     }
