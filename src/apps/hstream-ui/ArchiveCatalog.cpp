@@ -187,7 +187,10 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
   return entries;
 }
 
-QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id) {
+QVector<CameraRecordingEntry> DiscoverCameraRecordings(
+    const QString& game_dir,
+    const QString& game_id,
+    std::optional<qint64> only_generation) {
   QVector<CameraRecordingEntry> result;
   const QString safe = safe_game_id(game_id);
   if (safe.isEmpty() || game_dir.isEmpty())
@@ -202,6 +205,8 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
       if (!parsed || *parsed == 0 || *parsed > static_cast<uint64_t>(std::numeric_limits<qint64>::max()))
         continue;
       generation = *parsed;
+      if (only_generation && static_cast<qint64>(generation) != *only_generation)
+        continue;
       hm::recording::Database db(file.absoluteFilePath().toStdString());
       db.Validate();
       // Count across the database before filtering the visible rows to this game.

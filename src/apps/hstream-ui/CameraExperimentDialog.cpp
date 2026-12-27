@@ -26,6 +26,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QStringList>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
@@ -507,15 +508,20 @@ class CameraPathPlot : public QWidget {
 
 QString completed_manifest(const QString& directory) {
   const QDir dir(directory);
+  // Numbered publications belong to the version picker. The legacy fallback
+  // must not turn an excluded version into an automatic Custom recording.
+  static const QRegularExpression legacy(
+      R"(^(?:hm|hstream)_telemetry(?:--(?!lookahead(?:_|\.))[A-Za-z0-9_]+)?\.(?:db|sqlite|sqlite3)$)");
   for (const QFileInfo& info :
-       dir.entryInfoList({"*_telemetry*.db", "*_telemetry*.sqlite", "*_telemetry*.sqlite3"}, QDir::Files, QDir::Time)) {
+       dir.entryInfoList({"*_telemetry*.db", "*_telemetry*.sqlite", "*_telemetry*.sqlite3"},
+                         QDir::Files | QDir::NoSymLinks, QDir::Time)) {
     try {
-      if (!hm::recording::TelemetryDatabaseGeneration(info.fileName().toStdString()))
+      if (!legacy.match(info.fileName()).hasMatch())
         continue;
       hm::recording::Database db(info.absoluteFilePath().toStdString());
       db.Validate();
-      hm::recording::Statement runs(db.get(), "SELECT 1 FROM runs WHERE completed=1 LIMIT 1");
-      if (runs.Next())
+      hm::recording::Statement runs(db.get(), "SELECT game_id,run_id FROM runs WHERE completed=1 LIMIT 2");
+      if (runs.Next() && runs.Text(0) == dir.dirName().toStdString() && !runs.Text(1).empty() && !runs.Next())
         return info.absoluteFilePath();
     } catch (const std::exception& e) {
       qWarning("Cannot inspect recording: %s", e.what());
@@ -1075,9 +1081,22 @@ struct CameraExperimentDialog::Impl {
       show_status("The selected recording changed. Select its recording version again.", true);
       return false;
     }
-    if (hm::ui::HasCompletedRecording(
-            selected->database_path, selected->run_id, QFileInfo(selected->database_path).dir().dirName()))
+    const QDir directory = QFileInfo(selected->database_path).dir();
+    const bool latest = hm::ui::LatestCameraRecordingSelected(recording_version);
+    const bool bound_panorama =
+        !original_cameras() && !selected->panorama_path.isEmpty() && media_path->text() == selected->panorama_path;
+    if (latest || bound_panorama) {
+      // Another run or publication can make a previously unique choice ambiguous.
+      // A newer, unrelated generation must not change the recording the user confirmed.
+      const auto current =
+          hm::ui::DiscoverCameraRecordings(directory.absolutePath(), directory.dirName(), selected->generation);
+      if (current.size() == 1 && !current.front().merged && current.front().database_path == selected->database_path &&
+          !selected->run_id.isEmpty() && current.front().run_id == selected->run_id &&
+          (!bound_panorama || current.front().panorama_path == selected->panorama_path))
+        return true;
+    } else if (hm::ui::HasCompletedRecording(selected->database_path, selected->run_id, directory.dirName())) {
       return true;
+    }
     show_status("The selected recording changed. Select its recording version again.", true);
     return false;
   }
@@ -1775,7 +1794,7 @@ CameraExperimentDialog::CameraExperimentDialog(
     s.manifest->setText(selected_manifest);
     update_recordings();
     const QStringList panoramas = QDir(game_directory).entryList({"*-stitched_output*.mp4"}, QDir::Files, QDir::Time);
-    if (!panoramas.empty())
+    if (!selected_manifest.isEmpty() && !panoramas.empty())
       s.media_path->setText(QDir(game_directory).filePath(panoramas.front()));
   }
   auto* range = new QHBoxLayout();

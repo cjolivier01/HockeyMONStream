@@ -812,12 +812,35 @@ bool recording_version_controls() {
   if (!manifest->text().endsWith("game_telemetry-14.sqlite3"))
     return false;
   const QString sqlite3_path = manifest->text();
-  QFile::remove(sqlite3_path);
-  publish(14, "replacement-run", "", ".sqlite3");
   auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
   auto* status = widget<QLabel>(dialog, "experimentStatus");
-  prepare->click();
-  if (!status->text().contains("recording changed")) {
+  const auto refuses_changed_recording = [&] {
+    status->clear();
+    prepare->click();
+    return status->text().contains("recording changed");
+  };
+  {
+    hm::recording::Database db(sqlite3_path.toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-away','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  if (!refuses_changed_recording()) {
+    std::cerr << "Latest accepted a single-game recording after another game was merged into it\n";
+    return false;
+  }
+  {
+    hm::recording::Database db(sqlite3_path.toStdString(), true);
+    db.Exec("DELETE FROM runs WHERE run_id='run-away'");
+  }
+  const QString duplicate = QDir(game).filePath("game_telemetry--second-14.db");
+  if (!QFile::copy(sqlite3_path, duplicate) || !refuses_changed_recording() || !QFile::remove(duplicate)) {
+    std::cerr << "Latest allowed a generation that became ambiguous before preparation\n";
+    return false;
+  }
+  QFile::remove(sqlite3_path);
+  publish(14, "replacement-run", "", ".sqlite3");
+  if (!refuses_changed_recording()) {
     std::cerr << "A replaced recording did not stop before preparation\n";
     return false;
   }
@@ -878,6 +901,8 @@ bool recording_run_selection() {
   auto* run = widget<QComboBox>(dialog, "experimentRunId");
   int run_a_version = -1, run_b_version = -1;
   for (int index = 0; index < version->count(); ++index) {
+    if (!version->itemData(index).isValid())
+      continue;
     version->setCurrentIndex(index);
     if (manifest->text() != path)
       continue;
@@ -935,7 +960,19 @@ bool recording_suffix_fallback() {
   auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
   auto* run = widget<QComboBox>(dialog, "experimentRunId");
   auto* mode = widget<QComboBox>(dialog, "experimentTrajectoryMode");
-  return manifest->text() == path && run->currentData().toString() == "legacy-sqlite3" && mode->isEnabled();
+  if (manifest->text() != path || run->currentData().toString() != "legacy-sqlite3" || !mode->isEnabled())
+    return false;
+  db.Exec(
+      "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+      "SELECT 'another-run','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  CameraExperimentDialog merged(game);
+  if (!widget<QLineEdit>(merged, "experimentManifest")->text().isEmpty())
+    return false;
+  db.Exec("DELETE FROM runs WHERE game_id='game'");
+  if (!QFile::copy(path, QDir(game).filePath("game_telemetry--lookahead-8.sqlite3")))
+    return false;
+  CameraExperimentDialog foreign(game);
+  return widget<QLineEdit>(foreign, "experimentManifest")->text().isEmpty();
 }
 
 bool legacy_source_controls() {

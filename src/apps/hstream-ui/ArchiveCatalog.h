@@ -51,7 +51,11 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
 
 // Completed positive-generation recordings for game_id, newest numeric
 // generation first. Invalid, incomplete and other-game databases are skipped.
-QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id);
+// At preparation, inspect only the generation the operator confirmed.
+QVector<CameraRecordingEntry> DiscoverCameraRecordings(
+    const QString& game_dir,
+    const QString& game_id,
+    std::optional<qint64> only_generation = std::nullopt);
 
 // Recheck the exact run at launch. Custom recordings can come from outside the selected game.
 bool HasCompletedRecording(const QString& database_path, const QString& run_id, const QString& game_id = {});
