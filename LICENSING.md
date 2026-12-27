@@ -71,6 +71,11 @@ use those copies under the terms they received.
   `deepstream_app.cpp`. It is built on the file that source is built on,
   the sample's `deepstream_app.c`, opens with the same notice, and is
   listed in the same table.
+- `src/apps/apps-common/DeepStreamSourceErrors.cpp` holds what the sample
+  application does about an error one of its sources posted and what its
+  teardown forgets of the sources, which were split out of
+  `deepstream_app.cpp` as well. It is built on the same file, opens with
+  the same notice, and is listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -181,8 +186,13 @@ application's optional features that source had: the handling of the SDK's
 stream messages, the message converter and the broker's sink, the
 cloud-to-device messages, and what the application sets on
 `nvmultiurisrcbin` and tears down of smart record. Its base is
-`deepstream_app.c`, and two lines of the manifest name that file with one
-hash.
+`deepstream_app.c`.
+
+`DeepStreamSourceErrors.cpp` is another, split out of `deepstream_app.cpp`
+too. It holds that source's lines about an error one of the sources
+posted (which source it was, the restart of a network camera) and the
+teardown's loop over the sources. Its base is `deepstream_app.c` as well,
+so three lines of the manifest name that file with one hash.
 
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
@@ -218,6 +228,7 @@ comparing the files.
 | --- | --- |
 | `configs/ds_hockey_app_config.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
 | `configs/ds_hockey_configure_stitching.yaml` | `src/apps/sample_apps/deepstream-test5/configs/test5_dec_infer-resnet_tracker_sgie_tiled_display.yml` |
+| `src/apps/apps-common/DeepStreamSourceErrors.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dewarper_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dewarper_yaml.cpp` |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | `src/apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` |
