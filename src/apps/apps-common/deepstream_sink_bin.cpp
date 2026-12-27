@@ -1301,7 +1301,7 @@ static gboolean create_encode_file_bin(
     switch (config->output_io_mode) {
       case NV_DS_ENCODER_OUTPUT_IO_MODE_MMAP:
       default:
-        g_object_set(G_OBJECT(bin->encoder), "output-io-mode", NV_DS_ENCODER_OUTPUT_IO_MODE_MMAP, NULL);
+        g_object_set(G_OBJECT(bin->encoder), "output-io-mode", hm::kArchiveEncoderIoMode, NULL);
         break;
       case NV_DS_ENCODER_OUTPUT_IO_MODE_DMABUF_IMPORT:
         g_object_set(G_OBJECT(bin->encoder), "output-io-mode", NV_DS_ENCODER_OUTPUT_IO_MODE_DMABUF_IMPORT, NULL);

@@ -6283,9 +6283,18 @@ master `1f0578aa7` and at `6f8ae55b5`:
   `9abd489eb` beside this unit's own suite, is not counted.
 
   The claim rests on what was stated before the runs: the run's own
-  comparison over the pairs that count is within the budget, 2%, in each
-  of the five sets. The size, said plainly: the head is the slower one in
-  12 of the 16 standard pairs and lower by 0.064 fps at their median,
+  comparison over the pairs that count is within its budget in each of
+  the five sets. That budget is the larger of 2% and the two sides' noise
+  floors. It is 2% in four of the sets. In the first standard set in the
+  clones, six pairs with the base's runs from 73.822 to 77.388 fps, it is
+  the base's own floor, 4.61%, where the head's floor is 3.43%. The head's
+  median rate is -0.24%, -0.05%, -0.12% and +0.03% of the base's in the
+  four standard sets (that one, the two from one place and the second in
+  the clones) and +0.95% in the low one, and its median peak memory is at
+  most 0.20% above the base's (`budgets2.py` of this unit's evidence,
+  which runs the script's own summary and comparison over the kept
+  runs). The size, said plainly: the head is the slower one
+  in 12 of the 16 standard pairs and lower by 0.064 fps at their median,
   0.08%, and it is the faster one in the 3 low pairs. No cause is claimed.
 
   What sets the size of a pair's difference, and not its sign, is a short
@@ -6311,13 +6320,24 @@ master `1f0578aa7` and at `6f8ae55b5`:
   42 runs, 9 of master's 21 and 10 of the head's 21 have a short interval,
   of 4 to 143 frames, at any place of the run: 5 and 8 of the 17 standard
   runs a side, 4 and 2 of the 4 low ones. A second set of runs, made
-  independently, has seven standard runs a side, four of them pairs from
-  one place, and six low ones a side (`intervals_r2.py`,
-  `r2-analysis.txt`). Over both sets a short interval is in 5 of 24
-  standard runs at master and in 9 of 24 at the head, and from one place
-  in 3 of 11 each. With no rule at all, over every run of a clean pair of
-  both sets, the sides' medians are 77.324 and 77.304 fps in the standard
-  profile, the head lower by 0.03%, and 68.331 and 68.358 in the low one;
+  independently, has seven standard runs a side and six low ones
+  (`intervals_r2.py`, `allsets_r2.py`, `r2-analysis.txt`). Three standard
+  and three low runs a side of it were made at the pair before,
+  `ce96e5e68` and `462e583c1`, each program in its own clone; four
+  standard pairs and three low ones at master `1f0578aa7` and at
+  `ce8410b5e`, from one place. `462e583c1` differs from `d0a1cdbdd`, and
+  `ce8410b5e` from `6f8ae55b5`, in this document alone, and the runs of
+  the earlier pair stand beside the others because the moved code is the
+  same: `deepstream_app.cpp` is the same file at both bases, and it and
+  `DeepStreamSampleFeatures.cpp` are the same files at both heads. Over
+  both sets a short interval is in 5 of 24 standard runs of the base and
+  in 9 of 24 of the head, and from one place in 3 of 11 each; without the
+  runs of the earlier pair, in 5 and 8 of 21. With no rule at all, over
+  every run of a clean pair of both sets, the sides' medians are 77.324
+  and 77.304 fps in the standard profile, the head lower by 0.03%, and
+  68.331 and 68.358 in the low one; without the runs of the earlier pair
+  they are 77.326 and 77.299, the head again lower by 0.03%, and 68.053
+  and 68.203;
 - the launches that reach two of the features, with no game, base beside
   head, two rounds with the side that goes first changing, 28 launches, no
   compute program on the device before or after any. A broker's sink

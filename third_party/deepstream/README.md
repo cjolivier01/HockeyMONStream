@@ -805,8 +805,8 @@ figures are of the 74 listed files, measured with `--upstream`.
   the file through its copy and has none. Unit 7 gives both.
 - **What nothing holds.** `scripts/application_files.txt` is held to the
   manifest and not to the plan: nothing holds that it is the plan's 70
-  sources, the one its unit 13 split out of them and two configuration
-  files. Nothing holds that the base a
+  sources, the two that its units 12 and 13 have added since and two
+  configuration files. Nothing holds that the base a
   `rebuilt` line names is the file its file was built on: the script
   measures against the base the line names and says where the closest
   file by runs is another, and a reader decides. And the tests of the two

@@ -3,8 +3,9 @@
 #include <iostream>
 #include <string>
 
-// Which hardware converts an archive's frames and what it is held to take, without nvvideoconvert and without
-// a GPU: the table for both platforms and the row this build takes; VIC's bounds on each side of each; and
+// Which hardware converts an archive's frames, how its encoder is handed them and what the converter is held
+// to take, without nvvideoconvert and without a GPU: the tables for both platforms and the row this build
+// takes of each; VIC's bounds on each side of each; and
 // what install_encoder_dimension_limit() makes of a frame's CAPS in this build, for an 8-bit archive and for
 // Main10: the property it sets on a converter, the size it gives the caps filter, the error it puts on the bus.
 namespace {
@@ -140,6 +141,23 @@ int main(int argc, char** argv) {
     std::cerr << "This build takes the other platform's row\n";
     ok = false;
   }
+  // How an archive's hardware encoder is handed the converter's frames, as nvv4l2h264enc's and
+  // nvv4l2h265enc's output-io-mode: the Jetson's import them, every other build keeps mmap.
+  constexpr int kMmap = 2;
+  constexpr int kDmabufImport = 5;
+  constexpr int kThisBuildIoMode = kJetson ? kDmabufImport : kMmap;
+  if (hm::archive_encoder_io_mode(true) != kDmabufImport) {
+    std::cerr << "The Jetson's archive encoders must import the converter's frames\n";
+    ok = false;
+  }
+  if (hm::archive_encoder_io_mode(false) != kMmap) {
+    std::cerr << "An archive encoder off the Jetson must keep mmap\n";
+    ok = false;
+  }
+  if (hm::kArchiveEncoderIoMode != kThisBuildIoMode) {
+    std::cerr << "This build's archive encoders take the other platform's io mode\n";
+    ok = false;
+  }
 
   // VIC's bounds, each line a conversion that was tried on the Jetson with VIC alone: made or refused.
   struct Bound {
@@ -239,7 +257,8 @@ int main(int argc, char** argv) {
     }
   }
   if (ok)
-    std::cout << "Archive converter compute checks passed (this build: compute-hw " << kThisBuild << ", "
+    std::cout << "Archive converter compute checks passed (this build: compute-hw " << kThisBuild
+              << ", encoder output-io-mode " << kThisBuildIoMode << ", "
               << (kJetson ? "what VIC does not take is refused at the CAPS" : "no bound is checked") << ")\n";
   return ok ? 0 : 1;
 }

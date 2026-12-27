@@ -1310,7 +1310,7 @@ cc_test(
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = [":deepstream_apps_common", "@gstreamer"],
+    deps = [":deepstream_apps_common", ":hstream_lossless_nvstreammux", "@gstreamer"],
 )
 
 cc_test(
@@ -1320,7 +1320,19 @@ cc_test(
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = [":deepstream_apps_common", "@gstreamer"],
+    deps = [":deepstream_apps_common", ":hstream_lossless_nvstreammux", "@gstreamer"],
+)
+
+# What the file branch asks of its hardware encoder, held on a stand-in: the two tests above need the hardware.
+cc_test(
+    name = "archive_encoder_io_mode_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ArchiveEncoderIoModeTest.cpp"],
+    deps = cuda_dependencies("archive_encoder_io_mode_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
 )
 
 # The YAML and key-file sink parsers, with the parsers alone.

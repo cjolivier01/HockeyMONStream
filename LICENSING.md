@@ -175,14 +175,20 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
-`DeepStreamSampleFeatures.cpp` is a fourth source built on one of those
-three files. It was split out of `deepstream_app.cpp` and holds the sample
-application's optional features that source had: the handling of the SDK's
-stream messages, the message converter and the broker's sink, the
-cloud-to-device messages, and what the application sets on
-`nvmultiurisrcbin` and tears down of smart record. Its base is
-`deepstream_app.c`, and two lines of the manifest name that file with one
-hash.
+Three more sources are built on those three files.
+`deepstream_dsexample.cpp`, one of the thirteen sources that are built on
+the file of their name, is built on `deepstream_dsexample.c`. The other two
+were each split out of the source that is built on the same file.
+`DeepStreamBackendIdentity.cpp` holds statements that were in
+`PipelineApp.cpp`, two passages of them the sample's, and its base is
+`deepstream_app_main.c`.
+`DeepStreamSampleFeatures.cpp` was split out of `deepstream_app.cpp` and
+holds the sample application's optional features that source had: the
+handling of the SDK's stream messages, the message converter and the
+broker's sink, the cloud-to-device messages, and what the application sets
+on `nvmultiurisrcbin` and tears down of smart record. Its base is
+`deepstream_app.c`. So two lines of the manifest name each of the three
+upstream files, with one hash for the file.
 
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
