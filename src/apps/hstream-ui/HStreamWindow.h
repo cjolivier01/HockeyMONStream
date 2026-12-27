@@ -654,6 +654,12 @@ class HStreamWindow : public QMainWindow {
       QString* published_playtracker_sidecar,
       int selected_max_output_width,
       const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision = std::nullopt);
+  // The file a play-tracker reference names, looked for where a reference of that layer is (2 a game's, 1
+  // the user's, 0 the baseline's), or nothing.
+  QString locatePlaytrackerConfig(const QString& configured, int native_rank, const QString& game_dir) const;
+  // hm::config::RestoreUnreadableGeneratedPlaytracker with this window's search, on a game's settings in
+  // place. Returns its sentence, or nothing where the settings stay as they are, as the defaults always do.
+  QString restoreGeneratedPlaytracker(YAML::Node& game_config, const QString& game_dir) const;
   std::pair<QString, int> resolvePlaytrackerConfig(
       const YAML::Node& game_config,
       bool original,
