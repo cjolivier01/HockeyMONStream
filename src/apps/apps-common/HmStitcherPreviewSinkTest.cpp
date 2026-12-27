@@ -6,12 +6,15 @@
 // branch and when it does not; the six elements, their names, what is set on them and how they hang at the
 // tee; the bin's six records; and the builder's words and its failure where the branch cannot be made.
 //
-// Nothing is started. The stitcher's plugin is the build's own and the converter's is the SDK's.
+// Nothing is started. The stitcher's plugin is the build's own and the converter's is the SDK's. It needs no
+// GPU; on a host with an NVIDIA device GStreamer's plugin scan opens the device for a moment as it loads the
+// SDK's plugin.
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 
 #include <gst/gst.h>
 #include <nvbufsurface.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -29,6 +32,23 @@ void expect(bool condition, const std::string& message) {
     return;
   ++failures;
   std::cerr << "FAILED: " << message << '\n';
+}
+
+// GLib's warnings and critical messages, counted: a bin that is built right gives none. A property's name
+// that an element does not have gives one and leaves the pairs after it in the same call unset.
+std::atomic<int> glib_messages{0};
+std::string last_glib_message;
+GLogWriterOutput count_messages(GLogLevelFlags level, const GLogField* fields, gsize count, gpointer) {
+  if ((level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL)) != 0) {
+    ++glib_messages;
+    for (gsize i = 0; i < count; ++i) {
+      if (std::string(fields[i].key) == "MESSAGE" && fields[i].value) {
+        const char* text = static_cast<const char*>(fields[i].value);
+        last_glib_message = fields[i].length < 0 ? std::string(text) : std::string(text, fields[i].length);
+      }
+    }
+  }
+  return g_log_writer_default(level, fields, count, nullptr);
 }
 
 std::string printed;
@@ -132,6 +152,7 @@ bool no_preview(const HmStitcherBin& bin) {
 } // namespace
 
 int main(int argc, char** argv) {
+  g_log_set_writer_func(count_messages, nullptr, nullptr);
   gst_init(&argc, &argv);
   if (argc != 3) {
     std::cerr << "Expected the built videoprep plugin's path and the configuration's root\n";
@@ -153,9 +174,13 @@ int main(int argc, char** argv) {
 
   {
     // The stitcher shows its output itself.
+    const int messages_before = glib_messages.load();
     Built built(/*ui_preview=*/true, /*preview_tap_only=*/false);
     const std::string said = take();
     expect(built.made, "the bin with a preview sink of its own is made: " + said);
+    expect(
+        glib_messages.load() == messages_before,
+        "the bin is made without a warning or a critical message of GLib's: " + last_glib_message);
     if (built.made) {
       const HmStitcherBin& bin = built.bin;
       expect(said.empty(), "and says nothing: " + said);

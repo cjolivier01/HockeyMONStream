@@ -1228,7 +1228,11 @@ cc_test(
 # with what it was handed and with the state the application was in. It holds that the application hands its
 # own members over once, where createMainLoop asks for the display, for each context's windows and for their
 # end, that the builder's question is the three arguments and its status, which sink a capture asks for, and
-# what the render window command makes of the count it is given. It needs no GPU, no display and no plugin.
+# what the render window command makes of the count it is given. It needs no GPU, no display and no plugin, and
+# asks for no device: the backend's answer about its device is the test's own too. It links as tests do,
+# against the application's library as a shared object; with --dynamic_mode=off that library, linked whole,
+# brings NVIDIA's sides as objects, the functions the test defines stand twice, and it does not link, as
+# backend_identity_main_loop_test does not.
 cc_test(
     name = "application_preview_calls_test",
     size = "small",

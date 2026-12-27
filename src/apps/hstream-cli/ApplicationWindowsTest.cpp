@@ -11,15 +11,17 @@
 // What is held: that a display is opened where a render sink takes a window; the window a context gets, made
 // or the launch's own; the event thread's start with the first window made, its end with the stage, and that
 // the stage's end waits for it; what P, R and Q do, with a seek that forbids a pause, and that another key
-// does nothing; a click on each tile, on no tile, the other button and the middle one; the window manager's
+// does nothing, nor one that is pending behind Q; a click on each tile, on no tile, the other button and the
+// middle one, and with two windows of tiles that a click is its own window's context's; the window manager's
 // request to close and Q, each with a scan of players under way and with none; the message that ends the
 // thread alone, and one of another type; events that arrive while the graph is being replaced; and that the
 // stage's end destroys the windows it made, and no other.
 //
-// Manual: it needs Xvfb on the host and fails without. Where the test cannot start a server of its own (in
-// a container whose X socket directory is read-only), HSTREAM_TEST_DISPLAY names a display to use instead:
-// one that has no window manager and shows nothing to anybody, such as an Xvfb started beside the test. It
-// needs no GPU, and GStreamer is given no plugin to scan.
+// Manual: it needs Xvfb on the host and fails without. Its server listens on the abstract socket alone where
+// the X socket directory cannot be written (a container that has the host's, read-only). HSTREAM_TEST_DISPLAY
+// names a display to use instead of a server of the test's: one that has no window manager and shows nothing
+// to anybody, such as an Xvfb started beside the test. It needs no GPU and asks for no device, and GStreamer
+// is given no plugin to scan.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
@@ -69,6 +71,14 @@ namespace fs = std::filesystem;
 using Contexts = std::vector<std::shared_ptr<HmApp>>;
 
 int failures = 0;
+
+// GLib's critical messages and warnings, counted: the stage's end of a stage without a thread joins none.
+std::atomic<int> glib_messages{0};
+GLogWriterOutput count_messages(GLogLevelFlags level, const GLogField* fields, gsize count, gpointer) {
+  if ((level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL)) != 0)
+    ++glib_messages;
+  return g_log_writer_default(level, fields, count, nullptr);
+}
 
 void expect(bool condition, const std::string& message) {
   if (condition)
@@ -347,19 +357,15 @@ void end_server() {
   }
 }
 
-// Starts Xvfb on a display number of the server's own choosing and returns the display's name, or nothing.
-std::string start_server(const fs::path& root) {
-  gchar* program = g_find_program_in_path("Xvfb");
-  if (!program) {
-    std::cerr << "FAILED: this test needs Xvfb on the host, and PATH has none\n";
-    return "";
-  }
+// Starts Xvfb on a display number of the server's own choosing and waits, twenty seconds at most, for the
+// number it writes once it takes connections. `abstract_only` leaves the socket in the file system out: the
+// server then listens on its abstract socket alone. Returns the display's name, or nothing with what the
+// server said in `said`; the server is ended then.
+std::string start_one_server(const fs::path& root, const gchar* program, bool abstract_only, std::string* said) {
   int number[2];
-  if (pipe(number) != 0) {
-    g_free(program);
+  if (pipe(number) != 0)
     return "";
-  }
-  const std::string log = (root / "xvfb.log").string();
+  const std::string log = (root / (abstract_only ? "xvfb-abstract.log" : "xvfb.log")).string();
   const pid_t test = getpid();
   server = fork();
   if (server == 0) {
@@ -377,20 +383,34 @@ std::string start_server(const fs::path& root) {
       dup2(out, 2);
     }
     const std::string descriptor = std::to_string(number[1]);
-    execl(
-        program,
-        "Xvfb",
-        "-displayfd",
-        descriptor.c_str(),
-        "-screen",
-        "0",
-        "1280x720x24",
-        "-nolisten",
-        "tcp",
-        static_cast<char*>(nullptr));
+    if (abstract_only)
+      execl(
+          program,
+          "Xvfb",
+          "-displayfd",
+          descriptor.c_str(),
+          "-screen",
+          "0",
+          "1280x720x24",
+          "-nolisten",
+          "tcp",
+          "-nolisten",
+          "unix",
+          static_cast<char*>(nullptr));
+    else
+      execl(
+          program,
+          "Xvfb",
+          "-displayfd",
+          descriptor.c_str(),
+          "-screen",
+          "0",
+          "1280x720x24",
+          "-nolisten",
+          "tcp",
+          static_cast<char*>(nullptr));
     _exit(127);
   }
-  g_free(program);
   close(number[1]);
   if (server < 0) {
     close(number[0]);
@@ -411,15 +431,36 @@ std::string start_server(const fs::path& root) {
   }
   close(number[0]);
   if (text.find('\n') == std::string::npos) {
-    std::ifstream said(log);
-    std::string all((std::istreambuf_iterator<char>(said)), std::istreambuf_iterator<char>());
+    std::ifstream written(log);
+    std::string all((std::istreambuf_iterator<char>(written)), std::istreambuf_iterator<char>());
     if (all.size() > 1500)
       all = all.substr(0, 700) + "\n...\n" + all.substr(all.size() - 700);
-    std::cerr << "FAILED: Xvfb named no display (it has twenty seconds); it said: " << all << '\n';
+    *said = all;
     end_server();
     return "";
   }
   return ":" + text.substr(0, text.find('\n'));
+}
+
+// The test's own server. Where the host's X socket directory cannot be written (a container that has the
+// host's, read-only), a server that is to listen there finds no display: the test then starts one that
+// listens on its abstract socket alone, which a client on the same host finds by the display's number just
+// the same.
+std::string start_server(const fs::path& root) {
+  gchar* program = g_find_program_in_path("Xvfb");
+  if (!program) {
+    std::cerr << "FAILED: this test needs Xvfb on the host, and PATH has none\n";
+    return "";
+  }
+  std::string first, second;
+  std::string display = start_one_server(root, program, /*abstract_only=*/false, &first);
+  if (display.empty())
+    display = start_one_server(root, program, /*abstract_only=*/true, &second);
+  g_free(program);
+  if (display.empty())
+    std::cerr << "FAILED: Xvfb named no display (it has twenty seconds). With its socket in the file system it said: "
+              << first << "\nand with its abstract socket alone: " << second << '\n';
+  return display;
 }
 
 // A window as the server has it, read through the test's own connection.
@@ -927,6 +968,18 @@ void tiles_and_what_is_dropped(const fs::path& games) {
     g_usleep(300000);
     expect(!owner.quit, name + ": Q is dropped when the replacement began while the thread waited for the graph");
     owner.pipeline_recreation_active = false;
+    // And one that arrives while the graph is being replaced is dropped at once, without waiting for the
+    // graph's lock: when the replacement that holds the lock has ended and let it go, the event is not
+    // handled then.
+    owner.pipeline_recreation_active = true;
+    {
+      std::unique_lock<std::mutex> graph(owner.pipeline_access_mu);
+      send_key(window, XK_Q, false);
+      g_usleep(400000);
+      owner.pipeline_recreation_active = false;
+    }
+    g_usleep(300000);
+    expect(!owner.quit, name + ": Q that came during the replacement is not handled once the replacement has ended");
 
     // A message of another type ends nothing; the click after it shows that it was taken.
     send_message(window, "HM_SOME_OTHER_MESSAGE", nullptr);
@@ -1026,6 +1079,130 @@ void one_tile(const fs::path& games) {
   expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");
 }
 
+// Two contexts with tiles, each with a window made: a click belongs to the context whose window it is in. A
+// click in the second window chooses among the second context's sources and leaves the first context as it
+// was, and the other way round; the other button shows one context's sources again.
+void two_windows_with_tiles(const fs::path& games) {
+  const std::string name = "two windows with tiles";
+  auto first = make_stage(games);
+  auto second = make_stage(games);
+  second->context->index = 1;
+  Stage* const stages[2] = {first.get(), second.get()};
+  GstElement* const tilers[2] = {make_tiler("tiler-0"), make_tiler("tiler-1")};
+  for (int index = 0; index < 2; ++index) {
+    HmApp& app = *stages[index]->context;
+    app.config.sink_bin_sub_bin_config[0].render_config.width = 400;
+    app.config.sink_bin_sub_bin_config[0].render_config.height = 200;
+    app.config.tiled_display_config.enable = static_cast<decltype(app.config.tiled_display_config.enable)>(1);
+    app.config.tiled_display_config.rows = 2;
+    app.config.tiled_display_config.columns = 2;
+    app.config.tiled_display_config.width = 320;
+    app.config.tiled_display_config.height = 180;
+    app.config.num_source_sub_bins = 3;
+    app.pipeline.tiled_display_bin.tiler = tilers[index];
+    app.active_source_index = 7;
+    app.show_bbox_text = FALSE;
+  }
+  HmApp& one = *first->context;
+  HmApp& two = *second->context;
+  Owner owner;
+  const Contexts contexts = {first->context, second->context};
+  owner.current_stage = 6;
+  owner.stage_app_contexts[6] = contexts;
+  std::map<int, guintptr>& windows = owner.stage_windows[6];
+  auto owned = std::make_shared<std::set<guintptr>>();
+  const absl::Status opened = owner.preview->OpenWindows(contexts);
+  expect(opened.ok(), name + ": the display opens: " + opened.ToString());
+  if (opened.ok()) {
+    owner.preview->MakeWindows(contexts, 0, windows, owned);
+    owner.preview->MakeWindows(contexts, 1, windows, owned);
+    const Window first_window = windows.count(0) ? windows[0] : 0;
+    const Window second_window = windows.count(1) ? windows[1] : 0;
+    expect(
+        first_window && second_window && first_window != second_window && owned->size() == 2,
+        name + ": each context has a window the stage made");
+    // In the second window, the right tile of the upper row: source 1 of the second context.
+    send_button(second_window, Button1, 300, 50);
+    expect(
+        until([&] { return shown(tilers[1]) == 1; }),
+        name + ": a click in the second window shows source 1 on the second context's tiler: " +
+            std::to_string(shown(tilers[1])));
+    expect(
+        until([&] { return two.active_source_index == 1 && two.show_bbox_text == TRUE; }),
+        name + ": and makes it the second context's active source, with its text");
+    expect(
+        times_set(tilers[0]) == 0 && one.active_source_index == 7 && one.show_bbox_text == FALSE,
+        name + ": and leaves the first context as it was");
+    // In the first window, the left tile of the lower row: source 2 of the first context.
+    send_button(first_window, Button1, 100, 150);
+    expect(
+        until([&] { return shown(tilers[0]) == 2; }),
+        name + ": a click in the first window shows source 2 on the first context's tiler: " +
+            std::to_string(shown(tilers[0])));
+    expect(until([&] { return one.active_source_index == 2; }), name + ": and makes it the first context's");
+    expect(
+        shown(tilers[1]) == 1 && times_set(tilers[1]) == 1 && two.active_source_index == 1,
+        name + ": and leaves the second context's choice");
+    // The other button in the second window shows the second context's sources again, and no other's.
+    send_button(second_window, Button3, 10, 10);
+    expect(
+        until([&] { return shown(tilers[1]) == -1 && two.active_source_index == -1; }),
+        name + ": the other button in the second window shows the second context's sources again");
+    expect(shown(tilers[0]) == 2 && one.active_source_index == 2, name + ": and leaves the first context's choice");
+    owner.quit = TRUE;
+    owner.preview->EndWindows(6, owned);
+    expect(
+        until([&] { return !on_root(first_window) && !on_root(second_window); }),
+        name + ": both windows are destroyed");
+  }
+  for (int index = 0; index < 2; ++index) {
+    stages[index]->context->pipeline.tiled_display_bin.tiler = nullptr;
+    gst_object_unref(tilers[index]);
+  }
+}
+
+// A key that is pending behind the one that ends the application is not handled: the thread's work ends with
+// Q. Q and P go to the server in one write, so that both are on the application's connection when its thread
+// next looks; P, handled, would pause the pipeline.
+void a_key_behind_the_one_that_ends(const fs::path& games) {
+  const std::string name = "a key behind Q";
+  auto stage = make_stage(games);
+  Owner owner;
+  const Contexts contexts = {stage->context};
+  owner.current_stage = 7;
+  owner.stage_app_contexts[7] = contexts;
+  std::map<int, guintptr>& windows = owner.stage_windows[7];
+  auto owned = std::make_shared<std::set<guintptr>>();
+  const absl::Status opened = owner.preview->OpenWindows(contexts);
+  expect(opened.ok(), name + ": the display opens: " + opened.ToString());
+  if (!opened.ok())
+    return;
+  owner.preview->MakeWindows(contexts, 0, windows, owned);
+  const Window window = windows.count(0) ? windows[0] : 0;
+  gst_element_set_state(stage->pipeline, GST_STATE_PLAYING);
+  expect(state_of(stage->pipeline) == GST_STATE_PLAYING, name + ": the pipeline plays");
+  for (const KeySym key : {XK_Q, XK_P}) {
+    XEvent event;
+    std::memset(&event, 0, sizeof event);
+    event.xkey.type = KeyRelease;
+    event.xkey.display = check;
+    event.xkey.window = window;
+    event.xkey.root = DefaultRootWindow(check);
+    event.xkey.same_screen = 1;
+    event.xkey.keycode = XKeysymToKeycode(check, key);
+    XSendEvent(check, window, 0, KeyReleaseMask, &event);
+  }
+  XFlush(check);
+  expect(until([&] { return owner.quit == TRUE; }), name + ": Q asks the application to end");
+  g_usleep(300000);
+  expect(
+      state_of(stage->pipeline) == GST_STATE_PLAYING,
+      name + ": P, pending behind Q, is not handled: the pipeline still plays");
+  owner.quit = TRUE;
+  owner.preview->EndWindows(7, owned);
+  expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");
+}
+
 // The stage's end waits for the event thread, and a stage after it starts again. Two contexts, each with a
 // window made: one thread takes both windows' events. Nothing has asked the application to end when the end
 // begins; a thread of the test's asks 600 ms later, and looks on the way whether the windows are still there.
@@ -1119,9 +1296,13 @@ void the_end_waits_for_the_thread(const fs::path& games) {
       second_thread != 0 && until([&] { return !runs(second_thread); }, 2000),
       name + ": the second stage's thread is gone once it has ended");
   expect(until([&] { return !on_root(third); }), name + ": the second stage's window is destroyed");
-  // A stage that opened no display ends: nothing is left to close a second time. (A display closed twice
-  // would end the test here.)
+  // A stage that opened no display ends: nothing is left to close a second time (a display closed twice
+  // would end the test here), and no thread is joined where none was started.
+  const int messages_before = glib_messages.load();
   owner.preview->EndWindows(3, owned_later);
+  expect(
+      glib_messages.load() == messages_before,
+      name + ": the end of a stage without a display joins no thread and warns of nothing");
 }
 
 void out_of_time(int) {
@@ -1134,6 +1315,7 @@ void out_of_time(int) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+  g_log_set_writer_func(count_messages, nullptr, nullptr);
   XInitThreads();
   signal(SIGALRM, out_of_time);
   alarm(40);
@@ -1188,6 +1370,8 @@ int main(int argc, char* argv[]) {
   the_launchs_window_and_a_made_one(games);
   tiles_and_what_is_dropped(games);
   one_tile(games);
+  two_windows_with_tiles(games);
+  a_key_behind_the_one_that_ends(games);
   the_end_waits_for_the_thread(games);
 
   g_set_print_handler(nullptr);

@@ -10,7 +10,9 @@
 // What is held: which elements the builder makes for each channel and where, by name and factory; what it
 // sets on them; how they are linked; what it registers with the route owner and records in the table; what
 // it prints; what the rate limit's probe does with the pictures and caps pushed through a channel's gate;
-// what it leaves when an attachment fails; the older renderer's branches; the sinks a capture
+// what it leaves when an attachment fails; what a pacer on the pipeline changes, and that a channel's elements
+// go with the graph; the older renderer's branches, and with a window sink of the test's
+// own which window each camera's sink is given; the sinks a capture
 // reads; the render sinks a command gives a window; and the windows' three steps as far as they go without
 // an X server. The windows the side makes on a display, and the thread that takes their events, are held by
 // no case here: no display is opened, and DISPLAY is taken out of the environment.
@@ -23,6 +25,7 @@
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/common/PreviewResolution.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/configurator.h"
@@ -36,6 +39,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -57,6 +61,32 @@ void expect(bool condition, const std::string& message) {
     return;
   ++failures;
   std::cerr << "FAILED: " << message << '\n';
+}
+
+// GLib's warnings and critical messages, counted. A graph that is built right gives none: a property's name
+// that an element does not have, a value outside a property's range and an event read as another kind each
+// give one, and leave what follows them in the same call undone.
+std::atomic<int> glib_messages{0};
+std::mutex glib_message_mutex;
+std::string last_glib_message;
+GLogWriterOutput count_messages(GLogLevelFlags level, const GLogField* fields, gsize count, gpointer) {
+  if ((level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL)) != 0) {
+    ++glib_messages;
+    for (gsize i = 0; i < count; ++i) {
+      if (std::string(fields[i].key) == "MESSAGE" && fields[i].value) {
+        const char* text = static_cast<const char*>(fields[i].value);
+        std::lock_guard<std::mutex> lock(glib_message_mutex);
+        last_glib_message = fields[i].length < 0 ? std::string(text) : std::string(text, fields[i].length);
+      }
+    }
+  }
+  return g_log_writer_default(level, fields, count, nullptr);
+}
+// True when no warning or critical message came since `before`; `said` is the last one.
+bool quiet_since(int before, std::string* said) {
+  std::lock_guard<std::mutex> lock(glib_message_mutex);
+  *said = last_glib_message;
+  return glib_messages.load() == before;
 }
 
 std::string printed, complained;
@@ -96,6 +126,53 @@ void overlay_sink_class_init(OverlaySinkClass*) {}
 void overlay_sink_init(OverlaySink*) {}
 GstElement* overlay_sink(const char* name) {
   return GST_ELEMENT(gst_object_ref_sink(g_object_new(overlay_sink_get_type(), "name", name, nullptr)));
+}
+
+// A window sink of the test's own for the older renderer's cameras. The real one keeps the window it is given
+// to itself; this one writes it down as the sink above does. It has what the builder asks of a window sink:
+// the three properties it sets, a pad that takes anything, and the overlay interface.
+struct WindowSink {
+  GstElement parent;
+  gboolean set[3];
+};
+struct WindowSinkClass {
+  GstElementClass parent;
+};
+GstStaticPadTemplate window_sink_pad =
+    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
+G_DEFINE_TYPE_WITH_CODE(
+    WindowSink,
+    window_sink,
+    GST_TYPE_ELEMENT,
+    G_IMPLEMENT_INTERFACE(GST_TYPE_VIDEO_OVERLAY, overlay_sink_interface))
+void window_sink_set_property(GObject* object, guint id, const GValue* value, GParamSpec*) {
+  reinterpret_cast<WindowSink*>(object)->set[id - 1] = g_value_get_boolean(value);
+}
+void window_sink_get_property(GObject* object, guint id, GValue* value, GParamSpec*) {
+  g_value_set_boolean(value, reinterpret_cast<WindowSink*>(object)->set[id - 1]);
+}
+void window_sink_class_init(WindowSinkClass* type) {
+  GObjectClass* object = G_OBJECT_CLASS(type);
+  object->set_property = window_sink_set_property;
+  object->get_property = window_sink_get_property;
+  const char* const names[] = {"sync", "async", "enable-last-sample"};
+  for (guint id = 1; id <= 3; ++id)
+    g_object_class_install_property(
+        object, id, g_param_spec_boolean(names[id - 1], names[id - 1], names[id - 1], TRUE, G_PARAM_READWRITE));
+  gst_element_class_add_static_pad_template(GST_ELEMENT_CLASS(type), &window_sink_pad);
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(type), "window sink", "Sink/Video", "writes down the window it is given", "the test");
+}
+void window_sink_init(WindowSink* sink) {
+  for (gboolean& flag : sink->set)
+    flag = TRUE;
+  gst_element_add_pad(GST_ELEMENT(sink), gst_pad_new_from_static_template(&window_sink_pad, "sink"));
+}
+
+// The gates of the channels a case watches, in the order their `active` is set.
+std::vector<std::string> gates_set;
+void gate_is_set(GObject*, GParamSpec*, gpointer label) {
+  gates_set.push_back(static_cast<const char*>(label));
 }
 
 // The four helpers of the application's that the side is handed, as the test has them.
@@ -627,8 +704,38 @@ void program_and_tracked_stitched(const fs::path& games, bool realtime) {
   expect(take(complained).empty(), name + ": nothing is complained of");
   expect(!owner.rink_map_preview_active, name + ": the rink's map is not drawn where it was not requested");
 
-  // The registered routes open and close the channel's two gates and renumber its sink.
+  // The registered routes open and close the channel's two gates and renumber its sink. Which of a route's
+  // callbacks is which gate's is seen in the order: the route owner closes the channel it leaves at the
+  // first callback's gate and then at the second's, and opens the channel it turns to at the second's and
+  // then at the first's. The first is the ingress gate's, so nothing enters a branch that is being drained
+  // and nothing is let into one whose drain is still shut.
+  gates_set.clear();
+  const std::pair<GstElement*, const char*> watched_gates[] = {
+      {owner.ui_preview_channels["program"].ingress_isolation, "Program's ingress"},
+      {owner.ui_preview_channels["program"].isolation, "Program's drain"},
+      {owner.ui_preview_channels["stitched"].ingress_isolation, "Stitched's ingress"},
+      {owner.ui_preview_channels["stitched"].isolation, "Stitched's drain"},
+  };
+  std::vector<gulong> gate_handlers;
+  for (const auto& [gate, label] : watched_gates)
+    gate_handlers.push_back(
+        g_signal_connect(gate, "notify::active", G_CALLBACK(gate_is_set), const_cast<char*>(label)));
   const auto result = owner.preview_routes.select_current("program", 9, [] {});
+  for (size_t index = 0; index < gate_handlers.size(); ++index)
+    g_signal_handler_disconnect(watched_gates[index].first, gate_handlers[index]);
+  {
+    std::string order;
+    for (const std::string& gate : gates_set)
+      order += (order.empty() ? "" : ", ") + gate;
+    expect(
+        gates_set ==
+            std::vector<std::string>(
+                {"Stitched's ingress", "Stitched's drain", "Program's drain", "Program's ingress"}),
+        name +
+            ": a switch from Stitched to Program sets Stitched's ingress gate, its drain gate, Program's drain "
+            "gate and its ingress gate, in that order, and set: " +
+            order);
+  }
   expect(
       result.status == hm::preview::RouteOwner::Status::kActivated,
       name + ": Program can be selected through its route");
@@ -670,6 +777,99 @@ void program_and_tracked_stitched(const fs::path& games, bool realtime) {
     owner.ui_preview_channels.clear();
   }
   set_render_playback_realtime(FALSE);
+}
+
+// Normal speed with the pacer on the pipeline, as the application attaches it before the builder runs. The
+// pacer's count of preview frames is then each channel's pool: its converter's pictures, and its queue's
+// unless the channel is a camera's, whose queue keeps its one picture. Each sink is attached to the pacer,
+// which gives the sink its processing deadline. And what the builder made goes with the graph: each channel's
+// sink and gates are finalized when the pipeline is, so no reference to one is left behind (the rate limit's
+// probe holds one to its sink until its pad goes).
+int finalized = 0;
+void counts_finalized(gpointer, GObject*) {
+  ++finalized;
+}
+void paced(const fs::path& games) {
+  const std::string name = "paced";
+  auto graph = make_graph(games, true, 1);
+  hm::gst::PacedPlaybackSettings settings{};
+  settings.device_buffer_us = 200000;
+  settings.device_period_us = 10000;
+  settings.processing_deadline_ns = 123456789;
+  settings.history_frames = 4;
+  settings.mapping_timeout_ns = GST_SECOND;
+  settings.audio_queue_buffers = 4;
+  settings.audio_queue_bytes = 4096;
+  settings.preview_frames = 3;
+  settings.pause_timeout_ns = GST_SECOND;
+  GstPad* ingress = gst_element_get_static_pad(graph->tracker, "sink");
+  auto pacer = hm::gst::PacedPlayback::Create(graph->pipeline, ingress, settings);
+  gst_object_unref(ingress);
+  expect(pacer != nullptr, name + ": the test's pacer is attached to the pipeline");
+  if (!pacer)
+    return;
+  // The pipeline keeps its pacer; the test does not hold it past this line.
+  pacer.reset();
+  Owner owner;
+  owner.ui_preview_window_ids = {{"program", 101}, {"stitched", 102}, {"source0", 103}};
+  owner.preview_routes.initialize_selection("program", 2);
+  set_render_playback_realtime(TRUE);
+  const absl::Status status = owner.preview->Build({graph->context}, false, false);
+  set_render_playback_realtime(FALSE);
+  take(printed);
+  expect(status.ok(), name + ": the build succeeds: " + status.ToString());
+  if (!status.ok())
+    return;
+  struct Branch {
+    const char* channel;
+    GstElement* parent;
+    GstElement* queue;
+    guint queue_frames;
+  };
+  const Branch branches[] = {
+      {"program", graph->output, child(graph->output, "program_gpu_preview_queue"), 3},
+      {"stitched", graph->pipeline, child(graph->pipeline, "stitched_gpu_preview_queue"), 3},
+      {"source0", graph->camera_bins[0], graph->camera_queues[0], 1},
+  };
+  finalized = 0;
+  int watched = 0;
+  for (const Branch& branch : branches) {
+    const std::string which = name + ", " + branch.channel;
+    GstElement* converter = child(branch.parent, std::string(branch.channel) + "_gpu_preview_converter");
+    const auto recorded = owner.ui_preview_channels.find(branch.channel);
+    expect(
+        converter && branch.queue && recorded != owner.ui_preview_channels.end(),
+        which + ": the channel's branch stands and is recorded");
+    if (!(converter && branch.queue && recorded != owner.ui_preview_channels.end()))
+      continue;
+    GstElement* sink = recorded->second.sink;
+    expect(
+        number_property(branch.queue, "max-size-buffers") == branch.queue_frames,
+        which + ": the queue holds " + std::to_string(branch.queue_frames) + " pictures, and holds " +
+            std::to_string(number_property(branch.queue, "max-size-buffers")));
+    expect(signed_property(branch.queue, "leaky") == 0, which + ": the queue drops nothing at normal speed");
+    expect(
+        number_property(converter, "output-buffers") == 3,
+        which + ": the converter keeps the pacer's count of pictures, and keeps " +
+            std::to_string(number_property(converter, "output-buffers")));
+    expect(
+        wide_property(sink, "processing-deadline") == settings.processing_deadline_ns,
+        which + ": the sink is attached to the pacer, which gives it its processing deadline: " +
+            std::to_string(wide_property(sink, "processing-deadline")));
+    expect(flag_property(sink, "sync"), which + ": the sink keeps time");
+    for (GstElement* made : {sink, recorded->second.ingress_isolation, recorded->second.isolation}) {
+      g_object_weak_ref(G_OBJECT(made), counts_finalized, nullptr);
+      ++watched;
+    }
+  }
+  // As the stage's cleanup does: the routes and the table first, then the graph.
+  owner.preview_routes.forget_routes();
+  owner.ui_preview_channels.clear();
+  graph.reset();
+  expect(
+      watched == 9 && finalized == watched,
+      name + ": each channel's sink and two gates go with the graph, " + std::to_string(watched) + " of them, and " +
+          std::to_string(finalized) + " went");
 }
 
 // The rate limit's probe is the one function the builder makes that runs for a picture. It stands on the
@@ -798,6 +998,11 @@ void the_rate_limit(const fs::path& games) {
         expect(
             gate.size("video/x-raw, width=(int)320, height=(int)180") && source_geometry(program.sink, 320, 180),
             name + ": later caps give the sink the new geometry");
+        expect(
+            gate.size("video/x-raw, width=(int)1, height=(int)180") && source_geometry(program.sink, 1, 180) &&
+                gate.size("video/x-raw, width=(int)320, height=(int)1") && source_geometry(program.sink, 320, 1) &&
+                gate.size("video/x-raw, width=(int)320, height=(int)180") && source_geometry(program.sink, 320, 180),
+            name + ": a width and a height of one pixel are a geometry too");
 
         // By the pictures' own times: a thirtieth of a second is 33,333,333 ns.
         expect(gate.lets(1000 * ms), name + ": the first picture passes");
@@ -1119,6 +1324,24 @@ void refusals(const fs::path& games) {
     owner.game = nullptr;
   }
   {
+    // The same for a launch whose desktop named no run: the record's run is 0.
+    auto graph = make_graph(games, true, 0);
+    Owner owner;
+    owner.ui_preview_window_ids = {{"program", 101}};
+    owner.rink_map_preview_requested = true;
+    owner.game = g_strdup(graph->context->configurator().game_id().c_str());
+    g_unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+    take(complained);
+    const absl::Status status = owner.preview->Build({graph->context}, false, false);
+    expect(status.ok(), "a game without a rink map and a launch without a run still get their channels");
+    const std::string said = take(complained);
+    expect(
+        said.rfind("HSTREAM_RINK_MAP status=unavailable run=0 message=", 0) == 0,
+        "the missing map is reported with run 0 where the desktop named none: " + said);
+    g_free(owner.game);
+    owner.game = nullptr;
+  }
+  {
     auto graph = make_graph(games, true, 0);
     Owner owner;
     owner.ui_preview_window_ids = {{"program", 101}};
@@ -1161,6 +1384,114 @@ std::string caps_of(GstElement* filter) {
   if (caps)
     gst_caps_unref(caps);
   return result;
+}
+// How many references a filter's caps have beside the one this look takes: the filter's own, and one more for
+// each that somebody made and did not give back.
+int caps_references(GstElement* filter) {
+  GstCaps* caps = nullptr;
+  g_object_get(filter, "caps", &caps, nullptr);
+  if (!caps)
+    return 0;
+  const int references = GST_MINI_OBJECT_REFCOUNT_VALUE(caps) - 1;
+  gst_caps_unref(caps);
+  return references;
+}
+
+// The route's answers where its two gates are not in one state. A gate that has failed stays closed, and the
+// drain's failure closes the ingress gate with it; the gate's own hook for tests makes one fail at its next
+// property. A route with one gate closed is not active, whichever gate it is.
+void gates_apart(const fs::path& games) {
+  const std::string name = "gates apart";
+  using Status = hm::preview::RouteOwner::Status;
+  const auto fail = [](GstElement* gate) {
+    hm::gpu_preview::set_callback_exception_injection_for_test(
+        gate,
+        hm::gpu_preview::CallbackPoint::kIsolationSetProperty,
+        hm::gpu_preview::CallbackExceptionInjection::kLengthError);
+    g_object_set(G_OBJECT(gate), "active", FALSE, nullptr);
+  };
+  struct Built {
+    std::unique_ptr<Graph> graph;
+    Owner owner;
+    bool ok{false};
+  };
+  const auto build = [&](Built& built) {
+    built.graph = make_graph(games, true, 2);
+    built.owner.ui_preview_window_ids = {{"program", 101}, {"stitched", 102}};
+    built.owner.preview_routes.initialize_selection("program", 1);
+    const absl::Status status = built.owner.preview->Build({built.graph->context}, false, false);
+    built.ok = status.ok();
+    expect(built.ok, name + ": the build succeeds: " + status.ToString());
+    take(printed);
+    take(complained);
+  };
+  {
+    // Program is selected and armed again with its ingress gate failed.
+    Built built;
+    build(built);
+    if (built.ok) {
+      const auto& program = built.owner.ui_preview_channels["program"];
+      fail(program.ingress_isolation);
+      expect(
+          take(complained).find("HSTREAM_PREVIEW_CALLBACK_EXCEPTION callback=isolation-set-property") == 0,
+          name + ": the gate says that it failed");
+      expect(
+          !flag_property(program.ingress_isolation, "active") && flag_property(program.isolation, "active"),
+          name + ": an ingress gate that failed is closed and leaves the drain open");
+      const auto rearmed = built.owner.preview_routes.select_current("program", 5, [] {});
+      expect(rearmed.status == Status::kFailed, name + ": Program is not armed again with its ingress gate closed");
+    }
+  }
+  {
+    // The same with the drain failed: the ingress gate closes with it; opened by hand, the route is still not
+    // one that can be armed.
+    Built built;
+    build(built);
+    if (built.ok) {
+      const auto& program = built.owner.ui_preview_channels["program"];
+      fail(program.isolation);
+      expect(
+          !flag_property(program.isolation, "active") && !flag_property(program.ingress_isolation, "active"),
+          name + ": a drain that failed closes the ingress gate with it");
+      g_object_set(G_OBJECT(program.ingress_isolation), "active", TRUE, nullptr);
+      expect(
+          flag_property(program.ingress_isolation, "active") && !flag_property(program.isolation, "active"),
+          name + ": the ingress gate can be opened again, the failed drain cannot");
+      const auto rearmed = built.owner.preview_routes.select_current("program", 5, [] {});
+      expect(rearmed.status == Status::kFailed, name + ": Program is not armed again with its drain closed");
+    }
+  }
+  {
+    // Stitched is switched to with its ingress gate failed: the route answers that it is not active.
+    Built built;
+    build(built);
+    if (built.ok) {
+      const auto& stitched = built.owner.ui_preview_channels["stitched"];
+      fail(stitched.ingress_isolation);
+      const auto selected = built.owner.preview_routes.select_current("stitched", 5, [] {});
+      expect(
+          selected.status == Status::kFailed && built.owner.preview_routes.selected_channel().empty(),
+          name + ": Stitched cannot be selected with its ingress gate failed: " + selected.reason);
+      expect(
+          !flag_property(stitched.ingress_isolation, "active") && !flag_property(stitched.isolation, "active"),
+          name + ": and both its gates are closed after the attempt");
+    }
+  }
+  {
+    // And with its drain failed.
+    Built built;
+    build(built);
+    if (built.ok) {
+      const auto& stitched = built.owner.ui_preview_channels["stitched"];
+      fail(stitched.isolation);
+      const auto selected = built.owner.preview_routes.select_current("stitched", 5, [] {});
+      expect(
+          selected.status == Status::kFailed && built.owner.preview_routes.selected_channel().empty(),
+          name + ": Stitched cannot be selected with its drain failed: " + selected.reason);
+    }
+  }
+  take(printed);
+  take(complained);
 }
 
 // The older renderer, for a launch that named a window a camera and none of the desktop's channels: a
@@ -1237,6 +1568,11 @@ void older_renderer(const fs::path& games) {
       caps_of(child(graph->output, "program_preview_system_caps")) ==
           "video/x-raw, format=(string)BGRx, width=(int)1600, height=(int)900",
       name + ": and to BGRx in host memory");
+  for (const char* filter : {"program_preview_caps", "program_preview_system_caps"})
+    expect(
+        caps_references(child(graph->output, filter)) == 1,
+        name + ": " + filter +
+            " alone holds its caps: " + std::to_string(caps_references(child(graph->output, filter))) + " references");
 
   // One window named, two cameras: the first camera alone.
   GstElement* bin = graph->camera_bins[0];
@@ -1294,6 +1630,11 @@ void older_renderer(const fs::path& games) {
           "video/x-raw, format=(string)BGRx, width=(int)1280, height=(int)720",
       name + ": a camera's pictures reach the window as BGRx of the reference size: " +
           caps_of(child(bin, "source_preview_system_caps_0")));
+  for (const char* filter : {"source_preview_caps_0", "source_preview_system_caps_0"})
+    expect(
+        caps_references(child(bin, filter)) == 1,
+        name + ": " + filter + " alone holds its caps: " + std::to_string(caps_references(child(bin, filter))) +
+            " references");
   GstElement* window_sink = child(bin, "source_preview_sink_0");
   expect(
       window_sink && !flag_property(window_sink, "sync") && !flag_property(window_sink, "async"),
@@ -1350,6 +1691,45 @@ void older_renderer(const fs::path& games) {
   }
 }
 
+// The older renderer gives each camera the window the launch named for it, the first camera the first and the
+// second the second. The real window sink does not say which window it has, so the test's own takes its
+// factory's name, and with it that factory's place for the rest of the process: this case is the last.
+void older_renderer_windows(const fs::path& games) {
+  const std::string name = "the older renderer's windows";
+  expect(
+      gst_element_register(nullptr, "ximagesink", GST_RANK_NONE, window_sink_get_type()),
+      name + ": the test's window sink is registered under the window sink's name");
+  auto graph = make_graph(games, true, 2);
+  Owner owner;
+  owner.source_render_window_ids = {401, 402};
+  overlay_calls.clear();
+  take(printed);
+  const absl::Status status = owner.preview->Build({graph->context}, false, false);
+  expect(status.ok(), name + ": the build succeeds: " + status.ToString());
+  if (!status.ok())
+    return;
+  for (unsigned camera = 0; camera < 2; ++camera) {
+    const std::string which = name + ": camera " + std::to_string(camera);
+    GstElement* sink = child(graph->camera_bins[camera], "source_preview_sink_" + std::to_string(camera));
+    expect(sink && G_OBJECT_TYPE(sink) == window_sink_get_type(), which + " ends in the test's window sink");
+    if (!sink)
+      continue;
+    std::string given;
+    for (const std::string& call : overlay_calls[sink])
+      given += (given.empty() ? "" : ", ") + call;
+    expect(
+        overlay_calls[sink] == std::vector<std::string>{"window " + std::to_string(401 + camera)},
+        which + "'s sink is given the window named for that camera, once, and nothing else: " + given);
+    expect(
+        !flag_property(sink, "sync") && !flag_property(sink, "async") && flag_property(sink, "enable-last-sample"),
+        which + "'s sink keeps no time, does not wait for a picture and retains its last one");
+  }
+  expect(
+      take(printed) == "Using external source 0 render window id: 401\nUsing external source 1 render window id: 402\n",
+      name + ": each camera's window is said");
+  overlay_calls.clear();
+}
+
 // The sinks a capture reads where a channel has no route.
 void capture_sinks(const fs::path& games) {
   auto graph = make_graph(games, true, 2);
@@ -1360,6 +1740,17 @@ void capture_sinks(const fs::path& games) {
   expect(
       owner.preview->CaptureProgramSink({nullptr, graph->context}, release) == nullptr && !release,
       "Program without a retained picture or a render sink has no sink to capture");
+  {
+    // A context whose output has no bin: no bin is asked for a sink by name.
+    GstElement* const bin = app.pipeline.instance_bins[0].sink_bin.bin;
+    app.pipeline.instance_bins[0].sink_bin.bin = nullptr;
+    const int before = glib_messages.load();
+    std::string said;
+    const GstElement* found = owner.preview->CaptureProgramSink({graph->context}, release);
+    expect(found == nullptr && !release, "a context whose output has no bin has no sink to capture");
+    expect(quiet_since(before, &said), "and nothing is asked of a bin that is not there: " + said);
+    app.pipeline.instance_bins[0].sink_bin.bin = bin;
+  }
 
   GstElement* plain = make("fakesink", "plain");
   GstElement* own = overlay_sink("own-window");
@@ -1571,6 +1962,7 @@ int main(int argc, char* argv[]) {
   g_unsetenv("DISPLAY");
   g_unsetenv("WAYLAND_DISPLAY");
   g_setenv("GST_REGISTRY", (root / "registry.bin").c_str(), TRUE);
+  g_log_set_writer_func(count_messages, nullptr, nullptr);
   gst_init(&argc, &argv);
   // The SDK's converter, where the host has the SDK's plugins beside GStreamer's own.
   gst_registry_scan_path(gst_registry_get(), "/opt/nvidia/deepstream/deepstream/lib/gst-plugins");
@@ -1595,22 +1987,33 @@ int main(int argc, char* argv[]) {
 
   // First, while the preview's own elements are not registered: nothing asked for, and a channel that
   // cannot be made.
-  nothing_asked(games);
-  attachment_fails(games);
+  // Each case runs without a warning or a critical message of GLib's.
+  const auto quietly = [](const char* name, const std::function<void()>& run) {
+    const int before = glib_messages.load();
+    run();
+    std::string said;
+    expect(quiet_since(before, &said), std::string(name) + ": no warning and no critical message of GLib's: " + said);
+  };
+  quietly("nothing asked", [&] { nothing_asked(games); });
+  quietly("an attachment fails", [&] { attachment_fails(games); });
   if (!hm::gpu_preview::register_elements()) {
     std::cerr << "FAILED: the preview's elements cannot be registered\n";
     return 1;
   }
-  program_and_tracked_stitched(games, /*realtime=*/false);
-  program_and_tracked_stitched(games, /*realtime=*/true);
-  the_rate_limit(games);
-  untracked_stitched(games);
-  cameras(games);
-  cameras_alone(games);
-  refusals(games);
-  older_renderer(games);
-  capture_sinks(games);
-  windows_without_a_display(games);
+  quietly("Program and tracked Stitched", [&] { program_and_tracked_stitched(games, /*realtime=*/false); });
+  quietly(
+      "Program and tracked Stitched, normal speed", [&] { program_and_tracked_stitched(games, /*realtime=*/true); });
+  quietly("paced", [&] { paced(games); });
+  quietly("the rate limit", [&] { the_rate_limit(games); });
+  quietly("gates apart", [&] { gates_apart(games); });
+  quietly("untracked Stitched", [&] { untracked_stitched(games); });
+  quietly("cameras", [&] { cameras(games); });
+  quietly("cameras alone", [&] { cameras_alone(games); });
+  quietly("refusals", [&] { refusals(games); });
+  quietly("the older renderer", [&] { older_renderer(games); });
+  quietly("the capture's sinks", [&] { capture_sinks(games); });
+  quietly("windows without a display", [&] { windows_without_a_display(games); });
+  quietly("the older renderer's windows", [&] { older_renderer_windows(games); });
 
   g_set_print_handler(nullptr);
   g_set_printerr_handler(nullptr);
