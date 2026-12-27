@@ -1911,7 +1911,8 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
   // a 2:00, from which it is keyed down, read once. Where the 1:00 is then read once before the count goes unread
   // whole, it is a value the clock was set to since that reset, and the count from it ended period 1 unseen as
   // above. Where the 1:00 is seen standing, the clock was set as far as the readings show: the period in hand goes
-  // on through the count, and what is played after it ends as period 1, whatever the board names by then.
+  // on through the count, and with period 2's digit unread through its first stretch, as above, what is played
+  // after that stretch ends as period 1.
   struct Keyed {
     const char* what;
     int64_t first_ms;
@@ -2011,15 +2012,19 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
     Equal(ends[0].id, "period-end:2", "it ends as itself" + which);
     Equal(PlaySeconds(events), 100.0 + 60.0 + 165.0, "with its play after its first whistle" + which);
   }
-  // Any lower value read after readings that went unread answers for the reset, whatever the clock is read lower
-  // from and by how much. The period's own clock is put right while nothing is read and seen standing there, and
-  // then twice read lower with readings unread before each: once, and then standing at a whistle. From a 4:30, no
-  // whole minute, play takes it to 3:40 in 50 s and to 3:00 in 40 s more. From a 4:00 the scorer keys it down to
-  // 3:00 and to 2:00, 15 s apart, which is more than that time accounts for. The first fall is from a value seen
-  // standing and ends nothing, and nothing of the reset is left after it: the second, from a value read once, ends
-  // nothing either. The period in hand is played out in three stretches with its digit unread through two of them
-  // or through all three. The first, right after the unread readings, is no play, and the two after its whistle
-  // are the period's, with its end.
+  // Any lower value read after readings that went unread clears the state, whatever the clock is read lower from
+  // and by how much: the clock no longer shows what the reset left it at. The period's own clock is put right while
+  // nothing is read and seen standing there, and then twice read lower with readings unread before each: once, and
+  // then standing at a whistle. From a 4:30, no whole minute, play takes it to 3:40 in 50 s and to 3:00 in 40 s
+  // more. From a 4:00 the scorer keys it down to 3:00 and to 2:00, 15 s apart, which is more than that time
+  // accounts for. The first fall is from a value seen standing and ends nothing, and it clears the state: the
+  // second, from a value read once, is no count read once and ends nothing either. The reset itself is answered
+  // for only by play that is read, so the whistle's whole minute, seen standing, is one the clock was set back to:
+  // the stretch from it, which the board names no period for, starts none and leaves the period in hand, as a
+  // count from a minute seen standing does. The period is played out in three stretches with its digit unread
+  // through two of them or through all three, and the two after that first one are its play, with its end. From a
+  // whistle at no whole minute the first stretch would end the period unseen, as unnamed play after any reset
+  // that went unread does: a limit.
   struct Lower {
     const char* what;
     int64_t right_ms; // What the reset leaves the clock at.
@@ -2066,10 +2071,7 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
       const auto ends = Of(events, "period-end");
       Equal(ends.size(), size_t(1), "and the period in hand ends once after it" + which);
       Equal(ends[0].id, "period-end:1", "as itself" + which);
-      Equal(
-          PlaySeconds(events),
-          100.0 + 2 * lower.stretch,
-          "with its play after the whistle that follows the unread readings" + which);
+      Equal(PlaySeconds(events), 100.0 + 2 * lower.stretch, "with the play of its second and third stretch" + which);
     }
   }
   // Only a reset that went unread is one. A clock put right with every reading there is none, to more or to less,
@@ -2124,10 +2126,7 @@ void PlayAfterUnreadReadingsIsThePeriodsTheBoardNames() {
       const auto ends = Of(events, "period-end");
       Equal(ends.size(), size_t(1), "and the period in hand ends once after it" + which);
       Equal(ends[0].id, "period-end:1", "as itself" + which);
-      Equal(
-          PlaySeconds(events),
-          100.0 + 60.0 + 60.0,
-          "with its play after the whistle that follows the unread readings" + which);
+      Equal(PlaySeconds(events), 100.0 + 60.0 + 60.0, "with the play of its second and third stretch" + which);
     }
   }
   // The same count where it was a timeout's: the clock is set back to what period 1 had left, and the board
