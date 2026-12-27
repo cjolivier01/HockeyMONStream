@@ -7245,22 +7245,26 @@ it is as fast is the reference run and the start-up's times.
   the run when the sampler has every frame, the publication at the end and a
   verification that passes do at the head what they do at the base.
 - *The reference run*, RTX 4090, base and head launched in turn, the side
-  that goes first changing every round, each run with the device's other
-  processes read at its start and its end. Standard profile, three pairs,
-  none spoiled: 77.298 frames a second at the base and 77.313 at the head by
-  the medians, the head less the base by pair +0.01%, +0.04% and +0.06%; the
-  application's CPU seconds 40.0 and 40.0 by the medians; peak device memory
-  7,216 MiB above the level before at both sides in every run; and the
-  script's `compare` holds. The stage `models` in those six launches was
-  171.6 to 178.2 ms at the base and 175.7 to 187.4 ms at the head, the
-  head's 4.1 to 9.2 ms longer in each pair; over the sessions' 49 pairs
-  above it was the longer in 23 and the shorter in 26. **The low profile's
-  three pairs are still to run**: their hold waits for the GPU's lock, and
-  this bullet gets their numbers when it has run.
+  that goes first changing every round, three pairs a profile, each run with
+  the device's other processes read at its start and its end: no pair was
+  spoiled. Standard profile: 77.298 frames a second at the base and 77.313
+  at the head by the medians, the head less the base by pair +0.01%, +0.04%
+  and +0.06%; the application's CPU seconds 40.0 and 40.0 by the medians;
+  peak device memory 7,216 MiB above the level before at both sides in every
+  run. Low profile: 68.795 frames a second and 68.805, the head less the
+  base by pair +0.01%, +0.18% and -0.03%; CPU seconds 41.7 and 41.6; peak
+  device memory 4,876 MiB above the level before at both sides in every run.
+  The script's `compare` holds in both profiles. The stage `models` in those
+  twelve launches was 171.0 to 194.3 ms at the base and 170.3 to 187.4 ms at
+  the head: the head's was longer in five of the six pairs, by 4.1 to 9.2
+  ms, and shorter in one by 24.0. Over the 49 launches a side of the
+  sessions above it is one distribution at both sides: lowest 166.3 and
+  163.5 ms, first quartile 176.0 and 176.1, median 181.8 and 182.0.
 - *The lifecycle test.* `pipeline_stitching_calibration_lifecycle_test`, the
   manual GPU test on the unit's path, which launches the built application
   through calibration and the preparation of its models in each pass:
-  **still to run**, at base and head, in the hold after the reference run's.
+  **still to run**, at base and head, in one hold that waits for the GPU's
+  lock.
 - *The Jetson*, natively, `f8aa9b789` against `cf4186c55`. Built: 9,144 of
   the base's 9,252 outputs are the same bytes at the head, 108 differ and 46
   are new, by kind and by path the 108 and the 46 of x86-64;
