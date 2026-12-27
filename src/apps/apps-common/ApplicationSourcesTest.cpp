@@ -11,8 +11,9 @@
 // they, make elements: a pipeline that is never started, with two sources in it. The restart it
 // hands to the main loop is reset_source_pipeline(), which the source bin defines and this
 // program does not link: the test defines it, sees which source would be started again, and
-// resets nothing. Those cases end the test if they have not finished in a minute, since a walk
-// that does not end cannot be stopped from outside it.
+// resets nothing. Those cases end the test if they have not finished in half a minute, which is
+// half of what the rule's size allows the whole test, since a walk that does not end cannot be
+// stopped from outside it.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
@@ -381,7 +382,7 @@ class Deadline {
 // read, and the restart.
 void CheckRecoverFromError() {
   gst_init(nullptr, nullptr);
-  const Deadline deadline(std::chrono::seconds(60), "RecoverFromError's cases: a walk up an element's parents");
+  const Deadline deadline(std::chrono::seconds(30), "RecoverFromError's cases: a walk up an element's parents");
   const GPrintFunc earlier = g_set_printerr_handler(Capture);
   {
     const Sources made;
