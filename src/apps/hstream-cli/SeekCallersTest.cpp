@@ -10,6 +10,7 @@
 // reads those members.
 //
 // No pipeline here has a source or plays a picture: the pipelines are empty, or hold one stand-in.
+#include <sys/wait.h>
 #include <unistd.h>
 #include "gst-nvevent.h"
 #include "hstream/src/libs/common/Status.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -36,6 +38,8 @@ using Clock = std::chrono::steady_clock;
 struct Side {
   // The step that answers FALSE; none where empty.
   std::string fails;
+  // The step that does not return; none where empty.
+  std::string hangs;
   gboolean exact_pair = FALSE;
   gboolean has_playlist = FALSE;
   gboolean offsets_configured = FALSE;
@@ -160,8 +164,9 @@ void stream_recorder_class_init(StreamRecorderClass* type) {
 }
 void stream_recorder_init(StreamRecorder*) {}
 
-// An element that cannot be paused while told so.
+// An element that cannot be paused while told so, and one whose pause does not return while told so.
 bool refuses_pause = false;
+bool hangs_at_pause = false;
 struct NeverPauses {
   GstElement parent;
 };
@@ -172,6 +177,8 @@ G_DEFINE_TYPE(NeverPauses, never_pauses, GST_TYPE_ELEMENT)
 GstStateChangeReturn never_pauses_change_state(GstElement* element, GstStateChange transition) {
   if (refuses_pause && transition == GST_STATE_CHANGE_PLAYING_TO_PAUSED)
     return GST_STATE_CHANGE_FAILURE;
+  while (hangs_at_pause && transition == GST_STATE_CHANGE_PLAYING_TO_PAUSED)
+    pause();
   return GST_ELEMENT_CLASS(never_pauses_parent_class)->change_state(element, transition);
 }
 void never_pauses_class_init(NeverPausesClass* type) {
@@ -207,6 +214,8 @@ void SeekFlush(NvDsSrcParentBin* sources, const SeekRecord& record) {
 
 gboolean SeekStop(NvDsSrcParentBin* sources) {
   const gboolean stopped = Step("SeekStop", sources);
+  while (side.hangs == "SeekStop")
+    pause();
   seen.at_stop = State(seen.pipeline);
   return stopped;
 }
@@ -569,6 +578,60 @@ struct PipelineSeekStepsTestAccess {
     }
   }
 
+  // stop_sources_for_seek under the teardown watchdog: a pause of the pipeline that does not return, and
+  // a stop of the sources that does not return, each end the process with the watchdog's status within its
+  // budget, here a second. Each is tried in a child process, which makes its own scene and never returns
+  // into the cases; the parent only waits for it.
+  static void Watchdog() {
+    for (const bool at_pause : {true, false}) {
+      const char* what = at_pause ? "A pause of the pipeline" : "A stop of the sources";
+      const pid_t child = fork();
+      Check(child >= 0, "Cannot start a process for the watchdog's case");
+      if (child == 0) {
+        int status = 3;
+        try {
+          if (g_setenv("HM_SHUTDOWN_WATCHDOG_SECONDS", "1", TRUE)) {
+            Scene scene;
+            if (at_pause) {
+              GstElement* stuck = GST_ELEMENT(g_object_new(never_pauses_get_type(), nullptr));
+              gst_element_set_state(scene.app->pipeline.pipeline, GST_STATE_NULL);
+              gst_bin_add(GST_BIN(scene.app->pipeline.pipeline), stuck);
+              if (gst_element_set_state(scene.app->pipeline.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS) {
+                hangs_at_pause = true;
+                stop_sources_for_seek(scene.app.get());
+                status = 0;
+              }
+            } else {
+              side.hangs = "SeekStop";
+              stop_sources_for_seek(scene.app.get());
+              status = 0;
+            }
+          }
+        } catch (...) {
+        }
+        // The stop came back, or the scene could not be made: nothing ended the process.
+        _exit(status);
+      }
+      const auto deadline = Clock::now() + std::chrono::seconds(10);
+      int status = 0;
+      bool ended = false;
+      while (!ended && Clock::now() < deadline) {
+        ended = waitpid(child, &status, WNOHANG) == child;
+        if (!ended)
+          g_usleep(10 * 1000);
+      }
+      if (!ended) {
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+      }
+      // 70 is the watchdog's own exit status (ShutdownWatchdog.cpp).
+      Check(
+          ended && WIFEXITED(status) && WEXITSTATUS(status) == 70,
+          std::string(what) + " that does not return was not ended by the teardown watchdog: " +
+              (ended ? "the process ended with wait status " + std::to_string(status) : "it ran for ten seconds"));
+    }
+  }
+
   // The application's own test hooks stand where they stood among the steps.
   static void Hooks() {
     {
@@ -786,6 +849,8 @@ int main() {
     }
   };
   using Cases = PipelineSeekStepsTestAccess;
+  // First, while this process has made no pipeline of its own: the case starts processes.
+  run("the teardown watchdog", Cases::Watchdog);
   run("the order of the steps", Cases::Order);
   run("the tracker's streams", Cases::Tracker);
   run("a step that fails", Cases::Failures);

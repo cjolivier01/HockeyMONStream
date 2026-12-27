@@ -5,8 +5,8 @@
 // bin that feeds pictures, bins that also feed a source's sound through the two ghost pads the source
 // bin makes for it, and pads that stand for what the sources feed and keep every event they are sent.
 // The two that make sources and configure them run over the bin deepstream_source_bin.cpp makes for
-// a playlist of two chapters. Nothing is decoded and no device is opened: no source is ever started
-// past READY, and the one that goes there is a stand-in.
+// a playlist of two chapters. Nothing is decoded: no source is ever started past READY, and the one that
+// goes there is a stand-in. CUDA starts in this process all the same and opens a GPU's files where they are.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
