@@ -2094,6 +2094,13 @@ CameraExperimentDialog::CameraExperimentDialog(
   splitter->addWidget(right);
   splitter->setStretchFactor(0, 3);
   splitter->setStretchFactor(1, 1);
+  // One rule for a wider dialog, from the moment it opens: the two panes keep the shares they open
+  // with, 1,024 px of preview to the controls' 390 px in the 1,440 px dialog, and the controls
+  // never go under their minimum. A splitter that was never given sizes weighs its panes by size
+  // hint times stretch factor, which gave a newly opened dialog's first widening wholly to the
+  // preview; after the preview had been maximized and restored, or the handle dragged, it weighed
+  // them by their widths. Stream Studio's dialog has the same shares.
+  splitter->setSizes({1024, 390});
   root->addWidget(splitter, 1);
   s.provenance = new QLabel("Historical state has not been prepared.");
   s.provenance->setObjectName("experimentProvenance");
