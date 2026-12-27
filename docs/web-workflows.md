@@ -419,6 +419,17 @@ Its frozen finalizer run ID owns the existing manifest, runtime directory and
 publication transaction. Supervisor arguments, including the reserved signaling
 port and private preview run ID, pass through to the CLI unchanged. The bridge
 reads `work/game/runs/<native-id>/pipeline.log` while the finalizer owns stdout.
+The finalizer synchronizes that log every twentieth of a second while its job
+runs. The bridge can be on another NFS client, and what the pipeline writes is
+on the file server only once something has made the compute host write the
+file out; left to the runtime worker's storage pass, that came a second and
+more later. The pipeline's own writes stay buffered. Opened with `O_DSYNC`, as
+the worker opens a task's log, the log reached the other computer within
+milliseconds, but every write then waited on the thread that printed it, and
+a pipeline prints from its main thread: the 512 writes of a Program session
+with twelve Pauses and Resumes took that thread 2.1 s over NFS, up to 95 ms
+each, and 1 to 60 s when they were made again on a local disk that other
+programs were writing to.
 Stop asks whether to publish partial video/telemetry. The default and Escape
 cancel publication; only an explicit Publish choice drains completed files into
 exact native receipts. Qt sends cancellation for internal Stop/restart too, and

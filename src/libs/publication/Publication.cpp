@@ -9,6 +9,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
@@ -234,6 +235,8 @@ void snapshot_tree(const fs::path& root, YAML::Node entries, const std::set<std:
 }
 volatile sig_atomic_t interrupted = 0;
 volatile sig_atomic_t child_pid = 0;
+// How often a job's log is synchronized while the job runs, in milliseconds.
+constexpr long kJobLogSyncMs = 50;
 void forward_signal(int signal) {
   interrupted = signal;
   const pid_t pid = child_pid;
@@ -263,6 +266,11 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
     fail("Missing child command");
   if (interrupted)
     fail("Job interrupted");
+  // The log becomes the child's standard output and error, and a live reader of it can be on another NFS client:
+  // the web's supervisor takes a managed run's session record and every acknowledgment from it, against deadlines
+  // of seconds. What the child writes reaches the file server only when something makes this computer write the
+  // file out, so this process does that while it waits for the child (below). The log is not opened with O_DSYNC:
+  // a pipeline prints from its main thread, and each line would then wait for the file server or the disk there.
   Fd output(log.empty() ? -1 : ::open(log.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600));
   if (!log.empty())
     check(output.value >= 0, "Cannot open job log");
@@ -292,9 +300,25 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
   if (interrupted)
     ::kill(-pid, interrupted);
   int status = 0;
-  while (::waitpid(pid, &status, 0) < 0)
-    if (errno != EINTR)
-      fail("Cannot wait for child process");
+  for (;;) {
+    // With a log, the wait is a look every kJobLogSyncMs: between two looks this process synchronizes the log, so
+    // that what the child has written is on the file server within that time and one write-out, whatever the
+    // child's own writes cost it. A failed synchronization is not the job's failure; the next look tries again.
+    const pid_t ended = ::waitpid(pid, &status, output.value >= 0 ? WNOHANG : 0);
+    if (ended == pid)
+      break;
+    if (ended < 0) {
+      if (errno != EINTR)
+        fail("Cannot wait for child process");
+      continue;
+    }
+    (void)::fdatasync(output.value);
+    const timespec pause{0, kJobLogSyncMs * 1000000L};
+    (void)::nanosleep(&pause, nullptr);
+  }
+  // The child's last lines.
+  if (output.value >= 0)
+    (void)::fdatasync(output.value);
   child_pid = 0;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
