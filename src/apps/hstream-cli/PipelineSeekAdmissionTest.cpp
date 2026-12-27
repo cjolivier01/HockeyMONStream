@@ -8,8 +8,14 @@
 #include <sys/select.h>
 #include <cerrno>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 void Check(bool value, const char* message) {
@@ -122,6 +128,138 @@ struct PipelineSeekAdmissionTestAccess {
     unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
     unsetenv("HM_GAME_DIR");
     std::filesystem::remove_all(game);
+  }
+
+  // The stage's look for a stop request, as createMainLoop sets it up. The library looks on a thread of its
+  // own, and what that thread finds it may only hand to the stage's loop: the thread that runs the loop makes
+  // the control timer's check, at the loop's first turn if the stop was found before the loop ran. The stages
+  // here have no pipeline. createMainLoop makes the loop, the timer and the watch, and the test runs the loop
+  // or ends the stage.
+  void CheckStopObserver() {
+    namespace op = hm::game_operation;
+    // A game this process owns and is authorized for, as a pipeline that claimed it is.
+    struct Game {
+      std::filesystem::path path;
+      op::Owner owner;
+      explicit Game(const std::string& name)
+          : path(std::filesystem::temp_directory_path() / ("pipeline-stop-" + name + "-" + std::to_string(getpid()))),
+            owner(op::LocalOwner("pipeline", "stop-" + name, "stop-" + name + "-token")) {
+        std::filesystem::create_directories(path);
+        auto lock = op::Lock::Acquire(path);
+        Check(lock.ok() && (*lock)->Claim(owner).ok(), "Claim the stop observer's game");
+        op::RegisterAuthorization(path, owner.token);
+      }
+      ~Game() {
+        op::ForgetAuthorization(path, owner.token);
+        std::filesystem::remove_all(path);
+      }
+      bool RequestStop() const {
+        auto lock = op::Lock::Acquire(path);
+        return lock.ok() && (*lock)->RequestCancel(owner.token, owner.revision).ok();
+      }
+    };
+    // Whether the watch's thread has found the stop. While a watch has a thread this reads its answer only.
+    const auto found = [] {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (!op::CancellationObserved() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      return op::CancellationObserved();
+    };
+    // Runs the stage's loop. False if nothing of the stage ended it within twenty seconds.
+    const auto ends = [](PipelineApplication& stage) {
+      struct Guard {
+        GMainLoop* loop;
+        bool fired;
+      } guard{stage.main_loop_, false};
+      const guint source = g_timeout_add_seconds(
+          20,
+          [](gpointer data) -> gboolean {
+            auto* guard = static_cast<Guard*>(data);
+            guard->fired = true;
+            g_main_loop_quit(guard->loop);
+            return G_SOURCE_REMOVE;
+          },
+          &guard);
+      g_main_loop_run(stage.main_loop_);
+      if (!guard.fired)
+        g_source_remove(source);
+      return !guard.fired;
+    };
+
+    // A stop recorded before the stage's loop runs: during a model pause, or between createMainLoop's return
+    // and the loop's first turn. The watch's first look finds it at once. Nothing of the application may
+    // change then: the main thread is in the pause, where an interrupt that a signal left must still be there
+    // for the pause's own check, and a quit asked of a loop that is not running yet is lost. The second time
+    // round such an interrupt is pending beside the stop.
+    for (const bool interrupted : {false, true}) {
+      Game game(interrupted ? "interrupt" : "before");
+      Check(game.RequestStop(), "Record a stop before the stage's loop runs");
+      PipelineApplication stage;
+      std::vector<std::shared_ptr<HmApp>> contexts;
+      std::map<int, guintptr> windows;
+      // The stage's cleanup runs when this goes out of scope, before the application does.
+      CleanupStack cleanup;
+      if (interrupted)
+        stage.cintr_ = TRUE;
+      Check(stage.createMainLoop(contexts, windows, cleanup).ok(), "A stage without a pipeline did not make its loop");
+      Check(found(), "The watch did not find a stop recorded before the stage's loop ran");
+      // Stopping the watch waits for its look, and for what it does on finding a stop.
+      op::StopCancellationWatch();
+      Check(
+          !stage.quit_ && !stage.player_scan_interrupted_ && (stage.cintr_ != 0) == interrupted,
+          "The watch's thread acted on a stop it found before the stage's loop ran");
+      // True as well once the control timer is due, 0.4 s after the stage began: a watch that asked nothing
+      // would pass here on a computer that slow, and on no other.
+      Check(g_main_context_pending(nullptr), "The watch did not ask the stage's loop to act on the stop");
+      Check(ends(stage), "A stop found before the stage's loop ran did not end the loop");
+      Check(
+          stage.quit_ && stage.was_interrupted() && !stage.cintr_,
+          "The loop that a stop ended did not leave the stage stopped and interrupted");
+    }
+
+    // A stop recorded while the loop runs: the watch finds it at its next look and the loop ends.
+    {
+      Game game("during");
+      PipelineApplication stage;
+      std::vector<std::shared_ptr<HmApp>> contexts;
+      std::map<int, guintptr> windows;
+      CleanupStack cleanup;
+      Check(stage.createMainLoop(contexts, windows, cleanup).ok(), "A stage without a pipeline did not make its loop");
+      struct Request {
+        const Game* game;
+        bool recorded;
+      } request{&game, false};
+      g_idle_add(
+          [](gpointer data) -> gboolean {
+            auto* request = static_cast<Request*>(data);
+            request->recorded = request->game->RequestStop();
+            return G_SOURCE_REMOVE;
+          },
+          &request);
+      Check(ends(stage), "A stop recorded while the stage's loop ran did not end the loop");
+      Check(
+          request.recorded && stage.quit_ && stage.was_interrupted(),
+          "The loop ended without the stop that was recorded while it ran");
+    }
+
+    // A stage that ends before its loop ran. The check the watch asked for goes with the stage: the next
+    // stage's loop must not make it, and here nothing may make it once the stage's cleanup has run.
+    {
+      Game game("ended");
+      Check(game.RequestStop(), "Record a stop for a stage that ends before its loop runs");
+      PipelineApplication stage;
+      std::vector<std::shared_ptr<HmApp>> contexts;
+      std::map<int, guintptr> windows;
+      {
+        CleanupStack cleanup;
+        Check(
+            stage.createMainLoop(contexts, windows, cleanup).ok(), "A stage without a pipeline did not make its loop");
+        Check(found(), "The watch did not find a stop recorded before the stage ended");
+      }
+      while (g_main_context_iteration(nullptr, FALSE)) {
+      }
+      Check(!stage.quit_ && !stage.was_interrupted(), "A check that no loop made outlived its stage");
+    }
   }
 
   // A Stop can still arrive while the process exits, after its application is gone.
@@ -361,6 +499,7 @@ struct PipelineSeekAdmissionTestAccess {
   void Run() {
     CheckTimedRun();
     CheckOwnershipCancellation();
+    CheckStopObserver();
     CheckInterruptAfterDestruction();
     CheckInterruptedInputPoll();
     CheckSamplerStopsRun();

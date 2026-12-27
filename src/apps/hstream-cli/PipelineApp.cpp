@@ -2491,16 +2491,26 @@ absl::Status PipelineApplication::createMainLoop(
   });
   // The look at the game's operation record is a dozen file calls on the
   // game's file system, and this loop's thread sends every frame's metadata
-  // to the page. The library makes the look on a thread of its own; the timer
-  // above reads its answer, and the watch runs the timer's check on this loop
-  // when it first has one, so that a stop is acted on as soon as it was.
+  // to the page. The library makes the look on a thread of its own, and the
+  // timer above reads its answer. When a look first finds a stop, that thread
+  // does one thing: it attaches the timer's check to this stage's context.
+  // Only the thread that runs the loop makes the check: at once while the
+  // loop runs, and at the loop's first turn when the stop was found before
+  // the loop ran, where the timer's first turn made it. (g_main_context_invoke
+  // is not that: while no thread runs the loop it makes the call on the
+  // calling thread, beside this one, and a loop that is not running yet loses
+  // the quit.) A check that no loop made is removed with the stage, once the
+  // watch has stopped: the cleanup pushed after this one stops it.
+  static char stop_check; // names that check among the context's sources
+  cleanup_stack.push([] { g_idle_remove_by_data(&stop_check); });
   hm::game_operation::StartCancellationWatch([] {
-    g_main_context_invoke(
-        nullptr,
+    g_idle_add_full(
+        G_PRIORITY_DEFAULT,
         [](gpointer) -> gboolean {
           (void)check_for_interrupt_static(nullptr);
           return G_SOURCE_REMOVE;
         },
+        &stop_check,
         nullptr);
   });
   cleanup_stack.push([] { hm::game_operation::StopCancellationWatch(); });
