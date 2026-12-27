@@ -1104,8 +1104,9 @@ py_test(
 # with implementation_deps, which hands a dependent their objects and no
 # directory. Only the 34 sources that moved into the parts are compiled by
 # another action, against what a part depends on. The parts keep the library's
-# options word for word. A source of NVIDIA's sides that left
-# deepstream_dsfieldmask.cpp later is compiled by that file's command line.
+# options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
+# later is compiled by the library's command line, and one that left
+# deepstream_dsfieldmask.cpp by that file's command line.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1172,6 +1173,9 @@ APPS_COMMON_NVIDIA = [
     "deepstream_hm_bin_helpers.h",
     "deepstream_hmaudio_bin.cpp",
     "deepstream_primary_gie_bin.cpp",
+    # A seek: the nine functions that replace the source bin under the
+    # application's seek, and the sinks a seek may run under.
+    "deepstream_seek.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
     "deepstream_tracker_bin.cpp",
@@ -1387,9 +1391,10 @@ cc_library(
 )
 
 # A program links one side. NVIDIA's programs get this one from
-# :deepstream_apps_common, which names it last, behind the library's own
-# dependencies: it hands a dependent one header and no directory. It reads the
-# members of the source bin that deepstream_source_bin.cpp fills.
+# :deepstream_apps_common, which names it behind the library's own
+# dependencies and before the factory table's side: it hands a dependent one
+# header and no directory. It reads the members of the source bin that
+# deepstream_source_bin.cpp fills.
 cc_library(
     name = "deepstream_application_sources",
     tags = ["nvidia-only"],
@@ -1570,6 +1575,22 @@ cc_test(
     srcs = ["UriPlaylistFrameBarrierTest.cpp"],
     size = "medium",
     deps = cuda_dependencies("uri_playlist_frame_barrier_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
+)
+
+# NVIDIA's side of a seek (deepstream_seek.cpp): the nine functions that
+# replace the sources, over source bins the test builds from GStreamer's own
+# elements and over the bin the builder makes for a playlist, and the sinks a
+# seek may run under. Nothing is decoded and no source is started.
+cc_test(
+    name = "seek_steps_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SeekStepsTest.cpp"],
+    deps = cuda_dependencies("seek_steps_test", [
         ":deepstream_apps_common",
         "@gstreamer",
     ], testonly = True),

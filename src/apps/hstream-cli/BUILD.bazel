@@ -904,6 +904,20 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The application's seek with a side of the sources seam and of the sinks' admission that the test defines:
+# the order of the nine steps and the application's own work between them, where a failed step ends the
+# seek, and the places that ask the seam where they read the source bin. Its pipelines are empty.
+cc_test(
+    name = "seek_callers_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["SeekCallersTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # BrowserSession.h alone: the browser session as the application's own files hold it, with the libraries its
 # includes come from and nothing of a backend. Both backends build and run it.
 cc_test(
@@ -1174,7 +1188,7 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
-# The eleven functions of the three files that ask the sources seam hand the source bin on and read no
+# The functions of the three files that ask the sources seam hand the source bin on and read no
 # member of it, and each asks what the test's table says. On NVIDIA a function that read the member again
 # would launch as it did, since the seam's side reads that member, so this reads the sources.
 py_test(

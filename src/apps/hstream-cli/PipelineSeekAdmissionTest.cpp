@@ -415,6 +415,35 @@ struct PipelineSeekAdmissionTestAccess {
     application.web_preview_run_id_ = "01234567-89ab-cdef-0123-456789abcdef";
     Check(Admitted(), "Calibration admission did not recover after rejected states");
 
+    // Without a browser's session a seek runs under the sinks that draw on a display, and under no other.
+    application.web_preview_run_id_.clear();
+    const std::pair<NvDsSinkType, bool> kinds[] = {
+        {NV_DS_SINK_FAKE, false},
+#if defined(IS_TEGRA)
+        {NV_DS_SINK_RENDER_3D, true},
+#else
+        {NV_DS_SINK_RENDER_EGL, true},
+#endif
+        {NV_DS_SINK_RENDER_DRM, true},
+        {NV_DS_SINK_WEBRTC, false},
+        {NV_DS_SINK_ENCODE_FILE, false},
+    };
+    for (const auto& [type, draws] : kinds) {
+      application.enabled_sink_types_ = {{type}};
+      context->config.sink_bin_sub_bin_config[0].type = type;
+      Check(
+          Admitted() == draws,
+          draws ? "A sink that draws refused a seek" : "A sink that does not draw admitted a seek");
+    }
+    // A requested sink that draws does not admit a seek beside an enabled one that does not.
+    application.enabled_sink_types_ = {{NV_DS_SINK_RENDER_DRM}};
+    context->config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_FAKE;
+    Check(!Admitted(), "An enabled discard sink admitted a seek");
+    application.enabled_sink_types_ = {{NV_DS_SINK_WEBRTC}};
+    context->config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_WEBRTC;
+    application.web_preview_run_id_ = "01234567-89ab-cdef-0123-456789abcdef";
+    Check(Admitted(), "A browser's session did not admit a seek again");
+
     application.stitch_frame_calibration_active_.store(true);
     output.clear();
     Check(!application.seek_runtime(1000000000, 7), "Seek during active calibration succeeded");
