@@ -66,6 +66,11 @@ use those copies under the terms they received.
   the sample's: the version the application prints, and a question to CUDA
   about the device. So it is built on the sample file `PipelineApp.cpp` is
   built on, opens with the same notice and is listed in the same table.
+- `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` holds the sample
+  application's optional features, which were split out of
+  `deepstream_app.cpp`. It is built on the file that source is built on,
+  the sample's `deepstream_app.c`, opens with the same notice, and is
+  listed in the same table.
 - `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` holds statements
   that were in `PipelineApp.cpp` too, and among them the sample's own
   windows: the X11 window the application makes for a render sink and the
@@ -178,6 +183,21 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
+Three more sources are built on those three files.
+`deepstream_dsexample.cpp`, one of the thirteen sources that are built on
+the file of their name, is built on `deepstream_dsexample.c`. The other two
+were each split out of the source that is built on the same file.
+`DeepStreamBackendIdentity.cpp` holds statements that were in
+`PipelineApp.cpp`, two passages of them the sample's, and its base is
+`deepstream_app_main.c`.
+`DeepStreamSampleFeatures.cpp` was split out of `deepstream_app.cpp` and
+holds the sample application's optional features that source had: the
+handling of the SDK's stream messages, the message converter and the
+broker's sink, the cloud-to-device messages, and what the application sets
+on `nvmultiurisrcbin` and tears down of smart record. Its base is
+`deepstream_app.c`. So two lines of the manifest name each of the three
+upstream files, with one hash for the file.
+
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
 `scripts/sync_deepstream_sources.py --check`, which a test runs in every
@@ -262,6 +282,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
 | `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/DeepStreamBackendIdentity.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
+| `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/deepstream_app.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/deepstream_app.h` | `src/apps/sample_apps/deepstream-app/deepstream_app.h` |

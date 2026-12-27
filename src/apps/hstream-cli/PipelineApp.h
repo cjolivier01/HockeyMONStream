@@ -30,13 +30,13 @@
 
 // Application and common headers.
 #include "ApplicationPreview.h"
+#include "BrowserSession.h"
 #include "Int8FrameSampler.h"
 #include "InterruptRoute.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
 #include "TerminalProgressUi.h"
-#include "WebPreviewSession.h"
 #include "WebRotationTransaction.h"
 #include "configurator.h"
 #include "deepstream_app.h"
@@ -375,7 +375,7 @@ class PipelineApplication {
   hm::preview::RouteOwner preview_routes_;
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;
-  std::unique_ptr<hm::preview::WebPreviewSession> web_preview_;
+  std::unique_ptr<hm::preview::BrowserSession> web_preview_;
   // The readings the play cropper posts in a run that keeps them (rink.scoreboard.readings.record). The
   // application holds them because a seek replaces the cropper, and writes them once when the run ends. Made
   // before the first graph and kept for the run: the cropper's thread appends to it.

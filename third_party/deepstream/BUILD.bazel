@@ -103,6 +103,7 @@ APPLICATION_FILES = [
     "//src/apps/apps-common:deepstream_tracker_bin.cpp",
     "//src/apps/hstream-cli:DeepStreamApplicationPreview.cpp",
     "//src/apps/hstream-cli:DeepStreamBackendIdentity.cpp",
+    "//src/apps/hstream-cli:DeepStreamSampleFeatures.cpp",
     "//src/apps/hstream-cli:PipelineApp.cpp",
     "//src/apps/hstream-cli:deepstream_app.cpp",
     "//src/apps/hstream-cli:deepstream_app.h",

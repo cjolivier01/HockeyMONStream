@@ -2,6 +2,7 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
+#include "src/apps/hstream-cli/WebPreviewSession.h"
 
 #include <signal.h>
 #include <sys/select.h>
@@ -77,9 +78,10 @@ struct PipelineSeekAdmissionTestAccess {
     const auto options = hm::preview::ReadWebPreviewOptions(YAML::LoadFile("configs/baseline.yaml"));
     Check(options.ok(), "Invalid baseline preview options");
     // Admission needs an owned session, not an encoder, socket or GPU graph.
-    application.web_preview_.reset(new hm::preview::WebPreviewSession(*context, *options));
+    auto* session = new hm::preview::WebPreviewSession(*context, *options);
+    application.web_preview_.reset(session);
     application.inspector_topology_generation_ = 1;
-    application.web_preview_->routes_.bind_session({application.web_preview_run_id_, 0, 1});
+    session->routes_.bind_session({application.web_preview_run_id_, 0, 1});
   }
 
   bool Admitted() const {
