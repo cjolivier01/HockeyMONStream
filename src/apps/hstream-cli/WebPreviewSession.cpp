@@ -743,4 +743,14 @@ std::string WebPreviewSession::Command(const RouteOwner::Request& request) {
 std::string WebPreviewSession::MutationBlockReason() const {
   return stopped_ ? "preview-stopped" : WebPreviewMutationBlockReason(app_.pipeline.pipeline);
 }
+
+// NVIDIA's side of BrowserSession.h's factory: the session is the class above.
+absl::StatusOr<std::unique_ptr<BrowserSession>> PrepareBrowserSession(
+    AppCtx& app,
+    const YAML::Node& resolved,
+    RouteOwner::Session identity,
+    const std::string& retained_selection,
+    const std::string& game_dir) {
+  return WebPreviewSession::Prepare(app, resolved, std::move(identity), retained_selection, game_dir);
+}
 } // namespace hm::preview

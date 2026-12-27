@@ -2128,7 +2128,7 @@ absl::Status PipelineApplication::prepare_web_preview(HmApp& app) {
   }
   HM_ASSIGN_OR_RETURN(
       web_preview_,
-      hm::preview::WebPreviewSession::Prepare(
+      hm::preview::PrepareBrowserSession(
           app,
           app.configurator().config(),
           {web_preview_run_id_, static_cast<int>(current_stage_), inspector_topology_generation_ + 1},
