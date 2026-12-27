@@ -60,6 +60,8 @@ void ScoreboardBoxCanvas::setRegistrationOffset(QPoint offset) {
 }
 void ScoreboardBoxCanvas::cancelGesture() {
   gesture_.reset();
+  if (panFrom_)
+    setCursor(pan ? Qt::OpenHandCursor : Qt::ArrowCursor);
   panFrom_.reset();
   last_hits_.clear();
   update();
@@ -245,6 +247,7 @@ void ScoreboardBoxCanvas::mousePressEvent(QMouseEvent* e) {
   if (board.isNull() || reference.isEmpty())
     return;
   if (e->button() == Qt::MiddleButton || (pan && e->button() == Qt::LeftButton)) {
+    setFocus(Qt::MouseFocusReason);
     cancelGesture();
     panFrom_ = e->position();
     setCursor(Qt::ClosedHandCursor);
@@ -402,13 +405,13 @@ void ScoreboardBoxCanvas::updateCursor(QPointF pos) {
     setCursor(Qt::ArrowCursor);
 }
 void ScoreboardBoxCanvas::keyPressEvent(QKeyEvent* e) {
-  if (e->key() == Qt::Key_Escape && gesture_) {
+  if (e->key() == Qt::Key_Escape && (gesture_ || panFrom_)) {
     cancelGesture();
     e->accept();
     return;
   }
   if (e->key() == Qt::Key_Delete && editable && !alignGame && selected_.index >= 0) {
-    if (group_.empty() && !gesture_ && !e->isAutoRepeat())
+    if (group_.empty() && !gesture_ && !panFrom_ && !e->isAutoRepeat())
       remove();
     e->accept();
     return;
@@ -420,7 +423,7 @@ void ScoreboardBoxCanvas::focusOutEvent(QFocusEvent* e) {
   QWidget::focusOutEvent(e);
 }
 bool ScoreboardBoxCanvas::event(QEvent* e) {
-  if ((gesture_ && e->type() == QEvent::UngrabMouse) || e->type() == QEvent::Hide ||
+  if (((gesture_ || panFrom_) && e->type() == QEvent::UngrabMouse) || e->type() == QEvent::Hide ||
       e->type() == QEvent::WindowDeactivate || e->type() == QEvent::Resize)
     cancelGesture();
   if (e->type() == QEvent::Resize)

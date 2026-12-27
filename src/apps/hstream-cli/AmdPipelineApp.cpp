@@ -1583,8 +1583,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // has no such half on either runner: it is the one application's, with its publication
   // (docs/gpu-backend-one-application-plan.md). The streaming runner's cropper posts each reading, and nothing
   // here takes them.
-  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
-      readings.ok() && !readings->profile.empty() && readings->record_timeline)
+  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values); readings.ok() &&
+      readings->record_timeline &&
+      (!readings->profile.empty() || (!archives.empty() && hm::scoreboard::PausedLayoutFrame::Requested())))
     g_printerr(
         "rink.scoreboard.readings.record is set, and the AMD launcher keeps no scoreboard timeline: the run "
         "publishes none.\n");

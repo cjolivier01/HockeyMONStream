@@ -2279,14 +2279,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       const auto owner = scoreboard::PausedLayoutFrame::From(cropper);
       if (!owner)
         return;
-      if (stitcher && !reading_stitcher) {
-        const auto corners = owner->EditedPanoramaCorners(generation);
-        if (!corners.empty()) {
-          reading_stitcher = stitcher;
-          set_reading_corners(corners);
-        }
+      const auto corners = owner->BeforeResume(generation);
+      if (stitcher && !reading_stitcher && !corners.empty()) {
+        reading_stitcher = stitcher;
+        set_reading_corners(corners);
       }
-      owner->BeforeResume(generation);
     });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {

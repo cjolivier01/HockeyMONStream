@@ -6503,14 +6503,11 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
           continue;
         if (const auto owner = hm::scoreboard::PausedLayoutFrame::From(
                 context->pipeline.common_elements.hmplaycropper_bin.playcropper)) {
-          if (!context->configurator().stitcher_leaves_scoreboard_untoned()) {
-            const auto corners = owner->EditedPanoramaCorners(generation);
-            if (!corners.empty()) {
-              context->configurator().enable_edited_scoreboard_readings();
-              give_stitcher_scoreboard_corners(context.get(), corners, true);
-            }
+          const auto corners = owner->BeforeResume(generation);
+          if (!corners.empty() && !context->configurator().stitcher_leaves_scoreboard_untoned()) {
+            context->configurator().enable_edited_scoreboard_readings();
+            give_stitcher_scoreboard_corners(context.get(), corners, true);
           }
-          owner->BeforeResume(generation);
         }
         if (!resume_pipeline(context.get())) {
           g_printerr("runtime process resume failed: paced pipeline did not restart\n");

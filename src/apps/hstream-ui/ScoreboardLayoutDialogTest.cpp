@@ -228,6 +228,11 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
   auto* pan = widget<QPushButton>(editor, "layoutPan");
   pan->click();
   const QPoint origin = canvas->rect().center();
+  mouse(canvas, QEvent::MouseButtonPress, origin);
+  key(canvas, Qt::Key_Delete);
+  key(canvas, Qt::Key_Escape);
+  check(editor.isVisible() && cell->count() == 2, "Keys during a pan deleted the selected box or closed the editor");
+  mouse(canvas, QEvent::MouseButtonRelease, origin);
   drag(canvas, origin, origin + QPoint(24, 0));
   pan->click();
   const auto zoomed = [&](int x, int y) { return origin + (point(x, y) - origin) * (1.25 * 1.25) + QPoint(24, 0); };

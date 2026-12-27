@@ -408,12 +408,20 @@ void PausedLayoutFrame::Observe(
   }
 }
 
-std::string PausedLayoutFrame::EditedPanoramaCorners(uint64_t generation) const {
-  if (!generation || published_pause_.load(std::memory_order_acquire) != generation)
+std::string PausedLayoutFrame::BeforeResume(uint64_t generation) {
+  if (!generation || !published_pause_.compare_exchange_strong(generation, 0))
     return {};
+  // Several pause/resume commands can run before the video worker gets its
+  // next frame. Only another save can supersede the pending edit.
   ReadingSettings saved{};
-  if (!saved.LoadEditorLayout(generation).value_or(false))
+  const auto edited = saved.LoadEditorLayout(generation);
+  if (!edited.ok()) {
+    g_printerr("Cannot read the saved scoreboard layout: %s\n", edited.status().ToString().c_str());
     return {};
+  }
+  if (!*edited)
+    return {};
+  editor_pause_.store(generation, std::memory_order_release);
   std::lock_guard lock(impl_->mutex);
   if (!impl_->source || std::string_view(impl_->source) != "stitched")
     return {};

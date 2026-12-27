@@ -862,7 +862,9 @@ reader reads, so a reader takes any file a run wrote. A line is at most
 65,536 bytes, for a run and for a reader alike.
 
 The AMD launcher keeps no timeline, on either of its runners, and says so in
-every launch that reads a board with the key on, as the baseline has it. That
+every launch that reads a board with the key on, as the baseline has it.
+With the key on it also warns when recording an archive with the layout
+editor available, even if the first layout is selected during playback. That
 half is the one application's; `docs/gpu-backend-one-application-plan.md` has
 its row.
 

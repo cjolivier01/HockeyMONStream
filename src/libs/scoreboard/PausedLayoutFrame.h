@@ -24,15 +24,11 @@ class PausedLayoutFrame {
   static bool Requested();
   // A private video worker can drain queued frames during a pause. Arm the
   // one-shot check only once the editor has finished, just before resuming.
-  void BeforeResume(uint64_t generation) {
-    if (generation && published_pause_.compare_exchange_strong(generation, 0))
-      editor_pause_.store(generation, std::memory_order_release);
-  }
+  // Returns the panorama corners for a run enabling its first reader.
+  std::string BeforeResume(uint64_t generation);
   uint64_t TakeEditorPause() {
     return editor_pause_.load(std::memory_order_acquire) ? editor_pause_.exchange(0) : 0;
   }
-  // For a run enabling its first reader, the exact panorama sampled for the edit.
-  std::string EditedPanoramaCorners(uint64_t generation) const;
   static std::shared_ptr<PausedLayoutFrame> Create();
   ~PausedLayoutFrame();
 
