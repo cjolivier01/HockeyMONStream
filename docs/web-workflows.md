@@ -585,28 +585,59 @@ its reframe request. Only a changed input of the solve stages a solve from
 `input`: what the shared planner compares (among them the frame count, the
 reference time, the matcher and its settings, the mapping backend, the cameras'
 optics and sources), the synchronization method, which the adapter compares
-itself, and a request that says its sources changed. The adapter also refuses a
-Reset to another reference time while a selected-frame plan stays ("Restore the
-saved reference time or change the frame count before resetting selected
-frames").
+itself, and a request that says its sources changed. The planner is given the
+match selection the calibration was saved with
+(`read_saved_control_point_selection`), as the desktop and Play's staging give
+it. A calibration older than that setting names none and was matched by the
+legacy policy: a Reset to today's default selection is a solve for it, and one
+that keeps the legacy selection can keep the alignment.
 
-It compares those two settings of its own as values: the method's text, and the
-reference time as a parsed time. A game's file holds them as plain scalars and
-the service's request as JSON strings, and yaml-cpp as this build patches it
+Two Resets are refused with nothing written, and the desktop's Save Preset
+refuses the same two. One asks for another reference time while a selected-frame
+plan stays ("Restore the saved reference time or change the frame count before
+resetting selected frames"). The page's Reset asks for the account's default
+reference time, so a game that keeps frames selected at another time is refused
+until its frame count changes. The other changes the view in a way the planner
+cannot make from the saved alignment, and carries the planner's sentence: the
+default framing has Auto canvas off ("Reframing this saved alignment requires
+projection_framing.auto_canvas=true"), or the calibration has no optimized NONA
+alignment and the request keeps its backend ("Reframing requires an optimized
+NONA alignment; explicitly recalibrate to change the solver").
+
+The adapter compares those two settings of its own as values: the method's
+text, and the reference time as a time. `YAML::Dump` is no such comparison:
+yaml-cpp as this build patches it
 (`third_party/patches/yaml_cpp_preserve_quoted_scalars.patch`) dumps a scalar
-that was parsed from a quoted string in quotes. The dumps of two equal settings
-therefore differ. Compared by `YAML::Dump`, every Reset of a game whose file
-holds the two settings, as the file of every game the service has made does,
-staged a solve; and where such a game kept its selected frames, the Reset was
-refused whatever reference time it asked for. A setting that is no such value
-on either side, a method that is no scalar or a time that does not parse, still
-counts as changed.
+that was parsed from a quoted string in quotes. A request's JSON string is such
+a scalar. A game's file holds the method as a plain scalar, and the reference
+time too unless it has a fraction of a second or is ten hours or more, which
+the service's writer quotes. Compared by `YAML::Dump`, every Reset of a game the
+service had made staged a solve, and a Reset that kept the frame count of a game
+with selected frames and a plain reference time was refused whatever time it
+asked for. A setting that is no such value, on one side or on both, counts as
+changed: a method that is no scalar, a time that does not parse.
+
+A Reset that keeps the alignment leaves its request in the staged
+configuration, and the service writes that file again, with PyYAML, before Play
+or Restart Stage reads it: once when it clones the calibration for the run
+(`interactive.stage_calibration` and `calibration_staging.prepare` in the web
+repository), and once more before the launch (`prepare_launch`). The planner
+therefore compares a request's solver snapshot as values wherever that writer
+changes a text (`StitchingReframe.cpp`, `solver_text`). A number comes back in its shortest
+spelling: a source start of 3.2 s is `3.2000000000000002` from yaml-cpp and
+`3.2` afterwards. The request's own copy of the reference time is plain, and
+YAML 1.1 reads a plain time with a fraction of a second as a number in base 60:
+`00:00:05.500` comes back as `5.5`. The planner reads both as the time they
+are. A reference that comes back with more than three decimals
+(`61.028999999999996` for `00:01:01.029`) is no time to any native reader, and
+its request is refused like every other use of that reference.
 
 Reset keeps the crop review record (`hstream_ui.projection_crop_geometry`)
 whatever it leaves pending, as the desktop does: only Clean Stitching and the
 promotion of an experiment's candidate remove it. The record is the text of the
-geometry that was reviewed, so the calibration that follows asks for the crop
-again exactly when its own geometry is another
+geometry that was reviewed. A solve that follows asks for the crop again unless
+its own geometry has that text; the reframe of a kept alignment asks nothing
+and records the geometry it makes
 ([projection-crop-selection.md](projection-crop-selection.md)). A Reset that
 keeps the alignment also keeps its inspected matches and manual control points;
 one that stages a solve releases them.
@@ -639,11 +670,17 @@ no-op behavior, pending reframe and changed-solver invalidation. Its
 one, with plain scalars, through requests as the service states them, with
 every control a JSON value: nothing changed, a reframe that keeps the crop
 review record, a solve for a changed synchronization method or reference time
-that keeps it too, and the reference-time rule of a selected-frame plan both
-ways. The fixture of the other cases is a dump of the bundled baseline, which
-keeps the baseline's own quotes, and their requests name neither setting. The
-Qt window test clicks Reset and Save Preset and verifies the same staged
-framing and inheritance boundary.
+that keeps it too, the reference-time rule of a selected-frame plan both ways
+and for a time written another way, a setting that is no value, and a view the
+planner refuses. The fixture of the other cases is a dump of the bundled
+baseline, which keeps the baseline's own quotes, and their requests name
+neither setting. `reset_of_an_older_calibration` resets a calibration that
+names no match selection, and `reset_request_after_the_service_rewrite` reads
+a Reset's request again, for Play and for Restart Stage, with a source start
+and a reference time spelled as the service's writer leaves them;
+`stitching_reframe_test` holds the same of the planner alone. The Qt window
+test clicks Reset and Save Preset and verifies the same staged framing and
+inheritance boundary.
 
 The Highlights source description uses `highlight-archive-info` and the
 `highlight-archive-info-v1` capability. Its only browser input is a recording-owned
