@@ -246,7 +246,7 @@ GstBusSyncReply pipeline_bus_sync_handler(GstBus* /*bus*/, GstMessage* message, 
       update_uri_playlist_operator_selection_phase(&app_ctx->pipeline.multi_src_bin, active);
     }
   }
-  if (app_ctx && app_ctx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled &&
+  if (app_ctx && hm::sources::ExactPair(&app_ctx->pipeline.multi_src_bin) &&
       GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR && !message_source_is_ui_preview(message)) {
     cancel_uri_playlist_frame_barrier(&app_ctx->pipeline.multi_src_bin);
   }
@@ -300,7 +300,6 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
       GError* error = NULL;
       gchar* debuginfo = NULL;
       const gchar* attempts_error = "Reconnection attempts exceeded for all sources or EOS received.";
-      guint i = 0;
       gst_message_parse_error(message, &error, &debuginfo);
 
       // GPU previews are observational branches behind hmpreviewisolation.
@@ -319,7 +318,7 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
       // A URI decoder can fail while its peer is waiting at the exact-frame barrier. Wake every waiter before the
       // application begins error teardown; otherwise setting the pipeline to NULL can wait forever on that streaming
       // task. The original error remains the reason the run fails.
-      if (appCtx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+      if (hm::sources::ExactPair(&appCtx->pipeline.multi_src_bin)) {
         cancel_uri_playlist_frame_barrier(&appCtx->pipeline.multi_src_bin);
       }
 
@@ -344,47 +343,14 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
         g_printerr("Debug info: %s\n", debuginfo);
       }
 
-      NvDsSrcParentBin* bin = &appCtx->pipeline.multi_src_bin;
-      GstElement* msg_src_elem = (GstElement*)GST_MESSAGE_SRC(message);
-      gboolean bin_found = FALSE;
-      /* Find the source bin which generated the error. */
-      while (msg_src_elem && !bin_found) {
-        for (i = 0; i < bin->num_bins && !bin_found; i++) {
-          if (bin->sub_bins[i].src_elem == msg_src_elem || bin->sub_bins[i].bin == msg_src_elem) {
-            bin_found = TRUE;
-            break;
-          }
-        }
-        msg_src_elem = GST_ELEMENT_PARENT(msg_src_elem);
-      }
-
-      // GstFileSrc reports the OS read error but omits its location from the
-      // bus message. Read it from the element that posted the error, so a
-      // playlist boundary cannot make us report the next chapter instead.
-      if (bin_found) {
-        GstElement* error_element = GST_ELEMENT(GST_MESSAGE_SRC(message));
-        GstElementFactory* factory = gst_element_get_factory(error_element);
-        if (factory && g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), "filesrc") == 0) {
-          gchar* location = nullptr;
-          g_object_get(error_element, "location", &location, nullptr);
-          g_printerr(
-              "Source file error: source=%u path=%s gst-domain=%s gst-code=%d\n",
-              i,
-              location ? location : "(unknown)",
-              g_quark_to_string(error->domain),
-              error->code);
-          g_free(location);
-        }
-      }
-
-      if ((i != bin->num_bins) && (appCtx->config.multi_source_config[0].type == NV_DS_SOURCE_RTSP)) {
-        // Error from one of RTSP source.
-        NvDsSrcBin* subBin = &bin->sub_bins[i];
-
-        if (!subBin->reconfiguring || g_strrstr(debuginfo, "500 (Internal Server Error)")) {
-          subBin->reconfiguring = TRUE;
-          g_timeout_add(0, reset_source_pipeline, subBin);
-        }
+      // The sources look at the error next: which of them posted it, the file one of them could not
+      // read, and whether the one that posted it is started again. Where it is, the run goes on.
+      if (hm::sources::RecoverFromError(
+              &appCtx->pipeline.multi_src_bin,
+              message,
+              error,
+              debuginfo,
+              appCtx->config.multi_source_config[0].type == NV_DS_SOURCE_RTSP)) {
         g_error_free(error);
         g_free(debuginfo);
         return TRUE;
@@ -2655,17 +2621,8 @@ void destroy_pipeline(AppCtx* appCtx) {
     appCtx->pipeline.pipeline = NULL;
     pause_perf_measurement(&appCtx->perf_struct);
 
-    // for pipeline-recreate, reset rtsp source's depay, such as rtph264depay.
-    NvDsSrcParentBin* pbin = &appCtx->pipeline.multi_src_bin;
-    if (pbin) {
-      NvDsSrcBin* src_bin;
-      for (i = 0; i < MAX_SOURCE_BINS; i++) {
-        src_bin = &pbin->sub_bins[i];
-        if (src_bin && src_bin->config && src_bin->config->type == NV_DS_SOURCE_RTSP) {
-          src_bin->depay = NULL;
-        }
-      }
-    }
+    // The pipeline is gone, and with it the sources' elements.
+    hm::sources::TearDown(&appCtx->pipeline.multi_src_bin);
   }
 
   hm::application::StopCloudMessages(appCtx);

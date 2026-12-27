@@ -3,21 +3,24 @@
 
     ApplicationSourcesAskersTest.py PipelineApp.cpp configurator.cpp deepstream_app.cpp
 
-Eleven functions of the three files ask ApplicationSources.h about the source bin their pipeline holds.
-On NVIDIA a function that read the bin's member again, where it asks the seam, would do what it did: the
-seam's side there reads that member. So no launch tells the two apart, and this reads the sources.
+The functions of the three files that the table below names ask ApplicationSources.h about the source bin
+their pipeline holds. On NVIDIA a function that read the bin's member again, where it asks the seam, would do
+what it did: the seam's side there reads that member. So no launch tells the two apart, and this reads the
+sources.
 
-For each of the eleven it holds:
+For each of them it holds:
 
 - the bin is only handed on: `multi_src_bin`, and a reference the function makes to it, is followed by
   nothing but the end of an argument or of the declaration, never by a member;
 - each function of the seam is asked the number of times the table below gives for the function, and no
   other is asked there.
 
-The one member a function of the eleven still names is the sub-bins create_pipeline() hands to
+The one member a function of the table still names is the sub-bins create_pipeline() hands to
 create_hmaudio_bin(), which is the audio builder's argument and not a question of the application's: at
 most once, in that call. configurator.cpp, whose function that listed the recorded cameras left for the
-seam's side, names no type of a source and has no such function.
+seam's side, names no type of a source and has no such function. deepstream_app.cpp, whose lines about an
+error a source posted and about the sources' depayloaders left for the seam's side, names neither type of
+the source bin and not the restart of a source.
 
 A function that is not found, or is found twice, fails the test: the table names the functions by what
 they are called.
@@ -37,6 +40,9 @@ ASKED = {
         "PipelineApplication::collect_progress_metrics": {"HasPlaylist": 1},
         "PipelineApplication::position_initial_sources_if_ready": {"InitialSeekPending": 1},
         "PipelineApplication::observe_processed_output": {"HasPlaylist": 1},
+        "pause_pipeline_for_model_initialization": {"InitialOffsetsConfigured": 1},
+        "PipelineApplication::playPipelines": {"Mux": 1},
+        "PipelineApplication::recreate_pipeline_impl": {"InitialOffsetsConfigured": 1},
     },
     "configurator.cpp": {
         "prepare_scoreboard_timeline": {"Live": 1, "RecordedCameras": 1},
@@ -49,6 +55,9 @@ ASKED = {
         },
     },
     "deepstream_app.cpp": {
+        "pipeline_bus_sync_handler": {"ExactPair": 1},
+        "bus_callback": {"ExactPair": 1, "RecoverFromError": 1},
+        "destroy_pipeline": {"TearDown": 1},
         "create_common_elements": {"MuxIsLossless": 1},
         "create_pipeline": {"ForgetMux": 1, "Element": 2, "Mux": 1, "Count": 1},
     },
@@ -133,6 +142,14 @@ def check(path):
             wrong.append("configurator.cpp names NvDsSrcBin, the type of a source")
         if re.search(r"\brecorded_camera_bins\b", text):
             wrong.append("configurator.cpp has recorded_camera_bins, which the seam's side holds")
+    if base == "deepstream_app.cpp":
+        for name, what in (
+            ("NvDsSrcParentBin", "the type of the source bin"),
+            ("NvDsSrcBin", "the type of a source"),
+            ("reset_source_pipeline", "the restart of a source, which the seam's side hands to the main loop"),
+        ):
+            if re.search(r"\b%s\b" % name, text):
+                wrong.append("deepstream_app.cpp names %s, %s" % (name, what))
     return wrong
 
 

@@ -832,7 +832,7 @@ absl::Status pause_pipeline_for_model_initialization(
     // Initial seek blockers can hold preroll until both decoded camera pads
     // exist. The bus watch is not dispatched until playPipelines() starts the
     // main loop, so service readiness here as well as from the bus handler.
-    if (!interrupted && app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+    if (!interrupted && hm::sources::InitialOffsetsConfigured(&app_ctx->pipeline.multi_src_bin)) {
       (void)seek_uri_playlist_initial_positions(&app_ctx->pipeline.multi_src_bin);
     }
     if (result != GST_STATE_CHANGE_ASYNC) {
@@ -3354,7 +3354,7 @@ absl::Status PipelineApplication::playPipelines(
     // The stage begins before the state change: a batch that beats the
     // announcement below still ends it.
     startup_stages().Begin(StartupStages::kFrames);
-    if (GstElement* mux = app_contexts[i]->pipeline.multi_src_bin.streammux) {
+    if (GstElement* mux = hm::sources::Mux(&app_contexts[i]->pipeline.multi_src_bin)) {
       if (GstPad* batches = gst_element_get_static_pad(mux, "src")) {
         gst_pad_add_probe(
             batches,
@@ -10206,7 +10206,7 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   // somewhere inside the run, and keeps the observer's stop.
   if (calibration_restart && !runtime_seek_restart)
     bound_playback_frames(hm_app);
-  if ((app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured || runtime_seek_restart) &&
+  if ((hm::sources::InitialOffsetsConfigured(&app_ctx_ptr->pipeline.multi_src_bin) || runtime_seek_restart) &&
       !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");
     return FALSE;

@@ -1052,7 +1052,7 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
-# The eleven functions of the three files that ask the sources seam hand the source bin on and read no
+# The functions of the three files that ask the sources seam hand the source bin on and read no
 # member of it, and each asks what the test's table says. On NVIDIA a function that read the member again
 # would launch as it did, since the seam's side reads that member, so this reads the sources.
 py_test(

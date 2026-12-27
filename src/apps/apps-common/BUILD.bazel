@@ -509,8 +509,11 @@ exports_files(
 # records each one's base at the pinned commit with a `rebuilt` line, and the file
 # opens with its base's notice and then a comment that names the base. The pin's
 # file group names them so that its check can read them.
+# DeepStreamSourceErrors.cpp holds lines that left deepstream_app.cpp for
+# NVIDIA's side of the application's sources, and is built on that file's base.
 exports_files(
     [
+        "DeepStreamSourceErrors.cpp",
         "deepstream-yaml/deepstream_config_yaml.cpp",
         "deepstream-yaml/deepstream_dewarper_yaml.cpp",
         "deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
@@ -1275,18 +1278,26 @@ cc_library(
 # :deepstream_apps_common, which names it last, behind the library's own
 # dependencies: it hands a dependent one header and no directory. It reads the
 # members of the source bin that deepstream_source_bin.cpp fills.
+# DeepStreamSourceErrors.cpp is the side's two functions whose lines are the
+# sample application's: an error a source posted, and teardown.
 cc_library(
     name = "deepstream_application_sources",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
-    srcs = ["DeepStreamApplicationSources.cpp"],
+    srcs = [
+        "DeepStreamApplicationSources.cpp",
+        "DeepStreamSourceErrors.cpp",
+    ],
     visibility = ["//visibility:public"],
     implementation_deps = [":deepstream_apps_model"],
     deps = [":application_sources"],
 )
 
 # NVIDIA's side with the model alone, over source bins the test fills by hand:
-# no element is made and nothing is started.
+# no element is made and nothing is started, but for the cases of an error,
+# which follow a message's source through a pipeline that is never started.
+# The restart those cases end in is reset_source_pipeline(), which the source
+# bin defines and this test does not link: the test defines its own.
 cc_test(
     name = "application_sources_test",
     size = "small",
