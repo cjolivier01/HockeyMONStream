@@ -1327,6 +1327,7 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     deps = [
         "//src/libs/common:utils_base",
+        "//src/libs/common:yaml11_frame_times",
         "@yaml-cpp",
     ],
 )

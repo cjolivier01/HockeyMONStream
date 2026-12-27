@@ -1412,6 +1412,7 @@ cc_test(
     ":calibration_matches",
     "@opencv_linux//:opencv",
   ],
+    "//src/libs/common:yaml11_frame_times",
 )
 
 cc_library(

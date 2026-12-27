@@ -708,7 +708,7 @@ cc_library(
     hdrs = ["utils.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["@gstreamer", "@yaml-cpp"],
+    deps = [":rewritten_time", "@gstreamer", "@yaml-cpp"],
 )
 
 cc_library(
