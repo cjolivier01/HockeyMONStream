@@ -164,6 +164,51 @@ struct PipelineSeekAdmissionTestAccess {
     close(ends[1]);
   }
 
+  // The main loop's timer and a launch's sampler. A launch that samples nothing has none, and its tick asks
+  // nothing and stops nothing. A tick asks a sampler once whether every frame is taken, and stops the run when
+  // it is. No pipeline plays: the run is one context that has not ended, with the desktop's empty pipe as its
+  // input, so a tick that leaves the run going returns at the poll of that pipe.
+  void CheckSamplerStopsRun() {
+    struct Sampler final : hm::application::FrameSampler {
+      bool done = false;
+      mutable int asked = 0;
+      int published = 0;
+      bool complete() const override {
+        ++asked;
+        return done;
+      }
+      absl::Status Finish() override {
+        ++published;
+        return absl::OkStatus();
+      }
+    };
+    const int stdin_before = dup(STDIN_FILENO);
+    int ends[2];
+    Check(pipe(ends) == 0 && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO, "Could not put stdin on a pipe");
+    {
+      PipelineApplication run;
+      run.stage_app_contexts_[0] = {std::make_shared<HmApp>("sampler", "", 0)};
+      Check(run.event_thread_func() && !run.quit_, "A tick stopped a run that has no sampler");
+      Check(!run.timed_run_stop_requested_.load(), "A tick of a run that has no sampler asked for its stop");
+      Sampler* sampler = new Sampler;
+      run.int8_frame_sampler_.reset(sampler);
+      Check(run.event_thread_func() && !run.quit_, "A tick stopped a run whose sampler has frames to take");
+      Check(sampler->asked == 1, "A tick did not ask the sampler once whether it is done");
+      Check(run.event_thread_func() && !run.quit_ && sampler->asked == 2, "The next tick did not ask again");
+      sampler->done = true;
+      Check(!run.event_thread_func() && run.quit_, "A tick did not stop the run of a sampler that is done");
+      Check(sampler->asked == 3, "The tick that stopped the run did not ask the sampler once");
+      Check(sampler->published == 0, "A tick published the sampler's frames: that is for the end of playback");
+      run.stage_app_contexts_.clear();
+    }
+    if (stdin_before >= 0) {
+      dup2(stdin_before, STDIN_FILENO);
+      close(stdin_before);
+    }
+    close(ends[0]);
+    close(ends[1]);
+  }
+
   // What a time limit comes to in a run's bookkeeping, asked of the functions that keep it: the watchdog of a
   // timed run and what it takes for progress, the horizon, the position a run reports, and what the outputs'
   // observer makes of a picture. No pipeline plays, and no game is opened.
@@ -318,6 +363,7 @@ struct PipelineSeekAdmissionTestAccess {
     CheckOwnershipCancellation();
     CheckInterruptAfterDestruction();
     CheckInterruptedInputPoll();
+    CheckSamplerStopsRun();
     Check(Admitted(), "Completed Calibration browser playback cannot seek");
     output.clear();
     application.publish_web_preview_capability();
@@ -368,6 +414,35 @@ struct PipelineSeekAdmissionTestAccess {
     Check(!Admitted(), "Unowned WebRTC sink admitted a browser seek");
     application.web_preview_run_id_ = "01234567-89ab-cdef-0123-456789abcdef";
     Check(Admitted(), "Calibration admission did not recover after rejected states");
+
+    // Without a browser's session a seek runs under the sinks that draw on a display, and under no other.
+    application.web_preview_run_id_.clear();
+    const std::pair<NvDsSinkType, bool> kinds[] = {
+        {NV_DS_SINK_FAKE, false},
+#if defined(IS_TEGRA)
+        {NV_DS_SINK_RENDER_3D, true},
+#else
+        {NV_DS_SINK_RENDER_EGL, true},
+#endif
+        {NV_DS_SINK_RENDER_DRM, true},
+        {NV_DS_SINK_WEBRTC, false},
+        {NV_DS_SINK_ENCODE_FILE, false},
+    };
+    for (const auto& [type, draws] : kinds) {
+      application.enabled_sink_types_ = {{type}};
+      context->config.sink_bin_sub_bin_config[0].type = type;
+      Check(
+          Admitted() == draws,
+          draws ? "A sink that draws refused a seek" : "A sink that does not draw admitted a seek");
+    }
+    // A requested sink that draws does not admit a seek beside an enabled one that does not.
+    application.enabled_sink_types_ = {{NV_DS_SINK_RENDER_DRM}};
+    context->config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_FAKE;
+    Check(!Admitted(), "An enabled discard sink admitted a seek");
+    application.enabled_sink_types_ = {{NV_DS_SINK_WEBRTC}};
+    context->config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_WEBRTC;
+    application.web_preview_run_id_ = "01234567-89ab-cdef-0123-456789abcdef";
+    Check(Admitted(), "A browser's session did not admit a seek again");
 
     application.stitch_frame_calibration_active_.store(true);
     output.clear();

@@ -52,7 +52,7 @@ bool team_name(
 QString ScoreboardTimelinePath(const QString& game_dir, const ArchiveEntry& archive) {
   if (archive.generation <= 0 || archive.game_id.isEmpty())
     return {};
-  // An output label sits between the stem and the number, as in the archive's own name, in either published form.
+  // An output label sits between the stem and the number, as in the archive's own name.
   const QRegularExpression name(
       "\\A" + QRegularExpression::escape(archive.game_id) + "_scoreboard" + hm::output_label::kPublishedPattern + "?-" +
       QString::number(archive.generation) + "\\.jsonl\\z");

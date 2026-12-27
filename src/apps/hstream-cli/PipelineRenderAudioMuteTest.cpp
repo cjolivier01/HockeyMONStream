@@ -3,7 +3,7 @@
 // command, and what it answers where no local monitor plays. NVIDIA's side of the seam is linked,
 // so the bins are as NVIDIA's builder names them; nothing is started.
 //
-// As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
+// As in PipelineApp.cpp, Status.h comes first: it consumes GLX and takes back the name X11 gives to Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 

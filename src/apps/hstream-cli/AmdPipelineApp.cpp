@@ -1965,11 +1965,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
-  const auto reading_settings =
-      Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
-  std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
+  const auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
   if (!reading_settings.profile.empty())
-    scoreboard_reader = Take(reading_settings.CreateReader());
+    Status(processor->ConfigureScoreboard(reading_settings));
   std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
   auto layout_frame = hm::scoreboard::PausedLayoutFrame::Create();
   bool layout_camera_failed = false;
@@ -2023,7 +2021,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             settings.height,
             hm::program::ScoreboardSizes::kAmdRenderer,
             &reading_settings));
-    if (scoreboard && scoreboard_reader) {
+    if (scoreboard && !reading_settings.profile.empty()) {
       Require(
           scoreboard->camera_region || scoreboard->generation == processor->generation(),
           "Scoreboard layout corners belong to a different output generation");
@@ -2296,8 +2294,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                 : "position-out-of-range");
               return false;
             }
-            if (scoreboard_reader)
-              scoreboard_reader->Reset();
             if (scoreboard_camera) {
               scoreboard_camera->Cancel();
               scoreboard_camera.reset();
@@ -2487,13 +2483,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             layout_limit,
             pair->time);
     }
-    if (reading_geometry) {
-      if (scoreboard_delayed)
-        scoreboard_reader->Reset();
-      else
-        Status(processor->ReadScoreboard(
-            *scoreboard_reader, scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time));
-    }
+    const hm::scoreboard::Observation* reading = nullptr;
+    if (reading_geometry)
+      reading = Take(processor->ReadScoreboard(
+          scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time, scoreboard_delayed));
     for (size_t index = 0; index < outputs.size(); ++index) {
       const auto& output = outputs[index];
       std::unique_ptr<GstBuffer, decltype(&gst_buffer_unref)> buffer(Take(output->Acquire()), gst_buffer_unref);
@@ -2503,7 +2496,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       if (settings.scoreboard)
         settings.scoreboard_source = scoreboard_image;
       if (settings.scoreboard_teams)
-        settings.generated_scoreboard = scoreboard_reader->latest();
+        settings.generated_scoreboard = reading;
       if (output_rink_map && encoded_outputs[index])
         settings.rink_map = std::make_shared<const hm::draw_display::RinkMapFrame>(preview_boxes.RinkFrame(
             processor->generation(), processor->width(), processor->height(), pair->time, pair->sequence));
