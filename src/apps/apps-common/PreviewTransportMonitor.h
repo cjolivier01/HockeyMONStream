@@ -85,12 +85,15 @@ class TransportMonitor {
   // still leaving, cost the next recovery two IDRs. An encoder that has just
   // been opened owes one too: the first access unit of a stream is an IDR
   // whatever is asked, so a property set with the first submission keyed the
-  // second as well. The first submission since the encoder was opened (at the
-  // start, and after ResetMediaEpoch) therefore counts as a request that is
-  // outstanding, until its access unit is back: as an IDR, or, should an
-  // encoder ever start on a delta, as what ends the claim.
+  // second as well, in most runs on the hardware and not in every one. The
+  // first submission since the encoder was opened (at the start, and after
+  // ResetMediaEpoch) therefore counts as a request that is outstanding, until
+  // its access unit is back: as an IDR, or, should an encoder ever start on a
+  // delta, as what ends the claim.
   enum class KeyframeAsk {
-    // The request made for this recovery is given one more frame.
+    // The frame goes in as it is, with no carrier. What it waits behind is
+    // given more time: the request made for this recovery, its kept keyframe,
+    // or an opened encoder's first access unit.
     kWait,
     // The frame carries a request, and the one outstanding serves it.
     kServed,
@@ -107,14 +110,18 @@ class TransportMonitor {
   // asks again, and then the property is set whatever is outstanding, for an
   // encoder that lost the request. Behind a kept keyframe whose last packet
   // has not left, one more, counted from when it was kept: the second asks
-  // again, for a keyframe lost on its way. Behind an opened encoder's first
-  // submission, every frame, until an access unit is back: that unit is an
-  // IDR whatever is asked, so there is no request to lose, and the first unit
-  // that can be read ends the claim, IDR or not. A frame that waits is
-  // submitted all the same, the answer deciding the property alone, so a unit
-  // follows unless the encoder returns none, and then there is no stream for
-  // a request to mend: nothing times this wait and nothing new records it.
-  // A recovery that asks counts as a request whoever set the property.
+  // again, for a keyframe lost on its way. A keyed carrier that comes back
+  // after its frame was released is sent ahead of that frame unlisted and is
+  // not such a keyframe: the next frame asks at once. Behind an opened
+  // encoder's first submission, every frame, until an access unit is back:
+  // that unit is an IDR whatever is asked, so there is no request to lose,
+  // and the first unit that can be read ends the claim, IDR or not. A frame
+  // that waits is submitted all the same: the answer decides what is asked of
+  // the encoder and whether a carrier goes first, never whether the frame
+  // goes in. So a unit follows unless the encoder returns none, and then
+  // there is no stream for a request to mend: nothing times this wait and
+  // nothing new records it. A recovery that asks counts as a request whoever
+  // set the property.
   KeyframeAsk AskKeyframe(std::uint64_t recovery);
   // For a receiver's picture-loss report: whether the caller sets the
   // property. A report that finds a request outstanding is answered by that

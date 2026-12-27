@@ -224,9 +224,11 @@ bool missed_keyframe() {
 // once for a request, and not again until an IDR access unit has come back: a
 // recovery or a receiver's report that finds a request outstanding is served
 // by it. An encoder's first submission since it was opened is owed an IDR
-// without any request. The second frame of a recovery that still needs its
-// keyframe asks again whatever is outstanding, and a request that was spent
-// on a frame nobody was sent is made again at once.
+// without any request. Behind a request the property was set for, the second
+// frame that still needs the keyframe asks again whatever is outstanding
+// (behind an opened encoder's first submission no frame does: opening_burst),
+// and a request that was spent on a frame nobody was sent is made again at
+// once.
 bool outstanding_request() {
   using Ask = hm::preview::TransportMonitor::KeyframeAsk;
   hm::preview::TransportMonitor monitor(4, 8, 4);

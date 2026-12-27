@@ -7,8 +7,9 @@
 //   the RTP timestamp of the access unit that was sent;
 // - the frame is submitted behind its carrier when the encoder has taken the
 //   request, not before;
-// - a recovery asks the encoder once, and again only when two more frames have
-//   needed the keyframe;
+// - a recovery asks the encoder once, and again only when a second frame
+//   behind its request, or behind its kept keyframe, still needs the keyframe;
+//   behind an opened encoder's first submission no frame asks again;
 // - the encoder's property is not set while a request has not been answered by
 //   an IDR, whoever made it: a recovery whose frame a newer peer overtook, or a
 //   receiver's picture-loss report, leaves a request that keys the next

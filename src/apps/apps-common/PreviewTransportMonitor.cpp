@@ -104,7 +104,9 @@ TransportMonitor::KeyframeAsk TransportMonitor::AskKeyframe(std::uint64_t recove
   // An opened encoder's first access unit is an IDR whatever is asked, so
   // there is no request for it to lose, and Encoded ends the claim with the
   // first unit it can read. The frames behind the first submission are
-  // submitted while they wait, so they are not counted: they all wait.
+  // submitted while they wait, so they are not counted: they all wait. The
+  // opening owes the claim only while it is outstanding, so the middle term
+  // decides nothing: it is there to be read.
   if (again && outstanding_ && owed_by_opening_)
     return KeyframeAsk::kWait;
   if (again && (outstanding_ || answered_recovery_ == recovery) && ++waiting_ < 2)

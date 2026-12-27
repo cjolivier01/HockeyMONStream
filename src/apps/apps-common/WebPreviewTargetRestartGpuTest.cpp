@@ -21,11 +21,13 @@
 // just been opened keys its first access unit whatever it is asked, so the
 // target sets no property for that frame, and each start makes one IDR, the
 // first access unit, not two. A property set with the first submission is
-// taken behind its IDR and keys the second as well. So is a request the
-// encoder had not taken when it was closed: its property outlives the device.
-// A receiver's picture-loss report makes one here between the route's closing
-// and the reset, when no access unit leaves to take it, and the reset has to
-// withdraw it for the second start to make one IDR.
+// taken behind its IDR and keys the second as well, in most runs and not in
+// every one (docs/web-preview.md), so a pass here does not show by itself that
+// none was set. So is a request the encoder had not taken when it was closed:
+// its property outlives the device. A receiver's picture-loss report makes one
+// here between the route's closing and the reset, when no access unit leaves
+// to take it, and the reset has to withdraw it for the second start to make
+// one IDR.
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
