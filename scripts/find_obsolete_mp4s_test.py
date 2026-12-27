@@ -195,7 +195,11 @@ class PlexLinksTest(unittest.TestCase):
                      'game-program_8k_output-with-audio--x_tracking_output-3.mp4',
                      'game-program_8k_output-with-audio--x_tracking_output-2.mp4.hstream-archive.json',
                      'game-stitched_output--trial-9.mp4', 'game-tracking_output--x_stitched_output.mkv',
-                     # Two generations of each: were they read, the older one would be listed.
+                     # Without `-with-audio` too: read behind the longer base it would be a `game-` archive of
+                     # generation 17, and the mask at 5 would be listed.
+                     'game-tracking_output--x_stitched_output-17.mp4',
+                     # Two generations of each of these. Were the CSVs, the databases or the replays read, the
+                     # older one would be listed, and the masks and the config files with it.
                      'tracking--trial-8.csv', 'tracking--trial-9.csv', 'rink_mask_0--trial-8.png',
                      'rink_mask_0--trial-9.png', 'hstream_telemetry--trial-8.db', 'hstream_telemetry--trial-9.db',
                      'hstream_replay--trial-8.jsonl', 'hstream_replay--trial-9.jsonl',
@@ -207,6 +211,7 @@ class PlexLinksTest(unittest.TestCase):
         self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, {'game.mp4': video})
         self.assertEqual([name for name in (
             'game_telemetry--new_telemetry-17.db', 'game-program_8k_output-with-audio--x_tracking_output-17.mp4',
+            'game-tracking_output--x_stitched_output-17.mp4',
             'a_telemetry--b-3.db', 'game-tracking_output--x.mkv', 'tracking--trial-3.csv',
             'hstream_telemetry--trial-3.db', 'hm_telemetry--trial.json', 'hstream_replay--trial-3.jsonl',
             'rink_mask_0--trial-3.png', 'play_tracker_source--trial-3.yaml', 'play_tracker_event--trial-3-1.yaml')

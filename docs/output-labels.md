@@ -77,12 +77,15 @@ timeline under the same label and number.
 - HockeyMON's workspace catalog lists no labelled archive.
 
 Until December 27, 2026 a run's own label stood behind two dashes
-(`--camera_trial_2-17`). No reader takes such a name for a game's file now:
-the catalog, Highlights and the sweep pass it by, whatever its label holds, and
+(`--camera_trial_2-17`). Such a name is no file of a game now. The archive
+catalog, Highlights and the sweep pass it by, whatever its label holds, and
 `--symlink-plex` makes no link to one and, where it links the game's other
-archives, removes an old link to one. What only counts numbers can still count
-the number such a name ends in; the managed publisher counts any name's.
-Renaming the file to the one-dash form brings it back.
+archives, removes an old link to one. Two things can still take one. What only
+counts numbers can count the number it ends in: the managed publisher does for
+any name that ends `-N.mp4`, `-N.db` or `-N.jsonl`. And a database whose old
+label itself holds `_telemetry` (`game_telemetry--new_telemetry-17.db`) still
+reads as a database behind a longer stem, so the lists of recordings still
+offer it. Renaming the file to the one-dash form brings it back.
 
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.
