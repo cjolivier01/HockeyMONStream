@@ -521,6 +521,46 @@ int main(int argc, char** argv) {
       admission.release();
     }
     {
+      // The request to every command of an operation, which the dialogs make when they are cancelled or closed,
+      // wakes each guard the same way.
+      Admission admission(root / "operation-request-wakes-guard");
+      Pipe ready;
+      const auto command =
+          admission.prepare({self, "--worker-wait", std::to_string(ready.descriptors[1])}, 20000, 10000);
+      auto process = launch(guard, command.arguments, true);
+      check(op::SupervisedCommandStarted(admission.owner.token, command.id, process.pid));
+      Child survivor{ready.receive<pid_t>()};
+      check(op::SignalLocalChildren(admission.owner.token, SIGKILL));
+      const int status =
+          process.wait_bounded("an operation-wide kill waited for the guard's next reading of its receipt");
+      require(WIFEXITED(status) && WEXITSTATUS(status) == 128 + SIGKILL, "guard must report the killed worker");
+      require(::kill(survivor.pid, 0) == -1 && errno == ESRCH, "guard must reap the killed worker before completion");
+      survivor.pid = -1;
+      check(op::SupervisedCommandFinished(admission.owner.token, command.id));
+      require(take(op::SupervisedCommandStopped(admission.owner.token, command.id)), "woken guard left no proof");
+      admission.release();
+    }
+    {
+      // The number is forgotten when the exit is recorded: afterwards it can name another child of the launcher,
+      // which Wake() would signal. A bystander stands in for such a child. A request reaches it while it is the
+      // recorded process, and by neither path once the exit is recorded.
+      Admission admission(root / "forgets-guard");
+      const auto command = admission.prepare({"/bin/true"}, 20000, 10000);
+      Pipe near;
+      Child own = launch(self, {"--worker-bystander", std::to_string(near.descriptors[1])});
+      require(near.receive<pid_t>() == own.pid, "unexpected bystander");
+      check(op::SupervisedCommandStarted(admission.owner.token, command.id, own.pid));
+      check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGSTOP));
+      require(
+          near.receive<char>("a request did not reach the recorded process") == 'C',
+          "the recorded process saw another signal than the wake");
+      check(op::SupervisedCommandFinished(admission.owner.token, command.id));
+      check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGCONT));
+      check(op::SignalLocalChildren(admission.owner.token, SIGTERM));
+      require(::kill(own.pid, SIGTERM) == 0, "cannot end the bystander");
+      require(near.receive<char>() == 'T', "a request after the recorded exit still signalled the forgotten process");
+    }
+    {
       // Wake() is for a guard its caller launched and has not reaped. The caller's own running child gets the
       // signal; a process that is not its child gets none, whoever asks.
       Pipe near;
@@ -569,8 +609,14 @@ int main(int argc, char** argv) {
           collected == exited && WIFEXITED(left) && WEXITSTATUS(left) == 9,
           "Wake() took an exited child's status from its owner");
       hm::process_guard::Wake(exited);
+      // Zero and a negative number name nobody: not the caller's group, as kill() would take them, in which the
+      // first bystander still listens. A request for a command whose guard was never named passes zero.
+      require(::getpgid(own.pid) == ::getpgrp(), "the bystander left the caller's group");
       hm::process_guard::Wake(0);
       hm::process_guard::Wake(-1);
+      hm::process_guard::Wake(-::getpgrp());
+      require(::kill(own.pid, SIGTERM) == 0, "cannot end the bystander");
+      require(near.receive<char>() == 'T', "Wake() of zero or a negative number signalled a process");
     }
     {
       Admission admission(root / "old-receipt-version");
