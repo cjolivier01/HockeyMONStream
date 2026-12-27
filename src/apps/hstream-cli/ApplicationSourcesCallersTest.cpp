@@ -14,6 +14,7 @@
 // create_pipeline() in deepstream_app.cpp, for sources that are the bin and its mux with no camera, with
 // the two handlers of that pipeline's bus and destroy_pipeline().
 // The pipelines are made of the installed SDK's elements and never started; the cameras are stand-ins.
+#include <malloc.h>
 #include <unistd.h>
 #include "hstream/src/gst-plugins/testutils/GstPluginTestHarness.h"
 #include "hstream/src/libs/common/Status.h"
@@ -1008,6 +1009,36 @@ struct ApplicationSourcesCallersTestAccess {
     Check(dispatch_pending_pipeline_bus_messages(app.get()), "An error the sources recover from ended the watch");
     CheckAsked({"ExactPair", "ExactPair", "RecoverFromError"}, "An error the sources recover from");
     Check(goes_on(), "An error the sources recover from failed the run");
+
+    // What the application parsed out of the message stays its own to free when the sources recover: a
+    // thousand such errors, each with eight thousand characters of text and as many of the element's
+    // own words, leave no more memory in use than the thousand before them did. Kept, the errors would
+    // be eight million bytes, and so would the words.
+    {
+      const std::string text(8000, 't');
+      const std::string words(8000, 'w');
+      const auto thousand = [&] {
+        for (int error = 0; error < 1000; ++error) {
+          again();
+          side.recovers = TRUE;
+          PostError(app.get(), errs, text.c_str(), words.c_str());
+          Check(
+              dispatch_pending_pipeline_bus_messages(app.get()) && goes_on(),
+              "An error with long words that the sources recover from ended the watch or failed the run");
+        }
+      };
+      thousand();
+      const long long before = static_cast<long long>(mallinfo2().uordblks);
+      thousand();
+      const long long more = static_cast<long long>(mallinfo2().uordblks) - before;
+      Check(
+          handed.size() == 1 && handed[0].error == text && handed[0].debug == words,
+          "The sources were not handed an error's long text and words");
+      Check(
+          more < 4000000,
+          "A thousand errors that the sources recover from left " + std::to_string(more) +
+              " more bytes in use: the error or its words are kept");
+    }
 
     // Whether failed sources are started again is the application's to say: its first source is a
     // network camera. The second being one says nothing.

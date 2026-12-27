@@ -1,6 +1,6 @@
 // NVIDIA's side of the application's sources (ApplicationSources.h), linked with the model alone.
 //
-// Each of its thirteen functions is asked over source bins the test fills by hand: a bin that
+// Each of its fifteen functions is asked over source bins the test fills by hand: a bin that
 // was never made, which is all zeros, and bins with one member set at a time, so that a function
 // which read its neighbour's member would answer for the wrong one. The two that walk the
 // sources are asked over every way a source can be left out, and the one that takes the
@@ -11,18 +11,23 @@
 // they, make elements: a pipeline that is never started, with two sources in it. The restart it
 // hands to the main loop is reset_source_pipeline(), which the source bin defines and this
 // program does not link: the test defines it, sees which source would be started again, and
-// resets nothing.
+// resets nothing. Those cases end the test if they have not finished in a minute, since a walk
+// that does not end cannot be stopped from outside it.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 
+#include <malloc.h>
+
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <future>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -145,6 +150,7 @@ void CheckCountAndElements() {
 // has and whatever its count of sources says, and nothing else of the bin changes.
 void CheckTearDown() {
   const NvDsSourceType kTypes[] = {
+      NV_DS_SOURCE_RTSP,
       NV_DS_SOURCE_CAMERA_V4L2,
       NV_DS_SOURCE_URI,
       NV_DS_SOURCE_URI_MULTIPLE,
@@ -159,8 +165,9 @@ void CheckTearDown() {
   NvDsSourceConfig network{};
   network.type = NV_DS_SOURCE_RTSP;
   // A bin that is zero nowhere, so that a store to any other member shows. Its places are then
-  // given what the function follows: a configuration of each type at the first nine, a network
-  // camera at the last one the bin has, and none at the places between.
+  // given what the function follows: a configuration of each type at the first ten, which
+  // begin with a network camera and hold a second one, a network camera at the last place the
+  // bin has, and none at the places between.
   const Bin bin = Unmade();
   std::memset(static_cast<void*>(bin.get()), 0x5a, sizeof(NvDsSrcParentBin));
   for (guint place = 0; place < MAX_SOURCE_BINS; ++place) {
@@ -176,7 +183,10 @@ void CheckTearDown() {
   bin->num_bins = 0;
   const Bin expected = Unmade();
   std::memcpy(static_cast<void*>(expected.get()), bin.get(), sizeof(NvDsSrcParentBin));
-  expected->sub_bins[3].depay = nullptr;
+  for (guint place = 0; place < G_N_ELEMENTS(kTypes); ++place) {
+    if (kTypes[place] == NV_DS_SOURCE_RTSP)
+      expected->sub_bins[place].depay = nullptr;
+  }
   expected->sub_bins[MAX_SOURCE_BINS - 1].depay = nullptr;
 
   hm::sources::TearDown(bin.get());
@@ -185,7 +195,7 @@ void CheckTearDown() {
     Check(
         forgotten == (kTypes[place] == NV_DS_SOURCE_RTSP),
         std::string("TearDown ") + (forgotten ? "forgot" : "kept") + " the depayloader of a source of type " +
-            std::to_string(kTypes[place]));
+            std::to_string(kTypes[place]) + " at place " + std::to_string(place));
   }
   Check(bin->sub_bins[G_N_ELEMENTS(kTypes)].depay != nullptr, "TearDown followed a place without a configuration");
   Check(
@@ -336,10 +346,42 @@ std::string FileLine(int source, const std::string& path, const char* domain, gi
       " gst-code=" + std::to_string(code) + "\n";
 }
 
+// Ends the test, failed, if what it guards has not finished in time: a call that never comes
+// back cannot be joined or stopped from here.
+class Deadline {
+ public:
+  Deadline(std::chrono::seconds within, const char* what)
+      : watcher_([this, within, what] {
+          std::unique_lock<std::mutex> lock(mutex_);
+          if (!finished_.wait_for(lock, within, [this] { return done_; })) {
+            std::cerr << "FAILED: " << what << " did not finish in " << within.count() << " s\n";
+            std::_Exit(1);
+          }
+        }) {}
+  ~Deadline() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      done_ = true;
+    }
+    finished_.notify_one();
+    watcher_.join();
+  }
+  Deadline(const Deadline&) = delete;
+  Deadline& operator=(const Deadline&) = delete;
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable finished_;
+  bool done_ = false;
+  // Last: the thread reads the members above.
+  std::thread watcher_;
+};
+
 // An error of the pipeline's bus: which source posted it, the line for a file that could not be
 // read, and the restart.
 void CheckRecoverFromError() {
   gst_init(nullptr, nullptr);
+  const Deadline deadline(std::chrono::seconds(60), "RecoverFromError's cases: a walk up an element's parents");
   const GPrintFunc earlier = g_set_printerr_handler(Capture);
   {
     const Sources made;
@@ -502,6 +544,29 @@ void CheckRecoverFromError() {
         !outcome.recovers && outcome.restarted.empty() && sources.bin->sub_bins[1].reconfiguring &&
             outcome.rest_unchanged,
         "Without restarts a source's error was recovered from, or its flag changed");
+  }
+  {
+    // The file's name is read into a copy of the function's own, which it frees: a thousand
+    // errors of a file reader whose name is eight thousand characters leave no more memory in
+    // use than the thousand before them did. Copies that were kept would be eight million bytes.
+    Sources sources;
+    const std::string path = "/" + std::string(8000, 'p');
+    g_object_set(sources.reader[0], "location", path.c_str(), nullptr);
+    const std::string line = FileLine(0, path, "gst-resource-error-quark", GST_RESOURCE_ERROR_READ);
+    const auto thousand = [&] {
+      bool lines = true;
+      for (int error = 0; error < 1000; ++error)
+        lines = Error(sources, sources.reader[0], FALSE).printed == line && lines;
+      return lines;
+    };
+    const bool first = thousand();
+    const long long before = static_cast<long long>(mallinfo2().uordblks);
+    const bool second = thousand();
+    const long long more = static_cast<long long>(mallinfo2().uordblks) - before;
+    Check(first && second, "The line for a file with a long name is not the file's");
+    Check(
+        more < 4000000,
+        "A thousand errors of a file reader left " + std::to_string(more) + " more bytes in use: its name is kept");
   }
   g_set_printerr_handler(earlier);
 }
