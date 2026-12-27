@@ -305,13 +305,27 @@ struct Reader::Impl {
         host_registration(RegistrationScratch(layout.registration) - RegistrationScores(layout.registration)) {}
   // Every Observe drains all submitted work, on error as well as success.
   ~Impl() {
+    (void)ReleaseDevice();
+  }
+  cudaError_t ReleaseDevice() {
     if (!board)
-      return;
-    int former = -1;
-    if (cudaGetDevice(&former) != cudaSuccess || cudaSetDevice(device) != cudaSuccess)
-      return;
-    (void)gpu::FreeDeviceReady(board);
-    (void)cudaSetDevice(former);
+      return cudaSuccess;
+    int former;
+    auto status = cudaGetDevice(&former);
+    if (status != cudaSuccess)
+      return status;
+    if (former != device && (status = cudaSetDevice(device)) != cudaSuccess)
+      return status;
+    status = gpu::FreeDeviceReady(board);
+    if (former != device) {
+      const auto restored = cudaSetDevice(former);
+      if (status == cudaSuccess)
+        status = restored;
+    }
+    board = nullptr;
+    uploaded = false;
+    device = -1;
+    return status;
   }
   absl::Status Prepare(cudaStream_t stream) {
     int current;
@@ -363,6 +377,10 @@ void Reader::Reset() {
   impl_->previous.reset();
   impl_->observation.reset();
   impl_->filter.Reset();
+}
+absl::Status Reader::Stop() {
+  Reset();
+  return Gpu(impl_->ReleaseDevice());
 }
 const Observation* Reader::latest() const {
   return impl_->observation ? &*impl_->observation : nullptr;

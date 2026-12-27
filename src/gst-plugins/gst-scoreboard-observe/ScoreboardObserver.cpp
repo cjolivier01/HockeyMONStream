@@ -3,21 +3,30 @@
 #include <iostream>
 #include <new>
 
+#include "hstream/src/libs/common/GstRegistrationLock.h"
 #include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 
 namespace hm::scoreboard {
 namespace {
+constexpr char kRegistrationLock[] = "hstream-scoreboard-observer-registration-mutex";
+
 struct BoardMeta {
   GstMeta meta;
   BoardFrame frame;
 };
 
 const GstMetaInfo* board_meta() {
-  static const auto* info = [] {
+  static const auto* info = []() -> const GstMetaInfo* {
+    GstRegistrationLock lock(kRegistrationLock);
+    auto api = g_type_from_name("HmScoreboardFrameAPI");
     if (auto* existing = gst_meta_get_info("HmScoreboardFrame"))
-      return existing;
+      return existing->api == api && existing->size == sizeof(BoardMeta) ? existing : nullptr;
+    if (api || g_type_from_name("HmScoreboardFrame"))
+      return nullptr;
     static const char* tags[] = {"memory", nullptr};
-    const auto api = gst_meta_api_type_register("HmScoreboardFrameAPI", tags);
+    api = gst_meta_api_type_register("HmScoreboardFrameAPI", tags);
+    if (!api)
+      return nullptr;
     return gst_meta_register(
         api,
         "HmScoreboardFrame",
@@ -46,7 +55,8 @@ G_DEFINE_TYPE(HmScoreboardObserver, hm_scoreboard_observer, GST_TYPE_BASE_SINK)
 
 GstFlowReturn render(GstBaseSink* sink, GstBuffer* buffer) {
   auto* self = reinterpret_cast<Observer*>(sink);
-  const auto* meta = reinterpret_cast<const BoardMeta*>(gst_buffer_get_meta(buffer, board_meta()->api));
+  const auto* info = board_meta();
+  const auto* meta = info ? reinterpret_cast<const BoardMeta*>(gst_buffer_get_meta(buffer, info->api)) : nullptr;
   if (!self->reader || !meta) {
     GST_ELEMENT_ERROR(sink, STREAM, FORMAT, ("Missing scoreboard configuration or GPU frame view"), (nullptr));
     return GST_FLOW_ERROR;
@@ -74,7 +84,16 @@ void hm_scoreboard_observer_class_init(HmScoreboardObserverClass* klass) {
     return GST_BASE_SINK_CLASS(hm_scoreboard_observer_parent_class)->event(sink, event);
   };
   sink->stop = [](GstBaseSink* sink) -> gboolean {
-    reinterpret_cast<Observer*>(sink)->Reset();
+    auto* self = reinterpret_cast<Observer*>(sink);
+    self->toned_frames = 0;
+    if (self->reader) {
+      auto status = self->reader->Stop();
+      if (!status.ok()) {
+        GST_ELEMENT_ERROR(
+            sink, RESOURCE, FAILED, ("Cannot release scoreboard GPU workspace"), ("%s", status.ToString().c_str()));
+        return FALSE;
+      }
+    }
     return TRUE;
   };
   auto* object = G_OBJECT_CLASS(klass);
@@ -124,9 +143,18 @@ void hm_scoreboard_observer_init(Observer* self) {
 } // namespace
 
 bool AttachBoardFrame(GstBuffer* owner, const BoardFrame& frame) {
-  if (!gst_buffer_is_writable(owner) || gst_buffer_get_meta(owner, board_meta()->api))
+  // A queue may render on another thread. Per-thread defaults would name the consumer's stream there.
+#ifdef HSTREAM_USE_HIP
+  const auto thread_default = hipStreamPerThread;
+#else
+  const auto thread_default = cudaStreamPerThread;
+#endif
+  if (!frame.stream || frame.stream == thread_default)
     return false;
-  auto* meta = reinterpret_cast<BoardMeta*>(gst_buffer_add_meta(owner, board_meta(), nullptr));
+  const auto* info = board_meta();
+  if (!info || !owner || !gst_buffer_is_writable(owner) || gst_buffer_get_meta(owner, info->api))
+    return false;
+  auto* meta = reinterpret_cast<BoardMeta*>(gst_buffer_add_meta(owner, info, nullptr));
   if (meta)
     meta->frame = frame;
   return meta != nullptr;
@@ -134,13 +162,15 @@ bool AttachBoardFrame(GstBuffer* owner, const BoardFrame& frame) {
 
 bool Observer::Register() {
   static const bool registered = [] {
-    // The CLI and a loaded videoprep plugin can share a process.
+    GstRegistrationLock lock(kRegistrationLock);
     if (auto* factory = gst_element_factory_find("hmscoreboardobserve")) {
       const auto type = gst_element_factory_get_element_type(factory);
       const bool ours = type && g_strcmp0(g_type_name(type), "HmScoreboardObserver") == 0;
       gst_object_unref(factory);
       return ours;
     }
+    if (g_type_from_name("HmScoreboardObserver"))
+      return false;
     return bool(gst_element_register(nullptr, "hmscoreboardobserve", GST_RANK_NONE, hm_scoreboard_observer_get_type()));
   }();
   return registered;

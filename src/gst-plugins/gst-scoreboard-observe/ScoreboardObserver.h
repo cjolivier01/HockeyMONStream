@@ -24,6 +24,7 @@ struct BoardFrame {
   int device;
   bool toned = false;
 };
+// Use a created stream or the explicit legacy stream when attaching a view to a pad buffer.
 bool AttachBoardFrame(GstBuffer* owner, const BoardFrame& frame);
 
 // One stream owns an observer. Configure before starting the sink, or between

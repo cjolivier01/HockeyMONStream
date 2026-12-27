@@ -11,7 +11,9 @@ tracks onto the same presentation timeline. The archive runs on source time.
 The statically registered `hmscoreboardobserve` sink accepts in-process
 `application/x-hstream-scoreboard-frame` buffers. Use `AttachBoardFrame` to
 describe the device image, its corners and orientation, and the producer's GPU
-stream. The buffer owns the image and stream lifetime and its PTS is game time.
+stream. Use a created stream or the explicit legacy stream so a queue can pass
+the same stream to the consumer thread. The buffer owns the image and stream
+lifetime and its PTS is game time.
 Create the sink with `Observer::Create(settings)`, or register the factory and
 supply the native `scoreboard-readings` property at construction. When recording
 is enabled, each publication posts an `hstream-scoreboard-reading` message.

@@ -14,6 +14,24 @@ void Check(bool ok, const char* message) {
   }
 }
 
+uint64_t DevicePoolBytes() {
+  uint64_t bytes = 0;
+#ifdef HSTREAM_USE_HIP
+  hipMemPool_t pool;
+  Check(
+      hipDeviceGetMemPool(&pool, 0) == hipSuccess &&
+          hipMemPoolGetAttribute(pool, hipMemPoolAttrUsedMemCurrent, &bytes) == hipSuccess,
+      "Cannot measure HIP allocations");
+#else
+  cudaMemPool_t pool;
+  Check(
+      cudaDeviceGetMemPool(&pool, 0) == cudaSuccess &&
+          cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &bytes) == cudaSuccess,
+      "Cannot measure CUDA allocations");
+#endif
+  return bytes;
+}
+
 void ObserveStream(bool record) {
   constexpr int width = 24, height = 48;
   const std::string layout = R"({"schema":"hstream-scoreboard-layout-v1","name":"fixture","size":[24,48],
@@ -57,6 +75,27 @@ void ObserveStream(bool record) {
       {},
       stream,
       0};
+  {
+    bool released = false;
+    auto* buffer = gst_buffer_new();
+    gst_mini_object_weak_ref(
+        GST_MINI_OBJECT(buffer), [](gpointer data, GstMiniObject*) { *static_cast<bool*>(data) = true; }, &released);
+    auto ambiguous = frame;
+    ambiguous.stream = nullptr;
+    Check(!hm::scoreboard::AttachBoardFrame(buffer, ambiguous), "Accepted an implicit pad stream");
+#ifdef HSTREAM_USE_HIP
+    ambiguous.stream = hipStreamPerThread;
+#else
+    ambiguous.stream = cudaStreamPerThread;
+#endif
+    Check(!hm::scoreboard::AttachBoardFrame(buffer, ambiguous), "Accepted a thread-local pad stream");
+    Check(hm::scoreboard::AttachBoardFrame(buffer, frame), "Cannot attach frame owner");
+    auto* copy = gst_buffer_copy(buffer);
+    gst_buffer_unref(buffer);
+    Check(copy && !released, "Copied view lost its source owner");
+    gst_buffer_unref(copy);
+    Check(released, "Copied view leaked its source owner");
+  }
   auto send = [&](GstClockTime time, bool toned, bool publishes) {
     auto* buffer = gst_buffer_new();
     GST_BUFFER_PTS(buffer) = time;
@@ -76,7 +115,10 @@ void ObserveStream(bool record) {
       gst_message_unref(msg);
     }
   };
+  Check(cudaStreamSynchronize(stream) == cudaSuccess, "Cannot finish preparing the board");
+  const auto producer_bytes = DevicePoolBytes();
   send(GST_SECOND, false, true);
+  Check(DevicePoolBytes() > producer_bytes, "Reader did not use the measured device pool");
   send(GST_SECOND + GST_MSECOND, false, false);
   Check(observer->reads() == 1 && observer->latest()->time_ns == GST_SECOND, "Repeated a read between due frames");
   send(2 * GST_SECOND, true, false);
@@ -92,11 +134,42 @@ void ObserveStream(bool record) {
   Check(
       gst_element_set_state(pipeline, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE && !observer->latest(),
       "Stop kept the previous score");
+  Check(DevicePoolBytes() == producer_bytes, "Stopped observer kept its device workspace");
+  // Reuse the very same sink on a new stream. Use a second device when available.
+  Check(
+      cudaFreeAsync(pixels, stream) == cudaSuccess && cudaStreamDestroy(stream) == cudaSuccess,
+      "Cannot release first board");
+  int devices;
+  Check(cudaGetDeviceCount(&devices) == cudaSuccess, "Cannot enumerate GPUs");
+  frame.device = devices > 1 ? 1 : 0;
+  Check(
+      cudaSetDevice(frame.device) == cudaSuccess &&
+          cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess,
+      "Cannot start the replacement stream");
+  Check(
+      cudaMallocAsync(&pixels, width * height * 4, stream) == cudaSuccess &&
+          cudaMemsetAsync(pixels, 0, width * height * 4, stream) == cudaSuccess,
+      "Cannot allocate replacement board");
+  frame.image.plane0 = pixels;
+  frame.stream = stream;
+  Check(cudaSetDevice(0) == cudaSuccess, "Cannot select consumer device");
+  Check(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "Cannot restart observer");
+  Check(gst_pad_send_event(pad, gst_event_new_stream_start("second-board")), "Restart stream rejected");
+  caps = gst_caps_from_string("application/x-hstream-scoreboard-frame");
+  Check(gst_pad_send_event(pad, gst_event_new_caps(caps)), "Restart caps rejected");
+  gst_caps_unref(caps);
+  Check(gst_pad_send_event(pad, gst_event_new_segment(&segment)), "Restart segment rejected");
+  send(0, false, true);
+  int current;
+  Check(cudaGetDevice(&current) == cudaSuccess && current == 0, "Observer changed the consumer's device");
+  Check(gst_element_set_state(pipeline, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE, "Cannot stop restarted sink");
   gst_object_unref(pad);
   gst_object_unref(bus);
   gst_object_unref(pipeline);
+  Check(cudaSetDevice(frame.device) == cudaSuccess, "Cannot retire replacement board");
   Check(
       cudaFreeAsync(pixels, stream) == cudaSuccess && cudaStreamDestroy(stream) == cudaSuccess, "Cannot release board");
+  Check(cudaSetDevice(0) == cudaSuccess, "Cannot restore test device");
 }
 } // namespace
 int main(int argc, char** argv) {
