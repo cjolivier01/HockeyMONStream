@@ -260,7 +260,15 @@ hand.
   reads that were there, and one store. No AMD side of it exists and no AMD
   build compiles any of it.
 
-- **Unit 19** ([the seek: the replacement of the sources, and admission](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)) is not built.
+- **Unit 19** ([the seek: the replacement of the sources, and admission](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)) is built.
+  What the application's seek did to NVIDIA's source bin itself, in
+  `seek_runtime_sources` and `stop_sources_for_seek`, is nine functions of
+  `src/apps/apps-common/ApplicationSources.h`: the six steps of the
+  replacement, which the seek calls where those lines stood, with its own
+  lines between them. Five reads of the bin in the seek's functions ask unit
+  18's functions of that header, and which sinks a seek may run under is
+  `sink_type_admits_seek` of `deepstream_sinks.h`. NVIDIA's side is the
+  lines that were there, in `deepstream_seek.cpp`. No AMD side of it exists.
 
 - **Unit 20** ([sources: errors and teardown](#unit-20-sources-errors-and-teardown)) is not built.
 
@@ -1106,11 +1114,12 @@ cuts.
 
 #### The seek, split
 
-`seek_runtime_sources` is a private member of the application. It uses ten
-of the application's private data members and three of its member
-functions, and its 226 lines are two things that alternate.
+`seek_runtime_sources` is a private member of the application. When the
+plan was written it used ten of the application's private data members and
+three of its member functions, and its 226 lines were two things that
+alternated.
 
-125 lines are surgery on NVIDIA's bin, in six runs:
+125 lines were surgery on NVIDIA's bin, in six runs:
 
 | Step | Lines | What it does |
 | --- | --- | --- |
@@ -1121,10 +1130,12 @@ functions, and its 226 lines are two things that alternate.
 | 5. Create and link | `:10772-10825`, 54 | Makes the bin from the configuration, adds it, sets the mux, fences its callbacks, makes the audio pads again, links each pad to its peer and ends the flush with `hstream-preserve-playtracker` |
 | 6. Start | `:10869-10870`, 2 | Brings the new sources to the pipeline's state |
 
-Three test hooks sit inside the fifth run. One exercises the playlist's
+Three test hooks sat inside the fifth run. One exercises the playlist's
 callback fence and is the source's own, 8 lines. The other two, 7 lines,
 inject a failure and a delay. They go with the run, or the step is cut in
-three around them and the surgery is 118 lines; unit 19 chooses.
+three around them and the surgery is 118 lines;
+[unit 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)
+chose the second.
 
 The other 101 lines are the application's orchestration, around and between
 the runs:
@@ -1168,9 +1179,11 @@ application is meant to end. So:
   four flags in `seek_runtime_impl` and `try_complete_runtime_seek`, and the
   count of sources that the tracker's reset reads at `:10846`.
 
-The cost is unit 19. 125 lines of the most delicate path NVIDIA has leave
-`PipelineApp.cpp` in six pieces under the application gate, with a seek in
-the session comparison and on hardware.
+The cost was
+[unit 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission).
+The surgery of the most delicate path NVIDIA has left `PipelineApp.cpp` in
+eight pieces and `deepstream_app.cpp` in one, as nine functions, under the
+application gate, with a seek in the session comparison and on hardware.
 
 On AMD the shared orchestration then runs as it is, and unit 29 supplies:
 
@@ -1487,7 +1500,7 @@ browser's private session: `runtime_seek_is_local_render_only`,
 `PipelineApp.cpp:7664-7735`, and `reason=nonlocal-output-active` at `:7755`.
 The launcher seeks in any run that writes nothing, and its three seek cases
 run `--enable-sinks=FAKE`. The difference is kept (choice 7). The test of a
-sink's type, nine lines at `:7666-7674`, becomes a call of the sinks seam
+sink's type, nine lines at `:7666-7674`, became a call of the sinks seam
 in unit 19. NVIDIA's side is those lines and admits what it admits today.
 AMD's side also admits the discard sink. Unit 29 still follows unit 28: the
 desktop's seek check, which is part of its gate, needs the preview.
@@ -3746,7 +3759,7 @@ Unit 22 links the application for AMD. These targets ask four things of it.
    the two tests this unit edits are.
 3. Give a source that one backend compiles a rule of its own, with that
    backend's kind, and name the rule to `source_partition` as one more part,
-   as the old label is the rule of NVIDIA's six. The check takes any number of
+   as the old label is the rule of NVIDIA's own. The check takes any number of
    rules. It refuses a `select` of two branches in the `srcs` of any of them,
    and a new `deepstream_*.cpp` of this directory, or a new source under
    `deepstream-yaml/`, that is in none of them, so a `select` inside one of
@@ -7298,7 +7311,775 @@ seconds from launch to launch, at both sides.
 
 ### Unit 19: the seek: the replacement of the sources, and admission
 
-Not built. Its row is in [the order](#the-order).
+Built. Files: `deepstream_seek.cpp`, new, in `src/apps/apps-common`, a
+source of `:deepstream_apps_common`; `ApplicationSources.h`, which gains the
+nine functions and the record they share; `deepstream_sinks.h`, which gains
+one declaration; `deepstream_sources.h` and `deepstream_streammux.h`, where
+one typedef each gains its struct's name; `PipelineApp.cpp` and
+`deepstream_app.cpp`; one line of `PipelineApp.h`, which names a test's
+access as a friend; two tests' sources with their targets,
+`SeekStepsTest.cpp` beside NVIDIA's side and `SeekCallersTest.cpp` beside
+the application; and cases in two tests the base has,
+`PipelineSeekAdmissionTest.cpp` and `ApplicationSourcesAskersTest.py`. The
+manifest gets no line: the new source holds none of the sample's text. The
+unit's base is [unit 18](#unit-18-sources-flags-counts-and-elements)'s head,
+`d3be06e64`.
+
+**The steps** are nine functions of `hm::sources`, declared in unit 18's
+header and in its words: the source bin is the handle, first and never null,
+and the header names what it takes by forward declarations.
+`PipelineApplication::seek_runtime_sources` calls eight of them in this
+order on the application's seek worker, and `stop_sources_for_seek`, which
+it calls between the second and the fourth, calls the third:
+
+| Step | Function | NVIDIA's side, which is the lines that were there | Returns `FALSE` where |
+| --- | --- | --- | --- |
+| 1. What the sources feed | `gboolean SeekBegin(NvDsSrcParentBin*, SeekSkipsPad skip, gpointer data, SeekRecord* record)` | Walks the bin's source pads, leaves out the ones `skip` answers for, and records each pad that feeds a pad: its name, its peer with a reference, and the source whose sound it carries, found by following the ghost pads to the source's audio tee | the bin feeds nothing, or feeds through a pad that is neither `src` nor a source's sound |
+| 2. Stop | `void SeekFlush(NvDsSrcParentBin*, const SeekRecord&)` | Starts a flush at each peer, then cancels the pair barrier | it cannot fail |
+| 2. Stop | `gboolean SeekStop(NvDsSrcParentBin*)` | Takes the bin to NULL, then releases the stopped playlists' decoders | the bin did not go to NULL |
+| 3. Unlink | `void SeekUnlink(NvDsSrcParentBin*, const SeekRecord&)` | Unlinks each pad of the record from its peer | it cannot fail |
+| 4. Remove | `gboolean SeekRemove(NvDsSrcParentBin*, GstElement* pipeline)` | Takes the bin out of the pipeline, releases the playlists' generation state and assigns the bin zeros | the pipeline did not give the bin up |
+| 5. Create and link | `gboolean SeekCreate(NvDsSrcParentBin*, GstElement* pipeline, guint count, NvDsSourceConfig* configs)` | `create_multi_source_bin` over the launch's source configurations, and the bin added to the pipeline | the bin was not made or not added |
+| 5. | `gboolean SeekConfigure(NvDsSrcParentBin*, NvDsStreammuxConfig* mux)` | The launch's mux settings where it parsed any, the replacement's main-context callbacks deferred, and the playlist's fence hook | the mux refused a setting, the callbacks could not be deferred, or the hook's callback was queued |
+| 5. | `gboolean SeekLink(NvDsSrcParentBin*, const SeekRecord&)` | For each link of the record in turn: where it carries a source's sound, that source's two ghost pads made again under the names they had; the pad linked to its peer; the flush ended at the peer with `hstream-preserve-playtracker` | a pad could not be made, a link was not restored (`Source seek could not restore link NAME`) or a flush's end was refused (`Source seek flush was rejected by link NAME`) |
+| 6. Start | `gboolean SeekStart(NvDsSrcParentBin*)` | `gst_element_sync_state_with_parent` on the bin | the bin did not take its pipeline's state |
+
+A step returns `gboolean` where the lines it holds can fail and nothing
+where they cannot: a `gboolean` that NVIDIA's side never returns as `FALSE`
+would put a branch into the shared file that no NVIDIA launch takes.
+
+**Why nine functions for six steps.** The plan's six runs are six where the
+application's own lines stand between them, and two runs have such lines
+inside. The second run ends with `stop_sources_for_seek`, which arms the
+teardown watchdog, pauses the application's pipeline and then takes the bin
+to NULL; the pause stays shared, so the flush and the barrier come before it
+and the bin's NULL after it, and one function cannot hold both without
+moving the pause. And two of the fifth run's three test hooks stay the
+application's, after the bin is added and after its callbacks are deferred.
+So step 2 is two functions around the pause and step 5 is three around the
+two hooks. No step is merged with a neighbour, so no lines between two steps
+had to commute: the order of the calls and of the application's lines
+between them is the base's.
+
+**The three test hooks.** The plan left the choice to this unit: the hooks
+go with the fifth run, or the step is cut in three around them. Two stay in
+the application, where they stand:
+`HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE`, which prints the
+application's record `HSTREAM_PIPELINE_RECREATE status=injected-failure
+phase=during-create`, the record `create_pipeline` prints for the same
+variable in the seek that makes the whole pipeline again; and
+`HM_TEST_RUNTIME_SEEK_POST_CREATE_DELAY_MS`, which waits with
+`test_delay_ms`, a helper of `PipelineApp.cpp` that other places of the file
+call. Behind the seam each would be a second copy of the application's words
+or helper on NVIDIA's side, and a later AMD side would have to imitate both
+for the failure paths to mean the same there; where they stand they serve
+any side. The third,
+`HM_TEST_RUNTIME_SEEK_INJECT_REPLACEMENT_PLAYLIST_CALLBACK`, goes with the
+run into `SeekConfigure`, right after the deferral it tests: it queues a
+playlist's callback on the replacement and prints the playlist's own record,
+`HSTREAM_URI_PLAYLIST_CALLBACK`, and needs nothing of the application. The
+hooks before the first step's flush and after the fourth step
+(`HM_TEST_RUNTIME_SEEK_RECREATE_DELAY_MS`,
+`HM_TEST_PIPELINE_RECREATE_FAIL_AFTER_DESTROY`) were the orchestration's and
+are.
+
+**The record.** `seek_runtime_sources` kept what the sources feed in a
+vector of a struct of its own, with a cleanup declared after it that
+released each peer however the function returned. It is
+`hm::sources::SeekRecord` now, a struct of the header with the same three
+members a link, and the cleanup's body is its destructor. The application
+owns it: it is a local of `seek_runtime_sources`, declared where the vector
+was, filled by `SeekBegin`, read by `SeekFlush`, `SeekUnlink` and
+`SeekLink`, and destroyed when the function returns, a failed step's return
+included. It cannot be copied. A step that fails leaves it as it is, and
+nothing but the destructor releases a peer; a record that `SeekBegin`
+refused holds the links it found and releases them the same way.
+
+**What a step is given of the application.** Of the application's private
+state the moved lines used one member, the browser's session, through one
+method: a pad that `web_preview_->OwnsSourceBridge(pad)` answers for is not
+recorded. `SeekBegin` is given that test as a function and a pointer, GLib's
+way, so that the header gains no include but `<string>`: the application
+passes a function that asks its own session, and its `this`. `SeekRemove`
+and `SeekCreate` are given the application's pipeline, and `SeekCreate` and
+`SeekConfigure` the launch's source configurations, their count and its mux
+configuration, which are the arguments the lines read through the
+application's context.
+
+**Two typedefs of the model gain their struct's name.** `NvDsSourceConfig`
+and `NvDsStreammuxConfig` were `typedef struct { ... } Name;`, which no
+header can declare without the definition, and unit 18's header includes
+nothing of the model. `deepstream_sources.h` now says `typedef struct
+NvDsSourceConfig {` and `deepstream_streammux.h` `typedef struct
+NvDsStreammuxConfig {`, and the seam's header declares both as it declares
+the bin. A function's symbol names such a type by its typedef either way,
+and the measure, below, has what the objects of both backends make of it.
+
+**A failed step.** What the application does with a `FALSE` is what it did
+with the line that failed, and it is the same for each of the seven:
+`seek_runtime_sources` returns `FALSE`; the worker publishes a recreation
+that failed with its topology changed; on the main context
+`complete_runtime_seek_recreation` cancels the pair barrier, ends the seek
+with `HSTREAM_SEEK status=failed ... reason=pipeline-recreate-failed`, sets
+the instance's return value and quits the main loop; and the application's
+teardown takes the pipeline to NULL. No step undoes an earlier one, at the
+base or now, and the state a failed step leaves is the state the same line
+left: after step 4 the bin is zeros, which the barrier's cancellation and
+teardown take as a bin that was never made. A seek that fails half way
+therefore ends a run whose pipeline is stopped; it does not leave one that
+plays without sources.
+
+**The thread and the locks.** The steps run on the seek worker, the thread
+`seek_runtime_impl` starts once the main context has fenced the pipeline.
+The worker holds no mutex of the application across a step, at the base or
+now: `pipeline_access_mu_` is taken and released before the worker starts,
+and `playback_timing_mu_` is held for one statement between the fourth step
+and the fifth. A step takes what the source bin's functions take inside it,
+the pair barrier's mutex in `cancel_uri_playlist_frame_barrier` among them,
+and GStreamer's own locks. `SeekStop` runs under the teardown watchdog,
+which is a timer and no lock, and which covers the pause and `SeekStop` as
+it covered the three statements.
+
+**`stop_sources_for_seek`** splits the same way. The watchdog and the pause
+of the application's pipeline stay; the bin's NULL and the release of the
+decoders are `SeekStop`. A pause that fails returns before the bin is
+touched, as it did, because the `||` between the two is kept.
+
+**The five reads.** `seek_runtime_impl` asks `HasPlaylist` and `ExactPair`,
+`try_complete_runtime_seek` asks `InitialOffsetsConfigured` and
+`HasPlaylist`, and the tracker's reset in `seek_runtime_sources` asks
+`Count`: unit 18's functions, each in the statement its read stood in.
+
+**Admission.** `runtime_seek_is_local_render_only` admits a seek when a
+stage is current and has an instance, exactly one with a browser's private
+session; when sinks were requested for the stage and each requested type is
+one a seek may run under; when no instance replays recorded telemetry; with
+a browser's private session, when a source is enabled, each enabled source
+is a file or a playlist and the play tracker has no telemetry directory; and
+when each enabled sink of each instance's configuration is of a type a seek
+may run under, and there is one. The two conditions on a sink's type were
+one lambda of nine lines: with a browser's private session the type is the
+WebRTC sink, otherwise the EGL sink (the 3D sink on the Jetson) or the DRM
+sink. It is `gboolean sink_type_admits_seek(NvDsSinkType type, gboolean
+private_browser)` now, declared in `deepstream_sinks.h` in that header's
+style. The lambda stays as the place that calls it and returns a `bool` as
+it did, so the two statements that use it are as they were, and compile to
+the instructions they had. This is the sixth of [choice
+7](#the-ten-choices-and-how-they-were-made)'s kept differences: a function
+whose NVIDIA side is the code that was there, and no branch in the shared
+file. Every other condition of the function, and every answer of
+`seek_runtime_impl`, stays the application's.
+
+**State behind the seam.** None is added. The record is the application's
+local, the bin is where it was, and the functions `deepstream_sources.h`
+declares set its members as before. A step called twice does its work twice.
+
+**The 21 fields**, by the count's script with one line an access
+(`fields.py`), at the unit's base:
+
+| Function | Accesses on the source bin | Now |
+| --- | --- | --- |
+| `seek_runtime_impl` (`PipelineApp.cpp`) | 2: `has_uri_playlist`, the pair's flag | `HasPlaylist`, `ExactPair` |
+| `try_complete_runtime_seek` | 2: the offsets' flag, `has_uri_playlist` | `InitialOffsetsConfigured`, `HasPlaylist` |
+| `seek_runtime_sources` | 16: `bin` seven times, `num_bins` twice, `sub_bins` twice, a source's `uri_audio_tee` twice, its `bin`, its `uri_audio_link_count`, which is the write, and `streammux` | Fifteen are inside the steps. The second `num_bins`, which the tracker's reset reads, asks `Count` |
+| `stop_sources_for_seek` (`deepstream_app.cpp`) | 1: `bin` | Inside `SeekStop` |
+
+That is the plan's 21: 16 with the surgery and 5 that became calls. At the
+head the script finds no access on the source bin in the four functions, and
+52 on the source bin in the four files where the base has 73; the sink bin's
+62 are as they were.
+
+Beyond the count, in the same functions. The whole bin assigned zeros,
+`sources = {};`, names no field, so the search does not see it: it went with
+step 4. A reference to the bin (`auto& sources =
+app->pipeline.multi_src_bin;`) stays in both functions: it is the handle.
+Six functions of `deepstream_sources.h` were called from the moved lines
+with the handle and moved with them: `cancel_uri_playlist_frame_barrier`,
+`release_uri_playlist_generation_state`, `create_multi_source_bin`,
+`defer_uri_playlist_main_context_callbacks`,
+`queue_uri_playlist_switch_callback_for_test` and
+`release_stopped_uri_playlist_decoders`, whose one caller in the application
+was `stop_sources_for_seek`. The calls through that header in the lines that
+stay are calls an AMD side answers as calls:
+`arm_uri_playlist_initial_seeks` in `seek_runtime_sources`, and in
+`seek_runtime_impl` the fences of the main-context callbacks and its own
+cancellation of the pair barrier. Not this unit's, and as they stood: the
+audio branches' element, three times, which is [unit 21](#the-order)'s; the
+browser session's `DetachSeekSources` and `AttachSeekSources`, [unit
+14](#the-order)'s; the preview's source routes, [unit 17](#the-order)'s; and
+the detector's recovery and the tracker's two events, which seam 6 pins.
+
+**Where the plan was wrong.**
+
+- Its row says that 125 of the function's 226 lines are the surgery and 101
+  the application's. At the base, line by line, 105 lines left the function
+  in eight runs, the record's declaration and cleanup are ten more, and the
+  call of `stop_sources_for_seek` is two that stay. The plan's 125 count two
+  test hooks that stay, seven lines, and a blank line.
+- Six steps are nine functions, for the reason above, and the surgery left
+  in eight pieces of `PipelineApp.cpp`, not six, with a ninth from
+  `deepstream_app.cpp`.
+- "The seek, split" says the steps are free functions "in an NVIDIA-only
+  source", and unit 18's design put that source at
+  `DeepStreamApplicationSources.cpp`. They are in a source of
+  `:deepstream_apps_common`, below.
+- The row puts the sinks' test at nine lines of `PipelineApp.cpp`. The nine
+  are the lambda; its body, seven lines, is what moved, and the lambda
+  stays, three lines that call the function and return a `bool` as it did.
+
+The plan's numbers for the seek (226, 125, 101, 21 fields) are its counts
+when it was written and stand in its kept parts.
+
+**What moved**, by tokens (`moved19.py`: comments and white space left out,
+literals kept whole). Ten pieces left the two shared files for NVIDIA's
+side, 116 lines and 837 tokens at the base, and each differs from the body
+it has now only as its row says:
+
+| Piece | From, at the base | Tokens at the base, and in NVIDIA's side | What differs |
+| --- | --- | --- | --- |
+| Step 1 | `PipelineApp.cpp:10444-10483` | 264, 271 | `->` for `.` on the handle three times; `skip(pad, data)` for `web_preview_ && web_preview_->OwnsSourceBridge(pad)`; `record->` before `links` three times; `return TRUE;` at the end |
+| Step 2, the flush | `:10492-10496` | 26, 27 | `record.` before `links`; the handle without `&` |
+| Step 2, the stop | `deepstream_app.cpp:2691-2694` | 23, 24 | `if (` before the state change, which was the second operand of the function's `\|\|`; `->` for `.`; the handle without `&` |
+| Step 3 | `PipelineApp.cpp:10517-10523` | 50, 52 | `record.` before `links`; `->` for `.` |
+| Step 4 | `:10531-10534` | 33, 32 | `pipeline` for `app->pipeline.pipeline`; `->` for `.`; the handle without `&`; `*sources = {}` for `sources = {}`; `return TRUE;` |
+| Step 5, create | `:10552-10554` | 41, 31 | `count` and `configs` for the two members of `app->config`; the handle without `&`; `pipeline` for `app->pipeline.pipeline`; `->` for `.`; `return TRUE;` |
+| Step 5, configure, with the fence hook | `:10559-10571` | 81, 73 | `mux->is_parsed` and `mux` for `app->config.streammux_config.is_parsed` and its address; `->` for `.`; the handle without `&` twice; `return TRUE;` |
+| Step 5, link | `:10575-10605` | 269, 274 | `record.` before `links`; `->` for `.` three times; `return TRUE;` |
+| Step 6 | `:10649-10650` | 13, 16 | `->` for `.`; `return TRUE;` |
+| The test of a sink's type | `:7397-7403` | 37, 37 | Nothing |
+
+The record's struct and its cleanup, ten lines at `:10434-10443`, are not a
+piece of that table: they are the header's `SeekRecord` and its destructor,
+with the same members and the cleanup's one statement. In the two shared
+files 64 runs of tokens differ between base and head, 61 in
+`PipelineApp.cpp` and 3 in `deepstream_app.cpp`: the ranges that left, the
+nine calls and the record where they stood, the five reads' member gone and
+the call come, the application's function for the test of a pad, and the
+lambda's body. NVIDIA's side is 167 lines and 999 tokens.
+
+**NVIDIA's side is a source of `:deepstream_apps_common`**,
+`src/apps/apps-common/deepstream_seek.cpp`, a seventh name of the build
+file's `APPS_COMMON_NVIDIA`, compiled by that library's command line. It is
+not in `DeepStreamApplicationSources.cpp`, where unit 18's reads are: the
+steps call the source bin's functions, which `deepstream_source_bin.cpp`
+defines inside `:deepstream_apps_common`, and
+`:deepstream_application_sources` stands below that library, which names it;
+unit 18's `application_sources_test` links that target with the model alone,
+where a step would be an undefined name. So the seam keeps one header, and
+NVIDIA's side is two sources: what only reads the bin, in unit 18's, and
+what operates on it, beside the source bin. Every NVIDIA program that
+compiles one of the two shared files already links
+`:deepstream_apps_common`, so no rule of the build changes but that
+library's list of sources. `sink_type_admits_seek` is defined in the same
+source and not at the end of `deepstream_sink_bin.cpp`, where the sinks'
+other functions are: that file carries `LicenseRef-NvidiaProprietary`, and
+the seven lines are this repository's text out of a file that does not.
+
+**Whose text moved.** `PipelineApp.cpp` and `deepstream_app.cpp` are built
+on the sample's files. `scripts/application_residue.py` at `3abc05a0f`, with
+the new source named beside the 74 files it measures, gives
+`deepstream_seek.cpp` this row: 167 lines; no base in the manifest, so it is
+measured against the closest file of the pinned commit,
+`src/3rdparty/gst-v4l2/gstv4l2videodec.c`, a decoder element of the SDK's
+that makes no row of the report, with 1% of its runs there and 0% of that
+file's in it; and by column:
+
+- *In the base, 10*: its five `#include` lines, and the five lines that end
+  `SeekLink`, a `return FALSE;`, three closing braces and `return TRUE;`,
+  which that file has as a run too.
+- *Elsewhere in 9.2, 5*: `#include <string>`, the line that asks a pad for
+  its peer, the `if` that reads the fence hook's variable, and a `return
+  FALSE;` with its brace. Each is a run that some file of the SDK has; none
+  of those files is the sample application's.
+- *Earlier only, 0*.
+- *First commit, 85*: lines no release has, which the script finds first in
+  this file's own first commit.
+- *Later commits, 44*: lines of the moved runs whose text the script finds
+  in `PipelineApp.cpp` as later commits of this repository wrote it there.
+
+Of the base's lines that share a run of ten code tokens with the sample,
+none is in a moved range of `PipelineApp.cpp`; of `stop_sources_for_seek`
+one is, the pause, and it stays. So the new source opens with no notice and
+has no line of the manifest.
+
+The rows of the five files the unit edits move with it. `PipelineApp.cpp`:
+10,851 lines where the base has 10,950, 812 of them elsewhere in 9.2 where
+818 were, and 8,619 of later commits where 8,710 were; its 506 lines in its
+base and its 4 of the first commit are as they were. `deepstream_app.cpp`:
+2,795 lines and 728 of later commits, one fewer each. The two typedefs'
+first lines were their bases' lines, `typedef struct {`, and are this
+repository's now: `deepstream_sources.h` has 122 lines in its base where it
+had 123, and `deepstream_streammux.h` 36 where 37, which takes that header
+of 69 lines from 86% of its runs in its base to 77%. `deepstream_sinks.h`
+has the declaration among its later commits' lines, 56 where 55. The three
+headers keep their notices and their lines of the manifest, whose hashes are
+their bases'. `docs/gpu-backend-provenance.md` is the report script's output
+at this tree.
+
+**Where the lines of the two files stand.** A line the base has at L stands
+at:
+
+| File | L at the base | Stands at |
+| --- | --- | --- |
+| `PipelineApp.cpp`, 10,950 lines, 10,851 at the head | 1 to 7395 | L |
+| | 7404 to 10433 | L - 6 |
+| | 10434 to 10649, inside `seek_runtime_sources` | 10428 to 10550: the orchestration's lines in their order, with a call where a run stood |
+| | 10650 to 10950 | L - 99 |
+| `deepstream_app.cpp`, 2,796 lines, 2,795 at the head | 1 to 2690 | L |
+| | 2694 to 2796 | L - 1 |
+
+`seek_runtime_sources` is 133 lines at the head, from line 10425, where it
+was 226, from line 10431.
+
+**The tests.** Two new targets and cases in two the base has, NVIDIA-only,
+in the ordinary suite.
+
+- `//src/apps/apps-common:seek_steps_test` links `:deepstream_apps_common`
+  and asks NVIDIA's nine functions and `sink_type_admits_seek`. Its source
+  bins are the test's own, made of GStreamer's `fakesrc`, `tee` and
+  `identity`, with the two ghost pads the source bin makes for a source's
+  sound, and what the sources feed is pads of no element that keep each
+  event they are sent. *Step 1*: what is recorded for pictures alone, for
+  pictures with a source's sound, and for the second source's sound; a pad
+  the caller answers for is left out, linked or not, and refuses the seek
+  where the caller does not answer for it; a pad without a target, a source
+  beyond the sources' count and a bin that feeds nothing are refused; the
+  record holds a reference of its own to each peer and releases it when it
+  is destroyed, a refused seek's record included; and the walk gives back
+  the reference it took to each pad it passed and to the bin. *The flush*:
+  each peer is told once, before the sources' waits are ended. *The stop*:
+  the bin at NULL and what a stopped playlist decoded with released; with an
+  element that will not go to NULL, `FALSE`, and nothing released. *The
+  unlink*: each pad of the record, with its reference given back, and a pad
+  the sources no longer have passed over without a word from GStreamer. *The
+  removal*: the bin out of its pipeline and the bin's record all zeros,
+  where unit 18's questions answer as for sources never made; a bin another
+  pipeline holds stays there with its record. *Create and configure* run
+  over the bin `deepstream_source_bin.cpp` makes for a playlist of two
+  chapters that nothing opens: one source for a count of one where two
+  configurations stand, in the pipeline and at NULL; the mux's settings only
+  where the launch parsed any; the callbacks held back; the fence hook's
+  record with the variable and none without it; a fence that does not hold,
+  where the hook's callback is queued, the playlist and the hook say so and
+  the step fails; sources that already asked something of the main context
+  not fenced, after their settings; a configuration no source can be made
+  from; a pipeline that still holds sources of that name. *The links*: a
+  source's two pads made again under their names and counted, holding the
+  references the source bin's own pads hold, each pad fed and then told that
+  the flush is over with the field, one link after the other; and six ways
+  the step fails, each with what it prints and with nothing done after the
+  failure. A step that handed GStreamer a pad the sources do not have would
+  be told off in GLib's log and go on, so the cases that ask for no refusal
+  expect no warning or critical there, and a step that is told off without
+  end ends the test. *The start*: `FALSE` for a bin in no pipeline, the
+  pipeline's state otherwise. *Admission*: each type of sink, with and
+  without a browser's session.
+- `//src/apps/hstream-cli:seek_callers_test` links the application's test
+  library and defines the nine steps, unit 18's thirteen functions and
+  `sink_type_admits_seek` itself: its definitions are the program's own and
+  are the ones called, and the test fails if the application never asked
+  them. Each writes down that it was asked and what it saw of the
+  application then, and answers what the case set. So it holds what NVIDIA's
+  side cannot show. The order: the nine calls and the three
+  `HSTREAM_SEEK_PHASE` records, as one list. The application's test of a
+  pad, handed with the application itself; the pipeline playing at the flush
+  and paused at the stop; the bus emptied of what the old sources posted
+  before the new ones are made; the playback offset at the target by then
+  and not before; the launch's configurations, their count and its mux
+  settings handed on; the positioning between the links and the start; the
+  pipeline's start time at zero when the sources start. The tracker is told
+  that each stream went and came, as many as the seam counts whatever the
+  bin holds, between the links and the start, and a tracker that refuses
+  ends the seek. Each of the seven steps that can fail ends the seek where
+  it fails, with no later step called and the record released; the two that
+  return nothing are not asked. `stop_sources_for_seek` pauses first, and
+  leaves sources alone under a pipeline that will not pause. The
+  application's four test hooks stand where they stood among the steps. And
+  the five reads: a relative seek's position and the refusal of sound that
+  is read from a file of its own, and a completed seek's reported position
+  for sources positioned at the start, for a playlist sought to its start
+  and past it, and for plain sources, each with the seam answering one thing
+  and the bin's member holding the other. Its pipelines are empty or hold
+  one stand-in.
+- `//src/apps/hstream-cli:pipeline_seek_admission_test`, with NVIDIA's own
+  side, gains the sinks a seek runs under without a browser's session: the
+  EGL and the DRM sink admit, the discard sink, the WebRTC sink and an
+  archive refuse, and a requested sink that admits beside an enabled one
+  that does not refuses.
+- `//src/apps/hstream-cli:application_sources_askers_test`, unit 18's
+  reading of the sources, has the seek's four functions in its table: they
+  hand the bin on, name no member of it, and ask what the table says. At the
+  head 15 functions of the three files ask the seam at 37 places; at the
+  base the test with this table fails with 21 lines.
+
+They pass on x86-64, and with them the tests the repository had that compile
+one of the two files.None needs a GPU: each passes in a container that has
+no device file of one, on the RTX 4090's host and on ripper, where CUDA
+reports that it has no device.
+
+**Which definition a test holds.** Which definition a linked test holds was
+read from the programs in both of Bazel's link modes, at `3af4c25f4` on
+ripper, each test also run. `seek_callers_test` defines the 23 itself. In
+the default mode, where a test loads its libraries' shared objects, the
+program defines and exports the 23, so the application's library is bound to
+them, and the test's own record of the calls says that they were the ones
+called. With `--dynamic_mode=off` the linker reports no second definition,
+the program holds neither of NVIDIA's two sources, and by the linker's map
+the 22 functions it keeps come from the test's object; the twenty-third,
+`InitialSeekPending`, is dropped with its one caller, which no case reaches.
+Unit 18's `application_sources_callers_test` defines unit 18's thirteen and
+none of this unit's ten: in the default mode NVIDIA's shared object answers
+those there, and in the static one the linker takes NVIDIA's object and
+keeps none of its functions, because no case of that test reaches a seek. So
+that test holds nothing of this unit's callers; `seek_callers_test` does.
+`seek_steps_test` asks NVIDIA's side, which is what it tests, and
+`pipeline_seek_admission_test` asks NVIDIA's `sink_type_admits_seek`.
+
+**Single edits.** The list was made by the shared tool before any run: 147
+edits of `deepstream_seek.cpp`, every operator over the whole file, 41 on
+the lines of `PipelineApp.cpp` the unit touched and 7 on those of
+`deepstream_app.cpp`, 195 in all. Each was built on ripper and its tests run
+in a container that has no device file of a GPU: `seek_steps_test` and the
+admission test for an edit of NVIDIA's side; the askers' test,
+`seek_callers_test`, the admission test and unit 18's callers test for one
+of `PipelineApp.cpp`; the askers' test, `seek_callers_test` and
+`sample_feature_hooks_test` for one of `deepstream_app.cpp`. At the tests'
+commit of the first run, `5b97cb17d`, 178 failed a test, 1 did not build, 4
+changed no byte of an x86-64 build and 12 passed every test. Of the 178,
+`seek_steps_test` is the first to fail for 132, `seek_callers_test` for 42
+and the askers' test for 4; one ends only by the test's own alarm: the loop
+over the sources' count with its comparison turned, which does not end where
+the count is zero. The 4 are the Jetson's branch of `sink_type_admits_seek`,
+which an x86-64 build does not compile.
+
+One of the 12 was in the application: `&& pending.target_ns == 0` deleted
+where `try_complete_runtime_seek` asks `HasPlaylist`, so that a playlist
+sought anywhere reports zero. `seek_callers_test` has a fourth case of the
+completed seek's position for it since `3af4c25f4`, and the edit, run again,
+fails it. The other 11 are in NVIDIA's side, and each was read:
+
+- the walk's `g_value_reset`, after a pad that is left out and after one
+  that is recorded, and its `g_value_unset` after the loop (three edits):
+  GStreamer's iterator releases the object a value holds when it stores the
+  next, and after the last reset the value holds none, so any one of the
+  three can go and every reference is still given back, which the test
+  counts;
+- the test for a ghost pad without a target, and its `break` (two): the
+  loop's own condition is false for no pad;
+- the answer of `set_streammux_properties` ignored, and the `return FALSE`
+  after it removed (two): that function returns `TRUE` on every path, so the
+  branch is not reached; what the application does with a `SeekConfigure`
+  that fails is `seek_callers_test`'s;
+- the fence hook's delay, 0 ms for 1 (one): the playlist schedules a
+  callback after `max(delay, 1)` ms;
+- the two tests for a ghost pad that was not made (two): `gst_ghost_pad_new`
+  gives none only for a target that is linked or has no direction, each
+  target was made on the line before, and without the test the next call
+  refuses the null pad and the step fails as it did;
+- the release of the playlists' generation state before the bin's record is
+  zeroed (one): named under what no check holds.
+
+**What no check holds.**
+
+- **The release of the playlists' generation state in `SeekRemove`.** A seek
+  without it leaks each source's list of chapters and its locks; the bin's
+  record is zeroed either way, and no test of the repository counts
+  allocations. The line is the base's, moved as it stood, and the single
+  edit that deletes it passes every test.
+- **The Jetson's branch of `sink_type_admits_seek` by a single edit.** The
+  four edits of that branch change no byte of an x86-64 build and were not
+  run on the Jetson. `seek_steps_test`'s admission case is compiled with
+  that branch on the Jetson and asks it there.
+- **A seek on the Jetson, and a seek under the DRM sink anywhere.** Not run
+  on the Jetson: a seek, because the only display on that board is its
+  user's desktop session. What stands in its place there: the native build,
+  the comparison by symbol, the unit's tests, which hold the steps and the
+  admission with that board's branch, and the session `keys`, whose seek the
+  discard sink refuses, which is the one answer of the seek the board can
+  show. No host of this work has a console for the DRM sink;
+  `seek_steps_test` holds that sink's answer, and
+  `pipeline_seek_admission_test` that the application admits a seek under
+  it.
+- **The desktop's seek check** (`HSTREAM_UI_E2E_CALIBRATION_SEEKS_ONLY=1` of
+  `docs/hstream-ui-e2e-testing.md`) was not run: it drives the desktop
+  application in its own window, and the display used here, an X display of
+  the host with no user's desktop session, was used for the application's
+  windows alone. What stands for it: `hstream_ui_test` in the suite, and the
+  session `desktop-play`, a Play with the desktop's four preview windows
+  that is paused, sought and switched among its channels.
+- **A failure at seven of the nine boundaries with real decoders.** On the
+  device a failure is injected after the removal and after the creation, by
+  the application's two hooks, and the fence is tried by the playlist's; a
+  failure of the other steps is held by the tests over stand-ins, where no
+  decoder runs.
+- **A seek that did not answer**, one of the head's, told with the seek's
+  measure: where it stopped is after the steps have returned, it was not
+  seen again, and it is not explained.
+- **The comparison by symbol leaves out** what no symbol covers: padding,
+  the linkage table's stubs, unwinding and debug information; the hashes of
+  the outputs cover them where an output is the same bytes.
+
+**Measure.** The base against the head, by the gate every cut shows. The
+base is `d3be06e64`, unit 18's code and tests. The unit's code is one
+commit, `e40effa35`, and its tests came in three, `3abc05a0f`, `5b97cb17d`
+and `3af4c25f4`, of which the two later ones each add cases to one test's
+source and change no other file. The comparisons of outputs, command lines
+and objects on x86-64 are of `d3be06e64` and `3abc05a0f`; `5b97cb17d`, built
+on top of that in the same root, has 9,442 of 9,444 outputs the same bytes,
+the two others being that test's object and program, and against the base
+the same lists of what differs, path for path. The ROCm outputs, command
+lines, kinds and test set are of `d3be06e64` and `3af4c25f4`. The objects
+compared were built on ripper; the programs that the sessions and the
+launches ran are the RTX 4090 host's builds of `d3be06e64` and `3abc05a0f`,
+`da7206a73daa` and `87eb1803631c` by the first twelve digits of their
+SHA-256.
+
+- **The outputs**, each side built from nothing in one output root: on
+  x86-64 9,348 of the base's 9,428 are the same bytes at the head; 80
+  differ; 16 are only the head's, the new source's objects and the two tests
+  with their files. The objects that differ are 12: `PipelineApp.o` and
+  `deepstream_app.o` in the targets that compile one, and the object of the
+  test that gained cases. Besides them: the library's 2 archives, which gain
+  the new object; 3 dependency files, of unit 18's source and of its test,
+  whose objects are the same bytes: the header they read includes `<string>`
+  now, and a dependency file lists what a source read in the order it read
+  it; the 6 copies the build keeps of the three headers; the test library's
+  2 `.lo` files; the two shared libraries that hold an object the unit edits
+  or adds, each at two paths; and 51 programs. The programs and the two
+  libraries were kept at both sides and compared by symbol, with what the
+  linker fills in named or set aside. 44 programs hold the same symbols with
+  the same bytes: every section has its size, no byte differs in a section
+  of code, of data, of the linkage table or of unwinding, and the dynamic
+  symbol table holds the same entries in another order; each needs the
+  library that gained an object. 3 more have no function that differs:
+  `deepstream_sample_features_test`, `pipeline_graceful_stop_test` and
+  `sample_feature_hooks_test` compile `deepstream_app.cpp` themselves,
+  define no `stop_sources_for_seek` at either side, and leave `SeekStop`
+  undefined where they left `release_stopped_uri_playlist_decoders`. 6 hold
+  other code: the library of NVIDIA's sides, the application,
+  `configurator_guard`, the test library, `pipeline_seek_admission_test`,
+  and `sample_features_in_static_library_test`, which links the test
+  library's archive and holds one inline function of yaml-cpp at another
+  size. One program of the snapshots' targets links at neither side: the
+  manual `configurator_scoreboard_uri_test`, which compiles
+  `configurator.cpp` and links the application's libraries, leaves
+  `nppiResize_8u_C4R_Ctx` undefined on x86-64 at the base and at the head
+  alike, and no other action of either snapshot fails. Its 7 other outputs,
+  objects, dependency files and manifests, are the same bytes at both sides;
+  its program is in neither snapshot, so nothing here is said of that test
+  linked. Under ROCm 8,779 of 8,782 are the same bytes and 3 differ, the
+  build's copies of the three headers of the model the unit edits; no object
+  and no program is among them, so the two typedefs' new names change
+  nothing a ROCm build compiles.
+- **The compile command lines**: the 2,632 both have on x86-64 are
+  identical, and 6 are only the head's, two each for the new source and for
+  the two tests; the new source's is the line of the library's other sources
+  but for the source. The 2,210 both have under ROCm are identical and
+  neither side has one the other lacks.
+- **The steps against the ranges they came from** (`-O0 -D__LINE__=0`, with
+  line tables): for each of the nine pieces, the base's instructions whose
+  line lies in the piece's range, in the order they stand in, against the
+  instructions of the step's body. The base's nine pieces are 668
+  instructions, and 584 of them stand in the head's functions in the same
+  order, once an address is left out, a call or a datum is named by its
+  relocation and a slot of the frame is a slot. What only one side has, each
+  instruction counted for what it is: 24 are the test of a pad, the browser
+  session's member and two calls at the base and a call through the caller's
+  function at the head; 30 are the same instruction with another
+  callee-saved register; 30 call the record's vector as `const`, which the
+  base's own vector was not; 22 set what a step returns, where the base set
+  the function's result or went on; 22 load a member of the application's
+  context at the base and an argument, or a member of it, at the head, hand
+  a register on, or, in `SeekStop`, test the answer of the bin's state
+  change by itself, which was the second operand of the function's `||`; 18
+  take the record's or the handle's address from an argument where the base
+  took its own local's; 21 are jumps whose distance moved with those; and 7
+  are the unwinding of `SeekLink`'s own frame. 3 slots of the first step do
+  not pair with one slot of the head as they do elsewhere: each is in one of
+  the two statements the move rewrote, the test of a pad and the record's
+  push, where the comparison pairs a load of one thing with a load of
+  another.
+- **Unoptimised, by symbol** (the same objects): of 12,863 functions at the
+  base and 12,873 at the head, 12,786 are the same instructions; 5 differ;
+  72 are only the base's and 82 only the head's. The 5 are
+  `seek_runtime_sources`, `seek_runtime_impl`, `try_complete_runtime_seek`,
+  `stop_sources_for_seek` and the lambda of
+  `runtime_seek_is_local_render_only`; that function itself and the
+  library's negation of the lambda are the instructions they were, because
+  the lambda returns a `bool` as it did. Only the base has the function's
+  own struct for a link, its cleanup and what the compiler instantiated for
+  the vector of them; only the head has the nine steps,
+  `sink_type_admits_seek`, the header's record with the same instances at
+  its type, and the application's function for the test of a pad. Inside the
+  five, 21 places differ, a place being a run of instructions that differ
+  with the runs within four instructions of it: 17 hold a call of the seam,
+  the record's constructor and destructor among the 17 calls written there,
+  with what stood behind the call at the base named only by the base; and 4
+  hold no call: the release and the zeros that are behind `SeekRemove` now,
+  the release of the decoders that is behind `SeekStop`, the cleanup of the
+  temporary the base's own push made, and how `try_complete_runtime_seek`
+  tests an answer that a function returned where it tested a member it had
+  loaded.
+- **Optimised, by symbol** (the build's options, `__LINE__` fixed): of 1,121
+  functions both sides have by name, 1,103 are the same instructions and 18
+  differ. 8 are edited: the four functions, the cold parts of three of them,
+  and `runtime_seek_is_local_render_only`, into which the compiler puts the
+  lambda at both sides (923 bytes and 924). `seek_runtime_sources` is 2,088
+  bytes where it was 4,737, `stop_sources_for_seek` 189 where 195,
+  `seek_runtime_impl` 4,360 where 4,359, `try_complete_runtime_seek` 366
+  where 346. 7 are functions of `PipelineApp.cpp` the unit did not touch.
+  Three, `initializeInstances`, `replace_stage_contexts` and
+  `apply_web_rotation_controls`, are the same instructions: each loads one
+  eight-byte constant of the object's pool, the comparison names an unnamed
+  constant by sixteen bytes, and the constant that follows it in the base's
+  pool is not in the head's. The Pipeline tab's two inspections, one with a
+  cold part, and `configure_rink_mask_preparation_pipeline` differ in how
+  the compiler laid them out in a translation unit that is 99 lines shorter.
+  3 are inline functions of headers, two of yaml-cpp's and one instance of
+  the library's vector of strings, which the compiler inlines into one
+  caller more or one fewer; what refers to them in the object is the
+  functions that configure a launch and the commands' own parsing. 16 are
+  only the head's: the nine steps with two cold parts,
+  `sink_type_admits_seek`, the record's destructor and its vector's growth,
+  and the application's function for the test of a pad; none is only the
+  base's. The steps are calls, not inlined: their callers are in another
+  object of a build without link-time optimisation.
+- **What runs while frames flow.** None of the functions the unit adds or
+  edits runs for a frame or a buffer. The steps run on the seek worker, once
+  a seek; `sink_type_admits_seek` and the two reads of `seek_runtime_impl`
+  at a seek's command, and at the browser preview's statement of what it can
+  do; `try_complete_runtime_seek` only while a seek is pending, at the
+  message of its first output, at the pipeline's state changes and at the
+  seek's poll. Of the unedited functions that differ in the optimised
+  object, by the object's relocations: the inline ones are referred to from
+  the functions that configure and initialise a launch and from the
+  commands' parsing, and the application's own run at start-up, at a stage's
+  change, at a browser's rotation command and at the Pipeline tab's
+  commands.
+- **The CUDA suite** on the RTX 4090's host: the base's run is unit 18's own
+  of the same commit: 463 tests, 454 pass, 1 fails,
+  `managed_publication_test`, and 8 are skipped. At `3abc05a0f`: 465 tests,
+  455 pass, 2 fail, 8 are skipped. By id: the two tests only the head has
+  pass; `managed_publication_test` passes;
+  `dsfieldmask_load_existing_mask_test` and `scoreboard_selector_test` fail
+  where they passed at the base and, a quarter of an hour earlier, in a run
+  of the same code with the tests' first version (465 tests, 457 pass, none
+  fails). The three were then run by themselves ten times a side: at the
+  base one fails (`scoreboard_selector_test` 1 of 10 runs) and the other 2
+  pass ten times; at the head the 3 pass ten times. The suite at `3af4c25f4`
+  was queued when this was written.
+- **The unit's tests**: `seek_steps_test`, `seek_callers_test`,
+  `pipeline_seek_admission_test`, the askers' test and unit 18's callers
+  test pass ten times each on the RTX 4090's host at `5b97cb17d`.
+  `3af4c25f4` adds one case to `seek_callers_test`; there the six tests of
+  the single edits' control pass in four clones on ripper, and the four C++
+  tests in both link modes, without a GPU's device files. The ten runs at
+  `3af4c25f4` on the RTX 4090's host were queued with the suite when this
+  was written.
+- **The sessions**, recorded with the session comparison at its commit
+  `bf35f97ef`, the base's program and the head's in turn: `seek` (a seek
+  forward, a relative one back to the start, one forward, one into the
+  second chapter, one while paused, which is refused), ten recordings a
+  side: the base against itself, the head against itself and the base
+  against the head are equal, 20 of 20; the application's whole output, with
+  what differs from run to run replaced, holds the same lines at both sides
+  but for two `**PERF` lines of one recording; and the raw values the
+  comparison reads as any value are the base's. Still to record when this
+  was written: `keys`, `mute` and `browser-seek`, the nine sessions without
+  a seek, this unit's four (a seek sent as soon as the pipeline runs and one
+  while paused; a seek under an archive, under a window with an archive and
+  under the WebRTC sink without a browser's session, each refused), and the
+  three with windows.
+- **The seek itself**, on the RTX 4090. Scripted launches of the two
+  programs in turn under the render sink without a window, the device's
+  other programs read before and after each; the rule for setting a pair
+  aside was written before the first launch that counts: a pair counts
+  unless one of its launches did not run to its end or ran beside another
+  program that held 300 MiB or more of the device. *The phases*: in each
+  seek compared, the application's own records from the command to the
+  answer are the base's in the base's order (`HSTREAM_SEEK_PHASE
+  phase=sources-stop`, `sources-create`, the tracker's, `sources-ready`,
+  `HSTREAM_SEEK_RECREATION`, the inspector's session, the playlist's
+  positions, `HSTREAM_SEEK_TIMING`, `HSTREAM_SEEK status=ok`), with the
+  lines between them as counts; the detector's `HSTREAM_SEEK_INFERENCE`
+  comes and goes between two runs of one program and is tallied, not
+  compared. *What a seek lands on*: the answer's position, the first frame's
+  time, each source's chapter and position in it and the tracker's seed are
+  the same at base and head in each: 0 of the 50 pairs of the session `seek`
+  and 0 of the 27 first seeks differ. *The time*: over the 27 pairs of a
+  launch's first seek, none set aside, from the command to `sources-ready`
+  the median is 0.469 s at the base and 0.462 s at the head, the median of
+  the paired differences -0.004 s, the head slower in 10 and faster in 16;
+  to the answer, which is the first frame after the seek, 1.762 s and 1.757
+  s, -0.005 s, 13 and 14. The seeks of the session `seek`, read the same way
+  but without readings of the device around each recording: 0.506 s and
+  0.508 s to `sources-ready` over 40 pairs, 1.770 s and 1.774 s to the
+  answer over 50. Still to run when this was written: twenty seeks a launch
+  across the recording (around each chapter's end, into the last second, to
+  the end and past it, back to zero), two rounds; and one seek a launch with
+  sound, at normal speed, with the graphs kept before and after, the second
+  seek that makes the whole pipeline again, seeks back to back and a seek
+  past the end. One launch of the head did not answer a seek. Its first seek
+  went through the nine steps (`sources-stop`, `sources-create`,
+  `sources-ready` after 310 ms, `HSTREAM_SEEK_RECREATION status=published`);
+  the playlist then positioned its first source, and the second source's two
+  lines never came: no answer within 120 s, the interrupt did not end the
+  run, and the driver killed it. Where it stopped is after the steps have
+  returned, in `seek_uri_playlist_initial_positions` of
+  `deepstream_source_bin.cpp`, which the main thread runs and this unit does
+  not touch, and the seek's own functions are the base's instructions but
+  for the calls. That is reasoning and not a reproduction. The same first
+  seek, sent again in 27 launches a side in turn, was answered in every one.
+  Of everything this unit sent on the device when this was written, the base
+  answered 104 of 104 seeks and the head 84 of 85; the session recordings
+  the other cut units keep of that host hold 603 seeks, each answered. So it
+  is not explained: nothing ties it to this unit's lines, and nothing shows
+  it at the base. Every scripted launch since keeps every thread's stack
+  where a wait times out.
+- **The failure paths.** Still to run on the device when this was written:
+  the application's two hooks (a failure after the removal and one after the
+  creation), its two delays with the deadline, and the playlist's fence
+  hook, each at base and head. The tests hold what a failed step does:
+  `seek_callers_test` fails each of the seven steps that can fail and finds
+  the seek ended there, no later step called and the record released, and
+  `seek_steps_test` makes each step of NVIDIA's side fail and finds nothing
+  done after the failure.
+- **The reference run**, both profiles, the two programs in turn: still to
+  run when this was written, three clean pairs a profile. It is this
+  change's performance measure, with the seek's times above; the Jetson's
+  frame rate is not measured for this unit.
+- **The Jetson.** Not run when this was written: the board's turn for this
+  unit had not come. To run there: the native build of base and head from
+  nothing, the comparison by symbol, the unit's tests, and the sessions
+  `keys`, `bounded-run` and `source-error` under the discard sink. Not to be
+  run there: a seek, because the only display on that board is its user's
+  desktop session, and a timed run: the board's frame rate is not measured
+  for this unit, and the RTX 4090's reference run in both profiles is the
+  performance measure.
+- **The ROCm test set**, by id: 384 of 463 pass at the base and 384 of 465
+  at the head, and the rest are skipped as NVIDIA-only; the 2 only the head
+  has are the two new tests, skipped, and no test changes its status.
+- **Target kinds**: under ROCm 1,390 rules, of which a ROCm build has 1,063
+  and leaves out 327 as NVIDIA-only, where the base has 1,387, 1,063 and
+  324: the three more are the two tests and the wrapper of one. Under CUDA a
+  build has 1,232 of the 1,390 and leaves out 157 as AMD-only and 1 by a
+  constraint of its own. No problem at either.
+
+**What unit 29 needs to know.** The nine signatures are answerable by a
+source that stays in the graph. `SeekBegin` records the one pad such a
+source feeds, or nothing, and returns `TRUE`; `SeekFlush` flushes that peer
+and wakes the source's pump; `SeekStop` stops the pump or does nothing;
+`SeekUnlink` has nothing to do; `SeekRemove` returns `TRUE` and must not
+zero what the source keeps, because the application then asks unit 18's
+questions of the same handle; `SeekCreate` and `SeekConfigure` return
+`TRUE`; `SeekLink` ends the flush at the peer with the same field;
+`SeekStart` lets the pump run. The target does not come through the steps:
+it reaches the source through the positioning calls and
+`arm_uri_playlist_initial_seeks`, which the orchestration makes between
+`SeekLink` and `SeekStart`, and the application's two hooks and its pause
+stand where they stood, so an AMD side gets the same failure paths without
+writing them. The steps are called on the application's seek worker, never
+on a source's own thread.
 
 ### Unit 20: sources: errors and teardown
 
@@ -7498,8 +8279,8 @@ the end, and about 10,700 kept as AMD sides.
 - **Eleven cuts in shared NVIDIA code, with a gate that is half built.** The
   budget and the configurator comparison exist. The session comparison does
   not. The largest moves are `configure_source_preview_sinks`, 630 lines,
-  the start-up, 354 as unit 11 moved it, and the surgery of the seek, 125
-  lines that leave in six pieces while the 101 around them stay. Eleven is
+  the start-up, 354 as unit 11 moved it, and the surgery of the seek, which
+  unit 19 moved in nine pieces while the lines around them stay. Eleven is
   a floor.
 - **Three AMD code paths for 31 units.** The default runner, the shared
   graph and the one application. The launcher's lifecycle lists and the
