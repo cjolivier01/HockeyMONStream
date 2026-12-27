@@ -452,6 +452,10 @@ void CheckRecoverFromError() {
        {"GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_PATH"})
     g_setenv(name, "", TRUE);
   g_setenv("GST_REGISTRY_FORK", "no", TRUE);
+  // A registry that is read is left as it is. None is read here; were the file's name above taken
+  // away, the caller's would be, and with no directory to look in GStreamer would write it back
+  // without its plugins. With this it stays as it is, and the check below says that it was read.
+  g_setenv("GST_REGISTRY_UPDATE", "no", TRUE);
   gst_init(nullptr, nullptr);
   {
     // Held here, since the cases below pass with the host's file reader too: every plugin this
