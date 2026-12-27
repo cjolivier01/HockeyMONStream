@@ -248,6 +248,19 @@ int run_case(const std::string& name, const fs::path& work) {
     note("lock after the release", lock_state(lock));
     hm::application::ReleasePreparedModels();
     note("lock after a second release", lock_state(lock));
+  } else if (name == "staged-then-refused") {
+    // The detector is prepared and the player models are then refused: the call fails with what its
+    // first half kept.
+    write_model(work / "models/detector.onnx");
+    write_text(configs / "detector.yaml", kDetector);
+    Given given;
+    YAML::Node pipeline = detector_pipeline();
+    pipeline["player-analytics"]["pose"]["enable"] = 1;
+    pipeline["tracker"]["enable"] = 0;
+    prepare(pipeline, configs, given);
+    note("lock after the preparation", lock_state(lock));
+    hm::application::ReleasePreparedModels();
+    note("lock after the release", lock_state(lock));
   } else if (name == "missing-model") {
     // The player models would be refused too, with other words: the detector's refusal comes first and alone.
     write_text(configs / "detector.yaml", kDetector);
@@ -551,6 +564,17 @@ void test_staged(const absl::StatusOr<std::string>& device) {
   child.expect_value("lock after a second release", "free", "and a second release changes nothing");
   child.expect_value("announced", "0", "nothing is announced for a detector");
   child.expect(child.values("printed").empty(), "and nothing is printed through GLib");
+
+  Child refused = run("staged-then-refused");
+  refused.expect_value(
+      "status",
+      "FAILED_PRECONDITION Player analytics and ReID require pipeline.tracker.enable=1",
+      "with a detector prepared, the player models are looked at next and their refusal is the call's");
+  refused.expect(
+      refused.out.find("TensorRT engine cache miss: \"") != std::string::npos,
+      "after the detector's engine was named");
+  refused.expect_value("lock after the preparation", "held", "the call that failed kept the detector's lock");
+  refused.expect_value("lock after the release", "free", "and the release lets it go");
 }
 
 void test_missing_model() {
