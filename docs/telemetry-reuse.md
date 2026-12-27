@@ -131,6 +131,11 @@ instance. Encoding that existing mask for its database hash does not read video
 back from the GPU. Detector metadata remains available to telemetry capture even
 after the current rink filter removes objects.
 
+An active preset with both the database and run ID empty requests Latest.
+Qt resolves it when building the launch arguments. Direct native launches use
+the same catalog when opening replay on either backend. Calibration can read
+the preset without opening a recording. A run ID alone is invalid.
+
 The defaults live in `configs/baseline.yaml`:
 
 ```yaml

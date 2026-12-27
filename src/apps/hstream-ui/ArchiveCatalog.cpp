@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/recording/PublishedRecordings.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
-#include <QtCore/QHash>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonParseError>
@@ -27,9 +27,6 @@ namespace hm::ui {
 namespace {
 
 constexpr const char* kSidecarSuffix = ".hstream-archive.json";
-
-const QRegularExpression kPlannedTelemetryName(
-    R"(^.+_telemetry--lookahead(?:_[A-Za-z0-9_]+)?-[0-9]+\.(?:db|sqlite|sqlite3)$)");
 
 bool fail(QString* error, const QString& message) {
   if (error)
@@ -196,44 +193,17 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(
   if (safe.isEmpty() || game_dir.isEmpty())
     return result;
   const auto archives = DiscoverArchives(game_dir, game_id);
-  const QDir directory(game_dir);
-  const auto databases = directory.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
-  for (const QFileInfo& file : databases) {
-    uint64_t generation = 0;
-    try {
-      const auto parsed = hm::recording::TelemetryDatabaseGeneration(file.fileName().toStdString());
-      if (!parsed || *parsed == 0 || *parsed > static_cast<uint64_t>(std::numeric_limits<qint64>::max()))
-        continue;
-      generation = *parsed;
-      if (only_generation && static_cast<qint64>(generation) != *only_generation)
-        continue;
-      hm::recording::Database db(file.absoluteFilePath().toStdString());
-      db.Validate();
-      // Count across the database before filtering the visible rows to this game.
-      hm::recording::Statement runs(
-          db.get(),
-          "SELECT run_id,started_utc,EXISTS(SELECT 1 FROM runs WHERE completed=1 LIMIT 1 OFFSET 1) "
-          "FROM runs WHERE completed=1 AND game_id=? ORDER BY started_utc DESC LIMIT 10000");
-      runs.Bind(1, game_id.toStdString());
-      while (runs.Next()) {
-        CameraRecordingEntry entry;
-        entry.generation = static_cast<qint64>(generation);
-        entry.database_path = file.absoluteFilePath();
-        entry.run_id = QString::fromStdString(runs.Text(0));
-        entry.started_utc = QString::fromStdString(runs.Text(1));
-        entry.merged = runs.Int(2) != 0;
-        entry.planned_camera = kPlannedTelemetryName.match(file.fileName()).hasMatch();
-        result.push_back(entry);
-      }
-    } catch (const std::exception& error) {
-      qWarning("Cannot inspect camera recording %s: %s", qPrintable(file.absoluteFilePath()), error.what());
-    }
+  for (const auto& row : hm::recording::DiscoverPublishedRecordings(
+           game_dir.toStdString(), game_id.toStdString(), only_generation)) {
+    CameraRecordingEntry entry;
+    entry.generation = row.generation;
+    entry.database_path = QString::fromStdString(row.database_path);
+    entry.run_id = QString::fromStdString(row.run_id);
+    entry.started_utc = QString::fromStdString(row.started_utc);
+    entry.merged = row.merged;
+    entry.planned_camera = row.planned_camera;
+    result.push_back(entry);
   }
-  std::stable_sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
-    if (left.generation != right.generation)
-      return left.generation > right.generation;
-    return left.started_utc > right.started_utc;
-  });
   const QString canonical_stem = QString::fromStdString(hm::recording::TelemetryDatabaseStem(game_id.toStdString()));
   for (int index = 0; index < result.size(); ++index) {
     auto& entry = result[index];
@@ -277,15 +247,7 @@ bool HasCompletedRecording(const QString& database_path, const QString& run_id, 
 }
 
 std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings) {
-  QHash<qint64, int> counts;
-  for (const auto& recording : recordings)
-    ++counts[recording.generation];
-  for (const auto& recording : recordings) {
-    if (!recording.planned_camera && !recording.merged && counts.value(recording.generation) == 1 &&
-        !recording.run_id.isEmpty())
-      return recording;
-  }
-  return std::nullopt;
+  return hm::recording::LatestUnplanned(recordings);
 }
 
 bool LoadArchiveSidecar(const QString& archive_path, ArchiveEntry* entry, QString* error) {
