@@ -128,8 +128,9 @@ through the open parent without following symlinks. If the parent is stale
 too, it checks one level higher on the next iteration, within the same slice
 budget. Only a missing name (`ENOENT`) lets the walk resume, with the bytes
 already counted. The same check applies to a stale entry during lookup or
-open. A stale workspace root, a name that still exists or any other read
-error ends the session.
+open, including `fdopendir`. A stale workspace root, a name that still exists
+or any other read error ends the session. If a batch or Finish ends the loop
+with a check pending, the worker settles that check before reporting success.
 
 What a pass adds, in polling intervals. Between two deadline checks, and between
 two looks for a command, a pass in progress adds one slice: a polling interval

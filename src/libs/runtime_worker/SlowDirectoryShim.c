@@ -8,7 +8,8 @@
 //                                     read of a directory can wait on a file
 //                                     server
 //   HSTREAM_READDIR_ERROR=N           fail reads of that directory with errno N
-//   HSTREAM_REMOVE_ON_READ=PATH       remove that empty directory before failing
+//   HSTREAM_FDOPENDIR_ERROR=N         fail fdopendir for it with errno N
+//   HSTREAM_REMOVE_ON_ERROR=PATH      remove that empty directory before failing
 //                                     only if its full path matches PATH
 //   HSTREAM_ASKED_LOG=FILE            every question that asks for a file's
 //                                     times (fstatat, or statx with them in
@@ -30,12 +31,12 @@
 
 // Leave errno alone unless simulating a failed read. A wait must not be
 // mistaken for a failure.
-static int before_read(int directory) {
+static int before_directory_call(int directory, int opening) {
   const int saved = errno;
   const char* name = getenv("HSTREAM_SLOW_DIRECTORY");
-  const char* value = getenv("HSTREAM_SLOW_READDIR_MS");
+  const char* value = opening ? NULL : getenv("HSTREAM_SLOW_READDIR_MS");
   const long milliseconds = value ? strtol(value, NULL, 10) : 0;
-  const char* error = getenv("HSTREAM_READDIR_ERROR");
+  const char* error = getenv(opening ? "HSTREAM_FDOPENDIR_ERROR" : "HSTREAM_READDIR_ERROR");
   char link[64];
   char path[4096];
   if (directory >= 0 && name != NULL && *name && (milliseconds > 0 || error)) {
@@ -45,15 +46,15 @@ static int before_read(int directory) {
       path[length] = '\0';
       const char* base = strrchr(path, '/');
       if (strcmp(base ? base + 1 : path, name) == 0) {
+        struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
+        while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {
+        }
         if (error) {
-          const char* remove = getenv("HSTREAM_REMOVE_ON_READ");
-          if (remove && strcmp(path, remove) == 0 && rmdir(path) != 0)
+          const char* target = getenv("HSTREAM_REMOVE_ON_ERROR");
+          if (target && strcmp(path, target) == 0 && rmdir(path) != 0)
             return -1;
           errno = atoi(error);
           return -1;
-        }
-        struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
-        while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {
         }
       }
     }
@@ -78,18 +79,25 @@ static void note_asked(const char* name) {
   errno = saved;
 }
 
+DIR* fdopendir(int directory) {
+  static DIR* (*real)(int);
+  if (!real)
+    real = (DIR * (*)(int)) dlsym(RTLD_NEXT, "fdopendir");
+  return before_directory_call(directory, 1) == 0 ? real(directory) : NULL;
+}
+
 struct dirent* readdir(DIR* directory) {
   static struct dirent* (*real)(DIR*);
   if (!real)
     real = (struct dirent * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir");
-  return before_read(dirfd(directory)) == 0 ? real(directory) : NULL;
+  return before_directory_call(dirfd(directory), 0) == 0 ? real(directory) : NULL;
 }
 
 struct dirent64* readdir64(DIR* directory) {
   static struct dirent64* (*real)(DIR*);
   if (!real)
     real = (struct dirent64 * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir64");
-  return before_read(dirfd(directory)) == 0 ? real(directory) : NULL;
+  return before_directory_call(dirfd(directory), 0) == 0 ? real(directory) : NULL;
 }
 
 int statx(int directory, const char* restrict path, int flags, unsigned int mask, struct statx* restrict result) {
