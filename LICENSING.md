@@ -71,6 +71,12 @@ use those copies under the terms they received.
   `deepstream_app.cpp`. It is built on the file that source is built on,
   the sample's `deepstream_app.c`, opens with the same notice, and is
   listed in the same table.
+- `src/apps/apps-common/deepstream_hmaudio_bin.cpp` holds the builders of
+  the audio branches, which were split out of
+  `deepstream_dsfieldmask.cpp`. Its builder keeps the frame of the
+  sample's bin builder, so it is built on the file that source is built
+  on, the sample's `deepstream_dsexample.c`, opens with the same notice,
+  and is listed in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -175,9 +181,9 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
-Three more sources are built on those three files.
+Four more sources are built on those three files.
 `deepstream_dsexample.cpp`, one of the thirteen sources that are built on
-the file of their name, is built on `deepstream_dsexample.c`. The other two
+the file of their name, is built on `deepstream_dsexample.c`. The other three
 were each split out of the source that is built on the same file.
 `DeepStreamBackendIdentity.cpp` holds statements that were in
 `PipelineApp.cpp`, two passages of them the sample's, and its base is
@@ -187,8 +193,13 @@ holds the sample application's optional features that source had: the
 handling of the SDK's stream messages, the message converter and the
 broker's sink, the cloud-to-device messages, and what the application sets
 on `nvmultiurisrcbin` and tears down of smart record. Its base is
-`deepstream_app.c`. So two lines of the manifest name each of the three
-upstream files, with one hash for the file.
+`deepstream_app.c`.
+`deepstream_hmaudio_bin.cpp` was split out of `deepstream_dsfieldmask.cpp`
+and holds the builder of an instance's audio bin, the helpers that make a
+branch for each kind of sink, and what the application asks of that bin.
+Its base is `deepstream_dsexample.c`. So two lines of the manifest name
+`deepstream_app.c` and `deepstream_app_main.c` each, and three name
+`deepstream_dsexample.c`, with one hash for a file.
 
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
@@ -255,6 +266,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
+| `src/apps/apps-common/deepstream_hmaudio_bin.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | `src/apps/common/src/deepstream_osd_bin.c` |
 | `src/apps/apps-common/deepstream_perf.cpp` | `src/apps/common/src/deepstream_perf.c` |
 | `src/apps/apps-common/deepstream_perf.h` | `src/apps/common/includes/deepstream_perf.h` |

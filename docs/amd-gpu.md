@@ -379,7 +379,7 @@ structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
 parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
 six helpers, ten builders of the sample's bins, which make their elements by
 name, and the cloud messages' parser. The fourth keeps the library's name and
-NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+NVIDIA's sources, and a ROCm build leaves it out. Of the SDK the two
 compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
 pinned batch library has. Four NVIDIA-only libraries also have a target beside
 them that a ROCm build can name, for the header a shared file takes from

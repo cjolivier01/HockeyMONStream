@@ -258,7 +258,13 @@ hand.
 
 - **Unit 20** ([sources: errors and teardown](#unit-20-sources-errors-and-teardown)) is not built.
 
-- **Unit 21** ([sinks and audio](#unit-21-sinks-and-audio)) is not built.
+- **Unit 21** ([sinks and audio](#unit-21-sinks-and-audio)) is built.
+  The application asks an instance's sinks through six functions of
+  `deepstream_sinks.h` and its audio bin through four of
+  `deepstream_dsfieldmask.h`, beside `create_hmaudio_bin`. NVIDIA's sides
+  are the end of `deepstream_sink_bin.cpp` and `deepstream_hmaudio_bin.cpp`,
+  which holds the audio branch builders that left
+  `deepstream_dsfieldmask.cpp`. No AMD side of either seam exists.
 
 - **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is not built.
 
@@ -956,7 +962,8 @@ has. 1,138 NVIDIA-only names are in 83 of the application's 196 files,
 67,074 lines, and most are inside files that stay NVIDIA's. What matters is
 the four files both builds compile: `PipelineApp.cpp`, `configurator.cpp`,
 `deepstream_app.cpp`, and `deepstream_dsfieldmask.cpp`, which builds the
-stitcher, play tracker, cropper and audio bins.
+stitcher, play tracker and cropper bins and, until
+[unit 21](#unit-21-sinks-and-audio), built the audio bins.
 
 **What is counted, and how.** Two different things, in those four files,
 with comments and strings left out.
@@ -1017,8 +1024,9 @@ Two such places are in sight now and are put into the units they fit:
   audio sink (`:715-717`), the seek takes it to READY (`:10731-10736`),
   the configurator seeks it (`configurator.cpp:9781-9843`) and the
   application links it to a sink (`deepstream_app.cpp:2503`). AMD has no
-  audio bin: each output reads its own track. Unit 21 puts those five
-  uses behind functions of the audio seam.
+  audio bin: each output reads its own track. Unit 21 put four of those
+  five uses behind functions of the audio seam; the fifth, the link to a
+  sink, stood in text that no compiler read.
 - *The backend's name.* `main` answers `--benchmark-backend` with "nvidia"
   before it does anything else (`PipelineApp.cpp:11062-11064`), and
   `scripts/benchmark_stitching.py` checks the answer. Unit 11 put it
@@ -3740,7 +3748,7 @@ Unit 22 links the application for AMD. These targets ask four things of it.
    the two tests this unit edits are.
 3. Give a source that one backend compiles a rule of its own, with that
    backend's kind, and name the rule to `source_partition` as one more part,
-   as the old label is the rule of NVIDIA's six. The check takes any number of
+   as the old label is the rule of NVIDIA's sources. The check takes any number of
    rules. It refuses a `select` of two branches in the `srcs` of any of them,
    and a new `deepstream_*.cpp` of this directory, or a new source under
    `deepstream-yaml/`, that is in none of them, so a `select` inside one of
@@ -6712,7 +6720,663 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 21: sinks and audio
 
-Not built. Its row is in [the order](#the-order).
+Built. Files: `deepstream_sinks.h`, `deepstream_sink_bin.cpp`,
+`deepstream_dsfieldmask.h` and `deepstream_dsfieldmask.cpp` of
+`src/apps/apps-common`; `deepstream_hmaudio_bin.cpp` and
+`deepstream_hm_bin_helpers.h`, new, beside them; `deepstream_app.cpp`,
+`PipelineApp.cpp` and `configurator.cpp` of `src/apps/hstream-cli`; four
+tests' sources with their targets, `SinkBinQuestionsTest.cpp` and
+`HmAudioBinTest.cpp` (with `testdata/hmaudio_bin_graphs.txt`) in the first
+directory, `PipelineRenderAudioMuteTest.cpp` and
+`ConfiguratorAudioStartTest.cpp` in the second; the six calls of the
+hardware test `UriMultiplePipelineTest.cpp`; the two build files; and the
+records of a source built on NVIDIA's (`third_party/deepstream/MANIFEST`,
+the pin's `BUILD.bazel`, `scripts/application_files.txt`). It is three
+commits, each of which builds and passes its tests by itself: the sink
+fields, the builders' move, the audio bin's reads.
+
+**The two seams** are functions of two headers the manifest already holds,
+and neither header names anything of NVIDIA's that it did not name before.
+Each function takes the record a builder fills as a handle and answers for a
+record that was never filled, which is zeros: a backend without the thing
+answers as the last column says.
+
+| Declared in `deepstream_sinks.h` | The question | NVIDIA's side | A bin never made |
+| --- | --- | --- | --- |
+| `sink_bin_element(bin)` | which element stands for these sinks in the graph: what an instance adds, links to and probes at its pad `sink` | `bin->bin` | none |
+| `sink_bin_takes_stitched_canvas(bin)` | whether the sinks take the stitched canvas beside Program, on that element's pad `stitched_sink` | `bin->stitched_queue != NULL` | no |
+| `sink_bin_tee(bin)` | which element hands every picture to the branches; pacing takes its pad `sink` for where a picture enters | `bin->tee` | none |
+| `sink_bin_branch_sink(bin, branch)` | the sink element of the branch made for the configuration's sink `branch` | `bin->sub_bins[branch].sink` | none |
+| `sink_bin_branch_queue(bin, branch)` | the queue that holds that branch's pictures ahead of its sink | `bin->sub_bins[branch].queue` | none |
+| `sink_bin_first_input_pad(bin)` | the pad at which the first branch that has one takes its buffers, with a reference: where the latency probe goes | the search of `create_pipeline`'s loop, moved | none |
+
+| Declared in `deepstream_dsfieldmask.h` | The question | NVIDIA's side | No audio bin |
+| --- | --- | --- | --- |
+| `create_hmaudio_bin(parent, config, bin, sources, sink_configs, sinks)` | make this instance's audio branches; `sources` is the source bin's record where it was that record's `sub_bins` | the builder, moved; it reads `sources->sub_bins` itself | nothing is put in the graph |
+| `hmaudio_bin_set_render_muted(bin, muted)` | mute or unmute the local sound; how many branches took it | the body of the mute command's loop over an instance: `hmaudio_render_sinkN_volume` by name | 0 |
+| `hmaudio_bin_paced_outputs(bin, browser_transport, device_sinks, transports)` | what paces playback here: the sinks that play on a device and, where asked, the encoders of a browser's audio track, each appended with a reference; whether any was | the one walk of `configure_paced_local_playback` | no, nothing appended |
+| `hmaudio_bin_reset_for_seek(bin)` | take the audio branches to a fresh sample epoch at a seek; whether that was done | READY, then the parent's state | yes |
+| `hmaudio_bin_seek_to_start(bin, start_time_ns)` | put standalone audio at the launch's start; whether the seek was made | `hm::seek_element` on the bin | yes |
+
+NVIDIA's side of the six is the end of `deepstream_sink_bin.cpp`, after
+`destroy_sink_bin`: that file fills the record the six read, it is NVIDIA's
+side of seam 3 by [choice 6](#the-ten-choices-and-how-they-were-made), and
+the one piece of code that moves into it, the latency probe's search, is the
+sample application's own loop. The lines are appended, so no line of the
+file moves. NVIDIA's side of the audio seam is a source of its own,
+`deepstream_hmaudio_bin.cpp`, in `deepstream_apps_common` beside
+`deepstream_dsfieldmask.cpp` and compiled by that file's command line: the
+builders are called by the application and by `UriMultiplePipelineTest.cpp`,
+which links that library, and they call the source bin's and the sink bin's
+functions (`link_uri_source_audio_src`, `link_webrtc_rtp_src_to_sink`,
+`render_playback_realtime`), which are sources of the same library.
+
+**Where the plan was wrong.**
+
+- *Four functions and the builder, not five functions.* The plan's fifth use
+  of the audio bin, "the link to a sink", was `deepstream_app.cpp:2503` in
+  its count. That read stood in a block under `#if 0`, 13 lines of
+  `create_pipeline`, which names `config.hmaudio_config.enable` (an array
+  since), the enumerator `DEST_RTSP` (no source has one) and the member
+  `pipeline.hmaudio_bin` (no such member): it has not compiled since the
+  audio configuration became an array, and the plan's scripts, which strip
+  comments and strings, do not read the preprocessor. No statement of the
+  application links the audio bin to a sink: each link of an audio branch to
+  a sink is made inside the builders, which move whole. A fifth function
+  would have had no caller, so the block is removed, with the three sink
+  fields and the one read of the audio bin it held, and the seam is the
+  builder and four functions.
+- *Six questions of the sinks, not three.* The plan names "the sink element
+  of a branch, its tee, whether a branch exists". The 36 reads ask three
+  more things: the sinks as one element (the instance adds it, links to it
+  and probes it), a branch's queue (pacing sets its limits), and the latency
+  probe's pad, whose search falls back from a branch's sink to the branch's
+  own bin: that fallback is NVIDIA's topology, so the search moves whole and
+  the application asks for the pad. No function hands out a member for its
+  own sake: the muxer, the payloader, the converter, the encoder and the
+  stitched tee have none.
+- *About 730 lines* are 843 by the token comparison, and two things among
+  them are not the audio builders' alone: the two element-making macros and
+  `link_to_tee` are also the stitcher's builder's, which stays. They are one
+  private header, `deepstream_hm_bin_helpers.h`, that both sources include;
+  `link_to_tee` is in an unnamed namespace there, as it was in the file, so
+  each source has the function it had.
+  [Unit 17](#unit-17-windows-and-preview-sinks) needs the same header for
+  the builder it moves and adds it with the same bytes.
+- *One field's function.* The count gives the sink field at line 159 of
+  `deepstream_dsfieldmask.cpp` to `add_tee_output_ghost_pad`. It is
+  `find_sink_sub_bin`'s, whose first line begins with an attribute the
+  grouping script does not take for a function's. `add_tee_output_ghost_pad`
+  reads no sink field, is the stitcher's builder's alone and stays.
+
+**State behind the seams.** None is added. The sink bin's record and the
+audio bin's stay members of the pipeline's instance record, filled by the
+builders and read through the functions. The sink bin's own file-level state
+(whether playback is at normal speed, the RTSP servers) is where it was.
+
+**The places.** By the plan's scripts at the unit's base, read again by hand
+(`places/fields-by-function-base-5e8e6f249.txt` of this unit's evidence):
+
+- *46 sink-bin fields*, as the plan has them. 39 are in the application's
+  own functions: `create_pipeline` 16, `configure_paced_local_playback` 10,
+  `create_processing_instance` 5, `create_demux_pipeline` 3,
+  `pause_pipeline_for_model_initialization` 2, `recreate_pipeline_impl` 2
+  and `destroy_pipeline` 1. 36 of them became calls of the six functions,
+  and 3 stood in the block under `#if 0` and went with it. 7 are inside the
+  audio builders (`sink_sub_bin_is_created` 4, `find_sink_sub_bin`,
+  `find_enabled_sink_sub_bins` and `collect_hmaudio_sink_targets` one each)
+  and moved with them.
+- *The audio bin's 13 reads*: pacing 2, the mute command 1, the seek 3, the
+  configurator's start 6 in three places, and the one under `#if 0`. The 12
+  that compile are behind the four functions.
+- *The 7 source-bin fields* are in `create_hmaudio_bin` (`config` once,
+  `src_elem` four times, `uri_audio_tee` twice) and moved with it. The
+  eighth is the call's: `create_pipeline` handed the builder
+  `multi_src_bin.sub_bins`, which the plan's script counts among
+  [unit 18](#unit-18-sources-flags-counts-and-elements)'s six of that
+  function. The call hands `&multi_src_bin` now and reads no field.
+- *Beyond the count.* A third record inside the builders:
+  `HmAudioSinkTarget` holds a branch of the sink bin, which the branch
+  builders read 8 times (its muxer, its payloader or FLV muxer, its sink);
+  it moved with them. Two lookups by type and by factory name inside the
+  audio bin (a device's audio sink is a `GstAudioBaseSink`, the browser's
+  audio encoder is `opusenc`) are behind `hmaudio_bin_paced_outputs`. Pacing
+  also finds `playback_clock` by name inside the sinks' element; that name
+  is `PreviewRouteGraph`'s and portable, so what is cut there is the element
+  the name is looked up in. A fourth record that the shared code reads into
+  as it read into the audio bin was looked for, in each chain of `.` and
+  `->` off the instance records of the four files, and none was found: what
+  is left there are the small bins a builder of either backend fills, and
+  the audio configuration, which the parsers fill on both.
+
+**What moved.** By the token comparison of this unit's evidence
+(`moved21.py`; `moved/tokens-final.txt`), which takes line ranges of the
+base's `deepstream_dsfieldmask.cpp` and finds each as one unbroken run of
+tokens in a new file: 9 ranges, 843 lines, 5,148 tokens. Lines 57 to 73 (the
+two macros) and 119 to 136 (`link_to_tee`) are
+`deepstream_hm_bin_helpers.h`; lines 77 to 80, 82 to 117, 152 to 176, 178 to
+684 and 1562 to 1798 are `deepstream_hmaudio_bin.cpp`, where one line of the
+1562 to 1798 range is not in a run: the builder's fourth parameter,
+`NvDsSrcBin* src_sub_bins`, is `NvDsSrcParentBin* sources` there, and one
+added line, `NvDsSrcBin* const src_sub_bins = sources->sub_bins;`, gives the
+moved body the name it uses. What is left of the base's file without those
+ranges differs from the head's file in three include lines: the header's
+include is added, and the includes of `ProgramWatchPlayout.h` and
+`pipeline_utils.h`, which the moved builders alone used, are gone.
+
+The statements that became NVIDIA's side of a function are compared the same
+way, each after one rename of the record's path. The probe's search is
+`create_pipeline`'s loop but for the two statements that add the probe and
+release the pad, which stay behind the function's answer, and the `break`,
+which is the function's `return`. The mute's body is the loop's body with a
+count of its own. Pacing's walk is the walk, with the two vectors and the
+browser's flag as parameters. The reset at a seek is the condition, and the
+start's seek is the condition of the configurator's three statements, of
+which the second tested the bin before two tests of the configuration and
+tests it behind them now: the two read the parsed configuration and change
+nothing, so the same instances are sought.
+
+The four shared files are 912 lines shorter: `deepstream_dsfieldmask.cpp`
+852 (1,798 to 946), `PipelineApp.cpp` 33 (10,953 to 10,920),
+`deepstream_app.cpp` 24 (2,794 to 2,770) and `configurator.cpp` 3 (9,969 to
+9,966). `PipelineApp.cpp` also loses its include of
+`gst/audio/gstaudiobasesink.h`, which the moved walk alone used.
+`deepstream_sink_bin.cpp` gains 44 lines at its end and
+`deepstream_hmaudio_bin.cpp` is 945.
+
+**What stays in `deepstream_dsfieldmask.cpp`** is the builders of the
+stitcher's, the play tracker's and the cropper's bins with their helpers,
+`add_tee_output_ghost_pad` among them. In `create_pipeline` the call of the
+builder stays where it was: the audio bins are made after the instance bin
+is added to the pipeline and before the browser's signaling starts and the
+demux's pad is linked.
+
+**The callbacks.** The builder connects `pad-added` to three elements, in
+five statements, each with one element of the audio bin as its data and no
+allocation: to the bin's own `qtdemux` (for its decoder, or for its queue
+where nothing is decoded), to its own `decodebin`, and to the source's
+element where the source has no audio tee (for the converter, and for the
+queue in the branch that does not run). The callbacks run on the streaming
+thread that adds the pad. They are the functions they were, connected with
+the data they had, and the audio bin and the source's element live as long
+as they did.
+
+**Whose text moved.** `deepstream_dsfieldmask.cpp` is built on the sample's
+bin builder, `deepstream_dsexample.c`, and so is the new source. By the
+residue script's five columns, measured with the listed files at master and
+at the head (`residue/residue-base2-all.md`, `residue/residue-final-all.md`
+of this unit's evidence), `deepstream_dsfieldmask.cpp` has 241 code lines in
+its base, 240 elsewhere in the pinned commit, 3 in an earlier release alone,
+290 that a first version in this repository's history had and 701 that later
+commits wrote before the move, and 197, 117, 2, 147 and 278 after it: 734
+code lines left, 44 of them the base's, 123 text of the pinned commit
+elsewhere, one an earlier release's, 143 a first version's and 423 later
+commits'. `deepstream_hmaudio_bin.cpp`, 945 lines, has 36, 130, 2, 155 and
+463; of its 155 first-version lines 118 are `deepstream_dsfieldmask.cpp`'s
+first version's and 12 `deepstream_dsfieldmask.h`'s. What it has of the
+sample is the frame of a bin builder in `create_hmaudio_bin` (the bin made,
+the error macro, the label `done` and the failure's line), so it opens with
+the notice `deepstream_dsfieldmask.cpp` opens with, and the manifest records
+it on the same base: three lines name `deepstream_dsexample.c` now.
+`deepstream_hm_bin_helpers.h`, 59 lines, holds no line of a sample's builder
+(2 lines in its closest file of the commit and 10 elsewhere: an include and
+the closing lines of a macro and of a function) and carries no notice. The
+44 lines added to `deepstream_sink_bin.cpp` are under that file's tag: five
+functions of one statement, and the probe's search, which is the sample
+application's loop.
+
+**Where the lines of the shared files stand**, for the units that cut the
+same functions. `seek_runtime_sources` is
+[unit 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)'s:
+its three lines that took the audio bin to READY are one statement, `if
+(!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin)) return FALSE;`, inside
+the loop over the instances that was there, and nothing else of the function
+changed. In `create_pipeline`, `destroy_pipeline`,
+`pause_pipeline_for_model_initialization` and `recreate_pipeline_impl` the
+sink's reads changed and the source's, which are units 18 and 20's, are as
+they were. [Unit 17](#unit-17-windows-and-preview-sinks)'s 16 sink fields in
+the preview and the windows are as they were; four of its questions are
+`sink_bin_branch_sink`'s and `sink_bin_element`'s.
+
+**The tests.** Four targets, NVIDIA-only, in the ordinary suite, none of
+which needs a GPU.
+
+- `sink_bin_questions_test` asks the six of a bin never made, of bins it
+  fills branch by branch (each question's own member; and the probe's
+  search: a branch without a sink, a sink's own pad with its reference, a
+  sink's pad ahead of its branch's bin's, the bin's where the sink has none,
+  a branch with neither passed over, the first of two, the last branch) and
+  of the bin `create_sink_bin` makes for a browser's shared target. Up to
+  that bin the questions are held to making neither GLib nor GStreamer
+  complain: a search that asks a branch's bin that is not there answers as
+  before, and is complained of.
+- `hmaudio_bin_test` runs `create_hmaudio_bin` for 93 cases: no bin (seven
+  ways); the source's audio tee into each kind of sink; a browser's private
+  session paced and not; a configuration's ways of naming its sinks; a
+  decoder's pad that appears later; a file of its own as it was encoded and
+  decoded for another sink; a batch viewer's and a batch preview's playout
+  bounds, and a bound where neither is; a device; a bin that cannot be begun
+  (a parent that has an element of its name, a source whose own bin is not
+  there); a sink whose branch, muxer or endpoint is missing or takes no
+  sound; each of the 19 factories the builders ask for taken out of the
+  registry, as on a host that lacks the plugin, in each setting in which
+  such a host gets as far as asking (26 cases); for the factories of a
+  sink's branch, an element without pads registered in the factory's place
+  (18 cases), which is what makes `link_elements` fail; and a parser and an
+  encoder with a sink pad alone and an encoder whose pad takes pictures, for
+  a link that fails with a pad on one side and on both. Each case is written
+  down as its result, what the builder said on standard output and on
+  standard error while it worked, and, for the bin it made, each element by
+  name with its factory, each property whose value is not a newly made
+  element's, and each pad with its peer. Those 3,375 lines are compared with
+  a file printed at the unit's base, where the builder stood in
+  `deepstream_dsfieldmask.cpp`, by the same test source with the fourth
+  argument written as the base takes it: a difference is a difference from
+  the builder before the move. The text holds nothing that is GStreamer's
+  own count or default, and nothing a build or a run owns (a source line's
+  number in a message, an address, a failed link's caps): the same 3,375
+  lines are printed under GStreamer 1.24.2 and under 1.28.2 (by the
+  repository's build at the base on monster and ripper, and by a build made
+  by hand on rocky). The elements before the bin's tee get no padless
+  stand-in: the SDK's linking macro reads the pads of an element that did
+  not link without asking whether it has any, at the base as at the head.
+  The test then asks the four functions of a bin never made, which may make
+  neither GLib nor GStreamer complain, and of bins it fills: three monitors'
+  volumes muted and unmuted beside elements that are no monitor's; the walk
+  with and without the browser's flag, past an element that no factory made,
+  leaving the bin and its elements with the references they had; a bin that
+  records the states it is asked for (READY and then its parent's, a refused
+  READY, a bin without a parent); a bin that seeks and one that cannot.
+- `pipeline_render_audio_mute_test` runs `set_render_audio_muted_runtime`
+  over contexts it fills: the refusal's words where nothing plays, a context
+  without a pipeline and one of another stage passed over, the record's
+  count over two instances, the stage that plays.
+- `configurator_audio_start_test` runs `Configurator::post_config_pipeline`
+  on each of its three ways (exactly paired cameras, positioned playlists, a
+  paused pipeline) with audio bins that seek and that cannot: which
+  instances are sought, what a failed seek ends with, which launches seek
+  nothing.
+
+`create_pipeline`'s, pacing's, the seek's, the model pause's and the
+recreation's places have no test at the level of a function: they run where
+a pipeline has been made. What they have is the comparison by symbol, the
+graphs, the sessions and the launches below, each at master and at the
+merge.
+
+**The sweep.** The list of single edits is made by the shared tool before
+any is run (`sweep/mutants.tsv`, at `f08d3f57a`): 901 mutants, 815 of
+`deepstream_hmaudio_bin.cpp` (every place of the file, each of the tool's
+operators) and 86 on the lines the unit changed in the four other files (18
+in `deepstream_sink_bin.cpp`, 34 in `PipelineApp.cpp`, 13 in
+`configurator.cpp`, 21 in `deepstream_app.cpp`; the default operators). Each
+is built on ripper and the unit's four tests are run against it, four
+mutants at a time, each test in a process namespace of its own with the file
+systems read-only but its scratch and with no GPU in reach, after the
+unedited tree passed the same way (`logs/sweep-ripper.log`,
+`sweep/results.tsv`). The whole list ran at `f08d3f57a`, against the tests'
+first text: 600 fail a test, 279 pass every test and 22 have the unedited
+build's bytes. The 279 ran again at `86903296e`, where 85 fail, and the 194
+left at `3f0a80332`, where 39 fail. The two commits change tests and the
+golden file alone, and their cases are for what a case can reach of the
+survivors; a failure at an earlier commit stands, since the tests only
+gained cases and lines. At the end 724 fail a test, 155 pass every test and
+22 have the unedited build's bytes: of `deepstream_hmaudio_bin.cpp` 692
+fail, 101 pass and 22 have the same bytes; of `deepstream_sink_bin.cpp` the
+18 fail; of `configurator.cpp` the 13 fail; of `PipelineApp.cpp` one fails
+and 33 pass; of `deepstream_app.cpp` the 21 pass. The survivors are named by
+line under "What no check holds".
+
+**Measure.** Master `2e66a00b8` against the merge `f08d3f57a`, which holds
+the unit's three commits, and each of the three against the one before it
+where a part is measured by itself. The two commits after the merge change
+two tests and the golden file, and the documents' commit nothing a build
+reads; where a measure is of another commit it is named. The logs and the
+tools are this unit's evidence.
+
+- *Each commit by itself*, x86-64: at each of the three the application, the
+  hardware test whose calls the second changes and the unit's tests that the
+  commit has are built, and those tests pass (`logs/test-ripper-part-1.log`
+  to `-3.log`).
+- *Compiled, by symbol*, x86-64 (ripper), the unit's six sources at `-O0
+  -D__LINE__=0`, function by function (`tools/objcmp.py`, which compares a
+  function's instructions with every place the assembler left for the linker
+  named by what its relocation names). The base against part 1: 20,346
+  functions are the same instructions, 7 differ, which are the functions
+  that hold the calls (`create_pipeline`, `destroy_pipeline`,
+  `create_demux_pipeline`, `create_processing_instance`,
+  `configure_paced_local_playback`,
+  `pause_pipeline_for_model_initialization`, `recreate_pipeline_impl`), and
+  the six of the sinks seam are new. Part 1 against part 2: 20,357 are the
+  same, among them the builders' functions in their new object;
+  `create_pipeline` differs by the call's argument; `create_hmaudio_bin`
+  stands under its new signature, and its instructions are the base's and
+  three more, the added statement, once stack slots, its own name and the
+  places of its strings are taken out
+  (`moved/create_hmaudio_bin-x86-o0-diff.txt`). Part 2 against part 3:
+  20,355 are the same, 4 differ (`configure_paced_local_playback`,
+  `seek_runtime_sources`, `set_render_audio_muted_runtime`,
+  `Configurator::post_config_pipeline`) and the four of the audio seam are
+  new. Master against the merge: 20,342 are the same, those ten differ, the
+  builder has its new signature and the ten functions of the two seams are
+  new (`logs/objcmp-ripper-x86-part1.txt` to `-part3.txt` and `-whole.txt`).
+- *Optimised*, the same sources as shipped but for `__LINE__`
+  (`-D__LINE__=0`): on x86-64 38 functions differ between master's objects
+  and the merge's (`logs/optimised-ripper-x86-whole-l0.txt`). 13 are the ten
+  edited functions with their cold parts. One is a moved function,
+  `create_audio_branch_queue`, 473 bytes at master and 658 at the merge:
+  `link_to_tee` is no function of the new object, where it has one caller
+  and the optimiser puts it there. 6 are inline functions of headers and 18
+  are functions of `PipelineApp.cpp` and `configurator.cpp` whose source did
+  not change, compiled otherwise because the file around them did. None of
+  the 38 is a buffer probe or a function of the frame loop. No function of
+  what is left of `deepstream_dsfieldmask.cpp` differs, and none of
+  `deepstream_sink_bin.cpp`, which has the six new ones. The text of the
+  optimised objects, in bytes at master and at the merge:
+  `deepstream_dsfieldmask.o` 67,361 and 41,678; `deepstream_hmaudio_bin.o`,
+  new, 29,872; `deepstream_sink_bin.o` 57,390 and 57,715; `PipelineApp.o`
+  814,500 and 810,928; `configurator.o` 1,099,039 and 1,098,829;
+  `deepstream_app.o` 40,927 and 40,976; `hstream-cli` 17,253,776 and
+  17,254,012 (`logs/sizes-ripper-x86.txt`). What the optimiser did with them
+  is what the timed runs below cover.
+- *Outputs by hash*, x86-64 (ripper), master from nothing with no cache and
+  the merge on top of it in the same root, `//...` with the manual rules
+  that reach a changed file: 9,300 of master's 9,416 outputs are the same
+  bytes at the merge. Of the 116 that differ, 34 are objects, each of one of
+  the unit's five edited sources or of the hardware test whose calls it
+  changes, and no object of another source differs
+  (`tools/shacmp_sources.py`,
+  `logs/shacmp-sources-ripper-x86-base2-final.txt`); 12 are dependency
+  files, three of them of tests that include `deepstream_dsfieldmask.h` and
+  whose objects are the same bytes; the rest holds those objects or names
+  the unit's files: 4 archives, 4 shared objects, 52 programs, 4 copies of
+  the two headers and 6 lists of the pin's tests' files. 30 are the merge's
+  alone: the new source's objects, the four tests with their files, and
+  `configurator.cpp` compiled for one of them. One manual rule does not link
+  at either commit, `configurator_scoreboard_uri_test`. The compile command
+  lines both have are identical: 1,974 at master and 1,986 at the merge,
+  with the 1,974 both have identical; and 1,972 identical for each of the
+  three commits against their base (`logs/cmdcmp-ripper-cuda-*.txt`).
+- *The CUDA suite* (monster): 461 tests at master, 452 pass, 8 are skipped
+  and one timed out, `web_preview_signaling_test`; 465 at the merge, 457
+  pass, 8 are skipped and none fails; the four more are the unit's.
+  `web_preview_signaling_test` passes five times of five by itself at master
+  and at the merge (`logs/test-ripper-base2-wps.log`,
+  `logs/test-ripper-final-wps.log`). The unit's four tests pass ten times
+  each at the merge (`logs/test-monster-final-tests10.log`), and at
+  `3f0a80332`, where two of them have more cases, on monster and on ripper
+  (`logs/test-monster-dev8.log`, `logs/test-ripper-dev7.log`). The target
+  kinds at the merge: 1,391 rules, a CUDA build has 1,233 of them and leaves
+  out 157 as AMD-only and one by a constraint of its own, with no problem;
+  at master 1,384 rules, of which a CUDA build has 1,226
+  (`logs/kinds-cuda-ripper-base2.log`, `-final.log`): the seven more are the
+  unit's four tests and the three dependency wrappers they name.
+- *Nothing for AMD changes* (rocky, `--config=rocm`, the same root, no
+  `LD_LIBRARY_PATH`): 8,769 of the 8,781 outputs of `//...` and
+  `hstream-cli-streaming` are the same bytes. The twelve that differ are the
+  two headers' copies among the model's headers (`deepstream_sinks.h`,
+  `deepstream_dsfieldmask.h`), four marks of the licence check and six
+  runfiles manifests of the pin's three tests, which name one more file. No
+  object, archive, library or program differs. The 1,654 compile command
+  lines are identical. The ROCm test set: 461 tests at master and 465 at the
+  merge, 384 pass at both and none fails; the four more are the unit's,
+  which a ROCm build leaves out, so 81 are skipped where 77 were. The target
+  kinds at the merge: 1,391 rules, a ROCm build has 1,062 of them and leaves
+  out 329 as NVIDIA-only, with no problem; at master 1,384 rules, of which a
+  ROCm build has the 1,062 and leaves out 322
+  (`logs/kinds-rocm-rocky-base2.log`, `-final.log`): it leaves out the seven
+  more.
+- *The reference run* (RTX 4090, `scripts/reference_run.py`, master and the
+  merge launched in turn, the device's other programs read at both ends of
+  each run, a pair set aside where another program held 300 MiB or more at
+  one of its four readings): **Still to run** (one hold a profile): three
+  clean pairs in the standard profile and three in the low-memory one, and
+  the script's `compare` of master's runs with the merge's.
+- *An archive run with sound*, the reference run's command with the Program
+  master in the 3840x2160 copy's place and `pipeline.hmaudio.enable=1`, by
+  the same rule: **Still to run** (one hold): three clean pairs.
+- *The sessions* (RTX 4090, the session comparison at its commit
+  `bf35f97ef`, base and head recorded in turn): `mute` three recordings a
+  side and the seven others that need no window twice a side: 34 recordings
+  of 8 sessions ran to their end and are equal, base among itself, head
+  among itself and base against head (`logs/sessions-u21-monster-base.txt`,
+  `-head.txt`, `-both.txt`). The whole output of each recording with its
+  numbers taken out (`logs/whole-u21-monster.txt`) has three lines that only
+  one side prints, each of a kind the base's own recordings differ by: a
+  line of GStreamer's, `gst_segment_clip: assertion 'segment->format ==
+  format' failed`, is in one of the head's three `mute` recordings and in
+  one of the base's two `archive` recordings; and one of the base's two
+  `browser-preview` recordings names the two cameras' decoders in the other
+  order in the inspector's graph (`avdec_aac0` with `avdec_aac1`,
+  `nvv4l2decoder0` with `nvv4l2decoder1`), which GStreamer numbers as they
+  are made. The bounded sessions deliver 300 pairs in each recording at both
+  sides, and renders equal launches in each (`logs/raw-u21-monster.txt`).
+  **Still to run**: `desktop-play`, twice a side in turn on an X display of
+  the host with no user's desktop session.
+- *The graph, for each kind of sink* (RTX 4090): the application's own dumps
+  of its graph (`GST_DEBUG_DUMP_DOT_DIR`), each case with sound and without,
+  master beside the merge. **Still to run** (one hold): thirteen cases: the
+  discard sink; a render sink without a window; the Program master; the
+  3840x2160 and the mobile copies; the three together; the stitched archive;
+  the four archives; a render sink beside the master; the browser's private
+  session; a WebRTC sink; an RTSP sink; an RTMP sink. It will show whether
+  the graph as built is the same text at both, and the audio branches'
+  elements in their order.
+- *The archives* (RTX 4090): one archive of each kind with sound, master
+  twice and the merge once, five seconds of video. **Still to run** (the
+  first part of one hold): the Program master, the 3840x2160 copy, the
+  mobile copy, the stitched archive, the master in an MP4 of its own for its
+  edit list, and the master from the recording's start. It will show the
+  streams, the frame and packet counts, the first timestamps, the edit lists
+  and each stream's data by hash, with what moves between master's two runs
+  told apart from what differs at the merge.
+- *What no session does*, one launch a side (RTX 4090): **Still to run**
+  (the second part of that hold): `pipeline.hmaudio0` with a file of its own
+  into the Program master, the same from one minute in (the configurator's
+  seek of standalone audio), and the same into the discard sink; sound asked
+  for a sink that is not enabled; normal-speed playback with sound under a
+  render sink without a window; the mute command sent before the pipeline
+  plays, in a run without a local monitor and in one with it; a sink that
+  cannot be made; the model pause's test hook; sound from the default input
+  device; and the SDK's latency measurement switched on, for the probe on
+  the first input pad. Each will show the two exit statuses, the lines only
+  one side prints and the files left. The sound device of these launches is
+  a silent one, which keeps no time: pacing's set-up runs, and what a device
+  that keeps time would pace is not shown; the host's own devices are not
+  opened.
+- *The manual hardware tests on the unit's path* (RTX 4090, at master and at
+  the merge): `uri_multiple_pipeline_test`, which runs the audio builder on
+  real sources, `uri_multiple_mux_inputs_test`,
+  `uri_playlist_frame_limit_test`, `program_4k_archive_gpu_test` and
+  `program_h264_archive_gpu_test` pass at both
+  (`logs/test-monster-manual-uri-base.log`, `-head.log`,
+  `logs/test-monster-manual-encoder-base.log`, `-head.log`). **Still to
+  run** (one hold): `pipeline_stitching_calibration_lifecycle_test`, which
+  goes through the model pause and the recreation after a calibration, and
+  `clip_length_test`, at both.
+- *The Jetson* (natively, `--config=jetson-qt`): master from nothing with no
+  cache and the merge on top of it in the same root: 9,198 of master's 9,307
+  outputs are the same bytes; of the 109 that differ 32 are objects, each of
+  one of the unit's sources, and 30 are the merge's alone
+  (`logs/shacmp-sources-stubby-jetson-qt-base2-final.txt`). By symbol at
+  `-O0 -D__LINE__=0`, 20,341 functions are the same instructions, the same
+  ten differ and the new and the gone are the ones of x86-64
+  (`logs/objcmp-stubby-jetson-qt-whole.txt`); optimised, 26 differ: 8 of the
+  edited functions, the same moved one, 536 bytes and 668, 6 inline
+  functions of headers and 11 unedited functions of the application
+  (`logs/optimised-stubby-jetson-qt-whole-l0.txt`). The 1,972 compile
+  command lines both have are identical
+  (`logs/cmdcmp-stubby-jetson-qt-base2-final.txt`). The unit's four tests
+  pass natively at the merge (`logs/test-stubby-final-tests.log`); their run
+  at `3f0a80332` is queued there. On the board's GPU, with no display in a
+  launch and no render sink, so without `mute` and `desktop-play`:
+  `archive`, `bounded-run` and `keys`, three recordings a side in turn: 18
+  recordings of 3 sessions ran to their end and are equal
+  (`logs/sessions-j1-stubby-both.txt`). Their whole output has one line that
+  only one side prints, the board's decoder's
+  `VideoErrorInfo_OutputBufferUnavailable`, in one of the head's three
+  `keys` recordings; 3 of the 23 `keys` recordings other units made at their
+  bases on the board have it (`logs/jetson-decoder-line.txt`). The Program
+  master with sound, master twice and the merge once: the three launches end
+  with 0 and the 46 lines of the account are the same in the three: 300
+  video and 234 audio packets, their times and sizes by hash and each
+  stream's data by hash (`logs/archives-cmp-j1r-stubby.txt`; the board's own
+  ffprobe reads nothing of the files, so the account is made on rocky from
+  copies). **Still to run** there: the reference run in pairs, a pair a
+  hold, by a rule for setting a pair aside that was written before the first
+  run (`logs/jref-stubby/RULE.txt`).
+- *Nothing of the new calls runs for a frame.* The six functions of the
+  sinks are called where an instance is made (`create_demux_pipeline`,
+  `create_processing_instance`, `create_pipeline`), where pacing is set up,
+  in the model pause's test hook, where a replacement graph is given its
+  windows, and at teardown; the four of the audio bin at a mute command,
+  where pacing is set up, at a seek and at the launch's start. The builders
+  run when an instance is made and their pad callbacks once for a pad. The
+  probe that `create_pipeline` puts on the first sink's input pad runs for
+  each buffer, as it did: it is the function it was, on the pad the search
+  answers, which is the pad the loop found.
+
+**What no check holds.** The sweep's 155 mutants that pass every test at
+their last run, by the line each edit begins on, in the files as they stand
+at the merge. `tools/unheld21.py` of this unit's evidence holds this list to
+the sweep's results: each survivor is in one entry, and each entry's number
+is the number of survivors on its lines (`logs/unheld-check.txt`). None is
+called the same as the code but the 22 that have the unedited build's bytes.
+
+*`deepstream_hmaudio_bin.cpp`*
+
+- `:74`, `:78`, 2 mutants: the caps a failed link's message names for its
+  two elements, as text. The test keeps of them whether there were any: the
+  text is GStreamer's and changes with its version, and where the caps are
+  not asked for, GStreamer writes `NULL` for them, which reads as caps. It
+  would take a link that fails between two elements whose caps are the
+  test's own on both sides.
+- `:87-:97`, 10 mutants: the release of those caps and of their texts after
+  the message, left out, and the release of a text made whether there is one
+  or not, which for no text is nothing. It would take a leak checker: a
+  count of references does not do it (below).
+- `:157-:167`, 10 mutants: the same for the two pads and the two names that
+  `link_audio_pad_to_muxer` holds.
+- `:173`, `:218-:219`, `:236`, 4 mutants: tests for a sink's configuration
+  or a branch's record that is not there. No caller hands one: both are
+  members of arrays.
+- `:245`, 1 mutant: an id below zero counted among the sinks a configuration
+  names. No sink has such an id, so the same sinks are found.
+- `:316-:317`, `:353-:354`, 4 mutants: a branch's queue that cannot be made,
+  or cannot be joined to the tee. The bin's own queue is of the same factory
+  and is made first, so a host without the factory does not come this far,
+  and the tee is linked by the SDK's macro, which no stand-in survives.
+- `:329-:330`, 2 mutants: a list of fewer than two elements to link. No
+  caller has one.
+- `:433-:438`, `:502-:507`, `:541-:546`, 15 mutants: three sets of caps made
+  from literals: the test for their not being made, its message, its return,
+  and their release. It would take an allocator that fails.
+- `:527-:539`, 8 mutants: the names and the rate in the caps of the
+  browser's audio track. The endpoint keeps them for its offer and no
+  element has them: it would take a peer and the offer's text.
+- `:611-:614`, 4 mutants: a sink that takes raw sound meeting a branch that
+  is encoded. The builder decodes whenever a sink takes raw sound, so the
+  test at `:611` is not true for a configuration it is given.
+- `:630`, `:634`, 3 mutants: a kind of sink that takes sound and has no
+  branch builder. `hmaudio_supports_sink` lets through the kinds that the
+  five tests before these lines name, and no other.
+- `:653-:664`, 4 mutants: `isAudioPad` asking for a pad's possible caps
+  where it has current ones (the same answer), a pad with no caps at all,
+  and the caps' release.
+- `:680-:684`, 6 mutants: a decoder's audio pad that appears when the
+  converter's pad is linked already. In the graph the builder makes, the
+  second pad's link is refused and ends at `:700`.
+- `:689-:699`, 9 mutants: what is said of a decoder's pad that cannot be
+  linked. `assert(false)` follows at `:700`: a case there would end a build
+  that has assertions, so no case goes there.
+- `:702`, `:716`, `:719`, 3 mutants: releases in the two pad callbacks.
+- `:780`, `:795`, `:817`, 3 mutants: an operand that the other operand
+  implies (`is_src_file` holds wherever the source is a file, and whether to
+  decode is asked for a file alone): the same decisions.
+- `:785-:786`, 3 mutants: `gst_bin_new` giving no bin.
+- `:832`, `:846-:851`, 8 mutants: the branch for a source bin's sound
+  without a converter. The bin has a converter whenever its sound is not a
+  file's, so the `else` at `:843` does not run.
+- `:926`, `:928`, 2 mutants: the walk's value given back after each element
+  and after the walk. The next element's value releases the one before it,
+  and after the last the value holds nothing.
+- `:108-:124`, 11 mutants (same bytes): the two helpers that nothing calls,
+  which the compiler leaves out.
+- `:195`, 1 mutant (same bytes): the Jetson's name for the render sink,
+  which x86-64 does not compile. It would take the Jetson's build: no mutant
+  is run there.
+- `:200-:201`, 2 mutants (same bytes): `hmaudio_supports_sink` asked without
+  a configuration. Its one caller hands the address of an array's member,
+  and the optimiser drops the test.
+- `:700`, `:754`, `:833`, `:844-:845`, `:855-:856`, 8 mutants (same bytes):
+  assertions, which the suite's build compiles out.
+
+*`PipelineApp.cpp`*
+
+- `:706-:756`, 30 mutants: the set-up of normal-speed playback in
+  `configure_paced_local_playback`: which instance's sinks pace, the refusal
+  of two monitors, the tee's pad, the browser's clock sink, and each
+  synchronized branch's sink and queue. The function is in an unnamed
+  namespace and is called where a pipeline has been made, so no test without
+  a pipeline reaches it. The launch with `--render-realtime` and sound under
+  "What no session does" is the one that runs these lines, at master and at
+  the merge; no edit of them is run against it.
+- `:10484`, 3 mutants: the seek's reset of the audio bin in
+  `seek_runtime_sources`. The sessions `seek`, `mute` and `browser-seek` run
+  it at master and at the merge.
+
+*`deepstream_app.cpp`*
+
+- `:1307-:1314`, `:2100`, `:2148`, 5 mutants: the instance on the demuxer
+  and the tiled display's latency probe. No configuration of the repository
+  turns the tiled display on (`tiled-display: enable: 0` in its three
+  structural files).
+- `:1389-:1400`, 8 mutants: `create_processing_instance`: the sinks' element
+  added to the instance and linked, the stitched canvas's pad, the probe at
+  the sinks' pad. What is built there is what the graphs compare.
+- `:2198`, 2 mutants: what `create_pipeline` does with the audio builder's
+  answer.
+- `:2227-:2230`, 4 mutants: the latency probe put on the first input pad.
+- `:2587`, 2 mutants: the probe taken off the sinks' pad at teardown.
+
+For the 54 of the two application files it would take an edited application
+launched in a pipeline, on a GPU; the sweep's edits were run with no GPU in
+reach. What those lines have is what is measured on the unedited code: the
+functions' instructions by symbol and the sessions, and the graphs and the
+launches when they are in.
+
+The list is what the tool's operators make of the lines it was given. It has
+no edit of a declaration's initialiser, so none of the read in the model
+pause's test hook (`PipelineApp.cpp:774`), in the recreation after a
+calibration (`:10265`) or of the browser's sink for its signaling
+(`deepstream_app.cpp:2216`); none of the headers' declarations or of the
+build files, whose effect is in the outputs and the command lines above; and
+it moves no statement after its neighbour.
+
+A release that is left out is held by no test, and a count of references
+cannot hold it: with a weak reference taken to each element and pad of a
+case's pipeline before the pipeline is let go, 2,415 objects of the 93 cases
+are still there afterwards, the same ones with the builder as it stood at
+the unit's base and as it stands now (`logs/outlived-rocky-gst128.txt`; an
+experiment on the test, not committed). The builders keep references as they
+stand, the bin's tee's request pads first.
+
+No test starts a pipeline: what the audio branches do with sound, a state
+other than the ones the reset asks for, and a device are in the sessions,
+the archives and the launches alone. The graphs' text leaves out what is
+GStreamer's by version, so a property that a builder sets to the value a new
+element already has is in no line.
+
+**Not done here.** No AMD side of either seam:
+[unit 26](#unit-26-sinks-and-audio) writes them, and until then no ROCm
+target compiles a source that defines one. The 16 sink fields of the preview
+and the windows are [unit 17](#unit-17-windows-and-preview-sinks)'s, the
+broker's sink was [unit 13](#unit-13-sample-features)'s, the encoder probe
+and the 3D sink's name [unit 15](#unit-15-the-factory-table)'s, and which
+sinks a seek may run under is
+[unit 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)'s.
+`NvDsHmAudioBin` still has a member that nothing reads (`fakesink_bin`), and
+the two helpers that nothing calls (`find_sink_sub_bin`,
+`find_enabled_sink_sub_bins`) moved as they were.
 
 ### Unit 22: the application links for AMD
 
