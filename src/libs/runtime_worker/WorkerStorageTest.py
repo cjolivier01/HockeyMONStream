@@ -7,6 +7,7 @@ session. SlowDirectoryShim.c makes one directory slow on a local filesystem
 and records what a pass asks about its entries.
 """
 
+import errno
 import json
 import os
 import re
@@ -104,6 +105,75 @@ class WorkerStorageTest(WorkerTest):
         except subprocess.TimeoutExpired:
             self.fail("The session did not end within a minute of being told to")
         self.ended()
+
+    def directory_error(
+        self, directory, error, *, remove=False, opening=False, delay=0
+    ):
+        self.request["limits"]["max_bytes"] = 1024 * 1024
+        environment = {
+            **os.environ,
+            "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+            "HSTREAM_SLOW_DIRECTORY": directory.name,
+            "HSTREAM_SLOW_READDIR_MS": str(delay),
+        }
+        key = "HSTREAM_FDOPENDIR_ERROR" if opening else "HSTREAM_READDIR_ERROR"
+        environment[key] = str(error)
+        if remove:
+            environment["HSTREAM_REMOVE_ON_ERROR"] = str(directory)
+        # A failure on the first read can exit before /proc is inspected.
+        # Each test checks a visible effect of the shim instead.
+        super().start(environment=environment)
+
+    def test_removed_open_directory_does_not_stop_the_task_or_accounting(self):
+        preview = self.workspace / "preview"
+        self.directory_error(preview, errno.ESTALE, remove=True)
+        task = self.launch("import time; time.sleep(100)")
+        preview.mkdir()
+        self.until(lambda: not preview.exists())
+        self.assertIsNone(self.call("poll", task=task)["result"]["returncode"])
+        (self.workspace / "oversized").write_bytes(b"x" * (2 * 1024 * 1024))
+        self.assertEqual(self.process.wait(timeout=10), 1)
+        result = self.ended()
+        self.assertIn("storage allowance", result["error"])
+        self.assertTrue(result["tasks"][task]["stopped"])
+
+    def test_cleanup_between_openat_and_fdopendir(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.ESTALE, opening=True, remove=True)
+        self.until(lambda: not preview.exists())
+        self.finish()
+
+    def test_batch_finishing_during_a_stale_read_still_checks_removal(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        # Let the task finish during a read longer than the entire slice.
+        task = self.batch("import time; time.sleep(0.15)")
+        self.directory_error(preview, errno.ESTALE, delay=500)
+        result = self.batch_result()
+        self.assertEqual(result["tasks"][task]["returncode"], 0)
+        self.assertFalse(result["ok"])
+        self.assertIn("stale entry still present", result["error"])
+
+    def test_stale_directory_still_present_ends_the_session(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.ESTALE)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
+
+    def test_stale_workspace_root_ends_the_session(self):
+        self.directory_error(self.workspace, errno.ESTALE)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
+
+    def test_other_read_error_is_fatal_even_if_the_directory_disappears(self):
+        preview = self.workspace / "preview"
+        preview.mkdir()
+        self.directory_error(preview, errno.EIO, remove=True)
+        self.assertEqual(self.process.wait(timeout=5), 1)
+        self.assertFalse(preview.exists())
+        self.assertIn(os.strerror(errno.EIO), self.ended()["error"])
 
     def test_commands_are_answered_while_a_storage_pass_is_slow(self):
         # 200 reads of 20 ms: one pass needs four seconds of the directory,
@@ -359,87 +429,6 @@ class WorkerStorageTest(WorkerTest):
             ],
             ["written"],
         )
-
-    def removed(self, call):
-        """A session whose workspace has a directory that answers `call` as one
-        removed on a file server while this computer still held it."""
-        directory = self.workspace / "removed"
-        directory.mkdir()
-        (directory / "inside").write_bytes(b"x" * 4096)
-        (self.workspace / "beside").write_bytes(b"x" * 4096)
-        asked = Path(self.temporary.name + ".asked")
-        self.addCleanup(lambda: asked.unlink(missing_ok=True))
-        # Two minutes for the session, and for its task below: the wait for
-        # three more passes is half a minute at most, and the harness's own
-        # limits are twenty seconds and ten.
-        self.request["limits"].update(
-            poll_ms=int(self.POLL * 1000), max_bytes=1024**3, timeout_ms=120000
-        )
-        self.patient()
-        self.start(
-            environment={
-                **os.environ,
-                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
-                **self.record(asked),
-                "HSTREAM_STALE_DIRECTORY": "removed",
-                "HSTREAM_STALE_CALL": call,
-            }
-        )
-        return asked
-
-    def passed_over(self, call):
-        # Native finalization, preview cleanup and the controller on the other
-        # computer remove directories of a workspace while a pass is in them.
-        # On NFS such a directory is stale to the computer that held it, not
-        # missing. The pass takes it for removed and goes on: three more
-        # passes read the file beside it, and the session answers a command.
-        asked = self.removed(call)
-        task = self.launch("import time; time.sleep(200)", timeout=120000)
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and self.process.poll() is None:
-            if asked.exists() and asked.read_text().split("\n").count("read:beside") >= 3:
-                break
-            time.sleep(0.05)
-        self.assertIsNone(self.process.poll(), "The session ended on a removed directory")
-        noted = asked.read_text().split("\n")
-        self.assertGreaterEqual(noted.count("read:beside"), 3)
-        # The shim notes each stale answer it gives. Without that a pass that
-        # came to the directory by another call would pass this test unasked.
-        self.assertIn(f"stale:{call}", noted, "The directory never answered as removed")
-        self.assertIsNone(self.call("poll", task=task)["result"]["returncode"])
-        self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
-        self.finish()
-
-    def test_a_directory_removed_before_it_is_asked_about_is_passed_over(self):
-        self.passed_over("fstatat")
-
-    def test_a_directory_removed_before_it_is_opened_is_passed_over(self):
-        self.passed_over("openat")
-
-    def test_a_directory_removed_as_it_is_opened_is_passed_over(self):
-        self.passed_over("fdopendir")
-
-    def test_a_directory_removed_while_it_is_read_is_passed_over(self):
-        self.passed_over("readdir")
-
-    def test_the_workspace_itself_is_not_passed_over(self):
-        # Only a directory beneath the workspace is passed over. A workspace
-        # that itself answers as removed ends the session, as every other
-        # error of reading it does: nothing is left to account for.
-        self.request["limits"].update(poll_ms=int(self.POLL * 1000), max_bytes=1024**3)
-        self.start(
-            environment={
-                **os.environ,
-                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
-                "HSTREAM_STALE_DIRECTORY": self.workspace.name,
-                "HSTREAM_STALE_CALL": "readdir",
-            }
-        )
-        try:
-            self.assertEqual(self.process.wait(timeout=30), 1)
-        except subprocess.TimeoutExpired:
-            self.fail("The session went on with a workspace that answered as removed")
-        self.assertIn("Cannot enumerate workspace directory", self.ended()["error"])
 
     def writing(self, size, bound):
         """A session bound to `bound` bytes whose task writes `size` bytes,

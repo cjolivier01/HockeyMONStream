@@ -31,7 +31,7 @@
 extern "C" {
 #endif
 
-typedef struct {
+typedef struct NvDsStreammuxConfig {
   // Struct members to store config / properties for the element
   gint pipeline_width;
   gint pipeline_height;

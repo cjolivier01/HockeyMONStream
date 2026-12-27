@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "ModelPreparation.h"
 #include "absl/status/statusor.h"
 
 struct _AppCtx;
@@ -16,8 +17,9 @@ struct NvBufSurface;
 namespace hm::pipeline {
 
 // Offline-only observer. GPU resize bounds readback to detector resolution;
-// ordinary Program pipelines never construct this class.
-class Int8FrameSampler {
+// ordinary Program pipelines never construct this class. The application holds
+// it as the sampler of ModelPreparation.h.
+class Int8FrameSampler final : public hm::application::FrameSampler {
  public:
   static absl::StatusOr<std::unique_ptr<Int8FrameSampler>> Create(
       _AppCtx* app,
@@ -27,11 +29,11 @@ class Int8FrameSampler {
       size_t count,
       int width,
       int height);
-  ~Int8FrameSampler();
-  bool complete() const {
+  ~Int8FrameSampler() override;
+  bool complete() const override {
     return complete_.load();
   }
-  absl::Status Finish();
+  absl::Status Finish() override;
   static absl::Status Verify(const std::filesystem::path& directory);
 
  private:

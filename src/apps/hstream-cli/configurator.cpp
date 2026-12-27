@@ -24,6 +24,7 @@
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -66,6 +67,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "ModelPreparation.h"
 #include "StitcherOnePassConfig.h"
 #include "WebPreviewOptions.h"
 #include "absl/cleanup/cleanup.h"
@@ -103,6 +105,7 @@
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 
 namespace fs = std::filesystem;
 
@@ -4938,13 +4941,9 @@ absl::Status Configurator::apply_gpu_memory_profile(
     }
     if (explicit_value_rank("pipeline.primary-gie.config-file") < 1 && primary_gie["config-file"] &&
         primary_gie["config-file"].IsScalar()) {
-      // Upgrade whichever bundled detector is in force to its FP16 variant.
-      for (const std::string& prefix : detector_prefixes) {
-        if (detector_name != prefix + ".yaml")
-          continue;
-        primary_gie["config-file"] = (detector_config.parent_path() / (prefix + "_fp16.yaml")).string();
-        break;
-      }
+      // Model preparation says which inference file the profile takes for the detector in force.
+      if (const auto file = hm::application::LowMemoryDetectorFile(detector_config, detector_prefixes))
+        primary_gie["config-file"] = *file;
     }
   }
 
@@ -7448,7 +7447,7 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
       }
       const int global_gpu_id = get_node_value<int>(pipeline, "application.global-gpu-id", -1);
       const guint gpu_id = get_node_value<guint>(sink, "gpu-id", global_gpu_id < 0 ? 0U : guint(global_gpu_id));
-      GstElement* encoder = gst_element_factory_make("nvv4l2h264enc", nullptr);
+      GstElement* encoder = gst_element_factory_make(hm::factories::H264ArchiveEncoder(), nullptr);
       const auto limits = encoder
           ? hm::query_encoder_dimensions(encoder, false, gpu_id)
           : std::nullopt;
@@ -9602,16 +9601,6 @@ absl::Status Configurator::apply_config_options(const std::map<std::string, std:
 }
 
 namespace {
-std::vector<NvDsSrcBin*> recorded_camera_bins(NvDsPipeline& pipeline) {
-  std::vector<NvDsSrcBin*> files;
-  for (auto& bin : pipeline.multi_src_bin.sub_bins) {
-    if (bin.bin && bin.config &&
-        (bin.config->type == NV_DS_SOURCE_URI || bin.config->type == NV_DS_SOURCE_URI_MULTIPLE))
-      files.push_back(&bin);
-  }
-  return files;
-}
-
 uint64_t camera_trim(const NvDsConfig& config, size_t count, size_t index) {
   if (count != 2)
     return 0;
@@ -9625,7 +9614,7 @@ absl::Status prepare_scoreboard_timeline(
     const std::optional<YAML::Node>& camera,
     GstElement* cropper,
     scoreboard::PausedLayoutFrame::Timeline& frame_clock) {
-  const bool live = pipeline.multi_src_bin.live_source;
+  const bool live = hm::sources::Live(&pipeline.multi_src_bin);
   if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
     return absl::InvalidArgumentError(
         "Scoreboard source must be recorded for recorded games and live for live games");
@@ -9634,17 +9623,17 @@ absl::Status prepare_scoreboard_timeline(
     gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
     gst_object_unref(clock);
   } else if (!live) {
-    const auto files = recorded_camera_bins(pipeline);
+    const auto files = hm::sources::RecordedCameras(&pipeline.multi_src_bin);
     size_t raw_count = 0;
     for (size_t index = 0; index < files.size(); ++index) {
-      auto* bin = files[index];
+      const auto* bin = &files[index];
       // A plain URI with an explicit uri-list also uses the playlist rebasing path.
-      if (bin->uri_list && bin->num_uri_list)
+      if (bin->playlist)
         continue;
       const uint64_t trim = camera_trim(config, files.size(), index);
       if (start_time_ns >= GST_CLOCK_TIME_NONE - trim)
         return absl::OutOfRangeError("Recorded scoreboard seek time overflows");
-      if (!scoreboard::InstallSourceSegmentClock(bin->bin, trim, start_time_ns + trim))
+      if (!scoreboard::InstallSourceSegmentClock(bin->element, trim, start_time_ns + trim))
         return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
       ++raw_count;
     }
@@ -9739,7 +9728,7 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   if (!needs_position) {
     return absl::OkStatus();
   }
-  if (pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+  if (hm::sources::ExactPair(&pipeline.multi_src_bin)) {
     guint audio_source_id = G_MAXUINT;
     // YAML section indices can be sparse (for example hmaudio3 with no hmaudio0), so the parsed count is not a safe
     // upper bound for finding the source-linked audio stream.
@@ -9771,10 +9760,7 @@ absl::Status Configurator::prepare_initial_pipeline_position(
     }
     return absl::OkStatus();
   }
-  const bool all_sources_are_playlists = pipeline.multi_src_bin.num_bins > 0 &&
-      std::all_of(pipeline.multi_src_bin.sub_bins,
-                  pipeline.multi_src_bin.sub_bins + pipeline.multi_src_bin.num_bins,
-                  [](const NvDsSrcBin& source) { return source.uri_list && source.num_uri_list > 0; });
+  const bool all_sources_are_playlists = hm::sources::AllPlaylists(&pipeline.multi_src_bin);
   if (start_time_ns && all_sources_are_playlists) {
     if (!configure_uri_playlist_initial_position(&pipeline.multi_src_bin, start_time_ns)) {
       return absl::FailedPreconditionError("Could not configure URI playlist position before preroll");
@@ -9794,7 +9780,7 @@ absl::Status Configurator::post_config_pipeline(
   if (!needs_seek) {
     return absl::OkStatus();
   }
-  if (pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+  if (hm::sources::ExactPair(&pipeline.multi_src_bin)) {
     // prepare_initial_pipeline_position() configured decoded-pad trimming before preroll. A later flushing seek would
     // revoke a committed pair and violate exact camera/audio continuity. Standalone file audio is not upstream of
     // that barrier, however, and must retain --start-time positioning.
@@ -9810,18 +9796,16 @@ absl::Status Configurator::post_config_pipeline(
       return absl::OkStatus();
     }
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
     return absl::OkStatus();
   }
-  if (pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+  if (hm::sources::InitialOffsetsConfigured(&pipeline.multi_src_bin)) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin && config.hmaudio_config[i].enable &&
-          config.hmaudio_config[i].src == SRC_FILE &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (config.hmaudio_config[i].enable && config.hmaudio_config[i].src == SRC_FILE &&
+          !hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
@@ -9845,7 +9829,7 @@ absl::Status Configurator::post_config_pipeline(
     const auto camera = get_node(config_, "rink.scoreboard.camera");
     const bool needs_scoreboard_clock = pipeline.common_elements.hmplaycropper_bin.playcropper &&
         (scoreboard_readings_enabled_ || (camera && camera->IsMap() && (*camera)["enabled"].as<bool>()));
-    if (needs_scoreboard_clock && !pipeline.multi_src_bin.live_source)
+    if (needs_scoreboard_clock && !hm::sources::Live(&pipeline.multi_src_bin))
       return absl::DeadlineExceededError("Game cameras did not preroll for the requested scoreboard clock position");
     std::cerr << "Warning: pipeline did not reach PAUSED within " << (kPauseWaitTimeout / GST_SECOND) << "s"
               << " (state=" << gstStateToString(state) << ", pending=" << gstStateToString(pending)
@@ -9854,13 +9838,13 @@ absl::Status Configurator::post_config_pipeline(
   }
   save_dot_file(pipeline.pipeline, GST_DEBUG_GRAPH_SHOW_ALL, "pipeline_paused");
 
-  const auto cameras = recorded_camera_bins(pipeline);
+  const auto cameras = hm::sources::RecordedCameras(&pipeline.multi_src_bin);
   for (size_t index = 0; index < cameras.size(); ++index) {
-    auto* camera = cameras[index];
+    const auto* camera = &cameras[index];
     const auto trim = camera_trim(config, cameras.size(), index);
     if (!start_time_ns && !trim)
       continue;
-    if (!seek_element(camera->bin, start_time_ns + trim))
+    if (!seek_element(camera->element, start_time_ns + trim))
       return absl::InternalError("Failed to seek a camera source to its requested initial position");
   }
 
@@ -9871,8 +9855,7 @@ absl::Status Configurator::post_config_pipeline(
   }
   if (start_time_ns && has_standalone_file_audio) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }

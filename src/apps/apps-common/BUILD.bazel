@@ -149,6 +149,23 @@ cc_test(
     ),
 )
 
+# What the application asks of an instance's sinks (deepstream_sinks.h), on
+# NVIDIA's side: of a bin never made, of bins filled branch by branch, and of
+# the one the builder makes for a browser's shared target. It starts nothing
+# and needs no GPU.
+cc_test(
+    name = "sink_bin_questions_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SinkBinQuestionsTest.cpp"],
+    deps = cuda_dependencies(
+        "sink_bin_questions_test",
+        [":deepstream_apps_common", "@gstreamer"],
+        testonly = True,
+    ),
+)
+
 cc_library(
     name = "preview_route_owner",
     srcs = ["PreviewRouteOwner.cpp"],
@@ -525,8 +542,12 @@ exports_files(
 # records each one's base at the pinned commit with a `rebuilt` line, and the file
 # opens with its base's notice and then a comment that names the base. The pin's
 # file group names them so that its check can read them.
+# DeepStreamSourceErrors.cpp holds lines that left deepstream_app.cpp for
+# NVIDIA's side of the application's sources, and is built on that file's base.
 exports_files(
     [
+        "DeepStreamApplicationSinks.cpp",
+        "DeepStreamSourceErrors.cpp",
         "deepstream-yaml/deepstream_config_yaml.cpp",
         "deepstream-yaml/deepstream_dewarper_yaml.cpp",
         "deepstream-yaml/deepstream_dsanalytics_yaml.cpp",
@@ -558,6 +579,8 @@ exports_files(
         "deepstream_dsfieldmask.cpp",
         "deepstream_dsfieldmask.h",
         "deepstream_gie.h",
+        "deepstream_hmaudio_bin.cpp",
+        "deepstream_hmstitcher_preview.cpp",
         "deepstream_osd_bin.cpp",
         "deepstream_perf.cpp",
         "deepstream_perf.h",
@@ -1005,19 +1028,89 @@ cc_test(
     ], testonly = True),
 )
 
+# The factory table: the header the files of both backends ask through, which
+# names no factory of a backend's own, and NVIDIA's side of it. The header's
+# target has no include_prefix: a source names the file by its path from the
+# root, so a rule that takes the target hands its sources no new directory.
+cc_library(
+    name = "factory_table",
+    hdrs = ["FactoryTable.h"],
+    visibility = ["//visibility:public"],
+)
+
+# A program links one side of the table. NVIDIA's programs get this one from
+# :deepstream_apps_common, which names it last, behind the library's own
+# dependencies: it hands a dependent one header and no directory. A program
+# that links :deepstream_apps_bins or :player_analytics_bin without it defines
+# what that library asks itself.
+cc_library(
+    name = "deepstream_factory_table",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamFactoryTable.cpp"],
+    visibility = ["//visibility:public"],
+    implementation_deps = [":deepstream_apps_model"],
+    deps = [":factory_table"],
+)
+
+cc_test(
+    name = "factory_table_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["FactoryTableTest.cpp"],
+    deps = [
+        ":deepstream_factory_table",
+        "//src/libs/program:video_converter",
+    ],
+)
+
+# The sources that ask the table spell none of NVIDIA's answers out themselves.
+# On NVIDIA a place that named its factory again would launch as it did, since
+# the name is the same, so this reads the sources.
+py_test(
+    name = "factory_table_names_test",
+    size = "small",
+    srcs = ["FactoryTableNamesTest.py"],
+    main = "FactoryTableNamesTest.py",
+    args = [
+        "$(location DeepStreamFactoryTable.cpp)",
+        "$(location deepstream_config.h)",
+        "$(location //src/libs/program:VideoConverter.h)",
+        "--",
+        "$(location deepstream_dsfieldmask.cpp)",
+        "$(location deepstream_video_converter.cpp)",
+        "$(location PlayerAnalyticsBin.cpp)",
+        "$(locations //src/apps/hstream-cli:factory_table_askers)",
+    ],
+    data = [
+        "DeepStreamFactoryTable.cpp",
+        "PlayerAnalyticsBin.cpp",
+        "deepstream_config.h",
+        "deepstream_dsfieldmask.cpp",
+        "deepstream_video_converter.cpp",
+        "//src/apps/hstream-cli:factory_table_askers",
+        "//src/libs/program:VideoConverter.h",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
 # The application's common library is four targets. Three build for both
 # backends: the model, the parsers and the shared bins. The fourth is NVIDIA's
 # sides, and it keeps the name the library had, so every dependent of
 # :deepstream_apps_common gets what it got.
 #
 # What it got includes its compile line. A source that names the old label, and
-# each of NVIDIA's six sources in it, is compiled by the action that compiled it
-# before the split: the old label publishes the library's headers under its own
-# name and names the library's dependencies in the library's order, and the two
-# parts that hold sources stand ahead of them with implementation_deps, which
-# hands a dependent their objects and no directory. Only the 34 sources that
-# moved into the parts are compiled by another action, against what a part
-# depends on. The parts keep the library's options word for word.
+# each of the six sources of NVIDIA's that the library had, is compiled by the
+# action that compiled it before the split: the old label publishes the
+# library's headers under its own name and names the library's dependencies in
+# the library's order, and the two parts that hold sources stand ahead of them
+# with implementation_deps, which hands a dependent their objects and no
+# directory. Only the 34 sources that moved into the parts are compiled by
+# another action, against what a part depends on. The parts keep the library's
+# options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
+# later is compiled by the library's command line, and one that left
+# deepstream_dsfieldmask.cpp by that file's command line.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1072,15 +1165,27 @@ APPS_COMMON_BINS = [
 ]
 
 # NVIDIA's sides: the source bin, the sink bin, the detector's and the
-# tracker's bins, the cloud messages, and the builder of the stitcher, play
-# tracker, cropper and audio bins until its NVIDIA places are cut.
+# tracker's bins, the cloud messages, the audio branches, the stitcher's
+# preview sink, and the builder of the stitcher, play tracker and cropper bins
+# until its NVIDIA places are cut.
+# The header is what the builders that began in deepstream_dsfieldmask.cpp
+# share; only those sources include it. DeepStreamApplicationSinks.cpp answers
+# what the application asks of an instance's sinks (deepstream_sinks.h); it
+# stands last, so the objects before it are in the order they were.
 APPS_COMMON_NVIDIA = [
     "deepstream_c2d_msg.cpp",
     "deepstream_dsfieldmask.cpp",
+    "deepstream_hm_bin_helpers.h",
+    "deepstream_hmaudio_bin.cpp",
+    "deepstream_hmstitcher_preview.cpp",
     "deepstream_primary_gie_bin.cpp",
+    # A seek: the nine functions that replace the source bin under the
+    # application's seek, and the sinks a seek may run under.
+    "deepstream_seek.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
     "deepstream_tracker_bin.cpp",
+    "DeepStreamApplicationSinks.cpp",
 ]
 
 # The directory's sources that the library had. Each is in the srcs of
@@ -1090,8 +1195,10 @@ APPS_COMMON_SOURCES = glob([
     "deepstream-yaml/*.cpp",
     "deepstream_*.cpp",
 ]) + [
+    "DeepStreamApplicationSinks.cpp",
     "NativeSinkSchema.cpp",
     "ProgramTrackColors.cpp",
+    "deepstream_hm_bin_helpers.h",
 ]
 
 # The library's headers, in the order it named them. The old label publishes
@@ -1194,6 +1301,7 @@ cc_library(
         "//src/libs/program:video_converter",
         "@glib",
         "@gstreamer",
+        ":factory_table",
     ],
 )
 
@@ -1258,6 +1366,8 @@ cc_library(
         "@json_glib",
         "@libsoup",
         "@opencv_linux//:opencv",
+        ":deepstream_application_sources",
+        ":deepstream_factory_table",
     ]),
 )
 
@@ -1272,6 +1382,56 @@ source_partition(
         "deepstream_apps_common",
     ],
     sources = APPS_COMMON_SOURCES,
+)
+
+# The application's sources: the header through which the files both backends
+# compile ask the source bin's flags, counts and elements, and NVIDIA's side of
+# it. The header's target has no include_prefix: a source names the file by its
+# path from the root, so a rule that takes the target hands its sources no new
+# directory.
+cc_library(
+    name = "application_sources",
+    hdrs = ["ApplicationSources.h"],
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+# A program links one side. NVIDIA's programs get this one from
+# :deepstream_apps_common, which names it behind the library's own
+# dependencies and before the factory table's side: it hands a dependent one
+# header and no directory. It reads the members of the source bin that
+# deepstream_source_bin.cpp fills.
+# DeepStreamSourceErrors.cpp is the side's two functions whose lines are the
+# sample application's: an error a source posted, and teardown.
+cc_library(
+    name = "deepstream_application_sources",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "DeepStreamApplicationSources.cpp",
+        "DeepStreamSourceErrors.cpp",
+    ],
+    visibility = ["//visibility:public"],
+    implementation_deps = [":deepstream_apps_model"],
+    deps = [":application_sources"],
+)
+
+# NVIDIA's side with the model alone, over source bins the test fills by hand:
+# no element is made and nothing is started, but for the cases of an error,
+# which follow a message's source through a pipeline that is never started.
+# The restart those cases end in is reset_source_pipeline(), which the source
+# bin defines and this test does not link: the test defines its own.
+cc_test(
+    name = "application_sources_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ApplicationSourcesTest.cpp"],
+    deps = [
+        ":deepstream_application_sources",
+        ":deepstream_apps_model",
+        "@gstreamer",
+    ],
 )
 
 cc_binary(
@@ -1339,7 +1499,9 @@ cc_test(
 )
 
 # The model, the parsers and the shared bins in one program on either backend,
-# with the four headers a shared file takes from NVIDIA's libraries.
+# with the four headers of NVIDIA's libraries that have a target a ROCm build
+# can name. A shared file takes three of them: none takes the BF16 builder's
+# since the plan's unit 16.
 cc_test(
     name = "deepstream_apps_parts_test",
     srcs = ["DeepstreamAppsPartsTest.cpp"],
@@ -1349,6 +1511,7 @@ cc_test(
         ":deepstream_apps_parsers",
         ":detector_preprocessing_check_headers",
         ":encoder_dimensions_headers",
+        ":factory_table",
         ":hm_gpu_preview_headers",
         ":hstream_lossless_nvstreammux",
         "//src/apps/int8-calib-builder:bf16_engine_headers",
@@ -1356,6 +1519,26 @@ cc_test(
         "@gstreamer",
         "@yaml-cpp",
     ],
+)
+
+# NVIDIA's audio branches: the graph the builder makes for each kind of sink,
+# each source of sound and each way a configuration picks its sinks, against
+# the graphs the builder made before it left deepstream_dsfieldmask.cpp, and
+# what the application asks of the bin afterwards. It starts no device and
+# needs no GPU.
+cc_test(
+    name = "hmaudio_bin_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["HmAudioBinTest.cpp"],
+    args = ["$(location testdata/hmaudio_bin_graphs.txt)"],
+    data = ["testdata/hmaudio_bin_graphs.txt"],
+    deps = cuda_dependencies(
+        "hmaudio_bin_test",
+        [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
+        testonly = True,
+    ),
 )
 
 cc_test(
@@ -1411,6 +1594,22 @@ cc_test(
     ], testonly = True),
 )
 
+# NVIDIA's side of a seek (deepstream_seek.cpp): the nine functions that
+# replace the sources, over source bins the test builds from GStreamer's own
+# elements and over the bin the builder makes for a playlist, and the sinks a
+# seek may run under. Nothing is decoded and no source is started.
+cc_test(
+    name = "seek_steps_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["SeekStepsTest.cpp"],
+    deps = cuda_dependencies("seek_steps_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_test(
     name = "gst_plugin_properties_test",
     srcs = ["GstPluginPropertiesTest.cpp"],
@@ -1453,12 +1652,36 @@ cc_test(
     ], testonly = True),
 )
 
+# The stitcher's own preview sink, which the bin builder asks its backend for: when it is asked for, the
+# branch NVIDIA's side makes at the output tee, and the builder's words where it cannot be made. Nothing is
+# started; it loads the build's stitcher plugin and the SDK's converter, as the test above does: GStreamer's
+# plugin scanner and the test's own process then ask for the NVIDIA device's files and open them where there is one.
+cc_test(
+    name = "hmstitcher_preview_sink_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["HmStitcherPreviewSinkTest.cpp"],
+    args = [
+        "$(location //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        "//configs:baseline.yaml",
+        "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
+    ],
+    deps = cuda_dependencies("hmstitcher_preview_sink_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_library(
     name = "player_analytics_bin",
     srcs = ["PlayerAnalyticsBin.cpp"],
     hdrs = ["PlayerAnalyticsBin.h"],
     include_prefix = "hstream/src/apps/apps-common",
     visibility = ["//visibility:public"],
+    implementation_deps = [":factory_table"],
     deps = [
         "//src/libs/player_analytics:config",
         "@com_google_absl//absl/status:statusor",
@@ -1470,7 +1693,10 @@ cc_library(
 cc_test(
     name = "player_analytics_bin_test",
     srcs = ["PlayerAnalyticsBinTest.cpp"],
-    deps = [":player_analytics_bin"],
+    deps = [
+        ":factory_table",
+        ":player_analytics_bin",
+    ],
 )
 
 # Of the application's library it takes two header-only functions of the model.
