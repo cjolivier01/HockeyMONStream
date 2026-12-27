@@ -2128,7 +2128,7 @@ absl::Status PipelineApplication::prepare_web_preview(HmApp& app) {
   }
   HM_ASSIGN_OR_RETURN(
       web_preview_,
-      hm::preview::WebPreviewSession::Prepare(
+      hm::preview::PrepareBrowserSession(
           app,
           app.configurator().config(),
           {web_preview_run_id_, static_cast<int>(current_stage_), inspector_topology_generation_ + 1},
@@ -7182,6 +7182,9 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       // stops process threads. Otherwise the physical playback cursor advances
       // during SIGSTOP and queued PCM is irrecoverably late after SIGCONT.
       std::vector<std::weak_ptr<HmApp>> paused;
+      // A browser's transport pauses after the pipeline, once it has sent what
+      // it was handed.
+      pause_web_preview_transport(true);
       const auto stage = stage_app_contexts_.find(current_stage_);
       if (stage != stage_app_contexts_.end()) {
         for (const auto& context : stage->second) {
@@ -7199,12 +7202,14 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
                 resume_pipeline(retained.get());
               }
             }
+            pause_web_preview_transport(false);
             g_printerr("runtime process pause failed: paced pipeline did not quiesce\n");
             return false;
           }
           paused.push_back(context);
         }
       }
+      pause_web_preview_transport(false);
       process_clock_paused_.insert(process_clock_paused_.end(), paused.begin(), paused.end());
       process_pause_generation_ = generation;
       process_pause_active_ = true;
@@ -9943,6 +9948,16 @@ std::shared_ptr<hm::scoreboard::PausedLayoutFrame> PipelineApplication::current_
     }
   }
   return {};
+}
+
+void PipelineApplication::pause_web_preview_transport(bool begin) {
+  std::lock_guard lock(pipeline_access_mu_);
+  if (!web_preview_ || pipeline_recreation_active_.load(std::memory_order_acquire))
+    return;
+  if (begin)
+    web_preview_->BeginProcessPause();
+  else
+    web_preview_->FinishProcessPause();
 }
 
 bool PipelineApplication::publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request) {

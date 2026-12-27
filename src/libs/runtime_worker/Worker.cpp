@@ -30,6 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace hm::runtime_worker {
 namespace {
@@ -449,13 +450,11 @@ class Worker {
           State("ready", false, "");
           heartbeat = Clock::now() + std::chrono::seconds(1);
         }
-        if (Clock::now() >= accounting) {
-          if (max_bytes_) {
-            int64_t bytes = 0;
-            Account(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)), bytes);
-          }
+        // A storage pass begins a second after the last one ended. It is
+        // taken a slice in each iteration, so that everything above is done
+        // between two slices as it is between two passes.
+        if (max_bytes_ && (!walk_.empty() || Clock::now() >= accounting) && Account())
           accounting = Clock::now() + std::chrono::seconds(1);
-        }
         Wait();
       }
       stopped = Retire();
@@ -522,7 +521,7 @@ class Worker {
   bool RefreshDirectory(const fs::path& path) {
     // A cached ENOENT on one NFS client can outlive a command published by
     // another. Revalidate the containing directory, keeping each refresh within
-    // the configured polling rate even during hashing and task accounting.
+    // the configured polling rate even during hashing.
     auto& next_refresh = directory_refreshes_[path];
     if (Clock::now() >= next_refresh) {
       const auto open_directory = [&] { return ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); };
@@ -590,45 +589,73 @@ class Worker {
       }
       Require(Clock::now() - last_client_ < std::chrono::milliseconds(client_ms_), "Controller lease expired");
     }
-    // Hashing, HTTP and accounting must not suspend per-task supervision.
+    // Hashing and HTTP must not suspend per-task supervision.
     Poll();
   }
-  void Account(Fd directory, int64_t& bytes) {
+  struct CloseDirectory {
+    void operator()(DIR* value) const {
+      ::closedir(value);
+    }
+  };
+  using Directory = std::unique_ptr<DIR, CloseDirectory>;
+  static Directory OpenDirectory(Fd directory) {
     DIR* opened = ::fdopendir(directory.value);
     Require(opened != nullptr, "Cannot inspect workspace directory");
     directory.value = -1;
-    const auto close_directory = [](DIR* value) { ::closedir(value); };
-    std::unique_ptr<DIR, decltype(close_directory)> stream(opened, close_directory);
-    for (;;) {
-      CheckDeadline();
+    return Directory(opened);
+  }
+  // One slice of a storage pass; true when the pass has ended. The pass reads
+  // every directory of the workspace, and on shared storage each read can
+  // wait on the file server, so it never runs to its end in one call. It
+  // works for one polling interval, at least one entry, and returns to the
+  // session loop, which checks deadlines, the lease and the tasks and looks
+  // for a command before the next slice. The directories of the pass stay
+  // open between slices, each one opened beneath the one before it.
+  bool Account() {
+    if (walk_.empty()) {
+      walk_bytes_ = 0;
+      walk_.push_back(OpenDirectory(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))));
+    }
+    const auto slice = Clock::now() + std::chrono::milliseconds(poll_ms_);
+    do {
+      DIR* stream = walk_.back().get();
       errno = 0;
-      const auto* entry = ::readdir(stream.get());
+      const auto* entry = ::readdir(stream);
       if (!entry) {
         Require(errno == 0, "Cannot enumerate workspace directory");
-        return;
+        walk_.pop_back();
+        continue;
       }
       const std::string name(entry->d_name);
       if (name == "." || name == "..")
         continue;
+      // Everything a stat holds is asked for, not the type and the size
+      // alone. On NFS the client first writes out what a task has written to
+      // the file, and the pass waits for that. The same wait is what puts
+      // those bytes on the file server once a pass, and a reader on another
+      // computer depends on it for a file its writer never synchronizes: a
+      // managed run's pipeline log, which the finalizer opens without
+      // O_DSYNC. Asked for the size alone, that log reached the other
+      // computer half a minute late.
       struct stat info {};
-      if (::fstatat(::dirfd(stream.get()), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno == ENOENT)
           continue; // Native finalization and preview cleanup remove entries.
         throw std::runtime_error("Cannot inspect workspace entry");
       }
       if (S_ISREG(info.st_mode)) {
-        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - bytes, "Workspace storage allowance exceeded");
-        bytes += info.st_size;
+        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
+        walk_bytes_ += info.st_size;
       } else if (S_ISDIR(info.st_mode)) {
-        const int child =
-            ::openat(::dirfd(stream.get()), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (child < 0 && errno == ENOENT)
           continue;
-        Account(Fd(child), bytes);
+        walk_.push_back(OpenDirectory(Fd(child)));
       } else {
         Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
       }
-    }
+    } while (!walk_.empty() && Clock::now() < slice);
+    return walk_.empty();
   }
   fs::path Confined(const std::string& value, bool exists = true) const {
     fs::path path(value);
@@ -1206,6 +1233,10 @@ class Worker {
   bool lease_started_ = false;
   std::map<std::string, Task> tasks_;
   std::map<fs::path, Clock::time_point> directory_refreshes_;
+  // The open directories of a storage pass in progress, the workspace first,
+  // and what the pass has counted so far.
+  std::vector<Directory> walk_;
+  int64_t walk_bytes_ = 0;
   std::vector<std::string> read_files_;
   Fd port_lease_;
   int port_ = 0;

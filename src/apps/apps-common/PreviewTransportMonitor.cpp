@@ -73,10 +73,20 @@ TransportFrames::Admission TransportMonitor::Admit(const FrameIdentityMeta* iden
   return result;
 }
 
+std::optional<GstClockTime> TransportMonitor::Carry() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto pts = frames_.Carry();
+  if (pts)
+    ++counters_.carriers;
+  return pts;
+}
+
 void TransportMonitor::KeyframeRequest(bool accepted) {
   std::lock_guard<std::mutex> lock(mutex_);
   ++counters_.keyframe_requests;
-  if (!accepted)
+  if (accepted)
+    requested_recovery_ = frames_.recovery();
+  else
     ++counters_.keyframe_failures;
 }
 
@@ -100,18 +110,30 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
   std::lock_guard<std::mutex> lock(mutex_);
   GstMapInfo map{};
   std::optional<TransportFrame> frame;
+  auto unit = TransportFrames::Unit::kFrame;
   if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
     const bool idr = H264AccessUnitHasIdr(map.data, map.size);
     gst_buffer_unmap(buffer, &map);
-    frame = frames_.Encoded(GST_BUFFER_PTS(buffer), idr);
+    frame = frames_.Encoded(GST_BUFFER_PTS(buffer), idr, &unit);
   } else {
     // Unknown compressed output may be a decoder reference; no later delta
     // can be trusted until a newly requested IDR has crossed the RTP boundary.
     frames_.DiscardPending();
     ClearHistory();
+    unit = TransportFrames::Unit::kUnknown;
   }
+  if (unit == TransportFrames::Unit::kCarrier) {
+    // Not a frame: dropped, or sent unreported ahead of its frame.
+    if (frame)
+      ++counters_.carriers_unlisted;
+    return frame.has_value();
+  }
+  if (unit == TransportFrames::Unit::kReplacement)
+    ++counters_.carrier_frames;
   if (!frame) {
     ++counters_.rejected_encoded;
+    if (unit == TransportFrames::Unit::kFrame && requested_recovery_ == frames_.recovery())
+      ++counters_.keyframe_misses;
     return false;
   }
   ++counters_.encoded;
@@ -141,7 +163,9 @@ bool TransportMonitor::Rtp(GstBuffer* buffer, uint64_t* marker_sequence) {
     return false;
   }
   ++counters_.packets;
-  if (packet.completed) {
+  // A carrier that was sent has no identity to report, to hand off or to be
+  // presented under: its frame follows with all three.
+  if (packet.completed && !packet.completed->carrier) {
     ++counters_.packetized;
     history_.Record(*packet.completed);
     if (marker_sequence) {
@@ -214,6 +238,10 @@ TransportCounters TransportMonitor::counters() const {
   auto result = counters_;
   result.history_evicted = history_.evicted();
   return result;
+}
+
+std::size_t TransportMonitor::pending() const {
+  return frames_.pending();
 }
 
 std::optional<PacketFrame> TransportMonitor::Presented(const PacketFrame& receipt) {
