@@ -142,11 +142,20 @@ bool stalled_monitor() {
   ok &= gst_pad_chain(input, packet(3, true)) == GST_FLOW_OK;
   ok &= wait_for_count(restarted, 2);
   gst_object_unref(input);
-  gst_object_unref(watch);
   gst_app_src_end_of_stream(GST_APP_SRC(src));
   ok &= finish(graph);
   gst_element_set_state(graph, GST_STATE_NULL);
   ok &= restarted.order == std::vector<guint>{1, 3};
+  // Adding a floating child with a duplicate name consumes its reference
+  // even on failure. Roll back the failed state change, then retry cleanly.
+  auto* collision = gst_element_factory_make("identity", "video");
+  ok &= gst_bin_add(GST_BIN(watch), collision);
+  ok &= gst_element_set_state(watch, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE;
+  gst_element_set_state(watch, GST_STATE_NULL);
+  gst_bin_remove(GST_BIN(watch), collision);
+  ok &= gst_element_set_state(watch, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE;
+  gst_element_set_state(watch, GST_STATE_NULL);
+  gst_object_unref(watch);
   gst_object_unref(pad);
   gst_object_unref(viewer);
   gst_object_unref(archive_sink);
@@ -242,5 +251,6 @@ bool exercise(bool slow) {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  g_log_set_always_fatal(GLogLevelFlags(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
   return hm::preview::RegisterProgramWatchPlayout() && stalled_monitor() && exercise(false) && exercise(true) ? 0 : 1;
 }

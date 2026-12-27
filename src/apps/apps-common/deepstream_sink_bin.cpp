@@ -2043,7 +2043,7 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
     if (!config->watch_pending_frames || !config->watch_max_age_ms || !hm::preview::RegisterProgramWatchPlayout() ||
         config->watch_rate_numerator > G_MAXINT || config->watch_rate_denominator > G_MAXINT)
       goto done;
-    bin->watch_playout = gst_element_factory_make_full(
+    auto* playout = gst_element_factory_make_full(
         "hmprogramwatchplayout",
         "frame-rate",
         gint(config->watch_rate_numerator),
@@ -2053,10 +2053,11 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
         "max-age-ms",
         config->watch_max_age_ms,
         nullptr);
-    if (!bin->watch_playout || !gst_bin_add(GST_BIN(bin->bin), bin->watch_playout) ||
-        !gst_element_link_pads(bin->codecparse, "src", bin->watch_playout, "video_sink") ||
-        !gst_element_link_pads(bin->watch_playout, "video_src", bin->rtppay_or_flvmux, "sink"))
+    if (!playout || !gst_bin_add(GST_BIN(bin->bin), playout) ||
+        !gst_element_link_pads(bin->codecparse, "src", playout, "video_sink") ||
+        !gst_element_link_pads(playout, "video_src", bin->rtppay_or_flvmux, "sink"))
       goto done;
+    bin->watch_playout = playout;
   } else {
     bin->watch_playout = nullptr;
     NVGSTDS_LINK_ELEMENT(bin->codecparse, bin->rtppay_or_flvmux);

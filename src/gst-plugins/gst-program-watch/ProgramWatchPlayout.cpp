@@ -260,10 +260,8 @@ bool add_track(GstProgramWatch* self, const TrackPads& pads, const std::shared_p
     return false;
   }
   gst_object_set_name(GST_OBJECT(path), video ? "video" : "audio");
-  if (!gst_bin_add(GST_BIN(self), path)) {
-    gst_object_unref(path);
+  if (!gst_bin_add(GST_BIN(self), path))
     return false;
-  }
   (video ? self->video : self->audio) = path;
   auto* queue = gst_bin_get_by_name(GST_BIN(path), "pending");
   g_object_set(queue, "max-size-time", 2 * plan->window, "max-size-buffers", 0u, "flush-on-eos", TRUE, nullptr);

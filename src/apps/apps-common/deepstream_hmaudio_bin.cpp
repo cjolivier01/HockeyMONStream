@@ -309,7 +309,8 @@ bool make_audio_bin_element(
     return false;
   }
   if (!gst_bin_add(GST_BIN(parent ? parent : bin->bin), *element)) {
-    gst_clear_object(element);
+    // The bin consumed the floating reference, including on a name collision.
+    *element = nullptr;
     return false;
   }
   return true;
