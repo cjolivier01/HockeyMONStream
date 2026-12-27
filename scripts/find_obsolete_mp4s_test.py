@@ -10,8 +10,9 @@ import sys
 import tempfile
 import unittest
 
-from find_obsolete_mp4s import (TELEMETRY_RE, VIDEO_RE, cleanup_targets, export_label, find_obsolete_mp4s,
-                                generation_stem, remove_obsolete, symlink_plex_programs)
+from find_obsolete_mp4s import (CONFIG_BASE_RE, CONFIG_EVENT_RE, MASK_RE, TELEMETRY_RE, VIDEO_RE, cleanup_targets,
+                                export_label, find_obsolete_mp4s, generation_stem, remove_obsolete,
+                                symlink_plex_programs)
 
 
 class PlexLinksTest(unittest.TestCase):
@@ -181,6 +182,39 @@ class PlexLinksTest(unittest.TestCase):
                          {followed, followed_db, labelled, labelled_db})
         self.assertEqual(successors, {followed: newer, followed_db: newer_db, labelled: again,
                                       labelled_db: again_db})
+
+    def test_a_name_of_the_old_form_is_passed_by_whatever_its_label_holds(self):
+        # A run's own label once stood behind two dashes. Such a name is none of the game's files, also where
+        # its label holds a stem's word and the name could be read behind a longer stem: it is not listed, it
+        # supersedes nothing, its sidecar is no orphan, and it gets no link.
+        video = self.video('game/game-program_8k_output-with-audio-5.mp4')
+        self.video('game/game_telemetry-5.db')
+        self.video('game/rink_mask_0-5.png')
+        for name in ('game_telemetry--new_telemetry-17.db', 'hstream_telemetry--no_telemetry-17.db',
+                     'game-program_8k_output-with-audio--x_tracking_output-17.mp4',
+                     'game-program_8k_output-with-audio--x_tracking_output-3.mp4',
+                     'game-program_8k_output-with-audio--x_tracking_output-2.mp4.hstream-archive.json',
+                     'game-stitched_output--trial-9.mp4', 'game-tracking_output--x_stitched_output.mkv',
+                     # Two generations of each: were they read, the older one would be listed.
+                     'tracking--trial-8.csv', 'tracking--trial-9.csv', 'rink_mask_0--trial-8.png',
+                     'rink_mask_0--trial-9.png', 'hstream_telemetry--trial-8.db', 'hstream_telemetry--trial-9.db',
+                     'hstream_replay--trial-8.jsonl', 'hstream_replay--trial-9.jsonl',
+                     'play_tracker_source--trial-8-1.yaml', 'play_tracker_source--trial-9-1.yaml'):
+            self.video('game/' + name)
+        self.assertEqual(find_obsolete_mp4s(self.root), [])
+        self.assertEqual(self.run_cli().stdout, '')
+        self.assertEqual(symlink_plex_programs(self.root, self.plex), {video})
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, {'game.mp4': video})
+        self.assertEqual([name for name in (
+            'game_telemetry--new_telemetry-17.db', 'game-program_8k_output-with-audio--x_tracking_output-17.mp4',
+            'a_telemetry--b-3.db', 'game-tracking_output--x.mkv', 'tracking--trial-3.csv',
+            'hstream_telemetry--trial-3.db', 'hm_telemetry--trial.json', 'hstream_replay--trial-3.jsonl',
+            'rink_mask_0--trial-3.png', 'play_tracker_source--trial-3.yaml', 'play_tracker_event--trial-3-1.yaml')
+            if any(pattern.fullmatch(name)
+                   for pattern in (TELEMETRY_RE, VIDEO_RE, MASK_RE, CONFIG_BASE_RE, CONFIG_EVENT_RE))], [])
+        # A game's id that holds two dashes is still its id.
+        self.assertEqual(export_label('a--b_telemetry-trial-3.db'), '-trial')
+        self.assertEqual(VIDEO_RE.fullmatch('a--b-program_8k_output-with-audio-trial-3.mp4')['label'], '-trial')
 
     def test_a_4k_copy_answers_to_the_newest_export_of_its_own_label(self):
         # The companion rule retires a 4K copy that a newer Program export has left behind. That export is one of

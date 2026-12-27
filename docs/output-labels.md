@@ -78,10 +78,11 @@ timeline under the same label and number.
 
 Until December 27, 2026 a run's own label stood behind two dashes
 (`--camera_trial_2-17`). No reader takes such a name for a game's file now:
-the catalog, Highlights, the desktop's numbering and the sweep pass it by, and
-`--symlink-plex` removes a link that points at one. The managed publisher
-alone still counts the number it ends in, as it counts any name's. Renaming
-the file to the one-dash form brings it back.
+the catalog, Highlights and the sweep pass it by, whatever its label holds, and
+`--symlink-plex` makes no link to one and, where it links the game's other
+archives, removes an old link to one. What only counts numbers can still count
+the number such a name ends in; the managed publisher counts any name's.
+Renaming the file to the one-dash form brings it back.
 
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.
