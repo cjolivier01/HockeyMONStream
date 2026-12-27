@@ -1,17 +1,23 @@
-A session file is text in a small language. The language is a part of YAML: a reader of YAML reads from a
-session file what this tool reads. What YAML can write beyond it is refused, with its line and column.
+A session file is text in a small language. The language is a part of YAML: the YAML loader this tool is
+built on reads from a session file what this tool reads. What YAML can write beyond it is refused, with
+its line and column.
 
   The file    at most 65536 bytes of ASCII: the characters from the blank to the tilde, and line ends.
               No tab, no carriage return, no byte order mark. One document, with no `---`, no `...` and
               no directive. A `#` begins a comment where YAML has one.
-  A mapping   in block style, a key a line: `key: value`. A key is a plain word of this schema, once in
-              its mapping. No mapping in braces, no `<<`, no `?`.
-  A list      in block style, an item a line: `- item`. The two lists of words, `windows` and
-              `arguments`, may also stand in brackets: `[a, b]`.
+  A mapping   in block style, a key a line: `key: value`, the colon at once behind the key. A key is a
+              plain word of this schema, once in its mapping. No mapping in braces, no `<<`, no `? key`.
+  A list      in block style, an item a line: `- item`, the item on the line of its `-`. The two lists
+              of words, `windows` and `arguments`, may also stand in brackets on one line, `[a, b]`,
+              with no comma behind the last word.
+  A value     that is a string, a flag, seconds or a list in brackets begins on the line of its key.
   A string    plain, in single quotes or in double quotes, on one line. In single quotes a quote is
               written twice. In double quotes `\\` and `\"` are the only escapes. Plain, it is one that
-              YAML reads as a string: what YAML would read as a number, a flag, a time or nothing is
-              written in quotes. The description may also be one folded paragraph, `>-`.
+              YAML reads as a string, in its version 1.1 and in its version 1.2: what either would read
+              as a number, a flag, a time or nothing is written in quotes. The description may also be
+              one folded paragraph, `>-`.
+  A pattern   a regular expression of Python's, in printable ASCII, that names no character by `\u`,
+              `\U` or `\N`. One that Python's compiler refuses, or warns of, is refused.
   A flag      `true` or `false`, plain.
   Seconds     plain decimal digits, and a point with one to three digits more for a fraction: no sign,
               no exponent, no underscore, no other base, and no leading zero but a single `0`.

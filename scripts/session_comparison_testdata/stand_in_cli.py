@@ -49,6 +49,8 @@ in its home and in the engine cache it is given.
     leave-stopped-child  a child in a session of its own that is stopped, and that says so when an interrupt ends it
     leave-slow-child     a child in a session of its own that takes a third of a second from an interrupt to its end,
                          and says that it ended by it
+    leave-threaded-child a child in its process group whose first thread has ended while another runs: it reads as
+                         a process that has ended and is none
     helper-complains     a helper process of its own complains as GLib does, under the helper's name
     early-critical       GLib complains of a programming error before the program has its name: under `process`
     scanner-plugin       the plugin scanner, in the launch that builds the registry, says that a plugin of the build
@@ -174,6 +176,16 @@ if "--tensorrt-runtime-info" in arguments:
     device = "9f8e7d6c" * 4 if "device" in behaviours else "0123456789abcdef" * 2
     emit(f"HSTREAM_TENSORRT_RUNTIME version=101601 gpu_uuid={device} gpu_name=Stand_In_GPU")
     sys.exit(0)
+
+# What an interrupt does is settled before the game is claimed: one that comes at the claim is taken as one that
+# comes later is, and an application that takes it gives its claim up.
+interrupted = threading.Event()
+if "ignore-interrupt" in behaviours:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+elif "die-of-interrupt" in behaviours:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+else:
+    signal.signal(signal.SIGINT, lambda number, frame: interrupted.set())
 
 game_name = arguments[arguments.index("-g") + 1] if "-g" in arguments else ""
 game = os.path.join(os.environ.get("HM_GAME_DIR", ""), game_name)
@@ -456,15 +468,16 @@ if "leave-session-child" in behaviours:
 if "leave-stopped-child" in behaviours:
     # A helper in a session of its own that the application left stopped. It says so when an interrupt ends it,
     # which it can take only once something lets it run again.
+    # The interrupt is held back until the helper waits for it: one that arrives at any moment before is taken
+    # then, and none is lost between a look for it and a sleep.
     said = os.path.join(state_home, "stand-in-helper-said")
     helper = subprocess.Popen([sys.executable, "-c", (
-        "import os, signal, sys, time\n"
-        "def ended(*_):\n"
-        "    open(sys.argv[1], 'w').write('interrupted')\n"
-        "    os._exit(0)\n"
-        "signal.signal(signal.SIGINT, ended)\n"
+        "import os, signal, sys\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})\n"
         "os.kill(os.getpid(), signal.SIGSTOP)\n"
-        "time.sleep(600)\n"), said], start_new_session=True)
+        "signal.sigwait({signal.SIGINT})\n"
+        "open(sys.argv[1], 'w').write('interrupted')\n"
+        "os._exit(0)\n"), said], start_new_session=True)
     while True:
         with open(f"/proc/{helper.pid}/stat") as stream:
             if stream.read().rsplit(")", 1)[1].split()[0] == "T":
@@ -478,15 +491,30 @@ if "leave-slow-child" in behaviours:
     said, ready = os.path.join(state_home, "stand-in-helper-said"), os.path.join(state_home, "stand-in-helper")
     subprocess.Popen([sys.executable, "-c", (
         "import os, signal, sys, time\n"
-        "def ended(*_):\n"
-        "    time.sleep(0.3)\n"
-        "    open(sys.argv[1], 'w').write('interrupted')\n"
-        "    os._exit(0)\n"
-        "signal.signal(signal.SIGINT, ended)\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})\n"
         "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
-        "time.sleep(600)\n"), said, ready], start_new_session=True)
+        "signal.sigwait({signal.SIGINT})\n"
+        "time.sleep(0.3)\n"
+        "open(sys.argv[1], 'w').write('interrupted')\n"
+        "os._exit(0)\n"), said, ready], start_new_session=True)
     while not os.path.exists(ready) or not open(ready).read():
         time.sleep(0.01)
+if "leave-threaded-child" in behaviours:
+    # A helper in the application's process group whose first thread ends while a second runs on. Under its own
+    # number `/proc` then reads as it does for a process that has ended; its second thread says that it is none.
+    # It ends at an interrupt, and is there once its first thread is gone.
+    helper = subprocess.Popen([sys.executable, "-c", (
+        "import ctypes, signal, threading, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+        "threading.Thread(target=time.sleep, args=(600,)).start()\n"
+        "ctypes.CDLL(None).pthread_exit(0)\n")])
+    while True:
+        with open(f"/proc/{helper.pid}/stat") as stream:
+            if stream.read().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+        time.sleep(0.01)
+    with open(os.path.join(state_home, "stand-in-helper"), "w") as stream:
+        stream.write(str(helper.pid))
 if "helper-complains" in behaviours:
     complaint("GLib", "g_strdup: assertion 'str != NULL' failed", process=f"stand-in-helper:{os.getpid() + 2}")
 if "crash" in behaviours or "crash-slowly" in behaviours:
@@ -498,28 +526,30 @@ if "crash" in behaviours or "crash-slowly" in behaviours:
     os.close(1)
     os.close(2)
     # The signal is the test's own doing: no core is written and no crash report is filed for it. A limit of
-    # one byte is the kernel's own way to say so where cores are piped to a reporting program.
-    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+    # one byte is the kernel's own way to say so where cores are piped to a reporting program, and it is asked
+    # for where the limit this process was started under allows one: under a hard limit of nothing, which is
+    # what a shell's `ulimit -c 0` leaves, the limit stays nothing. The process also says, just before the
+    # signal, that it is not to be dumped, which holds whatever its limits are.
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    allowed = 1 if hard == resource.RLIM_INFINITY or hard >= 1 else 0
+    resource.setrlimit(resource.RLIMIT_CORE, (allowed, allowed))
     signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+
+    def crash(*_):
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE: no
+        os.kill(os.getpid(), signal.SIGSEGV)
+
     if "crash-slowly" in behaviours:
         # As an application that is still writing its core when it is told to stop.
-        signal.signal(signal.SIGINT, lambda number, frame: os.kill(os.getpid(), signal.SIGSEGV))
+        signal.signal(signal.SIGINT, crash)
         time.sleep(600)
     time.sleep(0.3)
-    os.kill(os.getpid(), signal.SIGSEGV)
+    crash()
 for behaviour in behaviours:
     if behaviour.startswith("exit="):
         emit("INTERNAL: App run failed", error=True)
         release()
         sys.exit(int(behaviour.split("=", 1)[1]))
-
-interrupted = threading.Event()
-if "ignore-interrupt" in behaviours:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-elif "die-of-interrupt" in behaviours:
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-else:
-    signal.signal(signal.SIGINT, lambda number, frame: interrupted.set())
 
 # The run. Pictures come at a steady rate while the pipeline plays, so that a bounded run draws its pairs and
 # no more, and a run that a key ends draws as many as the host got to.

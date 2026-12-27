@@ -8,14 +8,23 @@ application that are kept beside this test, with the two recordings that show wh
 through; `keep`; and the recorder against session_comparison_testdata/stand_in_cli.py: what it gives the
 application, how it ends it whatever tells the recorder to end, what a broken application comes to, and each
 session file of scripts/sessions.
+
+The cases that start a recorder, a guard or a sweep end processes, and run only where this test is in a process
+namespace of its own; anywhere else they are skipped, and the test says so in a line. To run them all:
+
+    bwrap --unshare-pid --dev-bind / / --proc /proc python3 scripts/session_comparison_test.py
 """
+import ast
 import contextlib
 import copy
+import errno
+import inspect
 import io
 import json
 import os
 import pathlib
 import re
+import resource
 import shutil
 import signal
 import stat
@@ -35,6 +44,48 @@ import session_comparison as sessions
 HERE = pathlib.Path(__file__).absolute().parent
 DATA = HERE / "session_comparison_testdata"
 TABLE = sessions.load_table()
+
+# The recorder, its guard and a sweep end processes by lists the tool makes from `/proc`: the processes that
+# hold a recording's mark, those of a group, the recorder's children. In a tool that a change has broken such a
+# list can name any process of the account on the machine, the other tests of one `bazel test //...` among
+# them. So the cases that start a recorder, a guard or a sweep run only where this test is in a process
+# namespace of its own, where `/proc` holds the test and what it started and nothing else, and are skipped
+# anywhere else with a line that says how to run them. The machine's first namespace is told by its number,
+# which the kernel fixes.
+FIRST_NAMESPACE = 0xEFFFFFFC
+
+
+def own_namespace():
+    """Whether this process is in a process namespace other than the machine's first, with that namespace's `/proc`."""
+    try:
+        return os.stat("/proc/self/ns/pid").st_ino != FIRST_NAMESPACE and os.readlink("/proc/self") == str(os.getpid())
+    except OSError:
+        return False
+
+
+OWN_NAMESPACE = own_namespace()
+IN_A_NAMESPACE = ("bwrap --unshare-pid --dev-bind / / --proc /proc python3 scripts/session_comparison_test.py, or, where an "
+                  "account may make no namespace, sudo unshare --pid --fork --mount-proc sudo -u \"$USER\" python3 "
+                  "scripts/session_comparison_test.py")
+ELSEWHERE = ("this case ends processes by lists made from /proc, and runs only in a process namespace of its own: " + IN_A_NAMESPACE)
+# Marks a class of cases that start a recorder, a guard or a sweep. A class that inherits from one is marked too.
+contained = unittest.skipUnless(OWN_NAMESPACE, ELSEWHERE)
+
+
+def marked_classes():
+    """The names of this file's classes of cases that are marked `contained`, or inherit from one that is, and of
+    all its classes of cases: (marked, all), each sorted. Read from the file, where the mark is written."""
+    decorated = {node.name for node in ast.parse(pathlib.Path(__file__).read_text()).body if isinstance(node, ast.ClassDef)
+                 and any(ast.unparse(decorator) == "contained" for decorator in node.decorator_list)}
+    cases = {name: value for name, value in vars(sys.modules[__name__]).items()
+             if isinstance(value, type) and issubclass(value, unittest.TestCase)}
+    return sorted(name for name, value in cases.items() if any(base.__name__ in decorated for base in value.__mro__)), sorted(cases)
+
+
+def setUpModule():  # pylint: disable=invalid-name
+    if not OWN_NAMESPACE:
+        print("session_comparison_test: not in a process namespace of its own, so the cases that start a recorder, a "
+              f"guard or a sweep are skipped. To run them: {IN_A_NAMESPACE}", file=sys.stderr)
 
 
 def recording(printed="", name="made-up", steps=(("exit within 60 s", "ended"),), end="status 0", **more):
@@ -159,6 +210,9 @@ class Files(unittest.TestCase):
 
 
 LAUNCH = "launch:\n  arguments: []\n"
+# A program that is not there. A case outside the classes that record gives the `record` command this one: the
+# command reads its session file and starts nothing, whatever it makes of the file.
+NOWHERE = "/nowhere/hstream-cli"
 
 
 class SessionFile(Files):
@@ -1072,7 +1126,8 @@ class Language(Files):
                            (self.changed("game: true\n", "'game': true\n"), "a key that is not a plain word"),
                            (self.changed('- send: "p"\n', '- {send: "p", send: "q"}\n'), "a mapping in braces"),
                            (self.changed("launch:\n", "? [a, b]\n: c\nlaunch:\n"), "line 2, column 3: a key that is not a plain word"),
-                           (self.changed("launch:\n", "? a\n: c\nlaunch:\n"), "unknown key a"),
+                           (self.changed("launch:\n", "? a\n: c\nlaunch:\n"),
+                            "line 2, column 3: the key a does not have its colon at once behind it"),
                            (self.changed("launch:\n", "~: c\nlaunch:\n"), "a key that is not a plain word"),
                            (self.changed("launch:\n", "1: c\nlaunch:\n"), "a key that is not a plain word"),
                            (self.changed("launch:\n", "true: c\nlaunch:\n"), "a key that is not a plain word"),
@@ -1081,6 +1136,158 @@ class Language(Files):
                            (self.changed("launch:\n", ">-\n  folded\n: c\nlaunch:\n"), "line 2, column 1: expected <block end>")):
             with self.subTest(said=said, text=text[:60]):
                 self.refused(text, said)
+
+    def test_a_key_has_its_colon_at_once_behind_it_wherever_a_key_stands(self):
+        # YAML also writes a key as `? key`, with its value behind a colon on a line of its own, and its parser
+        # tells the reader the same of both. The file's own text says which was written: at each place a key
+        # stands, the key so written is refused where it stands, and so is one with a blank before its colon.
+        places = (("description: A session of this case's.\n", "description", "? description\n: A session of this case's.\n"),
+                  ("launch:\n", "launch", "? launch\n:\n"),
+                  ("  desktop: true\n", "desktop", "  ? desktop\n  : true\n"),
+                  ("  arguments:\n", "arguments", "  ? arguments\n  :\n"),
+                  ('    HSTREAM_RENDER_AUDIO_MUTED: "0"\n', "HSTREAM_RENDER_AUDIO_MUTED", '    ? HSTREAM_RENDER_AUDIO_MUTED\n    : "0"\n'),
+                  ("lines:\n", "lines", "? lines\n:\n"),
+                  ('  - match: "^Something kept: "\n', "match", '  - ? match\n    : "^Something kept: "\n'),
+                  ('    why: "A reason."\n', "why", '    ? why\n    : "A reason."\n'),
+                  ("  - wait: 'Pipeline running$'\n", "wait", "  - ? wait\n    : 'Pipeline running$'\n"),
+                  ("    within: 300\n", "within", "    ? within\n    : 300\n"),
+                  ('  - send: "p"\n', "send", '  - ? send\n    : "p"\n'),
+                  ("  - exit: 120\n", "exit", "  - ? exit\n    : 120\n"))
+        for old, key, new in places:
+            with self.subTest(key=key):
+                text = self.changed(old, new)
+                # The loader this tool is built on reads the file as it reads the base: nothing but the text tells.
+                self.assertEqual(yaml.safe_load(text), yaml.safe_load(self.BASE))
+                before = text[:text.index("? " + key) + 2]
+                where = f"line {before.count(chr(10)) + 1}, column {len(before) - before.rfind(chr(10))}"
+                self.refused(text, f"{where}: the key {key} does not have its colon at once behind it. A mapping is written "
+                                   "a key a line, `key: value`: no `? key` with its value on a line of its own, and no blank "
+                                   "before the colon")
+                spaced = self.changed(old, old.replace(key + ":", key + " :", 1))
+                self.assertEqual(yaml.safe_load(spaced), yaml.safe_load(self.BASE))
+                self.refused(spaced, f"the key {key} does not have its colon at once behind it")
+        # A file that writes every key so is refused at its first.
+        every = self.BASE
+        for old, _, new in places:
+            every = every.replace(old, new)
+        self.assertEqual(yaml.safe_load(every), yaml.safe_load(self.BASE))
+        self.refused(every, "line 1, column 3: the key description does not have its colon at once behind it")
+        # A key that is a mapping, a list or nothing behind a `?` is no plain word, as before.
+        for new in ("? {a: b}\n: c\n", "? [a]\n: c\n", "?\n: c\n", "? a: b\n: c\n", "? - a\n: c\n"):
+            with self.subTest(new=new):
+                self.refused(self.changed("launch:\n", new + "launch:\n"), "line 2, column ")
+
+    def test_a_value_begins_on_its_keys_line_and_an_item_on_the_line_of_its_dash(self):
+        # YAML lets a value stand on the line after its key, and an item on the line after its `-`. A session file
+        # is written a key a line and an item a line: the loader reads each of these as it reads the base.
+        for old, new, said in (
+                ("description: A session of this case's.\n", "description:\n  A session of this case's.\n",
+                 "line 2, column 3: a value on a line after its key. A string, a flag, a number and a list in brackets begin on "
+                 "the line of their key"),
+                ("  game: true\n", "  game:\n    true\n", "line 5, column 5: a value on a line after its key"),
+                ("    within: 300\n", "    within:\n      300\n", "a value on a line after its key"),
+                ('  - send: "p"\n', '  - send:\n      "p"\n', "a value on a line after its key"),
+                ('    HSTREAM_RENDER_AUDIO_MUTED: "0"\n', '    HSTREAM_RENDER_AUDIO_MUTED:\n      "0"\n', "a value on a line after its key"),
+                ("    - --enable-sinks=RENDER\n", "    -\n      --enable-sinks=RENDER\n",
+                 "line 8, column 7: an item on a line after its `-`. A list is written an item a line, `- item`"),
+                ('  - send: "p"\n', '  -\n    send: "p"\n', "line 17, column 5: an item on a line after its `-`"),
+                ('  - match: "^Something kept: "\n', '  -\n    match: "^Something kept: "\n', "an item on a line after its `-`"),
+                ('  - send: "p"\n', '  - # a pause\n    send: "p"\n', "an item on a line after its `-`")):
+            with self.subTest(new=new):
+                text = self.changed(old, new)
+                self.assertEqual(yaml.safe_load(text), yaml.safe_load(self.BASE))
+                self.refused(text, said)
+        folded = self.changed("description: A session of this case's.\n", "description:\n  >-\n  A session of this case's.\n")
+        self.refused(folded, "line 2, column 3: a value on a line after its key")
+        self.refused("launch:\n  arguments:\n    [--show]\nsteps:\n  - exit: 1\n", "line 3, column 5: a value on a line after its key")
+        # What stays: blanks behind a dash and behind a colon, and a comment behind a value.
+        roomy = self.BASE.replace('  - send: "p"\n', '  -   send:   "p"   # a pause\n').replace("  game: true\n", "  game:    true\n")
+        self.assertEqual({key: value for key, value in self.session(roomy).items() if key != "sha256"},
+                         {key: value for key, value in self.session(self.BASE).items() if key != "sha256"})
+
+    def test_brackets_hold_words_on_one_line_with_no_comma_behind_the_last(self):
+        tail = "steps:\n  - exit: 1\n"
+        for arguments, said in (("[--show,\n    --clean]", "line 3, column 12: a list in brackets over more than one line. Brackets hold words, on one line"),
+                                ("[\n    --show]", "line 3, column 11: a list in brackets over more than one line"),
+                                ("[--show\n  ]", "line 3, column 3: a list in brackets over more than one line"),
+                                ("[--show, # shown\n    --clean]", "a list in brackets over more than one line"),
+                                ("[--show,]", "line 2, column 22: a comma before the closing bracket. A comma stands between two words"),
+                                ("[--show, --clean, ]", "line 2, column 32: a comma before the closing bracket"),
+                                ("[--show ,  ]", "a comma before the closing bracket")):
+            with self.subTest(arguments=arguments):
+                text = f"launch:\n  arguments: {arguments}\n{tail}"
+                self.assertEqual(yaml.safe_load(text)["launch"]["arguments"], ["--show"] + (["--clean"] if "clean" in arguments else []))
+                self.refused(text, said)
+        windows = "launch:\n  arguments: ['--ui-preview-windows={windows}']\n  windows: [program,\n    stitched]\n" + tail
+        self.refused(windows, "a list in brackets over more than one line")
+        session = self.session(f"launch:\n  arguments: [ --show ,   --clean ]\n{tail}")
+        self.assertEqual(session["arguments"], ["--show", "--clean"])
+        self.assertEqual(self.session(f"launch:\n  arguments: [  ]\n{tail}")["arguments"], [])
+
+    def test_what_a_reader_of_either_yaml_takes_for_a_number_is_no_plain_string(self):
+        # The loader this tool is built on reads YAML 1.1, where `1e3` and `0o17` are strings; to a reader of
+        # YAML 1.2 they are numbers. Written plain where a string is meant, each is refused, as what both read as
+        # a number is: no file of the language reads one way to the one and another way to the other.
+        for word in ("1e3", "1E3", "1.5e3", "1e-3", "1e+3", ".5e3", "+1e3", "-.5E-3", "0o17", "0o0"):
+            with self.subTest(word=word):
+                self.assertIsInstance(yaml.safe_load(word), str)
+                self.assertFalse(sessions.plain_string(word))
+                self.refused(self.changed("- --enable-sinks=RENDER", f"- {word}"), f"an argument is a string, and '{word}' written plain is a number")
+                self.refused(self.changed("description: A session of this case's.", f"description: {word}"), "description is a string, and ")
+                self.refused(self.changed('why: "A reason."', f"why: {word}"), "why is a string, and ")
+                self.refused(self.changed("launch:\n", f"{word}: c\nlaunch:\n"), "line 2, column 1: a key that is not a plain word")
+                self.assertEqual(self.session(self.changed("description: A session of this case's.", f"description: '{word}'"))["description"], word)
+        for word in ("5", "5.0", "0x10", "1_000", "1:30", ".5", "5.", "+5", "true", "yes", "null", "~", ".inf", ".nan", "2026-12-26", "="):
+            self.assertFalse(sessions.plain_string(word), word)
+        for word in ("e3", "1e", "1e3x", "0o8", "0o", "o17", "1e3.5", "a1e3", "--show", "x", "1.2.3", "0b2"):
+            self.assertTrue(sessions.plain_string(word), word)
+
+    def test_a_pattern_the_compiler_does_not_take_is_refused_in_one_line(self):
+        # A wait's pattern and a line rule's are compiled when the file is read, by the one function that
+        # compiles every pattern this tool is given. Whatever the compiler makes of one is a refusal in one line:
+        # an error of its own, an error of another kind, and what it only warns of.
+        overflow = "a{99999999999999999999}"
+        with self.assertRaises(OverflowError):
+            re.compile(overflow)
+        for pattern, said in (
+                ("(", "the pattern '(' does not compile: missing ), unterminated subpattern at position 0"),
+                ("a**", "does not compile: multiple repeat at position 2"),
+                (overflow, f"the pattern '{overflow}' does not compile: OverflowError: the repetition number is too large"),
+                ("x{2,99999999999999999999}", "does not compile: OverflowError: "),
+                ("[[a]", "does not compile: FutureWarning: Possible nested set at position 1"),
+                ("(?i)a|(?s)b", "does not compile: "),
+                ("\\u0041", "names a character by `\\u`, `\\U` or `\\N`. A pattern names a character by itself, or by a number of at "
+                              "most 255 as `\\xHH`"),
+                ("[\\0-\\U0010ffff]", "names a character by `\\u`, `\\U` or `\\N`"),
+                ("\\N{BULLET}", "names a character by `\\u`, `\\U` or `\\N`"),
+                ("x\\\\\\u0041", "names a character by `\\u`, `\\U` or `\\N`")):
+            with self.subTest(pattern=pattern):
+                wait = self.refused(LAUNCH + f"steps:\n  - wait: '{pattern}'\n    within: 5\n  - exit: 1\n", said)
+                self.assertRegex(wait, r"case\.yaml: line 4, column 11: step 1: the pattern ")
+                rule = self.refused(LAUNCH + f"lines:\n  - match: '{pattern}'\n    why: a reason\nsteps:\n  - exit: 1\n", said)
+                self.assertRegex(rule, r"case\.yaml: line 4, column 5: line rule 1: the pattern ")
+        # A backslash before the letter that is itself escaped names no character, and a number of at most 255 does.
+        for pattern in ("x\\\\u0041", "\\x41\\xff[\\0-\\377]", "\\w\\W\\d\\s\\b", "(?i)running$", "(?:a|b){2,5}"):
+            with self.subTest(pattern=pattern):
+                self.session(LAUNCH + f"lines:\n  - match: '{pattern}'\n    why: a reason\nsteps:\n  - wait: '{pattern}'\n    within: 5\n  - exit: 1\n")
+        # The one function, asked directly: a pattern is printable ASCII text of at most 500 characters.
+        for pattern, said in ((7, "here: a pattern is a text"), (None, "here: a pattern is a text"), (b"x", "here: a pattern is a text"),
+                              ("x" * 501, "here: a pattern has at most 500 characters, and this one has 501"),
+                              ("caf\u00e9", "here: a pattern is printable ASCII, and 'caf\u00e9' is not"),
+                              ("a\tb", "here: a pattern is printable ASCII"), ("a\nb", "here: a pattern is printable ASCII")):
+            with self.subTest(pattern=pattern), self.assertRaises(sessions.Refused) as refusal:
+                sessions.compiled(pattern, "here")
+            self.assertIn(said, str(refusal.exception))
+        self.assertEqual(sessions.compiled("x" * 500, "here").pattern, "x" * 500)
+        # No other place of the tool compiles a pattern it was given: what is compiled elsewhere is the tool's own.
+        tree = ast.parse(pathlib.Path(sessions.__file__).read_text())
+        elsewhere = []
+        for function in ast.walk(tree):
+            if isinstance(function, (ast.FunctionDef, ast.ClassDef)) and function.name != "compiled":
+                for node in ast.walk(function):
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "compile":
+                        elsewhere.append((function.name, ast.unparse(node)))
+        self.assertEqual(sorted(set(elsewhere)), [("Table", "re.compile(KINDS[kind])"), ("_rule", "re.compile(KINDS[kind])")])
 
     def test_a_mapping_and_a_list_are_written_in_block_style(self):
         flow = json.dumps({"launch": {"arguments": []}, "steps": [{"exit": 1}]})
@@ -1195,7 +1402,7 @@ class Language(Files):
                 path.write_bytes(data)
                 began = time.monotonic()
                 done = subprocess.run(["prlimit", "--as=536870912", "--", sys.executable, "-B", str(HERE / "session_comparison.py"), "record",
-                                       "--session", str(path), "--cli", "/bin/true", "--state", str(self.directory),
+                                       "--session", str(path), "--cli", NOWHERE, "--state", str(self.directory),
                                        "--chapters", str(path), "--work", str(self.directory / "work"), "--out", str(self.directory / "out")],
                                       capture_output=True, text=True, timeout=60, check=False)
                 self.assertEqual(done.returncode, 2, done.stderr[:300])
@@ -1270,6 +1477,34 @@ class Page(unittest.TestCase):
         # And what the page's own examples of a refused value name is what the tool has.
         self.assertIn("`@set-render-audio-muted 2`, which `mute` sends", " ".join(self.text.split()))
         self.assertEqual(sessions.COMMANDS["set-render-audio-muted"]["refused"]["muted"][0], "2")
+
+    def test_the_page_says_what_runs_in_a_namespace_only_and_how_to_run_it(self):
+        # In one place the page says how many of this test's cases start a recorder, a guard or a sweep, which
+        # are skipped where the test is in no process namespace of its own, and the two commands that give it
+        # one. The numbers are counted here, and the commands are the ones the skipped cases name.
+        def flat(tests):
+            for test in tests:
+                if isinstance(test, unittest.TestSuite):
+                    yield from flat(test)
+                else:
+                    yield test
+        marked, _ = marked_classes()
+        cases = list(flat(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])))
+        only = [case for case in cases if type(case).__name__ in marked]
+        said = re.search(r"a guard or a sweep, (\d+) of its (\d+) cases", " ".join(self.text.split()))
+        self.assertIsNotNone(said)
+        self.assertEqual((int(said.group(1)), int(said.group(2))), (len(only), len(cases)))
+        for command in ("bwrap --unshare-pid --dev-bind / / --proc /proc python3 scripts/session_comparison_test.py",
+                        'sudo unshare --pid --fork --mount-proc sudo -u "$USER" python3 scripts/session_comparison_test.py'):
+            self.assertIn(command, self.text)
+            self.assertIn(command, ELSEWHERE)
+        # The status of an error the tool did not foresee, and the option that prints where.
+        self.assertEqual(self.text.count(f"| {sessions.UNFORESEEN} | The tool met an error of its own that it did not foresee."), 2)
+        self.assertIn("`--traceback` before the command", self.text)
+        # How many looks a sweep makes, and what a mark is.
+        self.assertIn("when three looks in a row, each a twentieth of a second after the one before", " ".join(self.text.split()))
+        self.assertEqual((sessions.LOOKS, sessions.LOOK_AGAIN), (3, 0.05))
+        self.assertIn(f"`{sessions.MARK}=N.T`", self.text)
 
 
 class TableFile(unittest.TestCase):
@@ -2375,6 +2610,17 @@ class NormalForm(unittest.TestCase):
         left = form(left={"settings": [], "cache": [], "runtime": [], "processes": 2})
         self.assertEqual(left.sections["end"], ["status 0", "left 2 processes for the recorder to end"])
         self.assertNotEqual(left.text(), form().text())
+
+    def test_a_recorder_that_was_not_handed_orphans_is_part_of_how_the_run_ended(self):
+        # Such a recorder ended nothing of what the application left in a session of its own: its count of what
+        # was left says less than it would, and the form says why. A recording of before has no word of it.
+        without = form(orphans_adopted=False)
+        self.assertEqual(without.sections["end"], ["status 0", "the recorder was not handed the orphans of what it started, and ended none"])
+        self.assertEqual((form(orphans_adopted=True).text(), without.text() == form().text()), (form().text(), False))
+        value, _ = recording()
+        self.assertIsNone(sessions.misshapen(value | {"orphans_adopted": False}))
+        for other in ("yes", 0, 1, None, []):
+            self.assertEqual(sessions.misshapen(value | {"orphans_adopted": other}), "its orphans_adopted is not true or false")
 
     def test_a_file_named_by_a_hash_of_what_the_application_resolved_is_a_result(self):
         # The tracker's settings are written under a hash of that document: another hash is another document.
@@ -4693,18 +4939,102 @@ def left_of(directory):
 
 
 def of_the_games_under(directory):
-    """The processes whose environment names a game root under a directory: what a recording there started."""
+    """The processes whose environment names a game root under a directory: what a recording there started.
+
+    One whose first thread has ended is among them: its environment and whether it is there are read as the
+    tool reads them, from its tasks.
+    """
     wanted = b"HM_GAME_DIR=" + os.fsencode(str(directory))
     found = []
     for entry in os.listdir("/proc"):
-        try:
-            if entry.isdigit() and int(entry) != os.getpid() and any(
-                    one.startswith(wanted) for one in pathlib.Path("/proc", entry, "environ").read_bytes().split(b"\0")):
-                if pathlib.Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
-                    found.append(int(entry))
-        except OSError:
-            continue
+        if entry.isdigit() and int(entry) != os.getpid() and any(one.startswith(wanted) for one in sessions.environment_of(entry)):
+            if sessions.there(entry) is not None:
+                found.append(int(entry))
     return found
+
+
+def of_the_case(directory, since):
+    """The processes of a case that are there: those that run in its directory or on one of its games, and
+    started no earlier than `since`, which is when the case began."""
+    return sessions.not_older(set(left_of(directory)) | set(of_the_games_under(directory)), since)
+
+
+def mark_of(process):
+    """The recording's mark a process holds in its environment, or None: what a recording started holds one."""
+    for entry in sessions.environment_of(process):
+        text = entry.decode("ascii", "replace")
+        if re.fullmatch(sessions.MARK_FORM, text):
+            return text
+    return None
+
+
+def end_what_runs(directory, since, seconds=10.0):
+    """Kills every process of a case, until as many looks in a row as the tool makes find none.
+
+    A case's processes are those of `of_the_case`: what the case started and nothing older. Each signal goes
+    through the tool's one place for signals. That refuses this process, what started it and a process older
+    than the case, and it sends nothing to a process that neither descends from this one nor holds a
+    recording's mark.
+    """
+    deadline = time.monotonic() + seconds
+    nothing = 0
+    while time.monotonic() < deadline:
+        left = of_the_case(directory, since)
+        nothing = 0 if left else nothing + 1
+        if nothing == sessions.LOOKS:
+            return
+        for process in left:
+            with contextlib.suppress(OSError):
+                sessions.send(signal.SIGKILL, since, process=process, mark=mark_of(process))
+        time.sleep(sessions.LOOK_AGAIN)
+
+
+def watch_a_case(descriptor, directory):
+    """What a case's watch does: it reads from the test until the case is done or the test is gone.
+
+    A pipe that closes without `done` is a test that was killed and ran no cleanup: what the case started is
+    ended here, as the case's own cleanup would have ended it. Nothing older than this process is.
+    """
+    since = sessions.started(os.getpid())
+    said = b""
+    while True:
+        block = os.read(descriptor, 64)
+        if not block:
+            break
+        said += block
+    if b"done" not in said:
+        end_what_runs(directory, since, 30.0)
+
+
+class Watch:
+    """A process of this test's beside one case, for a test that is itself killed in the middle of the case.
+
+    It is started before the case starts anything, so what the case starts is no older than it: `since` is
+    that moment, for the case's own cleanup. It runs the functions above in an interpreter of its own.
+    """
+
+    def __init__(self, directory):
+        source = ("import contextlib, os, pathlib, re, signal, sys, time\nsys.path.insert(0, sys.argv[1])\n"
+                  "import session_comparison as sessions\n\n\n")
+        source += "\n\n".join(inspect.getsource(function) for function in (left_of, of_the_games_under, of_the_case, mark_of,
+                                                                             end_what_runs, watch_a_case))
+        source += "\n\nwatch_a_case(int(sys.argv[2]), pathlib.Path(sys.argv[3]))\n"
+        read, self._write = os.pipe()
+        try:
+            self._process = subprocess.Popen([sys.executable, "-B", "-c", source, str(HERE), str(read), str(directory)], pass_fds=(read,),
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             start_new_session=True)
+        finally:
+            os.close(read)
+        self.since = sessions.started(self._process.pid)
+
+    def done(self):
+        try:
+            with contextlib.suppress(OSError):
+                os.write(self._write, b"done\n")
+        finally:
+            os.close(self._write)
+        self._process.wait(30)
 
 
 def guards(recorder):
@@ -4728,6 +5058,320 @@ def guards(recorder):
     return found
 
 
+class OneWayOut(unittest.TestCase):
+    """The one place where the tool sends a signal, what it refuses, and what a recording's mark is.
+
+    Nothing here ends a process but the stand-ins a case starts and holds itself: what is asked of `send` is
+    signal 0, which the kernel checks and delivers to nobody, and each refusal comes before a list is made or
+    a process started. These cases run everywhere.
+    """
+
+    def setUp(self):
+        self.addCleanup(sessions.MADE.clear)
+        self.child = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], start_new_session=True)
+        self.addCleanup(lambda: (self.child.kill(), self.child.wait()))
+        self.since = sessions.started(self.child.pid)
+        self.assertIsInstance(self.since, int)
+
+    def test_no_signal_leaves_the_tool_but_through_one_function(self):
+        # The file is read for it: `os.kill` and `os.killpg` are called in `send` and nowhere else, and no other
+        # call that sends a signal is in the file at all, by any name the standard library has for one.
+        tree = ast.parse(pathlib.Path(sessions.__file__).read_text())
+        sending = {"kill", "killpg", "terminate", "send_signal", "pthread_kill", "raise_signal", "pidfd_send_signal", "tgkill",
+                   "sigqueue", "abort"}
+        calls = {}
+        for function in tree.body:
+            for node in ast.walk(function):
+                if isinstance(node, ast.Call):
+                    name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                    if name in sending:
+                        calls.setdefault(getattr(function, "name", "the module"), []).append(ast.unparse(node.func))
+        self.assertEqual(calls, {"send": ["os.kill", "os.killpg"]})
+        # No other name for the two either: nothing takes them from `os` under another name, or builds a call.
+        source = pathlib.Path(sessions.__file__).read_text()
+        self.assertNotRegex(source, r"from os import|import os as|getattr\(os\b|__import__|import_module|\bexec\(|\beval\(")
+        # The guard's own program is made of the tool's functions, `send` among them, and of nothing else.
+        self.assertIn(sessions.send, sessions.GUARD_RUNS)
+        program = "\n".join(inspect.getsource(function) for function in sessions.GUARD_RUNS)
+        self.assertEqual(len(re.findall(r"\bos\.kill(?:pg)?\(", program)), 2)
+
+    def test_what_can_be_no_recordings_is_refused_before_anything_is_sent(self):
+        child, since = self.child.pid, self.since
+        own = {"this process": os.getpid(), "its group": os.getpgrp(), "its session": os.getsid(0), "its parent": os.getppid(),
+               "its parent's group": os.getpgid(os.getppid())}
+        with unittest.mock.patch.object(sessions.os, "kill") as kill, unittest.mock.patch.object(sessions.os, "killpg") as killpg:
+            for target in (0, 1, -1, -child, -os.getpgrp(), None, True, 1.5, str(child)):
+                with self.subTest(target=target):
+                    for how in ("process", "group"):
+                        with self.assertRaisesRegex(ValueError, "no signal is sent to .*: a signal goes to one process or to one group, by "
+                                                                "a whole number of 2 or more"):
+                            sessions.send(0, since, **{how: target})
+            for what, target in own.items():
+                with self.subTest(own=what):
+                    sessions.MADE.add(target)
+                    # In a namespace of its own this test's parent can be the first process there, and that
+                    # one's group a number the namespace does not have: each is refused for its number.
+                    said = (f"no signal is sent to {target}: it is this process, its group, its session, its parent or its "
+                            "parent's group") if target >= 2 else "by a whole number of 2 or more"
+                    for how in ("process", "group"):
+                        with self.assertRaisesRegex(ValueError, said):
+                            sessions.send(0, since, **{how: target})
+            with self.assertRaisesRegex(ValueError, "a signal goes to one process or to one group"):
+                sessions.send(0, since)
+            with self.assertRaisesRegex(ValueError, "a signal goes to one process or to one group"):
+                sessions.send(0, since, process=child, group=child)
+            # Without the moment the recording's guard started, nothing is of the recording.
+            for moment in (None, True, 1.5, str(since)):
+                with self.subTest(since=moment), self.assertRaisesRegex(ValueError, "no signal is sent without the moment"):
+                    sessions.send(0, moment, process=child)
+            # A process that started before that moment, and a group that holds one.
+            with self.assertRaisesRegex(ValueError, f"no signal is sent to the process {child}: it started before the recording's guard"):
+                sessions.send(0, since + 1, process=child)
+            # A group no recording of this process made, and one it made that holds an older process.
+            with self.assertRaisesRegex(ValueError, f"no signal is sent to the process group {child}: no recording of this process made it"):
+                sessions.send(0, since, group=child)
+            sessions.MADE.add(child)
+            with self.assertRaisesRegex(ValueError, f"no signal is sent to the process group {child}: the process {child} of it started "
+                                                    "before the recording's guard"):
+                sessions.send(0, since + 1, group=child)
+            self.assertEqual((kill.call_count, killpg.call_count), (0, 0))
+        # What is of the recording is sent its signal, here the one that is delivered to nobody; a process and a
+        # group that are gone are sent none, and say so.
+        self.assertIs(sessions.send(0, since, process=child), True)
+        self.assertIs(sessions.send(0, since, group=child), True)
+        self.assertIs(sessions.send(0, since, process=4194303), False)
+        sessions.MADE.add(4194303)
+        self.assertIs(sessions.send(0, since, group=4194303), False)
+        self.assertIsNone(self.child.poll())
+
+    def test_a_list_says_where_to_look_and_the_function_reads_the_target_itself(self):
+        # A process is signalled when it descends from this one, when its group is one of a running recording's,
+        # or when its environment holds the recording's mark, whole. One that is none of the three is sent
+        # nothing, whatever list named it, and that is no error. The stand-in here descends from the test, as
+        # everything a test starts does: what the function is told of that is a stand-in's word.
+        good = f"{sessions.MARK}={os.getpid()}.{time.time_ns()}"
+        name, _, value = good.partition("=")
+        marked = subprocess.Popen(["/bin/sh", "-c", "exec sleep 60"], env={"PATH": "/usr/bin:/bin", name: value}, start_new_session=True)
+        nearly = [subprocess.Popen(["/bin/sh", "-c", "exec sleep 60", "decoy", *arguments], env={"PATH": "/usr/bin:/bin"} | environment,
+                                   start_new_session=True)
+                  for environment, arguments in (({name: value + "0"}, ()), ({name: value[:-1]}, ()), ({"X" + name: value}, ()),
+                                                 ({"OTHER": good}, ()), ({}, (good,)))]
+        self.addCleanup(lambda: [(process.kill(), process.wait()) for process in [marked, *nearly]])
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not all(
+                pathlib.Path(f"/proc/{process.pid}/cmdline").read_bytes().startswith(b"sleep") for process in [marked, *nearly]):
+            time.sleep(0.01)
+        child, since = self.child.pid, self.since
+        self.assertTrue(sessions.descends(child))
+        for other in (os.getpid(), os.getppid(), 1, 4194303):
+            self.assertFalse(sessions.descends(other), other)
+        # What descends from a process that descends, does: here the child of a shell the test starts.
+        deeper = subprocess.Popen(["/bin/sh", "-c", "sleep 60 & echo $!; wait"], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        # The shell and its child are a group of this case's own making, and are ended as one.
+        self.addCleanup(lambda: (os.killpg(deeper.pid, signal.SIGKILL), deeper.wait(), deeper.stdout.close()))
+        grandchild = int(deeper.stdout.readline())
+        self.assertTrue(sessions.descends(grandchild))
+        with unittest.mock.patch.object(sessions, "descends", return_value=False) as asked:
+            # Nothing says that it is the recording's: nothing is sent, and nothing is raised.
+            self.assertIs(sessions.send(0, since, process=child), False)
+            self.assertIs(sessions.send(0, since, process=child, mark=good), False)
+            # Its group is a running recording's.
+            sessions.MADE.add(child)
+            self.assertIs(sessions.send(0, since, process=child), True)
+            sessions.MADE.clear()
+            # It holds the mark, whole: one that holds nearly the mark does not.
+            self.assertIs(sessions.send(0, since, process=marked.pid, mark=good), True)
+            self.assertIs(sessions.send(0, since, process=marked.pid), False)
+            for process in nearly:
+                self.assertIs(sessions.send(0, since, process=process.pid, mark=good), False)
+            # What is given for a mark is a mark, or an error.
+            with self.assertRaisesRegex(ValueError, "not a recording's mark"):
+                sessions.send(0, since, process=marked.pid, mark="")
+            # Older than the guard, a process of the recording is an error; one that is none of it is sent nothing.
+            with self.assertRaisesRegex(ValueError, "started before the recording's guard"):
+                sessions.send(0, sessions.started(marked.pid) + 1, process=marked.pid, mark=good)
+            self.assertIs(sessions.send(0, since + 1, process=child), False)
+            self.assertGreater(asked.call_count, 6)
+        # The lists hand the function the recording's mark where they go by it, and the group where they go by that.
+        source = inspect.getsource(sessions.sweep)
+        self.assertEqual(source.count("mark=mark)"), 3)
+        self.assertEqual(len(re.findall(r"\bsend\(", source)), 3)
+
+    def test_a_mark_is_one_the_tool_made_and_nothing_else_names_a_recordings_processes(self):
+        # The recorder's process number, a point and the time in nanoseconds, behind the variable's name. The
+        # empty text is in every environment, and so every process would hold it: no list is made by anything
+        # but a mark, no sweep is begun and no guard started.
+        good = f"{sessions.MARK}={os.getpid()}.{time.time_ns()}"
+        self.assertEqual(sessions.a_mark(good), good)
+        self.assertRegex(good, sessions.MARK_FORM + "$")
+        for value in ("1.1000000000000000000", "4194304.9999999999999999999"):
+            self.assertEqual(sessions.a_mark(f"{sessions.MARK}={value}"), f"{sessions.MARK}={value}")
+        name, _, value = good.partition("=")
+        bad = ["", name, name + "=", value, "=" + value, "X" + good, good + "0", good[:-1], good + "\n", " " + good, good.replace(".", ""),
+               good.replace(".", ".."), good.replace("=", "=0"), good.replace(".", ".0", 1)[:len(good)], f"{name}=1.2", f"{name}=12345678.{value.split('.')[1]}",
+               f"{name}=-1.{value.split('.')[1]}", f"{name}={value}e", f"HM_GAME_DIR=/somewhere/games", good.encode(), None, 7]
+        read, write = os.pipe()
+        os.write(write, b"done\n")
+        os.close(write)
+        self.addCleanup(os.close, read)
+        for mark in bad:
+            with self.subTest(mark=mark):
+                for refused in (lambda: sessions.a_mark(mark), lambda: sessions.marked(mark), lambda: sessions.sweep(mark, None, 0.1, self.since),
+                                lambda: sessions.watch(read, mark, 0.1)):
+                    with self.assertRaisesRegex(ValueError, "not a recording's mark"):
+                        refused()
+                guard = None
+                try:
+                    with self.assertRaisesRegex(ValueError, "not a recording's mark"):
+                        guard = sessions.Guard(mark, 0.1)
+                finally:
+                    if guard is not None:
+                        guard.done()
+        # The pipe was not read: a guard given something that is no mark does nothing at all.
+        self.assertEqual(os.read(read, 16), b"done\n")
+        # The recorder makes its marks so. (The text is read as its syntax, whichever quotes it is written in.)
+        def syntax(text):
+            return ast.unparse(ast.parse(textwrap.dedent(text)))
+        source = syntax(inspect.getsource(sessions._record_once))  # pylint: disable=protected-access
+        self.assertIn(syntax('mark = f"{os.getpid()}.{time.time_ns()}"'), source)
+        self.assertIn(syntax('guard = Guard(f"{MARK}={mark}", min(grace, 5.0))'), source)
+
+    def test_the_cases_that_start_a_recorder_a_guard_or_a_sweep_run_in_a_namespace_only(self):
+        # Which classes of this file are marked is read from the file. A class that starts a recorder, a guard or
+        # a sweep, or ends a process it found in a list, is marked or inherits from one that is; the others do
+        # none of it.
+        source = pathlib.Path(__file__).read_text()
+        classes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
+        decorated = {name for name, node in classes.items() if any(ast.unparse(decorator) == "contained" for decorator in node.decorator_list)}
+        self.assertEqual(sorted(decorated), ["Guarding", "Killed", "StandIn"])
+        marked, every = marked_classes()
+        cases = {name: getattr(sys.modules[__name__], name) for name in every}
+        self.assertEqual(marked, ["BrokenApplication", "CommandLine", "Guarding", "Killed", "Recorder", "Sessions", "StandIn", "TheGame",
+                                  "ToldToEnd"])
+        ending = re.compile(r"record_once\(|\.record\(|self\.recorder\(|self\.killed\(|self\.play\(|Guard\(|\.sweep\(|\.end_orphans\(|"
+                            r"\.end_group\(|\.watch\(|\.send\(signal\.|Watch\(|os\.kill\(|\.kill\(\)")
+        for name in sorted(set(cases) - set(marked) - {type(self).__name__}):
+            with self.subTest(cls=name):
+                text = ast.get_source_segment(source, classes[name])
+                self.assertIsNone(ending.search(text), "a class that is not marked starts a recorder, a guard or a sweep, or ends a process")
+                # The `record` command is given a program that is not there: it reads its session and starts nothing.
+                self.assertEqual(text.count('"record"'), len(re.findall(r'"record",\s+"--session", str\(path\), "--cli", NOWHERE,', text)))
+        self.assertFalse(pathlib.Path(NOWHERE).exists() or pathlib.Path(NOWHERE).parent.exists())
+        # This class asks the one function for signal 0 alone, and gives a guard, a sweep and a watch nothing
+        # that is a mark.
+        mine = ast.get_source_segment(source, classes[type(self).__name__])
+        self.assertEqual(sorted(set(re.findall(r"sessions\.send\((\w+)", mine))), ["0"])
+        self.assertEqual(sorted(set(re.findall(r"sessions\.(?:Guard|sweep|watch|marked)\((?:read, )?(\w+)", mine))), ["mark"])
+        # Where this test is in a namespace of its own, they run; elsewhere each is skipped, with the line that
+        # says how to run it.
+        self.assertEqual(OWN_NAMESPACE, os.stat("/proc/self/ns/pid").st_ino != 0xEFFFFFFC)
+        for name in marked:
+            self.assertEqual(getattr(cases[name], "__unittest_skip__", False), not OWN_NAMESPACE, name)
+            if not OWN_NAMESPACE:
+                self.assertIn("bwrap --unshare-pid --dev-bind / / --proc /proc", cases[name].__unittest_skip_why__)
+        self.assertIn('sudo unshare --pid --fork --mount-proc sudo -u "$USER" python3', ELSEWHERE)
+
+
+class EntryPoint(Files):
+    """What the tool's entry point makes of what the tool did not foresee, and of a recording that cannot be read."""
+
+    def run_tool(self, *arguments):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = sessions.main([str(argument) for argument in arguments])
+        return status, out.getvalue(), err.getvalue()
+
+    def made_up(self, step):
+        directory = self.directory / "made-up" / "1"
+        directory.mkdir(parents=True)
+        (directory / sessions.OUTPUT).write_text("a line\n")
+        (directory / sessions.RECORDING).write_text(json.dumps(
+            {"format": 3, "session": {"name": "made-up", "sha256": "0" * 64, "description": ""}, "lines": [],
+             "steps": [{"step": step, "outcome": "matched", "line": 1}, {"step": "exit within 60 s", "outcome": "ended"}],
+             "end": "status 0", "arguments": ["/build/hstream-cli"], "environment": {}}))
+        return directory
+
+    def test_an_error_the_tool_did_not_foresee_is_one_line_and_a_status_of_its_own(self):
+        directory = self.made_up("wait /a line/ within 5 s")
+        self.assertEqual(self.run_tool("normal", directory)[0], 0)
+        for error, said in ((RuntimeError("can't start new thread"), "RuntimeError: can't start new thread"),
+                            (ZeroDivisionError("division by zero"), "ZeroDivisionError: division by zero"),
+                            (AssertionError("a mapping ended at a key"), "AssertionError: a mapping ended at a key"),
+                            (MemoryError(), "MemoryError:"), (RecursionError("maximum recursion depth exceeded"), "RecursionError: maximum"),
+                            (ValueError("no signal is sent to 1: a signal goes\nto one process"), "ValueError: no signal is sent to 1: a signal goes to one")):
+            with self.subTest(error=error), unittest.mock.patch.object(sessions, "normal_form", side_effect=error):
+                status, out, err = self.run_tool("normal", directory)
+                self.assertEqual((status, out), (70, ""))
+                self.assertEqual(err.count("\n"), 1, err)
+                self.assertTrue(err.startswith("session_comparison: an error this tool did not foresee: " + said), err)
+                self.assertTrue(err.endswith(". Run it with --traceback before the command to see where\n"), err)
+                # Asked for, where it was met is printed above the line.
+                status, out, err = self.run_tool("--traceback", "normal", directory)
+                self.assertEqual((status, out), (70, ""))
+                self.assertTrue(err.startswith("Traceback (most recent call last):\n"), err)
+                self.assertIn("session_comparison: an error this tool did not foresee: " + said, err.strip().split("\n")[-1])
+                self.assertNotIn("--traceback", err.strip().split("\n")[-1])
+        self.assertEqual(sessions.UNFORESEEN, 70)
+        # A long one is cut, and stays one line.
+        with unittest.mock.patch.object(sessions, "normal_form", side_effect=RuntimeError("x" * 5000)):
+            status, _, err = self.run_tool("normal", directory)
+        self.assertEqual((status, err.count("\n")), (70, 1))
+        self.assertLess(len(err), 1200)
+        # An interrupt from the keyboard where no recording runs ends the tool as the signal would, in one line.
+        with unittest.mock.patch.object(sessions, "normal_form", side_effect=KeyboardInterrupt()):
+            self.assertEqual(self.run_tool("normal", directory), (130, "", "session_comparison: interrupted\n"))
+        # A refusal and a file that cannot be read stay what they were: one line, status 2.
+        with unittest.mock.patch.object(sessions, "normal_form", side_effect=sessions.Refused("this is refused")):
+            self.assertEqual(self.run_tool("normal", directory), (2, "", "session_comparison: this is refused\n"))
+        with unittest.mock.patch.object(sessions, "normal_form", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.run_tool("normal", directory), (2, "", "session_comparison: [Errno 28] No space left on device\n"))
+
+    def test_a_recording_whose_pattern_does_not_compile_is_no_recording(self):
+        # A recording is the recorder's own file, and a hand can change it. The pattern of a wait it names is
+        # held to what a session's pattern is held to: `normal` and `compare` say in one line that it is no
+        # recording, with the status of a recording that cannot be read, which is not the status of a difference.
+        for step, said in (("wait /(/ within 5 s", "the pattern '(' does not compile: missing ), unterminated subpattern at position 0"),
+                           ("wait /a{99999999999999999999}/ within 5 s", "does not compile: OverflowError: the repetition number is too large"),
+                           ("wait /[\\0-\\U0010ffff]/ within 5 s", "names a character by `\\u`, `\\U` or `\\N`"),
+                           ("wait /caf\u00e9/ within 5 s", "a pattern is printable ASCII"),
+                           ("wait /" + "x" * 501 + "/ within 5 s", "a pattern has at most 500 characters, and this one has 501")):
+            with self.subTest(step=step[:40]):
+                shutil.rmtree(self.directory / "made-up", ignore_errors=True)
+                directory = self.made_up(step)
+                for command, where in (("normal", directory), ("compare", directory.parent)):
+                    status, out, err = self.run_tool(command, where)
+                    self.assertEqual((status, out, err.count("\n")), (2, "", 1), err)
+                    self.assertTrue(err.startswith("session_comparison: the recording of made-up: step 1: "), err)
+                    self.assertIn(said, err)
+        # And a rule of its own that it names.
+        shutil.rmtree(self.directory / "made-up", ignore_errors=True)
+        directory = self.made_up("wait /a line/ within 5 s")
+        recording = json.loads((directory / sessions.RECORDING).read_text())
+        recording["lines"] = [{"match": "a{99999999999999999999}", "why": "a reason"}]
+        (directory / sessions.RECORDING).write_text(json.dumps(recording))
+        status, out, err = self.run_tool("normal", directory)
+        self.assertEqual((status, out, err.count("\n")), (2, "", 1), err)
+        self.assertIn("does not compile: OverflowError: the repetition number is too large", err)
+
+    def test_a_table_whose_pattern_does_not_compile_is_no_table(self):
+        directory = self.made_up("wait /a line/ within 5 s")
+        for document, said in (("lines:\n  - {match: 'a{99999999999999999999}', why: because}\n", "line rule 1: the pattern 'a{99999999999999999999}' does not compile: OverflowError"),
+                               ("records:\n  HSTREAM_X: {keep: true, when: '('}\n", "HSTREAM_X: when: the pattern '(' does not compile: missing )"),
+                               ("records:\n  HSTREAM_X: {keep: true, when: 7}\n", "HSTREAM_X: when: a pattern is a text"),
+                               ("records:\n  HSTREAM_X: {keep: true, lane: a, from: '[[a]', until: b, why: because}\n", "from: the pattern '[[a]' does not compile: FutureWarning"),
+                               ("known_failures:\n  - {name: a, since: b, end: c, step: 'x{9,99999999999999999999}', outcome: d, why: e}\n",
+                                "known failure 1: step: the pattern 'x{9,99999999999999999999}' does not compile: OverflowError"),
+                               ("known_failures:\n  - {name: a, since: b, end: c, step: x, outcome: d, why: e, after: ['\\u0041']}\n", "known failure 1: after: the pattern"),
+                               ("known_failures:\n  - {name: a, since: b, end: c, step: x, outcome: d, why: e, never_after: '('}\n", "known failure 1: never_after: the pattern")):
+            with self.subTest(document=document[:50]):
+                table = self.directory / "table.yaml"
+                table.write_text(document)
+                status, out, err = self.run_tool("normal", directory, "--table", table)
+                self.assertEqual((status, out, err.count("\n")), (2, "", 1), err)
+                self.assertIn(said, err)
+
+
+@contained
 class StandIn(unittest.TestCase):
     """A fixture, a stand-in to start and sessions of it: quick ones, with the application's own protocol."""
 
@@ -4755,28 +5399,22 @@ class StandIn(unittest.TestCase):
         # one and stop its recording.
         self.addCleanup(setattr, sessions.Told, "signal", None)
         self.addCleanup(signal.signal, signal.SIGVTALRM, signal.signal(signal.SIGVTALRM, self.hung))
+        # What a recorder of this case leaves when it dies comes to this process, as the kernel hands orphans to
+        # the nearest process that asked for them: what the case started stays what descends from the test.
+        sessions.adopt_orphans()
+        # When the test itself is killed, which runs no cleanup: a watch holds a pipe from this process, and ends
+        # what runs in this case's directory or on its games when the pipe closes without a word. It is started
+        # before the case starts anything: what the case starts is no older than it.
+        watch = Watch(self.directory.resolve())
+        self.since = watch.since
         # Whatever a case started and left, when it fails as when it passes, is stopped before its directory goes.
         self.addCleanup(self.stop_what_is_left)
-        # And when the test itself is killed, which runs no cleanup: a guard of the tool's own holds a pipe from
-        # this process, and ends what runs on this case's game when the pipe closes without a word.
-        watch = sessions.Guard(f"HM_GAME_DIR={self.work.resolve() / 'games'}", 1.0)
         self.addCleanup(watch.done)
         self.guard(120)
 
     def stop_what_is_left(self):
-        """Ends every process that still runs in this case's directory or on one of its games."""
-        deadline = time.monotonic() + 10
-        nothing = 0
-        while time.monotonic() < deadline:
-            left = set(left_of(self.directory)) | set(of_the_games_under(self.directory))
-            # A process that is replacing its program has no environment for a moment: one look is not enough.
-            nothing = 0 if left else nothing + 1
-            if nothing == 2:
-                return
-            for process in left:
-                with contextlib.suppress(OSError):
-                    os.kill(process, signal.SIGKILL)
-            time.sleep(sessions.LOOK_AGAIN)
+        """Ends every process this case started that still runs in its directory or on one of its games."""
+        end_what_runs(self.directory.resolve(), self.since)
 
     def guard(self, seconds):
         """Fails the case that is still running after this many seconds."""
@@ -5245,7 +5883,9 @@ class Recorder(StandIn):
         self.assertEqual(value["end"], "status 0")
         helper = int((self.work / "run/state/stand-in-helper").read_text())
         self.assertFalse(pathlib.Path("/proc", str(helper)).exists(), "the helper outlived the recording")
-        self.assertEqual((self.work / "run/state/stand-in-helper-said").read_text(), "interrupted")
+        said = self.work / "run/state/stand-in-helper-said"
+        self.assertTrue(said.exists(), "the helper did not say that an interrupt ended it")
+        self.assertEqual(said.read_text(), "interrupted")
         self.assertEqual(value["left"]["processes"], 1)
 
     def test_a_helper_that_takes_a_moment_to_end_is_given_the_grace(self):
@@ -5256,7 +5896,137 @@ class Recorder(StandIn):
         self.assertEqual((value["end"], value["left"]["processes"]), ("status 0", 1))
         helper = int((self.work / "run/state/stand-in-helper").read_text())
         self.assertFalse(pathlib.Path("/proc", str(helper)).exists(), "the helper outlived the recording")
-        self.assertEqual((self.work / "run/state/stand-in-helper-said").read_text(), "interrupted")
+        said = self.work / "run/state/stand-in-helper-said"
+        self.assertTrue(said.exists(), "the helper did not say that an interrupt ended it")
+        self.assertEqual(said.read_text(), "interrupted")
+
+    def test_a_helper_whose_first_thread_has_ended_is_counted_and_ended(self):
+        # A helper in the application's process group whose first thread has ended while another runs reads in
+        # `/proc` as a process that has ended, and is none. It is of the group: it is counted as what the
+        # application left, and the interrupt to the group ends it.
+        steps = self.PLAY + [{"send": "q"}, {"exit": 20}]
+        value, target = self.record(self.session(steps, arguments=("--enable-sinks=FAKE", "--stand-in=leave-threaded-child")), grace=5.0)
+        helper = int((self.work / "run/state/stand-in-helper").read_text())
+        self.assertEqual((value["end"], value["left"]["processes"]), ("status 0", 1))
+        self.assertIsNone(sessions.there(helper), "the helper outlived the recording")
+        self.assertEqual(of_the_games_under(self.directory), [])
+        self.assertEqual(self.form((value, target)).sections["end"], ["status 0", "left 1 processes for the recorder to end"])
+        self.assertIn("ended status=0 stopped=0 ", (target / sessions.TIMELINE).read_text())
+
+    def test_the_recorders_last_steps_do_not_rest_on_the_recordings_own_files(self):
+        # A recording's own files can fail: a full disk refuses the output's file, or a line of the timeline.
+        # Whatever failed, the application is ended, what it left is ended and the guard is told, each whatever
+        # the step before came to; and then the failure is said. The application here hangs once it plays, and
+        # has a helper in a session of its own.
+        steps = self.PLAY + [{"wait": "^HSTREAM_NEVER", "within": 60}, {"exit": 20}]
+        arguments = ("--enable-sinks=FAKE", "--stand-in=hang", "--stand-in=leave-session-child")
+
+        def full():
+            return OSError(errno.ENOSPC, "No space left on device")
+
+        def refusing(name):
+            def opened(path, *rest, **more):
+                if str(path).endswith(name):
+                    raise full()
+                return open(path, *rest, **more)
+            return opened
+
+        note, keep, broken = sessions.Output.note, sessions.Output._keep, []  # pylint: disable=protected-access
+
+        def no_note_from_step_2(output, text):
+            if broken or text.startswith("step 2 "):
+                broken.append(text)
+                raise full()
+            return note(output, text)
+
+        def no_line_once_it_plays(output, line):
+            if b"Pipeline running" in line:
+                raise full()
+            return keep(output, line)
+
+        failures = (
+            ("the output's file cannot be opened", unittest.mock.patch.object(sessions, "open", refusing(sessions.OUTPUT), create=True),
+             OSError, "No space left on device"),
+            ("the timeline's file cannot be opened", unittest.mock.patch.object(sessions, "open", refusing(sessions.TIMELINE), create=True),
+             OSError, "No space left on device"),
+            ("a line of the timeline cannot be written", unittest.mock.patch.object(sessions.Output, "note", no_note_from_step_2),
+             OSError, "No space left on device"),
+            ("the output cannot be kept as it is read", unittest.mock.patch.object(sessions.Output, "_keep", no_line_once_it_plays),
+             sessions.Refused, "the application's output could not be written: OSError: [Errno 28] No space left on device"))
+        for name, patch, error, said in failures:
+            with self.subTest(failed=name):
+                del broken[:]
+                began = time.monotonic()
+                with patch, self.assertRaises(error) as raised:
+                    self.record(self.session(steps, arguments=arguments), grace=1.0)
+                self.assertIn(said, str(raised.exception))
+                # When the recorder returns nothing of the recording runs: not the application, not its helper,
+                # and no guard; and the application's group is no longer one a signal may go to.
+                self.assertEqual(of_the_case(self.directory.resolve(), self.since), set())
+                self.assertEqual((guards(os.getpid()), sessions.MADE), ([], set()))
+                self.assertLess(time.monotonic() - began, 30)
+                self.assertFalse((self.directory / "recordings/case" / str(self.count) / sessions.RECORDING).exists())
+        # The line of the timeline that could not be written was the first of several: each later one failed too,
+        # and the steps after it were taken all the same.
+        self.assertEqual(sessions.Output.note, note)
+        # From the command line the failure is one line, with the status of a file that cannot be written.
+        self.session(steps, arguments=arguments, name="full")
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(sessions, "open", refusing(sessions.OUTPUT), create=True), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = sessions.main(["record", "--session", str(self.directory / "full.yaml"), "--cli", str(self.application("hang")),
+                                    "--state", str(self.state), "--chapters", *map(str, self.chapters), "--work", str(self.work),
+                                    "--out", str(self.directory / "out"), "--grace-seconds", "1"])
+        self.assertEqual((status, out.getvalue()), (2, ""))
+        self.assertEqual(err.getvalue().count("\n"), 1 + err.getvalue().count("holds the claim of an earlier run"), err.getvalue())
+        self.assertIn("session_comparison: [Errno 28] No space left on device", err.getvalue())
+        self.assertEqual(of_the_case(self.directory.resolve(), self.since), set())
+
+    def test_what_the_recorder_could_not_end_itself_is_left_to_its_guard(self):
+        # The recorder's own ending of the application's group, or of what the application left, can fail: the
+        # one function for signals refuses what it is asked, as it would in a tool that a change has broken. The
+        # guard is then not told that the recording is over. Its pipe closes without the word, as a dead
+        # recorder's does, and it ends what is left before the recorder says what failed.
+        steps = self.PLAY + [{"wait": "^HSTREAM_NEVER", "within": 0.5}, {"exit": 20}]
+        arguments = ("--enable-sinks=FAKE", "--stand-in=hang", "--stand-in=leave-session-child")
+        for failing in ("end_group", "end_orphans"):
+            with self.subTest(failing=failing):
+                began = time.monotonic()
+                with unittest.mock.patch.object(sessions, failing, side_effect=ValueError(f"no signal is sent: {failing} failed")), \
+                        unittest.mock.patch.object(sessions.Guard, "done", side_effect=AssertionError("the guard was told done")), \
+                        self.assertRaisesRegex(ValueError, f"no signal is sent: {failing} failed"):
+                    self.record(self.session(steps, arguments=arguments), grace=1.0)
+                self.assertEqual(of_the_case(self.directory.resolve(), self.since), set())
+                self.assertEqual((guards(os.getpid()), sessions.MADE), ([], set()))
+                self.assertLess(time.monotonic() - began, 15)
+        # Where both came to their end the guard is told, and sweeps nothing.
+        with unittest.mock.patch.object(sessions.Guard, "leave", side_effect=AssertionError("the guard was left to sweep")):
+            value, _ = self.record(self.session(steps, arguments=arguments), grace=1.0)
+        self.assertEqual((value["end"], value["left"]["processes"]), ("stopped by the recorder", 1))
+
+    def test_a_recorder_that_is_not_handed_orphans_says_so(self):
+        # The recorder asks the kernel for the orphans of what it starts. Where the kernel does not agree, what
+        # the application left in a session of its own goes elsewhere and the recorder ends none of it: the
+        # recording says so, in its timeline and in what is compared of it.
+        steps = self.PLAY + [{"send": "q"}, {"exit": 20}]
+        with unittest.mock.patch.object(sessions, "adopt_orphans", return_value=False) as asked:
+            value, target = self.record(self.session(steps))
+        self.assertEqual(asked.call_count, 1)
+        self.assertIs(value["orphans_adopted"], False)
+        self.assertIn(" >> the kernel does not hand this recorder the orphans of what it starts: it ends none\n",
+                      (target / sessions.TIMELINE).read_text())
+        self.assertEqual(self.form((value, target)).sections["end"],
+                         ["status 0", "the recorder was not handed the orphans of what it started, and ended none"])
+        read, _ = sessions.read_recording(target)
+        self.assertIs(read["orphans_adopted"], False)
+        # One that is handed them says that too, and nothing more is compared of it.
+        handed, where = self.record(self.session(steps))
+        self.assertIs(handed["orphans_adopted"], True)
+        self.assertNotIn("orphans", (where / sessions.TIMELINE).read_text().replace("orphans-ended=", ""))
+        self.assertEqual(self.form((handed, where)).sections["end"], ["status 0"])
+        self.assertNotEqual(self.form((value, target)).identity(), self.form((handed, where)).identity())
+        # The kernel's word is asked for in earnest, and given.
+        self.assertIs(sessions.adopt_orphans(), True)
 
     def test_a_step_the_recorder_cannot_do_is_said_by_name_and_the_recording_is_written(self):
         # A session file cannot ask for these: it is refused when it is read. A recorder that came to one all
@@ -5402,18 +6172,28 @@ class Recorder(StandIn):
         helper = subprocess.Popen(["sleep", "600"], start_new_session=True,
                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
         self.addCleanup(lambda: helper.poll() is None and helper.kill())
+        # A group is signalled only when a recording made it: the recorder notes the application's when it starts it.
+        self.addCleanup(sessions.MADE.clear)
+        with self.assertRaisesRegex(ValueError, f"no signal is sent to the process group {helper.pid}: no recording"):
+            sessions.end_group(helper.pid, 0.4, self.since)
+        self.assertIsNone(helper.poll())
+        sessions.MADE.add(helper.pid)
         began = time.monotonic()
-        sessions.end_group(helper.pid, 0.4)
+        sessions.end_group(helper.pid, 0.4, self.since)
         self.assertEqual(helper.wait(5), -signal.SIGKILL)
         self.assertGreaterEqual(time.monotonic() - began, 0.4)
         self.assertEqual(sessions.group_processes(helper.pid), [])
         # One that takes the interrupt is not waited for longer than it takes to end.
         helper = subprocess.Popen(["sleep", "600"], start_new_session=True,
                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        sessions.MADE.add(helper.pid)
         began = time.monotonic()
-        sessions.end_group(helper.pid, 30.0)
+        sessions.end_group(helper.pid, 30.0, self.since)
         self.assertEqual(helper.wait(5), -signal.SIGINT)
         self.assertLess(time.monotonic() - began, 10)
+        # A group that is gone is signalled all the same, and says so itself: no list is asked first.
+        with unittest.mock.patch.object(sessions, "group_processes", side_effect=AssertionError("a list was asked")):
+            sessions.end_group(helper.pid, 30.0, self.since)
 
     def test_what_the_application_started_in_a_session_of_its_own_does_not_outlive_the_recording(self):
         # A signal to the application's process group does not reach this helper. The kernel hands it to the
@@ -5800,7 +6580,7 @@ class ToldToEnd(StandIn):
 
     NEVER = [{"wait": "^HSTREAM_NEVER", "within": 60}, {"exit": 20}]
 
-    def recorder(self, steps, *behaviours, grace="5", ignoring=(), runs="1", desktop=True, new=False):
+    def recorder(self, steps, *behaviours, grace="5", ignoring=(), runs="1", desktop=True, new=False, core=None):
         session = self.session(steps, arguments=("--enable-sinks=FAKE", *(f"--stand-in={behaviour}" for behaviour in behaviours)),
                                name="told", desktop=desktop)
         self.prepare(new)
@@ -5809,6 +6589,9 @@ class ToldToEnd(StandIn):
             # None of them is ignored, whatever started this test, but what the case says its caller ignores.
             for number in sessions.TOLD_BY:
                 signal.signal(number, signal.SIG_IGN if number in ignoring else signal.SIG_DFL)
+            if core is not None:
+                # As a shell whose `ulimit -c` was given this number starts it: the limit, and the most it may be raised to.
+                resource.setrlimit(resource.RLIMIT_CORE, (core, core))
 
         command = [sys.executable, "-B", sessions.__file__, "record", "--session", self.directory / "told.yaml",
                    "--cli", session["application"], "--state", self.state, "--chapters", *self.chapters, "--work", self.work,
@@ -5831,8 +6614,9 @@ class ToldToEnd(StandIn):
         self.assertIn(said, self.timeline(), (self.directory / "recorder.log").read_text())
 
     def left(self):
-        """The processes of the session that are still there: whatever runs in the recorder's work directory."""
-        return left_of(self.directory)
+        """The processes of the session that are still there: whatever runs in the recorder's work directory or on
+        one of its games."""
+        return sorted(set(left_of(self.directory)) | set(of_the_games_under(self.directory)))
 
     def gone(self, seconds=10):
         deadline = time.monotonic() + seconds
@@ -5997,7 +6781,7 @@ class ToldToEnd(StandIn):
         guard = guards(recorder.pid)
         self.assertEqual(len(guard), 1, "a recording has one guard")
         if with_its_guard:
-            os.kill(guard[0], signal.SIGKILL)
+            self.assertTrue(sessions.send(signal.SIGKILL, self.since, process=guard[0]))
         began = time.monotonic()
         recorder.send_signal(signal.SIGKILL)
         self.assertEqual(recorder.wait(30), -int(signal.SIGKILL))
@@ -6064,6 +6848,8 @@ class ToldToEnd(StandIn):
                                                ("leave-bare-child",), "step 2 "),
                                               ("a helper in a session of its own", self.PLAY + self.NEVER, ("leave-session-child",), "step 2 "),
                                               ("a stopped helper", self.PLAY + self.NEVER, ("leave-stopped-child",), "step 2 "),
+                                              ("a helper in its group whose first thread has ended", self.PLAY + self.NEVER,
+                                               ("hang", "leave-threaded-child"), "step 2 "),
                                               ("hung, with a helper", self.PLAY + self.NEVER, ("hang", "leave-session-child"), "step 2 ")):
             with self.subTest(left=name):
                 for path in (self.directory / "out", self.directory / "told.yaml"):
@@ -6075,6 +6861,45 @@ class ToldToEnd(StandIn):
                 self.assertEqual(of_the_games_under(self.directory), [])
                 value, _, _ = self.next_recording()
                 self.assertEqual(value["end"], "status 0")
+
+    def test_an_application_that_crashes_is_recorded_so_under_a_core_limit_of_nothing(self):
+        # A shell's `ulimit -c 0` leaves a recorder and its application a limit of nothing that cannot be raised.
+        # The stand-in that crashes asks for no more than its limit allows, and dies of its signal all the same.
+        steps = [{"wait": "Pipeline running$", "within": 20}, {"wait": "^HSTREAM_NEVER", "within": 20}, {"exit": 20}]
+        for behaviour in ("crash", "crash-slowly"):
+            with self.subTest(behaviour=behaviour):
+                for path in (self.directory / "out", self.directory / "told.yaml"):
+                    if path.exists():
+                        sessions.remove(path)
+                recorder = self.recorder(steps, behaviour, core=0)
+                self.assertEqual(recorder.wait(60), 3, (self.directory / "recorder.log").read_text())
+                written = self.written()
+                self.assertEqual((written["end"], [step["outcome"] for step in written["steps"]]),
+                                 ("signal SIGSEGV", ["matched", "the application ended first", "not reached"]))
+                self.assertEqual(self.left(), [])
+
+    def test_an_application_that_is_interrupted_as_it_claims_the_game_gives_the_claim_up(self):
+        # The stand-in settles what an interrupt does before it claims the game, as the application does. An
+        # interrupt that arrives with the claim is taken as a later one is: the run ends, and its claim with it.
+        claim = self.work / "games/session/_hockeymon/game-operation.yaml"
+        for _ in range(5):
+            for path in (self.directory / "out", self.directory / "told.yaml"):
+                if path.exists():
+                    sessions.remove(path)
+            recorder = self.recorder(self.PLAY + self.NEVER)
+            deadline = time.monotonic() + 30
+            application = []
+            while time.monotonic() < deadline and not (application and claim.exists()):
+                application = application or of_the_games_under(self.directory)
+                time.sleep(0.0005)
+            self.assertTrue(application and claim.exists(), "the application did not come to its claim")
+            self.assertTrue(sessions.send(signal.SIGINT, self.since, process=application[0]))
+            self.assertEqual(recorder.wait(30), 3, (self.directory / "recorder.log").read_text())
+            output = (self.directory / "out/told/1" / sessions.OUTPUT).read_text()
+            self.assertNotIn("KeyboardInterrupt", output)
+            self.assertNotIn("Traceback", output)
+            self.assertFalse(claim.exists(), "the claim was left")
+            self.assertRegex(self.written()["end"], r"^status \d+$")
 
     def test_a_process_that_was_left_on_the_game_all_the_same_stops_the_next_recording(self):
         # A recorder that is killed together with its guard, as by a kill of everything a caller started, can
@@ -6101,7 +6926,8 @@ class ToldToEnd(StandIn):
                 self.assertEqual(sorted((self.directory / "recordings").rglob("*")) if (self.directory / "recordings").exists() else [],
                                  made, "a recording was begun beside what was left")
                 # Ended by its number, it is in the way no more. A stopped one takes its signal once it runs.
-                os.kill(left[0], signal.SIGCONT if name == "stopped" else signal.SIGKILL)
+                self.assertTrue(sessions.send(signal.SIGCONT if name == "stopped" else signal.SIGKILL, self.since, process=left[0],
+                                              mark=mark_of(left[0])))
                 self.assertEqual(self.gone(), [])
                 value, _, told = self.next_recording()
                 self.assertEqual(value["end"], "status 0")
@@ -6134,7 +6960,7 @@ class ToldToEnd(StandIn):
         self.until("step 2 ")
         guard = guards(recorder.pid)
         self.assertEqual(len(guard), 1)
-        os.kill(guard[0], signal.SIGKILL)
+        self.assertTrue(sessions.send(signal.SIGKILL, self.since, process=guard[0]))
         self.assertEqual(recorder.wait(60), 0)
         recording, _ = sessions.read_recording(self.directory / "out/told/1")
         self.assertEqual((recording["end"], [step["outcome"] for step in recording["steps"]]),
@@ -6173,14 +6999,15 @@ def naming(directory):
         try:
             if entry.isdigit() and int(entry) != os.getpid() and (
                     wanted in pathlib.Path("/proc", entry, "cmdline").read_bytes()
-                    or wanted in pathlib.Path("/proc", entry, "environ").read_bytes()):
-                if pathlib.Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                    or any(wanted in one for one in sessions.environment_of(entry))):
+                if sessions.there(entry) is not None:
                     found.append(int(entry))
         except OSError:
             continue
     return found
 
 
+@contained
 class Killed(unittest.TestCase):
     """What this test leaves when it is itself killed in the middle of a case, which runs no cleanup: nothing."""
 
@@ -6192,6 +7019,10 @@ class Killed(unittest.TestCase):
             test = subprocess.Popen([sys.executable, "-B", __file__, case], env=os.environ | {"TMPDIR": str(directory)},
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             self.addCleanup(lambda: test.poll() is None and test.kill())
+            # What the case starts is no older than the test that runs it, and comes to this process when that
+            # test is gone.
+            sessions.adopt_orphans()
+            since = sessions.started(test.pid)
             deadline = time.monotonic() + 60
             came = False
             while time.monotonic() < deadline and test.poll() is None and not came:
@@ -6209,9 +7040,9 @@ class Killed(unittest.TestCase):
                 time.sleep(0.05)
             time.sleep(sessions.LOOK_AGAIN)
             left = naming(directory)
-            for process in left:
+            for process in sessions.not_older(left, since):
                 with contextlib.suppress(OSError):
-                    os.kill(process, signal.SIGKILL)
+                    sessions.send(signal.SIGKILL, since, process=process, mark=mark_of(process))
             self.assertEqual(left, [], "something of the case outlived the test")
             return time.monotonic() - began
 
@@ -6250,6 +7081,7 @@ class Killed(unittest.TestCase):
         self.assertLess(took, 20)
 
 
+@contained
 class Guarding(unittest.TestCase):
     """What a recording's guard does, on processes of this case's own: `marked`, `sweep` and `watch`.
 
@@ -6337,6 +7169,45 @@ class Guarding(unittest.TestCase):
             self.assertEqual(sessions.marked(self.mark), {ours.pid})
             self.assertEqual(sessions.on_the_game(work), {ours.pid: "sleep"})
 
+    def test_a_process_whose_first_thread_has_ended_is_there_and_one_that_has_ended_is_not(self):
+        # Under its own number `/proc` says the same of both: the state `Z`, and no environment. A process whose
+        # first thread has ended while another runs takes signals and holds a GPU as before. Its tasks tell the
+        # two apart, and every list of the tool's reads them: the mark, the group, the recorder's children, the
+        # look before a recording.
+        name, _, value = self.mark.partition("=")
+        work = pathlib.Path("/a/work/directory")
+        threaded = subprocess.Popen(
+            [sys.executable, "-c", "import ctypes, threading, time\n"
+                                   "threading.Thread(target=time.sleep, args=(60,)).start()\n"
+                                   "ctypes.CDLL(None).pthread_exit(0)\n"],
+            env={"PATH": "/usr/bin:/bin", name: value, "HM_GAME_DIR": str(work / "games")}, start_new_session=True)
+        ended = subprocess.Popen(["/bin/sh", "-c", "exit 0"], env={"PATH": "/usr/bin:/bin", name: value, "HM_GAME_DIR": str(work / "games")},
+                                 start_new_session=True)
+        self.started += [threaded, ended]
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (self.state(threaded) == self.state(ended) == "Z"):
+            time.sleep(0.01)
+        self.assertEqual((self.state(threaded), self.state(ended)), ("Z", "Z"))
+        tasks = {process.pid: sorted(os.listdir(f"/proc/{process.pid}/task")) for process in (threaded, ended)}
+        self.assertEqual((len(tasks[threaded.pid]), tasks[ended.pid]), (2, [str(ended.pid)]))
+        # What the tool says of each.
+        self.assertEqual(sessions.there(threaded.pid)[1][0], "S")
+        self.assertIsNone(sessions.there(ended.pid))
+        self.assertIsNone(sessions.there(4194303))
+        self.assertIn(self.mark.encode(), sessions.environment_of(threaded.pid))
+        self.assertNotIn(self.mark.encode(), sessions.environment_of(ended.pid))
+        self.assertEqual(sessions.environment_of(4194303), [])
+        self.assertEqual(sessions.marked(self.mark), {threaded.pid})
+        self.assertEqual((sessions.group_processes(threaded.pid), sessions.group_processes(ended.pid)), ([threaded.pid], []))
+        self.assertEqual(sessions.on_the_game(work), {threaded.pid: pathlib.Path(sys.executable).name[:15]})
+        mine = sessions.children()
+        self.assertEqual((mine[threaded.pid], mine[ended.pid]), ("S", "Z"))
+        self.assertEqual(of_the_games_under(work), [threaded.pid])
+        # A sweep ends it: told to end, it ends, and the one that had ended is no process to count.
+        self.assertEqual(sessions.sweep(self.mark, None, 1.0, self.since), 1)
+        self.assertEqual(threaded.wait(5), -signal.SIGTERM)
+        self.assertIsNone(sessions.there(threaded.pid))
+
     def test_a_process_group_is_not_its_session(self):
         # The application's group is its process group. A process of its session that has a group of its own is
         # not of it: it is told by the mark, or comes to the recorder as an orphan.
@@ -6355,7 +7226,7 @@ class Guarding(unittest.TestCase):
 
         def end():
             with contextlib.suppress(OSError):
-                os.kill(child, signal.SIGKILL)
+                sessions.send(signal.SIGKILL, self.since, process=child)
             leader.stdout.close()
         self.addCleanup(end)
         fields = []
@@ -6437,7 +7308,56 @@ class Guarding(unittest.TestCase):
         os.kill(decoy.pid, signal.SIGTERM)
         self.assertFalse(self.untouched(decoy))
 
-    def test_nothing_is_left_when_two_looks_find_nothing(self):
+    def test_a_list_that_names_what_is_none_of_the_recordings_gets_it_no_signal(self):
+        # A list says where to look. The one function for signals reads of each process itself whether it is the
+        # recording's: by the mark in its environment, by the application's group, or because it descends from
+        # the process that signals. A list that names anything else, as one in a tool that a change has broken
+        # can, gets it no signal. Everything a test starts descends from the test, so here that reading is a
+        # stand-in's: nothing descends.
+        ours, stopped, running = self.start(), self.start(mark=False), self.start(mark=False)
+        os.kill(stopped.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and self.state(stopped) != "T":
+            time.sleep(0.01)
+        self.settle()
+
+        def at_first(*processes):
+            """A stand-in list that names these at its first three looks, each for as long as it is there."""
+            looks = []
+
+            def look(*_):
+                looks.append(1)
+                return {process.pid for process in processes if process.poll() is None} if len(looks) <= 3 else set()
+            return look
+
+        with unittest.mock.patch.object(sessions, "descends", return_value=False):
+            # A list by the mark that names two processes without it: the one that holds it is told to end.
+            with unittest.mock.patch.object(sessions, "marked", side_effect=at_first(ours, stopped, running)):
+                self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+            self.assertEqual(ours.wait(5), -signal.SIGTERM)
+            self.assertTrue(self.untouched(stopped))
+            self.assertIsNone(running.poll())
+            # A list of the application's group that names them. Such a list could go on naming them for as
+            # long as they are there: the sweep is over when nothing it told to end is left.
+            began = time.monotonic()
+            with unittest.mock.patch.object(sessions, "group_processes", return_value=[stopped.pid, running.pid]):
+                self.assertEqual(sessions.sweep(self.mark, 4194303, 0.3, self.since), 0)
+            self.assertLess(time.monotonic() - began, 5)
+            self.assertTrue(self.untouched(stopped))
+            self.assertIsNone(running.poll())
+            # A list of the recorder's children that names them: none is counted as one it had to end.
+            orphans = at_first(stopped, running)
+            with unittest.mock.patch.object(sessions, "children", side_effect=lambda: {process: "S" for process in orphans()}):
+                self.assertEqual(sessions.end_orphans(set(), 0.2, self.since), 0)
+            self.assertTrue(self.untouched(stopped))
+            self.assertIsNone(running.poll())
+            self.assertEqual(sessions.MADE, set())
+        # They take a signal when one is sent them: what descends from the process that signals is its own.
+        with unittest.mock.patch.object(sessions, "marked", side_effect=at_first(stopped, running)):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 2)
+        self.assertEqual((stopped.wait(5), running.wait(5)), (-signal.SIGTERM, -signal.SIGTERM))
+
+    def test_nothing_is_left_when_three_looks_in_a_row_find_nothing(self):
         # A process that is replacing its program has no environment for a moment, so a list made from
         # environments can miss it once. A sweep whose look finds nothing looks again, and ends what that finds.
         def missing_at(process, *misses):
@@ -6455,22 +7375,45 @@ class Guarding(unittest.TestCase):
         with unittest.mock.patch.object(sessions, "marked", side_effect=look):
             self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
         self.assertEqual(late.wait(5), -signal.SIGTERM)
-        # One that was found, is missed once and is there again, as one that refuses to end and starts another
-        # program: the look after the miss finds it, and the kill after the grace ends it.
+        # One that the first two looks miss: the third finds it.
+        later = self.start()
+        self.settle()
+        looks, look = missing_at(later, 1, 2)
+        with unittest.mock.patch.object(sessions, "marked", side_effect=look):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+        self.assertEqual(later.wait(5), -signal.SIGTERM)
+        # One that was found once is the recording's for as long as it is there, whatever a later look at its
+        # environment finds: here one that refuses to end and that no later list names, as a process that
+        # replaces its program again and again. The kill after the grace ends it.
         refusing = self.start("trap '' TERM INT HUP; exec sleep 60")
         self.settle()
-        looks, look = missing_at(refusing, 2)
+        looks, look = missing_at(refusing, *range(2, 400))
         with unittest.mock.patch.object(sessions, "marked", side_effect=look):
             self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
         self.assertEqual(refusing.wait(5), -signal.SIGKILL)
         self.assertGreater(len(looks), 3)
-        # With nothing there, it says so after two looks, the second a moment after the first.
+        # It is known by its number and by when it started. A process that has the number later and started at
+        # another moment is another process: it is not signalled for the number, and the sweep is over.
+        other = self.start("trap '' TERM INT HUP; exec sleep 60")
+        self.settle()
+        looks, look = missing_at(other, *range(2, 400))
+        really = sessions.started
+
+        def another(process):
+            return really(process) + (1 if looks[-1:] > [1] and process == other.pid else 0)
+        with unittest.mock.patch.object(sessions, "marked", side_effect=look), \
+                unittest.mock.patch.object(sessions, "started", side_effect=another):
+            self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 1)
+        self.assertEqual(looks, [1, 2, 3, 4])
+        self.assertIsNone(other.poll())
+        # With nothing there, it says so after three looks, each a moment after the one before.
+        self.assertEqual(sessions.LOOKS, 3)
         looks, look = missing_at(late)
         began = time.monotonic()
         with unittest.mock.patch.object(sessions, "marked", side_effect=look):
             self.assertEqual(sessions.sweep(self.mark, None, 0.3, self.since), 0)
-        self.assertEqual(looks, [1, 2])
-        self.assertGreaterEqual(time.monotonic() - began, sessions.LOOK_AGAIN)
+        self.assertEqual(looks, [1, 2, 3])
+        self.assertGreaterEqual(time.monotonic() - began, 2 * sessions.LOOK_AGAIN)
         # The look before a recording, for what an earlier one left: the same.
         for found, wanted, looked in (([{}, {7: "program"}], {7: "program"}, 2), ([{}, {}], {}, 2), ([{7: "program"}], {7: "program"}, 1)):
             with self.subTest(found=found), unittest.mock.patch.object(sessions, "on_the_game", side_effect=found) as look:
@@ -6486,7 +7429,7 @@ class Guarding(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and b"watch(" not in (program := pathlib.Path(f"/proc/{guard.process}/cmdline").read_bytes()):
             time.sleep(0.01)
-        self.assertIn(f"LOOK_AGAIN = {sessions.LOOK_AGAIN!r}\n".encode(), program)
+        self.assertIn(f"LOOK_AGAIN = {sessions.LOOK_AGAIN!r}\nLOOKS = {sessions.LOOKS!r}\n".encode(), program)
 
     def test_a_real_guard_leaves_what_is_older_than_itself_though_it_holds_the_mark(self):
         # The guard as a process, with its own word for when it started. A stand-in that holds the mark and was
@@ -6956,6 +7899,23 @@ class CommandLine(StandIn):
                               env=dict(os.environ, HM_GAME_DIR=str(self.work.resolve() / "games")))
         self.assertIn("status 0", done.stdout, done.stderr)
         self.assertIn("play/1: status 0", done.stdout)
+
+    def test_a_recorder_that_fails_in_a_way_it_did_not_foresee_says_so_in_one_line(self):
+        # Whatever a recording raises that is no refusal and no file's error comes to the entry point: a thread
+        # that cannot be started, for one. The recording here is a stand-in that raises, and starts nothing.
+        session = self.directory / "plain.yaml"
+        session.write_text(LAUNCH + "steps:\n  - exit: 1\n")
+        command = ("record", "--session", session, "--cli", "/bin/true", "--state", self.state, "--chapters", *self.chapters,
+                   "--work", self.directory / "another-work", "--out", self.directory / "out")
+        for error, status, said in ((RuntimeError("can't start new thread"), 70,
+                                     "session_comparison: an error this tool did not foresee: RuntimeError: can't start new thread. "
+                                     "Run it with --traceback before the command to see where\n"),
+                                    (RuntimeError("Symlink loop from '/a/work/games'"), 2, "holds a link that leads to itself: Symlink loop from"),
+                                    (ValueError("no signal is sent to 0"), 70, "an error this tool did not foresee: ValueError: no signal is sent to 0")):
+            with self.subTest(error=error), unittest.mock.patch.object(sessions, "record_once", side_effect=error):
+                code, out, err = self.run_tool(*command)
+                self.assertEqual((code, out, err.count("\n")), (status, "", 1), err)
+                self.assertIn(said, err)
 
     def test_schema_prints_what_a_session_file_may_hold(self):
         status, said, err = self.run_tool("schema")

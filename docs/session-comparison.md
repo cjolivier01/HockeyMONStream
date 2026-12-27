@@ -70,20 +70,26 @@ uses. Its first part says how a file is written, its second what it may
 say.
 
 ```text
-A session file is text in a small language. The language is a part of YAML: a reader of YAML reads from a
-session file what this tool reads. What YAML can write beyond it is refused, with its line and column.
+A session file is text in a small language. The language is a part of YAML: the YAML loader this tool is
+built on reads from a session file what this tool reads. What YAML can write beyond it is refused, with
+its line and column.
 
   The file    at most 65536 bytes of ASCII: the characters from the blank to the tilde, and line ends.
               No tab, no carriage return, no byte order mark. One document, with no `---`, no `...` and
               no directive. A `#` begins a comment where YAML has one.
-  A mapping   in block style, a key a line: `key: value`. A key is a plain word of this schema, once in
-              its mapping. No mapping in braces, no `<<`, no `?`.
-  A list      in block style, an item a line: `- item`. The two lists of words, `windows` and
-              `arguments`, may also stand in brackets: `[a, b]`.
+  A mapping   in block style, a key a line: `key: value`, the colon at once behind the key. A key is a
+              plain word of this schema, once in its mapping. No mapping in braces, no `<<`, no `? key`.
+  A list      in block style, an item a line: `- item`, the item on the line of its `-`. The two lists
+              of words, `windows` and `arguments`, may also stand in brackets on one line, `[a, b]`,
+              with no comma behind the last word.
+  A value     that is a string, a flag, seconds or a list in brackets begins on the line of its key.
   A string    plain, in single quotes or in double quotes, on one line. In single quotes a quote is
               written twice. In double quotes `\\` and `\"` are the only escapes. Plain, it is one that
-              YAML reads as a string: what YAML would read as a number, a flag, a time or nothing is
-              written in quotes. The description may also be one folded paragraph, `>-`.
+              YAML reads as a string, in its version 1.1 and in its version 1.2: what either would read
+              as a number, a flag, a time or nothing is written in quotes. The description may also be
+              one folded paragraph, `>-`.
+  A pattern   a regular expression of Python's, in printable ASCII, that names no character by `\u`,
+              `\U` or `\N`. One that Python's compiler refuses, or warns of, is refused.
   A flag      `true` or `false`, plain.
   Seconds     plain decimal digits, and a point with one to three digits more for a fraction: no sign,
               no exponent, no underscore, no other base, and no leading zero but a single `0`.
@@ -216,11 +222,16 @@ not. The test also holds each list by name, and each key with the forms it
 refuses.
 
 **A session file is written in a small language, and what YAML can write
-beyond it is refused.** The language is a part of YAML, so a file reads the
-same to any YAML reader. The tool does not ask a YAML loader for the file's
-value. It takes the parser's events one by one, and refuses the first that
-the language has no word for, with its line and column, before the event is
-followed, obeyed or built into anything:
+beyond it is refused.** The language is a part of YAML: the YAML loader the
+tool is built on, PyYAML's safe loader, reads from a session file what the
+tool reads. That loader reads YAML 1.1. What a reader of YAML 1.2 takes for
+a number and it takes for a string, `1e3` and `0o17`, is refused plain as
+what both take for a number is, so no file of the language reads one way to
+a reader of the one version and another way to a reader of the other. The
+tool does not ask a YAML loader for the file's value. It takes the parser's
+events one by one, and refuses the first that the language has no word for,
+with its line and column, before the event is followed, obeyed or built
+into anything:
 
 - an anchor, an alias and a merge key (`<<`). An alias is what lets a file
   of a few hundred bytes ask a loader for more memory than a machine has; a
@@ -230,37 +241,66 @@ followed, obeyed or built into anything:
 - a flag in another spelling (`yes`, `on`, `True`), and a number in another
   (`0300`, `0x12C`, `5:00`, `3_00`, `+300`, `.5`, `1e3`): a flag is `true`
   or `false`, and seconds are decimal digits with an optional fraction;
-- a plain string that YAML would read as something else than a string: it
-  is written in quotes, where it is the string it looks like;
+- a plain string that YAML would read as something else than a string, in
+  its version 1.1 or in its version 1.2: it is written in quotes, where it
+  is the string it looks like;
 - a mapping in braces, a list in brackets other than the two lists of
   words, a literal block, a value over more than one line other than the
   description's folded block, an escape in double quotes other than `\\`
   and `\"`;
+- a key written `? key`, with its value behind a colon on a line of its
+  own, and a key with a blank before its colon. The parser tells the reader
+  the same of `key: value` and of `? key`, so the reader looks at the
+  file's own text where the key stands, and refuses a key that does not
+  have its colon at once behind it;
+- a value on the line after its key, an item on the line after its `-`, a
+  list in brackets over more than one line, and a comma behind the last
+  word in brackets. YAML reads each as the form the schema names, and the
+  schema names one form;
 - a byte that is not printable ASCII or a line end: a tab, a carriage
   return, a byte order mark, a control character, a letter or a digit of
   another script.
 
 Everything has a bound: the file's length, how deep it nests, how many
-steps, rules, arguments and windows it has, how long a text is, and every
-number. A file is refused in one line, and no file ends the tool in a
-traceback. The hostile ones the test and the recordings below gave it, a
-megabyte, 65,000 brackets, nine levels of aliases, four thousand steps,
-each took the tool under a quarter of a second and under 33 MB, from its
-start to its one line. A generator of such files wrote 2,656, one for each
-place of a session file and each of these forms; the reader was given all
-of them ([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds
-one case of each kind.
+steps, rules, arguments and windows it has, how long a text is, what a
+pattern may name, and every number. A file is refused in one line, and no
+file ends the tool in a traceback. The hostile ones the test and the
+recordings below gave it, a megabyte, 65,000 brackets, nine levels of
+aliases, four thousand steps, each took the tool under a quarter of a
+second and under 33 MB, from its start to its one line. A generator of such
+files wrote 2,656, one for each place of a session file and each of these
+forms; the reader was given all of them
+([below](#the-recorder-itself-on-the-rtx-4090)), and the test holds one
+case of each kind.
+
+**One function compiles every pattern the tool is given**, a session's, a
+recording's and the table's, and what it does not take is refused in one
+line. A pattern is printable ASCII of at most 500 characters. It names no
+character by `\u`, `\U` or `\N`: the application's records are ASCII, and
+a class of characters as wide as Unicode is what makes a short pattern take
+long to compile. Without that bound, 129 patterns of 500 characters with
+such classes hold the reader for 11.5 seconds; with it each is refused
+where it stands, in a tenth of a second. Whatever Python's compiler raises of a pattern is a refusal, by
+the error's name: a text that is no expression, a repetition too large for
+the compiler (`a{99999999999999999999}`, which is an `OverflowError` and no
+error of the expression's kind), groups nested too deep. What the compiler
+only warns of is refused too. Of the files made to take the reader long
+within these bounds, 125 to 154 patterns in 64 KiB of ten kinds, the
+slowest took 0.55 seconds from the tool's start to its one line: the widest
+class a pattern may still name, `[\0-\xff]`, 54 times a pattern, under
+`(?i)`.
 
 Four places are free text, and each can do one thing only. Each takes
 printable ASCII within its length:
 
 - `description` changes nothing.
-- A `wait`'s pattern and a line rule's `match` are regular expressions. A
-  pattern reads lines; it can make the recorder wait, or keep a line, and
-  nothing else. One that backtracks without end on a line holds the tool
-  for as long, a wait's deadline and a signal to the recorder included:
-  such a recorder is ended by SIGKILL, and its guard then ends the
-  application.
+- A `wait`'s pattern and a line rule's `match` are regular expressions,
+  compiled when the file is read. A pattern reads lines; it can make the
+  recorder wait, or keep a line, and nothing else. How long a pattern takes
+  to compile has the bound above. How long it takes to read a line has
+  none: one that backtracks without end on a line holds the tool for as
+  long, a wait's deadline and a signal to the recorder included. Such a
+  recorder is ended by SIGKILL, and its guard then ends the application.
 - `why` changes nothing.
 
 **A kind is as narrow as what the application takes for it.** A number has
@@ -483,10 +523,16 @@ differs from the next by what a first launch makes there. What a run adds to
 its home is listed in the recording two levels deep, `home` in the form's
 `left` section, and compared: on both hosts the sessions left nothing
 there. The recorder makes no launch of its own to prepare a home, and it
-does not set the marker of a managed runtime (`HSTREAM_JOB_MANAGED_RUNTIME`)
-to keep the application from making its first-run files: that marker also
-changes how the launcher forwards arguments and which preferences are read,
-and the sessions are of an ordinary launch.
+does not set the marker of a managed runtime
+(`HSTREAM_JOB_MANAGED_RUNTIME`). In the application the marker does two
+things. It keeps a reader of the account's preferences from making a
+missing first-run file (`common/UserConfig.cpp`), which no reader comes to
+under the recorder's snapshot of the user configuration: the snapshot is
+returned first. And it lets a load's private copy of the stitching
+artifacts go nowhere but under the runtime cache, where an ordinary launch
+may also use `TMPDIR` and `/var/tmp` (`stitching/LoadSnapshotScratch.cpp`).
+In the installed launcher script it forwards the arguments as they are.
+The sessions are of an ordinary launch of the binary, and set none of it.
 
 What a scratch directory keeps from one recording to the next is what an
 installation keeps: the registry of plugins, the staged libraries, CUDA's
@@ -497,11 +543,18 @@ the same, as [Recording](#recording) says.
 Under `strace -f -e trace=file`, with the tool and the recordings outside
 the account's home, `version` and `bounded-run` on the RTX 4090 made,
 removed, renamed, changed or opened for writing no path under the account's
-home, the recorder and everything it started together. What they read there
-were the two seeds that lay there, the state and the chapters, and the
-directories on the way to them. The models and the engines came from seeds
-outside the home. The driver looked for its application profiles under the
-application's own home, and CUDA made its cache in `SCRATCH/cuda-cache`.
+home, the recorder and everything it started together. What the application
+read there were the two seeds that lay there, the state and the chapters,
+and the directories on the way to them. The models and the engines came
+from seeds outside the home. The driver looked for its application profiles
+under the application's own home, and CUDA made its cache in
+`SCRATCH/cuda-cache`. The recorder itself is a Python program, and for
+these traces it was started as `python3 -s scripts/session_comparison.py`,
+without the account's user site. Started without `-s`, its interpreter
+looks for that site under the home, `~/.local/lib/pythonX.Y/site-packages`,
+as it does for any Python program of the account: seventeen file calls in
+a trace. A `yaml` module or a `.pth` file there is then the recorder's own,
+and nothing of the application's.
 
 ### How the application is ended
 
@@ -546,12 +599,15 @@ code, so two things act for it:
   whose environment holds the recording's own mark, which the application
   is given and what it starts inherits with its environment. Each is let
   run, in case it was stopped, and told to end; what is left after the
-  grace, five seconds at most, is killed. Then the guard goes: when two
-  looks, a twentieth of a second apart, find nothing. One look is not
-  enough, because a process that is replacing its program has no
-  environment for a moment, some tens of microseconds, and so no mark. A
-  guard that dies before its recorder takes nothing with it: the recorder
-  goes on, ends its application itself and writes the recording.
+  grace, five seconds at most, is killed. Then the guard goes: when three
+  looks in a row, each a twentieth of a second after the one before, find
+  nothing. One look is not enough, because a process that is replacing its
+  program has no environment for a moment, some tens of microseconds, and
+  so no mark. A process that a look found is the recording's for as long as
+  it is there, whatever a later look at its environment finds: the guard
+  knows it by its number and by when it started, which no other process
+  shares. A guard that dies before its recorder takes nothing with it: the
+  recorder goes on, ends its application itself and writes the recording.
 
 **A guard signals a process only if it holds the recording's mark or is in
 the application's process group, and started no earlier than the guard
@@ -567,6 +623,55 @@ case gives the sweep a list that names a process older than the guard, and
 one that holds the mark in earnest and is older, and each is left as it
 was: not let run, not told to end, not killed.
 
+**A process is there until it has ended, and its tasks say whether it
+has.** A process that has ended and waits for its parent reads `Z` in
+`/proc`, has no environment, and takes no signal: no list holds it. A
+process whose first thread has ended while another runs reads the same
+under its own number, and is none of that: it runs, holds what it holds,
+and takes signals. Its tasks tell the two apart, and every list the tool
+makes reads them: the mark, the group, the recorder's children and the look
+before a recording. So such a process is signalled with its group and by
+its mark, and is counted among what the application left.
+
+**Every signal leaves the tool through one function, and a list only says
+where to look.** The interrupt and the kill of the application's process
+group, a session's `signal` step, the guard's sweep, the ending of orphans
+and the kill of a guard that does not go are each a call of it, and nothing
+else in the tool sends a signal: the test reads the tool's own text for
+that. Whether a target may be signalled, the function reads of the target
+itself. It sends nothing unless all of this holds:
+
+- the target is one whole number of 2 or more. As a group 0 is the caller's
+  own, 1 is the first process, -1 is every process the account may signal,
+  and another negative number is a group;
+- it is not the tool's own process, its group, its session, its parent or
+  its parent's group;
+- a process started no earlier than the recording's guard, by the kernel's
+  word, and so did every process of a group;
+- a group is the application's of a recording that is running: the one the
+  recorder made, and the one a guard was told;
+- a process is the recording's by one of three things that can be read of
+  it: it descends from the process that signals, as what a recorder started
+  and what the kernel handed it as an orphan does; or its process group is
+  the application's; or its environment holds the recording's mark, whole.
+
+The first four are errors of the tool's own where they do not hold, raised
+before a signal is sent. A process that shows none of the last three is
+sent nothing, and that is no error: a list can name a process that is
+replacing its program at that moment. So both bounds hold twice, where a
+list is made and again where a signal leaves, and a list that names
+anything else gets it no signal. A group's number alone is not enough
+either: a number that is not that of the application this recorder started
+is refused.
+
+**A recording's mark is the tool's own making**:
+`SESSION_COMPARISON_RECORDING=N.T`, with the recorder's process number for
+N, one to seven digits, and the time in nanoseconds for T, nineteen digits.
+The list by the mark, the sweep and the guard take nothing else for a mark.
+The empty text is in every environment, so a list by it would name every
+process: it is refused before a list is made, and so is a name alone and a
+value of any other form.
+
 What a killed recorder leaves:
 
 - The recording has an `output.log` and no `recording.json`. `compare` reads
@@ -578,33 +683,88 @@ What a killed recorder leaves:
   second after the recorder's SIGKILL no process ran on the private game
   and none of the recorder's held the device.
 
-Two cases are left. A recorder that is killed together with its guard, as
-by a kill of everything a caller started: what the kernel's signal does not
-end then stays, and still holds its claim. And a process that the
-application started in a session of its own with an environment of its own:
-it holds neither the recording's mark nor the application's group. A
-recorder that ends by itself or is told to end ends it, as an orphan that
-came to it. A guard after a recorder that was killed outright does not find
-it.
+Three shapes are left, and the application has shown none of them:
+
+- A recorder that is killed together with its guard, as by a kill of
+  everything a caller started: what the kernel's signal does not end then
+  stays, and still holds its claim.
+- A process that the application started in a session of its own with an
+  environment of its own, as `env -i setsid` starts one: it holds neither
+  the recording's mark nor the application's group. A recorder that ends by
+  itself or is told to end ends it, as an orphan that came to it. A guard
+  after a recorder that was killed outright does not find it, and neither
+  does the look before the next recording.
+- A process in a session of its own that holds the mark and replaces its
+  program again and again without end. While a program is being replaced
+  the process has no environment to read, and one look by the mark misses
+  such a process in a quarter to a third of its looks: 749 and 915 of 3,000
+  in two measurements. It outlived 21 of 400 sweeps that gave up after two
+  looks. With three looks, and with what a look found once pursued by its
+  number, it outlived 8 of 1,000. In the application's process group such a
+  process is found by the group, whatever its environment reads.
 
 **The next recording says what it found, and does not record beside it.**
 Before it touches the private game, the recorder looks for processes of an
 earlier recording that still run on that game: those whose environment
 names this scratch directory's game root, as the application's does and
 that of everything the application starts. A look that finds none is made
-once more a moment later, for the reason the guard looks twice. It refuses
+once more a moment later, for the reason the guard looks again. It refuses
 to record while one is there, and names each by its number, its program
 and whether it is stopped; they are ended by their numbers. With none
 there, a claim that an earlier run left in the private game goes as the
 state is restored, and the recorder says on its standard error that it
 found one.
 
-The test holds itself to the same. A case that fails ends what it started
-before its directory goes, and every case has a guard of the tool's own on
-its private game, for a test that is itself killed and runs no cleanup. A
-test of an earlier round that was killed after it had killed a recorder
-left three stand-in applications running for hours; the test now kills
-itself at that moment, in a case, and finds nothing left.
+**The recorder's last steps do not rest on the recording's own files.**
+When a session is over, or an error ends it, the recorder ends the
+application's group, takes the application's status, ends what came to it
+as an orphan, finishes the output's files, closes its pipes and tells the
+guard, one step after the other and each whatever the one before came to.
+An `output.log` that cannot be opened and a line of the timeline that
+cannot be written, as on a full disk, are told when all of that is done:
+one line, and the status of a file that cannot be written. The guard is
+told that the recording is over only when the recorder has ended the
+application's group and what the application left. Where one of the two
+did not come to its end, the guard's pipe closes without the word, as a
+dead recorder's does, and the guard ends what is left.
+
+**The test's cases that end processes run only in a process namespace of
+their own.** The recorder, its guard and a sweep end processes by lists the
+tool makes from `/proc`. In a tool that a change has broken, such a list
+can name any process the account has on the machine: under
+`bazel test //...` those are the other tests of the same run. So the test
+looks where it is. In the machine's first process namespace it skips every
+case that starts a recorder, a guard or a sweep, 141 of its 384 cases, and
+says so in a line that names the two commands below.
+What it runs there starts no process that it signals: the reader of
+session files, the table, the normal form, each rule, the comparison, the
+kept recordings, `keep`, the entry point, and the one function for signals
+with what it refuses and with the signal that is delivered to nobody. In a
+process namespace of its own, where `/proc` holds the test and what it
+started and nothing else, it runs every case:
+
+```sh
+bwrap --unshare-pid --dev-bind / / --proc /proc python3 scripts/session_comparison_test.py
+sudo unshare --pid --fork --mount-proc sudo -u "$USER" python3 scripts/session_comparison_test.py
+```
+
+The second is for a system that lets an account make no namespace: root
+makes it, and the test runs in it as the account.
+
+`bazel test //scripts:session_comparison_test` runs every case where
+Bazel's sandbox gives a test a process namespace. On the three hosts this
+test was run on it gives none, so there Bazel runs the cases that end no
+process and skips the rest, and the whole test is run by one of the two
+commands.
+
+The test holds itself to what it asks of the tool. A case that fails ends
+what it started before its directory goes: what runs in the case's
+directory or on its games and is no older than the case, each through the
+tool's one function for signals. Beside every such case runs a watch of the
+test's own, a process that does the same when the test itself is killed
+and runs no cleanup. A test that is killed just after it has killed a
+recorder and the recorder's guard would leave a hung application for good:
+a case kills the test at that moment, and finds nothing left.
 
 The signals that are noted are the seven a person, a shell, a terminal, a
 scheduler or a timer sends: TERM, HUP, INT, QUIT, USR1, USR2 and ALRM. Any
@@ -746,8 +906,9 @@ Each recording is a directory `RECORDINGS/SESSION/N`:
 | --- | --- |
 | 0 | Every session ran to its end |
 | 3 | A session did not run to its end. The line says so |
-| 2 | The tool refused: a session file, a scratch directory, a seed, a claimed fixture, a path that is not there, a program that cannot be started, a process that an earlier recording left running on the private game, a run that changed the fixture or a seed. What it says is one line |
+| 2 | The tool refused: a session file, a scratch directory, a seed, a claimed fixture, a path that is not there, a program that cannot be started, a process that an earlier recording left running on the private game, a run that changed the fixture or a seed, a file of the recording that could not be written. What it says is one line |
 | 128 plus a signal's number | The recorder was told to end |
+| 70 | The tool met an error of its own that it did not foresee. It says so in one line, and prints where with `--traceback` before the command |
 
 ## The normal form
 
@@ -1069,10 +1230,14 @@ such recording of that session. The last line counts what was read:
 | 0 | Every recording ran to its session's end, and all of a session's are equal |
 | 3 | The recordings that ran to their end are equal, and one or more were set aside. With a base and a head, each of a head's is a known failure or ended as a base recording of the comparison did |
 | 1 | Different: two recordings that ran to their end differ; a head's recording stopped in a way of its own; a side has no recording of a session that ran to its end; or one side did not record a session |
-| 2 | A recording cannot be read or is not a recording by its shape, its two files do not agree, it holds what the table does not classify, it names no session file, or a session's recordings were made under more than one session file or by recorders of two formats |
+| 2 | A recording cannot be read or is not a recording by its shape, its two files do not agree, a pattern it names does not compile, it holds what the table does not classify, it names no session file, or a session's recordings were made under more than one session file or by recorders of two formats |
+| 70 | The tool met an error of its own that it did not foresee. It says so in one line, and prints where with `--traceback` before the command |
 
-Where two hold, the later in this list is the status: 2 before 1 before 3.
-So 3 says "equal but for the recordings set aside", and never "different".
+Where two of the first four hold, the later in this list is the status: 2
+before 1 before 3. So 3 says "equal but for the recordings set aside", and
+never "different". Status 1 is a difference and nothing else: a recording
+that cannot be read and an error of the tool's own each have a status of
+their own.
 
 **One session file and one recorder make every recording that is
 compared.** Each recording names the session file that made it, by the
@@ -1263,7 +1428,7 @@ It holds, between two builds:
   whatever name, but for the one that comes and goes and the plugin
   scanner's two lines; what CUDA, TensorRT and the SDK's libraries report
   as an error or a warning; and what a crash, a sanitizer or a helper's
-  interpreter prints.
+  interpreter prints. Each where it begins its line, as below.
 
 It cannot see the things below. Where a unit can show one of them another
 way, the item says how.
@@ -1309,6 +1474,13 @@ way, the item says how.
 - **A line no rule keeps.** It is not compared. `compare` lists the ones
   that every recording of one side prints and no recording of the other,
   and the unit explains each.
+- **What does not begin its line.** A rule is written for a line from its
+  first sign. A complaint, an error or a warning that stands behind a blank
+  or a tab, or behind text that another thread wrote without a line end, is
+  a line no rule keeps, and so is a record behind such text: it is not
+  compared, and is listed as above. A record behind blanks alone is a line
+  the table does not classify, which is status 2. The application frames
+  each of its records with a line end before it.
 - **How often the one complaint that comes and goes comes.**
   `gst_segment_clip: assertion 'segment->format == format' failed` is
   dropped by name, at every seek or at none. `compare` lists it when every
@@ -1341,18 +1513,35 @@ way, the item says how.
   not name it either: that look goes by the game's root in the environment.
   No case has such a helper; the stand-in's helper without the
   application's environment stays in the application's group.
-- **Whether a process that started while a recording ran is the
-  recording's.** What the guard's sweep signals, and what the recorder
-  signals where it ends the orphans the application left, is on a list and
-  no older than the guard. A process that was there before the recording is
-  held out there by its age, whatever the list says. One of the same
-  account that started while the recording ran is held out by the list
-  alone: by the mark in its environment, its process group or its parent.
+- **What a killed recorder leaves of a process in a session of its own that
+  replaces its program without end.** One look by the mark misses it in a
+  quarter to a third of its looks, and it outlived 8 of 1,000 sweeps of
+  three looks, as [above](#how-the-application-is-ended).
+- **A process whose environment cannot be read.** A list by the mark and
+  the look before a recording read each process's environment. One that the
+  account may not read, as that of a program that changed its account or
+  said that it is not to be dumped, holds no mark for them. In the
+  application's group it is ended with the group.
+- **What a change of the one function for signals can do.** What the
+  guard's sweep signals, and what the recorder signals where it ends the
+  orphans the application left, is on a list, is no older than the guard,
+  and is the recording's by what the function for signals reads of it. A
+  wrong list alone gets nothing else a signal. What reads a process for the
+  list and for the function alike, its environment, its state and when it
+  started, is one piece of code for both, and the function itself is where
+  the two calls that signal are: a wrong change there can signal a process
+  of the same account that started while the recording ran, and a change of
+  what the two calls are given can signal anything the account may. That is
+  why the test's cases that end processes run in a process namespace of
+  their own, and why the function is short.
 - **A group that is signalled by its number.** The recorder's own interrupt
   and kill of the application's process group, and a session's `signal`
-  step, go to the kernel by the group's number, which is the number of the
-  process the recorder started, and ask no age: there the number is the
-  only bound.
+  step, go to the kernel by the group's number. The number is that of the
+  application the recorder started, and no process of the group is older
+  than the guard: the one function for signals refuses any other. A process
+  that joined the group since is signalled with it; only what the
+  application started can join it, because the group is in a session the
+  recorder made for the application alone.
 - **A first picture after a switch of channels, on the RTX 4090.** There the
   renderer of the channel a command switches to fails every time under the
   recorder's windows, so a recording holds `activated`, the branch's caps
@@ -1394,9 +1583,13 @@ way, the item says how.
   there. `desktop-stitched` and `desktop-camera` compared equal under each
   of the four edits that were recorded with a window, so no edit has yet
   been caught by either of the two.
-- **The recorder as it is has run under a window on the Jetson only**: two
-  recordings of `desktop-play` in round 4. The recorder of round 3 made
-  four there, of the three desktop sessions.
+- **No recorder since round 4's has run under a window, and that one on
+  the Jetson only**: two recordings of `desktop-play`. The recorder of
+  round 3 made four there, of the three desktop sessions. What round 5
+  changed in the recorder is how it signals, how long a sweep looks, the
+  order of its last steps and one word more in `recording.json`; the
+  recorder as it is has recorded `keys` on the RTX 4090, and no session
+  with a window.
 - **Units 13, 15, 17 and 18 record the desktop sessions.** Each of them
   records its base under a window first, on a host with a desktop session,
   with the recorder as it is, and compares base against base before it
@@ -1428,7 +1621,9 @@ on both hosts: rounds 1 and 2 were recorded on December 25, 2026, and
 round 3 on December 26, between 09:00 and 10:34 UTC. Round 4 was recorded
 on December 26 between 15:20 and 15:49 UTC, and its four later recordings
 of `keys` at 18:33 and 19:54 UTC: on the RTX 4090 of master `f2235f946`,
-and on the Jetson of the build of the earlier rounds. Every
+and on the Jetson of the build of the earlier rounds. Round 5's two
+recordings of `keys`, by the recorder as it is, were made on the RTX 4090
+with round 4's build on December 27 at 03:47 UTC. Every
 comparison here was computed again with the table and the tool as they
 are: the 59 of rounds 1 to 3 say what they said, but for one that the tool
 no longer makes, as below.
@@ -1478,9 +1673,10 @@ where its first recording is the first launch: the two are equal, and equal
 to the second of the first directory. Status 1 for the 26, and 0 for
 `low-memory` with the seed whole. No recording of the round left anything
 in its home, and none changed what it was given. `keys` was recorded
-twice more at that build after the guard was held to its own age, and
-twice more with the tool as it is: each two are equal to each other and to
-the two above.
+twice more at that build after the guard was held to its own age, twice
+more with the tool as it was at the round's end, and in round 5 twice more
+with the tool as it is: each two are equal to each other and to the two
+above.
 
 **A new scratch directory (round 3).** Two directories that the recorder made new,
 with the engine cache of the others: `seek` twice and then `keys` in the
@@ -1501,7 +1697,7 @@ unit means to make looks like: the unit states it and explains it. The
 other two are equal to the base's. The recordings kept beside the test are
 the base's.
 
-The recorder changed seven times over the two days. Which recorder made
+The recorder changed eight times over the three days. Which recorder made
 what:
 
 | Recorder | What changed | What it recorded |
@@ -1513,7 +1709,8 @@ what:
 | The fifth | It starts the application with the interrupt and the quit signal as they are by default | 65: five of each of the thirteen sessions without a window |
 | The sixth | It names the game itself and takes a session's arguments from a list; it notes a signal and ends its application before it ends; it reads the fixture after the run, what a run left beside the state and in its directories | Round 2's 50 on the RTX 4090 and 21 on the Jetson, 26 with edit i, 24 with edits a, c, d and g again, and the recorder's own demonstrations of that round below |
 | The seventh | It reads what a session sends as one key or one command and writes it in one spelling; it notes three more signals, looks inside an idle, and names a step it cannot do; it refuses to record beside a process an earlier recording left and says a claim it found | Round 3's 50 and the 5 in two new directories on the RTX 4090, 21 with the edits a and c to i again, 9 on the Jetson, and that round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in it afterwards is how it looks for a leftover process, reads a process's stat line and finds a key given twice, what a refusal says, and three lines of the text `schema` prints, none of which is in a recording |
-| The eighth, as it is now | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, that nothing older than a recording's guard is signalled and nothing is said to be left on one look, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording. Four more of `keys` on the RTX 4090 were made afterwards, two after the guard was held to its own age and two by the tool as it is |
+| The eighth | It gives the application a home of its own and a cache for CUDA's kernels, takes the models and the engines as seeds and lists them, copies the two files of the tool's that the application reads, and gives each recording a guard. It reads a session file as a small language. Its recordings are of a third format | Round 4's: 28 of the base and 4 with the edits c and e on the RTX 4090, 8 on the Jetson, 2 under a trace, and the round's demonstrations below. These were recorded by the recorder as it was when the round's recordings began; what changed in the tool afterwards is that a recording goes on when its guard is gone, that nothing older than a recording's guard is signalled and nothing is said to be left on one look, how `compare` and `keep` take recordings of two formats and of another shape, and what is said of a path that is not there, none of which is in a recording. Four more of `keys` on the RTX 4090 were made afterwards, two after the guard was held to its own age and two by the tool as it was at the round's end |
+| The ninth, as it is now | Every signal it sends leaves it through one function, which reads of its target that it is the recording's; a sweep makes three looks and pursues what it told to end; a process whose first thread has ended is there; the last steps of a recording are taken each whatever the one before came to; `recording.json` says whether the recorder was handed the orphans of what it started. A session file's language has five forms fewer, and one function compiles every pattern | Round 5's: two of `keys` on the RTX 4090, equal to round 4's six, and the round's demonstration below |
 
 No change touches what a recording that ran to its session's end holds of
 the application: its output byte for byte, and each step's outcome. The
@@ -1579,7 +1776,7 @@ failure. All 21 recordings of the edited builds but d's two ran to their
 session's end. b needs a window, and its recordings are round 1's.
 
 **In round 4, c and e were recorded again** at master `f2235f946`, each as
-one edit of that master's `PipelineApp.cpp`, with the recorder as it is:
+one edit of that master's `PipelineApp.cpp`, with that round's recorder:
 two recordings of c in `keys` and two of e in `bounded-run`. Against the
 base's two of each session: c differs, the refused seek's reason `only
 base` and `only head` at the same line, and e differs, 300 pictures against
@@ -1638,7 +1835,7 @@ not, one for each place of a file and each thing that does not belong
 there. The reader of round 3 read 214 of the 2,564: a merge key, aliases,
 other spellings of a flag and a number, tags, a byte order mark, and texts
 of a megabyte. The reader as it is was given all 2,656, and the slowest
-took it 0.027 s:
+took it 0.017 s:
 
 | The generator expects | Files | Read | Refused |
 | --- | --- | --- | --- |
@@ -1660,6 +1857,20 @@ bytes was read by the reader of round 3 after 6.4 seconds and 364 MB, and
 one of 662 bytes held it for 157 seconds and ended in a memory error. Each
 is refused at its first anchor now, in a tenth of a second.
 
+**A second generator (round 5).** It wrote 1,080 files inside the language,
+in every way the schema's words leave a writer, and each is read as
+PyYAML's safe loader reads it. And it wrote 36,023 files outside it, each a
+file of the first kind with one thing at one place that the language does
+not have: every one is refused, 35,951 in one line with a line and a column
+and 72 for their length. The reader of round 4 read 240 of them, the ones
+that write a key as `? key`. Of 881 more files, written in the five forms
+YAML reads as the schema's (a blank before a key's colon, a value on the
+line after its key, a `-` alone above its item, brackets over lines, a
+comma behind the last word), 880 are refused; the one that is read was to
+have its brackets over two lines and has one word in them. And 2,640 files
+with a plain word that one version of YAML reads as a number are refused.
+The slowest of them all took the reader 0.024 s.
+
 **What the application touches (round 4).** `version` and `bounded-run`,
 each under `strace -f -e trace=file` around the recorder and everything it
 started, with the tool, the scratch directory and the recordings outside
@@ -1670,18 +1881,20 @@ directory on the way to them. The application's own home held the driver's
 lookups for its profiles, and CUDA's cache was made in the scratch
 directory.
 
-**A recorder killed outright, with the real application (round 4).** The
-recorder of `keys`, a desktop launch, was killed by SIGKILL once the run
-played, three times: before the guard was held to its own age, after, and
-with the tool as it is, which is what follows. Before: one process on the
-private game, and 7,084 MiB of the device in use. Half a second after, and
-at each look over ten seconds: no process on the private game, and the
-device at 130 MiB, where it had 132 before the recorder. The recording's
-directory held `output.log` and `timeline.log`. The claim's file was still
-in the private game. The next recording in that scratch directory said
-that it found the claim of an earlier run, and ran to its session's end.
-The two earlier times were the same: 6,946 and 7,098 MiB before, and no
-process on the game half a second after.
+**A recorder killed outright, with the real application (rounds 4 and
+5).** The recorder of `keys`, a desktop launch, was killed by SIGKILL once
+the run played, four times: in round 4 before the guard was held to its own
+age, after, and with the tool of that round's end; and in round 5 with the
+tool as it is, which is what follows. Before: one process on the private
+game, and 7,094 MiB of the device in use, 6,946 of them the application's
+and no other program's. A quarter of a second after, and at each look over
+ten seconds: no process on the private game, and the device at 140 MiB,
+where it had 142 before the recorder. The recording's directory held
+`output.log` and `timeline.log`. The claim's file was still in the private
+game. The next recording in that scratch directory said that it found the
+claim of an earlier run, and ran to its session's end. The three earlier
+times were the same: 6,946, 7,098 and 7,084 MiB before, and no process on
+the game half a second after.
 
 **A recorder told to end, with the real application.** A session whose last
 wait never comes. The recorder was signalled mid-session by SIGTERM, SIGHUP
@@ -1714,12 +1927,14 @@ their session's end and are equal to their session's first. The third of
 stopped the application and wrote the recording with the signal's name, the
 wait it was in and the four steps after it not reached.
 
-**Round 3**, the recorder and the sessions as they are, under the Jetson's
-own display: two recordings each of `keys`, `seek` and `desktop-play`, and
-one each of `mute`, `desktop-stitched` and `desktop-camera`. All 9 ran to
-their session's end, and each is equal to its session's first. They are the
-first recordings of the three desktop sessions by the recorder as it is,
-and the Jetson's first of `keys` with its seek to five minutes in. Their
+**Round 3**, that round's recorder and the sessions as they are, under the
+Jetson's own display: two recordings each of `keys`, `seek` and
+`desktop-play`, and one each of `mute`, `desktop-stitched` and
+`desktop-camera`. All 9 ran to their session's end, and each is equal to
+its session's first. They are the first recordings of the three desktop
+sessions by a recorder that reads what a session sends as one key or one
+command, and the Jetson's first of `keys` with its seek to five minutes
+in. Their
 normal forms are round 2's in five of the six sessions, and in `keys` but
 for the one step whose number changed. Their 24 progress records came 0.28
 to 0.65 s past the landing where the run had no speed yet and 1.08 to 1.20 s
@@ -1728,7 +1943,7 @@ count, which were counted before these. The other seven sessions the Jetson
 runs were not recorded there in round 3: the recorder writes them the bytes
 it wrote in round 2.
 
-**Round 4**, the recorder as it is, with the build of the earlier rounds:
+**Round 4**, that round's recorder, with the build of the earlier rounds:
 two recordings each of `keys`, `seek` and `desktop-play` in a scratch
 directory made new, `desktop-play` under the Jetson's own display with the
 copy of its authority file. All 6 ran to their session's end. `seek` and

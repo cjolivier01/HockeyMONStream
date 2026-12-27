@@ -34,6 +34,7 @@ lets a program onto that display. When a session ends, the recorder ends the app
 what the application left in a session of its own. A recorder that is killed outright leaves a guard, a
 process of its own that outlives it for a moment and ends everything the recording started. The guard, and
 the recorder where it ends what the application left, signal no process that started before the guard did.
+Every signal the tool sends leaves it through one function, `send`, which refuses what can be no recording's.
 
 `compare` reads recordings, one directory or two, and compares every recording of a session with that
 session's first, in the normal form: the session as it was launched; what each step came to; how the
@@ -51,6 +52,9 @@ side prints: those no rule matches and those a rule drops.
 replaced: the account, the host, the directories of the run, the seeds' and the application's home, and the
 GPU's identifier. It refuses a recording in which something of its list is left, and one of this recorder
 that names a home other than the application's own.
+
+Whatever it was asked for, the tool says what it refuses in one line. An error of its own that it did not
+foresee is one line too, with exit status 70; `--traceback` before the command prints where it was met.
 
 Offline tooling. Nothing here enters playback or calibration.
 """
@@ -76,6 +80,8 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
+import warnings
 
 import yaml
 
@@ -102,10 +108,18 @@ AUTHORITY = "XAUTHORITY"
 # The variable by which a recording's own processes are told: the application gets it, with a value of this
 # recording alone, and everything the application starts inherits it.
 MARK = "SESSION_COMPARISON_RECORDING"
-# The seconds after which a look that found no process of a recording is made again. A process that is
-# replacing its program has neither an environment nor a command line for a moment, some tens of microseconds,
-# so one look that finds nothing does not say that nothing is there.
+# A recording's mark, whole: the variable, and a value of the recorder's making. The value is the recorder's
+# process number, one to seven digits, a point, and the time in nanoseconds, nineteen digits. Nothing else is a
+# mark: what lists a recording's processes by their environment, and the guard, refuse any other text.
+MARK_FORM = MARK + r"=[1-9][0-9]{0,6}\.[1-9][0-9]{18}"
+# The seconds after which a look that found no process of a recording is made again, and how many looks in a
+# row have to find nothing before nothing is there. A process that is replacing its program has neither an
+# environment nor a command line for a moment, some tens of microseconds, so one look that finds nothing does
+# not say that nothing is there.
 LOOK_AGAIN = 0.05
+LOOKS = 3
+# The status with which the tool ends when it met an error it did not foresee: it says so in one line.
+UNFORESEEN = 70
 # What a session may set in the application's environment: the launch preferences the desktop exports to its
 # runner, each a flag or a list of layer names. Where the game, the output, the settings, the caches and the
 # home are is the recorder's to say, so a session that names anything else is refused before anything starts.
@@ -289,6 +303,43 @@ def clipped(value, most=60):
     return shown if len(shown) <= most else shown[:most] + "..."
 
 
+# What a pattern may not hold: an escape that names a character by a number above 255 or by its name. The
+# lines a pattern is for are the application's records, which are ASCII, and a class of characters as wide as
+# Unicode is what makes a short pattern take long to compile.
+WIDE_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\[uUN]")
+
+
+def compiled(pattern, where, written=None):
+    """A pattern this tool was given, compiled; one it does not take is refused in one line.
+
+    Every pattern of a session file, of a recording and of the table is compiled here and nowhere else.
+    `written` is the text as its file has it, where `pattern` is that text with a rule's `{kind}` filled in. A
+    pattern is printable ASCII of at most `LONGEST["pattern"]` characters, and names no character by a number
+    above 255 or by its name. Whatever the compiler raises of it is a refusal, by the error's name: a text
+    that is no expression, a repetition too large for the compiler, groups nested too deep. What the compiler
+    only warns of is refused as well.
+    """
+    written = pattern if written is None else written
+    if not isinstance(written, str) or not isinstance(pattern, str):
+        raise Refused(f"{where}: a pattern is a text")
+    if len(written) > LONGEST["pattern"]:
+        raise Refused(f"{where}: a pattern has at most {LONGEST['pattern']} characters, and this one has {len(written)}")
+    if not all(" " <= character <= "~" for character in written):
+        raise Refused(f"{where}: a pattern is printable ASCII, and {clipped(written)} is not")
+    if WIDE_ESCAPE.search(written):
+        raise Refused(f"{where}: the pattern {clipped(written)} names a character by `\\u`, `\\U` or `\\N`. A pattern "
+                      "names a character by itself, or by a number of at most 255 as `\\xHH`")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            return re.compile(pattern)
+    except Exception as error:  # pylint: disable=broad-except
+        # The compiler's own error for a text that is no expression is told by what it says; any other by its name too.
+        said = " ".join(str(error).split())
+        named = "" if isinstance(error, re.error) else type(error).__name__ + (": " if said else "")
+        raise Refused(f"{where}: the pattern {clipped(written)} does not compile: {named}{said}") from None
+
+
 def of_kind(pattern, value):
     """Whether a value is of a kind, whole and in ASCII: a digit is one of the ten, a letter one of the fifty-two."""
     return isinstance(value, str) and re.fullmatch(pattern, value, re.ASCII) is not None
@@ -446,6 +497,18 @@ CHAPTER = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}"
 SECONDS = r"(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?"
 STRING_TAG = "tag:yaml.org,2002:str"
 RESOLVER = yaml.resolver.Resolver()
+# What a reader of YAML 1.2 takes for a number, some of which the loader this tool is built on, a reader of
+# YAML 1.1, takes for a string: `1e3`, `1.5e3`, `0o17`.
+NUMBER_1_2 = re.compile(r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+")
+
+
+def plain_string(value):
+    """Whether a plain scalar is a string to a reader of YAML, of version 1.1 and of version 1.2 alike.
+
+    To the first by the resolver of the loader this tool is built on, and to the second by the numbers of its
+    core schema; what the second takes for a flag or for nothing, the first does too.
+    """
+    return RESOLVER.resolve(yaml.ScalarNode, value, (True, False)) == STRING_TAG and NUMBER_1_2.fullmatch(value) is None
 
 
 class Node:
@@ -464,10 +527,6 @@ class Node:
 
     def at(self):
         return f"line {self.line}, column {self.column}"
-
-    def get(self, name):
-        """The value a mapping gives a key, or None."""
-        return next((value for key, value in self.value if key.value == name), None)
 
 
 def read_text(content, where):
@@ -494,6 +553,12 @@ def read_text(content, where):
     def no(mark, what):
         return Refused(f"{where}: line {mark.line + 1}, column {mark.column + 1}: {what}")
 
+    def before(index):
+        """The character before a place in the file that is no blank; nothing at the file's beginning."""
+        while index > 0 and text[index - 1] == " ":
+            index -= 1
+        return text[index - 1:index]
+
     root = None
     # The collections that are open: [node, the key that waits for its value or None, the keys seen].
     open_ = []
@@ -516,8 +581,13 @@ def read_text(content, where):
                 continue
             if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
                 node, pending, _ = open_.pop()
-                if pending is not None:
-                    raise no(mark, f"the key {pending.value[:60]} has no value")
+                # The parser gives every key a value, an empty one where the file has none, before a mapping ends.
+                assert pending is None, "a mapping ended at a key"
+                if node.kind == "list" and node.style == "flow":
+                    if mark.line + 1 != node.line:
+                        raise no(mark, "a list in brackets over more than one line. Brackets hold words, on one line")
+                    if before(mark.index) == ",":
+                        raise no(mark, "a comma before the closing bracket. A comma stands between two words")
                 continue
             if isinstance(event, yaml.AliasEvent):
                 raise no(mark, f"an alias, `*{event.anchor}`. A session file writes every value where it is used")
@@ -561,18 +631,28 @@ def read_text(content, where):
             else:
                 above = open_[-1]
                 if above[0].kind == "list":
+                    if above[0].style == "block" and before(mark.index) != "-":
+                        raise no(mark, "an item on a line after its `-`. A list is written an item a line, `- item`")
                     above[0].value.append(node)
                 elif above[1] is None:
-                    # A key: a plain word, once in its mapping.
-                    if node.kind != "scalar" or node.style != "plain" \
-                            or RESOLVER.resolve(yaml.ScalarNode, node.value, (True, False)) != STRING_TAG:
+                    # A key: a plain word, once in its mapping, with its colon at once behind it. The parser's
+                    # events are the same for `key: value` and for `? key` with `: value` on the next line, so
+                    # the file's own text says which was written.
+                    if node.kind != "scalar" or node.style != "plain" or not plain_string(node.value):
                         raise no(mark, "a key that is not a plain word. A key is a word of the schema, written plain: "
                                        "no quotes, no `<<`, no `?`, and nothing YAML reads as a number or a flag")
+                    if text[event.end_mark.index:event.end_mark.index + 1] != ":":
+                        raise no(mark, f"the key {node.value[:60]} does not have its colon at once behind it. A mapping "
+                                       "is written a key a line, `key: value`: no `? key` with its value on a line "
+                                       "of its own, and no blank before the colon")
                     if node.value in above[2]:
                         raise no(mark, f"the key {node.value[:60]} is given twice")
                     above[2].add(node.value)
                     above[1] = node
                 else:
+                    if (node.kind == "scalar" or node.style == "flow") and node.line != above[1].line:
+                        raise no(mark, "a value on a line after its key. A string, a flag, a number and a list in "
+                                       "brackets begin on the line of their key")
                     above[0].value.append((above[1], node))
                     above[1] = None
             if node.kind != "scalar":
@@ -603,10 +683,7 @@ def line_pattern(match, where):
     if unknown:
         raise Refused(f"{where}: {{{unknown.group(1)}}} is not a kind of value a line rule may take out: "
                       f"{', '.join(KINDS)}")
-    try:
-        return re.compile(pattern), taken
-    except re.error as error:
-        raise Refused(f"{where}: {error}") from None
+    return compiled(pattern, where, match), taken
 
 
 def session_line(entry, here):
@@ -670,7 +747,7 @@ def load_session(path):
             raise no(node, f"{what} is a string")
         if node.style == "folded" and not folded:
             raise no(node, f"{what} is plain or in quotes, on one line: only the description may be a folded block")
-        if node.style == "plain" and RESOLVER.resolve(yaml.ScalarNode, node.value, (True, False)) != STRING_TAG:
+        if node.style == "plain" and not plain_string(node.value):
             raise no(node, f"{what} is a string, and {clipped(node.value)} written plain is a number, a flag, a time or "
                            "nothing to YAML: write it in quotes")
         if "\n" in node.value:
@@ -774,10 +851,7 @@ def load_session(path):
             if not pattern or within is None or len(pattern) > LONGEST["pattern"]:
                 raise no(step, f"{where}: a wait is a pattern of at most {LONGEST['pattern']} characters and a deadline "
                                f"in seconds, `within`, of at most {LONGEST_WAIT}")
-            try:
-                re.compile(pattern)
-            except re.error as error:
-                raise no(value, f"{where}: {error}") from None
+            compiled(pattern, f"{path}: {value.at()}: {where}")
             read.append({"kind": kind, "pattern": pattern, "within": within})
         elif kind == "send":
             read.append({"kind": kind} | read_send(word(value), f"{path}: {value.at()}: {where}"))
@@ -890,20 +964,26 @@ def schema():
                                  for argument, of in command.get("arguments", ()) if of == kind}))
 
     lines = [
-        "A session file is text in a small language. The language is a part of YAML: a reader of YAML reads from a",
-        "session file what this tool reads. What YAML can write beyond it is refused, with its line and column.",
+        "A session file is text in a small language. The language is a part of YAML: the YAML loader this tool is",
+        "built on reads from a session file what this tool reads. What YAML can write beyond it is refused, with",
+        "its line and column.",
         "",
         f"  The file    at most {FILE_BYTES} bytes of ASCII: the characters from the blank to the tilde, and line ends.",
         "              No tab, no carriage return, no byte order mark. One document, with no `---`, no `...` and",
         "              no directive. A `#` begins a comment where YAML has one.",
-        "  A mapping   in block style, a key a line: `key: value`. A key is a plain word of this schema, once in",
-        "              its mapping. No mapping in braces, no `<<`, no `?`.",
-        "  A list      in block style, an item a line: `- item`. The two lists of words, `windows` and",
-        "              `arguments`, may also stand in brackets: `[a, b]`.",
+        "  A mapping   in block style, a key a line: `key: value`, the colon at once behind the key. A key is a",
+        "              plain word of this schema, once in its mapping. No mapping in braces, no `<<`, no `? key`.",
+        "  A list      in block style, an item a line: `- item`, the item on the line of its `-`. The two lists",
+        "              of words, `windows` and `arguments`, may also stand in brackets on one line, `[a, b]`,",
+        "              with no comma behind the last word.",
+        "  A value     that is a string, a flag, seconds or a list in brackets begins on the line of its key.",
         "  A string    plain, in single quotes or in double quotes, on one line. In single quotes a quote is",
         "              written twice. In double quotes `\\\\` and `\\\"` are the only escapes. Plain, it is one that",
-        "              YAML reads as a string: what YAML would read as a number, a flag, a time or nothing is",
-        "              written in quotes. The description may also be one folded paragraph, `>-`.",
+        "              YAML reads as a string, in its version 1.1 and in its version 1.2: what either would read",
+        "              as a number, a flag, a time or nothing is written in quotes. The description may also be",
+        "              one folded paragraph, `>-`.",
+        "  A pattern   a regular expression of Python's, in printable ASCII, that names no character by `\\u`,",
+        "              `\\U` or `\\N`. One that Python's compiler refuses, or warns of, is refused.",
         "  A flag      `true` or `false`, plain.",
         "  Seconds     plain decimal digits, and a point with one to three digits more for a fraction: no sign,",
         "              no exponent, no underscore, no other base, and no leading zero but a single `0`.",
@@ -1141,10 +1221,17 @@ class Output:
     def __init__(self, descriptor, directory):
         self._descriptor = descriptor
         self._raw = open(directory / OUTPUT, "wb")
-        self._timeline = open(directory / TIMELINE, "w", encoding="utf-8", errors="replace")
+        try:
+            self._timeline = open(directory / TIMELINE, "w", encoding="utf-8", errors="replace")
+        except OSError:
+            self._raw.close()
+            raise
         self._lines = []
         self._changed = threading.Condition()
         self._ended = False
+        # What stopped the reading of the output, where something did: a file of the recording that could not be
+        # written. The recorder tells it when it has ended the application.
+        self.failed = None
         self._thread = threading.Thread(target=self._read, daemon=True)
         self._thread.start()
 
@@ -1157,24 +1244,30 @@ class Output:
 
     def _read(self):
         pending = b""
-        while True:
-            try:
-                block = os.read(self._descriptor, 65536)
-            except OSError:
-                block = b""
-            if not block:
-                break
-            self._raw.write(block)
-            self._raw.flush()
-            pending += block
-            *whole, pending = pending.split(b"\n")
-            for line in whole:
-                self._keep(line)
-        if pending:
-            self._keep(pending)
-        with self._changed:
-            self._ended = True
-            self._changed.notify_all()
+        try:
+            while True:
+                try:
+                    block = os.read(self._descriptor, 65536)
+                except OSError:
+                    block = b""
+                if not block:
+                    break
+                self._raw.write(block)
+                self._raw.flush()
+                pending += block
+                *whole, pending = pending.split(b"\n")
+                for line in whole:
+                    self._keep(line)
+            if pending:
+                self._keep(pending)
+        except Exception as error:  # pylint: disable=broad-except
+            # A file of the recording that cannot be written, as on a full disk. Whoever waits for a line is
+            # told that the output has ended, and the recorder says why.
+            self.failed = error
+        finally:
+            with self._changed:
+                self._ended = True
+                self._changed.notify_all()
 
     def note(self, text):
         """A line of the recorder's own in the timeline: what it did and when."""
@@ -1188,7 +1281,7 @@ class Output:
         Returns (index, None), or (None, "timed out") at the deadline, or (None, "ended") once the application
         has ended and what it wrote has been read, or (None, "told") once the recorder has been told to end.
         """
-        expression = re.compile(pattern)
+        expression = compiled(pattern, "a wait")
         at = start
         gone = None
         with self._changed:
@@ -1219,8 +1312,10 @@ class Output:
         return not self._thread.is_alive()
 
     def close(self):
-        self._raw.close()
-        self._timeline.close()
+        try:
+            self._raw.close()
+        finally:
+            self._timeline.close()
 
 
 def stat_of(text):
@@ -1235,17 +1330,69 @@ def stat_of(text):
     return name, fields.split()
 
 
+def there(process):
+    """What `/proc` says of a process that is still there: (its program's name, the fields of its stat line, the
+    state first). None for a process that is gone.
+
+    Gone is a process that is not listed, and one that has ended and waits for its parent to ask: it reads `Z`
+    and takes no signal. A process whose first thread has ended while others run reads `Z` under its own number
+    too, and is there. Its tasks tell the two apart: the state given for such a process is that of a task of it
+    that still runs.
+    """
+    base = Path("/proc", str(process))
+    try:
+        name, fields = stat_of((base / "stat").read_text())
+        if fields[0] not in ("Z", "X"):
+            return name, fields
+        tasks = os.listdir(base / "task")
+    except (OSError, ValueError):
+        return None
+    for task in tasks:
+        try:
+            _, other = stat_of((base / "task" / task / "stat").read_text())
+        except (OSError, ValueError):
+            continue
+        if other[0] not in ("Z", "X"):
+            return name, [other[0]] + fields[1:]
+    return None
+
+
+def environment_of(process):
+    """The environment a process was started with, as `/proc` has it: its `NAME=value` entries, each as bytes.
+
+    Empty for a process that has none to read: one that is gone, one of the kernel's own, one of another
+    account's, and one that is replacing its program at this moment (`LOOK_AGAIN`). A process whose first
+    thread has ended has none under its own number, and has it under its other tasks.
+    """
+    base = Path("/proc", str(process))
+    entries = b""
+    try:
+        entries = (base / "environ").read_bytes()
+    except OSError:
+        pass
+    if not entries:
+        try:
+            tasks = [task for task in os.listdir(base / "task") if task != str(process)]
+        except OSError:
+            return []
+        for task in tasks:
+            try:
+                entries = (base / "task" / task / "environ").read_bytes()
+            except OSError:
+                continue
+            if entries:
+                break
+    return entries.split(b"\0")
+
+
 def group_processes(group):
     """The processes of a process group that are still there."""
     found = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
-        try:
-            _, fields = stat_of(Path("/proc", entry, "stat").read_text())
-        except (OSError, ValueError):
-            continue
-        if fields[0] != "Z" and int(fields[2]) == group:
+        process = there(entry)
+        if process is not None and int(process[1][2]) == group:
             found.append(int(entry))
     return found
 
@@ -1266,7 +1413,8 @@ def adopt_orphans():
 
 
 def children():
-    """The processes whose parent is this one, zombies included: {process: state}."""
+    """The processes whose parent is this one: {process: state}, with `Z` for one that has ended and waits to be
+    asked for, and for no other."""
     found = {}
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -1276,7 +1424,8 @@ def children():
         except (OSError, ValueError):
             continue
         if int(fields[1]) == os.getpid():
-            found[int(entry)] = fields[0]
+            process = there(entry)
+            found[int(entry)] = process[1][0] if process is not None else "Z"
     return found
 
 
@@ -1303,6 +1452,108 @@ def not_older(processes, since):
     return {process for process in processes if (began := started(process)) is not None and began >= since}
 
 
+def a_mark(text):
+    """`text`, when it is a recording's mark as this tool makes one. Anything else is an error of this tool's.
+
+    A mark is `MARK_FORM`, whole: the variable's name, `=`, the recorder's process number, a point and the time
+    in nanoseconds. The empty text is in every environment, and a name alone or a value of another form may be
+    in those of processes no recording started: no list is made by one, and no guard is started with one.
+    """
+    if not isinstance(text, str) or re.fullmatch(MARK_FORM, text) is None:
+        raise ValueError(f"not a recording's mark: {str(text)[:80]!r}")
+    return text
+
+
+def descends(process):
+    """Whether a process descends from this one: its parent is this process, or its parent's parent, and so on.
+
+    What a recorder starts descends from it, and so does what the kernel hands it as an orphan.
+    """
+    seen = set()
+    while process not in seen:
+        seen.add(process)
+        try:
+            process = int(stat_of(Path("/proc", str(process), "stat").read_text())[1][1])
+        except (OSError, ValueError, IndexError):
+            return False
+        if process == os.getpid():
+            return True
+    return False
+
+
+# The process groups of a running recording that this process may signal: an application's, which its recorder
+# starts in a session and a group of its own and tells its guard. A signal goes to no other group.
+MADE = set()
+
+
+def send(number, since, process=None, group=None, mark=None):
+    """The one place where this tool sends a signal: `number` to one process, or to one process group.
+
+    Nothing else in this file calls `os.kill` or `os.killpg`, and nothing calls another function that sends a
+    signal: the test reads the file for that. A list of a recording's processes says where to look, and no
+    more: whether a target may be signalled, this function reads of the target itself.
+
+    These are errors of this tool's own, raised before anything is sent:
+
+      - a target that is not one whole number of 2 or more. As a group 0 is the caller's own, 1 is the first
+        process, -1 is every process the account may signal, and another negative number is a group;
+      - this process, its group, its session, its parent or its parent's group;
+      - no `since`, which is the moment the recording's guard started as `started` counts it; a process of the
+        recording that started before it; a group that holds a process that did;
+      - a group that is none of a running recording's that this process made or was told of (`MADE`).
+
+    And a process is sent nothing, which is no error, when it is none of the recording's by what can be read of
+    it at this moment: it does not descend from this process, its process group is none of `MADE`, and its
+    environment does not hold `mark`, the recording's mark. A process that is replacing its program has no
+    environment for a moment, and a list can name a process that has ended since.
+
+    Returns whether the signal was sent: a process or a group that is gone takes none.
+    """
+    target = process if group is None else group
+    if (process is None) == (group is None) or type(target) is not int or target < 2:
+        raise ValueError(f"no signal is sent to {target!r}: a signal goes to one process or to one group, by a "
+                         "whole number of 2 or more")
+    own = {os.getpid(), os.getpgrp(), os.getsid(0), os.getppid()}
+    try:
+        own.add(os.getpgid(os.getppid()))
+    except OSError:
+        pass
+    if target in own:
+        raise ValueError(f"no signal is sent to {target}: it is this process, its group, its session, its parent or "
+                         "its parent's group")
+    if type(since) is not int:
+        raise ValueError("no signal is sent without the moment the recording's guard started")
+    try:
+        if group is None:
+            found = there(process)
+            if found is None:
+                return False
+            fields = found[1]
+            if not (descends(process) or int(fields[2]) in MADE
+                    or (mark is not None and a_mark(mark).encode() in environment_of(process))):
+                return False
+            if int(fields[19]) < since:
+                raise ValueError(f"no signal is sent to the process {process}: it started before the recording's guard")
+            os.kill(process, number)
+        else:
+            if group not in MADE:
+                raise ValueError(f"no signal is sent to the process group {group}: no recording of this process made it")
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit():
+                    continue
+                try:
+                    _, fields = stat_of(Path("/proc", entry, "stat").read_text())
+                except (OSError, ValueError):
+                    continue
+                if int(fields[2]) == group and int(fields[19]) < since:
+                    raise ValueError(f"no signal is sent to the process group {group}: the process {entry} of it "
+                                     "started before the recording's guard")
+            os.killpg(group, number)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def end_orphans(known, grace, since):
     """Ends and reaps every process the kernel handed to this one since `known` was taken.
 
@@ -1325,27 +1576,27 @@ def end_orphans(known, grace, since):
                 if state == "Z":
                     os.waitpid(process, os.WNOHANG)
                 elif process not in asked:
-                    asked.add(process)
-                    # One that was left stopped has to run to take the interrupt.
-                    os.kill(process, signal.SIGCONT)
-                    os.kill(process, signal.SIGINT)
+                    # One that was left stopped has to run to take the interrupt. What the one function for
+                    # signals does not take for the recording's is not counted, whatever named it here.
+                    if send(signal.SIGCONT, since, process=process):
+                        asked.add(process)
+                        send(signal.SIGINT, since, process=process)
                 elif waited >= grace:
-                    os.kill(process, signal.SIGKILL)
-            except (ProcessLookupError, ChildProcessError):
+                    send(signal.SIGKILL, since, process=process)
+            except ChildProcessError:
                 pass
         time.sleep(0.05)
 
 
-def end_group(group, grace):
-    """Asks what is left of a process group to end, and kills it after `grace` seconds."""
+def end_group(group, grace, since):
+    """Asks a process group to end, and kills what is left of it after `grace` seconds.
+
+    The group is signalled whatever a list says of it. A list is what `/proc` shows of each process at one
+    moment, and a group that is gone says so itself, to the signal.
+    """
     for number, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 5.0)):
-        if not group_processes(group):
-            return
-        try:
-            # A group the session left stopped has to run to take the interrupt.
-            os.killpg(group, signal.SIGCONT)
-            os.killpg(group, number)
-        except ProcessLookupError:
+        # A group the session left stopped has to run to take the interrupt.
+        if not send(signal.SIGCONT, since, group=group) or not send(number, since, group=group):
             return
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline and group_processes(group):
@@ -1415,19 +1666,11 @@ def before_the_application(recorder):
 
 
 def marked(mark):
-    """The processes whose environment holds `mark`, a `NAME=value`, whole: what one recording started."""
-    wanted = mark.encode()
+    """The processes whose environment holds `mark`, a recording's mark, whole: what one recording started."""
+    wanted = a_mark(mark).encode()
     found = set()
     for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        try:
-            if wanted not in Path("/proc", entry, "environ").read_bytes().split(b"\0"):
-                continue
-            _, fields = stat_of(Path("/proc", entry, "stat").read_text())
-        except (OSError, ValueError):
-            continue
-        if fields[0] != "Z":
+        if entry.isdigit() and wanted in environment_of(entry) and there(entry) is not None:
             found.add(int(entry))
     return found
 
@@ -1439,32 +1682,46 @@ def sweep(mark, group, grace, since):
     is of the application's group, and it started at `since` or later, which is when the recording's guard
     started. Each such process is let run, in case it was stopped, and told to end; what is still there after
     `grace` seconds is killed. This goes on until nothing is left, for ten seconds past the grace at most.
-    Nothing is left when two looks in a row find nothing: a process that is replacing its program has no
-    environment for a moment, and so no mark (`LOOK_AGAIN`). Returns how many processes it found.
+
+    Nothing is left when `LOOKS` looks in a row find nothing: a process that is replacing its program has no
+    environment for a moment, and so no mark (`LOOK_AGAIN`). A process that was told to end is the recording's
+    for as long as it is there, whatever a later look at its environment finds: it is known by its number and
+    by when it started, which no other process shares. Returns how many processes it told to end.
     """
-    found, asked = set(), set()
+    a_mark(mark)
+    found = {}
     began = time.monotonic()
     nothing = 0
-    while True:
-        left = marked(mark) | (set(group_processes(group)) if group else set())
-        left.discard(os.getpid())
-        left = not_older(left, since)
-        waited = time.monotonic() - began
-        nothing = 0 if left else nothing + 1
-        if nothing == 2 or waited > grace + 10.0:
-            return len(found)
-        found |= left
-        for process in left:
-            try:
-                if process not in asked:
-                    asked.add(process)
-                    os.kill(process, signal.SIGCONT)
-                    os.kill(process, signal.SIGTERM)
-                elif waited >= grace:
-                    os.kill(process, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(LOOK_AGAIN)
+    # The group this sweep was told of is one a signal may go to a process of, for as long as the sweep lasts.
+    told = {group} - MADE if group else set()
+    MADE.update(told)
+
+    def there_still():
+        return {process for process, at in found.items() if started(process) == at and there(process) is not None}
+
+    try:
+        while True:
+            named = not_older(marked(mark) | (set(group_processes(group)) if group else set()), since)
+            named.discard(os.getpid())
+            waited = time.monotonic() - began
+            for process in named | there_still():
+                try:
+                    if process not in found:
+                        # Let run, in case it was stopped, and told to end. What the one function for signals
+                        # does not take for the recording's is not, whatever named it here.
+                        if send(signal.SIGCONT, since, process=process, mark=mark):
+                            found[process] = started(process)
+                            send(signal.SIGTERM, since, process=process, mark=mark)
+                    elif waited >= grace:
+                        send(signal.SIGKILL, since, process=process, mark=mark)
+                except OSError:
+                    pass
+            nothing = 0 if there_still() else nothing + 1
+            if nothing == LOOKS or waited > grace + 10.0:
+                return len(found)
+            time.sleep(LOOK_AGAIN)
+    finally:
+        MADE.difference_update(told)
 
 
 def watch(descriptor, mark, grace):
@@ -1476,13 +1733,11 @@ def watch(descriptor, mark, grace):
     how many processes the sweep found. What the recording started is no older than this guard, so the sweep
     is given the moment this process started and signals nothing from before it.
     """
+    a_mark(mark)
     since = started(os.getpid())
     said = b""
     while True:
-        try:
-            block = os.read(descriptor, 256)
-        except InterruptedError:
-            continue
+        block = os.read(descriptor, 256)
         if not block:
             break
         said += block
@@ -1491,6 +1746,10 @@ def watch(descriptor, mark, grace):
         return 0
     group = next((int(line) for line in lines if line.isdigit()), None)
     return sweep(mark, group, grace, since)
+
+
+# What a guard's own program is made of: these functions' text, in an interpreter of its own.
+GUARD_RUNS = (stat_of, there, environment_of, group_processes, started, not_older, a_mark, marked, descends, send, sweep, watch)
 
 
 class Guard:
@@ -1506,12 +1765,14 @@ class Guard:
 
     A guard signals a process only if the process holds the recording's mark or is of the application's
     process group, and started no earlier than the guard itself. `since` is that moment as the recorder reads
-    it, for what the recorder ends itself.
+    it, for what the recorder ends itself. A guard is started with a recording's mark and with nothing else.
     """
 
     def __init__(self, mark, grace):
-        source = f"import os, signal, sys, time\nfrom pathlib import Path\n\nLOOK_AGAIN = {LOOK_AGAIN!r}\n\n\n" + "\n\n".join(
-            inspect.getsource(function) for function in (stat_of, group_processes, started, not_older, marked, sweep, watch))
+        a_mark(mark)
+        source = ("import os, re, signal, sys, time\nfrom pathlib import Path\n\n"
+                  f"MARK_FORM = {MARK_FORM!r}\nLOOK_AGAIN = {LOOK_AGAIN!r}\nLOOKS = {LOOKS!r}\nMADE = set()\n\n\n")
+        source += "\n\n".join(inspect.getsource(function) for function in GUARD_RUNS)
         source += "\n\nsys.exit(0 if watch(int(sys.argv[1]), sys.argv[2], float(sys.argv[3])) >= 0 else 1)\n"
         read, self._write = os.pipe()
         try:
@@ -1520,6 +1781,7 @@ class Guard:
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         finally:
             os.close(read)
+        self._grace = grace
         self.since = started(self._process.pid)
 
     @property
@@ -1543,8 +1805,15 @@ class Guard:
         try:
             self._process.wait(10.0)
         except subprocess.TimeoutExpired:
-            self._process.kill()
+            send(signal.SIGKILL, self.since, process=self._process.pid)
             self._process.wait()
+
+    def leave(self):
+        """The recorder could not end what it started itself: the guard is left to. Its pipe closes without the
+        word, as a dead recorder's does, and the guard is waited for as long as a sweep may take."""
+        os.close(self._write)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self._process.wait(self._grace + 15.0)
 
 
 def supply(seed, destination):
@@ -1640,17 +1909,11 @@ def on_the_game(work):
             break
     found = {}
     for entry in os.listdir("/proc"):
-        if not entry.isdigit() or int(entry) in ours:
+        if not entry.isdigit() or int(entry) in ours or wanted not in environment_of(entry):
             continue
-        try:
-            if wanted not in Path("/proc", entry, "environ").read_bytes().split(b"\0"):
-                continue
-            name, fields = stat_of(Path("/proc", entry, "stat").read_text())
-        except (OSError, ValueError):
-            continue
-        state = fields[0]
-        if state != "Z":
-            found[int(entry)] = name + (", stopped" if state in "Tt" else "")
+        process = there(entry)
+        if process is not None:
+            found[int(entry)] = process[0] + (", stopped" if process[1][0] in "Tt" else "")
     return found
 
 
@@ -1748,7 +2011,9 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
     for given in (USER_CONFIGURATION, SILENT_SOUND):
         shutil.copyfile(given, roots["given"] / given.name)
     before = tree(game)
-    adopt_orphans()
+    # Without the kernel's word the orphans of what the application starts go elsewhere, and the recorder
+    # ends none of them: the recording says so.
+    adopted = adopt_orphans()
     known = set(children())
     mark = f"{os.getpid()}.{time.time_ns()}"
     # What the recorder itself put into the home: the run did not leave that.
@@ -1825,9 +2090,13 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
                 with contextlib.suppress(OSError):
                     directory.rmdir()
                 raise Refused(f"{cli} could not be started: {error}") from None
+            # The application's group is one this recording made: a signal may go to it.
+            MADE.add(process.pid)
             guard.application(process.pid)
             output = Output(process.stdout.fileno(), directory)
             output.note("start " + json.dumps(arguments))
+            if not adopted:
+                output.note("the kernel does not hand this recorder the orphans of what it starts: it ends none")
         cursor = 0
         begin = time.monotonic()
 
@@ -1856,9 +2125,7 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
                     return entry["outcome"]
                 entry["outcome"] = "sent"
             elif kind == "signal":
-                try:
-                    os.killpg(process.pid, SIGNALS[step["signal"]])
-                except ProcessLookupError:
+                if not send(SIGNALS[step["signal"]], guard.since, group=process.pid):
                     entry["outcome"] = "the application had ended"
                     return entry["outcome"]
                 entry["outcome"] = "sent"
@@ -1917,34 +2184,90 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
             except subprocess.TimeoutExpired:
                 pass
     finally:
-        # Whatever happened, nothing the application started is left running. A signal that comes now is noted
-        # and changes nothing here: this runs to its end, and each of its waits has a deadline.
-        if process is not None:
+        # Whatever happened, nothing the application started is left running, and the guard is told. A signal
+        # that comes now is noted and changes nothing here: this runs to its end, and each of its waits has a
+        # deadline. The steps are taken one by one, in this order, each whatever the one before it came to: an
+        # output file that could not be opened or written does not keep the application from being ended, and
+        # what failed is raised when all of them are done.
+        ended = []
+
+        def noted(text):
+            """A line of the recorder's own in the timeline, where there is a timeline to write to."""
+            if output is not None:
+                output.note(text)
+
+        def stop():
+            nonlocal killed, left
             if process.poll() is None:
                 # A session that did not run to its end leaves an application to stop.
                 killed = True
-                output.note("the session did not end the application: interrupt, then kill")
             else:
                 # What the application left in its own process group when it ended by itself.
                 left = len([member for member in group_processes(process.pid) if member != process.pid])
-            end_group(process.pid, grace)
             try:
-                status = process.wait(10.0)
+                if killed:
+                    noted("the session did not end the application: interrupt, then kill")
+            finally:
+                end_group(process.pid, grace, guard.since)
+                ended.append("the application's group")
+
+        def reap():
+            # An application that nothing has told to end is not waited for.
+            nonlocal status
+            try:
+                status = process.wait(10.0 if ended else 0.0)
             except subprocess.TimeoutExpired:
                 status = None
+
+        def orphaned():
             # What it started in a session or a group of its own is the recorder's child now.
-            orphans = end_orphans(known | {process.pid} | ({guard.process} if guard else set()), min(grace, 5.0),
-                                  guard.since if guard else None)
-            finished = output.finish(10.0)
-            output.note(f"ended status={status} stopped={int(killed)} orphans-ended={orphans} "
-                        f"output-complete={int(finished)}")
-            output.close()
-            if not process.stdin.closed:
-                process.stdin.close()
-            process.stdout.close()
-        if guard is not None:
-            guard.done()
-        windows.close()
+            nonlocal orphans
+            orphans = end_orphans(known | {process.pid, guard.process}, min(grace, 5.0), guard.since)
+            ended.append("what it left")
+
+        def written():
+            try:
+                # What was not ended may hold the output open: it is not waited for.
+                finished = output.finish(10.0 if len(ended) == 2 else 0.0)
+                output.note(f"ended status={status} stopped={int(killed)} orphans-ended={orphans} "
+                            f"output-complete={int(finished)}")
+            finally:
+                output.close()
+
+        def closed():
+            try:
+                if not process.stdin.closed:
+                    process.stdin.close()
+            finally:
+                process.stdout.close()
+
+        def told():
+            # The guard is told that the recording is over when the recorder has ended what it started. Where a
+            # step of that did not come to its end, the guard ends what is left, as after a recorder that died.
+            if process is None or len(ended) == 2:
+                guard.done()
+            else:
+                guard.leave()
+                # What the guard ended is this recorder's child still: its status is taken.
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(1.0)
+
+        with contextlib.ExitStack() as last:
+            # Pushed in the reverse of the order they run in.
+            last.callback(windows.close)
+            if guard is not None:
+                last.callback(told)
+            if process is not None:
+                last.callback(closed)
+                last.callback(MADE.discard, process.pid)
+                if output is not None:
+                    last.callback(written)
+                last.callback(orphaned)
+                last.callback(reap)
+                last.callback(stop)
+    if output is not None and output.failed is not None:
+        raise Refused(f"{directory}: the application's output could not be written: "
+                      f"{type(output.failed).__name__}: {output.failed}")
     # An application that dies of a signal the recorder does not send died by itself, whenever that was: one
     # that is writing its core when the recorder comes to stop it still ends by the signal that began it.
     if process is None:
@@ -1988,6 +2311,8 @@ def _record_once(session, cli, work, directory, state, chapters, engines, grace,
         "steps": outcomes,
         "end": end,
         "told": Told.signal,
+        # Whether the kernel handed this recorder the orphans of what it started: without them it ends none.
+        "orphans_adopted": adopted,
         # What the run did to the game's state, by the state directory's own names.
         "game": changes(inside(before, True), inside(after, True)),
         # What it did beside the state: to the chapters' links and to anything else in the game's directory,
@@ -2119,7 +2444,7 @@ class Table:
         for key in ("from", "until", "past"):
             if key in rule and not isinstance(rule[key], str):
                 raise Refused(f"{where}: `{key}` is a pattern")
-            read[key] = re.compile(rule[key]) if key in rule else None
+            read[key] = compiled(rule[key], f"{where}: {key}") if key in rule else None
 
     def _rule(self, rule, where, name):
         if not isinstance(rule, dict):
@@ -2129,7 +2454,7 @@ class Table:
             raise Refused(f"{where}: a rule says `keep: true` or `keep: false`")
         read = {"keep": rule["keep"], "name": name, "takes_out": []}
         if "when" in rule:
-            read["when"] = re.compile(rule["when"])
+            read["when"] = compiled(rule["when"], f"{where}: when")
         for condition in ("found_by_a_wait", "ended_by_the_session"):
             if rule.get(condition, True) is not True:
                 raise Refused(f"{where}: {condition} is true or absent")
@@ -2218,9 +2543,10 @@ class Table:
         after = entry.get("after", [])
         if not isinstance(after, list) or not all(isinstance(pattern, str) for pattern in after):
             raise Refused(f"{where}: after is a list of patterns")
-        return {"name": entry["name"], "since": entry["since"], "end": entry["end"], "step": re.compile(entry["step"]),
-                "outcome": entry["outcome"], "after": [re.compile(pattern) for pattern in after],
-                "never_after": re.compile(entry["never_after"]) if entry.get("never_after") else None}
+        return {"name": entry["name"], "since": entry["since"], "end": entry["end"],
+                "step": compiled(entry["step"], f"{where}: step"), "outcome": entry["outcome"],
+                "after": [compiled(pattern, f"{where}: after") for pattern in after],
+                "never_after": compiled(entry["never_after"], f"{where}: never_after") if entry.get("never_after") else None}
 
     def with_lines(self, entries, where):
         """This table with a session's own line rules behind its own.
@@ -2518,11 +2844,16 @@ def normal_form(recording, output, table):
             # two files do not agree is not one.
             found = re.fullmatch(r"wait /(.*)/ within [0-9.e+]+ s", step["step"], re.S)
             parts = by_number.get(step["line"])
-            if found is None or parts is None or not any(re.search(found.group(1), part) for part in parts):
+            # The pattern is the recording's word, and a recording is a file a hand can change: it is held to
+            # what a session's pattern is held to, and one that does not compile makes the file no recording.
+            waited_for = compiled(found.group(1), f"the recording of {session}: step {number}") if found else None
+            if found is None or parts is None or not any(waited_for.search(part) for part in parts):
                 raise Refused(f"the recording of {session} names line {step['line']} of its output for step {number}, "
                               f"{step['step']}, and the output has no such line there")
             waited.add(step["line"])
     form.add("end", recording["end"])
+    if recording.get("orphans_adopted") is False:
+        form.add("end", "the recorder was not handed the orphans of what it started, and ended none")
     left = recording.get("left", {})
     if left.get("processes"):
         form.add("end", f"left {left['processes']} processes for the recorder to end")
@@ -2692,6 +3023,8 @@ def misshapen(recording):
     for key in ("session", "steps", "end"):
         if key not in recording:
             return f"it has no {key}"
+    if not isinstance(recording.get("orphans_adopted", True), bool):
+        return "its orphans_adopted is not true or false"
     session = recording["session"]
     if not isinstance(session.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session["name"]):
         return "its session has no name of a session"
@@ -3237,6 +3570,8 @@ def keep_recording(source, destination, table):
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--traceback", action="store_true",
+                        help="print where the tool met an error it did not foresee, besides its one line")
     commands = parser.add_subparsers(dest="command", required=True)
     record = commands.add_parser("record", help="record a session")
     record.add_argument("--session", required=True, type=Path, action="append", help="a session file; may be repeated")
@@ -3337,6 +3672,18 @@ def main(arguments=None):
         said = " ".join(str(refusal).split())
         print("session_comparison: " + (said if len(said) <= 1000 else said[:1000] + "..."), file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("session_comparison: interrupted", file=sys.stderr)
+        return 128 + int(signal.SIGINT)
+    except Exception as error:  # pylint: disable=broad-except
+        # What this tool did not foresee is an error of its own. It is said in one line too, with a status that
+        # is no other outcome's, and where it was met is printed for whoever asks.
+        if args.traceback:
+            traceback.print_exc()
+        said = " ".join(f"{type(error).__name__}: {error}".split())
+        print("session_comparison: an error this tool did not foresee: " + (said if len(said) <= 1000 else said[:1000] + "...")
+              + ("" if args.traceback else ". Run it with --traceback before the command to see where"), file=sys.stderr)
+        return UNFORESEEN
 
 
 if __name__ == "__main__":
