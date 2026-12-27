@@ -126,6 +126,8 @@ struct Asked {
   std::vector<GstState> states;
   gint application_returns{0};
   bool recreating{false};
+  size_t routes{0};
+  size_t channels{0};
 };
 std::vector<Asked> asked;
 int previews_made = 0;
@@ -154,6 +156,10 @@ Asked now(std::string what) {
   if (watched_application)
     entry.application_returns = Access::return_value(*watched_application);
   entry.recreating = handed && handed->pipeline_recreation_active.load();
+  if (handed) {
+    entry.routes = handed->preview_routes.channels().size();
+    entry.channels = handed->ui_preview_channels.size();
+  }
   return entry;
 }
 
@@ -388,8 +394,24 @@ void main_loop_asks_in_order(Games& games, int count, bool open_fails) {
       // that is how the test sees that it has been through them when the windows' end is asked for. (The
       // pipelines here were made by the test, not by the application, so destroy_pipeline leaves them.)
       expect(Access::return_value(application) == 0, name + ": the application has not failed before its cleanup");
-      for (auto& context : contexts)
-        context->return_value = -1;
+      // Where the display was refused no context has failed, and the application's own status stays.
+      if (!open_fails) {
+        for (auto& context : contexts)
+          context->return_value = -1;
+      }
+      // Something for the cleanup to take before the windows end: a route and a channel's record, as a
+      // build leaves them.
+      handed->preview_routes.register_route(
+          "held",
+          {
+              [](bool, std::uint64_t) {},
+              [](bool, std::uint64_t) {},
+              [] { return true; },
+              [](std::uint64_t) {},
+              [](std::uint64_t) { return true; },
+              [](std::uint64_t) { return true; },
+          });
+      handed->ui_preview_channels["held"] = hm::application::PreviewChannel{};
       watched_application = &application;
     }
     expect(
@@ -403,10 +425,14 @@ void main_loop_asks_in_order(Games& games, int count, bool open_fails) {
           name + ": that set holds the windows the preview made, " + std::to_string(count) + ", and holds " +
               std::to_string(entry.number));
       expect(
-          entry.application_returns == -1,
+          entry.application_returns == (open_fails ? 0 : -1),
           name +
               ": the cleanup has been through the stage's contexts, where it destroys each pipeline, before the "
-              "windows end");
+              "windows end, and takes a failure only from a context that has one: " +
+              std::to_string(entry.application_returns));
+      expect(
+          entry.routes == 0 && entry.channels == 0,
+          name + ": the routes are forgotten and the channels' table is cleared before the windows end");
       expect(entry.recreating, name + ": the windows end while the application marks its graph as being replaced");
     }
     expect(!handed->pipeline_recreation_active.load(), name + ": the mark is taken off after the windows' end");

@@ -982,32 +982,50 @@ void one_tile(const fs::path& games) {
   expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");
 }
 
-// The stage's end waits for the event thread. Nothing has asked the application to end when the end begins;
-// a thread of the test's asks 600 ms later. The end returns only then, with the event thread gone.
+// The stage's end waits for the event thread, and a stage after it starts again. Two contexts, each with a
+// window made: one thread takes both windows' events. Nothing has asked the application to end when the end
+// begins; a thread of the test's asks 600 ms later, and looks on the way whether the windows are still there.
+// The end returns only then, with the event thread gone. The preview then serves a second stage, with a
+// thread of its own, and a stage that never opened a display ends without touching one.
 void the_end_waits_for_the_thread(const fs::path& games) {
   const std::string name = "the end";
-  auto stage = make_stage(games);
-  HmApp& app = *stage->context;
-  app.config.sink_bin_sub_bin_config[0].render_config.width = 200;
-  app.config.sink_bin_sub_bin_config[0].render_config.height = 100;
+  auto first = make_stage(games);
+  auto second = make_stage(games);
+  second->context->index = 1;
+  for (HmApp* app : {first->context.get(), second->context.get()}) {
+    app->config.sink_bin_sub_bin_config[0].render_config.width = 200;
+    app->config.sink_bin_sub_bin_config[0].render_config.height = 100;
+  }
+  // A preview that was made before this one and is gone takes nothing of this one's with it: the thread
+  // that starts below is this preview's.
+  auto earlier = std::make_unique<Owner>();
   Owner owner;
-  const Contexts contexts = {stage->context};
+  earlier.reset();
+  const Contexts contexts = {first->context, second->context};
   owner.current_stage = 1;
   owner.stage_app_contexts[1] = contexts;
   std::map<int, guintptr>& windows = owner.stage_windows[1];
   auto owned = std::make_shared<std::set<guintptr>>();
-  const absl::Status opened = owner.preview->OpenWindows(contexts);
+  absl::Status opened = owner.preview->OpenWindows(contexts);
   expect(opened.ok(), name + ": the display opens: " + opened.ToString());
   if (!opened.ok())
     return;
   const std::set<int> before = tasks();
   owner.preview->MakeWindows(contexts, 0, windows, owned);
+  owner.preview->MakeWindows(contexts, 1, windows, owned);
   const Window window = windows.count(0) ? windows[0] : 0;
+  const Window other = windows.count(1) ? windows[1] : 0;
+  expect(window != 0 && other != 0 && window != other && owned->size() == 2, name + ": each context has a window made");
   int event_thread = 0;
-  expect(until([&] { return (event_thread = started_since(before)) != 0; }), name + ": the event thread runs");
+  expect(
+      until([&] { return (event_thread = started_since(before)) != 0; }, 2000),
+      name + ": two windows made start one thread, not two");
+  std::atomic<bool> still_there{true};
   const auto began = std::chrono::steady_clock::now();
   std::thread asks([&] {
-    g_usleep(600000);
+    g_usleep(400000);
+    still_there = on_root(window) || on_root(other);
+    g_usleep(200000);
     owner.quit = TRUE;
   });
   owner.preview->EndWindows(1, owned);
@@ -1017,11 +1035,42 @@ void the_end_waits_for_the_thread(const fs::path& games) {
   expect(
       took >= 550,
       name + ": the stage's end waits until the event thread has been asked to end: " + std::to_string(took) + " ms");
+  expect(!still_there, name + ": the windows are destroyed before the end waits for the thread");
   expect(
       event_thread != 0 && until([&] { return !runs(event_thread); }, 2000),
       name + ": the event thread is gone once the stage has ended");
-  expect(windows.size() == 1 && windows[0] == 0, name + ": the stage's window is zeroed");
-  expect(until([&] { return !on_root(window); }), name + ": the window the stage made is destroyed");
+  expect(windows.size() == 2 && windows[0] == 0 && windows[1] == 0, name + ": the stage's windows are zeroed");
+  expect(
+      until([&] { return !on_root(window) && !on_root(other); }), name + ": the windows the stage made are destroyed");
+
+  // A second stage of the same preview: the display is opened again and a thread started again.
+  owner.quit = FALSE;
+  owner.current_stage = 2;
+  const Contexts again = {first->context};
+  owner.stage_app_contexts[2] = again;
+  std::map<int, guintptr>& later = owner.stage_windows[2];
+  auto owned_later = std::make_shared<std::set<guintptr>>();
+  opened = owner.preview->OpenWindows(again);
+  expect(opened.ok(), name + ": the display opens for a second stage: " + opened.ToString());
+  if (!opened.ok())
+    return;
+  const std::set<int> before_second = tasks();
+  owner.preview->MakeWindows(again, 0, later, owned_later);
+  int second_thread = 0;
+  expect(
+      until([&] { return (second_thread = started_since(before_second)) != 0; }, 2000),
+      name + ": the second stage's window starts a thread again");
+  const Window third = later.count(0) ? later[0] : 0;
+  expect(third != 0 && on_root(third), name + ": the second stage's window stands");
+  owner.quit = TRUE;
+  owner.preview->EndWindows(2, owned_later);
+  expect(
+      second_thread != 0 && until([&] { return !runs(second_thread); }, 2000),
+      name + ": the second stage's thread is gone once it has ended");
+  expect(until([&] { return !on_root(third); }), name + ": the second stage's window is destroyed");
+  // A stage that opened no display ends: nothing is left to close a second time. (A display closed twice
+  // would end the test here.)
+  owner.preview->EndWindows(3, owned_later);
 }
 
 void out_of_time(int) {

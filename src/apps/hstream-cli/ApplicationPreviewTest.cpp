@@ -9,7 +9,8 @@
 //
 // What is held: which elements the builder makes for each channel and where, by name and factory; what it
 // sets on them; how they are linked; what it registers with the route owner and records in the table; what
-// it prints; what it leaves when an attachment fails; the older renderer's branches; the sinks a capture
+// it prints; what the rate limit's probe does with the pictures and caps pushed through a channel's gate;
+// what it leaves when an attachment fails; the older renderer's branches; the sinks a capture
 // reads; the render sinks a command gives a window; and the windows' three steps as far as they go without
 // an X server. The windows the side makes on a display, and the thread that takes their events, are held by
 // no case here: no display is opened, and DISPLAY is taken out of the environment.
@@ -640,11 +641,240 @@ void program_and_tracked_stitched(const fs::path& games, bool realtime) {
       !flag_property(stitched.ingress_isolation, "active") && !flag_property(stitched.isolation, "active"),
       name + ": and closes Stitched's");
   expect(
-      wide_property(program.sink, "generation") == 9 && wide_property(program.isolation, "generation") == 9,
-      name + ": the selected route has the operation's generation");
+      wide_property(program.sink, "generation") == 9 && wide_property(program.isolation, "generation") == 9 &&
+          wide_property(program.ingress_isolation, "generation") == 9,
+      name + ": the selected route has the operation's generation, at both gates and the sink");
+  // Selecting the channel that is selected arms it again, under the new operation's number.
+  const auto rearmed = owner.preview_routes.select_current("program", 12, [] {});
+  expect(
+      rearmed.status == hm::preview::RouteOwner::Status::kActivated &&
+          wide_property(program.sink, "generation") == 12 &&
+          wide_property(program.ingress_isolation, "generation") == 12 &&
+          wide_property(program.isolation, "generation") == 12,
+      name + ": selecting Program again arms its sink and both gates under the new number");
 
-  // A second build of the whole takes the first one's routes and records out before it attaches.
+  // A second build of the whole takes the first one's routes and records out before it attaches: a route
+  // that still stood would refuse the second graph's of the same name.
+  {
+    auto second = make_graph(games, true, 2);
+    const absl::Status again = owner.preview->Build({second->context}, false, false);
+    expect(again.ok(), name + ": a second build of the whole, on another graph, succeeds: " + again.ToString());
+    expect(
+        owner.preview_routes.channels() == std::vector<std::string>({"program", "stitched"}) &&
+            owner.ui_preview_channels.size() == 2,
+        name + ": and leaves two routes and two channels");
+    expect(
+        owner.ui_preview_channels["program"].sink == child(second->output, "program_gpu_preview_sink"),
+        name + ": the table holds the second graph's Program sink");
+    owner.preview_routes.forget_routes();
+    owner.ui_preview_channels.clear();
+  }
   set_render_playback_realtime(FALSE);
+}
+
+// The rate limit's probe is the one function the builder makes that runs for a picture. It stands on the
+// output pad of a channel's ingress gate. Nothing is started here either: that pad is taken off the element
+// behind it and linked to a pad of the test's, which counts the pictures and events that reach it, and the
+// two pads alone are made active. What is pushed through the gate's pad then meets the probe and nothing else.
+int pictures_caught = 0;
+int events_caught = 0;
+
+struct Gate {
+  GstPad* pad{nullptr};
+  GstPad* behind{nullptr};
+  GstPad* catcher{nullptr};
+
+  explicit Gate(GstElement* ingress) {
+    pad = gst_element_get_static_pad(ingress, "src");
+    behind = pad ? gst_pad_get_peer(pad) : nullptr;
+    if (!pad || !behind)
+      return;
+    gst_pad_unlink(pad, behind);
+    catcher = gst_pad_new("catcher", GST_PAD_SINK);
+    gst_pad_set_chain_function(
+        catcher, +[](GstPad*, GstObject*, GstBuffer* buffer) -> GstFlowReturn {
+          ++pictures_caught;
+          gst_buffer_unref(buffer);
+          return GST_FLOW_OK;
+        });
+    gst_pad_set_event_function(
+        catcher, +[](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+          ++events_caught;
+          gst_event_unref(event);
+          return TRUE;
+        });
+    // A pad without a template answers a question about caps with the caps it has: it would refuse the
+    // second caps that differ from the first. This one takes any.
+    gst_pad_set_query_function(
+        catcher, +[](GstPad* pad, GstObject* parent, GstQuery* query) -> gboolean {
+          if (GST_QUERY_TYPE(query) == GST_QUERY_ACCEPT_CAPS) {
+            gst_query_set_accept_caps_result(query, TRUE);
+            return TRUE;
+          }
+          if (GST_QUERY_TYPE(query) == GST_QUERY_CAPS) {
+            GstCaps* any = gst_caps_new_any();
+            gst_query_set_caps_result(query, any);
+            gst_caps_unref(any);
+            return TRUE;
+          }
+          return gst_pad_query_default(pad, parent, query);
+        });
+    gst_pad_set_active(catcher, TRUE);
+    gst_pad_set_active(pad, TRUE);
+    if (gst_pad_link(pad, catcher) != GST_PAD_LINK_OK) {
+      gst_object_unref(catcher);
+      catcher = nullptr;
+      return;
+    }
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    gst_pad_push_event(pad, gst_event_new_stream_start("the-rate-limit"));
+    size("video/x-raw, width=(int)16, height=(int)16");
+    gst_pad_push_event(pad, gst_event_new_segment(&segment));
+  }
+  ~Gate() {
+    if (catcher) {
+      gst_pad_set_active(pad, FALSE);
+      gst_pad_unlink(pad, catcher);
+      gst_pad_set_active(catcher, FALSE);
+      gst_object_unref(catcher);
+    }
+    if (behind)
+      gst_object_unref(behind);
+    if (pad)
+      gst_object_unref(pad);
+  }
+  bool stands() const {
+    return catcher != nullptr;
+  }
+  // Caps that pass the gate; true when the event reached the other side.
+  bool size(const char* caps_text) {
+    GstCaps* caps = gst_caps_from_string(caps_text);
+    const int before = events_caught;
+    gst_pad_push_event(pad, gst_event_new_caps(caps));
+    gst_caps_unref(caps);
+    return events_caught == before + 1;
+  }
+  // A picture with this time pushed through the gate; true when the probe let it through.
+  bool lets(GstClockTime pts) {
+    GstBuffer* buffer = gst_buffer_new();
+    GST_BUFFER_PTS(buffer) = pts;
+    const int before = pictures_caught;
+    gst_pad_push(pad, buffer);
+    return pictures_caught == before + 1;
+  }
+};
+
+bool source_geometry(GstElement* sink, guint width, guint height) {
+  return number_property(sink, "source-width") == width && number_property(sink, "source-height") == height;
+}
+
+void the_rate_limit(const fs::path& games) {
+  const std::string name = "the rate limit";
+  const GstClockTime ms = GST_MSECOND;
+  // Not at normal speed, and built to restart after a calibration. Program's pictures are held to thirty a
+  // second, by the wall clock and by their own times. Stitched's are the retiring graph's sample: all dropped.
+  set_render_playback_realtime(FALSE);
+  {
+    auto graph = make_graph(games, true, 2);
+    Owner owner;
+    owner.ui_preview_window_ids = {{"program", 301}, {"stitched", 302}};
+    owner.preview_routes.initialize_selection("program", 1);
+    const absl::Status status = owner.preview->Build({graph->context}, false, /*restarting_after_calibration=*/true);
+    expect(status.ok(), name + ": the build succeeds: " + status.ToString());
+    if (status.ok()) {
+      const auto& program = owner.ui_preview_channels["program"];
+      {
+        Gate gate(program.ingress_isolation);
+        expect(gate.stands(), name + ": Program's gate is reached");
+        // The pictures' size comes with the caps that pass: the sink is told it as the source's geometry.
+        expect(
+            gate.size("video/x-raw, width=(int)1280, height=(int)720") && source_geometry(program.sink, 1280, 720),
+            name + ": caps with a width and a height pass and give the sink the source's geometry");
+        expect(
+            gate.size("video/x-raw, width=(int)640") && gate.size("video/x-raw, width=(int)0, height=(int)480") &&
+                gate.size("video/x-raw, width=(int)640, height=(int)0") && source_geometry(program.sink, 1280, 720),
+            name + ": caps without a width and a height above zero pass and change nothing");
+        expect(
+            gate.size("video/x-raw, width=(int)320, height=(int)180") && source_geometry(program.sink, 320, 180),
+            name + ": later caps give the sink the new geometry");
+
+        // By the pictures' own times: a thirtieth of a second is 33,333,333 ns.
+        expect(gate.lets(1000 * ms), name + ": the first picture passes");
+        g_usleep(50000);
+        expect(!gate.lets(1033 * ms), name + ": a picture 33 ms after the last one shown is dropped");
+        expect(gate.lets(1034 * ms), name + ": a picture 34 ms after it passes");
+        g_usleep(50000);
+        expect(gate.lets(500 * ms), name + ": a picture earlier than the last one shown passes");
+        g_usleep(50000);
+        expect(gate.lets(GST_CLOCK_TIME_NONE), name + ": a picture without a time passes");
+        g_usleep(50000);
+        expect(!gate.lets(510 * ms), name + ": and leaves the last time as it was: 10 ms after that one is dropped");
+        // By the wall clock: a picture pushed straight after one that passed is dropped whatever its time.
+        // (Straight after means within a thirtieth of a second: a host that stalls between the two pushes
+        // is given the pair again.)
+        bool by_the_clock = false, first_passed = true;
+        GstClockTime at = 10 * GST_SECOND;
+        for (int attempt = 0; attempt < 20 && first_passed && !by_the_clock; ++attempt) {
+          g_usleep(50000);
+          at += GST_SECOND;
+          first_passed = gate.lets(at);
+          by_the_clock = !gate.lets(at + 500 * ms);
+        }
+        expect(first_passed, name + ": a picture a second after the last passes once the wall period is over");
+        expect(by_the_clock, name + ": a picture straight after one that passed is dropped, whatever its time");
+      }
+      const auto& stitched = owner.ui_preview_channels["stitched"];
+      {
+        Gate gate(stitched.ingress_isolation);
+        expect(gate.stands(), name + ": Stitched's gate is reached");
+        expect(
+            gate.size("video/x-raw, width=(int)800, height=(int)200") && source_geometry(stitched.sink, 800, 200),
+            name + ": the sample's caps pass and give its sink the geometry all the same");
+        bool any = gate.lets(1000 * ms);
+        g_usleep(50000);
+        any = gate.lets(5000 * ms) || any;
+        expect(
+            !any, name + ": every picture of a graph that is restarting after a calibration is dropped for Stitched");
+      }
+    }
+  }
+  // At normal speed every picture passes: the sink keeps the time. And Stitched, where nothing restarts,
+  // is limited as Program is.
+  set_render_playback_realtime(TRUE);
+  {
+    auto graph = make_graph(games, true, 2);
+    Owner owner;
+    owner.ui_preview_window_ids = {{"program", 311}};
+    owner.preview_routes.initialize_selection("program", 1);
+    const absl::Status status = owner.preview->Build({graph->context}, false, false);
+    expect(status.ok(), name + ", normal speed: the build succeeds: " + status.ToString());
+    if (status.ok()) {
+      Gate gate(owner.ui_preview_channels["program"].ingress_isolation);
+      expect(gate.stands(), name + ", normal speed: Program's gate is reached");
+      const bool first = gate.lets(1000 * ms), second = gate.lets(1001 * ms), third = gate.lets(1001 * ms);
+      expect(first && second && third, name + ", normal speed: every picture passes");
+    }
+  }
+  set_render_playback_realtime(FALSE);
+  {
+    auto graph = make_graph(games, true, 2);
+    Owner owner;
+    owner.ui_preview_window_ids = {{"stitched", 322}};
+    owner.preview_routes.initialize_selection("stitched", 1);
+    const absl::Status status = owner.preview->Build({graph->context}, false, false);
+    expect(status.ok(), name + ", Stitched alone: the build succeeds: " + status.ToString());
+    if (status.ok()) {
+      Gate gate(owner.ui_preview_channels["stitched"].ingress_isolation);
+      expect(gate.stands(), name + ", Stitched alone: its gate is reached");
+      const bool first = gate.lets(1000 * ms);
+      g_usleep(50000);
+      const bool close = gate.lets(1010 * ms), later = gate.lets(1040 * ms);
+      expect(
+          first && !close && later,
+          name + ", Stitched alone: where nothing restarts its pictures are limited as Program's are");
+    }
+  }
 }
 
 // Stitched for a graph without a tracker, as a calibration's: at the stitcher's own output tee, in the
@@ -1053,6 +1283,19 @@ void older_renderer(const fs::path& games) {
           number_property(graph->camera_queues[0], "max-size-buffers") == 1,
       name + ": the camera's queue holds one picture and drops the older");
   expect(
+      number_property(graph->camera_queues[0], "max-size-bytes") == 0 &&
+          wide_property(graph->camera_queues[0], "max-size-time") == 0,
+      name + ": and is bounded by pictures alone");
+  expect(
+      caps_of(child(bin, "source_preview_system_caps_0")) ==
+          "video/x-raw, format=(string)BGRx, width=(int)1280, height=(int)720",
+      name + ": a camera's pictures reach the window as BGRx of the reference size: " +
+          caps_of(child(bin, "source_preview_system_caps_0")));
+  GstElement* window_sink = child(bin, "source_preview_sink_0");
+  expect(
+      window_sink && !flag_property(window_sink, "sync") && !flag_property(window_sink, "async"),
+      name + ": the window's sink keeps no time and starts without waiting for a picture");
+  expect(
       children(graph->camera_bins[1]) == 3 &&
           graph->context->pipeline.multi_src_bin.sub_bins[1].fakesink == graph->camera_sinks[1],
       name + ": a camera without a window keeps its own branch");
@@ -1112,6 +1355,32 @@ void capture_sinks(const fs::path& games) {
       owner.preview->CaptureProgramSink({graph->context}, release) == nullptr,
       "a sink beyond the configured ones is not read");
   app.config.num_sink_sub_bins = 4;
+  // The first place counts too, and the first context that has such a sink answers.
+  app.pipeline.instance_bins[0].sink_bin.sub_bins[0].sink = taken;
+  app.pipeline.instance_bins[0].sink_bin.sub_bins[2].sink = plain;
+  expect(
+      owner.preview->CaptureProgramSink({graph->context}, release) == taken && !release,
+      "a render sink in the first place is read");
+  overlay_calls.clear();
+  reported.clear();
+  expect(
+      owner.preview->GiveRenderSinksWindow({graph->context}, 76) == 2 &&
+          reported == std::vector<GstElement*>({taken, later}),
+      "and takes the window a command gives, with the other one");
+  app.pipeline.instance_bins[0].sink_bin.sub_bins[0].sink = plain;
+  app.pipeline.instance_bins[0].sink_bin.sub_bins[2].sink = taken;
+  GstElement* elsewhere = overlay_sink("another-context");
+  other->context->config.num_sink_sub_bins = 1;
+  other->context->pipeline.instance_bins[0].sink_bin.sub_bins[0].sink = elsewhere;
+  expect(
+      owner.preview->CaptureProgramSink({graph->context, other->context}, release) == taken && !release,
+      "of two contexts with such a sink the first answers");
+  expect(
+      owner.preview->CaptureProgramSink({other->context, graph->context}, release) == elsewhere && !release,
+      "whichever stands first");
+  other->context->pipeline.instance_bins[0].sink_bin.sub_bins[0].sink = nullptr;
+  other->context->config.num_sink_sub_bins = 0;
+  gst_object_unref(elsewhere);
 
   GstElement* retained = make("fakesink", "program_preview_sink");
   gst_bin_add(GST_BIN(graph->output), retained);
@@ -1133,6 +1402,16 @@ void capture_sinks(const fs::path& games) {
   expect(
       owner.preview->CaptureSourceSink({graph->context}, 2) == nullptr,
       "a camera the context does not have has no sink");
+  // Not even where the place beyond its cameras holds something.
+  graph->context->pipeline.multi_src_bin.sub_bins[2].fakesink = plain;
+  expect(
+      owner.preview->CaptureSourceSink({graph->context}, 2) == nullptr,
+      "a place beyond the context's cameras is not read");
+  graph->context->pipeline.multi_src_bin.sub_bins[2].fakesink = nullptr;
+  expect(
+      owner.preview->CaptureSourceSink({graph->context, other->context}, 1) == graph->camera_sinks[1] &&
+          owner.preview->CaptureSourceSink({other->context, graph->context}, 1) == other->camera_sinks[1],
+      "of two contexts with the camera the first answers");
   expect(
       owner.preview->CaptureSourceSink({graph->context, other->context}, 2) == other->camera_sinks[2],
       "the first context that has the camera answers");
@@ -1200,6 +1479,15 @@ void windows_without_a_display(const fs::path& games) {
       said.rfind("** ERROR: <createMainLoop:", 0) == 0 &&
           said.find(">: Could not open X Display\n") == said.size() - 28,
       "the message is the application's, under the name of the function it stood in: " + said);
+  // Every context is looked at: one without a render sink before it does not hide it.
+  {
+    auto bare = make_graph(games, true, 0);
+    status = owner.preview->OpenWindows({bare->context, graph->context});
+    expect(
+        absl::IsInternal(status) && status.message() == "Could not open X Display",
+        "a context without a render sink before one with a sink that takes a window: " + status.ToString());
+    take(printed);
+  }
 
   // The launch's own window for the first context: recorded, said, given to the sink; nothing is made.
   owner.render_window_id = 555;
@@ -1290,6 +1578,7 @@ int main(int argc, char* argv[]) {
   }
   program_and_tracked_stitched(games, /*realtime=*/false);
   program_and_tracked_stitched(games, /*realtime=*/true);
+  the_rate_limit(games);
   untracked_stitched(games);
   cameras(games);
   cameras_alone(games);
