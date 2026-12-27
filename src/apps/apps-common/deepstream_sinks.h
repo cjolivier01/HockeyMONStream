@@ -247,6 +247,33 @@ bool link_video_pad_to_muxer(GstElement* postParse, GstElement* muxer);
 //     GstElement* muxer_bin_parent_bin,
 //     GstElement* muxer_bin);
 
+// What the application asks of an instance's sinks once create_sink_bin or
+// create_demux_sink_bin has made them. Each takes the bin as a handle and reads
+// nothing of it itself. A bin that was never made is zeros, and each answers
+// for it as for a bin with no branch.
+
+// The element that stands for the sinks in the graph: an instance adds it,
+// links to it and probes it at its pad `sink`. NULL for a bin never made.
+GstElement* sink_bin_element(const NvDsSinkBin* bin);
+// Whether the sinks take the stitched canvas beside Program, on that element's
+// pad `stitched_sink`.
+gboolean sink_bin_takes_stitched_canvas(const NvDsSinkBin* bin);
+// The element that hands every picture to the branches. Pacing takes its pad
+// `sink` for the place where a picture enters the sinks. NULL for a bin never
+// made.
+GstElement* sink_bin_tee(const NvDsSinkBin* bin);
+// The sink element of the branch made for the configuration's sink `branch`,
+// which is below MAX_SINK_BINS. NULL where that sink is not enabled for this
+// bin or its branch ends in no element of its own.
+GstElement* sink_bin_branch_sink(const NvDsSinkBin* bin, guint branch);
+// The queue that holds that branch's pictures ahead of its sink. NULL where
+// the branch was not made.
+GstElement* sink_bin_branch_queue(const NvDsSinkBin* bin, guint branch);
+// The pad at which the first branch that has one takes its buffers, with a
+// reference the caller releases: a latency probe goes there. NULL where no
+// branch has a sink with such a pad.
+GstPad* sink_bin_first_input_pad(const NvDsSinkBin* bin);
+
 namespace hm {
 constexpr guint kRtspAudioUdpPortOffset = 1;
 constexpr guint kRtspAudioPayloadType = 97;

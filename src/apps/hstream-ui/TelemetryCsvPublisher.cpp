@@ -1,5 +1,6 @@
 #include "src/apps/hstream-ui/TelemetryCsvPublisher.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "src/apps/hstream-ui/TelemetryDbPublisher.h"
 
@@ -1077,8 +1078,8 @@ QString finalized_archive_csv_suffix(const QString& archive_path, const QString&
   QString safe_game_id = game_id.trimmed();
   safe_game_id.replace(QRegularExpression(R"([\\/]+)"), "_");
   const QRegularExpression pattern(
-      QString("^%1-(?:tracking|program_8k|stitched)_output-with-audio(?:--[A-Za-z0-9_]+)?(?:-(\\d+))?$")
-          .arg(QRegularExpression::escape(safe_game_id)));
+      QString("^%1-(?:tracking|program_8k|stitched)_output-with-audio%2?(?:-(\\d+))?$")
+          .arg(QRegularExpression::escape(safe_game_id), QString(hm::output_label::kPublishedPattern)));
   const QRegularExpressionMatch match = pattern.match(archive.completeBaseName());
   if (!match.hasMatch())
     return {};
@@ -1093,13 +1094,16 @@ qint64 next_archive_generation(const QString& game_directory) {
     return -1;
   const std::array<QRegularExpression, 4> patterns = {{
       QRegularExpression(
-          R"(^(?:.*-)?(?:tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:mp4|mkv|mov|m4v|avi)(?:\.hstream-pin)?$)",
+          QString(
+              R"(^(?:.*-)?(?:tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?%1?(?:-(\d+))?\.(?:mp4|mkv|mov|m4v|avi)(?:\.hstream-pin)?$)")
+              .arg(QString(hm::output_label::kPublishedPattern)),
           QRegularExpression::CaseInsensitiveOption),
       QRegularExpression(
           R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv$)"),
       QRegularExpression(
           R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)"),
-      QRegularExpression(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-(\d+)\.(?:db|sqlite)$)"),
+      QRegularExpression(
+          QString(R"(^.+_telemetry%1?-(\d+)\.(?:db|sqlite)$)").arg(QString(hm::output_label::kPublishedPattern))),
   }};
   qint64 next = 1;
   for (const auto& entry : entries) {

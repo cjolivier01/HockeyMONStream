@@ -109,6 +109,11 @@ bool archive_generation_test(const QString& root) {
   ok &= expect(next_archive_generation(game) == 1002, "generation count must not stop at 999");
   write_file(QDir(game).filePath("game-program_8k_output-with-audio--camera_trial-1100.mp4"), "archive");
   ok &= expect(next_archive_generation(game) == 1101, "labels must share the archive generation sequence");
+  // A run that planned its camera has its label behind one dash, on its archives and on its database.
+  write_file(QDir(game).filePath("game-program_8k_output-with-audio-lookahead-1200.mp4"), "archive");
+  ok &= expect(next_archive_generation(game) == 1201, "a planned run's archive must reserve its generation");
+  write_file(QDir(game).filePath("game_telemetry-lookahead_camera_trial-1300.db"), "database");
+  ok &= expect(next_archive_generation(game) == 1301, "a planned run's database must reserve its generation");
   return ok;
 }
 
@@ -364,6 +369,21 @@ int main(int argc, char** argv) {
   valid &= expect(
       hm::ui_internal::finalized_archive_csv_suffix(QDir(game).filePath("unrelated.mp4"), "sabercats-16a").isNull(),
       "unrelated video names must not produce a CSV suffix");
+  valid &= expect(
+      hm::ui_internal::finalized_archive_csv_suffix(
+          QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-lookahead-9.mp4"), "sabercats-16a") == "-9" &&
+          hm::ui_internal::finalized_archive_csv_suffix(
+              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-lookahead_trial-10.mp4"),
+              "sabercats-16a") == "-10" &&
+          hm::ui_internal::finalized_archive_csv_suffix(
+              QDir(game).filePath("sabercats-16a-program_8k_output-with-audio--trial-11.mp4"), "sabercats-16a") ==
+              "-11",
+      "a labelled archive's number is read behind either form of its label");
+  valid &= expect(
+      hm::ui_internal::finalized_archive_csv_suffix(
+          QDir(game).filePath("sabercats-16a-program_8k_output-with-audio-trial-12.mp4"), "sabercats-16a")
+          .isNull(),
+      "one dash before another word is no label");
 
   const QString fallback_game = QDir(root.path()).filePath("fallback-game");
   valid &= expect(QDir().mkpath(fallback_game), "named fallback game directory must be created");

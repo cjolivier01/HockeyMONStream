@@ -46,6 +46,18 @@ inline std::string Planned(const std::string& value) {
   return label.empty() ? "lookahead" : "lookahead_" + label;
 }
 
+// The label's part of a published name, between the name's stem and the run's number: `--label` for a run's own
+// label, and `-lookahead` or `-lookahead_label`, behind one dash, for a run that planned its camera. Nothing for a
+// run that neither planned nor has a label.
+inline std::string Published(const std::string& value, bool planned) {
+  const auto label = planned ? Planned(value) : Normalize(value);
+  return label.empty() ? std::string() : (planned ? "-" : "--") + label;
+}
+
+// That part of a published name as a pattern, for what reads one: either form. A reader of names with and without
+// a label follows it with `?`; one that reads the label itself takes it as it is.
+inline constexpr char kPublishedPattern[] = "(?:--[A-Za-z0-9_]+|-lookahead(?:_[A-Za-z0-9_]+)?)";
+
 inline std::filesystem::path WorkingPath(const std::filesystem::path& path, const std::string& value) {
   const auto suffix = Suffix(value);
   if (suffix.empty())

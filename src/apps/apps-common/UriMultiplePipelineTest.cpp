@@ -655,9 +655,9 @@ int run_file_audio_fanout_to_two_file_sinks(
   sink_bin.sub_bins[0].mux = mux0;
   sink_bin.sub_bins[1].mux = mux1;
 
-  NvDsSrcBin src_bins[MAX_SOURCE_BINS]{};
+  NvDsSrcParentBin src_bins{};
   NvDsHmAudioBin audio_bin{};
-  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, src_bins, sink_configs, &sink_bin)) {
+  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, &src_bins, sink_configs, &sink_bin)) {
     std::cerr << "Failed to create HMAudio fanout bin for two file sinks\n";
     return 3;
   }
@@ -703,9 +703,9 @@ int run_file_audio_fanout_to_file_and_rtsp(const fs::path& tmpdir, const fs::pat
   sink_bin.sub_bins[0].mux = mux;
   sink_bin.sub_bins[1].rtppay_or_flvmux = dummy_video_payloader;
 
-  NvDsSrcBin src_bins[MAX_SOURCE_BINS]{};
+  NvDsSrcParentBin src_bins{};
   NvDsHmAudioBin audio_bin{};
-  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, src_bins, sink_configs, &sink_bin)) {
+  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, &src_bins, sink_configs, &sink_bin)) {
     std::cerr << "Failed to create HMAudio fanout bin for file plus RTSP sinks\n";
     gst_object_unref(dummy_video_payloader);
     return 4;
@@ -739,9 +739,9 @@ int run_multi_sink_without_ids_disables_audio(const fs::path& tmpdir, const fs::
   NvDsSinkBin sink_bin{};
   sink_bin.sub_bins[0].mux = mux;
 
-  NvDsSrcBin src_bins[MAX_SOURCE_BINS]{};
+  NvDsSrcParentBin src_bins{};
   NvDsHmAudioBin audio_bin{};
-  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, src_bins, sink_configs, &sink_bin)) {
+  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, &src_bins, sink_configs, &sink_bin)) {
     std::cerr << "Failed while creating HMAudio with empty multi-sink-ids\n";
     gst_object_unref(GST_OBJECT(pipeline));
     return 3;
@@ -1048,12 +1048,13 @@ int run_render_audio_initial_mute(
 
   NvDsSinkBin sink_bin{};
   sink_bin.sub_bins[0].sink = render_sink_marker;
-  NvDsSrcBin src_bins[MAX_SOURCE_BINS]{};
+  NvDsSrcParentBin src_bins{};
   NvDsHmAudioBin audio_bin{};
   g_setenv("HSTREAM_RENDER_AUDIO_MUTED", initially_muted ? "1" : "0", TRUE);
   set_render_playback_realtime(realtime, preparing_calibration);
   const gboolean paced = render_playback_realtime();
-  const bool created = create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, src_bins, sink_configs, &sink_bin);
+  const bool created =
+      create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, &src_bins, sink_configs, &sink_bin);
   set_render_playback_realtime(FALSE);
   g_unsetenv("HSTREAM_RENDER_AUDIO_MUTED");
   gst_object_unref(GST_OBJECT(render_sink_marker));
@@ -1144,12 +1145,12 @@ int run_webrtc_audio_queue(bool realtime, bool calibration, bool private_preview
   gst_caps_unref(caps);
   NvDsSourceConfig source_config{};
   source_config.type = NV_DS_SOURCE_URI_MULTIPLE;
-  NvDsSrcBin sources[MAX_SOURCE_BINS]{};
-  sources[0].source_id = 0;
-  sources[0].config = &source_config;
-  sources[0].bin = source_bin;
-  sources[0].src_elem = source;
-  sources[0].uri_audio_tee = source_tee;
+  NvDsSrcParentBin sources{};
+  sources.sub_bins[0].source_id = 0;
+  sources.sub_bins[0].config = &source_config;
+  sources.sub_bins[0].bin = source_bin;
+  sources.sub_bins[0].src_elem = source;
+  sources.sub_bins[0].uri_audio_tee = source_tee;
   NvDsHmAudioConfig audio_config{};
   audio_config.enable = TRUE;
   audio_config.src = SRC_SOURCE_BIN;
@@ -1166,7 +1167,7 @@ int run_webrtc_audio_queue(bool realtime, bool calibration, bool private_preview
   NvDsHmAudioBin audio_bin{};
   set_render_playback_realtime(realtime, calibration);
   const bool paced = private_preview && render_playback_realtime();
-  const bool created = create_hmaudio_bin(GST_BIN(pipeline), &audio_config, &audio_bin, sources, sinks, &sink_bin);
+  const bool created = create_hmaudio_bin(GST_BIN(pipeline), &audio_config, &audio_bin, &sources, sinks, &sink_bin);
   set_render_playback_realtime(FALSE);
   if (!created || !audio_bin.bin) {
     gst_object_unref(pipeline);
@@ -1411,7 +1412,7 @@ int run_decode_compose_encode(
   sink_bin.sub_bins[0].mux = enc_chain[4];
 
   NvDsHmAudioBin audio_bin{};
-  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, src_parent.sub_bins, sink_configs, &sink_bin)) {
+  if (!create_hmaudio_bin(GST_BIN(pipeline), &audio_cfg, &audio_bin, &src_parent, sink_configs, &sink_bin)) {
     std::cerr << "Failed to create HMAudio bin for multi-source URI-MULTIPLE source\n";
     return 6;
   }
