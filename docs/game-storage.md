@@ -407,4 +407,8 @@ still holds the calibration claim to the cameras it resolves by the playlists'
 names. On the desktop both come first: a game whose recordings were renamed or
 imported again is planned for a new canvas as before, and the pipeline is not
 started on a configuration that names its sources otherwise than its claim.
+Whoever stages a game under names of its own therefore restates the source
+maps of the configuration and of the calibration claim under those names, as
+the web service does, and leaves the canvas record as it is: the record is
+bound into the generation's identity and is not the stager's to rewrite.
 
