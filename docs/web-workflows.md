@@ -575,6 +575,37 @@ browser never supplies hidden angles or an invented full-canvas crop. It uses
 marks changed solve inputs for ordinary calibration. Output geometry changes
 retire masks and scoreboard coordinates through the native transaction.
 
+The adapter decides as the desktop's Save Preset does after Reset Controls. A
+Reset whose controls are the settings the calibration already has changes
+nothing: the receipt says `changed: false`, nothing is published and nothing is
+pending. A Reset that changes the view alone, such as the framing or an
+inherited rink's angles, keeps the alignment: the receipt says `pending` with
+`alignment_reused: true`, and the configuration is pending from `canvas` with
+its reframe request. Only a changed input of the solve stages a solve from
+`input`: the frame count, the reference time, the cameras' optics and sources,
+which the shared planner compares, and the synchronization method, which the
+adapter compares itself. The adapter also refuses a Reset to another reference
+time while a selected-frame plan stays ("Restore the saved reference time or
+change the frame count before resetting selected frames").
+
+It compares those two settings of its own as values: the method's text, and the
+reference time as a parsed time. A game's file holds them as plain scalars and
+the service's request as JSON strings, and yaml-cpp as this build patches it
+(`third_party/patches/yaml_cpp_preserve_quoted_scalars.patch`) dumps a scalar
+that was parsed from a quoted string in quotes. The dumps of two equal settings
+therefore differ: compared by `YAML::Dump`, every Reset of a game the service
+had made staged a solve, and every Reset of a game with selected frames was
+refused.
+
+Reset keeps the crop review record (`hstream_ui.projection_crop_geometry`)
+whatever it leaves pending, as the desktop does: only Clean Stitching and the
+promotion of an experiment's candidate remove it. The record is the text of the
+geometry that was reviewed, so the calibration that follows asks for the crop
+again exactly when its own geometry is another
+([projection-crop-selection.md](projection-crop-selection.md)). A Reset that
+keeps the alignment also keeps its inspected matches and manual control points;
+one that stages a solve releases them.
+
 The `saved-calibration-reset-v1` receipt binds the staged config by SHA-256 and
 states whether regeneration is pending. Reset does not render or run matching.
 Save Preset adopts the receipt and matching form controls atomically; changed
@@ -598,9 +629,16 @@ manual crop publication and stale snapshots. Its synthetic uniform stills
 explicitly allow the native hard-seam fallback because Enblend may reject
 featureless overlap; real media still require separate seam qualification.
 It also verifies inherited nonzero Reset defaults, unchanged source bytes,
-no-op behavior, pending reframe and changed-solver invalidation. The Qt window
-test clicks Reset and Save Preset and verifies the same staged framing and
-inheritance boundary.
+no-op behavior, pending reframe and changed-solver invalidation. Its
+`reset_service_requests` asks the same of a game file as the product writes
+one, with plain scalars, through requests as the service states them, with
+every control a JSON value: nothing changed, a reframe that keeps the crop
+review record, a solve for a changed synchronization method or reference time
+that keeps it too, and the reference-time rule of a selected-frame plan both
+ways. The fixture of the other cases is a dump of the bundled baseline, which
+keeps the baseline's own quotes, and their requests name neither setting. The
+Qt window test clicks Reset and Save Preset and verifies the same staged
+framing and inheritance boundary.
 
 The Highlights source description uses `highlight-archive-info` and the
 `highlight-archive-info-v1` capability. Its only browser input is a recording-owned
