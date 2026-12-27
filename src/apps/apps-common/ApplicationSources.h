@@ -3,6 +3,7 @@
 #include <gst/gst.h>
 
 #include <optional>
+#include <string>
 #include <vector>
 
 // The application's sources: what the files both backends compile ask of the source bin their
@@ -80,5 +81,92 @@ gboolean InitialOffsetsConfigured(const NvDsSrcParentBin* sources);
 // Whether the start's seeks are still to be made. Read under the lock that guards the sources'
 // pairing, and without it where the sources were never made; the caller holds no lock of the bin.
 gboolean InitialSeekPending(NvDsSrcParentBin* sources);
+
+} // namespace hm::sources
+
+// The replacement of the sources at a seek.
+//
+// A seek puts new sources where the old ones were, under a pipeline that stays paused and keeps
+// everything after them. The application's seek calls the nine functions below in the order they
+// stand in, on its seek worker, with its own work between them: it pauses its pipeline between
+// SeekFlush() and SeekStop(), and the other things it retires, positions and starts stand between
+// the rest. It holds no lock of the bin across a call. They are six steps: what the sources feed;
+// stop, which is two functions around the application's pause; unlink; remove; create and link,
+// which is three around two of the application's test hooks; start.
+//
+// A function that returns FALSE has failed and has undone nothing. The application then gives the
+// seek up as failed and ends the run, which takes its pipeline to NULL. The two that return
+// nothing cannot fail.
+//
+// A program links one definition of each. NVIDIA's is deepstream_seek.cpp, a source of
+// //src/apps/apps-common:deepstream_apps_common: the lines the application's seek ran on the bin
+// itself. docs/gpu-backend-one-application-plan.md, unit 19.
+struct NvDsSourceConfig;
+struct NvDsStreammuxConfig;
+
+namespace hm::sources {
+
+// What a seek keeps of the sources it replaces: each pad of theirs that feeds the rest of the
+// pipeline, and the pad it feeds. SeekBegin() fills it and the later steps read it. It is the
+// application's, made where the seek begins and gone when the seek returns, however it returns;
+// it releases the pads it holds then, and nothing else does.
+struct SeekRecord {
+  struct Link {
+    // The name of the sources' pad.
+    std::string name;
+    // The pad it feeds, with a reference.
+    GstPad* peer;
+    // The source whose sound the pad carries, or -1 for the pad that carries the pictures.
+    int audio_source{-1};
+  };
+  std::vector<Link> links;
+
+  SeekRecord() = default;
+  SeekRecord(const SeekRecord&) = delete;
+  SeekRecord& operator=(const SeekRecord&) = delete;
+  ~SeekRecord() {
+    for (const auto& link : links)
+      gst_object_unref(link.peer);
+  }
+};
+
+// Whether a pad of the sources is one the seek does not record: `data` is what the application
+// gave SeekBegin() with the function.
+using SeekSkipsPad = gboolean (*)(GstPad* pad, gpointer data);
+
+// Step 1, what the sources feed. Records each pad of the sources that feeds a pad, but for the
+// ones `skip` answers for. FALSE where they feed nothing, or through a pad that is neither the
+// one that carries the pictures nor a source's sound: such a seek is not begun.
+gboolean SeekBegin(NvDsSrcParentBin* sources, SeekSkipsPad skip, gpointer data, SeekRecord* record);
+
+// Step 2, stop, before the application pauses its pipeline: what the sources feed is told to let
+// go of what it holds, and the sources' own waits are ended.
+void SeekFlush(NvDsSrcParentBin* sources, const SeekRecord& record);
+
+// Step 2, stop, once the pipeline is paused: the sources stop and give up what they decoded with.
+gboolean SeekStop(NvDsSrcParentBin* sources);
+
+// Step 3, unlink: the sources no longer feed the pads of the record.
+void SeekUnlink(NvDsSrcParentBin* sources, const SeekRecord& record);
+
+// Step 4, remove: `pipeline` gives the sources up, and what they held is released. Count() and
+// the other questions then answer as for sources that were never made.
+gboolean SeekRemove(NvDsSrcParentBin* sources, GstElement* pipeline);
+
+// Step 5, create: sources are made from the launch's `count` configurations, as at a start, and
+// `pipeline` takes them. They are stopped and feed nothing yet.
+gboolean SeekCreate(NvDsSrcParentBin* sources, GstElement* pipeline, guint count, NvDsSourceConfig* configs);
+
+// Step 5, once they are made: they are given the launch's settings for what batches them, and
+// what they would ask of the application's main context is held back until the application lets
+// it through.
+gboolean SeekConfigure(NvDsSrcParentBin* sources, NvDsStreammuxConfig* mux);
+
+// Step 5, link: the new sources feed each pad of the record under the pad name the old ones fed
+// it by, and that pad is told that the flush is over and that the camera it follows stays.
+gboolean SeekLink(NvDsSrcParentBin* sources, const SeekRecord& record);
+
+// Step 6, start: the new sources take their pipeline's state.
+gboolean SeekStart(NvDsSrcParentBin* sources);
 
 } // namespace hm::sources

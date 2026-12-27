@@ -995,13 +995,15 @@ cc_test(
 # :deepstream_apps_common gets what it got.
 #
 # What it got includes its compile line. A source that names the old label, and
-# each of NVIDIA's six sources in it, is compiled by the action that compiled it
-# before the split: the old label publishes the library's headers under its own
-# name and names the library's dependencies in the library's order, and the two
-# parts that hold sources stand ahead of them with implementation_deps, which
-# hands a dependent their objects and no directory. Only the 34 sources that
-# moved into the parts are compiled by another action, against what a part
-# depends on. The parts keep the library's options word for word.
+# each of the six sources of NVIDIA's that the library had, is compiled by the
+# action that compiled it before the split: the old label publishes the
+# library's headers under its own name and names the library's dependencies in
+# the library's order, and the two parts that hold sources stand ahead of them
+# with implementation_deps, which hands a dependent their objects and no
+# directory. Only the 34 sources that moved into the parts are compiled by
+# another action, against what a part depends on. The parts keep the library's
+# options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
+# later is compiled by the library's command line.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1062,6 +1064,9 @@ APPS_COMMON_NVIDIA = [
     "deepstream_c2d_msg.cpp",
     "deepstream_dsfieldmask.cpp",
     "deepstream_primary_gie_bin.cpp",
+    # A seek: the six steps that replace the source bin under the application's
+    # seek, and the sinks a seek may run under.
+    "deepstream_seek.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
     "deepstream_tracker_bin.cpp",
