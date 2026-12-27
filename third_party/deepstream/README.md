@@ -205,8 +205,8 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Seventy-one files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Fifty-seven are `rebuilt`. Seventeen of
+line. Seventy-two files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Fifty-eight are `rebuilt`. Seventeen of
 those are headers: sixteen there and
 `src/apps/hstream-cli/deepstream_app.h`. Two of the headers are built on
 one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
@@ -427,7 +427,7 @@ line of its own. `--compare` alone holds that the first is the base's
 notice byte for byte. Nothing holds that the base a file names is the right
 one: a file whose line and whose comment both name another file of the
 commit, with that file's hash, passes both. `clang-format` with this
-repository's style leaves both comments as they are in the fifty-five C++
+repository's style leaves both comments as they are in the fifty-six C++
 files listed, so a rebuilt file has no line in `.clang-format-ignore`. It
 has none in `.gitattributes` either: its line ends are not held. A checkout
 that converts them still passes `--check`, and `--compare` then names the
@@ -667,7 +667,7 @@ in it.
 #### What the numbers are not
 
 The lists are where a unit starts, and each is off in a known way. The
-figures are of the 75 listed files, measured with `--upstream`.
+figures are of the 76 listed files, measured with `--upstream`.
 
 - **The first-commit list holds lines the first commit did not write
   whole.** A line is counted when a run of its tokens was a first
@@ -685,13 +685,13 @@ figures are of the 75 listed files, measured with `--upstream`.
   first-commit lines since the audio builders left it, where
   `deepstream_hmaudio_bin.cpp` counts 118 lines and
   `deepstream_hm_bin_helpers.h` 10 as that source's first version's, and
-  the header has 118.
+  the header has 122.
 - **It also lacks lines the first commit did write, and the second list
   has them.** The measure empties string literals and leaves comments out.
   So a first-version line whose only text that no release has is inside a
   string, or that is a comment, is not in the first-commit list: the script
   counts the one as a release's and the other not at all. The second list
-  is the script's answer, and its totals over the 75 files, measured with
+  is the script's answer, and its totals over the 76 files, measured with
   `--upstream`, are these. 49 code lines in 12 files differ from a
   release's line only inside a string: 23 in `deepstream_dsfieldmask.cpp`,
   such as `bin->bin = gst_bin_new("hmstitcher_bin");`, 7 in
@@ -715,13 +715,13 @@ figures are of the 75 listed files, measured with `--upstream`.
   their statement alone, each by itself text a release has: 17 in
   `gstdsfieldmask.cpp` and 9 in `deepstream_primary_gie_bin.cpp`, where the
   caps filter's call has them. Of
-  those 99 code lines the other lists count 86 as a release's. 220 comment
-  lines in 15 files stand in a first version and in no release, 48 of them
+  those 99 code lines the other lists count 86 as a release's. 224 comment
+  lines in 16 files stand in a first version and in no release, 48 of them
   in `deepstream_dsfieldmask.h`, 76 in the two configuration files, 25 in
-  `DeepStreamSampleFeatures.cpp`, 11 in `deepstream_hmaudio_bin.cpp` and 9
-  in `DeepStreamBackendIdentity.cpp`,
+  `DeepStreamSampleFeatures.cpp`, 11 in `deepstream_hmaudio_bin.cpp`, 9 in
+  `DeepStreamBackendIdentity.cpp` and 4 in `DeepStreamApplicationSinks.cpp`,
   and 5 comment lines in 3 files hold code of a first version, as lines 86
-  and 88 of `deepstream_config.h` do. No line of the 75 files is marked for a
+  and 88 of `deepstream_config.h` do. No line of the 76 files is marked for a
   comment that holds such code beside code that is listed.
 
   What the second list is not. It holds text to the file's own first
@@ -740,13 +740,13 @@ figures are of the 75 listed files, measured with `--upstream`.
   A statement of the first version that a later commit changed no longer
   stands in the file token for token, and is found only by the lines of it
   that stand in the first version and in no release by themselves. A line
-  of it that is, by itself, text a release has is not listed. On the 75
+  of it that is, by itself, text a release has is not listed. On the 76
   files 25 such lines are known. 22 are lines of unit 6's list
   (https://github.com/cjolivier01/HockeyMONStream/pull/728), which pairs
   statements by their likeness, 21 of them in `deepstream_dsfieldmask.cpp`:
-  13 of a caps call whose last argument a later commit renamed (739 to
-  751) and 8 of a `gst_bin_add_many` call in which it renamed two (755 to
-  761 and 764). The other is line 85 of `deepstream_hmaudio_bin.cpp`, of a
+  13 of a caps call whose last argument a later commit renamed (740 to
+  752) and 8 of a `gst_bin_add_many` call in which it renamed two (756 to
+  762 and 765). The other is line 85 of `deepstream_hmaudio_bin.cpp`, of a
   call that a later commit changed and moved; the plan's unit 21 moved it
   there with the audio builders.
   Three are the first lines of the property enum of `gstdsfieldmask.cpp`
@@ -780,7 +780,7 @@ figures are of the 75 listed files, measured with `--upstream`.
   not as a statement of its own: `compute(a, b);` is, where a release has
   `x = compute(a, b);`. A `#` line inside a statement cuts it, so the end of
   a function header after an `#endif` in its parameter list, `gpointer
-  user_data) {`, is a statement by itself, and every release's. On the 75
+  user_data) {`, is a statement by itself, and every release's. On the 76
   files seven lines whose statement no release has by itself are passed
   over this way, and each is a release's text or a later commit's: one is a
   release's statement that follows a `case` label there, three are the body
@@ -812,10 +812,12 @@ figures are of the 75 listed files, measured with `--upstream`.
   upper bound: so with 3 of the 17 lines counted whole as a first commit's,
   in the two bins that stay tagged, and the count is the same either way.
   Strings are emptied before whole lines are compared, as they are before
-  runs: 7 of the 191 lines counted whole as a release's are no release's
+  runs: 8 of the 194 lines counted whole as a release's are no release's
   line as text, six of them one argument of a call, such as `"height",`,
-  and one this repository's own include. And only a line that the runs give
-  a later commit is looked at whole: in `deepstream_dsfieldmask.h` the line
+  one this repository's own include and one a message whose words are
+  this repository's, `deepstream_dsfieldmask.cpp:69`. And only a line
+  that the runs give a later commit is looked at whole: in
+  `deepstream_dsfieldmask.h` the line
   `};` is counted as text elsewhere in 9.2 twice and as the first commit's
   twelve times.
 - **A configuration file that began as a copy** has first-commit lines the

@@ -286,9 +286,9 @@ hand.
   The application asks an instance's sinks through six functions of
   `deepstream_sinks.h` and its audio bin through four of
   `deepstream_dsfieldmask.h`, beside `create_hmaudio_bin`. NVIDIA's sides
-  are the end of `deepstream_sink_bin.cpp` and `deepstream_hmaudio_bin.cpp`,
-  which holds the audio branch builders that left
-  `deepstream_dsfieldmask.cpp`. No AMD side of either seam exists.
+  are two sources of their own, `DeepStreamApplicationSinks.cpp` and
+  `deepstream_hmaudio_bin.cpp`, which holds the audio branch builders that
+  left `deepstream_dsfieldmask.cpp`. No AMD side of either seam exists.
 
 - **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is not built.
 
@@ -10383,9 +10383,9 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 21: sinks and audio
 
-Built. Files: `deepstream_sinks.h`, `deepstream_sink_bin.cpp`,
-`deepstream_dsfieldmask.h` and `deepstream_dsfieldmask.cpp` of
-`src/apps/apps-common`; `deepstream_hmaudio_bin.cpp` and
+Built. Files: `deepstream_sinks.h`, `deepstream_dsfieldmask.h` and
+`deepstream_dsfieldmask.cpp` of `src/apps/apps-common`;
+`DeepStreamApplicationSinks.cpp`, `deepstream_hmaudio_bin.cpp` and
 `deepstream_hm_bin_helpers.h`, new, beside them; `deepstream_app.cpp`,
 `PipelineApp.cpp` and `configurator.cpp` of `src/apps/hstream-cli`; four
 tests' sources with their targets, `SinkBinQuestionsTest.cpp` and
@@ -10396,7 +10396,10 @@ hardware test `UriMultiplePipelineTest.cpp`; the two build files; and the
 records of a source built on NVIDIA's (`third_party/deepstream/MANIFEST`,
 the pin's `BUILD.bazel`, `scripts/application_files.txt`). It is three
 commits, each of which builds and passes its tests by itself: the sink
-fields, the builders' move, the audio bin's reads.
+fields, the builders' move, the audio bin's reads. A fourth, after the
+review, moves the six functions of the sinks out of the end of
+`deepstream_sink_bin.cpp`, where the first had put them, into
+`DeepStreamApplicationSinks.cpp`, and leaves that file as master has it.
 
 **The two seams** are functions of two headers the manifest already holds,
 and neither header names anything of NVIDIA's that it did not name before.
@@ -10421,12 +10424,26 @@ answers as the last column says.
 | `hmaudio_bin_reset_for_seek(bin)` | take the audio branches to a fresh sample epoch at a seek; whether that was done | READY, then the parent's state | yes |
 | `hmaudio_bin_seek_to_start(bin, start_time_ns)` | put standalone audio at the launch's start; whether the seek was made | `hm::seek_element` on the bin | yes |
 
-NVIDIA's side of the six is the end of `deepstream_sink_bin.cpp`, after
-`destroy_sink_bin`: that file fills the record the six read, it is NVIDIA's
-side of seam 3 by [choice 6](#the-ten-choices-and-how-they-were-made), and
-the one piece of code that moves into it, the latency probe's search, is the
-sample application's own loop. The lines are appended, so no line of the
-file moves. NVIDIA's side of the audio seam is a source of its own,
+NVIDIA's side of the six is a source of its own,
+`DeepStreamApplicationSinks.cpp`, in `deepstream_apps_common`, last among
+that library's sources and compiled by its command line.
+`deepstream_sink_bin.cpp` fills the record the six read and stays NVIDIA's
+side of seam 3 by [choice 6](#the-ten-choices-and-how-they-were-made), but
+the six do not stand in it. It carries NVIDIA's proprietary tag, and its
+notice speaks of modifications to it as well; the six are this repository's
+text (five reads of one member each, and the search for the latency probe's
+pad, which `create_pipeline` made: of its statements one line, the loop's
+`for`, is the sample's); and the other cut units keep NVIDIA's side in a
+source of its own. The unit's first commit had appended the six to that
+file; the commit that moved them out left it master's, byte for byte, so the
+unit changes no file that carries the tag. The new source holds statements
+that stood in `deepstream_app.cpp` under its base's notice, so it is built
+on that base, the sample's `deepstream_app.c`: it opens with the same notice
+and the manifest has a `rebuilt` line for it. By the residue script's five
+columns its 33 code lines are one in that base, none elsewhere in the pinned
+commit or in an earlier release alone, 2 a first version's and 30 later
+commits' (`residue/residue-move.md`), and `deepstream_sink_bin.cpp` has
+master's row again. NVIDIA's side of the audio seam is a source of its own,
 `deepstream_hmaudio_bin.cpp`, in `deepstream_apps_common` beside
 `deepstream_dsfieldmask.cpp` and compiled by that file's command line: the
 builders are called by the application and by `UriMultiplePipelineTest.cpp`,
@@ -10475,7 +10492,11 @@ functions (`link_uri_source_audio_src`, `link_webrtc_rtp_src_to_sink`,
 **State behind the seams.** None is added. The sink bin's record and the
 audio bin's stay members of the pipeline's instance record, filled by the
 builders and read through the functions. The sink bin's own file-level state
-(whether playback is at normal speed, the RTSP servers) is where it was.
+(whether playback is at normal speed, the RTSP servers) is where it was. One
+piece of process-wide state moved with the builders: the counter in
+`link_audio_pad_to_muxer` from which the ghost pads at a muxer get their
+names (`audio_in_N`), a static of that function, which stands in
+`deepstream_hmaudio_bin.cpp` now.
 
 **The places.** By the plan's scripts at the unit's base, read again by hand
 (`places/fields-by-function-base-5e8e6f249.txt` of this unit's evidence):
@@ -10497,7 +10518,9 @@ builders and read through the functions. The sink bin's own file-level state
   eighth is the call's: `create_pipeline` handed the builder
   `multi_src_bin.sub_bins`, which the plan's script counts among
   [unit 18](#unit-18-sources-flags-counts-and-elements)'s six of that
-  function. The call hands `&multi_src_bin` now and reads no field.
+  function. The call hands `&multi_src_bin` now and reads no field; unit
+  18's test of the functions that ask the sources still allows
+  `create_pipeline` that one access, which nothing uses.
 - *Beyond the count.* A third record inside the builders:
   `HmAudioSinkTarget` holds a branch of the sink bin, which the branch
   builders read 8 times (its muxer, its payloader or FLV muxer, its sink);
@@ -10508,27 +10531,34 @@ builders and read through the functions. The sink bin's own file-level state
   is `PreviewRouteGraph`'s and portable, so what is cut there is the element
   the name is looked up in. A fourth record that the shared code reads into
   as it read into the audio bin was looked for, in each chain of `.` and
-  `->` off the instance records of the four files, and none was found: what
-  is left there are the small bins a builder of either backend fills, and
-  the audio configuration, which the parsers fill on both.
+  `->` off the instance records of the four files (`tools/chains21.py`,
+  `logs/instance-chains-move.txt`), and none was found: beside the sink
+  bin's branches that unit 17 cuts, what is read into there are the small
+  bins a builder of either backend fills (the display's and the detector's),
+  and the audio configuration, which the parsers fill on both.
 
 **What moved.** By the token comparison of this unit's evidence
-(`moved21.py`; `moved/tokens-final.txt`), which takes line ranges of the
-base's `deepstream_dsfieldmask.cpp` and finds each as one unbroken run of
-tokens in a new file: 9 ranges, 843 lines, 5,148 tokens. Lines 57 to 73 (the
-two macros) and 119 to 136 (`link_to_tee`) are
+(`tools/moved22.py`; `moved/tokens-move.txt`: master `2e66a00b8` against the
+unit's head before it took master again, `0a05d4298`), which takes line
+ranges of master's `deepstream_dsfieldmask.cpp` and finds each as one
+unbroken run of tokens in a new file: 9 ranges, 843 lines, 5,148 tokens.
+Lines 57 to 73 (the two macros) and 119 to 136 (`link_to_tee`) are
 `deepstream_hm_bin_helpers.h`; lines 77 to 80, 82 to 117, 152 to 176, 178 to
 684 and 1562 to 1798 are `deepstream_hmaudio_bin.cpp`, where one line of the
 1562 to 1798 range is not in a run: the builder's fourth parameter,
 `NvDsSrcBin* src_sub_bins`, is `NvDsSrcParentBin* sources` there, and one
 added line, `NvDsSrcBin* const src_sub_bins = sources->sub_bins;`, gives the
-moved body the name it uses. What is left of the base's file without those
-ranges differs from the head's file in three include lines: the header's
-include is added, and the includes of `ProgramWatchPlayout.h` and
+moved body the name it uses. The lines are that master's; later master has
+one line more above them, an include. What is left of master's file without
+those ranges differs from the head's file in three include lines: the
+header's include is added, and the includes of `ProgramWatchPlayout.h` and
 `pipeline_utils.h`, which the moved builders alone used, are gone.
 
 The statements that became NVIDIA's side of a function are compared the same
-way, each after one rename of the record's path. The probe's search is
+way: the probe's search, the mute's body and the reset at a seek each after
+one rename, of the record's path; pacing's walk after five (the record's
+path, the two vectors, the browser's flag, and the statement that notes
+whose sinks pace, which is the function's answer now). The probe's search is
 `create_pipeline`'s loop but for the two statements that add the probe and
 release the pad, which stay behind the function's answer, and the `break`,
 which is the function's `return`. The mute's body is the loop's body with a
@@ -10539,13 +10569,14 @@ which the second tested the bin before two tests of the configuration and
 tests it behind them now: the two read the parsed configuration and change
 nothing, so the same instances are sought.
 
-The four shared files are 912 lines shorter: `deepstream_dsfieldmask.cpp`
-852 (1,798 to 946), `PipelineApp.cpp` 33 (10,953 to 10,920),
-`deepstream_app.cpp` 24 (2,794 to 2,770) and `configurator.cpp` 3 (9,969 to
-9,966). `PipelineApp.cpp` also loses its include of
-`gst/audio/gstaudiobasesink.h`, which the moved walk alone used.
-`deepstream_sink_bin.cpp` gains 44 lines at its end and
-`deepstream_hmaudio_bin.cpp` is 945.
+The four shared files are 912 lines shorter than master's:
+`deepstream_dsfieldmask.cpp` 852 (1,799 to 947 at the head),
+`PipelineApp.cpp` 33 (10,968 to 10,935), `deepstream_app.cpp` 24 (2,797 to
+2,773) and `configurator.cpp` 3 (9,958 to 9,955). `PipelineApp.cpp` also
+loses its include of `gst/audio/gstaudiobasesink.h`, which the moved walk
+alone used. `deepstream_sink_bin.cpp` is master's file;
+`deepstream_hmaudio_bin.cpp` is 945 lines, `DeepStreamApplicationSinks.cpp`
+71 and `deepstream_hm_bin_helpers.h` 59.
 
 **What stays in `deepstream_dsfieldmask.cpp`** is the builders of the
 stitcher's, the play tracker's and the cropper's bins with their helpers,
@@ -10566,43 +10597,73 @@ as they did.
 
 **Whose text moved.** `deepstream_dsfieldmask.cpp` is built on the sample's
 bin builder, `deepstream_dsexample.c`, and so is the new source. By the
-residue script's five columns, measured with the listed files at master and
-at the head (`residue/residue-base2-all.md`, `residue/residue-final-all.md`
-of this unit's evidence), `deepstream_dsfieldmask.cpp` has 241 code lines in
-its base, 240 elsewhere in the pinned commit, 3 in an earlier release alone,
-290 that a first version in this repository's history had and 701 that later
-commits wrote before the move, and 197, 117, 2, 147 and 278 after it: 734
-code lines left, 44 of them the base's, 123 text of the pinned commit
-elsewhere, one an earlier release's, 143 a first version's and 423 later
-commits'. `deepstream_hmaudio_bin.cpp`, 945 lines, has 36, 130, 2, 155 and
-463; of its 155 first-version lines 118 are `deepstream_dsfieldmask.cpp`'s
-first version's and 12 `deepstream_dsfieldmask.h`'s. What it has of the
-sample is the frame of a bin builder in `create_hmaudio_bin` (the bin made,
-the error macro, the label `done` and the failure's line), so it opens with
-the notice `deepstream_dsfieldmask.cpp` opens with, and the manifest records
-it on the same base: three lines name `deepstream_dsexample.c` now.
+residue script's five columns, measured with the listed files at master
+`2e66a00b8` and at the first merge (`residue/residue-base2-all.md`,
+`residue/residue-final-all.md` of this unit's evidence),
+`deepstream_dsfieldmask.cpp` has 241 code lines in its base, 240 elsewhere
+in the pinned commit, 3 in an earlier release alone, 290 that a first
+version in this repository's history had and 701 that later commits wrote
+before the move, and 197, 117, 2, 147 and 278 after it: 734 code lines left,
+44 of them the base's, 123 text of the pinned commit elsewhere, one an
+earlier release's, 143 a first version's and 423 later commits'.
+`deepstream_hmaudio_bin.cpp`, 945 lines, has 36, 130, 2, 155 and 463; of its
+155 first-version lines 118 are `deepstream_dsfieldmask.cpp`'s first
+version's and 12 `deepstream_dsfieldmask.h`'s. What it has of the sample is
+the frame of a bin builder in `create_hmaudio_bin` (the bin made, the error
+macro, the label `done` and the failure's line), so it opens with the notice
+`deepstream_dsfieldmask.cpp` opens with, and the manifest records it on the
+same base: three lines name `deepstream_dsexample.c` now.
 `deepstream_hm_bin_helpers.h`, 59 lines, holds no line of a sample's builder
 (2 lines in its closest file of the commit and 10 elsewhere: an include and
-the closing lines of a macro and of a function) and carries no notice. The
-44 lines added to `deepstream_sink_bin.cpp` are under that file's tag: five
-functions of one statement, and the probe's search, which is the sample
-application's loop.
+the closing lines of a macro and of a function) and carries no notice.
+`DeepStreamApplicationSinks.cpp`, 71 lines, has 33 code lines: one in its
+base, the sample's `deepstream_app.c` (the loop's `for`), none elsewhere in
+the pinned commit, none in an earlier release alone, 2 that count as a first
+version's and 30 that later commits wrote (`residue/residue-move.md`).
+`deepstream_sink_bin.cpp` has its row of master again, 1,035, 121, 2, 19 and
+937; with the six at its end it had 1,035, 122, 2, 19 and 968. At the head,
+with master's later lines (`residue/residue-merge3-all.md`), the rows of the
+unit's files are these but for one line: `deepstream_dsfieldmask.cpp` has
+118 lines elsewhere in the pinned commit, an include that master added.
 
 **Where the lines of the shared files stand**, for the units that cut the
 same functions. `seek_runtime_sources` is
 [unit 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)'s:
 its three lines that took the audio bin to READY are one statement, `if
 (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin)) return FALSE;`, inside
-the loop over the instances that was there, and nothing else of the function
-changed. In `create_pipeline`, `destroy_pipeline`,
+the loop over the instances that was there, and the unit changed nothing
+else of the function. In `create_pipeline`, `destroy_pipeline`,
 `pause_pipeline_for_model_initialization` and `recreate_pipeline_impl` the
-sink's reads changed and the source's, which are units 18 and 20's, are as
-they were. [Unit 17](#unit-17-windows-and-preview-sinks)'s 16 sink fields in
-the preview and the windows are as they were; four of its questions are
-`sink_bin_branch_sink`'s and `sink_bin_element`'s.
+unit changed the sink's reads. The source's it left:
+[unit 18](#unit-18-sources-flags-counts-and-elements)'s questions, which
+master has since the second merge, and unit 20's reads stand as those units
+have them, but for the builder's argument in `create_pipeline`, which is the
+source bin itself. [Unit 17](#unit-17-windows-and-preview-sinks)'s 16 sink
+fields in the preview and the windows are as they were; four of its
+questions are `sink_bin_branch_sink`'s and `sink_bin_element`'s.
 
-**The tests.** Four targets, NVIDIA-only, in the ordinary suite, none of
-which needs a GPU.
+**The tests.** Four targets, NVIDIA-only, in the ordinary suite. Each needs
+no GPU, and its own process reaches no device, bus or server of the host
+(`tools/trace-under24.sh`, `tools/trace_sum24.py`,
+`logs/sound-trace-ripper-sound1.txt`): traced for `connect`, `socket` and
+every file opened, twice each under Bazel on the x86-64 build host and
+inside the container without a GPU (the audio test by hand there, the other
+three twice each under Bazel), in 15 whole runs the test's process makes no
+`connect` call and no socket and opens nothing under `/dev/snd`,
+`/proc/asound`, `/run` or `/var/run`. Of the host's it opens shared
+libraries and GStreamer's plugins, the loader's cache, GnuTLS's
+configuration, the time zone, `/dev/urandom`, entries of `/proc` and of
+`/sys/devices/system`, and it lists `/dev`, `/dev/dri` and the plugin
+directories, which is GStreamer's check that its registry is current. The
+real-time kit daemon's journal has no line for ten runs of each of the four
+under Bazel, nor for ten of the audio test by hand
+(`logs/sound-journal-ripper-sound1.txt`). Where the registry is out of date
+GStreamer first runs its plugin scanner, a process of its own that loads
+every plugin of the host, as for every test of the repository that
+initialises GStreamer: what those plugins open is theirs (on that host the
+GPU's device files, the render nodes and udev's database; inside the
+container udev's database alone), and no sound device, bus or sound server
+is among it.
 
 - `sink_bin_questions_test` asks the six of a bin never made, of bins it
   fills branch by branch (each question's own member; and the probe's
@@ -10613,7 +10674,7 @@ which needs a GPU.
   that bin the questions are held to making neither GLib nor GStreamer
   complain: a search that asks a branch's bin that is not there answers as
   before, and is complained of.
-- `hmaudio_bin_test` runs `create_hmaudio_bin` for 93 cases: no bin (seven
+- `hmaudio_bin_test` runs `create_hmaudio_bin` for 95 cases: no bin (seven
   ways); the source's audio tee into each kind of sink; a browser's private
   session paced and not; a configuration's ways of naming its sinks; a
   decoder's pad that appears later; a file of its own as it was encoded and
@@ -10627,29 +10688,51 @@ which needs a GPU.
   sink's branch, an element without pads registered in the factory's place
   (18 cases), which is what makes `link_elements` fail; and a parser and an
   encoder with a sink pad alone and an encoder whose pad takes pictures, for
-  a link that fails with a pad on one side and on both. Each case is written
-  down as its result, what the builder said on standard output and on
-  standard error while it worked, and, for the bin it made, each element by
-  name with its factory, each property whose value is not a newly made
-  element's, and each pad with its peer. Those 3,375 lines are compared with
-  a file printed at the unit's base, where the builder stood in
-  `deepstream_dsfieldmask.cpp`, by the same test source with the fourth
-  argument written as the base takes it: a difference is a difference from
-  the builder before the move. The text holds nothing that is GStreamer's
-  own count or default, and nothing a build or a run owns (a source line's
-  number in a message, an address, a failed link's caps): the same 3,375
-  lines are printed under GStreamer 1.24.2 and under 1.28.2 (by the
-  repository's build at the base on monster and ripper, and by a build made
-  by hand on rocky). The elements before the bin's tee get no padless
-  stand-in: the SDK's linking macro reads the pads of an element that did
-  not link without asking whether it has any, at the base as at the head.
-  The test then asks the four functions of a bin never made, which may make
+  a link that fails with a pad on one side and on both; and, added after the
+  review, a tee with a sink pad alone, which links to what is before it and
+  gives a branch no pad, and a decoder that adds a second audio pad when its
+  first is linked. Each case is written down as its result, what the builder
+  said on standard output and on standard error while it worked, and, for
+  the bin it made, each element by name with its factory, each property
+  whose value is not a newly made element's, and each pad with its peer.
+  Those 3,461 lines are compared with a file printed at the unit's base,
+  where the builder stood in `deepstream_dsfieldmask.cpp`, by the same test
+  source with the fourth argument written as the base takes it: a difference
+  is a difference from the builder before the move. The text holds nothing
+  that is GStreamer's own count or default, and nothing a build or a run
+  owns (a source line's number in a message, an address, a failed link's
+  caps): the same 3,461 lines are printed under GStreamer 1.24.2 and under
+  1.28.2 (the 93 cases the review read, by the repository's build at the
+  base on monster and ripper and by a build made by hand on rocky; the two
+  cases added since, by hand on rocky and, in the review, on ripper: the
+  same lines at the base as at the head). The elements before the bin's tee
+  get no stand-in without pads: the SDK's linking macro reads the pads of an
+  element that did not link without asking whether it has any, at the base
+  as at the head; the tee's stand-in has a sink pad for that reason. The
+  test then asks the four functions of a bin never made, which may make
   neither GLib nor GStreamer complain, and of bins it fills: three monitors'
   volumes muted and unmuted beside elements that are no monitor's; the walk
   with and without the browser's flag, past an element that no factory made,
   leaving the bin and its elements with the references they had; a bin that
   records the states it is asked for (READY and then its parent's, a refused
-  READY, a bin without a parent); a bin that seeks and one that cannot.
+  READY, a bin without a parent); a bin that seeks and one that cannot. The
+  test gives itself a sound configuration of its own before GStreamer is
+  initialised: `ALSA_CONFIG_PATH` names a file it writes into its own
+  directory (a null device for playing and recording, no control device,
+  nothing of the host's included). One of its cases needs it: the builder's
+  callback for a decoder's pad dumps the graph, the dump reads the ALSA
+  sink's card name, and for that name ALSA reads its configuration, which on
+  a desktop names a sound server's plugin. After the cases the test fails
+  where an ALSA plugin is mapped into the process; and for a run that fails
+  so, the addresses a sound server's client asks (`PIPEWIRE_REMOTE`,
+  `PULSE_SERVER`, the two bus addresses) name files in the test's directory
+  and `XDG_RUNTIME_DIR` is unset. With the statement that names the
+  configuration taken out, inside the container, the test fails on that
+  check alone and its only `connect` calls are to those names and to the
+  name service cache's socket, none of which is there
+  (`logs/sound-mutant-rocky-gst128.txt`; rocky, by hand, GStreamer 1.28.2).
+  The golden file holds no card's name, and the sound configuration changed
+  no line of it.
 - `pipeline_render_audio_mute_test` runs `set_render_audio_muted_runtime`
   over contexts it fills: the refusal's words where nothing plays, a context
   without a pipeline and one of another stage passed over, the record's
@@ -10670,7 +10753,8 @@ merge.
 any is run (`sweep/mutants.tsv`, at `f08d3f57a`): 901 mutants, 815 of
 `deepstream_hmaudio_bin.cpp` (every place of the file, each of the tool's
 operators) and 86 on the lines the unit changed in the four other files (18
-in `deepstream_sink_bin.cpp`, 34 in `PipelineApp.cpp`, 13 in
+on the six functions of the sinks, which stood at the end of
+`deepstream_sink_bin.cpp` then, 34 in `PipelineApp.cpp`, 13 in
 `configurator.cpp`, 21 in `deepstream_app.cpp`; the default operators). Each
 is built on ripper and the unit's four tests are run against it, four
 mutants at a time, each test in a process namespace of its own with the file
@@ -10682,19 +10766,38 @@ build's bytes. The 279 ran again at `86903296e`, where 85 fail, and the 194
 left at `3f0a80332`, where 39 fail. The two commits change tests and the
 golden file alone, and their cases are for what a case can reach of the
 survivors; a failure at an earlier commit stands, since the tests only
-gained cases and lines. At the end 724 fail a test, 155 pass every test and
-22 have the unedited build's bytes: of `deepstream_hmaudio_bin.cpp` 692
-fail, 101 pass and 22 have the same bytes; of `deepstream_sink_bin.cpp` the
-18 fail; of `configurator.cpp` the 13 fail; of `PipelineApp.cpp` one fails
-and 33 pass; of `deepstream_app.cpp` the 21 pass. The survivors are named by
-line under "What no check holds".
+gained cases and lines. After the review the six functions stand in a source
+of their own, and the same 18 edits, made there (`sweep/mutants-sinks.tsv`),
+each fail `sink_bin_questions_test` at the second merge
+(`sweep/results-sinks-merge2.tsv`); and the audio builders' test has two
+more cases, with which 5 of that file's 101 survivors fail at `03d83aa01`
+(`sweep/results.tsv`; the review's rerun at its own commit with the two
+cases has the same five). At the end 729 fail a test, 150 pass every test
+and 22 have the unedited build's bytes: of `deepstream_hmaudio_bin.cpp` 697
+fail, 96 pass and 22 have the same bytes; of the six functions of the sinks
+the 18 fail, where they stood and where they stand; of `configurator.cpp`
+the 13 fail; of `PipelineApp.cpp` one fails and 33 pass; of
+`deepstream_app.cpp` the 21 pass. The survivors are named by line under
+"What no check holds".
 
 **Measure.** Master `2e66a00b8` against the merge `f08d3f57a`, which holds
 the unit's three commits, and each of the three against the one before it
-where a part is measured by itself. The two commits after the merge change
-two tests and the golden file, and the documents' commit nothing a build
-reads; where a measure is of another commit it is named. The logs and the
-tools are this unit's evidence.
+where a part is measured by itself. After the merge stand two commits that
+change two tests and the golden file, a documents' commit, and what the
+review brought: a test's own sound configuration, the six functions of the
+sinks in a source of their own, two more cases, and two more merges of
+master with the documents' commit after them. Where a measure is of another
+commit than those two it is named, and what was measured at the later merges
+is under "Master, taken three times". "Master" and "the merge" are these two
+commits throughout; the unit's base, `5e8e6f249`, is named where it is
+meant. Two hosts built them: the outputs by hash, the command lines and the
+comparisons by symbol are of ripper's builds (`hstream-cli`
+`86e1d16b98b08219` at master, `48122f6aebc09e42` at the merge), and the
+suite, the recordings, the graphs, the archives and the launches are of
+monster's builds of the same commits (`0be23242ef84b298`,
+`95a9a7fd9853caa7`). The logs and the tools are this unit's evidence; the
+files of the unit's own hardware runs carry `u21` (the RTX 4090) or `j1`
+(the Jetson) in their names.
 
 - *Each commit by itself*, x86-64: at each of the three the application, the
   hardware test whose calls the second changes and the unit's tests that the
@@ -10714,33 +10817,72 @@ tools are this unit's evidence.
   `create_pipeline` differs by the call's argument; `create_hmaudio_bin`
   stands under its new signature, and its instructions are the base's and
   three more, the added statement, once stack slots, its own name and the
-  places of its strings are taken out
-  (`moved/create_hmaudio_bin-x86-o0-diff.txt`). Part 2 against part 3:
-  20,355 are the same, 4 differ (`configure_paced_local_playback`,
-  `seek_runtime_sources`, `set_render_audio_muted_runtime`,
-  `Configurator::post_config_pipeline`) and the four of the audio seam are
-  new. Master against the merge: 20,342 are the same, those ten differ, the
-  builder has its new signature and the ten functions of the two seams are
-  new (`logs/objcmp-ripper-x86-part1.txt` to `-part3.txt` and `-whole.txt`).
+  places of its strings are taken out (`tools/builder_o0_diff21.sh`: 1,742
+  instructions and 1,745, at part 1 against part 2 and at master against the
+  merge; `moved/create_hmaudio_bin-x86-o0-diff-c1-c2.txt`,
+  `-base2-final.txt`). Part 2 against part 3: 20,355 are the same, 4 differ
+  (`configure_paced_local_playback`, `seek_runtime_sources`,
+  `set_render_audio_muted_runtime`, `Configurator::post_config_pipeline`)
+  and the four of the audio seam are new. Master against the merge: 20,342
+  are the same, those ten differ, the builder has its new signature and the
+  ten functions of the two seams are new (`logs/objcmp-ripper-x86-part1.txt`
+  to `-part3.txt` and `-whole.txt`).
 - *Optimised*, the same sources as shipped but for `__LINE__`
   (`-D__LINE__=0`): on x86-64 38 functions differ between master's objects
-  and the merge's (`logs/optimised-ripper-x86-whole-l0.txt`). 13 are the ten
-  edited functions with their cold parts. One is a moved function,
-  `create_audio_branch_queue`, 473 bytes at master and 658 at the merge:
-  `link_to_tee` is no function of the new object, where it has one caller
-  and the optimiser puts it there. 6 are inline functions of headers and 18
-  are functions of `PipelineApp.cpp` and `configurator.cpp` whose source did
-  not change, compiled otherwise because the file around them did. None of
-  the 38 is a buffer probe or a function of the frame loop. No function of
-  what is left of `deepstream_dsfieldmask.cpp` differs, and none of
-  `deepstream_sink_bin.cpp`, which has the six new ones. The text of the
-  optimised objects, in bytes at master and at the merge:
-  `deepstream_dsfieldmask.o` 67,361 and 41,678; `deepstream_hmaudio_bin.o`,
-  new, 29,872; `deepstream_sink_bin.o` 57,390 and 57,715; `PipelineApp.o`
-  814,500 and 810,928; `configurator.o` 1,099,039 and 1,098,829;
-  `deepstream_app.o` 40,927 and 40,976; `hstream-cli` 17,253,776 and
-  17,254,012 (`logs/sizes-ripper-x86.txt`). What the optimiser did with them
-  is what the timed runs below cover.
+  and the merge's (`logs/optimised-ripper-x86-whole-l0.txt`; sizes in bytes
+  at master and at the merge). 14 hold edited code: eight of the ten edited
+  functions (`create_pipeline` 12,406 and 12,425, `destroy_pipeline` 1,406
+  and 1,441, `create_processing_instance` 2,178 and 2,174,
+  `configure_paced_local_playback` 2,787 and 1,854, `seek_runtime_sources`
+  4,737 and 4,697, `recreate_pipeline_impl` 6,627 and 6,627,
+  `set_render_audio_muted_runtime` 1,791 and 294,
+  `Configurator::post_config_pipeline` 1,824 and 1,810), the cold parts of
+  five of them (166 and 150, 72 and 72, 130 and 106, 391 and 393, 206 and
+  206, in that order without `create_processing_instance`,
+  `recreate_pipeline_impl` and the mute), and `createMainLoop` (8,243 and
+  8,211), which holds `pause_pipeline_for_model_initialization` and calls
+  `sink_bin_branch_sink` at the merge. The tenth, `create_demux_pipeline`,
+  is no symbol of the optimised objects either. One is a moved function,
+  `create_audio_branch_queue`, 473 and 658: `link_to_tee` is no function of
+  the new object, where it has one caller and the optimiser puts it there. 7
+  are inline functions of headers: the two destructors of
+  `YAML::detail::iterator_value` (in `configurator.o` 285 and 282), the two
+  of a status that holds a game's owner (215 and 211),
+  `configure_rink_mask_preparation_pipeline` (1,116 and 1,081), a method of
+  `std::mersenne_twister_engine` (363 and 363) and a copy of
+  `YAML::Node::operator=` specialised for its object (475 and 331). For the
+  weak ones whose size differs, the linked `hstream-cli` keeps
+  `PipelineApp.o`'s copy at both sides (`tools/weak21.py`,
+  `logs/weak-ripper-x86-l0.txt`): the status's destructors 215 then 211,
+  `configure_rink_mask_preparation_pipeline` 1,116 then 1,081, and
+  `iterator_value`'s destructors `PipelineApp.o`'s unchanged 166, not
+  `configurator.o`'s. 16 are functions of `PipelineApp.cpp` and
+  `configurator.cpp` whose source did not change, compiled otherwise because
+  the file around them did: `inspect_element_properties_runtime` with its
+  cold part (2,977 and 2,881; 234 and 166),
+  `Configurator::lock_current_stitching_artifacts` (1,420 and 1,420),
+  `is_archive_recovery_path` (1,563 and 1,371; cold 126 and 118),
+  `retire_archive_recovery_guards` (2,424 and 2,400; cold 204 and 208),
+  `archive_cleanup_target_has_pending_transaction` (2,955 and 2,955),
+  `Configurator::log_enabled_bins` (1,709 and 1,709), three parts of
+  `configure_source_preview_sinks` (763 and 760, 1,331 and 1,293, 272 and
+  268), a lambda of `Configurator::configure_program_watch` (1,708 and
+  1,761; cold 184 and 194) and one of `recover_stale_archive_work_files`
+  (1,249 and 1,216; cold 66 and 66). None of the 38 runs for a buffer or is
+  called by a function that does (`tools/reach21.py`,
+  `logs/reach-ripper-x86-final-l0.txt`): the six objects have 15 functions
+  that run for a buffer, the pad probes and the callbacks for a batch and
+  for completed output; by the calls these objects make by name they reach
+  19 functions, themselves among them, and none of the 38 is one of the 19.
+  No function of what is left of `deepstream_dsfieldmask.cpp` differs, and
+  none of `deepstream_sink_bin.cpp` but the six new ones it has at the
+  merge. The text of the optimised objects, in bytes at master and at the
+  merge: `deepstream_dsfieldmask.o` 67,361 and 41,678;
+  `deepstream_hmaudio_bin.o`, new, 29,872; `deepstream_sink_bin.o` 57,390
+  and 57,715; `PipelineApp.o` 814,500 and 810,928; `configurator.o`
+  1,099,039 and 1,098,829; `deepstream_app.o` 40,927 and 40,976;
+  `hstream-cli` 17,253,776 and 17,254,012 (`logs/sizes-ripper-x86.txt`).
+  What the optimiser did with them is what the timed runs below cover.
 - *Outputs by hash*, x86-64 (ripper), master from nothing with no cache and
   the merge on top of it in the same root, `//...` with the manual rules
   that reach a changed file: 9,300 of master's 9,416 outputs are the same
@@ -10756,17 +10898,50 @@ tools are this unit's evidence.
   alone: the new source's objects, the four tests with their files, and
   `configurator.cpp` compiled for one of them. One manual rule does not link
   at either commit, `configurator_scoreboard_uri_test`. The compile command
-  lines both have are identical: 1,974 at master and 1,986 at the merge,
-  with the 1,974 both have identical; and 1,972 identical for each of the
-  three commits against their base (`logs/cmdcmp-ripper-cuda-*.txt`).
+  lines both have are identical: of `//...`, 1,974 at master and 1,986 at
+  the merge, with the 1,974 both have identical; and 1,972 identical for
+  each of the three commits against their base
+  (`logs/cmdcmp-ripper-cuda-*.txt`). The manual rules are in no such table:
+  their outputs are among the hashed ones, their command lines were not
+  compared.
+- *The six functions of the sinks in a source of their own* (`0a05d4298`,
+  after the review; the first merge against it): in one output root on the
+  x86-64 gate host, with no cache, of the merge's 9,446 outputs 9,406 are
+  the same bytes; of the 40 that differ 4 are objects, the sink bin's two,
+  which are master's bytes again, and the two tests' that the test commits
+  changed, and the rest holds them (2 archives, 2 shared objects, 25
+  programs, a dependency file, 6 lists of the pin's tests' files); 4 are
+  new, the new source's objects and dependency files
+  (`logs/shacmp-ripper-x86-final-move.txt`). By symbol the unit's sources
+  have the same instructions in 20,363 functions at `-O0 -D__LINE__=0` and
+  in 2,089 as shipped but for `__LINE__`, none gone and none new, the six
+  among them in the new source's object
+  (`logs/objcmp-ripper-x86-final-move-o0.txt`, `-l0.txt`); the objects of
+  `PipelineApp.cpp`, `configurator.cpp` and `deepstream_app.cpp` are the
+  same bytes; no weak function's size differs; and the two linked
+  `hstream-cli` have the same instructions in each of their 11,742
+  functions, the same data objects and the same imported and exported
+  symbols, one symbol more, the new source's name, and 16 bytes less of
+  padding in `.text` (`tools/symcmp.py`,
+  `logs/symcmp-ripper-x86-final-move-l0.txt`). The RTX 4090's host's own two
+  builds, which the holds launched, compare the same way, and the new object
+  is the last input of its library's group on the link line, every other
+  input where it was (`logs/objcmp-monster-move-shipped.txt`,
+  `logs/objcmp-monster-move-o0.txt`, `logs/symcmp-monster-move.txt`,
+  `logs/link-monster-move.txt`). Under ROCm 8,771 of 8,781 outputs are the
+  same bytes, and the 10 are four marks of the licence check and six lists
+  of the pin's tests' files (`logs/shacmp-rocky-rocm-final-move.txt`). The
+  same 18 single edits of the six, made where the functions stand now, each
+  fail a test ("The sweep").
 - *The CUDA suite* (monster): 461 tests at master, 452 pass, 8 are skipped
   and one timed out, `web_preview_signaling_test`; 465 at the merge, 457
-  pass, 8 are skipped and none fails; the four more are the unit's.
-  `web_preview_signaling_test` passes five times of five by itself at master
-  and at the merge (`logs/test-ripper-base2-wps.log`,
-  `logs/test-ripper-final-wps.log`). The unit's four tests pass ten times
-  each at the merge (`logs/test-monster-final-tests10.log`), and at
-  `3f0a80332`, where two of them have more cases, on monster and on ripper
+  pass, 8 are skipped and none fails; the four more are the unit's. By
+  itself `web_preview_signaling_test` passes five times of five at master
+  and at the merge; those runs are ripper's
+  (`logs/test-ripper-base2-wps.log`, `logs/test-ripper-final-wps.log`). The
+  unit's four tests pass ten times each at the merge
+  (`logs/test-monster-final-tests10.log`), and at `3f0a80332`, where two of
+  them have more cases, on monster and on ripper
   (`logs/test-monster-dev8.log`, `logs/test-ripper-dev7.log`). The target
   kinds at the merge: 1,391 rules, a CUDA build has 1,233 of them and leaves
   out 157 as AMD-only and one by a constraint of its own, with no problem;
@@ -10789,73 +10964,222 @@ tools are this unit's evidence.
   (`logs/kinds-rocm-rocky-base2.log`, `-final.log`): it leaves out the seven
   more.
 - *The reference run* (RTX 4090, `scripts/reference_run.py`, master and the
-  merge launched in turn, the device's other programs read at both ends of
-  each run, a pair set aside where another program held 300 MiB or more at
-  one of its four readings): **Still to run** (one hold a profile): three
-  clean pairs in the standard profile and three in the low-memory one, and
-  the script's `compare` of master's runs with the merge's.
+  unit's head `0a05d4298` launched in turn, the device's other programs read
+  at both ends of each run, a pair set aside where another program held 300
+  MiB or more at one of its four readings): in the standard profile, three
+  clean pairs of master and the head `0a05d4298`
+  (`logs/budget-turn-monster-u21-standard/summary.txt`, `pairs.txt`):
+  77.249, 77.273 and 77.319 frames a second at master and 77.290, 77.315 and
+  77.225 at the head, the head minus master pair by pair +0.05%, +0.05% and
+  -0.12%; the application's CPU seconds 42.2, 40.5 and 40.3 against 40.6,
+  40.2 and 40.5; 7,347 MiB of the device above the level before in each of
+  the six runs; no other program on the device at a reading and a one-minute
+  load under 8 at each; the script's `compare`: within the budget. In the
+  low-memory profile, three clean pairs
+  (`logs/budget-turn-monster-u21-low/summary.txt`, `pairs.txt`): 66.435,
+  68.945 and 68.715 frames a second at master and 68.647, 68.509 and 68.452
+  at the head, the medians 68.715 and 68.509 (-0.30%), the head minus master
+  pair by pair +3.33%, -0.63% and -0.38%, where the first pair's difference
+  is master's slow run (66.435) and not a fast one of the head's; CPU
+  seconds 42.2, 40.6 and 41.1 against 41.3, 39.9 and 40.9; `compare`: within
+  the budget. The device's memory there: four of the six runs peak at the
+  same level, 5,007 MiB above the 15 MiB of an idle device (master's first
+  and third, the head's third, and the head's second, whose level before was
+  144 MiB and which reads 4,876 above it); master's second run reads 779 MiB
+  above that level and the head's first 1,565 MiB above it. A peak of that
+  size is two and four times a plugin scan's on that device, about 390 MiB;
+  no other program is on the device at the start or the end of a run, and a
+  run of master has such a peak as a run of the head has.
 - *An archive run with sound*, the reference run's command with the Program
   master in the 3840x2160 copy's place and `pipeline.hmaudio.enable=1`, by
-  the same rule: **Still to run** (one hold): three clean pairs.
+  the same rule: made in the review, not by this unit: four pairs of master
+  and the merge, the device read by process every second, and no other
+  process on it at any second of the eight runs: 77.236, 77.182, 77.221 and
+  77.093 frames a second at master and 77.291, 77.266, 77.081 and 77.006 at
+  the merge, by pair +0.07%, +0.11%, -0.18% and -0.11%; 7,525 MiB of the
+  device above the level before at both; the script's `compare`: within the
+  budget. The eight archives are one file: 505,564,176 bytes, 3,597 video
+  and 2,812 audio packets, with the same times, sizes and hashes of both
+  streams.
 - *The sessions* (RTX 4090, the session comparison at its commit
-  `bf35f97ef`, base and head recorded in turn): `mute` three recordings a
-  side and the seven others that need no window twice a side: 34 recordings
-  of 8 sessions ran to their end and are equal, base among itself, head
-  among itself and base against head (`logs/sessions-u21-monster-base.txt`,
-  `-head.txt`, `-both.txt`). The whole output of each recording with its
-  numbers taken out (`logs/whole-u21-monster.txt`) has three lines that only
-  one side prints, each of a kind the base's own recordings differ by: a
-  line of GStreamer's, `gst_segment_clip: assertion 'segment->format ==
-  format' failed`, is in one of the head's three `mute` recordings and in
-  one of the base's two `archive` recordings; and one of the base's two
-  `browser-preview` recordings names the two cameras' decoders in the other
-  order in the inspector's graph (`avdec_aac0` with `avdec_aac1`,
-  `nvv4l2decoder0` with `nvv4l2decoder1`), which GStreamer numbers as they
-  are made. The bounded sessions deliver 300 pairs in each recording at both
-  sides, and renders equal launches in each (`logs/raw-u21-monster.txt`).
-  **Still to run**: `desktop-play`, twice a side in turn on an X display of
-  the host with no user's desktop session.
+  `bf35f97ef`, master and the merge recorded in turn): `mute` three
+  recordings a side and the seven others that need no window twice a side:
+  34 recordings of 8 sessions ran to their end and are equal, master's among
+  themselves, the merge's among themselves and master's against the merge's
+  (`logs/sessions-u21-monster-base.txt`, `-head.txt`, `-both.txt`). The
+  whole output of each recording with its numbers taken out
+  (`logs/whole-u21-monster.txt`) has three lines that only one side prints,
+  each of a kind master's own recordings differ by: a line of GStreamer's,
+  `gst_segment_clip: assertion 'segment->format == format' failed`, is in
+  one of the merge's three `mute` recordings and in one of master's two
+  `archive` recordings; and one of master's two `browser-preview` recordings
+  names the two cameras' decoders in the other order in the inspector's
+  graph (`avdec_aac0` with `avdec_aac1`, `nvv4l2decoder0` with
+  `nvv4l2decoder1`), which GStreamer numbers as they are made. The bounded
+  sessions deliver 300 pairs in each recording at both sides, and renders
+  equal launches in each (`logs/raw-u21-monster.txt`). `desktop-play`, the
+  ninth session, takes a window: recorded on an X display of the host with
+  no user's desktop session, twice a side in turn, master against the head
+  `0a05d4298`, its 4 recordings ran to their end and are equal, master's
+  among themselves, the head's among themselves and master's against the
+  head's; the whole output of each has the same 150 distinct lines, and no
+  line is printed at one side alone (`logs/sessions-u21w-monster-base.txt`,
+  `-head.txt`, `-both.txt`, `logs/whole-u21w-monster.txt`).
 - *The graph, for each kind of sink* (RTX 4090): the application's own dumps
   of its graph (`GST_DEBUG_DUMP_DOT_DIR`), each case with sound and without,
-  master beside the merge. **Still to run** (one hold): thirteen cases: the
-  discard sink; a render sink without a window; the Program master; the
-  3840x2160 and the mobile copies; the three together; the stitched archive;
-  the four archives; a render sink beside the master; the browser's private
-  session; a WebRTC sink; an RTSP sink; an RTMP sink. It will show whether
-  the graph as built is the same text at both, and the audio branches'
-  elements in their order.
+  master beside the merge. Thirteen cases (the discard sink; a render sink
+  without a window; the Program master; the 3840x2160 and the mobile copies;
+  the three together; the stitched archive; the four archives; a render sink
+  beside the master; the browser's private session; a WebRTC sink; an RTSP
+  sink; an RTMP sink), 26 launches a side
+  (`logs/graphs-diff-u21-monster.txt`, `logs/graphs-audio-u21-monster.txt`).
+  The graph as built, which is the application's first dump, is the same
+  text at master and at the merge in the 26, with addresses and the launch's
+  own directory taken out. With sound it holds the audio bin and its
+  elements, the same ones in the same order at both: 7 for the discard sink,
+  8 for one archive, 14 for the three and 17 for the four, 10 for a render
+  sink and 13 for one beside the master, 11 for the browser's session, for a
+  WebRTC sink and for an RTSP sink, 8 for an RTMP sink; without sound it
+  holds none. The exit statuses and the numbers of dumps are the same at
+  both: 0 and three dumps in 22 launches; the two of a render sink with
+  sound end at both where the pipeline is set to PAUSED, after one dump
+  (these launches name no sound device), and the two of the RTMP sink end at
+  both for want of a server. Given the session tool's silent sound device,
+  in the hold with the display, a render sink with sound and one beside the
+  master run to their end at master and at the head `0a05d4298`: status 0
+  and three dumps in the four launches, and the graph as built is the same
+  text at both (`logs/paced-graphs-u21-monster.txt`). The later dumps are of
+  a graph that runs: of the 48, 17 are equal as sets of lines and 31 differ
+  in values a run draws for itself: an RTP payloader's first timestamp and
+  sequence number (the audio branches' two payloaders among them), which
+  camera's decoders GStreamer numbered first, and whether a camera's
+  converter had its memory type by the time of the dump. One launch a side
+  was made, so these are not told apart from a difference at the merge by
+  two runs of master: the graph as built is what is compared as text. In the
+  two launches that end at PAUSED the failure's message names its line:
+  `<createMainLoop:3297>` at master, `<createMainLoop:3279>` at the merge.
 - *The archives* (RTX 4090): one archive of each kind with sound, master
-  twice and the merge once, five seconds of video. **Still to run** (the
-  first part of one hold): the Program master, the 3840x2160 copy, the
-  mobile copy, the stitched archive, the master in an MP4 of its own for its
-  edit list, and the master from the recording's start. It will show the
-  streams, the frame and packet counts, the first timestamps, the edit lists
-  and each stream's data by hash, with what moves between master's two runs
-  told apart from what differs at the merge.
-- *What no session does*, one launch a side (RTX 4090): **Still to run**
-  (the second part of that hold): `pipeline.hmaudio0` with a file of its own
-  into the Program master, the same from one minute in (the configurator's
-  seek of standalone audio), and the same into the discard sink; sound asked
-  for a sink that is not enabled; normal-speed playback with sound under a
-  render sink without a window; the mute command sent before the pipeline
-  plays, in a run without a local monitor and in one with it; a sink that
-  cannot be made; the model pause's test hook; sound from the default input
-  device; and the SDK's latency measurement switched on, for the probe on
-  the first input pad. Each will show the two exit statuses, the lines only
-  one side prints and the files left. The sound device of these launches is
-  a silent one, which keeps no time: pacing's set-up runs, and what a device
-  that keeps time would pace is not shown; the host's own devices are not
-  opened.
+  twice and the merge once, five seconds of video. The Program master, the
+  3840x2160 copy, the mobile copy, the stitched archive, the master in an
+  MP4 of its own for its edit list, and the master from the recording's
+  start (`logs/archives-cmp-u21-monster.txt`; the launches' accounts under
+  `archives/u21-monster`). The 18 launches end with 0. A file's account is
+  the streams, the counts of frames and packets, the first timestamps, the
+  packets' times and sizes by hash, each stream's data by hash and the edit
+  lists: 44 lines, 45 for the MP4. For each of the six kinds the account is
+  the same in the three launches: no line moves between master's two
+  launches and none differs at the merge. Each of the 18 files has 300 video
+  packets and 234 audio packets, and the 40 names a launch leaves under its
+  directories are the same in the three.
+- *What no session does*, one launch a side (RTX 4090): eleven kinds of
+  launch, three seconds of video each (`logs/probes-cmp-u21-monster.txt`;
+  each launch's output, exit status and what it left under
+  `probes/u21-monster`). The exit status is the same at master and at the
+  merge in each of the eleven, and so are the names of the files left. *0 at
+  both*, in seven: `pipeline.hmaudio0` with a file of its own into the
+  discard sink; sound asked for a sink that is not enabled; the mute command
+  sent before the pipeline plays, in a run without a local monitor (both
+  answer `runtime command failed: no local render-audio branch is active`)
+  and in one with it (both answer `HSTREAM_RENDER_AUDIO muted=1
+  branches=1`); the model pause's test hook; sound from the default input
+  device; and the SDK's latency measurement switched on, where the probe on
+  the first sink's input pad prints 180 batches at both. *13 at both*, in
+  three: a sink that cannot be made, with the same 42 lines but for the
+  numbers in them (the failure's messages name their lines:
+  `<create_processing_instance:1420>`, `<create_pipeline:2386>` and
+  `<createPipelines:2004>` at master read `:1421`, `:2362` and `:1986` at
+  the merge); and the two launches of a file's own sound into the Program
+  master, from the recording's start and from one minute in, which end at
+  both with "Pipeline EOS finalization timed out; encoded output may be
+  incomplete". The file each of those leaves holds a length of sound of its
+  own, far beyond its three seconds of video: launched again
+  (`tools/probes_runs22.py`, `logs/probes-runs-u21-monster.txt`; the head's
+  later launches are of `0a05d4298`'s program), from the start 1,262, 1,795
+  and 5,123 audio packets in master's three launches and 2,181 and 3,406 in
+  the head's two; from one minute in 3,618 and 10,984 at master, 3,874 and
+  12,392 at the head. The video is the same 180 packets in the launches
+  whose packets were kept, and each shorter file is the beginning of each
+  longer one, packet for packet (times, size, hash). Master's own launches
+  differ by more than master's from the head's: nothing differs at the head.
+  In the review four more launches from one minute in showed the same. *3 at
+  both*, in one: normal-speed playback with sound under a render sink
+  without a window is refused before a pipeline is made ("--render-realtime
+  cannot be combined with --headless-render-video"). It ran nothing of
+  pacing's set-up; the launches in a window did ("Normal-speed playback with
+  sound", below). The lines that one side alone printed in the first
+  launches are each a launch's own, by the later launches (the same log):
+  the performance timer's line reads `**PERF:  0.00 (0.00)` with nothing
+  after it in one of master's two launches of each of three kinds (the
+  file's sound into the discard sink, the input device, the latency
+  measurement), and a rate with the run's progress in master's other launch
+  and in the head's two; GStreamer's `gst_segment_clip: assertion
+  'segment->format == format' failed` is in one of master's three launches
+  of a file's sound from the start and in one of the head's two; and with
+  the monitor the SDK's converter prints its two lines about its caps twice
+  in two of master's three launches, and three times in the third and in the
+  head's two. How these launches are kept from the host's sound: each is
+  given the session tool's silent sound configuration. `ALSA_CONFIG_PATH`
+  names its `silent-sound.conf`, in which ALSA's null device is the default
+  for playing and for recording and no system configuration is included, so
+  the host's sound configuration, a sound server's part of it too, is not
+  read by the application's sound sink or source. One launch at the head
+  under a trace of its `connect` calls (the mute command under a render sink
+  with the monitor; `probes/u21-monster/head/mute-early-t1/connect.txt`)
+  makes two in all, neither to a sound server nor to a message bus, and both
+  to a name that is not there; and the real-time kit daemon's journal on
+  that host has no line in the windows of the holds whose launches were
+  given this configuration (`logs/rtkit-holds-u21-monster.txt`). The null
+  device keeps no time: what a device that keeps time would pace is in no
+  launch.
+- *Normal-speed playback with sound*, in a window and without one (RTX 4090,
+  an X display of the host with no user's desktop session): three seconds
+  from one minute in, the silent sound device, master, the head `0a05d4298`,
+  master, three ways (`tools/gpu-window22.sh`;
+  `logs/paced-cmp-u21-monster.txt`, `logs/paced-graphs-u21-monster.txt`;
+  each launch's output and dumps under `probes/u21-monster`). The nine
+  launches end with 0. The pacing owner's own log
+  (`GST_DEBUG=paced-playback:6`) records 180 pictures' intervals at the
+  sinks' tee and admits sound 142 times in each of the nine, and is asked
+  for a time 507, 507 and 506 times in the application's own window
+  (`--enable-sinks=RENDER --render-realtime`), 677, 675 and 676 in a
+  browser's private session with no window (`--enable-sinks=WEBRTC
+  --web-preview-run-id`), and 687, 686 and 687 in the desktop's preview (a
+  window of this unit's own, never mapped, given to the application as its
+  Program channel). What the set-up does to the graph is read from the
+  application's dumps: the first is the graph as built, before the set-up,
+  and the last the graph that plays. Between the two the same properties
+  change, to the same values, in the three launches of each way. In the
+  application's own window: the render sink's processing deadline, 15 ms to
+  0 (the attach of a synchronized sink); its branch's queue to 2 buffers
+  with no limit of bytes or time (the branch queue's read); the device
+  sink's deadline, its buffer time, 16,683, and its latency time, 4,170,
+  with a queue new ahead of it (the device sink's attach). In the desktop's
+  preview the same marks, on the render terminator. In the browser's
+  session: `playback_clock`'s deadline (the clock sink's attach) and a queue
+  new ahead of the audio encoder (the transport's attach); no queue takes a
+  branch's limits there, so the branch queue's read does not run in that way
+  (in the review a debugger counted its entries there: none). The graph as
+  built is the same text in the three launches of each way, and no line of
+  the output, the pacing owner's set aside and numbers taken out, is printed
+  by the launches of one side alone. The later dumps differ in what a run
+  draws for itself, as under "The graph": which camera's decoders were
+  numbered first, a payloader's first timestamp, a sink's offset on the
+  playback clock, how full a queue is, what had its caps by the time of the
+  dump. The silent device keeps no time, so what a device's clock paces is
+  in no launch. The launches end with 0, so what ran is the way that
+  succeeds, at master and at the head, with one effect on the graph; no
+  launch took a return that ends the set-up early.
 - *The manual hardware tests on the unit's path* (RTX 4090, at master and at
   the merge): `uri_multiple_pipeline_test`, which runs the audio builder on
   real sources, `uri_multiple_mux_inputs_test`,
   `uri_playlist_frame_limit_test`, `program_4k_archive_gpu_test` and
   `program_h264_archive_gpu_test` pass at both
   (`logs/test-monster-manual-uri-base.log`, `-head.log`,
-  `logs/test-monster-manual-encoder-base.log`, `-head.log`). **Still to
-  run** (one hold): `pipeline_stitching_calibration_lifecycle_test`, which
-  goes through the model pause and the recreation after a calibration, and
-  `clip_length_test`, at both.
+  `logs/test-monster-manual-encoder-base.log`, `-head.log`).
+  `pipeline_stitching_calibration_lifecycle_test`, which goes through the
+  model pause and the recreation after a calibration, and `clip_length_test`
+  pass at both as well (`logs/test-monster-manual-life-base.log`,
+  `-head.log`, `logs/test-monster-clip-base.log`, `-head.log`).
 - *The Jetson* (natively, `--config=jetson-qt`): master from nothing with no
   cache and the merge on top of it in the same root: 9,198 of master's 9,307
   outputs are the same bytes; of the 109 that differ 32 are objects, each of
@@ -10863,20 +11187,23 @@ tools are this unit's evidence.
   (`logs/shacmp-sources-stubby-jetson-qt-base2-final.txt`). By symbol at
   `-O0 -D__LINE__=0`, 20,341 functions are the same instructions, the same
   ten differ and the new and the gone are the ones of x86-64
-  (`logs/objcmp-stubby-jetson-qt-whole.txt`); optimised, 26 differ: 8 of the
-  edited functions, the same moved one, 536 bytes and 668, 6 inline
-  functions of headers and 11 unedited functions of the application
-  (`logs/optimised-stubby-jetson-qt-whole-l0.txt`). The 1,972 compile
-  command lines both have are identical
+  (`logs/objcmp-stubby-jetson-qt-whole.txt`); optimised with `__LINE__`
+  fixed at 0, 26 differ: 9 that hold edited code, the same moved one, 536
+  bytes and 668, 9 inline functions of headers and 7 unedited functions of
+  the application (`logs/optimised-stubby-jetson-qt-whole-l0.txt`). The
+  1,972 compile command lines both have are identical
   (`logs/cmdcmp-stubby-jetson-qt-base2-final.txt`). The unit's four tests
-  pass natively at the merge (`logs/test-stubby-final-tests.log`); their run
-  at `3f0a80332` is queued there. On the board's GPU, with no display in a
-  launch and no render sink, so without `mute` and `desktop-play`:
-  `archive`, `bounded-run` and `keys`, three recordings a side in turn: 18
-  recordings of 3 sessions ran to their end and are equal
-  (`logs/sessions-j1-stubby-both.txt`). Their whole output has one line that
-  only one side prints, the board's decoder's
-  `VideoErrorInfo_OutputBufferUnavailable`, in one of the head's three
+  pass natively at the merge and at `3f0a80332`, three times each there
+  (`logs/test-stubby-final-tests.log`, `logs/test-stubby-tests3.log`). On
+  the board's GPU three of the nine sessions were recorded, `archive`,
+  `bounded-run` and `keys`, three recordings a side in turn: 18 recordings
+  of 3 sessions ran to their end and are equal
+  (`logs/sessions-j1-stubby-both.txt`). The six others were not recorded
+  there: `mute`, `seek` and `desktop-play` take a render sink, which no
+  launch is given on that board; `source-error`, `browser-preview` and
+  `browser-seek` were not made there. The whole output of the 18 has one
+  line that only one side prints, the board's decoder's
+  `VideoErrorInfo_OutputBufferUnavailable`, in one of the merge's three
   `keys` recordings; 3 of the 23 `keys` recordings other units made at their
   bases on the board have it (`logs/jetson-decoder-line.txt`). The Program
   master with sound, master twice and the merge once: the three launches end
@@ -10884,9 +11211,43 @@ tools are this unit's evidence.
   video and 234 audio packets, their times and sizes by hash and each
   stream's data by hash (`logs/archives-cmp-j1r-stubby.txt`; the board's own
   ffprobe reads nothing of the files, so the account is made on rocky from
-  copies). **Still to run** there: the reference run in pairs, a pair a
-  hold, by a rule for setting a pair aside that was written before the first
-  run (`logs/jref-stubby/RULE.txt`).
+  copies). No frame rate was measured on the board for this unit. As shipped
+  there but for `__LINE__`, 26 functions differ between master's objects and
+  the merge's, in the classes above: 9 that hold edited code
+  (`create_pipeline`, `destroy_pipeline`, `create_processing_instance`,
+  `configure_paced_local_playback`, `seek_runtime_sources`,
+  `recreate_pipeline_impl`, `set_render_audio_muted_runtime`,
+  `Configurator::post_config_pipeline`, and `createMainLoop`, which holds
+  `pause_pipeline_for_model_initialization`); the moved
+  `create_audio_branch_queue`; 9 inline functions of headers (the destructor
+  of `YAML::detail::iterator_value` twice,
+  `YAML::detail::node::mark_defined`, the destructor of a status that holds
+  a game's owner twice, a method of a tree keyed by a string, `vic_refusal`,
+  `is_preview_overlay_command` and
+  `configure_rink_mask_preparation_pipeline`); and 7 unedited functions of
+  the application (`inspect_element_properties_runtime`, `perf_cb`,
+  `archive_cleanup_target_has_pending_transaction`,
+  `scaled_render_sink_dimensions`, `Configurator::log_enabled_bins`,
+  `Configurator::recording_configuration`,
+  `Configurator::configure_source_bit_depth`). For the weak ones whose size
+  differs the linked `hstream-cli` keeps, at both sides, `configurator.o`'s
+  copy of `vic_refusal` (2,496 then 2,500) and `PipelineApp.o`'s of
+  `is_preview_overlay_command` (1,124 then 1,060) and of `iterator_value`'s
+  destructors (its unchanged 160); of `mark_defined` it keeps a copy of
+  1,380 bytes at both, which at the merge is `configurator.o`'s
+  (`logs/weak-stubby-jetson-qt-l0.txt`). None runs for a frame. By their
+  callers in the source (`logs/unedited-callers-jetson.txt`):
+  `createMainLoop` runs once a stage; seven run where a launch is
+  configured; `inspect_element_properties_runtime` and
+  `is_preview_overlay_command` at a command; `perf_cb` from the performance
+  timer, once an interval. For the 26, by the objects (`tools/reach21.py`,
+  `logs/reach-stubby-jetson-qt-final-l0.txt`): the six optimised objects
+  have 15 functions that run for a buffer, the pad probes and the callbacks
+  for a batch and for completed output, and by the calls these objects make
+  by name they reach 19 functions, themselves among them; none of the 26 is
+  one of the 19. The RTX 4090's reference run in both profiles is the
+  performance measure, and one series for units 15 to 21 together is made on
+  the board once they are on master.
 - *Nothing of the new calls runs for a frame.* The six functions of the
   sinks are called where an instance is made (`create_demux_pipeline`,
   `create_processing_instance`, `create_pipeline`), where pacing is set up,
@@ -10898,12 +11259,194 @@ tools are this unit's evidence.
   each buffer, as it did: it is the function it was, on the pad the search
   answers, which is the pad the loop found.
 
-**What no check holds.** The sweep's 155 mutants that pass every test at
+**Master, taken three times.** The first merge, `f08d3f57a`, takes master
+`2e66a00b8` and is the gates' pair with it: what "Measure" gives without
+another commit named. After the review the branch took master twice more,
+each time by a merge made in a scratch clone and measured without the GPU.
+The second, `c51ae2ca2`, takes master `8de67d9e5`, ten pull requests later:
+https://github.com/cjolivier01/HockeyMONStream/pull/750,
+https://github.com/cjolivier01/HockeyMONStream/pull/729,
+https://github.com/cjolivier01/HockeyMONStream/pull/747 (unit 14),
+https://github.com/cjolivier01/HockeyMONStream/pull/744,
+https://github.com/cjolivier01/HockeyMONStream/pull/745,
+https://github.com/cjolivier01/HockeyMONStream/pull/752,
+https://github.com/cjolivier01/HockeyMONStream/pull/722 (unit 8),
+https://github.com/cjolivier01/HockeyMONStream/pull/748,
+https://github.com/cjolivier01/HockeyMONStream/pull/751 (unit 15) and
+https://github.com/cjolivier01/HockeyMONStream/pull/753 (unit 18). The
+third, `94c4e2abb`, takes master `274905fca`, one more
+(https://github.com/cjolivier01/HockeyMONStream/pull/759, not of this plan:
+a console library with its test, two lines first in `main` of
+`PipelineApp.cpp`, a string in each of two other sources).
+
+- *The second merge's tree.* git left three paths in conflict, and each is
+  resolved by a rule, with both sides' lines whole
+  (`tools/second-merge25.sh`, `tools/merge_resolve25.py`;
+  `logs/second-merge-merge2.txt`). `AGENTS.md`, in two neighbouring
+  paragraphs: master's change of the `WebPreviewTarget.*` paragraph stands,
+  and the `PipelineApp.cpp` paragraph below it, which both sides changed in
+  other sentences, is merged sentence by sentence (23 sentences where the
+  merge base has 21). `src/apps/hstream-cli/BUILD.bazel`, where both sides
+  put a test's rule in at one place: master's `render_window_sink_test`
+  stands first and the unit's `pipeline_render_audio_mute_test` after it,
+  each whole. `docs/gpu-backend-provenance.md`, a script's output: master's
+  file in the merge, made again by its script in the documents' commit.
+  Outside those hunks the three files are git's own merge, and the merge's
+  tree differs from `git merge-tree`'s in those three paths and in no other.
+  Two functions are edited on both sides, in other lines: `create_pipeline`,
+  where master asks the factory table twice and the sources at five places,
+  and where the unit's call of the audio builder hands `&multi_src_bin` (the
+  place that [unit 18](#unit-18-sources-flags-counts-and-elements) left to
+  this unit); and `Configurator::post_config_pipeline`, where master asks
+  the sources in six hunks beside the unit's three calls of
+  `hmaudio_bin_seek_to_start`.
+- *Master against the second merge, by hash* (ripper, one root, no cache;
+  `logs/shacmp-ripper-x86-master2-merge2.txt`,
+  `logs/shacmp-sources-ripper-x86-master2-merge2.txt`): 9,419 of master's
+  9,536 outputs are the same bytes at the merge. Of the 117 that differ 32
+  are objects, each of one of the four edited sources that master has or of
+  the hardware test whose calls the unit changes, and no object of another
+  source differs, `deepstream_sink_bin.cpp`'s among the same; 12 are
+  dependency files, three of them of tests whose objects are the same bytes;
+  the rest holds those objects or names the unit's files: 4 archives, 4
+  shared objects, 55 programs, 4 copies of the two headers and 6 lists of
+  the pin's tests' files. 34 are the merge's alone: the two new sources'
+  objects, the four tests with their files, and `configurator.cpp` compiled
+  for one of them. One rule does not build, at both, and it is manual
+  (`configurator_scoreboard_uri_test`, as at the first merge): every rule of
+  `//...` builds. The compile command lines are 1,996 at master and 2,010 at
+  the merge, and the 1,996 both have are identical
+  (`logs/cmdcmp-ripper-cuda-master2-merge2.txt`).
+- *By symbol at `-O0 -D__LINE__=0`*
+  (`logs/objcmp-ripper-x86-master2-merge2-o0.txt`; `tools/objlists44.py`,
+  `logs/objlists-ripper-x86-final-merge2-o0.txt`): 20,296 of master's 20,307
+  functions are the same instructions, and the three lists are the first
+  merge's, name for name: the same ten differ, the builder's old signature
+  is gone, the same eleven are new. Each of the ten differs by as many bytes
+  as at the first merge. `create_pipeline` is 9,179 bytes at master and
+  8,898 at the merge, where it was 9,127 and 8,846: master's own change of
+  it, 52 bytes, is on both sides. `Configurator::post_config_pipeline` is
+  3,078 and 2,935, where it was 3,025 and 2,882: master's own, 53.
+- *Optimised*, as shipped but for `__LINE__`
+  (`logs/objcmp-ripper-x86-master2-merge2-l0.txt`): 36 functions differ,
+  where 38 did at the first merge. 13 hold edited code: `create_pipeline`
+  12,410 and 12,313, `destroy_pipeline` 1,406 and 1,441 with its cold part
+  72 and 72, `create_processing_instance` 2,178 and 2,174,
+  `configure_paced_local_playback` 2,787 and 1,854 with its cold part 130
+  and 106, `createMainLoop` 8,251 and 8,219, `seek_runtime_sources` 4,756
+  and 4,722 with its cold part 405 and 411, `recreate_pipeline_impl` 6,620
+  and 6,629, `set_render_audio_muted_runtime` 1,791 and 294, and
+  `Configurator::post_config_pipeline` 1,668 and 1,646 with its cold part
+  178 and 174. One is the moved `create_audio_branch_queue`, 473 and 658. 8
+  are inline functions of headers: the two destructors of
+  `YAML::detail::iterator_value` (in `configurator.o` 282 and 285), the two
+  of a status that holds an asset's specification (205 and 211), the two of
+  a status that holds a game's owner (215 and 219),
+  `configure_rink_mask_preparation_pipeline` (1,089 and 1,116) and a method
+  of `std::mersenne_twister_engine` (363 and 363). 14 are of unedited
+  functions of `PipelineApp.cpp` and `configurator.cpp`:
+  `inspect_pipeline_graph_runtime` (8,186 and 8,202),
+  `inspect_element_properties_runtime` with its cold part (2,977 and 3,107;
+  234 and 166), `retire_archive_recovery_guards` with its cold part (2,424
+  and 2,360; 204 and 204), `durably_publish_archive_cleanup_fallback` (1,571
+  and 1,603), `enabled_source_video_paths` (3,491 and 3,549),
+  `Configurator::log_enabled_bins` with its cold part (1,613 and 1,581; 130
+  and 122), `Configurator::recording_configuration` (837 and 833), a lambda
+  of `Configurator::configure_program_watch` with its cold part (1,729 and
+  1,708; 190 and 184) and the two destructors of a record local to
+  `Configurator::map_stitch_max_output_width` (256 and 256). None of the 36
+  runs for a buffer or is called by a function that does: the seven objects
+  have the same 15 functions that run for a buffer, which reach 19 by name
+  (`logs/reach-ripper-x86-merge2-l0.txt`). `create_pipeline` is 12,410 bytes
+  at master and 12,313 at the merge; at the first merge it was 12,406 and
+  12,425, so master's own change of it is 4 bytes, and on this master the
+  unit's change leaves the function 97 bytes smaller where alone it left it
+  19 larger: the optimiser's layout, in a function that runs once where a
+  pipeline is made. `Configurator::post_config_pipeline` is 1,668 and 1,646;
+  it was 1,824 and 1,810, and master's own change of it is 156 bytes. In the
+  linked `hstream-cli` 11,770 functions are the same instructions and the 50
+  names that differ are each in the objects' three lists; the 1,015 data
+  objects and the imported and exported symbols are the same
+  (`logs/symcmp-ripper-x86-master2-merge2-l0.txt`, `tools/linked44.py`). For
+  the weak functions whose size differs the program keeps `PipelineApp.o`'s
+  copy at both sides (`logs/weak-ripper-x86-master2-merge2-l0.txt`).
+- *The tests in the merged tree* (ripper, each run inside the container
+  without a GPU, with a `/tmp` of its own): the unit's four tests pass ten
+  times of ten each (`logs/test-ripper-merge2-contained.log`). Once each,
+  the tests of the units cut ahead that master brought:
+  [unit 15](#unit-15-the-factory-table)'s six that need no device,
+  [unit 18](#unit-18-sources-flags-counts-and-elements)'s three and
+  [unit 14](#unit-14-the-browser-session)'s three pass
+  (`logs/test-ripper-merge2-unit15.log`, `-unit18.log`, `-unit14.log`), and
+  so do the three other tests master added, `session_comparison_test`,
+  `web_preview_target_resume_test` and `runtime_worker_storage_test`
+  (`logs/test-ripper-merge2-others.log`; that run also names eight tests of
+  the pinned `hm-cupano` repository, which the suite of GPU tests names and
+  the list's query took in: they need a device, were started without one and
+  fail there, and nothing is claimed of them). Unit 15's seventh,
+  `factory_table_launch_test`, starts the application on the device: it
+  passes once on the RTX 4090, under the device's lock
+  (`logs/test-monster-merge2-launch.log`).
+- *Kinds, and ROCm.* A CUDA build has 1,253 of the merge's 1,411 rules and
+  leaves out 157 as AMD-only and one by a constraint of its own; a ROCm
+  build has 1,068 and leaves out 343 as NVIDIA-only; no problem in either
+  (`logs/kinds-cuda-ripper-merge2.log`, `logs/kinds-rocm-rocky-merge2.log`).
+  Under ROCm, master against the merge in one root: 8,807 of 8,819 outputs
+  are the same bytes, and the twelve are the two headers' copies, four marks
+  of the licence check and six lists of the pin's tests' files; no rule
+  fails to build at either; the 1,658 compile command lines are identical
+  (`logs/shacmp-rocky-rocm-master2-merge2.txt`,
+  `logs/cmdcmp-rocky-rocm-master2-merge2.txt`). The ROCm test set has 474
+  tests at master and 478 at the merge; 387 pass at both and none fails; the
+  four more are the unit's, which a ROCm build leaves out
+  (`logs/suite-ids-rocky-master2-merge2.txt`).
+- *The CUDA suite was not run at the second merge.* What stands for it is
+  above: the ROCm test set at master and at the merge, the unit's tests ten
+  times, the earlier units' tests once, and every rule of `//...` building
+  in both configurations. The first merge's suite is under "Measure".
+- *The third merge* (`94c4e2abb`): git merged it by itself, and its tree is
+  `git merge-tree`'s (`logs/second-merge-merge3.txt`). Master against it in
+  one root by hash (ripper; `logs/shacmp-ripper-x86-master3-merge3.txt`):
+  9,419 of master's 9,536 outputs are the same bytes, 117 differ and 34 are
+  the merge's alone, the paths of the second merge's pair; no object of
+  another source differs, and the one rule that does not build is the same
+  manual one at both. By symbol at `-O0 -D__LINE__=0`, master against the
+  merge, the three lists are the second merge's, name for name and size for
+  size (`logs/objcmp-ripper-x86-master3-merge3-o0.txt`,
+  `logs/objlists-ripper-x86-merge2-merge3-o0.txt`). Optimised, the second
+  merge's objects against the third's
+  (`logs/objcmp-ripper-x86-merge2-merge3-l0.txt`): 2,083 of 2,095 functions
+  are the same instructions; the 12 that differ are `main` with its cold
+  part, where master's two lines are, and ten functions of `PipelineApp.cpp`
+  beside it; none is one of the 15 functions that run for a buffer or of the
+  19 those reach (`logs/reach-ripper-x86-merge2-merge3-l0.txt`). In the
+  merged tree, each inside the container, the unit's four tests pass once,
+  and so do the 15 others that passed at the second merge and the two that
+  master's change extends, `runtime_console_test` and
+  `calibration_failure_test` (`logs/test-ripper-merge3-own.log`,
+  `logs/test-ripper-merge3-ahead.log`). The kinds are the second merge's: of
+  1,411 rules a CUDA build has 1,253 and a ROCm build 1,068, with no problem
+  (`logs/kinds-cuda-ripper-merge3.log`, `logs/kinds-rocm-rocky-merge3.log`).
+  Under ROCm, master against the merge: 8,807 of 8,819 outputs are the same
+  bytes, the same twelve differ, and no rule fails to build
+  (`logs/shacmp-rocky-rocm-master3-merge3.txt`); the ROCm test set, run once
+  at the merge, has the second merge's 478 tests with the same result for
+  each, 387 passing (`logs/suite-ids-rocky-merge2-merge3.txt`). No test that
+  starts the application on the device was run at it: the unit has none of
+  its own, unit 15's passed at the second merge under the lock, and master's
+  change since is two lines of `main` and a console library. The Jetson's
+  gate is of the first merge; of a device, the second merge has that one
+  test's run and the third nothing.
+
+**What no check holds.** The sweep's 150 mutants that pass every test at
 their last run, by the line each edit begins on, in the files as they stand
-at the merge. `tools/unheld21.py` of this unit's evidence holds this list to
-the sweep's results: each survivor is in one entry, and each entry's number
-is the number of survivors on its lines (`logs/unheld-check.txt`). None is
-called the same as the code but the 22 that have the unedited build's bytes.
+at the first merge (`f08d3f57a`): the audio builders' source has the same
+lines at the head, and the lines of the two application files have moved
+with master's later changes. `tools/unheld21.py` of this unit's evidence
+holds this list to the sweep's results: each survivor is in one entry, and
+each entry's number is the number of survivors on its lines
+(`logs/unheld-check.txt`). None is called the same as the code but the 22
+that have the unedited build's bytes.
 
 *`deepstream_hmaudio_bin.cpp`*
 
@@ -10924,10 +11467,11 @@ called the same as the code but the 22 that have the unedited build's bytes.
   members of arrays.
 - `:245`, 1 mutant: an id below zero counted among the sinks a configuration
   names. No sink has such an id, so the same sinks are found.
-- `:316-:317`, `:353-:354`, 4 mutants: a branch's queue that cannot be made,
-  or cannot be joined to the tee. The bin's own queue is of the same factory
-  and is made first, so a host without the factory does not come this far,
-  and the tee is linked by the SDK's macro, which no stand-in survives.
+- `:316-:317`, 2 mutants: a branch's queue that cannot be made. The bin's
+  own queue is of the same factory and is made first, so a host without the
+  factory does not come this far. (The two edits at `:353-:354`, a queue
+  that cannot be joined to the tee, fail since the case of a tee that gives
+  a branch no pad.)
 - `:329-:330`, 2 mutants: a list of fewer than two elements to link. No
   caller has one.
 - `:433-:438`, `:502-:507`, `:541-:546`, 15 mutants: three sets of caps made
@@ -10945,9 +11489,13 @@ called the same as the code but the 22 that have the unedited build's bytes.
 - `:653-:664`, 4 mutants: `isAudioPad` asking for a pad's possible caps
   where it has current ones (the same answer), a pad with no caps at all,
   and the caps' release.
-- `:680-:684`, 6 mutants: a decoder's audio pad that appears when the
-  converter's pad is linked already. In the graph the builder makes, the
-  second pad's link is refused and ends at `:700`.
+- `:680`, `:682`, `:684`, 3 mutants: in the callback for a decoder's audio
+  pad that appears when the converter's pad is linked already: the test for
+  that pad being linked taken as true (a pad that is not linked has no peer,
+  and nothing is done), the test for its peer taken as true (a linked pad
+  has one), and the peer's release left out. The three other edits of these
+  lines (`:680` and `:682` taken as false, the unlink at `:683` left out)
+  fail since the case of a decoder's second audio pad.
 - `:689-:699`, 9 mutants: what is said of a decoder's pad that cannot be
   linked. `assert(false)` follows at `:700`: a case there would end a build
   that has assertions, so no case goes there.
@@ -10980,40 +11528,54 @@ called the same as the code but the 22 that have the unedited build's bytes.
   of two monitors, the tee's pad, the browser's clock sink, and each
   synchronized branch's sink and queue. The function is in an unnamed
   namespace and is called where a pipeline has been made, so no test without
-  a pipeline reaches it. The launch with `--render-realtime` and sound under
-  "What no session does" is the one that runs these lines, at master and at
-  the merge; no edit of them is run against it.
+  a pipeline reaches it. Normal-speed playback with sound runs the lines of
+  the way that succeeds, in a window and in a browser's session, at master
+  and at the head, with one effect on the graph ("Normal-speed playback with
+  sound"); the returns that end the set-up early run in no launch, and no
+  edit of these lines is run against a launch.
 - `:10484`, 3 mutants: the seek's reset of the audio bin in
-  `seek_runtime_sources`. The sessions `seek`, `mute` and `browser-seek` run
-  it at master and at the merge.
+  `seek_runtime_sources`. The sessions with a seek run it at master and at
+  the merge (`seek`, `mute`, `browser-seek`); no test seeks a pipeline.
 
 *`deepstream_app.cpp`*
 
-- `:1307-:1314`, `:2100`, `:2148`, 5 mutants: the instance on the demuxer
-  and the tiled display's latency probe. No configuration of the repository
-  turns the tiled display on (`tiled-display: enable: 0` in its three
-  structural files).
 - `:1389-:1400`, 8 mutants: `create_processing_instance`: the sinks' element
   added to the instance and linked, the stitched canvas's pad, the probe at
-  the sinks' pad. What is built there is what the graphs compare.
+  the sinks' pad. Every launch runs these lines, and what they build is what
+  the graphs compare.
 - `:2198`, 2 mutants: what `create_pipeline` does with the audio builder's
-  answer.
+  answer. Every launch with sound runs the line with a builder that
+  succeeds; no launch has one that fails.
 - `:2227-:2230`, 4 mutants: the latency probe put on the first input pad.
-- `:2587`, 2 mutants: the probe taken off the sinks' pad at teardown.
+  The launch with the SDK's latency measurement on runs them and counts the
+  probe's batches, 180 at both sides.
+- `:1307-:1314`, `:2100`, `:2148`, 5 mutants: the instance on the demuxer
+  and the tiled display's latency probe. No launch runs them: no
+  configuration of the repository turns the tiled display on
+  (`tiled-display: enable: 0` in its three structural files). They have the
+  comparison by symbol at `-O0` alone.
+- `:2587`, 2 mutants: the probe taken off the sinks' pad at teardown. Every
+  launch runs it and no output shows whether it did: it has the comparison
+  by symbol at `-O0` alone.
 
 For the 54 of the two application files it would take an edited application
 launched in a pipeline, on a GPU; the sweep's edits were run with no GPU in
 reach. What those lines have is what is measured on the unedited code: the
-functions' instructions by symbol and the sessions, and the graphs and the
-launches when they are in.
+functions' instructions by symbol, and the sessions, the graphs and the
+launches as each entry says. In the review the 54 also pass the six other
+tests of the repository that compile those two files, and four edits made
+there by hand pass the unit's tests as these do (`PipelineApp.cpp:10484`,
+`deepstream_app.cpp:1389`, `:2216`, `:2230`).
 
 The list is what the tool's operators make of the lines it was given. It has
 no edit of a declaration's initialiser, so none of the read in the model
-pause's test hook (`PipelineApp.cpp:774`), in the recreation after a
-calibration (`:10265`) or of the browser's sink for its signaling
-(`deepstream_app.cpp:2216`); none of the headers' declarations or of the
-build files, whose effect is in the outputs and the command lines above; and
-it moves no statement after its neighbour.
+pause's test hook (`PipelineApp.cpp:774`: the launch with that hook and the
+lifecycle test run it), in the recreation after a calibration (`:10265`: the
+lifecycle test) or of the browser's sink for its signaling
+(`deepstream_app.cpp:2216`: the WebRTC launches of the graphs and the
+browser's sessions); none of the headers' declarations or of the build
+files, whose effect is in the outputs and the command lines above; and it
+moves no statement after its neighbour.
 
 A release that is left out is held by no test, and a count of references
 cannot hold it: with a weak reference taken to each element and pad of a
