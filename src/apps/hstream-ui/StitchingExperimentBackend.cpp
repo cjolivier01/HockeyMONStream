@@ -1275,6 +1275,12 @@ static absl::StatusOr<StitchingExperimentWorkspace> create_workspace(
     if (!config || !config.IsMap())
       return absl::InvalidArgumentError("The selected game config must contain a YAML map");
     hm::stitching::restore_generated_stitching_backend_choices(config);
+    // A candidate made from the game carries the game's calibration inputs as its operator last
+    // saved them, which the copied settings already hold where the game keeps that record, and as
+    // they are now where it keeps none yet. A candidate made from another candidate, with linked
+    // inputs, keeps what that one carries: its own settings are not the game's.
+    if (!allow_linked_inputs && !hm::stitching::RecordedStitchingCalibrationInputs(config).IsDefined())
+      hm::stitching::RecordSavedStitchingCalibrationInputs(config);
     StitchingExperimentSettings frozen_settings = settings;
     const YAML::Node source_stitching = static_cast<const YAML::Node&>(config)["stitching"];
     const YAML::Node source_matcher = source_stitching && source_stitching.IsMap()
@@ -1653,6 +1659,30 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const fs::path game = game_config.parent_path().parent_path();
     YAML::Node selected_stitching = selected["stitching"];
     YAML::Node current_stitching = current["stitching"];
+    // The candidate has to belong to the game as it is now. Its settings: the calibration inputs
+    // the game's operator last saved have to be the ones the candidate was made from, whatever has
+    // completed since, because selection writes the candidate's own frame policy over them. A game
+    // that keeps no record of them is compared by the inputs its settings hold, while a calibration
+    // is still owed for them. Its recordings: checked below, where the game's are newer than its
+    // calibration or the candidate turned one.
+    const YAML::Node frozen_inputs = hm::stitching::RecordedStitchingCalibrationInputs(selected);
+    if (frozen_inputs.IsDefined()) {
+      YAML::Node game_inputs = hm::stitching::RecordedStitchingCalibrationInputs(current);
+      if (!game_inputs.IsDefined() &&
+          current["hstream_ui"]["stitching_calibration"]["status"].as<std::string>("") != "complete") {
+        YAML::Node unrecorded = YAML::Clone(current);
+        hm::stitching::restore_generated_stitching_backend_choices(unrecorded);
+        game_inputs.reset(hm::stitching::SavedStitchingCalibrationInputs(unrecorded));
+      }
+      if (game_inputs.IsDefined() && !hm::stitching::SameStitchingCalibrationInputs(game_inputs, frozen_inputs))
+        return absl::FailedPreconditionError(kStitchingExperimentBelongsElsewhere);
+    }
+    // The same sentence where the recordings are the ones that differ, with what differs after it.
+    const auto same_recordings = [](const absl::Status& status) {
+      return absl::IsAborted(status)
+          ? absl::AbortedError(std::string(kStitchingExperimentBelongsElsewhere) + ": " + std::string(status.message()))
+          : status;
+    };
     hm::stitching::CameraFrameFlips previous_flips, selected_flips;
     HM_ASSIGN_OR_RETURN(previous_flips, hm::stitching::ReadCameraFrameFlips(current_stitching["input_cameras"]));
     HM_ASSIGN_OR_RETURN(selected_flips, hm::stitching::ReadCameraFrameFlips(selected_stitching["input_cameras"]));
@@ -1675,11 +1705,11 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
             paths[i] = hm::stitching::stitch_input_camera_key(candidate_directory, path);
         }
       }
-      HM_RETURN_IF_ERROR(reconcile_oriented_video_paths(current, selected, game));
+      HM_RETURN_IF_ERROR(same_recordings(reconcile_oriented_video_paths(current, selected, game)));
       for (const char* role : {"left", "right"})
         current["game"]["videos"][role] = YAML::Clone(selected["game"]["videos"][role]);
     } else {
-      HM_RETURN_IF_ERROR(reconcile_selected_video_paths(current, selected, game));
+      HM_RETURN_IF_ERROR(same_recordings(reconcile_selected_video_paths(current, selected, game)));
     }
     const YAML::Node request = selected["hstream_ui"]["stitching_calibration"]["reframe"];
     if (request && !request.IsNull())

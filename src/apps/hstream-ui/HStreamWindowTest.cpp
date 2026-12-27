@@ -18,6 +18,7 @@
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
@@ -18131,6 +18132,7 @@ bool test_first_use_after_imports() {
     if (!expect(
             preset["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 350 &&
                 preset["stitching"]["calibration_frame_count"].IsDefined() &&
+                preset["hstream_ui"]["saved_calibration_inputs"].IsMap() &&
                 window.logText().contains("Initialized _hockeymon/config.yaml") && !save->isEnabled(),
             "The first use must save the displayed settings as the game's first preset and leave nothing to save") ||
         !expect(
@@ -18159,6 +18161,100 @@ bool test_first_use_after_imports() {
       return false;
   }
   return true;
+}
+
+// The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments: the
+// first preset writes the record, a save or a Play that changes an input writes it again, and nothing else
+// does. A selected candidate's frame policy in the settings is not the operator's save.
+bool test_saved_calibration_inputs_record() {
+  const QString game_name = "saved-calibration-inputs";
+  const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+  if (!QDir().mkpath(game_directory) || !write_fake_video(game_directory + "/GX010001.MP4") ||
+      !write_fake_video(game_directory + "/GX010002.MP4"))
+    return false;
+  HStreamWindow window;
+  window.show();
+  window.openGame(game_name, false, false);
+  auto* reference = require_child<QLineEdit>(&window, "stitchFrameTimeEdit");
+  auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+  auto* blend = require_child<QComboBox>(&window, "blendModeCombo");
+  auto* auto_crop = require_child<QCheckBox>(&window, "projectionAutoCropCheck");
+  if (!reference || !cp || !blend || !auto_crop)
+    return false;
+  const std::string config_path = (game_directory + "/_hockeymon/config.yaml").toStdString();
+  const auto saved = [&] { return YAML::LoadFile(config_path); };
+  const auto record = [&] { return YAML::Clone(hm::stitching::RecordedStitchingCalibrationInputs(saved())); };
+  const auto inputs = [&] { return hm::stitching::SavedStitchingCalibrationInputs(saved()); };
+  const auto same = [](const YAML::Node& first, const YAML::Node& second) {
+    return hm::stitching::SameStitchingCalibrationInputs(first, second);
+  };
+  const auto save = [&] {
+    if (HStreamWindowTestAccess::savePreset(&window))
+      return true;
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  };
+  if (!save())
+    return false;
+  const YAML::Node first = record();
+  if (!expect(
+          first.IsDefined() && same(first, inputs()), "The first preset must record the calibration inputs it saves"))
+    return false;
+  // A setting that is no calibration input, then a review's decision.
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() || !expect(same(record(), first), "A saved blend must leave the record"))
+    return false;
+  const bool cropped = auto_crop->isChecked();
+  auto_crop->setChecked(!cropped);
+  if (!save() ||
+      !expect(
+          saved()["stitching"]["projection_framing"]["auto_crop"].as<bool>(cropped) != cropped && same(record(), first),
+          "A saved crop decision must leave the record"))
+    return false;
+  // A selected candidate's frame policy in the game's settings: its own reference frame and budget, with
+  // the record left as the selection leaves it. The saves and the Play that follow change no input.
+  {
+    YAML::Node selected = saved();
+    selected["stitching"]["stitch_frame_time"] = "00:00:09";
+    selected["hstream_ui"]["stitching_calibration"]["control_points"] = cp->value() + 150;
+    std::ofstream(config_path) << YAML::Dump(selected) << '\n';
+  }
+  HStreamWindowTestAccess::reloadSavedControls(&window);
+  const int selected_points = cp->value();
+  if (!expect(
+          calibration_time(reference) == QTime(0, 0, 9) && !same(inputs(), first),
+          "The window must show the selected candidate's frame policy, which is not what the operator saved"))
+    return false;
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() ||
+      !expect(
+          same(record(), first) && !same(record(), inputs()),
+          "A save of another setting after a selection must leave the operator's record") ||
+      !expect(
+          HStreamWindowTestAccess::prepareStitchingRun(&window) && same(record(), first),
+          "A Play with the selected candidate's settings must leave the operator's record")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  // A calibration input changed by Save Preset, and one changed by a Play without a save.
+  set_calibration_time(reference, QTime(0, 0, 2));
+  if (!save())
+    return false;
+  const YAML::Node after_save = record();
+  if (!expect(
+          !same(after_save, first) && same(after_save, inputs()) &&
+              after_save["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:02",
+          "A saved Reference frame must be recorded with the inputs as saved"))
+    return false;
+  cp->setValue(selected_points + 50);
+  if (!expect(HStreamWindowTestAccess::prepareStitchingRun(&window), "A Play with another budget must be prepared")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  return expect(
+      !same(record(), after_save) && same(record(), inputs()) &&
+          record()["control_points"].as<int>(0) == selected_points + 50,
+      "A Play that changes a calibration input must record the inputs it saves");
 }
 
 // A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
@@ -28138,6 +28234,8 @@ int main(int argc, char** argv) {
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
     return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
+    return test_saved_calibration_inputs_record() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
     return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
@@ -28441,6 +28539,10 @@ int main(int argc, char** argv) {
     return 1;
   if (!test_first_use_after_imports()) {
     std::cerr << "test_first_use_after_imports failed\n";
+    return 1;
+  }
+  if (!test_saved_calibration_inputs_record()) {
+    std::cerr << "test_saved_calibration_inputs_record failed\n";
     return 1;
   }
   if (!test_unshown_preview_tab_drawer()) {

@@ -4130,6 +4130,16 @@ bool holds_only_video_imports(const YAML::Node& config) {
   return true;
 }
 
+// Whether two framings differ in what an operator chooses before a calibration: Automatic field of view
+// and canvas, and the field of view while it is not automatic. The crop, automatic crop and leveling angles
+// are a review's decisions, and the field of view Automatic resolved is a result.
+bool framing_choice_changed(
+    const hm::stitching::StitchProjectionFraming& saved,
+    const hm::stitching::StitchProjectionFraming& selected) {
+  return saved.auto_fov != selected.auto_fov || saved.auto_canvas != selected.auto_canvas ||
+      (!selected.auto_fov && saved.horizontal_fov != selected.horizontal_fov);
+}
+
 // Whether the operator has saved a preset for the game. A settings file that cannot be read counts as one,
 // so that the first use of Stitching Experiments saves nothing over it.
 bool has_saved_preset(const fs::path& config_path) {
@@ -11323,6 +11333,14 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
     active_calibration_invalidation_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     config["hstream_ui"]["stitching_calibration"]["control_points"] = control_points;
     config["hstream_ui"]["stitching_calibration"]["frame_count"] = frame_count;
+    // Play saves the displayed calibration inputs as Save Preset does, and records them as it does:
+    // where one of them changed, and not for a review's decisions.
+    if (stitch_frame_time_changed || sync_method_changed || control_points_changed || frame_count_changed ||
+        control_point_matcher_changed || mapping_backend_changed || camera_changed || projection_changed ||
+        projection_parameters_changed || run_autooptimizer_changed || max_output_width_changed ||
+        ((saved_mapping_backend == "nona" || active_mapping_backend_ == "nona") &&
+         framing_choice_changed(saved_projection_framing, active_projection_framing_)))
+      hm::stitching::RecordSavedStitchingCalibrationInputs(config);
     {
       hm::stitching::StitchingCalibrationState before;
       before.control_points_present = saved_found;
@@ -21970,6 +21988,9 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
     }
     return false;
   }
+  // A game's first preset records its calibration inputs too: nothing was saved before it to change.
+  if (holds_only_video_imports(before_config))
+    hm::stitching::RecordSavedStitchingCalibrationInputs(config);
   bool retain_crop_evidence = false;
   if (width_constraint_check.has_value()) {
     const bool explicit_count_change = saved_stitching_calibration_frame_count_ != 0 &&
@@ -24752,6 +24773,18 @@ bool HStreamWindow::applySavedControlConfig(
   }
   appendLog(QString("preset captured %1 non-default camera controls").arg(changed));
   config = hm::config::NormalizeRuntimeControlLayer(config);
+  // The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments:
+  // a candidate carries the record it was made under, and Use selected refuses one made under another.
+  // A selection writes the candidate's own frame policy into these settings and leaves the record, so
+  // it is written here, where a save changes an input, and never where the saved values merely differ
+  // from the record. A review's decisions (the crop and the leveling angles) are no input.
+  if (!editing_defaults_ &&
+      (stitch_frame_time_changed || sync_method_changed || control_points_changed || frame_count_changed ||
+       control_point_matcher_changed || mapping_backend_changed || camera_changed || projection_changed ||
+       projection_parameters_changed || run_autooptimizer_changed || max_output_width_changed ||
+       ((previous_mapping_backend == "nona" || selected_mapping_backend == "nona") &&
+        framing_choice_changed(saved_projection_framing_, selected_projection_framing))))
+    hm::stitching::RecordSavedStitchingCalibrationInputs(config);
   return true;
 }
 

@@ -170,8 +170,22 @@ struct StitchingExperimentBlend {
   std::optional<double> feather_fraction;
 };
 
+// What Use selected answers when the candidate does not belong to the game any more: the game's
+// recordings, or the calibration settings its operator saved, are not the ones the candidate was
+// made from. Stream Studio's experiment session says the same sentence for the same refusal.
+inline constexpr char kStitchingExperimentBelongsElsewhere[] =
+    "The selected calibration belongs to different inputs or geometry";
+
 // Builds the exact config document published by selection. Exposed so the
 // geometry invalidation contract can be checked without generating images.
+// A candidate made from the game carries the game's calibration inputs as its
+// operator had last saved them (hm::stitching::RecordSavedStitchingCalibrationInputs).
+// Selection is refused with the sentence above when the game's record is no
+// longer that one, whether or not a calibration has completed since. For a
+// game without a record the inputs its settings hold are compared instead,
+// while its calibration is not complete: a saved change then waits for its
+// calibration, and a candidate made before it does not supply one. A candidate
+// without the record, made by an earlier build, is selected as before.
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     const std::filesystem::path& experiment_config,
     const std::filesystem::path& game_config,

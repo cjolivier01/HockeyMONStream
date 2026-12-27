@@ -471,6 +471,28 @@ The separate **Discard experiments and cache…** action explicitly deletes the 
 Failed promotion keeps the results available. Publishing large generations
 to network storage can take time because it copies and validates artifacts and prepares durable rollback backups.
 
+A candidate is selected only into the game it was made from, as that game's operator last saved it. The game keeps
+its calibration inputs as they were last saved, under `hstream_ui.saved_calibration_inputs` in
+`_hockeymon/config.yaml`: the reference frame, synchronization, control-point budget, frame count, matcher with its
+size, selection and filtering, mapping backend, camera profile with the optics an operator typed and each source's
+start and flips, projection with its parameters, the framing choices and the canvas width. What a calibration or its
+review decides is no input: the crop, automatic crop, the leveling angles, optics the application derived and the
+field of view Automatic resolved. The desktop writes the record with the game's first preset and with every Save
+Preset or Play that changes one of the inputs. A selection does not write it, although it writes the selected
+candidate's own frame policy into the same settings, so the record still says what the operator saved. A candidate
+carries the record of the game it was made from, and one made from another candidate carries that one's.
+
+**Use selected in main Program** compares the two records. When they differ it answers "The selected calibration
+belongs to different inputs or geometry" and publishes nothing, whether or not a calibration has completed since: an
+operator who saved another Reference frame after the candidate was made keeps it, and the calibration made with it.
+Candidates made under the same saved settings can be selected one after another. A game without the record, saved by
+an earlier build and not changed since, is compared by the inputs its settings hold, while its calibration is not
+complete: a saved change then waits for its calibration, and a candidate made before it does not supply one. A
+candidate without the record, made by an earlier build, is selected as before. The recordings are compared by the
+files, as before, while the game's are newer than its calibration or the candidate turned a camera; that refusal
+begins with the same sentence and goes on to say what differs. Stream Studio answers the same sentence where a
+promoted candidate's frozen game settings or recordings are no longer the project's saved ones.
+
 Selection does not rerun feature matching, optimization, map generation, or seam generation. The next Program run
 therefore loads the chosen artifact generation directly. Discarding the private batch afterward does not affect that
 promoted copy; camera videos are never copied or modified.
@@ -483,7 +505,9 @@ calibration with that candidate’s frame policy.
 
 ## Focused validation
 
-`//src/apps/hstream-ui:stitching_experiment_backend_test` checks workspace isolation and the selection configuration.
+`//src/apps/hstream-ui:stitching_experiment_backend_test` checks workspace isolation and the selection configuration,
+and that a candidate made before the game's operator saved another calibration input is refused while one made under
+the same saved settings is selected, also after another candidate.
 `//src/apps/hstream-ui:stitching_experiment_dialog_test` normally uses a failing stub runner to check queue
 deduplication, serial continuation after failure, source-config isolation, and prompt closure without GPU use. It
 also checks non-overlapping preview controls at 1280×820 and 1024×720, dialog maximization, and preview expand/restore
@@ -591,6 +615,15 @@ runner its build has, 130 in a ROCm build and 0 in an NVIDIA one, and any other 
 cases hold the reader on each kind of line. They treat the two statuses alike, and pass with the two exchanged, so
 which status belongs to which build is held by the mode's runs on hardware alone. `--gpu-cancel-accept-retained`
 accepts a killed runner whose row reads Cancelled as it accepts a retained row.
+
+For selection after saved changes use `--gpu-late-selection` with a fresh game copy and the checkout, and no log
+argument; it needs no display. It runs the sequence the test's default run holds with a stand-in runner, with real
+solves: two candidates are made under the saved settings, another Reference frame is saved and **Use selected in main
+Program** on the first is refused in the one sentence with nothing written; a candidate made under the newer settings
+is selected; the second older candidate is refused again and the published calibration keeps its identity; the earlier
+settings are saved again and the two older candidates are selected one after the other, each leaving the record. The
+saves are written by the test through the routine the window's saves call, because this program has no main window;
+`hstream_ui_test` holds what **Save Preset** and Play record.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
