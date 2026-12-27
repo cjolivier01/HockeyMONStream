@@ -356,10 +356,9 @@ void fault(const char* point) {
 bool is_video(const std::string& kind) {
   return kind != "telemetry" && kind != "scoreboard";
 }
-// `label` is the label's part of the names (`output_label::Published`): `-label` for the run's own, `-lookahead`
-// or `-lookahead_label` for a run that planned its camera, or nothing.
+// `label` is the label as the names carry it: the run's own, normalized, or its planned form.
 std::string basename(const std::string& game, const std::string& kind, uint64_t generation, const std::string& label) {
-  const std::string suffix = label + "-" + std::to_string(generation);
+  const std::string suffix = (label.empty() ? std::string() : "--" + label) + "-" + std::to_string(generation);
   if (kind == "telemetry")
     return hm::recording::TelemetryDatabaseStem(game) + suffix + ".db";
   if (kind == "scoreboard")
@@ -372,8 +371,8 @@ std::string basename(const std::string& game, const std::string& kind, uint64_t 
 }
 uint64_t next_generation(const fs::path& game) {
   uint64_t result = 1;
-  // A label is never a number alone, so the number a name ends in is its run's, whatever stands before it.
-  const std::regex version(".*-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
+  // An unversioned working filename ending in --123 has a label, not index 123.
+  const std::regex version("(?:.*[^-])?-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
   for (const auto& entry : fs::directory_iterator(game)) {
     std::smatch match;
     const std::string name = entry.path().filename().string();
@@ -959,14 +958,14 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
     }
     snapshot_tree(work, run["scratch"], {"run.yaml", "run.yaml.next", ".manifest.lock", ".run.lock"});
     std::set<std::string> kinds;
-    // A run that planned its camera publishes under the label's planned form, behind one dash. The mark is a boolean,
-    // as `SetCameraPlanned` writes it: a value that YAML does not read as one, a null among them, is refused, so that
+    // A run that planned its camera publishes under the label's planned form. The mark is a boolean, as
+    // `SetCameraPlanned` writes it: a value that YAML does not read as one, a null among them, is refused, so that
     // no run is named as planned or as not by a value nobody meant.
     bool planned = false;
     if (const auto mark = run["planned_camera"]; mark.IsDefined() && !YAML::convert<bool>::decode(mark, planned))
       fail("Run manifest's planned_camera is not a boolean");
     const auto own_label = run["output_label"].as<std::string>("");
-    const auto label = hm::output_label::Published(own_label, planned);
+    const auto label = planned ? hm::output_label::Planned(own_label) : hm::output_label::Normalize(own_label);
     for (auto output : run["outputs"]) {
       if (output["retired"].as<bool>(false))
         continue;

@@ -63,8 +63,7 @@ struct HStreamWindowTestAccess {
     label->clear();
     window.loadSavedControlConfig();
     require(label->text() == "camera_trial_2", "Reload saved output label");
-    // A number alone is no label: behind one dash it would read as the run's index.
-    for (const auto& invalid : {QString("--"), QString(65, 'a'), QString("123"), QString("0")}) {
+    for (const auto& invalid : {QString("--"), QString(65, 'a')}) {
       label->setText(invalid);
       require(!window.savePreset(), "Invalid output labels reject Save without throwing");
       const auto unchanged = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString());
@@ -77,7 +76,7 @@ struct HStreamWindowTestAccess {
       QTest::qWait(200);
       require(window.grab().save(screenshot), "Save output-label UI screenshot");
     }
-    for (const auto& literal : {"1_000", "0x1F", "1e3", "true", "off", "null"}) {
+    for (const auto& literal : {"123", "0", "true", "off", "null"}) {
       label->setText(literal);
       require(window.savePreset(), "Save a label that resembles a YAML scalar");
       const auto typed = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString())["output"]["label"];

@@ -181,18 +181,12 @@ cc_test(
 )
 
 cc_library(
-    name = "preview_running_time",
-    hdrs = ["PreviewRunningTime.h"],
-    deps = ["@gstreamer"],
-)
-
-cc_library(
     name = "selected_preview_stream",
     srcs = ["SelectedPreviewStream.cpp"],
     hdrs = ["SelectedPreviewStream.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [":preview_running_time", "@gstreamer"],
+    deps = ["//src/libs/media:preview_running_time", "@gstreamer"],
 )
 
 cc_test(
@@ -1335,7 +1329,7 @@ cc_library(
         ":tiled_inference",
         "//src/libs/detection:tile_inference_config",
         ":preview_route_graph",
-        ":program_watch_playout",
+        "//src/gst-plugins/gst-program-watch:program_watch_playout",
         ":webrtc_signaling",
         ":archive_watermark",
         ":webrtc_endpoint",
@@ -1536,7 +1530,7 @@ cc_test(
     data = ["testdata/hmaudio_bin_graphs.txt"],
     deps = cuda_dependencies(
         "hmaudio_bin_test",
-        [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
+        [":deepstream_apps_common", ":webrtc_endpoint", "//src/gst-plugins/gst-program-watch:program_watch_playout", "@gstreamer"],
         testonly = True,
     ),
 )
@@ -1735,18 +1729,10 @@ cc_binary(
     ]),
 )
 
-cc_library(
-    name = "program_watch_playout",
-    include_prefix = INCLUDE_PREFIX,
-    srcs = ["ProgramWatchPlayout.cpp"],
-    hdrs = ["ProgramWatchPlayout.h"],
-    deps = [":preview_running_time", "@gstreamer"],
-)
-
 cc_test(
     name = "program_watch_playout_test",
     srcs = ["ProgramWatchPlayoutTest.cpp"],
-    deps = [":program_watch_playout", "@gstreamer"],
+    deps = ["//src/gst-plugins/gst-program-watch:program_watch_playout", "@gstreamer"],
 )
 
 cc_library(

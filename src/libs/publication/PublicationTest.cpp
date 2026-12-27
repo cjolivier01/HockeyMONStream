@@ -205,24 +205,20 @@ int main(int argc, char** argv) {
       const auto game = base / "labeled/game";
       const auto root = base / "labeled/work";
       fs::create_directories(game);
-      std::ofstream(game / "game-program_8k_output-with-audio-earlier-7.mp4") << "history";
-      // A labelled name without a number holds no generation: the label is never taken for one.
-      std::ofstream(game / "game-program_8k_output-with-audio-working.mp4") << "unversioned working output";
+      std::ofstream(game / "game-program_8k_output-with-audio--earlier-7.mp4") << "history";
+      std::ofstream(game / "game-program_8k_output-with-audio--123.mp4") << "unversioned working output";
       auto labeled = command;
       labeled.push_back("--label");
       require(pub::RunJob(game, root, "labeled-first", labeled) == 0, "publish labeled run");
       for (const auto& name :
-           {"game-program_8k_output-with-audio-camera_trial_2-8.mp4",
-            "game-program_4k_output-with-audio-camera_trial_2-8.mp4",
-            "game-stitched_output-with-audio-camera_trial_2-8.mp4",
-            "game_telemetry-camera_trial_2-8.db",
-            "game_scoreboard-camera_trial_2-8.jsonl"})
+           {"game-program_8k_output-with-audio--camera_trial_2-8.mp4",
+            "game-program_4k_output-with-audio--camera_trial_2-8.mp4",
+            "game-stitched_output-with-audio--camera_trial_2-8.mp4",
+            "game_telemetry--camera_trial_2-8.db",
+            "game_scoreboard--camera_trial_2-8.jsonl"})
         require(fs::is_regular_file(game / name), std::string("labeled artifact: ") + name);
       require(
-          !fs::exists(game / "game-program_8k_output-with-audio--camera_trial_2-8.mp4"),
-          "a label stands behind one dash, not two");
-      require(
-          hm::recording::TelemetryDatabaseGeneration("game_telemetry-camera_trial_2-8.db") == 8,
+          hm::recording::TelemetryDatabaseGeneration("game_telemetry--camera_trial_2-8.db") == 8,
           "telemetry label does not change generation");
       require(pub::RunJob(game, root, "labeled-first", {"/bin/false"}) == 0, "labeled retry retains names");
       require(pub::RunJob(game, root, "labeled-next", command) == 0, "unlabeled run follows labeled run");
@@ -240,21 +236,18 @@ int main(int argc, char** argv) {
       planned.push_back("--planned");
       require(pub::RunJob(game, root, "planned-first", planned) == 0, "publish a run that planned its camera");
       for (const auto& name :
-           {"game-program_8k_output-with-audio-lookahead-4.mp4",
-            "game-program_4k_output-with-audio-lookahead-4.mp4",
-            "game-stitched_output-with-audio-lookahead-4.mp4",
-            "game-program_8k_output-with-audio-lookahead-4.mp4.hstream-archive.json",
-            "game-program_4k_output-with-audio-lookahead-4.mp4.hstream-archive.json",
-            "game-stitched_output-with-audio-lookahead-4.mp4.hstream-archive.json",
-            "game_telemetry-lookahead-4.db",
-            "game_scoreboard-lookahead-4.jsonl"})
+           {"game-program_8k_output-with-audio--lookahead-4.mp4",
+            "game-program_4k_output-with-audio--lookahead-4.mp4",
+            "game-stitched_output-with-audio--lookahead-4.mp4",
+            "game-program_8k_output-with-audio--lookahead-4.mp4.hstream-archive.json",
+            "game-program_4k_output-with-audio--lookahead-4.mp4.hstream-archive.json",
+            "game-stitched_output-with-audio--lookahead-4.mp4.hstream-archive.json",
+            "game_telemetry--lookahead-4.db",
+            "game_scoreboard--lookahead-4.jsonl"})
         require(fs::is_regular_file(game / name), std::string("a planned run's artifact: ") + name);
       require(
-          hm::recording::TelemetryDatabaseGeneration("game_telemetry-lookahead-4.db") == 4,
+          hm::recording::TelemetryDatabaseGeneration("game_telemetry--lookahead-4.db") == 4,
           "the planned run's telemetry has the run's number");
-      require(
-          !fs::exists(game / "game-program_8k_output-with-audio--lookahead-4.mp4"),
-          "a planned run's label stands behind one dash, as any label does");
       require(pub::RunJob(game, root, "planned-first", {"/bin/false"}) == 0, "a planned run's retry retains names");
       require(count(game, ".mp4") == 4, "the retry publishes nothing again");
       require(pub::RunJob(game, root, "follower-next", command) == 0, "a run with no plan follows a planned run");
@@ -268,10 +261,10 @@ int main(int argc, char** argv) {
             "game_telemetry-5.db"})
         require(fs::is_regular_file(game / name), std::string("the next number and no label: ") + name);
       for (const auto& name :
-           {"game-program_8k_output-with-audio-lookahead-5.mp4",
-            "game_telemetry-lookahead-5.db",
+           {"game-program_8k_output-with-audio--lookahead-5.mp4",
+            "game_telemetry--lookahead-5.db",
             "game_scoreboard-5.jsonl",
-            "game_scoreboard-lookahead-5.jsonl"})
+            "game_scoreboard--lookahead-5.jsonl"})
         require(
             !fs::exists(game / name),
             std::string("a run with no plan is not named planned, and kept no timeline: ") + name);
@@ -279,17 +272,17 @@ int main(int argc, char** argv) {
       both.push_back("--planned-label");
       require(pub::RunJob(game, root, "planned-labeled", both) == 0, "publish a planned run with a label of its own");
       for (const auto& name :
-           {"game-program_8k_output-with-audio-lookahead_camera_trial_2-6.mp4",
-            "game-program_4k_output-with-audio-lookahead_camera_trial_2-6.mp4",
-            "game-stitched_output-with-audio-lookahead_camera_trial_2-6.mp4",
-            "game-program_8k_output-with-audio-lookahead_camera_trial_2-6.mp4.hstream-archive.json",
-            "game-program_4k_output-with-audio-lookahead_camera_trial_2-6.mp4.hstream-archive.json",
-            "game-stitched_output-with-audio-lookahead_camera_trial_2-6.mp4.hstream-archive.json",
-            "game_telemetry-lookahead_camera_trial_2-6.db",
-            "game_scoreboard-lookahead_camera_trial_2-6.jsonl"})
+           {"game-program_8k_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-program_4k_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-stitched_output-with-audio--lookahead_camera_trial_2-6.mp4",
+            "game-program_8k_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
+            "game-program_4k_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
+            "game-stitched_output-with-audio--lookahead_camera_trial_2-6.mp4.hstream-archive.json",
+            "game_telemetry--lookahead_camera_trial_2-6.db",
+            "game_scoreboard--lookahead_camera_trial_2-6.jsonl"})
         require(fs::is_regular_file(game / name), std::string("a planned and labelled run's artifact: ") + name);
       require(
-          hm::recording::TelemetryDatabaseGeneration("game_telemetry-lookahead_camera_trial_2-6.db") == 6,
+          hm::recording::TelemetryDatabaseGeneration("game_telemetry--lookahead_camera_trial_2-6.db") == 6,
           "the planned and labelled run's telemetry has the run's number");
       // A manifest that holds what the setters do not write is refused where the names are made, and nothing of
       // that run is published: a label past its 64 characters, for a run that planned and for one that did not,
@@ -317,7 +310,7 @@ int main(int argc, char** argv) {
       late.push_back("--planned-late");
       require(pub::RunJob(game, root, "planned-late", late) == 0, "a mark after the pipeline completed is refused");
       require(fs::exists(game / "game-program_8k_output-with-audio-7.mp4"), "and the run is published with no plan");
-      require(!fs::exists(game / "game-program_8k_output-with-audio-lookahead-7.mp4"), "under no planned name");
+      require(!fs::exists(game / "game-program_8k_output-with-audio--lookahead-7.mp4"), "under no planned name");
     }
     {
       // A scoreboard timeline is published with the run's archives, under their number, and is none of them.

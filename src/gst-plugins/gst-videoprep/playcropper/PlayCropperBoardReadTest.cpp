@@ -55,10 +55,10 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   }
   // The time of the frame the reader's newest observation is of. None after a reset.
   std::optional<uint64_t> observed() const {
-    return scoreboard_reader_->latest() ? std::optional<uint64_t>(scoreboard_reader_->latest()->time_ns) : std::nullopt;
+    return scoreboard_observer_->latest() ? std::optional<uint64_t>(scoreboard_observer_->latest()->time_ns) : std::nullopt;
   }
   uint64_t reads() const {
-    return scoreboard_reader_->reads();
+    return scoreboard_observer_->reads();
   }
   // The element the cropper posts its messages through.
   void Element(GstElement* element) {
