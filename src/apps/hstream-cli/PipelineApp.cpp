@@ -34,7 +34,6 @@
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StepTiming.h"
-#include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
@@ -53,6 +52,7 @@
 
 #include "ApplicationPreview.h"
 #include "ApplicationStartup.h"
+#include "AssetConfigPath.h"
 #include "BackendIdentity.h"
 #include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
@@ -67,7 +67,6 @@
 #include "StitchFrameTimePlan.h"
 #include "StitchingCalibrationMode.h"
 #include "configurator.h"
-#include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/apps/apps-common/PipelineStartupError.h"
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerRuntimeConfig.h"
@@ -200,25 +199,6 @@ void emit_preview_protocol(const char* message) {
   std::fflush(stdout);
 }
 
-fs::path resolve_asset_config_path(const std::string& raw, const fs::path& base) {
-  fs::path path;
-  const char* home = std::getenv("HOME");
-  if (home != nullptr && *home != '\0' && (raw == "$HOME" || raw == "${HOME}" || raw == "~")) {
-    path = home;
-  } else if (home != nullptr && *home != '\0' && raw.rfind("$HOME/", 0) == 0) {
-    path = fs::path(home) / raw.substr(6);
-  } else if (home != nullptr && *home != '\0' && raw.rfind("${HOME}/", 0) == 0) {
-    path = fs::path(home) / raw.substr(8);
-  } else if (home != nullptr && *home != '\0' && raw.rfind("~/", 0) == 0) {
-    path = fs::path(home) / raw.substr(2);
-  } else {
-    path = raw;
-  }
-  if (!path.is_absolute())
-    path = base / path;
-  return path.lexically_normal();
-}
-
 bool yaml_config_path(const fs::path& path) {
   std::string extension = path.extension().string();
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
@@ -258,7 +238,8 @@ absl::Status ensure_effective_inference_assets(const YAML::Node& pipeline, const
     const YAML::Node section = entry.second;
     if (!config_section_enabled(section) || !section["config-file"] || !section["config-file"].IsScalar())
       continue;
-    const fs::path config_path = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
+    const fs::path config_path =
+        hm::pipeline_internal::resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
     if (!yaml_config_path(config_path) || !seen.insert(config_path).second)
       continue;
     inference_configs.push_back(config_path);
@@ -266,41 +247,6 @@ absl::Status ensure_effective_inference_assets(const YAML::Node& pipeline, const
   if (inference_configs.empty())
     return absl::OkStatus();
   return hm::assets::AssetManager::EnsureRequired(inference_configs);
-}
-
-// What the detection benchmark was asked to measure: the selected inference
-// file, the precision it requests and whether two-tile inference is on.
-absl::StatusOr<std::string> selected_benchmark_detector(const YAML::Node& section, const fs::path& config_directory) {
-  if (!section || !section.IsMap() || !section["config-file"] || !section["config-file"].IsScalar())
-    return absl::InvalidArgumentError("The detection benchmark requires pipeline.primary-gie.config-file");
-  const fs::path selected = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
-  const auto tiling = hm::detection::ReadTileInferenceSettings(section["tiled-inference"]);
-  if (!tiling.ok())
-    return tiling.status();
-  try {
-    const std::string precision =
-        hm::pipeline_internal::requested_detector_precision(YAML::LoadFile(selected.string()));
-    if (precision.empty())
-      return absl::InvalidArgumentError("Cannot tell the detector precision of " + selected.string());
-    return "config=" + selected.filename().string() + " precision=" + precision +
-        " tiled=" + (tiling->has_value() ? "1" : "0");
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Cannot read " + selected.string() + ": " + error.what());
-  }
-}
-
-// The engine the prepared launch gives nvinfer for that detector.
-absl::StatusOr<std::string> prepared_benchmark_engine(const YAML::Node& section, const fs::path& config_directory) {
-  try {
-    const fs::path runtime = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
-    const std::string engine =
-        hm::pipeline_internal::prepared_detector_engine(section, YAML::LoadFile(runtime.string()));
-    if (engine.empty())
-      return absl::FailedPreconditionError("The prepared detector names no engine: " + runtime.string());
-    return engine;
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError(std::string("Cannot read the prepared detector configuration: ") + error.what());
-  }
 }
 
 struct StitchFrameRewindRequest {
@@ -1700,12 +1646,11 @@ absl::Status PipelineApplication::configureInstances(
       if (benchmark_detection_) {
         HM_ASSIGN_OR_RETURN(
             benchmark_detector,
-            selected_benchmark_detector(
+            hm::application::SelectedBenchmarkDetector(
                 config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
       }
       {
         PlayerModelPreparationSignals preparation_signals;
-        emit_ui_startup("models", "Preparing TensorRT models and engine caches");
         hm::application::ModelPreparation preparation;
         preparation.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
         preparation.announce = [](const char* message) { emit_ui_startup("models", message); };
@@ -1716,15 +1661,11 @@ absl::Status PipelineApplication::configureInstances(
                 config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), preparation));
       }
       if (benchmark_detection_) {
-        std::string engine;
-        HM_ASSIGN_OR_RETURN(
-            engine,
-            prepared_benchmark_engine(
-                config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
-        g_print(
-            "HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists %s sink=fake engine=%s\n",
-            benchmark_detector.c_str(),
-            engine.c_str());
+        HM_RETURN_IF_ERROR(
+            hm::application::ReportDetectionBenchmark(
+                config["pipeline"]["primary-gie"],
+                fs::path(app_ctx->app_config_file()).parent_path(),
+                benchmark_detector));
       }
       if (!parse_config_yaml(
               config["pipeline"], &app_ctx->config, fs::path(app_ctx->app_config_file()).parent_path())) {
@@ -2537,20 +2478,10 @@ absl::Status PipelineApplication::createMainLoop(
     }
   });
 
-  // Check the effective nvinfer settings after graph cleanup has been armed
+  // Check each detector on its device after graph cleanup has been armed
   // and before any graph can preroll its first source buffer.
-  for (const auto& app : app_contexts) {
-    auto* detector = app->pipeline.common_elements.primary_gie_bin.primary_gie;
-    if (!detector || app->config.primary_gie_config.plugin_type != NV_DS_GIE_PLUGIN_INFER)
-      continue;
-    guint gpu_id{};
-    gboolean tensor_input{};
-    g_object_get(detector, "gpu-id", &gpu_id, "input-tensor-meta", &tensor_input, nullptr);
-    if (!tensor_input && !checked_detector_gpus_.count(gpu_id)) {
-      HM_RETURN_IF_ERROR(hm::pipeline::CheckDetectorPreprocessing(gpu_id));
-      checked_detector_gpus_.insert(gpu_id);
-    }
-  }
+  for (const auto& app : app_contexts)
+    HM_RETURN_IF_ERROR(hm::application::CheckDetectorDevice(*app, checked_detector_gpus_));
 
   HM_RETURN_IF_ERROR(preview_->OpenWindows(app_contexts));
 

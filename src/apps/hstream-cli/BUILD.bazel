@@ -63,7 +63,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "DeepStreamLowMemoryDetector.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "DeepStreamLowMemoryDetector.cpp", "DeepStreamDetectionBenchmark.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -207,6 +207,8 @@ HSTREAM_CLI_DEPS = [
     # does: what the library depends on stands behind it there, so yaml-cpp's objects, or its
     # shared library among a test's needed ones, come later on a dependent's link line than before.
     ":deepstream_low_memory_detector",
+    # NVIDIA's side of the detection benchmark's record, behind it for the same reason.
+    ":deepstream_detection_benchmark",
 ]
 
 cc_library(
@@ -284,6 +286,39 @@ cc_test(
     name = "player_model_cache_test",
     srcs = ["PlayerModelCacheTest.cpp"],
     deps = [":player_model_cache"],
+)
+
+# NVIDIA's side of the detection benchmark's two questions of ModelPreparation.h: what a benchmark
+# is asked to measure, and its record with the engine the prepared launch runs. It is a library and
+# not one of the application's own sources because of where a library's object stands on a link
+# line: after the application's objects. The source reads the detector's files with inline
+# functions of yaml-cpp that PipelineApp.cpp instantiates too, and a linker keeps the first copy
+# of such a function that it meets. As one of the application's sources its object stood before
+# PipelineApp.cpp's, and its copies, into which the compiler inlines more than in that large file,
+# became the whole program's. What it needs to compile it takes as implementation_deps, and it has
+# no include directory of its own: no compile line of a dependent changes with it.
+cc_library(
+    name = "deepstream_detection_benchmark",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "AssetConfigPath.h",
+        "DeepStreamDetectionBenchmark.cpp",
+        "DetectionBenchmark.h",
+        "StitchingCalibrationMode.h",
+    ],
+    hdrs = ["ModelPreparation.h"],
+    copts = HSTREAM_CLI_COPTS,
+    implementation_deps = [
+        "//src/libs/common:status_macros",
+        "//src/libs/detection:tile_inference_config",
+        "@gstreamer",
+    ],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
 )
 
 # NVIDIA's answer to the one question of ModelPreparation.h that the configurator asks: which
@@ -1096,6 +1131,21 @@ cc_test(
     srcs = [
         "InterruptRoute.h",
         "InterruptRouteTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+)
+
+# The file a configuration names for one of its assets, as the application's
+# own file and NVIDIA's side of the model preparation both read it
+# (AssetConfigPath.h): the home directory's three spellings, alone and before a
+# path, a launch without a home, and a name from the configuration's directory.
+# Plain C++: no backend, no GPU.
+cc_test(
+    name = "asset_config_path_test",
+    size = "small",
+    srcs = [
+        "AssetConfigPath.h",
+        "AssetConfigPathTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
 )
