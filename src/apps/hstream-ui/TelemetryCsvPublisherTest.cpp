@@ -114,6 +114,8 @@ bool archive_generation_test(const QString& root) {
   ok &= expect(next_archive_generation(game) == 1201, "a planned run's archive must reserve its generation");
   write_file(QDir(game).filePath("game_telemetry-lookahead_camera_trial-1300.db"), "database");
   ok &= expect(next_archive_generation(game) == 1301, "a planned run's database must reserve its generation");
+  write_file(QDir(game).filePath("game_telemetry-1400.sqlite3"), "database");
+  ok &= expect(next_archive_generation(game) == 1401, "a sqlite3 database must reserve its generation");
   return ok;
 }
 

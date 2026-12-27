@@ -40,6 +40,9 @@ calibration compatibility to the native reader.
 
 Both interfaces include `--require-telemetry-replay` in reuse launches. An older
 CLI rejects that argument instead of ignoring the settings and running models.
+Legacy publication's generation scan and dispatch accept `.db`, `.sqlite` and
+`.sqlite3`, so an existing `.sqlite3` reserves its generation and reaches native
+database publication.
 
 ## Contents and performance
 
