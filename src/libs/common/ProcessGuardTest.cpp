@@ -542,12 +542,13 @@ int main(int argc, char** argv) {
     }
     {
       // The number is forgotten when the exit is recorded: afterwards it can name another child of the launcher,
-      // which Wake() would signal. A bystander stands in for such a child. A request reaches it while it is the
-      // recorded process, and by neither path once the exit is recorded.
+      // which Wake() would signal. A bystander stands in for such a child, in a session of its own so that it
+      // hears only what is sent to it by its number. A request reaches it while it is the recorded process, and
+      // by neither path once the exit is recorded.
       Admission admission(root / "forgets-guard");
       const auto command = admission.prepare({"/bin/true"}, 20000, 10000);
       Pipe near;
-      Child own = launch(self, {"--worker-bystander", std::to_string(near.descriptors[1])});
+      Child own = launch(self, {"--worker-bystander", std::to_string(near.descriptors[1])}, true);
       require(near.receive<pid_t>() == own.pid, "unexpected bystander");
       check(op::SupervisedCommandStarted(admission.owner.token, command.id, own.pid));
       check(op::SignalSupervisedCommand(admission.owner.token, command.id, SIGSTOP));
