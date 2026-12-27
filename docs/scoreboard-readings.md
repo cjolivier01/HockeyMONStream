@@ -365,6 +365,13 @@ when you close it. The frame comes from the full-resolution game image, so
 you can open Manage from either preview tab. A separate scoreboard camera
 supplies its synchronized frame when it is the game's scoreboard source.
 
+**Save and select** applies the saved boxes to this playback. Program uses the
+new layout on its first processed frame after the pause. A game you paused
+yourself waits for **Resume**. The layout changes where Program reads the board,
+and the current display mode still controls which scoreboard it draws.
+When a recorded timeline spans a change of layout name, its header says
+`multiple_layouts: true` and each reading carries the layout that produced it.
+
 For a desktop Program or Stitched preview, the editor matches the board to
 the frame the native renderer drew. In a connected browser preview, Manage freezes the video element and requests
 the frame the browser reported displaying. The runtime verifies the peer, route
@@ -402,13 +409,19 @@ reset also clears the automatic review for that layout.
 Click a box on the preview to see its field, format, box type and number.
 The selectors follow your click. Selecting a field or box in the controls
 also highlights it on the board. Click again to cycle through overlapping boxes.
-Clone a bundled layout to edit it. While editing, the preview and its click targets show only
-the chosen field and display format. For instance, select **Game clock** and **ss.t**
+Use **Maximize window** for more room. Zoom with the wheel over the image or
+the zoom buttons. Choose **Pan** and drag, or drag with the middle button.
+**Fit** restores the whole image.
+
+Clone a bundled layout to edit it. The editor starts with the chosen field
+and format. Turn on **Show boxes from all fields and formats** to work across them. For instance, select **Game clock** and **ss.t**
 to edit seconds and tenths. Select **mm:ss** to edit minutes and seconds. Drag a box to move it, drag a handle to resize
 it, or use the coordinate controls. Delete removes the selected box.
 
-To map a new digit, choose its field, format and box type, then drag in an empty
-part of the preview. Shift-drag to draw over an existing box. Map whole digits
+Drag from empty space across the boxes you want, then drag any highlighted box
+to move the group. The group stops at the board edge and keeps its spacing.
+To map a new digit, choose its field, format and box type, then click **Add box**
+and drag. Shift-drag also draws a box, including over an existing one. Map whole digits
 from left to right. Clocks can also have boxes for lit dots, dark dots and digits
 that must be blank. Check the reading against the image. An unfamiliar reflection or partially lit digit can give an
 unknown value. Select red LED illumination on boards with white reflections

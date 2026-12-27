@@ -173,6 +173,14 @@ void QueuedDisplay(const fs::path& root) {
   // The same producer/receiver queue also serves another tab that has no
   // visible preview. Its generic snapshot uses current processed pixels.
   Check(Frame::Publish(f.owner, 126), "could not capture the current headless board");
+  Check(f.owner->EditedPanoramaCorners(126).empty(), "A pause without an edit changed the panorama");
+  std::ofstream(root / "selected-layout.json")
+      << R"({"key":"managed:edited","generation":"126","alignment":{},"profile":{"schema":"hstream-scoreboard-layout-v1","name":"edited","size":[24,48],"fields":{"period":{"number":{"digits":[[0,0,24,48]]}}}}})";
+  Check(
+      f.owner->EditedPanoramaCorners(126) == "0,0,31,0,31,15,0,15" && f.owner->EditedPanoramaCorners(125).empty(),
+      "Only the current edit should enable an untoned panorama board");
+  fs::remove(root / "selected-layout.json");
+  Check(f.owner->TakeEditorPause() == 126 && !f.owner->TakeEditorPause(), "A pause must check for one layout edit");
   const auto generic = Receipt(root);
   const auto current = cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED);
   Check(

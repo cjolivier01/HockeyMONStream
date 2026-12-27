@@ -1759,7 +1759,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // this thread's next turn, as the NVIDIA application gives them to its
   // stitcher: the frames stitched until then keep their tone. A lambda of
   // C++17 cannot capture a structured binding.
-  GstElement* const reading_stitcher = read_in_panorama ? stitch : nullptr;
+  GstElement* reading_stitcher = read_in_panorama ? stitch : nullptr;
   // The stitcher takes corners as belonging to the rotation of the output it
   // was last given, so the run takes the corners saved for that output and no
   // others (`TakeSelected`). This thread gives the stitcher its outputs too,
@@ -1778,6 +1778,28 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // made and the run counts the same output. The NVIDIA application gives its
   // running stitcher the same epoch. The pairs stitched before this turn keep
   // their tone, as after any selection.
+  const auto set_reading_corners = [&](const std::string& corners) {
+    g_object_set(reading_stitcher, "scoreboard-ungraded-polygon", corners.c_str(), nullptr);
+    gboolean accepted = FALSE;
+    g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
+    if (!accepted) {
+      g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners.c_str());
+      return;
+    }
+    g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners.c_str());
+    gchar* epoch = nullptr;
+    g_object_get(reading_stitcher, "stitched-output-epoch", &epoch, nullptr);
+    const auto chosen = EpochWithChosenCorners(epoch ? epoch : "", corners);
+    g_free(epoch);
+    if (chosen.empty())
+      return;
+    g_object_set(reading_stitcher, "stitched-output-epoch", chosen.c_str(), nullptr);
+    g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
+    if (accepted)
+      g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners.c_str());
+    else
+      g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", chosen.c_str());
+  };
   const auto give_selected_corners = [&] {
     std::string stitching;
     {
@@ -1785,26 +1807,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       stitching = observed.epochs->newest().generation;
     }
     if (const auto corners = selection.TakeSelected(stitching); corners && reading_stitcher) {
-      g_object_set(reading_stitcher, "scoreboard-ungraded-polygon", corners->c_str(), nullptr);
-      gboolean accepted = FALSE;
-      g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
-      if (!accepted) {
-        g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners->c_str());
-        return;
-      }
-      g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners->c_str());
-      gchar* epoch = nullptr;
-      g_object_get(reading_stitcher, "stitched-output-epoch", &epoch, nullptr);
-      const auto chosen = EpochWithChosenCorners(epoch ? epoch : "", *corners);
-      g_free(epoch);
-      if (chosen.empty())
-        return;
-      g_object_set(reading_stitcher, "stitched-output-epoch", chosen.c_str(), nullptr);
-      g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
-      if (accepted)
-        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners->c_str());
-      else
-        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", chosen.c_str());
+      set_reading_corners(*corners);
     }
   };
   // What this thread does about the selection at each of its turns: in the
@@ -2270,6 +2273,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         presented = shown->PausedFramePts();
       }
       scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation, presented);
+    });
+  if (crop && stitch && !scoreboard_camera && !reading_stitcher && scoreboard::PausedLayoutFrame::Requested())
+    control->SetBeforeResume([&, cropper = crop, stitcher = stitch](uint64_t generation) {
+      if (reading_stitcher)
+        return;
+      const auto owner = scoreboard::PausedLayoutFrame::From(cropper);
+      const auto corners = owner ? owner->EditedPanoramaCorners(generation) : std::string{};
+      if (!corners.empty()) {
+        reading_stitcher = stitcher;
+        set_reading_corners(corners);
+      }
     });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {

@@ -211,10 +211,34 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
   check(
       coords() == QList<int>{40, 10, 21, 41} && editor.isVisible(),
       "Escape committed a pending gesture or closed the editor");
+  // Move the box through a magnified and panned viewport. The controls still
+  // report coordinates in the original layout.
+  auto* zoom = widget<QPushButton>(editor, "layoutZoomIn");
+  zoom->click();
+  zoom->click();
+  auto* pan = widget<QPushButton>(editor, "layoutPan");
+  pan->click();
+  const QPoint origin = canvas->rect().center();
+  drag(canvas, origin, origin + QPoint(24, 0));
+  pan->click();
+  const auto zoomed = [&](int x, int y) { return origin + (point(x, y) - origin) * (1.25 * 1.25) + QPoint(24, 0); };
+  drag(canvas, zoomed(50, 25), zoomed(53, 25));
+  check(coords() == QList<int>{43, 10, 21, 41}, "Zoomed and panned drag used screen coordinates");
+  drag(canvas, zoomed(53, 25), zoomed(50, 25));
+  widget<QPushButton>(editor, "layoutFit")->click();
+  drag(canvas, point(2, 1), point(8, 2));
+  check(cell->count() == 2, "Dragging empty space created a box");
+  widget<QPushButton>(editor, "layoutDrawBox")->click();
   drag(canvas, point(2, 1), point(8, 2));
   check(
       cell->currentData().toInt() == 1 && canvas->accessibleDescription().endsWith("Digit 2"),
       "Empty drag failed to append");
+  drag(canvas, point(62, 52), point(1, 0));
+  drag(canvas, point(50, 25), point(49, 26));
+  check(
+      cell->itemText(cell->findData(0)).contains("(39, 11)") && cell->itemText(cell->findData(1)).contains("(1, 2)"),
+      "Group drag did not translate both boxes");
+  drag(canvas, point(49, 26), point(50, 25));
   cell->setCurrentIndex(cell->findData(0));
   check(
       canvas->accessibleDescription() == original && coords() == QList<int>{40, 10, 21, 41},
@@ -446,11 +470,11 @@ void checkDeadSegments(const QString& helper, const QString& image) {
     select(editor, "home_penalty_1_clock", "digits", 0);
     widget<QPushButton>(editor, "layoutRemoveCell")->click();
     auto* canvas = widget<QWidget>(editor, "scoreboardLayoutCanvas");
-    drag(canvas, canvasPoint(canvas, {88, 4}), canvasPoint(canvas, {107, 33}));
+    drag(canvas, canvasPoint(canvas, {88, 4}), canvasPoint(canvas, {107, 33}), Qt::ShiftModifier);
     // A lamp that is removed and drawn again leaves the digits' entries alone.
     select(editor, "home_penalty_1_clock", "dots", 1);
     widget<QPushButton>(editor, "layoutRemoveCell")->click();
-    drag(canvas, canvasPoint(canvas, {30, 25}), canvasPoint(canvas, {32, 27}));
+    drag(canvas, canvasPoint(canvas, {30, 25}), canvasPoint(canvas, {32, 27}), Qt::ShiftModifier);
     check(save(editor) == selection, "The layout was saved under another name");
     const auto clock = saved(selection, "home_penalty_1_clock", "m:ss");
     check(
@@ -639,6 +663,7 @@ int main(int argc, char** argv) {
         Qt::LeftButton,
         Qt::NoButton,
         Qt::NoModifier);
+    widget<QPushButton>(editor, "layoutDrawBox")->click();
     QApplication::sendEvent(canvas, &press);
     QApplication::sendEvent(canvas, &release);
     waitFor(editor, "home penalty 2 player    8");

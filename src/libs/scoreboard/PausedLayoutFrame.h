@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,6 +22,12 @@ class PausedLayoutFrame {
  public:
   using Polygon = std::array<std::array<float, 2>, 4>;
   static bool Requested();
+  // Checked on the video thread. Only a published pause causes a file read.
+  uint64_t TakeEditorPause() {
+    return editor_pause_.load(std::memory_order_acquire) ? editor_pause_.exchange(0) : 0;
+  }
+  // For a run enabling its first reader, the exact panorama sampled for the edit.
+  std::string EditedPanoramaCorners(uint64_t generation) const;
   static std::shared_ptr<PausedLayoutFrame> Create();
   ~PausedLayoutFrame();
 
@@ -83,6 +90,7 @@ class PausedLayoutFrame {
       Artifact artifact = Artifact::kInitial);
 
  private:
+  std::atomic<uint64_t> editor_pause_{0};
   struct Impl;
   PausedLayoutFrame();
   void EnableReceiverHistory();

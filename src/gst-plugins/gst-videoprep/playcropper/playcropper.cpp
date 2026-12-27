@@ -916,6 +916,10 @@ absl::Status PlayCropperPriv::GenerateOutput(
 #endif
     }
 
+    if (layout_frame_) {
+      if (const auto pause = layout_frame_->TakeEditorPause())
+        scoreboard::Observer::ApplyEditorLayout(pause, scoreboard_reading_settings_, scoreboard_observer_);
+    }
     // Freeze the live placement for both graphics on this output frame.
     scoreboard_frame_position_ = scoreboard_position_.load(std::memory_order_relaxed);
     if (scoreboard_reselect_requested_.exchange(false, std::memory_order_acq_rel) && !scoreboard_camera_config_)

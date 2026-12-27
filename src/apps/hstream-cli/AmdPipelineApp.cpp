@@ -1965,7 +1965,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
-  const auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
+  auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
   if (!reading_settings.profile.empty())
     Status(processor->ConfigureScoreboard(reading_settings));
   std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
@@ -2426,11 +2426,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
-  const bool render_camera = reading_geometry ||
-        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-          return output.second.scoreboard.has_value();
-        });
+  bool render_camera =
+      reading_geometry || std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+        return output.second.scoreboard.has_value();
+      });
   while (pair) {
+    if (layout_frame && layout_geometry) {
+      if (const auto pause = layout_frame->TakeEditorPause();
+          pause && processor->ApplyScoreboardLayout(pause, reading_settings)) {
+        reading_geometry = layout_geometry;
+        render_camera = true;
+      }
+    }
     if (replay_end && pair->time >= *replay_end) {
       clip_reason = "end-boundary";
       break;

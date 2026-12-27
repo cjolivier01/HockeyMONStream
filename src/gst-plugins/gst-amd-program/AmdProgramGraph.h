@@ -34,6 +34,7 @@ class AmdProgramGraph {
       const GstVideoInfo& info,
       const ProgramRenderSettings& settings,
       const ProgramPreviewBoxes* preview = nullptr);
+  bool ApplyScoreboardLayout(uint64_t pause, scoreboard::ReadingSettings& settings);
   absl::Status ConfigureScoreboard(const scoreboard::ReadingSettings& settings);
   // One observation for all branches before this completed pair is rendered.
   absl::StatusOr<const scoreboard::Observation*> ReadScoreboard(

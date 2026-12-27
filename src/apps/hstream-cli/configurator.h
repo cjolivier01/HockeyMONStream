@@ -204,7 +204,10 @@ class Configurator {
   // panorama and not from a camera of its own. The launch gives such a stitcher the corners the
   // play cropper starts with. Corners selected during the run are for the application to give it.
   bool stitcher_leaves_scoreboard_untoned() const {
-    return stitcher_leaves_scoreboard_untoned_;
+    return scoreboard_readings_enabled_ && stitcher_leaves_scoreboard_untoned_;
+  }
+  void enable_edited_scoreboard_readings() {
+    scoreboard_readings_enabled_ = true;
   }
   // rink.scoreboard.readings.record in a launch of a game that reads a board: the directory the run writes its
   // scoreboard timeline in, the managed run's or the game's working output, and the most it keeps of readings.
