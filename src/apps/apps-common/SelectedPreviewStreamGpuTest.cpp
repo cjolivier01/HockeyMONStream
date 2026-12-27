@@ -478,15 +478,16 @@ int main(int argc, char** argv) {
   target.reset();
   gst_object_unref(pipeline);
   success &= eof && next == thresholds.size() && loss_reported && loss_answered && observation.errors == 0 &&
-      sources[0].errors == 0 &&
-      sources[1].errors == 0 && observation.raw_frames > 40 && observation.encoded_frames > 40 &&
-      observation.raw_frames > observation.owned_frames && observation.owned_frames == observation.painted_frames &&
+      sources[0].errors == 0 && sources[1].errors == 0 && observation.raw_frames > 40 &&
+      observation.encoded_frames > 40 && observation.raw_frames > observation.owned_frames &&
+      observation.owned_frames == observation.painted_frames &&
       observation.encoded_frames <= observation.owned_frames &&
       // An IDR encoded while a peer is being replaced is dropped at the closed gate.
       counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
       counters.events_dropped > 0 && counters.keyframe_failures == 0 &&
-      // Five requests and four to six rejected frames when each request is
-      // answered on the next frame; at least 86 and 84 when none is.
+      // Five requests across the route and peer changes and one for the
+      // picture-loss reports, and four to six rejected frames, when each
+      // request is answered on the next frame; at least 86 and 84 when none is.
       observation.keyframe_requests <= 16 && counters.rejected_encoded <= 16 && observation.rtp_operations[1] > 0 &&
       observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 && observation.rtp_operations[4] == 0 &&
       observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 && observation.operations[1] > 0 &&
