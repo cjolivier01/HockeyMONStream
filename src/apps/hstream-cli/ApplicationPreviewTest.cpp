@@ -1220,6 +1220,9 @@ void older_renderer(const fs::path& games) {
       signed_property(program_queue, "leaky") == 2 && number_property(program_queue, "max-size-buffers") == 1,
       name + ": the Program queue holds one picture and drops the older");
   expect(
+      number_property(program_queue, "max-size-bytes") == 0 && wide_property(program_queue, "max-size-time") == 0,
+      name + ": and is bounded by pictures alone");
+  expect(
       number_property(child(graph->output, "program_preview_converter"), "gpu-id") == 3,
       name + ": the Program converter is on the stitcher's device");
   expect(
