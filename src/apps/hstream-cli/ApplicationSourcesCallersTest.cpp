@@ -2,17 +2,19 @@
 // that this program defines.
 //
 // The application's test library holds PipelineApp.cpp, configurator.cpp and deepstream_app.cpp, and
-// through it NVIDIA's side of the seam. The thirteen functions defined here are the program's own and
+// through it NVIDIA's side of the seam. The fifteen functions defined here are the program's own and
 // are the ones called: each writes down that it was asked and answers what the case set, whatever the
 // source bin's members hold. So a case can give the seam one answer and the bin the other, and what
 // the application then does says which of the two it went by. NVIDIA's side cannot show that: it reads
 // those members.
 //
 // Each case runs one of the functions that ask, with no pipeline that plays: the horizon, the progress
-// record, the outputs' observer, the initial seeks, the bound of a timed run and the creation of the
-// pipelines in PipelineApp.cpp; the positioning before and after preroll in configurator.cpp; and
-// create_pipeline() in deepstream_app.cpp, for sources that are the bin and its mux with no camera.
+// record, the outputs' observer, the initial seeks, the bound of a timed run, the creation of the
+// pipelines and the recreation of one in PipelineApp.cpp; the positioning before and after preroll in
+// configurator.cpp; and create_pipeline() in deepstream_app.cpp, for sources that are the bin and its mux
+// with no camera, with the two handlers of that pipeline's bus and destroy_pipeline().
 // The pipelines are made of the installed SDK's elements and never started; the cameras are stand-ins.
+#include <malloc.h>
 #include <unistd.h>
 #include "hstream/src/gst-plugins/testutils/GstPluginTestHarness.h"
 #include "hstream/src/libs/common/Status.h"
@@ -47,6 +49,8 @@ struct Side {
   GstElement* mux = nullptr;
   std::optional<hm::sources::FrameRate> rate;
   std::vector<hm::sources::RecordedCamera> cameras;
+  // Whether the sources recover from an error they are handed.
+  gboolean recovers = FALSE;
 };
 Side side;
 std::vector<std::string> asked;
@@ -57,6 +61,32 @@ const NvDsSrcParentBin* about = nullptr;
 int about_another = 0;
 // Whether the bin had an element when it was told to forget its mux.
 bool forgotten_before_made = false;
+// What standard error holds: the application reports an error there.
+std::string errors;
+void CaptureErrors(const gchar* text) {
+  errors += text;
+}
+// Each error the sources were handed: the message's kind and who posted it, what the application parsed of
+// it, its answer about restarts, and what it had reported by then.
+struct Handed {
+  GstMessageType kind;
+  GstObject* from;
+  std::string error;
+  std::string debug;
+  gboolean restart;
+  std::string reported;
+};
+std::vector<Handed> handed;
+// The context whose teardown the sources are told of, and what each telling found: whether that
+// context's pipeline was gone, and whether the bin still held its element.
+AppCtx* torn_down_context = nullptr;
+struct TornDown {
+  bool pipeline_gone;
+  bool bin_stands;
+};
+std::vector<TornDown> torn_down;
+// How often the application was told that its pipeline failed.
+int fatal_errors = 0;
 
 void Note(const char* question, const NvDsSrcParentBin* sources) {
   asked.emplace_back(question);
@@ -98,6 +128,10 @@ void Start(const NvDsSrcParentBin* bin) {
   about = bin;
   about_another = 0;
   forgotten_before_made = false;
+  errors.clear();
+  handed.clear();
+  torn_down.clear();
+  fatal_errors = 0;
 }
 
 // A pipeline that has a duration of seven seconds to give.
@@ -261,6 +295,28 @@ gboolean InitialOffsetsConfigured(const NvDsSrcParentBin* sources) {
 gboolean InitialSeekPending(NvDsSrcParentBin* sources) {
   Note("InitialSeekPending", sources);
   return side.seek_pending;
+}
+
+gboolean RecoverFromError(
+    NvDsSrcParentBin* sources,
+    GstMessage* message,
+    const GError* error,
+    const gchar* debuginfo,
+    gboolean restart) {
+  Note("RecoverFromError", sources);
+  handed.push_back(
+      {GST_MESSAGE_TYPE(message),
+       GST_MESSAGE_SRC(message),
+       error && error->message ? error->message : "",
+       debuginfo ? debuginfo : "(none)",
+       restart,
+       errors});
+  return side.recovers;
+}
+
+void TearDown(NvDsSrcParentBin* sources) {
+  Note("TearDown", sources);
+  torn_down.push_back({torn_down_context && torn_down_context->pipeline.pipeline == nullptr, sources->bin != nullptr});
 }
 
 } // namespace hm::sources
@@ -874,6 +930,239 @@ struct ApplicationSourcesCallersTestAccess {
     return linked;
   }
 
+  // An error on the pipeline's bus, posted by `from` with the element's own words beside it.
+  static void PostError(AppCtx* app, GstElement* from, const char* text, const char* debug) {
+    GError* error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, text);
+    GstBus* bus = gst_pipeline_get_bus(GST_PIPELINE(app->pipeline.pipeline));
+    gst_bus_post(bus, gst_message_new_error(GST_OBJECT_CAST(from), error, debug));
+    gst_object_unref(bus);
+    g_error_free(error);
+  }
+
+  // Whether the sources' pair was told to give up its wait, which is what the two handlers do for an
+  // error of a pair. The telling is then taken back, for the next look.
+  static bool PairWoken(NvDsSrcParentBin* sources) {
+    const bool woken = sources->uri_playlist_terminal && sources->uri_playlist_delivery_aborted;
+    sources->uri_playlist_terminal = FALSE;
+    sources->uri_playlist_delivery_aborted = FALSE;
+    return woken;
+  }
+
+  static void Failed(AppCtx*) {
+    ++fatal_errors;
+  }
+
+  // pipeline_bus_sync_handler() and bus_callback(): an error wakes a pair that the seam says is one, and
+  // the run goes on or fails by what the seam answers for the error.
+  static void Errors() {
+    const auto app = NewContext();
+    NvDsSrcParentBin* sources = &app->pipeline.multi_src_bin;
+    const GPrintFunc earlier = g_set_printerr_handler(CaptureErrors);
+    struct Restore {
+      GPrintFunc handler;
+      ~Restore() {
+        g_set_printerr_handler(handler);
+      }
+    } restore{earlier};
+    Start(sources);
+    Check(Create(app.get()), "A pipeline without cameras was not made");
+    app->fatal_pipeline_error_cb = Failed;
+    GstElement* errs = Made("fakesrc", "errs");
+    const auto failed = [&] { return app->return_value == -1 && app->quit && fatal_errors == 1; };
+    const auto goes_on = [&] { return app->return_value == 0 && !app->quit && fatal_errors == 0; };
+    const auto again = [&] {
+      app->return_value = 0;
+      app->quit = FALSE;
+      Start(sources);
+    };
+
+    // The run's own error: the handler on the posting thread asks whether the sources are a pair, the
+    // callback asks again and then hands the error over, after it has reported it; the answer is no, and
+    // the run fails. The bin says it is a pair, and nobody goes by that.
+    again();
+    sources->uri_playlist_exact_pairing_enabled = TRUE;
+    PostError(app.get(), errs, "The stream broke.", "errs said so");
+    CheckAsked({"ExactPair"}, "The handler on the posting thread");
+    Check(!PairWoken(sources), "An error woke a pair though the seam says the sources are none");
+    Check(
+        !dispatch_pending_pipeline_bus_messages(app.get()),
+        "An error the sources do not recover from left the run going");
+    CheckAsked({"ExactPair", "ExactPair", "RecoverFromError"}, "An error");
+    Check(!PairWoken(sources), "The callback woke a pair though the seam says the sources are none");
+    Check(failed(), "An error the sources do not recover from did not fail the run");
+    Check(handed.size() == 1, "The error was not handed to the sources once");
+    Check(
+        handed[0].error == "The stream broke." && handed[0].debug == "errs said so" && !handed[0].restart,
+        "The sources were not handed what the application parsed of the error: " + handed[0].error + " / " +
+            handed[0].debug);
+    Check(
+        handed[0].kind == GST_MESSAGE_ERROR && handed[0].from == GST_OBJECT_CAST(errs),
+        "The sources were not handed the message itself");
+    Check(
+        handed[0].reported.find("ERROR from errs: The stream broke.") != std::string::npos &&
+            handed[0].reported.find("Debug info: errs said so") != std::string::npos,
+        "The error was handed to the sources before the application had reported it: " + handed[0].reported);
+    sources->uri_playlist_exact_pairing_enabled = FALSE;
+
+    // A pair, by the seam: each handler wakes it.
+    again();
+    side.exact_pair = TRUE;
+    PostError(app.get(), errs, "The stream broke.", "errs said so");
+    Check(PairWoken(sources), "The handler on the posting thread did not wake a pair for an error");
+    dispatch_pending_pipeline_bus_messages(app.get());
+    Check(PairWoken(sources), "The callback did not wake a pair for an error");
+    CheckAsked({"ExactPair", "ExactPair", "RecoverFromError"}, "An error of a pair");
+    Check(failed(), "A pair's error that the sources do not recover from did not fail the run");
+
+    // The sources recover: the run goes on, and nobody is told that the pipeline failed.
+    again();
+    side.recovers = TRUE;
+    PostError(app.get(), errs, "The stream broke.", "errs said so");
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "An error the sources recover from ended the watch");
+    CheckAsked({"ExactPair", "ExactPair", "RecoverFromError"}, "An error the sources recover from");
+    Check(goes_on(), "An error the sources recover from failed the run");
+
+    // What the application parsed out of the message stays its own to free when the sources recover: a
+    // thousand such errors, each with eight thousand characters of text and as many of the element's
+    // own words, leave no more memory in use than the thousand before them did. Kept, the errors would
+    // be eight million bytes, and so would the words.
+    {
+      const std::string text(8000, 't');
+      const std::string words(8000, 'w');
+      const auto thousand = [&] {
+        for (int error = 0; error < 1000; ++error) {
+          again();
+          side.recovers = TRUE;
+          PostError(app.get(), errs, text.c_str(), words.c_str());
+          Check(
+              dispatch_pending_pipeline_bus_messages(app.get()) && goes_on(),
+              "An error with long words that the sources recover from ended the watch or failed the run");
+        }
+      };
+      thousand();
+      const long long before = static_cast<long long>(mallinfo2().uordblks);
+      thousand();
+      const long long more = static_cast<long long>(mallinfo2().uordblks) - before;
+      Check(
+          handed.size() == 1 && handed[0].error == text && handed[0].debug == words,
+          "The sources were not handed an error's long text and words");
+      Check(
+          more < 4000000,
+          "A thousand errors that the sources recover from left " + std::to_string(more) +
+              " more bytes in use: the error or its words are kept");
+    }
+
+    // Whether failed sources are started again is the application's to say: its first source is a
+    // network camera. The second being one says nothing.
+    again();
+    side.recovers = TRUE;
+    const NvDsSourceType first_source = app->config.multi_source_config[0].type;
+    const NvDsSourceType second_source = app->config.multi_source_config[1].type;
+    app->config.multi_source_config[0].type = NV_DS_SOURCE_RTSP;
+    PostError(app.get(), errs, "The stream broke.", "errs said so");
+    dispatch_pending_pipeline_bus_messages(app.get());
+    Check(handed.size() == 1 && handed[0].restart, "A network camera's configuration was not said to restart");
+    again();
+    side.recovers = TRUE;
+    app->config.multi_source_config[0].type = NV_DS_SOURCE_URI_MULTIPLE;
+    app->config.multi_source_config[1].type = NV_DS_SOURCE_RTSP;
+    PostError(app.get(), errs, "The stream broke.", "errs said so");
+    dispatch_pending_pipeline_bus_messages(app.get());
+    Check(handed.size() == 1 && !handed[0].restart, "A recording's configuration was said to restart");
+    app->config.multi_source_config[0].type = first_source;
+    app->config.multi_source_config[1].type = second_source;
+
+    // An error of a preview is the preview's: it wakes no pair, the sources are not handed it, and the run
+    // goes on.
+    GstElement* preview = Made("fakesrc", "gpu_preview_sink0");
+    again();
+    side.exact_pair = TRUE;
+    PostError(app.get(), preview, "The window went.", "the preview said so");
+    CheckAsked({"ExactPair"}, "The handler on the posting thread, for a preview's error");
+    Check(!PairWoken(sources), "A preview's error woke the pair");
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A preview's error ended the watch");
+    CheckAsked({"ExactPair"}, "A preview's error");
+    Check(!PairWoken(sources) && goes_on(), "A preview's error woke the pair or failed the run");
+    Check(
+        errors.find("HSTREAM_PREVIEW status=isolated-error source=gpu_preview_sink0") != std::string::npos,
+        "A preview's error was not reported as the preview's: " + errors);
+
+    // Sources that gave up reconnecting end the run before the sources are asked to recover, after the
+    // pair is woken.
+    again();
+    side.exact_pair = TRUE;
+    side.recovers = TRUE;
+    PostError(app.get(), errs, "Reconnection attempts exceeded for all sources or EOS received.", "given up");
+    PairWoken(sources);
+    dispatch_pending_pipeline_bus_messages(app.get());
+    CheckAsked({"ExactPair", "ExactPair"}, "Sources that gave up reconnecting");
+    Check(PairWoken(sources) && app->quit, "Sources that gave up reconnecting did not wake the pair and end the run");
+
+    // A warning is no error: the handler asks, wakes nobody, and the callback asks nothing.
+    again();
+    side.exact_pair = TRUE;
+    {
+      GError* warning = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, "Only a warning.");
+      GstBus* bus = gst_pipeline_get_bus(GST_PIPELINE(app->pipeline.pipeline));
+      gst_bus_post(bus, gst_message_new_warning(GST_OBJECT_CAST(errs), warning, "errs warned"));
+      gst_object_unref(bus);
+      g_error_free(warning);
+    }
+    Check(dispatch_pending_pipeline_bus_messages(app.get()), "A warning ended the watch");
+    CheckAsked({"ExactPair"}, "A warning");
+    Check(!PairWoken(sources) && goes_on(), "A warning woke the pair or failed the run");
+    Check(
+        errors.find("WARNING from errs: Only a warning.") != std::string::npos,
+        "A warning was not reported: " + errors);
+
+    // A handler without its application asks nothing.
+    again();
+    {
+      GError* error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, "Nobody's.");
+      GstMessage* message = gst_message_new_error(GST_OBJECT_CAST(errs), error, "nobody");
+      Check(
+          pipeline_bus_sync_handler(nullptr, message, nullptr) == GST_BUS_PASS,
+          "The handler without its application did not pass the message on");
+      gst_message_unref(message);
+      g_error_free(error);
+    }
+    CheckAsked({}, "The handler without its application");
+
+    app->fatal_pipeline_error_cb = nullptr;
+    Destroy(app.get());
+    gst_object_unref(errs);
+    gst_object_unref(preview);
+  }
+
+  // destroy_pipeline(): the sources are told once that their pipeline is gone, when it is, and before the
+  // bin is cleared; a pipeline that was never made has nothing to tell.
+  static void Teardown() {
+    const auto app = NewContext();
+    NvDsSrcParentBin* sources = &app->pipeline.multi_src_bin;
+    torn_down_context = app.get();
+    Start(sources);
+    Check(Create(app.get()), "A pipeline without cameras was not made");
+    Start(sources);
+    Destroy(app.get());
+    CheckAsked({"TearDown"}, "destroy_pipeline()");
+    Check(torn_down.size() == 1, "The sources were not told once that their pipeline is gone");
+    Check(torn_down[0].pipeline_gone, "The sources were told that their pipeline is gone while it stood");
+    Check(torn_down[0].bin_stands, "The sources were told that their pipeline is gone after the bin was cleared");
+    Check(sources->bin == nullptr, "destroy_pipeline() left the bin as it was");
+
+    // A context whose pipeline was never made, as a creation leaves one that failed before it.
+    app->pipeline_cleanup_complete = FALSE;
+    Start(sources);
+    destroy_pipeline(app.get());
+    CheckAsked({}, "destroy_pipeline() without a pipeline");
+    Check(app->pipeline_cleanup_complete, "destroy_pipeline() without a pipeline did not complete the cleanup");
+    // And one that was cleaned up already is left alone.
+    Start(sources);
+    destroy_pipeline(app.get());
+    CheckAsked({}, "destroy_pipeline() of a context that was cleaned up");
+    torn_down_context = nullptr;
+  }
+
   static void Pipeline() {
     const auto app = NewContext();
     const NvDsSrcParentBin* sources = &app->pipeline.multi_src_bin;
@@ -960,6 +1249,77 @@ struct ApplicationSourcesCallersTestAccess {
     Check(app->perf_struct.num_instances == 1, "A stitched pipeline is not measured as one output");
     Destroy(app.get());
   }
+
+  // recreate_pipeline_impl: the graph that replaces a calibration's is positioned before preroll, and only
+  // then is the seam asked whether its sources were given positions. The start's seeks are armed by that
+  // answer, and a recreation whose seeks cannot be armed fails.
+  static void Recreation() {
+    auto app = std::make_shared<HmApp>("sources-pipelines", "", 0);
+    const auto loaded = app->load_config();
+    Check(loaded.ok(), "Cannot load a configuration: " + loaded.ToString());
+    app->defer_bus_watch = TRUE;
+    const NvDsSrcParentBin* sources = &app->pipeline.multi_src_bin;
+    const std::string arm = "Failed to arm replacement URI-playlist chapter seeks before preroll";
+    const std::string previews = "Failed to rebuild GPU preview branches";
+    PipelineApplication run;
+    // With a start, the positioning before preroll asks whether every source is a playlist, and it is
+    // that positioning which gives the sources the positions the arming's question is about.
+    run.start_time_ns_ = 2 * GST_SECOND;
+    // The function goes on to start the pipeline it made, and nothing is started here: a window is named
+    // and the stage has no context for it, so a recreation that gets past the arming ends where it rebuilds
+    // its previews, before it changes its pipeline's state.
+    run.ui_preview_window_ids_["camera"] = 1;
+    run.stage_app_contexts_[run.current_stage_] = {};
+    // What the recreation itself asked the seam: the case's own cleanup tells the sources of a teardown too.
+    std::vector<std::string> by_recreation;
+    const auto recreate = [&] {
+      bool changed = false;
+      const gboolean recreated = run.recreate_pipeline_impl(app.get(), true, false, 0, 0, &changed);
+      by_recreation = asked;
+      const bool made = app->pipeline.pipeline != nullptr;
+      const bool started = made && GST_STATE(app->pipeline.pipeline) != GST_STATE_NULL;
+      if (!app->pipeline_cleanup_complete)
+        destroy_pipeline_for_recreate(app.get());
+      Check(!recreated, "A recreation with no context for its window succeeded: " + output);
+      Check(changed, "A recreation that made its pipeline again did not say that the topology changed");
+      Check(made, "The recreation ended before it made its pipeline: " + output);
+      Check(!started, "The recreation changed its pipeline's state");
+      Check(about_another == 0, "The recreation asked about a bin that is not its pipeline's");
+    };
+
+    // The pipeline the recreation replaces.
+    Start(sources);
+    Check(Create(app.get()), "A pipeline without cameras was not made: " + output);
+    // Sources the seam says were given positions: the seeks are armed, which the bin refuses, since its own
+    // member says they were not, and the recreation ends there.
+    Start(sources);
+    side.offsets_configured = TRUE;
+    recreate();
+    Check(Has(arm), "The replacement's seeks were not armed for sources the seam says have positions: " + output);
+    Check(!Has(previews), "A recreation whose seeks could not be armed went on to its previews: " + output);
+    const auto positioned = std::find(by_recreation.begin(), by_recreation.end(), "AllPlaylists");
+    const auto armed = std::find(by_recreation.begin(), by_recreation.end(), "InitialOffsetsConfigured");
+    Check(
+        positioned != by_recreation.end() && armed != by_recreation.end() && positioned < armed,
+        "The recreation asked whether the sources were given positions before it positioned them: " +
+            Joined(by_recreation));
+    // The whole of it: the replaced pipeline's teardown, the new pipeline's making, the positioning's two
+    // questions, and the arming's one.
+    const std::vector<std::string> expected{
+        "TearDown", "ForgetMux", "Element", "Element", "ExactPair", "AllPlaylists", "InitialOffsetsConfigured"};
+    Check(
+        by_recreation == expected,
+        "The recreation asked " + Joined(by_recreation) + ", where " + Joined(expected) + " is expected");
+    // Sources without positions: nothing is armed, and the recreation goes on to its previews.
+    Start(sources);
+    recreate();
+    Check(!Has(arm), "The replacement's seeks were armed for sources without positions: " + output);
+    Check(Has(previews), "A recreation of sources without positions did not go on to its previews: " + output);
+    Check(
+        std::count(by_recreation.begin(), by_recreation.end(), "InitialOffsetsConfigured") == 1,
+        "The recreation of sources without positions did not ask once whether they were given any: " +
+            Joined(by_recreation));
+  }
 };
 
 int main() {
@@ -1007,7 +1367,10 @@ int main() {
   run("the start before preroll", Cases::BeforePreroll);
   run("the start after preroll", Cases::AfterPreroll);
   run("create_pipeline()", Cases::Pipeline);
+  run("an error on the bus", Cases::Errors);
+  run("destroy_pipeline()", Cases::Teardown);
   run("createPipelines", Cases::Pipelines);
+  run("the recreation", Cases::Recreation);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   // The cases rest on this program's definitions being the ones the application's library calls.

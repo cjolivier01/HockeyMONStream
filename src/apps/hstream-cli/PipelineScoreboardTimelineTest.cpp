@@ -6,7 +6,7 @@
 // which name; that a managed run registers it for publication as kind `scoreboard`; which runs write none; and
 // what the size limit drops.
 //
-// As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
+// As in PipelineApp.cpp, Status.h comes first: it consumes GLX and takes back the name X11 gives to Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 

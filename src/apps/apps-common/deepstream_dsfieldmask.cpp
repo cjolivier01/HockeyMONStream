@@ -379,75 +379,7 @@ gboolean create_hmstitcher_bin(
     }
 
     if (config->ui_preview && !config->preview_tap_only) {
-      if (!hm::gpu_preview::renderer_available() || !hm::gpu_preview::register_elements()) {
-        NVGSTDS_ERR_MSG_V("GPU-native stitching preview is unavailable on this platform");
-        goto done;
-      }
-      HMGST_ELEMENT_MAKE_BINADD(
-          bin->preview_ingress_isolation, "hmpreviewisolation", "hmstitcher_preview_ingress_isolation");
-      HMGST_ELEMENT_MAKE_BINADD(bin->preview_queue, NVDS_ELEM_QUEUE, "hmstitcher_preview_queue");
-      HMGST_ELEMENT_MAKE_BINADD(bin->preview_isolation, "hmpreviewisolation", "hmstitcher_preview_isolation");
-      HMGST_ELEMENT_MAKE_BINADD(bin->preview_converter, NVDS_ELEM_VIDEO_CONV, "hmstitcher_preview_converter");
-      HMGST_ELEMENT_MAKE_BINADD(bin->preview_caps_filter, NVDS_ELEM_CAPS_FILTER, "hmstitcher_preview_caps");
-      HMGST_ELEMENT_MAKE_BINADD(bin->preview_sink, "hmgpupreviewsink", "hmstitcher_preview_sink");
-
-      g_object_set(
-          G_OBJECT(bin->preview_queue),
-          "leaky",
-          2,
-          "max-size-buffers",
-          1,
-          "max-size-bytes",
-          0,
-          "max-size-time",
-          static_cast<guint64>(0),
-          NULL);
-      g_object_set(
-          G_OBJECT(bin->preview_converter),
-          "gpu-id",
-          config->gpu_id,
-          "nvbuf-memory-type",
-          NVBUF_MEM_CUDA_DEVICE,
-          "output-buffers",
-          1,
-          NULL);
-#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-      g_object_set(G_OBJECT(bin->preview_converter), "compute-hw", 1, NULL);
-#endif
-      const auto preview_limits = hm::preview::LoadDesktopResolution();
-      if (!preview_limits.ok() ||
-          !hm::preview::ConfigureNativePreviewResolution(
-              bin->preview_converter, bin->preview_caps_filter, *preview_limits, 1)) {
-        NVGSTDS_ERR_MSG_V("Could not configure native stitching preview dimensions");
-        goto done;
-      }
-      g_object_set(G_OBJECT(bin->preview_ingress_isolation), "channel", "stitched", "active", FALSE, NULL);
-      g_object_set(G_OBJECT(bin->preview_isolation), "channel", "stitched", "active", FALSE, NULL);
-      g_object_set(
-          G_OBJECT(bin->preview_sink),
-          "channel",
-          "stitched",
-          "gpu-id",
-          config->gpu_id,
-          "sync",
-          FALSE,
-          "async",
-          FALSE,
-          "qos",
-          FALSE,
-          "enable-last-sample",
-          FALSE,
-          NULL);
-      if (!link_to_tee(bin->output_tee, bin->preview_ingress_isolation) ||
-          !gst_element_link_many(
-              bin->preview_ingress_isolation,
-              bin->preview_queue,
-              bin->preview_isolation,
-              bin->preview_converter,
-              bin->preview_caps_filter,
-              bin->preview_sink,
-              NULL)) {
-        NVGSTDS_ERR_MSG_V("Failed to link hmstitcher UI preview branch");
+      if (!create_hmstitcher_preview_sink(config, bin)) {
         goto done;
       }
     }
