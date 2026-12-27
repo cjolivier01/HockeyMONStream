@@ -18,6 +18,7 @@
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
@@ -1550,6 +1551,10 @@ for line in sys.stdin:
   }
   static bool previewRenderingLayoutCompacted(HStreamWindow* window) {
     return window->preview_layout_compacted_;
+  }
+  // What a Play and a Stop do to the window's layout, without a pipeline.
+  static void setPreviewRenderingLayout(HStreamWindow* window, bool rendering) {
+    window->setPreviewRenderingLayout(rendering);
   }
   static void selectPreviewTab(HStreamWindow* window, int tab) {
     window->preview_tabs_->setCurrentIndex(tab);
@@ -5967,6 +5972,319 @@ bool test_calibration_progress_caption() {
   HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=started");
   HStreamWindowTestAccess::recordCalibrationDiagnostic(&window, "Skipping pooled stitching calibration: late log");
   return expect(detail->text() == "Stopping calibration…", "Late progress must preserve the stopping caption");
+}
+
+// The failure analysis names the failed stage by the label of its row in the
+// dialog. The browser finds the row to mark by that label, so the dialog's
+// rows and the shared analyzer must spell every stage the same way.
+bool test_calibration_stage_rows_match_failure_labels() {
+  HStreamWindow window;
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  bool passed = true;
+  for (const char* id :
+       {"input", "orientation", "features", "matching", "optimizer", "leveling", "canvas", "rink-mask"}) {
+    auto* row = window.findChild<QLabel*>(QString("stitchCalibrationStage_%1").arg(id));
+    const std::string analyzer = hm::stitching::failure::StageLabel(id);
+    passed &= expect(
+        row && row->text().toStdString() == analyzer,
+        std::string("The dialog's row and the failure analysis must name stage ") + id + " alike: row \"" +
+            (row ? row->text().toStdString() : std::string("missing")) + "\", analysis \"" + analyzer + "\"");
+  }
+  return passed;
+}
+
+// Counts how often a widget is shown.
+struct ShowCounter : QObject {
+  int shows{0};
+  bool eventFilter(QObject*, QEvent* event) override {
+    shows += event->type() == QEvent::Show;
+    return false;
+  }
+};
+
+// What the calibration dialog shows of a failure's analysis, and where the
+// dialog is then. The analysis of a real failed solve (featureless pictures:
+// no control points in any of four frame pairs) is 1,261 characters in 24
+// lines. The dialog drew it in a label 408 pixels high at 458 wide, which
+// holds 24 lines and not the wrapped text, and it grew downward from wherever
+// the progress display had opened: 722 pixels high with its top at 786 on a
+// display 1400 high, so that the last stage rows and OK were below the screen.
+bool test_calibration_failure_dialog_fit() {
+  HStreamWindow window;
+  // The dialog belongs to a main window that is on the screen, as in use: a
+  // window system places a dialog by the window it belongs to.
+  window.show();
+  if (!QTest::qWaitForWindowExposed(&window, 5000))
+    return expect(false, "The main window must be shown before its calibration dialog");
+  HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  auto* dialog = window.findChild<QDialog*>("stitchCalibrationDialog");
+  auto* detail = window.findChild<QLabel*>("stitchCalibrationDetail");
+  auto* headline = window.findChild<QLabel*>("stitchCalibrationHeadline");
+  auto* ok = window.findChild<QPushButton*>("stitchCalibrationOkButton");
+  auto* stop = window.findChild<QPushButton*>("stitchCalibrationCancelButton");
+  auto* last_row = window.findChild<QLabel*>("stitchCalibrationStage_rink-mask");
+  if (!expect(
+          dialog && detail && headline && ok && stop && last_row && dialog->isVisible() && dialog->screen(),
+          "The calibration dialog must be showing its progress"))
+    return false;
+  // The view the text scrolls in. Looked up by name: everything else here is
+  // measured on the label, the rows and the dialog, whatever holds them.
+  auto* view = window.findChild<QScrollArea*>("stitchCalibrationDetailScroll");
+  const QRect screen = dialog->screen()->availableGeometry();
+  // These tests run on Qt's offscreen platform, where a window is where the
+  // program put it. They also hold on a real window system. There a resize
+  // and a second show are answered a moment later, the program learns where a
+  // compositor put its window later still, and a compositor ignores a move:
+  // every expectation waits for its condition, a placement is read after
+  // settle(), and the test moves the dialog only on the offscreen platform.
+  // What is placed is the dialog's content: a compositor's frame can include
+  // the shadow it draws.
+  const bool offscreen = QGuiApplication::platformName() == "offscreen";
+  const auto eventually = [](const std::function<bool()>& condition) { return QTest::qWaitFor(condition, 3000); };
+  const auto settle = [offscreen]() {
+    if (offscreen)
+      QApplication::processEvents();
+    else
+      QTest::qWait(800);
+  };
+  const auto place = [&]() { return dialog->geometry(); };
+  // Puts the dialog at the bottom of the screen, all of it in view and nothing
+  // below it to grow into, as Qt opens it over a main window that is low on
+  // the screen.
+  const auto lower = [&]() {
+    if (!offscreen)
+      return;
+    dialog->move(screen.left() + 20, screen.bottom() + 1 - dialog->frameGeometry().height());
+    dialog->setAttribute(Qt::WA_Moved, false);
+  };
+  const auto feed = [&window](const char* line) {
+    HStreamWindowTestAccess::recordCalibrationDiagnostic(&window, line);
+    HStreamWindowTestAccess::calibrationOutput(&window, line);
+  };
+  const auto rectangle = [](const QRect& value) {
+    return std::to_string(value.width()) + "x" + std::to_string(value.height()) + " at (" + std::to_string(value.x()) +
+        ", " + std::to_string(value.y()) + ")";
+  };
+  const auto inside_dialog = [dialog](const QWidget* widget) {
+    return widget->isVisible() && dialog->rect().contains(QRect(widget->mapTo(dialog, QPoint(0, 0)), widget->size()));
+  };
+  // The label's text is whole when the label is as high as the text is at the
+  // label's width, and it can be read whole when what the view does not show
+  // of that height is exactly what its scroll bar covers.
+  const auto readable = [&](const std::string& what) {
+    (void)eventually([&] { return detail->height() >= detail->heightForWidth(detail->width()); });
+    const int needed = detail->heightForWidth(detail->width());
+    bool result = expect(
+        detail->height() >= needed,
+        what + " must be drawn whole: its label is " + std::to_string(detail->width()) + "x" +
+            std::to_string(detail->height()) + " and the text needs " + std::to_string(needed) + " at that width, " +
+            std::to_string(detail->text().size()) + " characters in " + std::to_string(detail->text().count('\n') + 1) +
+            " lines");
+    if (!expect(view, what + " needs a view of its own that scrolls"))
+      return false;
+    const auto hidden = [&] { return std::max(0, detail->height() - view->viewport()->height()); };
+    (void)eventually([&] { return view->verticalScrollBar()->maximum() == hidden(); });
+    result &= expect(
+        view->verticalScrollBar()->maximum() == hidden() && view->horizontalScrollBar()->maximum() == 0,
+        what + " must be reachable to its end: " + std::to_string(hidden()) + " pixels are out of view and the " +
+            "scroll bars cover " + std::to_string(view->verticalScrollBar()->maximum()) + " down and " +
+            std::to_string(view->horizontalScrollBar()->maximum()) + " across");
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+    result &= expect(
+        detail->geometry().bottom() == view->viewport()->rect().bottom(),
+        what + " must end at the bottom of its view when scrolled to the end");
+    view->verticalScrollBar()->setValue(0);
+    return result;
+  };
+  // Where the dialog and its last controls are once a failure is shown.
+  const auto placed = [&](const std::string& what) {
+    settle();
+    (void)eventually([&] { return dialog->isVisible() && screen.contains(place()); });
+    bool result = expect(
+        dialog->isVisible() && headline->text() == "Stitching calibration failed" && inside_dialog(ok) &&
+            inside_dialog(last_row) && !stop->isVisible(),
+        what + ": OK and the last stage row must lie inside the dialog");
+    result &= expect(
+        screen.contains(place()),
+        what + ": the dialog must lie inside the screen: it is " + rectangle(place()) + " on an available area of " +
+            rectangle(screen));
+    return result;
+  };
+  // Both are told for every failure: one does not hide the other.
+  const auto shown = [&](const std::string& what) {
+    const bool whole = readable(what);
+    const bool on_screen = placed(what);
+    return whole && on_screen;
+  };
+  bool passed = true;
+  ShowCounter counter;
+  dialog->installEventFilter(&counter);
+  const QSize progress = dialog->size();
+  settle();
+  std::cout << "calibration progress dialog: " << progress.width() << "x" << progress.height() << " on "
+            << QGuiApplication::platformName().toStdString() << ", main window " << rectangle(window.geometry())
+            << '\n';
+
+  // A short analysis: nothing but the terminal message. It fits any screen,
+  // so the dialog shows all of it without scrolling.
+  feed("HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration");
+  passed &= shown("A short analysis");
+  passed &= expect(
+      !view || (view->verticalScrollBar()->maximum() == 0 && view->height() == detail->height()),
+      "A short analysis must be shown whole, in a view exactly as high as its text");
+  const int short_height = dialog->height();
+
+  // An analysis grows while the runner's last lines arrive, here by two more
+  // diagnostics, and the failed dialog has no room to grow where it is.
+  lower();
+  settle();
+  const int shows_before_growth = counter.shows;
+  feed("FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches");
+  feed(
+      "ERROR from hmstitcher0: Video preparation failed: FAILED_PRECONDITION: No stitching calibration frame pair "
+      "produced usable matches");
+  (void)eventually([&] { return dialog->height() > short_height; });
+  passed &= expect(
+      dialog->height() > short_height,
+      "Two more diagnostics must make the analysis, and the dialog, higher: " + std::to_string(dialog->height()) +
+          " after " + std::to_string(short_height));
+  passed &= shown("An analysis that grew");
+  passed &= expect(
+      !offscreen || counter.shows > shows_before_growth,
+      "A failed dialog with no room below it must be shown again when its analysis grows");
+
+  // A new calibration starts at the size of its caption again.
+  HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+  (void)eventually([&] { return dialog->size() == progress; });
+  passed &= expect(
+      dialog->size() == progress && dialog->height() < short_height,
+      "A calibration after a failure must open at the size of its caption: " + std::to_string(dialog->width()) + "x" +
+          std::to_string(dialog->height()) + " after a failure " + std::to_string(short_height) + " high, " +
+          std::to_string(progress.width()) + "x" + std::to_string(progress.height()) + " before it");
+
+  // A caption of several lines is shown whole while the calibration runs.
+  HStreamWindowTestAccess::recordCalibrationDiagnostic(
+      &window, "Rejected calibrated MAGSAC hypothesis 1: unsafe canvas extent");
+  (void)eventually([&] {
+    return detail->height() >= detail->heightForWidth(detail->width()) && dialog->height() > progress.height();
+  });
+  const int caption = detail->heightForWidth(detail->width());
+  passed &= expect(
+      detail->text().startsWith("An alignment candidate was rejected safely") &&
+          caption > detail->fontMetrics().lineSpacing() && detail->height() >= caption &&
+          (!view || (view->verticalScrollBar()->maximum() == 0 && view->height() >= detail->height())) &&
+          dialog->height() > progress.height() && inside_dialog(stop),
+      "A caption of several lines must be shown whole while a calibration runs: label " +
+          std::to_string(detail->width()) + "x" + std::to_string(detail->height()) + ", the text needs " +
+          std::to_string(caption) + ", the dialog is " + std::to_string(dialog->height()) + " high and was " +
+          std::to_string(progress.height()));
+
+  // The real failure, several times, each in a dialog shown anew: at the
+  // bottom of the screen where the test can put it there, and elsewhere where
+  // the compositor put it, a different place each time.
+  QString analysis;
+  const int rounds = offscreen ? 3 : 8;
+  for (int round = 0; round < rounds; ++round) {
+    HStreamWindowTestAccess::closeCalibrationFailureArtifact(&window);
+    HStreamWindowTestAccess::clearCalibrationDiagnostics(&window);
+    HStreamWindowTestAccess::showCalibrationProgress(&window, "input");
+    (void)eventually([&] { return dialog->isVisible() && dialog->size() == progress; });
+    lower();
+    settle();
+    const QRect opened = place();
+    const int shows = counter.shows;
+    for (const char* line :
+         {"HSTREAM_CALIBRATION stage=input status=started message=Waiting for synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=input status=complete message=Captured synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=orientation status=started message=Loading the configured camera orientation",
+          "HSTREAM_CALIBRATION stage=orientation status=complete message=Camera orientation is configured",
+          "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points in 4 synchronized "
+          "camera frame pairs",
+          "Skipping stitching calibration frame pair 1/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 2/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 3/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "Skipping stitching calibration frame pair 4/4: NOT_FOUND: AKAZE produced no usable M-LDB descriptors",
+          "HSTREAM_CALIBRATION stage=features status=complete message=Control points found in 0/4 synchronized "
+          "camera frame pairs",
+          "HSTREAM_CALIBRATION stage=matching status=started message=Selecting and validating control-point matches",
+          "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches",
+          "HSTREAM_CALIBRATION stage=calibration status=failed message=FAILED_PRECONDITION: No stitching "
+          "calibration frame pair produced usable matches",
+          "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches",
+          "ERROR from hmstitcher0: Video preparation failed: FAILED_PRECONDITION: No stitching calibration frame "
+          "pair produced usable matches",
+          "HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration",
+          "INTERNAL: App run failed"})
+      feed(line);
+    analysis = detail->text();
+    const std::string what =
+        "The analysis of a real failed solve (" + std::to_string(round + 1) + " of " + std::to_string(rounds) + ")";
+    passed &= expect(
+        analysis.size() >= 1150 && analysis.count('\n') == 23 &&
+            analysis.startsWith("Failed stage: Match control points\n") &&
+            analysis.endsWith("\n\nThe runtime log contains the complete output.") &&
+            analysis ==
+                HStreamWindowTestAccess::calibrationFailureAnalysis(
+                    &window, "FAILED_PRECONDITION: No stitching calibration frame pair produced usable matches"),
+        what + " must be the dialog's text, whole: " + std::to_string(analysis.size()) + " characters in " +
+            std::to_string(analysis.count('\n') + 1) + " lines");
+    passed &= shown(what);
+    passed &= expect(
+        dialog->width() == progress.width() && !dialog->testAttribute(Qt::WA_Moved),
+        what + ": fitting the dialog must keep its width and leave it for Qt to centre when it is next shown");
+    // A compositor ignores a program's request to move its window, so the
+    // dialog that has no room to grow where it is must be shown again.
+    passed &= expect(
+        !offscreen || counter.shows == shows + 1,
+        what + ": a dialog with no room below it must be shown again at its new size, once: shown " +
+            std::to_string(counter.shows - shows) + " times");
+    std::cout << "calibration failure dialog " << round + 1 << ": text " << analysis.size() << " characters, label "
+              << detail->width() << "x" << detail->height() << ", view " << (view ? view->viewport()->height() : -1)
+              << " high, scroll range " << (view ? view->verticalScrollBar()->maximum() : -1) << ", progress display "
+              << rectangle(opened) << ", shown again " << counter.shows - shows << " times, failed dialog "
+              << rectangle(place()) << ", OK at " << ok->mapToGlobal(QPoint(0, 0)).y() << " to "
+              << ok->mapToGlobal(QPoint(0, ok->height())).y() << ", available " << rectangle(screen) << '\n';
+  }
+
+  // A compositor says where it put a window only afterwards. A failed dialog
+  // found partly off the screen a quarter of a second after it last changed
+  // is shown again; here the test puts it there and starts that check.
+  if (auto* placement = window.findChild<QTimer*>("stitchCalibrationPlacementTimer"); placement && offscreen) {
+    const int shows = counter.shows;
+    dialog->move(dialog->x(), screen.bottom() - 100);
+    dialog->setAttribute(Qt::WA_Moved, false);
+    placement->start();
+    (void)eventually([&] { return counter.shows > shows; });
+    passed &= expect(
+        counter.shows == shows + 1 && screen.contains(place()) && !dialog->testAttribute(Qt::WA_Moved),
+        "A failed dialog found partly off the screen must be shown again, on the screen: shown " +
+            std::to_string(counter.shows - shows) + " times, at " + rectangle(place()));
+  } else {
+    passed &= expect(!offscreen, "The failed dialog's place must be checked again once the window system has answered");
+  }
+
+  // An analysis longer than any screen: one diagnostic line of 3,500
+  // characters. The view takes what the screen leaves and scrolls the rest.
+  QString endless = "FAILED_PRECONDITION: ";
+  while (endless.size() < 3500)
+    endless += "the camera pictures share no feature that a control point could be made of; ";
+  feed(endless.toUtf8().constData());
+  passed &=
+      expect(detail->text().size() > analysis.size() + 3000, "A long diagnostic line must reach the dialog's text");
+  passed &= shown("An analysis longer than the screen");
+  passed &= expect(
+      !view || (view->verticalScrollBar()->maximum() > 0 && view->height() < detail->height()),
+      "An analysis longer than the screen must scroll inside the dialog");
+  if (view)
+    std::cout << "calibration failure dialog, endless: text " << detail->text().size() << " characters, label "
+              << detail->width() << "x" << detail->height() << ", view " << view->viewport()->height()
+              << " high, scroll range " << view->verticalScrollBar()->maximum() << ", dialog " << rectangle(place())
+              << '\n';
+  HStreamWindowTestAccess::closeCalibrationFailureArtifact(&window);
+  dialog->removeEventFilter(&counter);
+  return passed;
 }
 
 bool test_calibration_progress_dialog(HStreamWindow* window) {
@@ -18030,6 +18348,307 @@ bool test_fresh_stitching_experiments() {
   return true;
 }
 
+// First use of Stitching Experiments is a game whose operator has saved no preset. Adding recordings
+// under Left and Right writes their roles into the game's settings file, and an import that had to copy
+// a recording writes down what it copied: neither is a preset, and a game with one is still refused.
+bool test_first_use_after_imports() {
+  for (const QString& scenario : {QString("explicit-roles"), QString("left-only"), QString("copied-auto")}) {
+    const QString game_name = "experiment-first-open-after-" + scenario;
+    const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+    QTemporaryDir source_root;
+    const QString first_source = QDir(source_root.path()).filePath("first/GX010001.MP4");
+    const QString second_source = QDir(source_root.path()).filePath("second/GX010002.MP4");
+    if (!source_root.isValid() || !QDir().mkpath(game_directory) || !QDir().mkpath(source_root.path() + "/first") ||
+        !QDir().mkpath(source_root.path() + "/second") || !write_fake_video(first_source) ||
+        !write_fake_video(second_source))
+      return false;
+    HStreamWindow window;
+    if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+      return false;
+    window.resize(1440, 1000);
+    window.show();
+    auto* experiments = require_child<QPushButton>(&window, "stitchingExperimentsButton");
+    auto* save = require_child<QPushButton>(&window, "savePresetButton");
+    auto* video_path = require_child<QLineEdit>(&window, "videoPathEdit");
+    auto* add = require_child<QPushButton>(&window, "addVideoButton");
+    auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+    if (!experiments || !save || !video_path || !add || !cp)
+      return false;
+    window.openGame(game_name, false, false);
+    const auto import = [&](const char* role, const QString& path) {
+      activate(require_child<QRadioButton>(&window, role));
+      video_path->setText(path);
+      activate(add);
+    };
+    if (scenario == "copied-auto") {
+      ::setenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY", "1", 1);
+      import("videoRole_auto", first_source);
+      import("videoRole_auto", second_source);
+      ::unsetenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY");
+    } else {
+      import("videoRole_left", first_source);
+      if (scenario == "explicit-roles")
+        import("videoRole_right", second_source);
+    }
+    const QString config_path = game_directory + "/_hockeymon/config.yaml";
+    QFile imported_file(config_path);
+    if (!expect(imported_file.open(QIODevice::ReadOnly), "The import must have written the game's settings file")) {
+      std::cerr << scenario.toStdString() << '\n' << window.logText().toStdString() << '\n';
+      return false;
+    }
+    const QByteArray imported = imported_file.readAll();
+    imported_file.close();
+    // Not const: a key that is not there has no size to ask for in a const document.
+    YAML::Node written = YAML::Load(imported.toStdString());
+    const bool roles = written["hstream_ui"]["video_roles"]["left"].size() == 1 &&
+        written["hstream_ui"]["video_roles"]["right"].size() == (scenario == "explicit-roles" ? 1u : 0u);
+    const bool copies = written["hstream_ui"]["copied_imports"].size() == 2;
+    if (!expect(
+            (scenario == "copied-auto" ? copies : roles) && !written["stitching"].IsDefined() &&
+                !written["hstream_ui"]["stitching_calibration"].IsDefined(),
+            "The import must have written its roles or its copies, and no setting")) {
+      std::cerr << scenario.toStdString() << '\n' << imported.toStdString() << '\n';
+      return false;
+    }
+    cp->setValue(350);
+    QString message;
+    QTimer dismiss_messages;
+    QObject::connect(&dismiss_messages, &QTimer::timeout, [&]() {
+      if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+        message = box->text();
+        box->accept();
+      }
+    });
+    dismiss_messages.start(10);
+    activate(experiments);
+    auto* dialog = window.findChild<QDialog*>("stitchingExperimentDialog");
+    const auto saved_now = [&] {
+      QFile file(config_path);
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    if (scenario == "left-only") {
+      if (!expect(
+              !dialog && message.contains("two source cameras") && saved_now() == imported,
+              "One camera must be asked for the other, with nothing saved"))
+        return false;
+      continue;
+    }
+    if (!expect(
+            dialog && message.isEmpty(),
+            "The first press after an import with nothing saved must open Stitching Experiments")) {
+      std::cerr << scenario.toStdString() << '\n'
+                << message.toStdString() << '\n'
+                << window.logText().toStdString() << '\n';
+      return false;
+    }
+    YAML::Node preset = YAML::Load(saved_now().toStdString());
+    if (!expect(
+            preset["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 350 &&
+                preset["stitching"]["calibration_frame_count"].IsDefined() &&
+                preset["hstream_ui"]["saved_calibration_inputs"].IsMap() &&
+                window.logText().contains("Initialized _hockeymon/config.yaml") && !save->isEnabled(),
+            "The first use must save the displayed settings as the game's first preset and leave nothing to save") ||
+        !expect(
+            scenario == "copied-auto"
+                ? preset["hstream_ui"]["copied_imports"].size() == 2
+                : YAML::Dump(preset["hstream_ui"]["video_roles"]) == YAML::Dump(written["hstream_ui"]["video_roles"]),
+            "The first preset must keep what the import wrote")) {
+      std::cerr << scenario.toStdString() << '\n' << saved_now().toStdString() << '\n';
+      return false;
+    }
+    QPointer<QDialog> closed(dialog);
+    window.close();
+    if (!expect(QTest::qWaitFor([&] { return closed.isNull(); }, 5000), "The experiment dialog must close"))
+      return false;
+    // The game has a preset now: a later unsaved control is refused as for any saved game.
+    const QByteArray first_preset = saved_now();
+    cp->setValue(520);
+    message.clear();
+    activate(experiments);
+    if (!expect(
+            !window.findChild<QDialog*>("stitchingExperimentDialog") && message.contains("Save the current preset") &&
+                saved_now() == first_preset,
+            "A game with a preset must still be refused over unsaved controls, with nothing saved"))
+      return false;
+    if (!expect(window.close() && !window.isVisible(), "The window must close after the refusal"))
+      return false;
+  }
+  return true;
+}
+
+// The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments: the
+// first preset writes the record, a save or a Play that changes an input writes it again, and nothing else
+// does. A selected candidate's frame policy in the settings is not the operator's save.
+bool test_saved_calibration_inputs_record() {
+  const QString game_name = "saved-calibration-inputs";
+  const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+  if (!QDir().mkpath(game_directory) || !write_fake_video(game_directory + "/GX010001.MP4") ||
+      !write_fake_video(game_directory + "/GX010002.MP4"))
+    return false;
+  HStreamWindow window;
+  window.show();
+  window.openGame(game_name, false, false);
+  auto* reference = require_child<QLineEdit>(&window, "stitchFrameTimeEdit");
+  auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+  auto* blend = require_child<QComboBox>(&window, "blendModeCombo");
+  auto* auto_crop = require_child<QCheckBox>(&window, "projectionAutoCropCheck");
+  if (!reference || !cp || !blend || !auto_crop)
+    return false;
+  const std::string config_path = (game_directory + "/_hockeymon/config.yaml").toStdString();
+  const auto saved = [&] { return YAML::LoadFile(config_path); };
+  const auto record = [&] { return YAML::Clone(hm::stitching::RecordedStitchingCalibrationInputs(saved())); };
+  const auto inputs = [&] { return hm::stitching::SavedStitchingCalibrationInputs(saved()); };
+  const auto same = [](const YAML::Node& first, const YAML::Node& second) {
+    return hm::stitching::SameStitchingCalibrationInputs(first, second);
+  };
+  const auto save = [&] {
+    if (HStreamWindowTestAccess::savePreset(&window))
+      return true;
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  };
+  if (!save())
+    return false;
+  const YAML::Node first = record();
+  if (!expect(
+          first.IsDefined() && same(first, inputs()), "The first preset must record the calibration inputs it saves"))
+    return false;
+  // A game that has no recordings yet: its first preset changes no input the window knows of, since
+  // there is no camera whose optics or start could differ, and it is recorded all the same.
+  {
+    const QString empty_name = "saved-calibration-inputs-without-recordings";
+    const QString empty_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(empty_name);
+    if (!QDir().mkpath(empty_directory))
+      return false;
+    HStreamWindow empty;
+    empty.show();
+    empty.openGame(empty_name, false, false);
+    if (!HStreamWindowTestAccess::savePreset(&empty)) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+    const YAML::Node preset = YAML::LoadFile((empty_directory + "/_hockeymon/config.yaml").toStdString());
+    if (!expect(
+            hm::stitching::RecordedStitchingCalibrationInputs(preset).IsDefined() &&
+                same(
+                    hm::stitching::RecordedStitchingCalibrationInputs(preset),
+                    hm::stitching::SavedStitchingCalibrationInputs(preset)),
+            "The first preset of a game without recordings must record the calibration inputs it saves")) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+  }
+  // A setting that is no calibration input, then a review's decision.
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() || !expect(same(record(), first), "A saved blend must leave the record"))
+    return false;
+  const bool cropped = auto_crop->isChecked();
+  auto_crop->setChecked(!cropped);
+  if (!save() ||
+      !expect(
+          saved()["stitching"]["projection_framing"]["auto_crop"].as<bool>(cropped) != cropped && same(record(), first),
+          "A saved crop decision must leave the record"))
+    return false;
+  // A selected candidate's frame policy in the game's settings: its own reference frame and budget, with
+  // the record left as the selection leaves it. The saves and the Play that follow change no input.
+  {
+    YAML::Node selected = saved();
+    selected["stitching"]["stitch_frame_time"] = "00:00:09";
+    selected["hstream_ui"]["stitching_calibration"]["control_points"] = cp->value() + 150;
+    std::ofstream(config_path) << YAML::Dump(selected) << '\n';
+  }
+  HStreamWindowTestAccess::reloadSavedControls(&window);
+  const int selected_points = cp->value();
+  if (!expect(
+          calibration_time(reference) == QTime(0, 0, 9) && !same(inputs(), first),
+          "The window must show the selected candidate's frame policy, which is not what the operator saved"))
+    return false;
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() ||
+      !expect(
+          same(record(), first) && !same(record(), inputs()),
+          "A save of another setting after a selection must leave the operator's record") ||
+      !expect(
+          HStreamWindowTestAccess::prepareStitchingRun(&window) && same(record(), first),
+          "A Play with the selected candidate's settings must leave the operator's record")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  // A calibration input changed by Save Preset, and one changed by a Play without a save.
+  set_calibration_time(reference, QTime(0, 0, 2));
+  if (!save())
+    return false;
+  const YAML::Node after_save = record();
+  if (!expect(
+          !same(after_save, first) && same(after_save, inputs()) &&
+              after_save["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:02",
+          "A saved Reference frame must be recorded with the inputs as saved"))
+    return false;
+  cp->setValue(selected_points + 50);
+  if (!expect(HStreamWindowTestAccess::prepareStitchingRun(&window), "A Play with another budget must be prepared")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  return expect(
+      !same(record(), after_save) && same(record(), inputs()) &&
+          record()["control_points"].as<int>(0) == selected_points + 50,
+      "A Play that changes a calibration input must record the inputs it saves");
+}
+
+// A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
+// window where nothing was folded. Rendering folds every drawer, and that tab's splitter has no layout yet.
+bool test_unshown_preview_tab_drawer() {
+  const auto stitched_drawer = [](bool render, bool open_while_rendering, QList<int>* sizes, bool* open) {
+    HStreamWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = require_child<QTabWidget>(&window, "previewTabs");
+    auto* splitter = require_child<QSplitter>(&window, "stitchedPreviewControlsSplitter");
+    auto* toggle = require_child<QToolButton>(&window, "stitchedControlsToggle");
+    if (!tabs || !splitter || !toggle || tabs->currentIndex() != 0 || !toggle->isChecked())
+      return false;
+    if (render) {
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, true);
+      QApplication::processEvents();
+      if (toggle->isChecked())
+        return false;
+      if (open_while_rendering) {
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+      }
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, false);
+      QApplication::processEvents();
+    }
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    *sizes = splitter->sizes();
+    *open = toggle->isChecked();
+    return true;
+  };
+  QList<int> never_folded, opened_while_rendering, opened_after_rendering;
+  bool open = false;
+  if (!expect(
+          stitched_drawer(false, false, &never_folded, &open) && open && never_folded.size() == 2 &&
+              never_folded.at(0) > never_folded.at(1) && never_folded.at(1) > 0,
+          "The Stitched tab must open with its drawer beside a wider preview"))
+    return false;
+  bool open_during = false, open_after = false;
+  const bool ran = stitched_drawer(true, true, &opened_while_rendering, &open_during) &&
+      stitched_drawer(true, false, &opened_after_rendering, &open_after);
+  const auto text = [](const QList<int>& sizes) { return QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1)); };
+  if (!expect(
+          ran && open_during && open_after && opened_while_rendering == never_folded &&
+              opened_after_rendering == never_folded,
+          "A drawer of a tab first opened during or after rendering must be as wide as one that was never folded")) {
+    std::cerr << "Stitched drawer widths (preview,drawer): never folded " << text(never_folded).toStdString()
+              << "; first opened while rendering " << text(opened_while_rendering).toStdString()
+              << "; first opened after rendering " << text(opened_after_rendering).toStdString() << '\n';
+    return false;
+  }
+  return true;
+}
+
 bool test_preset_reload_with_missing_tracker() {
   const QString game_name = "saved-preset-missing-tracker";
   const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
@@ -27938,10 +28557,12 @@ int main(int argc, char** argv) {
     const bool process_order = test_calibration_failure_process_order(&window);
     const bool native_substeps = test_calibration_failure_native_substeps(&window);
     const bool terminal_outcomes = HStreamWindowTestAccess::calibrationTerminalOutcomeChecks();
+    const bool dialog_fit = test_calibration_failure_dialog_fit();
+    const bool stage_labels = test_calibration_stage_rows_match_failure_labels();
     return test_wheel_routing_log_follow_and_calibration_analysis(&window) &&
             test_cuda_oom_calibration_failure_analysis(&window) && test_scoped_calibration_failure_analysis(&window) &&
             test_stall_watchdog_calibration_failure_analysis(&window) && process_order && native_substeps &&
-            terminal_outcomes
+            terminal_outcomes && dialog_fit && stage_labels
         ? 0
         : 1;
   }
@@ -27952,7 +28573,11 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_GAME_HISTORY_ONLY"))
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
-    return test_fresh_stitching_experiments() ? 0 : 1;
+    return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
+    return test_saved_calibration_inputs_record() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
+    return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
     return HStreamWindowTestAccess::finishedArchiveWaitsForRotationChecks() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_STILL_ONLY"))
@@ -28232,6 +28857,14 @@ int main(int argc, char** argv) {
     std::cerr << "test_stall_watchdog_calibration_failure_analysis failed\n";
     return 1;
   }
+  if (!test_calibration_failure_dialog_fit()) {
+    std::cerr << "test_calibration_failure_dialog_fit failed\n";
+    return 1;
+  }
+  if (!test_calibration_stage_rows_match_failure_labels()) {
+    std::cerr << "test_calibration_stage_rows_match_failure_labels failed\n";
+    return 1;
+  }
 
   if (!test_early_finalization_failure_retains_log_guard(&window, source_root.path())) {
     std::cerr << "test_early_finalization_failure_retains_log_guard failed\n";
@@ -28252,6 +28885,18 @@ int main(int argc, char** argv) {
       !test_control_point_limit_precedence() || !test_preset_reload_with_missing_tracker() ||
       !test_fresh_stitching_experiments() || !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
+  if (!test_first_use_after_imports()) {
+    std::cerr << "test_first_use_after_imports failed\n";
+    return 1;
+  }
+  if (!test_saved_calibration_inputs_record()) {
+    std::cerr << "test_saved_calibration_inputs_record failed\n";
+    return 1;
+  }
+  if (!test_unshown_preview_tab_drawer()) {
+    std::cerr << "test_unshown_preview_tab_drawer failed\n";
+    return 1;
+  }
   if (!test_nonzero_user_stitch_frame_default(window.gameDirectoryText())) {
     std::cerr << "test_nonzero_user_stitch_frame_default failed\n";
     return 1;

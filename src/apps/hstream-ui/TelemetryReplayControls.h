@@ -51,7 +51,7 @@ class TelemetryReplayControls : public QWidget {
   QString stored_look_ahead_;
   // What `applyChanges` last left a configuration holding for it, until the window says that configuration was
   // saved (`markSaved`) or loads one. A save that fails before its file is replaced says neither, and nor do the
-  // two that replace it and after which the window marks nothing (`markSaved`).
+  // two after which the window marks nothing though the file is replaced or can be (`markSaved`).
   mutable std::optional<QString> written_look_ahead_;
   std::function<void()> changed_;
   bool loading_ = false;

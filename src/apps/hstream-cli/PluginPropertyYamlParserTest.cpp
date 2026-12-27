@@ -148,6 +148,54 @@ ds-playtracker:
     return 1;
   }
 
+  // The three diagnostic drawing switches arrive as 0 or 1 where the configurator mapped the canonical `plot`
+  // switches, and as one of YAML's words for a boolean where a game or a launch wrote the element's own key:
+  // the desktop's Program player boxes checkbox saves and passes `plot-player-tracking: true`. Read as a
+  // number, the word was refused with an error and the switch stayed off, so a launch drew no boxes.
+  struct DrawingValue {
+    const char* text;
+    bool read;
+    bool on;
+  };
+  for (const DrawingValue& value :
+       {DrawingValue{"1", true, true},
+        DrawingValue{"0", true, false},
+        DrawingValue{"true", true, true},
+        DrawingValue{"false", true, false},
+        DrawingValue{"yes", true, true},
+        DrawingValue{"off", true, false},
+        // Neither a switch: the field keeps what it had, as the shared resolver refuses both.
+        DrawingValue{"2", false, false},
+        DrawingValue{"maybe", false, false}}) {
+    for (const bool before : {false, true}) {
+      const bool expected = value.read ? value.on : before;
+      HmPlayCropperConfig cropper{};
+      cropper.plot_player_tracking = before;
+      cropper.plot_play_tracking = before;
+      const YAML::Node cropper_yaml =
+          YAML::Load(std::string("plot-player-tracking: ") + value.text + "\nplot-play-tracking: " + value.text + "\n");
+      NvDsDsPlayTrackerConfig tracker{};
+      tracker.draw = before;
+      const YAML::Node tracker_yaml = YAML::Load(std::string("draw: ") + value.text + "\n");
+      if (!parse_hmplaycropper_yaml(&cropper, cropper_yaml, "/tmp", true) ||
+          !parse_dsplaytracker_yaml(&tracker, tracker_yaml, "/tmp")) {
+        std::cerr << "A diagnostic drawing switch written as " << value.text << " failed parsing\n";
+        return 1;
+      }
+      const auto wrong = [&](const char* key, bool field) {
+        if (field == expected)
+          return false;
+        std::cerr << key << ": " << value.text << " over " << (before ? "on" : "off") << " was read as "
+                  << (field ? "on" : "off") << "; expected " << (expected ? "on" : "off") << '\n';
+        return true;
+      };
+      if (wrong("hmplaycropper plot-player-tracking", cropper.plot_player_tracking) ||
+          wrong("hmplaycropper plot-play-tracking", cropper.plot_play_tracking) ||
+          wrong("ds-playtracker draw", tracker.draw))
+        return 1;
+    }
+  }
+
   NvDsDsPlayTrackerConfig malformed{};
   const YAML::Node bad_properties = YAML::Load(R"yaml(
 enable: true

@@ -258,6 +258,22 @@ cc_test(
     ], testonly = True),
 )
 
+# What a new peer, a new route and a pause must not cost the browser's
+# preview, held on stand-ins for the encoder, the parser and the payloader.
+cc_test(
+    name = "web_preview_target_resume_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["WebPreviewTargetResumeTest.cpp"],
+    copts = ["-DGST_USE_UNSTABLE_API"],
+    deps = cuda_dependencies("web_preview_target_resume_test", [
+        ":preview_rtp_gate",
+        ":web_preview_target",
+        ":webrtc_endpoint",
+        "@gstreamer",
+    ], testonly = True),
+)
+
 cc_library(
     name = "preview_gpu_surface",
     tags = ["nvidia-only"],
@@ -1327,7 +1343,7 @@ cc_test(
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = [":deepstream_apps_common", "@gstreamer"],
+    deps = [":deepstream_apps_common", ":hstream_lossless_nvstreammux", "@gstreamer"],
 )
 
 cc_test(
@@ -1337,7 +1353,19 @@ cc_test(
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = [":deepstream_apps_common", "@gstreamer"],
+    deps = [":deepstream_apps_common", ":hstream_lossless_nvstreammux", "@gstreamer"],
+)
+
+# What the file branch asks of its hardware encoder, held on a stand-in: the two tests above need the hardware.
+cc_test(
+    name = "archive_encoder_io_mode_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ArchiveEncoderIoModeTest.cpp"],
+    deps = cuda_dependencies("archive_encoder_io_mode_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
+    ], testonly = True),
 )
 
 # The YAML and key-file sink parsers, with the parsers alone.
