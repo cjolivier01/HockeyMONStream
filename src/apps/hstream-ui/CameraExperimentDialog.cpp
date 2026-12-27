@@ -8,13 +8,14 @@
 #include "src/apps/hstream-ui/HighlightPlan.h"
 #include "src/apps/hstream-ui/NativePreviewSurface.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
+#include "src/apps/hstream-ui/RecordingVersionCombo.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
-#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
 #include "src/apps/hstream-ui/CameraExperimentTime.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraPlotSeries.h"
 
 #include <QtCore/QDebug>
@@ -1716,38 +1717,20 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.manifest, &QLineEdit::textChanged, this, update_recordings);
   s.media_path->setPlaceholderText("Optional uncropped archive; proportional downsizing is supported");
   const auto recordings = hm::ui::DiscoverCameraRecordings(game_directory, QFileInfo(game_directory).fileName());
-  constexpr int kDatabaseRole = Qt::UserRole;
-  constexpr int kRunRole = Qt::UserRole + 1;
-  constexpr int kPanoramaRole = Qt::UserRole + 2;
-  const auto add_recording = [&s, kDatabaseRole, kRunRole, kPanoramaRole](
-                                 const QString& label, const hm::ui::CameraRecordingEntry& recording) {
-    s.recording_version->addItem(label);
-    const int index = s.recording_version->count() - 1;
-    s.recording_version->setItemData(index, recording.database_path, kDatabaseRole);
-    s.recording_version->setItemData(index, recording.run_id, kRunRole);
-    s.recording_version->setItemData(index, recording.panorama_path, kPanoramaRole);
-  };
-  if (!recordings.isEmpty()) {
-    add_recording(QString("Latest (%1)").arg(recordings.front().generation), recordings.front());
-    for (const auto& recording : recordings)
-      add_recording(QString("Version %1 · %2").arg(recording.generation).arg(recording.started_utc), recording);
-  }
-  s.recording_version->addItem("Custom recording");
+  const int latest_recording = hm::ui::PopulateRecordingVersionCombo(s.recording_version, recordings);
   s.recording_version->setEnabled(!recordings.isEmpty());
-  const auto select_version = [this, update_recordings, kDatabaseRole, kRunRole, kPanoramaRole]() {
+  const auto select_version = [this, update_recordings]() {
     auto& state = *impl_;
-    const int index = state.recording_version->currentIndex();
-    const QString database = state.recording_version->itemData(index, kDatabaseRole).toString();
-    if (database.isEmpty())
+    const auto recording = hm::ui::SelectedCameraRecording(state.recording_version);
+    if (!recording)
       return;
     state.selecting_recording_version = true;
-    state.manifest->setText(database);
+    state.manifest->setText(recording->database_path);
     update_recordings();
-    const QString run = state.recording_version->itemData(index, kRunRole).toString();
-    const int run_index = state.run_id->findData(run);
+    const int run_index = state.run_id->findData(recording->run_id);
     if (run_index >= 0)
       state.run_id->setCurrentIndex(run_index);
-    state.media_path->setText(state.recording_version->itemData(index, kPanoramaRole).toString());
+    state.media_path->setText(recording->panorama_path);
     if (state.uncropped)
       state.uncropped->setChecked(false);
     state.selecting_recording_version = false;
@@ -1758,19 +1741,12 @@ CameraExperimentDialog::CameraExperimentDialog(
     auto& state = *impl_;
     if (state.selecting_recording_version)
       return;
-    const QString path = state.manifest->text().trimmed();
-    for (int index = 1; index < state.recording_version->count() - 1; ++index) {
-      if (state.recording_version->itemData(index, Qt::UserRole).toString() == path) {
-        const QSignalBlocker blocker(state.recording_version);
-        state.recording_version->setCurrentIndex(index);
-        return;
-      }
-    }
+    const int index = hm::ui::FindCameraRecordingVersion(state.recording_version, state.manifest->text().trimmed());
     const QSignalBlocker blocker(state.recording_version);
-    state.recording_version->setCurrentIndex(state.recording_version->count() - 1);
+    state.recording_version->setCurrentIndex(index >= 0 ? index : state.recording_version->count() - 1);
   });
   if (!recordings.isEmpty()) {
-    s.recording_version->setCurrentIndex(0);
+    s.recording_version->setCurrentIndex(latest_recording >= 0 ? latest_recording : s.recording_version->count() - 1);
     select_version();
   } else {
     QString selected_manifest = completed_manifest(game_directory);

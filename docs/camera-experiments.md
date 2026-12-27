@@ -49,19 +49,23 @@ outside that crop.
 
 ## Choose a recording and trajectory
 
-**Recording version** defaults to **Latest**, meaning the highest positive numeric
-publication generation with completed telemetry for the game. Each explicit
-version binds its exact database and native run UUID. Preparation freezes that
-selection. A unique stitched archive with the same generation is paired as its
-panorama candidate when a canonical game database has one completed selected-game
-run and an unambiguous stitched candidate. Merged databases, foreign-prefix
-databases and duplicate archives stay unbound and require explicit media
-selection. The two interfaces part company on how far that goes: the browser
-refuses such a version outright, while Qt lists it as an ordinary row and
-picks the highest generation as Latest, so a foreign-prefix file with a
-completed run for this game can be the Latest one there. Manual database and legacy selections remain available as **Custom
-recording**. Versions without a stitched archive can still use compatible original
-cameras or metadata-only inspection.
+**Recording version** defaults to **Latest unplanned**, meaning the highest
+positive numeric publication generation with completed telemetry for the game
+whose own run did not plan its camera. Planned generations remain explicitly
+selectable and are marked **Lookahead**. Each explicit version binds its exact
+database and native run UUID. Preparation freezes that selection. A unique
+stitched archive with the same generation is paired as its panorama candidate
+when a canonical game database has one completed selected-game run and an
+unambiguous stitched candidate. Merged databases, foreign-prefix databases and
+duplicate archives stay unbound and require explicit media selection. The two
+interfaces part company on how far that goes: the browser refuses such a version
+outright, while Qt lists it as an ordinary row and a foreign-prefix file with a
+completed run for this game can be the Latest unplanned one there. Manual
+database and legacy selections remain available as **Custom recording**.
+Versions without a stitched archive can still use compatible original cameras or
+metadata-only inspection. A planned recording's Original view is its recorded
+planned Program camera; recomputed baselines and trials use the native follower,
+as `src/libs/playtracker_replay/README.md` describes.
 
 **Camera trajectory** defaults to **Current code + current config**. Preparation
 restores the selected recording's checkpoint and exact ordered player inputs.

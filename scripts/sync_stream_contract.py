@@ -674,7 +674,7 @@ def control_labels(root):
         ),
         (
             "TelemetryReplayControls.cpp",
-            "telemetryReplayMode telemetryReplayDatabase telemetryReplayRun",
+            "telemetryReplayMode telemetryReplayRecordingVersion telemetryReplayDatabase telemetryReplayRun",
         ),
         ("InputLensWidget.cpp", "inputLensAutoCheck"),
         (

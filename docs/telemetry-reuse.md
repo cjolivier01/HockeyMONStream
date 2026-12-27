@@ -8,12 +8,18 @@ Program → Detection has an **Observation source (next run)** selector:
 * **Historical detections and tracks** also replaces the player tracker. Saved
   player IDs and tracked boxes go directly to the downstream Program stages.
 
-Select a telemetry database and, if it contains multiple matching completed runs,
-enter the recorded run UUID. Qt lists the game's published databases and permits
-browsing to another database. The browser selects a completed result belonging to
-the same project. Save Preset retains the selection; Reset restores the baseline.
-The selection is locked during playback. Seeking is disabled: choose Playback
-start before launching a new run.
+**Recording version** defaults to **Latest unplanned**, the highest positive
+publication generation with completed telemetry whose own run did not plan its
+camera. Explicit versions include planned runs, marked **Lookahead**. A version
+selection binds its exact database and native run UUID for the launch. An empty
+saved database selection keeps Latest dynamic; an explicitly saved version keeps
+that database and UUID. **Custom recording** retains manual database selection,
+including browsing to another database and entering a run UUID to disambiguate a
+multi-run database. The browser offers the same generations among completed
+results belonging to the project and freezes the exact selected artifact at
+admission. Save Preset retains the selection; Reset restores the baseline. The
+selection is locked during playback. Seeking is disabled: choose Playback start
+before launching a new run.
 Replay selections belong to a game and are unavailable in the global Defaults editor.
 
 The browser freezes the artifact, camera selection and file identity at admission,

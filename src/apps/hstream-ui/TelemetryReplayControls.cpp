@@ -2,6 +2,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSignalBlocker>
 #include <QtCore/QUuid>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -19,6 +20,8 @@
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
+#include "src/apps/hstream-ui/ArchiveCatalog.h"
+#include "src/apps/hstream-ui/RecordingVersionCombo.h"
 
 namespace {
 // What the status gains while a camera is planned, and what refuses a planned camera beside rink-aware framing.
@@ -54,6 +57,10 @@ TelemetryReplayControls::TelemetryReplayControls(const YAML::Node& baseline, QWi
   mode_->addItem("Historical detections; run tracking", "detections");
   mode_->addItem("Historical detections and tracks", "tracks");
   form->addRow("Observation source (next run)", mode_);
+  recording_version_ = new QComboBox(this);
+  recording_version_->setObjectName("telemetryReplayRecordingVersion");
+  hm::ui::PopulateRecordingVersionCombo(recording_version_, {});
+  form->addRow("Recording version", recording_version_);
   database_ = new QComboBox(this);
   database_->setObjectName("telemetryReplayDatabase");
   database_->setEditable(true);
@@ -92,8 +99,30 @@ TelemetryReplayControls::TelemetryReplayControls(const YAML::Node& baseline, QWi
       changed_();
   };
   connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, changed);
-  connect(database_, &QComboBox::currentTextChanged, this, changed);
-  connect(run_, &QLineEdit::textChanged, this, changed);
+  connect(recording_version_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, changed] {
+    if (loading_)
+      return;
+    automatic_recording_ = hm::ui::LatestCameraRecordingSelected(recording_version_);
+    if (const auto recording = hm::ui::SelectedCameraRecording(recording_version_)) {
+      loading_ = true;
+      database_->setEditText(
+          QFileInfo(recording->database_path).absolutePath() == QDir(game_).absolutePath()
+              ? QFileInfo(recording->database_path).fileName()
+              : recording->database_path);
+      run_->setText(recording->run_id);
+      loading_ = false;
+    }
+    changed();
+  });
+  const auto edited_recording = [this, changed] {
+    if (!loading_) {
+      automatic_recording_ = false;
+      syncRecordingVersion();
+    }
+    changed();
+  };
+  connect(database_, &QComboBox::currentTextChanged, this, edited_recording);
+  connect(run_, &QLineEdit::textChanged, this, edited_recording);
   connect(look_ahead_, &QCheckBox::toggled, this, changed);
   setValues(defaults_);
 }
@@ -108,17 +137,54 @@ QStringList TelemetryReplayControls::values() const {
       run_->text().trimmed(),
       plansCamera() ? "true" : "false"};
 }
+QStringList TelemetryReplayControls::storedValues() const {
+  auto selected = values();
+  if (automatic_recording_) {
+    selected[1].clear();
+    selected[2].clear();
+  }
+  return selected;
+}
 void TelemetryReplayControls::setValues(const QStringList& values) {
   loading_ = true;
   const auto index = mode_->findData(values[0]);
   if (index < 0)
     throw std::runtime_error("Unknown historical telemetry reuse mode");
+  automatic_recording_ = values[1].trimmed().isEmpty() && values[2].trimmed().isEmpty();
   mode_->setCurrentIndex(index);
   database_->setEditText(values[1]);
   run_->setText(values[2]);
   look_ahead_->setChecked(values[3] == "true");
+  int recording_index = recording_version_->count() - 1;
+  if (automatic_recording_) {
+    recording_index = hm::ui::LatestCameraRecordingVersionIndex(recording_version_);
+    if (recording_index >= 0) {
+      recording_version_->setCurrentIndex(recording_index);
+      const auto recording = hm::ui::SelectedCameraRecording(recording_version_);
+      database_->setEditText(
+          QFileInfo(recording->database_path).absolutePath() == QDir(game_).absolutePath()
+              ? QFileInfo(recording->database_path).fileName()
+              : recording->database_path);
+      run_->setText(recording->run_id);
+    }
+  } else {
+    const QString path = QDir(game_).absoluteFilePath(values[1]);
+    const int found = hm::ui::FindCameraRecordingVersion(recording_version_, path, values[2]);
+    if (found >= 0)
+      recording_index = found;
+  }
+  if (recording_index >= 0)
+    recording_version_->setCurrentIndex(recording_index);
+  else
+    recording_version_->setCurrentIndex(recording_version_->count() - 1);
   loading_ = false;
   refresh();
+}
+void TelemetryReplayControls::syncRecordingVersion() {
+  const QString path = QDir(game_).absoluteFilePath(database_->currentText().trimmed());
+  const int index = hm::ui::FindCameraRecordingVersion(recording_version_, path, run_->text().trimmed());
+  const QSignalBlocker blocker(recording_version_);
+  recording_version_->setCurrentIndex(index >= 0 ? index : recording_version_->count() - 1);
 }
 void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QString& game) {
   // Read first: a value that is refused leaves the control as it was.
@@ -139,6 +205,8 @@ void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QStr
   std::sort(recordings.rbegin(), recordings.rend());
   for (const auto& recording : recordings)
     database_->addItem(recording.second);
+  hm::ui::PopulateRecordingVersionCombo(
+      recording_version_, hm::ui::DiscoverCameraRecordings(game, QFileInfo(game).fileName()));
   setValues(loaded);
   markSaved();
   stored_look_ahead_ = loaded[3];
@@ -156,14 +224,14 @@ void TelemetryReplayControls::markSaved() {
   // reports failure and the window cannot read the file back to see whether it is the one it wrote, and where the
   // game's inventory cannot be refreshed right after the settings were published. What the file holds for the
   // planned camera is what the load read, or what `applyChanges` wrote for the save.
-  saved_ = values();
+  saved_ = storedValues();
   if (written_look_ahead_) {
     stored_look_ahead_ = *written_look_ahead_;
     written_look_ahead_.reset();
   }
 }
 bool TelemetryReplayControls::isDirty() const {
-  return values() != saved_;
+  return storedValues() != saved_;
 }
 bool TelemetryReplayControls::active() const {
   return values()[0] != "off";
@@ -209,7 +277,7 @@ QStringList TelemetryReplayControls::arguments() const {
       look_ahead};
 }
 void TelemetryReplayControls::applyChanges(YAML::Node& destination) const {
-  const auto selected = values();
+  const auto selected = storedValues();
   const char* keys[] = {"mode", "database", "run_id"};
   for (int i = 0; i < 3; ++i)
     if (selected[i] != saved_[i])
@@ -219,6 +287,7 @@ void TelemetryReplayControls::applyChanges(YAML::Node& destination) const {
   written_look_ahead_ = selected[3];
 }
 void TelemetryReplayControls::refresh() {
+  recording_version_->setEnabled(active());
   database_->setEnabled(active());
   run_->setEnabled(active());
   findChild<QPushButton*>("telemetryReplayBrowse")->setEnabled(active());

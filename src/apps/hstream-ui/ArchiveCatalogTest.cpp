@@ -82,13 +82,15 @@ int main() {
 
   {
     QTemporaryDir labeled;
-    for (const auto& name : {"game-program_8k_output-with-audio--first-8.mp4",
-                             "game-program_8k_output-with-audio--trial_2-10.mp4",
-                             "game-program_8k_output-with-audio-9.mp4"})
+    for (const auto& name :
+         {"game-program_8k_output-with-audio--first-8.mp4",
+          "game-program_8k_output-with-audio--trial_2-10.mp4",
+          "game-program_8k_output-with-audio-9.mp4"})
       ok &= expect(write_file(QDir(labeled.path()).filePath(name), "video"), "Write labeled archive");
     const auto found = DiscoverArchives(labeled.path(), "game");
-    ok &= expect(found.size() == 3 && found[0].generation == 10 && found[1].generation == 9 &&
-                 found[2].generation == 8, "Labeled archives sort by numeric generation");
+    ok &= expect(
+        found.size() == 3 && found[0].generation == 10 && found[1].generation == 9 && found[2].generation == 8,
+        "Labeled archives sort by numeric generation");
     // A run that planned its camera has its label behind one dash: `-lookahead`, or `-lookahead_label`. Any other
     // text behind one dash is no archive of the game.
     for (const auto& name :
@@ -291,5 +293,24 @@ int main() {
         "a planned run's recording binds its database and its stitched archive");
   }
   ok &= expect(planned == 2, "a planned run's recordings are discovered");
+  recording_database(32, "run-labelled-lookahead", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead");
+  const auto with_labels = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  QVector<hm::ui::CameraRecordingEntry> planned_only;
+  int labelled = 0;
+  for (const auto& entry : with_labels) {
+    if (entry.generation == 30 || entry.generation == 31) {
+      ok &= expect(entry.planned_camera, "a one-dash lookahead recording is marked planned");
+      planned_only.push_back(entry);
+    }
+    if (entry.generation == 32) {
+      ++labelled;
+      ok &= expect(!entry.planned_camera, "an operator label spelled lookahead is not a planned recording");
+    }
+  }
+  const auto latest = hm::ui::LatestCameraRecording(with_labels);
+  ok &= expect(latest && latest->generation == 32, "Latest chooses the newest unplanned recording");
+  ok &= expect(
+      labelled == 1 && !hm::ui::LatestCameraRecording(planned_only),
+      "Latest has no implicit choice when every recording planned its camera");
   return ok ? 0 : 1;
 }

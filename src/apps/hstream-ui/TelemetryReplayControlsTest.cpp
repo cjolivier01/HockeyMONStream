@@ -18,6 +18,8 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/recording/Schema.h"
 
 namespace {
 void Check(bool okay, const char* message) {
@@ -45,6 +47,7 @@ int main(int argc, char** argv) {
     pane.show();
     controls->loadConfig(baseline->values, directory.path());
     auto* mode = controls->findChild<QComboBox*>("telemetryReplayMode");
+    auto* recording_version = controls->findChild<QComboBox*>("telemetryReplayRecordingVersion");
     auto* database = controls->findChild<QComboBox*>("telemetryReplayDatabase");
     auto* run = controls->findChild<QLineEdit*>("telemetryReplayRun");
     auto* look_ahead = controls->findChild<QCheckBox*>("lookAheadCameraCheck");
@@ -296,9 +299,78 @@ int main(int argc, char** argv) {
       controls->loadConfig(saved, directory.path());
       Check(controls->plansCamera() && !controls->isDirty(), "and the saved recording plans once more");
     }
+    {
+      const auto publish = [&](int generation, const QString& label, const QString& run_id) {
+        const QString path = directory.filePath(QString("game_telemetry%1-%2.db").arg(label).arg(generation));
+        QFile empty(path);
+        Check(empty.open(QIODevice::WriteOnly), "generation fixture database");
+        empty.close();
+        hm::recording::Database db(path.toStdString(), true);
+        db.Exec(hm::recording::Schema());
+        hm::recording::Statement insert(
+            db.get(),
+            "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+            "VALUES(?,?,?,?,?,?,1)");
+        insert.Bind(1, run_id.toStdString());
+        insert.Bind(2, QFileInfo(directory.path()).fileName().toStdString());
+        insert.Bind(3, "2026-12-27T00:00:00Z");
+        insert.Bind(4, "hstream");
+        insert.Bind(5, "{}");
+        insert.Bind(6, "{}");
+        insert.Execute();
+      };
+      const QString ordinary_run = "11111111-1111-4111-8111-111111111111";
+      const QString planned_run = "33333333-3333-4333-8333-333333333333";
+      publish(2, "", ordinary_run);
+      publish(3, "-lookahead", planned_run);
+      controls->loadConfig(baseline->values, directory.path());
+      Check(
+          recording_version->currentText() == "Latest unplanned (2)" &&
+              database->currentText() == "game_telemetry-2.db" && run->text() == ordinary_run && !controls->isDirty(),
+          "an empty saved selection resolves to the newest unplanned generation without staging an edit");
+      mode->setCurrentIndex(mode->findData("tracks"));
+      Check(
+          controls->validateForRun().isEmpty() &&
+              controls->arguments().contains("--options=telemetry.reuse.database=game_telemetry-2.db") &&
+              controls->arguments().contains("--options=telemetry.reuse.run_id=" + ordinary_run),
+          "Latest launches with its exact database and native run UUID");
+      screenshot("qt-telemetry-generation-latest");
+      YAML::Node automatic = YAML::Clone(baseline->values);
+      controls->applyChanges(automatic);
+      Check(
+          automatic["telemetry"]["reuse"]["database"].as<std::string>().empty() &&
+              automatic["telemetry"]["reuse"]["run_id"].as<std::string>().empty(),
+          "Latest stays dynamic in saved settings");
+      int planned_index = -1;
+      for (int index = 0; index < recording_version->count(); ++index)
+        if (recording_version->itemText(index).startsWith("Version 3 · Lookahead"))
+          planned_index = index;
+      Check(planned_index >= 0, "a planned generation remains explicitly selectable");
+      recording_version->setCurrentIndex(planned_index);
+      Check(
+          controls->isDirty() && database->currentText() == "game_telemetry-lookahead-3.db" &&
+              run->text() == planned_run &&
+              controls->arguments().contains("--options=telemetry.reuse.database=game_telemetry-lookahead-3.db") &&
+              controls->arguments().contains("--options=telemetry.reuse.run_id=" + planned_run),
+          "an explicit planned generation binds its exact database and run");
+      screenshot("qt-telemetry-generation-planned");
+      YAML::Node pinned = YAML::Clone(baseline->values);
+      controls->applyChanges(pinned);
+      Check(
+          pinned["telemetry"]["reuse"]["database"].as<std::string>() == "game_telemetry-lookahead-3.db" &&
+              pinned["telemetry"]["reuse"]["run_id"].as<std::string>() == planned_run.toStdString(),
+          "an explicit generation saves its concrete selection");
+      controls->loadConfig(pinned, directory.path());
+      Check(
+          recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
+          "a saved explicit generation reloads as that version");
+      controls->loadConfig(saved, directory.path());
+      Check(controls->plansCamera() && !controls->isDirty(), "the original saved replay is restored");
+    }
     controls->setEnabled(false);
     Check(
-        !mode->isEnabled() && !database->isEnabled() && !run->isEnabled() && !look_ahead->isEnabled(),
+        !mode->isEnabled() && !recording_version->isEnabled() && !database->isEnabled() && !run->isEnabled() &&
+            !look_ahead->isEnabled(),
         "run owns source choice");
     controls->setEnabled(true);
     QTest::qWait(20);
@@ -317,6 +389,21 @@ int main(int argc, char** argv) {
     Check(
         mode->currentIndex() == selected && pane.verticalScrollBar()->value() > 0,
         "wheel scrolls pane without changing replay mode");
+    pane.verticalScrollBar()->setValue(0);
+    const auto selected_recording = recording_version->currentIndex();
+    QWheelEvent over_recording(
+        QPointF(5, 5),
+        recording_version->mapToGlobal(QPoint(5, 5)),
+        QPoint(),
+        QPoint(0, -120),
+        Qt::NoButton,
+        Qt::NoModifier,
+        Qt::NoScrollPhase,
+        false);
+    QApplication::sendEvent(recording_version, &over_recording);
+    Check(
+        recording_version->currentIndex() == selected_recording && pane.verticalScrollBar()->value() > 0,
+        "wheel scrolls pane without changing the recording generation");
     // A wheel over the checkbox scrolls the pane and plans nothing differently.
     pane.verticalScrollBar()->setValue(0);
     QWheelEvent over_camera(

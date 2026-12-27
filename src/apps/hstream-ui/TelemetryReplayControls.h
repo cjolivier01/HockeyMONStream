@@ -36,9 +36,12 @@ class TelemetryReplayControls : public QWidget {
 
  private:
   QStringList values() const;
+  QStringList storedValues() const;
   void setValues(const QStringList& values);
+  void syncRecordingVersion();
   void refresh();
   QComboBox* mode_;
+  QComboBox* recording_version_;
   QComboBox* database_;
   QLineEdit* run_;
   QCheckBox* look_ahead_;
@@ -54,5 +57,6 @@ class TelemetryReplayControls : public QWidget {
   // two after which the window marks nothing though the file is replaced or can be (`markSaved`).
   mutable std::optional<QString> written_look_ahead_;
   std::function<void()> changed_;
+  bool automatic_recording_ = true;
   bool loading_ = false;
 };

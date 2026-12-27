@@ -28,6 +28,9 @@ namespace {
 
 constexpr const char* kSidecarSuffix = ".hstream-archive.json";
 
+const QRegularExpression kPlannedTelemetryName(
+    R"(^.+_telemetry-lookahead(?:_[A-Za-z0-9_]+)?-[0-9]+\.(?:db|sqlite|sqlite3)$)");
+
 bool fail(QString* error, const QString& message) {
   if (error)
     *error = message;
@@ -207,6 +210,7 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
         entry.database_path = file.absoluteFilePath();
         entry.run_id = QString::fromStdString(runs.Text(0));
         entry.started_utc = QString::fromStdString(runs.Text(1));
+        entry.planned_camera = kPlannedTelemetryName.match(file.fileName()).hasMatch();
         result.push_back(entry);
       }
     } catch (const std::exception& error) {
@@ -244,6 +248,13 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
       entry.panorama_path = panorama->path;
   }
   return result;
+}
+
+std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings) {
+  for (const auto& recording : recordings)
+    if (!recording.planned_camera)
+      return recording;
+  return std::nullopt;
 }
 
 bool LoadArchiveSidecar(const QString& archive_path, ArchiveEntry* entry, QString* error) {

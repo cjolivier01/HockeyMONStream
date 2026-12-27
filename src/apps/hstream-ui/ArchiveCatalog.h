@@ -2,6 +2,7 @@
 
 #include <QtCore/QString>
 #include <QtCore/QVector>
+#include <optional>
 
 namespace hm::ui {
 
@@ -31,6 +32,7 @@ struct CameraRecordingEntry {
   QString run_id;
   QString started_utc;
   QString panorama_path;
+  bool planned_camera{false};
 };
 
 // Label for an archive kind, as shown in the UI.
@@ -47,6 +49,9 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
 // Completed positive-generation recordings for game_id, newest numeric
 // generation first. Invalid, incomplete and other-game databases are skipped.
 QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id);
+
+// Newest recording whose own run did not plan its camera. Explicit catalog rows retain planned recordings.
+std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings);
 
 // Fills the sidecar-backed fields of entry. Returns false and sets error when
 // no sidecar exists or it cannot be read; the entry is left untouched in that

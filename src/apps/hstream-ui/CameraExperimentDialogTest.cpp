@@ -129,8 +129,7 @@ void set_control_value(QWidget& root, const QString& id, double value) {
     // the following read-back. Keep that: widening here would make an
     // out-of-range write look like it succeeded.
     if (stored < slider->minimum() || stored > slider->maximum())
-      throw std::runtime_error(
-          ("Camera control " + id + " cannot hold " + QString::number(value)).toStdString());
+      throw std::runtime_error(("Camera control " + id + " cannot hold " + QString::number(value)).toStdString());
     slider->setValue(stored);
   } else if (auto* count = root.findChild<QSpinBox*>(name)) {
     count->setValue(static_cast<int>(std::llround(value)));
@@ -172,8 +171,8 @@ bool control_rows_fit() {
         continue;
       const int edge = label->mapToGlobal(QPoint(label->width(), 0)).x();
       if (edge > right) {
-        std::cerr << "Camera experiment " << name.toStdString() << " sits " << (edge - right)
-                  << " px past the " << tab << " panel\n";
+        std::cerr << "Camera experiment " << name.toStdString() << " sits " << (edge - right) << " px past the " << tab
+                  << " panel\n";
         fits = false;
       }
     }
@@ -743,8 +742,8 @@ bool recording_version_controls() {
   const QString game = temporary.filePath("game");
   if (!QDir().mkpath(game))
     return false;
-  const auto publish = [&](int generation, const QString& run) {
-    const QString database = QDir(game).filePath(QString("game_telemetry-%1.db").arg(generation));
+  const auto publish = [&](int generation, const QString& run, const QString& label = QString()) {
+    const QString database = QDir(game).filePath(QString("game_telemetry%1-%2.db").arg(label).arg(generation));
     QFile empty(database);
     if (!empty.open(QIODevice::WriteOnly))
       throw std::runtime_error("Cannot create dialog recording fixture");
@@ -762,12 +761,13 @@ bool recording_version_controls() {
     insert.Bind(5, "{}");
     insert.Bind(6, "{}");
     insert.Execute();
-    QFile video(QDir(game).filePath(QString("game-stitched_output-with-audio-%1.mp4").arg(generation)));
+    QFile video(QDir(game).filePath(QString("game-stitched_output-with-audio%1-%2.mp4").arg(label).arg(generation)));
     if (!video.open(QIODevice::WriteOnly) || video.write("video") != 5)
       throw std::runtime_error("Cannot create dialog archive fixture");
   };
   publish(2, "run-two");
   publish(10, "run-ten");
+  publish(12, "run-planned", "-lookahead");
   publish(11, "run-incomplete");
   {
     const QString path = QDir(game).filePath("game_telemetry-11.db");
@@ -781,14 +781,29 @@ bool recording_version_controls() {
   auto* panorama = widget<QLineEdit>(dialog, "experimentMedia");
   auto* run = widget<QComboBox>(dialog, "experimentRunId");
   auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
-  if (!version->isEnabled() || version->currentText() != "Latest (10)" || version->count() != 4 ||
+  if (!version->isEnabled() || version->currentText() != "Latest unplanned (10)" || version->count() != 5 ||
       !manifest->text().endsWith("game_telemetry-10.db") || !panorama->text().endsWith("-10.mp4") ||
       run->currentData().toString() != "run-ten" || mode->currentText() != "Current code + current config") {
-    std::cerr << "Camera recording Latest did not bind the exact newest completed generation\n";
+    std::cerr << "Camera recording Latest did not bind the exact newest unplanned completed generation\n";
+    return false;
+  }
+  int planned_index = -1, old_index = -1;
+  for (int index = 0; index < version->count(); ++index) {
+    if (version->itemText(index).startsWith("Version 12 · Lookahead"))
+      planned_index = index;
+    if (version->itemText(index).startsWith("Version 2 ·"))
+      old_index = index;
+  }
+  if (planned_index < 0 || old_index < 0)
+    return false;
+  version->setCurrentIndex(planned_index);
+  if (!manifest->text().endsWith("game_telemetry-lookahead-12.db") || !panorama->text().endsWith("-lookahead-12.mp4") ||
+      run->currentData().toString() != "run-planned") {
+    std::cerr << "A planned generation was not explicitly selectable with its complete media binding\n";
     return false;
   }
   confirmed->setChecked(true);
-  version->setCurrentIndex(2);
+  version->setCurrentIndex(old_index);
   if (version->currentText().startsWith("Latest") || !manifest->text().endsWith("game_telemetry-2.db") ||
       !panorama->text().endsWith("-2.mp4") || run->currentData().toString() != "run-two" || confirmed->isChecked()) {
     std::cerr << "Selecting an old recording did not replace its complete media binding\n";
@@ -1103,8 +1118,7 @@ bool smoke() {
        {"Apply_To_Follower_Box", 0}});
   if (control_value(seeded, "Ignore_Largest_Count") != 1 ||
       !widget<QCheckBox>(seeded, "experimentOverride_Ignore_Largest_Count")->isChecked() ||
-      control_value(seeded, "Max_Speed_X_x10") != 3.5 ||
-      control_value(seeded, "Stop_Delay_Cooldown_Frames") != 90 ||
+      control_value(seeded, "Max_Speed_X_x10") != 3.5 || control_value(seeded, "Stop_Delay_Cooldown_Frames") != 90 ||
       control_value(seeded, "Oversized_Player_Percent") != 1234.567890123 ||
       !widget<QCheckBox>(seeded, "experimentFastBox")->isChecked() ||
       widget<QCheckBox>(seeded, "experimentFollowerBox")->isChecked())
@@ -1117,8 +1131,7 @@ bool smoke() {
   for (int tab : {1, 0}) {
     preview_tabs->setCurrentIndex(tab);
     for (const auto& [id, expected] : std::map<QString, double>{{"Ignore_Referees", 1}, {"Ignore_Goalies", 0}}) {
-      if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() ||
-          control_value(roles, id) != expected)
+      if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() || control_value(roles, id) != expected)
         return false;
     }
   }
@@ -1534,9 +1547,9 @@ bool rink_comparison(const QStringList& args) {
         return false;
       QString error;
       const QString sample = frame <= 8 ? QString("sample-%1").arg(frame)
-          : frame == last / 4         ? "1"
-          : frame == last / 2         ? "2"
-                                      : "3";
+          : frame == last / 4           ? "1"
+          : frame == last / 2           ? "2"
+                                        : "3";
       const QString name = QString("%1-%2").arg(view == native_view ? "baseline" : "rink", sample);
       const QString path = QDir(args[4]).filePath(name + ".png");
       if (!dialog.captureScreenshot(path, &error)) {
