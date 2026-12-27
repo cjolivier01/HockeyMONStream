@@ -28470,6 +28470,12 @@ int main(int argc, char** argv) {
         ? 0
         : 1;
   }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_MISSING_TRACKER_ONLY")) {
+    // The two games whose play-tracker file is gone, alone: one whose name the record no longer holds, and
+    // one a save generated. No pipeline is started, so a busy host's stop timings do not enter.
+    HStreamWindow window;
+    return test_preset_reload_with_missing_tracker() && test_preset_reload_with_missing_generated_tracker() ? 0 : 1;
+  }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAILURE_ONLY")) {
     HStreamWindow window;
     window.show();
