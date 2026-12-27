@@ -195,7 +195,9 @@ Json File(
       "File is not a bounded regular file: " + path.string());
   auto* checksum = g_checksum_new(G_CHECKSUM_SHA256);
   try {
-    std::array<guchar, 1024 * 1024> buffer;
+    // On Jetson an exception during inspection or cancellation can abort
+    // while unwinding a frame with a 1 MiB array. Keep the read size.
+    std::vector<guchar> buffer(1024 * 1024);
     int64_t total = 0;
     for (;;) {
       checkpoint();
