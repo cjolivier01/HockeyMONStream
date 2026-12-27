@@ -9,10 +9,10 @@
 // those members.
 //
 // Each case runs one of the functions that ask, with no pipeline that plays: the horizon, the progress
-// record, the outputs' observer, the initial seeks, the bound of a timed run and the creation of the
-// pipelines in PipelineApp.cpp; the positioning before and after preroll in configurator.cpp; and
-// create_pipeline() in deepstream_app.cpp, for sources that are the bin and its mux with no camera, with
-// the two handlers of that pipeline's bus and destroy_pipeline().
+// record, the outputs' observer, the initial seeks, the bound of a timed run, the creation of the
+// pipelines and the recreation of one in PipelineApp.cpp; the positioning before and after preroll in
+// configurator.cpp; and create_pipeline() in deepstream_app.cpp, for sources that are the bin and its mux
+// with no camera, with the two handlers of that pipeline's bus and destroy_pipeline().
 // The pipelines are made of the installed SDK's elements and never started; the cameras are stand-ins.
 #include <malloc.h>
 #include <unistd.h>
@@ -21,6 +21,7 @@
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -1233,6 +1234,77 @@ struct ApplicationSourcesCallersTestAccess {
     Check(app->perf_struct.num_instances == 1, "A stitched pipeline is not measured as one output");
     Destroy(app.get());
   }
+
+  // recreate_pipeline_impl: the graph that replaces a calibration's is positioned before preroll, and only
+  // then is the seam asked whether its sources were given positions. The start's seeks are armed by that
+  // answer, and a recreation whose seeks cannot be armed fails.
+  static void Recreation() {
+    auto app = std::make_shared<HmApp>("sources-pipelines", "", 0);
+    const auto loaded = app->load_config();
+    Check(loaded.ok(), "Cannot load a configuration: " + loaded.ToString());
+    app->defer_bus_watch = TRUE;
+    const NvDsSrcParentBin* sources = &app->pipeline.multi_src_bin;
+    const std::string arm = "Failed to arm replacement URI-playlist chapter seeks before preroll";
+    const std::string previews = "Failed to rebuild GPU preview branches";
+    PipelineApplication run;
+    // With a start, the positioning before preroll asks whether every source is a playlist, and it is
+    // that positioning which gives the sources the positions the arming's question is about.
+    run.start_time_ns_ = 2 * GST_SECOND;
+    // The function goes on to start the pipeline it made, and nothing is started here: a window is named
+    // and the stage has no context for it, so a recreation that gets past the arming ends where it rebuilds
+    // its previews, before it changes its pipeline's state.
+    run.ui_preview_window_ids_["camera"] = 1;
+    run.stage_app_contexts_[run.current_stage_] = {};
+    // What the recreation itself asked the seam: the case's own cleanup tells the sources of a teardown too.
+    std::vector<std::string> by_recreation;
+    const auto recreate = [&] {
+      bool changed = false;
+      const gboolean recreated = run.recreate_pipeline_impl(app.get(), true, false, 0, 0, &changed);
+      by_recreation = asked;
+      const bool made = app->pipeline.pipeline != nullptr;
+      const bool started = made && GST_STATE(app->pipeline.pipeline) != GST_STATE_NULL;
+      if (!app->pipeline_cleanup_complete)
+        destroy_pipeline_for_recreate(app.get());
+      Check(!recreated, "A recreation with no context for its window succeeded: " + output);
+      Check(changed, "A recreation that made its pipeline again did not say that the topology changed");
+      Check(made, "The recreation ended before it made its pipeline: " + output);
+      Check(!started, "The recreation changed its pipeline's state");
+      Check(about_another == 0, "The recreation asked about a bin that is not its pipeline's");
+    };
+
+    // The pipeline the recreation replaces.
+    Start(sources);
+    Check(Create(app.get()), "A pipeline without cameras was not made: " + output);
+    // Sources the seam says were given positions: the seeks are armed, which the bin refuses, since its own
+    // member says they were not, and the recreation ends there.
+    Start(sources);
+    side.offsets_configured = TRUE;
+    recreate();
+    Check(Has(arm), "The replacement's seeks were not armed for sources the seam says have positions: " + output);
+    Check(!Has(previews), "A recreation whose seeks could not be armed went on to its previews: " + output);
+    const auto positioned = std::find(by_recreation.begin(), by_recreation.end(), "AllPlaylists");
+    const auto armed = std::find(by_recreation.begin(), by_recreation.end(), "InitialOffsetsConfigured");
+    Check(
+        positioned != by_recreation.end() && armed != by_recreation.end() && positioned < armed,
+        "The recreation asked whether the sources were given positions before it positioned them: " +
+            Joined(by_recreation));
+    // The whole of it: the replaced pipeline's teardown, the new pipeline's making, the positioning's two
+    // questions, and the arming's one.
+    const std::vector<std::string> expected{
+        "TearDown", "ForgetMux", "Element", "Element", "ExactPair", "AllPlaylists", "InitialOffsetsConfigured"};
+    Check(
+        by_recreation == expected,
+        "The recreation asked " + Joined(by_recreation) + ", where " + Joined(expected) + " is expected");
+    // Sources without positions: nothing is armed, and the recreation goes on to its previews.
+    Start(sources);
+    recreate();
+    Check(!Has(arm), "The replacement's seeks were armed for sources without positions: " + output);
+    Check(Has(previews), "A recreation of sources without positions did not go on to its previews: " + output);
+    Check(
+        std::count(by_recreation.begin(), by_recreation.end(), "InitialOffsetsConfigured") == 1,
+        "The recreation of sources without positions did not ask once whether they were given any: " +
+            Joined(by_recreation));
+  }
 };
 
 int main() {
@@ -1281,6 +1353,7 @@ int main() {
   run("an error on the bus", Cases::Errors);
   run("destroy_pipeline()", Cases::Teardown);
   run("createPipelines", Cases::Pipelines);
+  run("the recreation", Cases::Recreation);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   // The cases rest on this program's definitions being the ones the application's library calls.
