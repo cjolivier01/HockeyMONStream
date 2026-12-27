@@ -1,9 +1,10 @@
-// What the sink bin asks of a file archive's hardware encoder, held without a GPU: the output-io-mode it gives
-// the encoder is this platform's, the import (5) on the Jetson and mmap (2) on x86-64 and ARM64/SBSA, where a
-// sink's configuration names no mode and where it names mmap, and a configuration that names the import gets
-// it on every platform. archive_converter_compute_test holds the table and this build's constant; this holds
-// that the factory's file branch gives that constant to the encoder it builds. What the mode does to a
-// picture needs the Jetson's encoder: program_4k_archive_gpu_test and program_h264_archive_gpu_test run it.
+// What the sink bin asks of a file archive's hardware encoder, held on a stand-in, with no encoder and no
+// pipeline started: the output-io-mode it gives the encoder is this platform's, the import (5) on the Jetson
+// and mmap (2) on x86-64 and ARM64/SBSA, where a sink's configuration names no mode and where it names mmap,
+// and a configuration that names the import gets it on every platform. archive_converter_compute_test holds
+// the table and this build's constant; this holds that the factory's file branch gives that constant to the
+// encoder it builds. What the mode does to a picture needs the Jetson's encoder: program_4k_archive_gpu_test
+// and program_h264_archive_gpu_test run it.
 //
 // One stand-in takes the SDK's factory names the file branch asks for, the converter's and the two hardware
 // encoders'. It carries the properties the branch sets, keeps the io mode it is given and passes nothing on.

@@ -125,16 +125,17 @@ archive gets on each platform, the table of the encoders' io mode
 installer sets the converter for both bit depths, VIC's bounds on each side of
 each, and the error the Jetson's build puts on the bus at the CAPS. It does
 not hold that the sink bin asks an encoder for that mode.
-`archive_encoder_io_mode_test` does, also without a GPU: one stand-in,
-registered under the converter's and the two hardware encoders' factory names,
-keeps the io mode it is given, and the test builds the Program master's branch
-from the factory for HEVC and for H.264, with a sink that names no mode, one
-that names `mmap` and one that names the import. The derived copies and the
-stitched archive get their mode from the same statement; they are not built
-there, because they ask the encoder's device for its sizes first. What the
-mode does to a picture is held only by the two manual Program archive tests
-below, which also read `output-io-mode` from every real encoder the factory
-built.
+`archive_encoder_io_mode_test` does, with no encoder and no pipeline started:
+one stand-in, registered under the converter's and the two hardware encoders'
+factory names, keeps the io mode it is given, and the test builds the Program
+master's branch from the factory for HEVC and for H.264, with a sink that
+names no mode, one that names `mmap` and one that names the import. The
+derived copies and the stitched archive get their mode from the same
+statement; they are not built there, because the factory asks the encoder's
+device for their sizes before it has built them, which needs the hardware.
+What the mode does to a picture is held only by the two manual Program archive
+tests below, which also read `output-io-mode` from every real encoder the
+factory built.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM
