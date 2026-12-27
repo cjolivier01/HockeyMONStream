@@ -7828,11 +7828,21 @@ and objects on x86-64 are of `d3be06e64` and `3abc05a0f`; `5b97cb17d`, built
 on top of that in the same root, has 9,442 of 9,444 outputs the same bytes,
 the two others being that test's object and program, and against the base
 the same lists of what differs, path for path. The ROCm outputs, command
-lines, kinds and test set are of `d3be06e64` and `3af4c25f4`. The objects
-compared were built on ripper; the programs that the sessions and the
-launches ran are the RTX 4090 host's builds of `d3be06e64` and `3abc05a0f`,
-`da7206a73daa` and `87eb1803631c` by the first twelve digits of their
-SHA-256.
+lines, kinds and test set are of `d3be06e64` and `3af4c25f4`. The branch
+then takes unit 18's documents by a merge and adds this unit's. At the first
+commit of those, `aa54ef7ba`, built on top in the same root on x86-64, 9,442
+of 9,444 outputs are the bytes of `5b97cb17d`'s, the two others being
+`SeekCallersTest.o`, `seek_callers_test`, which `3af4c25f4` changed; against
+the base the lists of what differs are the ones at `3abc05a0f`, path for
+path, and the 2,632 command lines both have are identical. Under ROCm 8,779
+of its 8,782 outputs are the base's bytes there too, the 2,210 command lines
+are identical, and 384 of 465 tests pass with the rest skipped as
+NVIDIA-only, no test with another status than at the base. So the documents
+change no output; what the branch adds after that commit is documents. The
+objects compared were built on ripper; the programs that the sessions and
+the launches ran are the RTX 4090 host's builds of `d3be06e64` and
+`3abc05a0f`, `da7206a73daa` and `87eb1803631c` by the first twelve digits of
+their SHA-256.
 
 - **The outputs**, each side built from nothing in one output root: on
   x86-64 9,348 of the base's 9,428 are the same bytes at the head; 80
@@ -7955,7 +7965,10 @@ SHA-256.
   the functions that configure and initialise a launch and from the
   commands' parsing, and the application's own run at start-up, at a stage's
   change, at a browser's rotation command and at the Pipeline tab's
-  commands.
+  commands. As shipped, with line numbers as they are, the application's
+  program differs by symbol in the same functions and in 1 more,
+  `recreate_pipeline_impl`, in nothing but the lines its messages name,
+  which are six less: it runs when a whole pipeline is made again.
 - **The CUDA suite** on the RTX 4090's host: the base's run is unit 18's own
   of the same commit: 463 tests, 454 pass, 1 fails,
   `managed_publication_test`, and 8 are skipped. At `3abc05a0f`: 465 tests,
@@ -8014,36 +8027,69 @@ SHA-256.
   s, -0.005 s, 13 and 14. The seeks of the session `seek`, read the same way
   but without readings of the device around each recording: 0.506 s and
   0.508 s to `sources-ready` over 40 pairs, 1.770 s and 1.774 s to the
-  answer over 50. Still to run when this was written: twenty seeks a launch
-  across the recording (around each chapter's end, into the last second, to
-  the end and past it, back to zero), two rounds; and one seek a launch with
-  sound, at normal speed, with the graphs kept before and after, the second
-  seek that makes the whole pipeline again, seeks back to back and a seek
-  past the end. One launch of the head did not answer a seek. Its first seek
-  went through the nine steps (`sources-stop`, `sources-create`,
-  `sources-ready` after 310 ms, `HSTREAM_SEEK_RECREATION status=published`);
-  the playlist then positioned its first source, and the second source's two
-  lines never came: no answer within 120 s, the interrupt did not end the
-  run, and the driver killed it. Where it stopped is after the steps have
-  returned, in `seek_uri_playlist_initial_positions` of
-  `deepstream_source_bin.cpp`, which the main thread runs and this unit does
-  not touch, and the seek's own functions are the base's instructions but
-  for the calls. That is reasoning and not a reproduction. The same first
-  seek, sent again in 27 launches a side in turn, was answered in every one.
-  Of everything this unit sent on the device when this was written, the base
-  answered 104 of 104 seeks and the head 84 of 85; the session recordings
-  the other cut units keep of that host hold 603 seeks, each answered. So it
-  is not explained: nothing ties it to this unit's lines, and nothing shows
-  it at the base. Every scripted launch since keeps every thread's stack
-  where a wait times out.
-- **The failure paths.** Still to run on the device when this was written:
-  the application's two hooks (a failure after the removal and one after the
-  creation), its two delays with the deadline, and the playlist's fence
-  hook, each at base and head. The tests hold what a failed step does:
-  `seek_callers_test` fails each of the seven steps that can fail and finds
-  the seek ended there, no later step called and the record released, and
-  `seek_steps_test` makes each step of NVIDIA's side fail and finds nothing
-  done after the failure.
+  answer over 50. *One seek a launch* in other conditions, a launch a side:
+  with sound, the seek answers `ok position_ns=20000000000` and lands as at
+  the base; the second seek, which makes the whole pipeline again where
+  sound is read from a file of its own, the same; two seeks back to back, of
+  which the second is refused with `rejected reason=seek-in-progress` at
+  both; a seek past the end, put into the last second, `ok
+  position_ns=5186457837505` at both. In each of the 11 cases the whole
+  output holds the same lines at both sides. A seek at normal speed was not
+  run: the application refuses normal speed under a render sink without a
+  window, in the same words at both sides. *The graph*, kept by GStreamer at
+  one launch a side with sound: after the seek the two sides' graphs are
+  equal as sets of lines, 1,997 lines, 78 elements and 204 links, the pads
+  included; around the seek each side has the same number of elements before
+  and after, the sources' own elements gone and come under the next names,
+  and a source's sound pads are there again. Before the seek the two sides'
+  graphs differ in 4 lines of 1,997: one source's converter and three links,
+  negotiated in one dump and not yet in the other. A second launch a side,
+  to show that those lines come and go between two launches of one program,
+  was still to run. Still to run when this was written: twenty seeks a
+  launch across the recording (around each chapter's end, into the last
+  second, to the end and past it, back to zero), two rounds, for the times.
+  One launch of the head did not answer a seek. Its first seek went through
+  the nine steps (`sources-stop`, `sources-create`, `sources-ready` after
+  310 ms, `HSTREAM_SEEK_RECREATION status=published`); the playlist then
+  positioned its first source, and the second source's two lines never came:
+  no answer within 120 s, the interrupt did not end the run, and the driver
+  killed it. Where it stopped is after the steps have returned, in
+  `seek_uri_playlist_initial_positions` of `deepstream_source_bin.cpp`,
+  which the main thread runs and this unit does not touch, and the seek's
+  own functions are the base's instructions but for the calls. That is
+  reasoning and not a reproduction. The same first seek, sent again in 27
+  launches a side in turn, was answered in every one. Of everything this
+  unit sent on the device when this was written, the base answered 117 of
+  117 seeks and the head 97 of 98; the session recordings the other cut
+  units keep of that host hold 603 seeks, each answered. So it is not
+  explained: nothing ties it to this unit's lines, and nothing shows it at
+  the base. Every scripted launch since keeps every thread's stack where a
+  wait times out.
+- **The failure paths.** One seek a launch with a hook's variable set, the
+  base's program and the head's in turn; in each the driver's steps held at
+  both sides, the application's whole output holds the same lines once what
+  differs from run to run is replaced, no process was left and the game was
+  left unclaimed. *A failure after the removal*
+  (`HM_TEST_PIPELINE_RECREATE_FAIL_AFTER_DESTROY`):
+  `HSTREAM_PIPELINE_RECREATE status=injected-failure phase=after-destroy`,
+  then the answer `failed reason=pipeline-recreate-failed`, `App run
+  failed`, and the process ends with status 13, as at the base (13). *A
+  failure after the creation*
+  (`HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE`): `phase=during-create`,
+  the same answer, status 13 at both. *The deadline*
+  (`HM_TEST_RUNTIME_SEEK_TIMEOUT_MS` with the two delays past it): the
+  answer `failed reason=pipeline-recreate-timeout` at both, then
+  `HSTREAM_SEEK_RECOVERY status=ready` once the replacement plays, and the
+  run goes on to its end with status 0. *The two delays alone*: the seek
+  answers `ok position_ns=20000000000` at both. *The playlist's fence hook*
+  (`HM_TEST_RUNTIME_SEEK_INJECT_REPLACEMENT_PLAYLIST_CALLBACK`):
+  `HSTREAM_URI_PLAYLIST_CALLBACK status=replacement-fenced
+  action=replacement-switch source=0` at both, and the seek answers `ok
+  position_ns=20000000000`. The fence that does not hold, and a failure of
+  each of the other steps, are the tests': `seek_steps_test` makes the fence
+  fail over the builder's own bin, and `seek_callers_test` fails each of the
+  seven steps that can fail and finds the seek ended there, no later step
+  called and the record released.
 - **The reference run**, both profiles, the two programs in turn: still to
   run when this was written, three clean pairs a profile. It is this
   change's performance measure, with the seek's times above; the Jetson's
