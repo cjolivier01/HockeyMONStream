@@ -46,6 +46,16 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   attempt that ends on a result proving its task stopped, and the experiment workflow graph prints
   it for a succeeded, failed or unavailable stage. It is for display and never
   decides adoption or cleanup. See `docs/distributed-workflows.md`.
+  A storage pass (`max_bytes`) is taken in slices of the session loop, one
+  polling interval of work an iteration, and checks no deadline or lease
+  itself: the loop's check is the only one, and a pass adds one slice between
+  two of them. Keep any walk of the workspace out of a single call: on NFS a
+  pass that ran to its end, reading the lease at every entry, held three
+  quarters of a run and no command was looked for meanwhile.
+  The pass asks for everything a stat holds: on NFS that also writes out
+  what a task wrote, once a pass, and a managed run's pipeline log is read on
+  another computer on the strength of it. Do not narrow the question before
+  that log is written synchronously, and do not open the files a pass counts.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record
