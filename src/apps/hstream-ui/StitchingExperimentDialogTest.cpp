@@ -15,6 +15,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -34,6 +35,7 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
+#include <QtCore/QUuid>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPixmap>
@@ -3437,21 +3439,9 @@ int owned_preview_child(const QString& game) {
 }
 #endif
 
-void exercise_completed_workflow_preview(const QString& game, const QString& root) {
-  const QString working = root + "/workflow-preview-fixture";
-  const QString screenshots = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR");
-  require(screenshots.isEmpty() || QDir().mkpath(screenshots), "Cannot prepare preview ownership screenshots");
-  require(QDir().mkpath(working + "/scripts"), "Cannot create workflow preview fixture");
-  write(working + "/scripts/hstream-workflow", "#!/bin/sh\necho '{\"profiles\":[]}'\n");
-  require(
-      QFile::setPermissions(
-          working + "/scripts/hstream-workflow", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
-      "Cannot isolate the initial workflow profile request");
-  auto main_config = YAML::Load(read(game + "/_hockeymon/config.yaml").toStdString());
-  main_config["workflow"]["registry"] = working.toStdString();
-  main_config["workflow"]["poll_interval_ms"] = 100;
-  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(main_config)));
-  const QString fixtures = working + "/artifacts";
+// What a solve leaves in a candidate's private game for a selection to publish: an 8 by 8 panorama of
+// two cameras with valid maps, seam, project and canvas provenance. Returns the directory.
+QString promotable_artifacts(const QString& fixtures) {
   require(QDir().mkpath(fixtures), "Cannot create promotable preview artifacts");
   cv::Mat map_x(8, 8, CV_16UC1), map_y(8, 8, CV_16UC1);
   for (int row = 0; row < 8; ++row)
@@ -3488,6 +3478,207 @@ void exercise_completed_workflow_preview(const QString& game, const QString& roo
       fixtures + "/stitching_canvas_provenance",
       "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=8\nsource-canvas-height=8\n"
       "canvas-width=8\ncanvas-height=8\nmax-output-width-applied=0\nmax-canvas-dimension-applied=0\n");
+  return fixtures;
+}
+
+// Use selected, pressed in the dialog, on candidates made before and after the game's operator saved
+// another Reference frame. The game keeps the record the desktop's saves write. This program has no
+// main window, so the saves here are written by the test, through the routine the window's saves call.
+// The runner is the stand-in of the default run, or the real one for --gpu-late-selection, which
+// solves and publishes real calibrations.
+void exercise_selection_after_saved_changes(
+    const QString& game,
+    const QString& runner,
+    const QString& working,
+    const QString& pipeline_config,
+    const QProcessEnvironment& environment,
+    int timeout_ms) {
+  const QString config_path = game + "/_hockeymon/config.yaml";
+  const QString sentence = "The selected calibration belongs to different inputs or geometry";
+  // The operator's settings. Every save below is these with a Reference frame: a selection writes the
+  // selected candidate's frame policy into the game's settings, and an operator who saves the earlier
+  // settings again puts those controls back too.
+  const YAML::Node settings = YAML::Load(read(config_path).toStdString());
+  // What the desktop's save writes for a changed calibration input: the value, the record of the
+  // inputs as saved, and a calibration that owes a Play.
+  const auto save = [&](const char* reference) {
+    YAML::Node config = YAML::Clone(settings);
+    config["stitching"]["stitch_frame_time"] = reference;
+    hm::stitching::RecordSavedStitchingCalibrationInputs(config);
+    YAML::Node calibration = config["hstream_ui"]["stitching_calibration"];
+    calibration["status"] = "pending";
+    calibration["rink_mask_status"] = "pending";
+    calibration["stale_from"] = "input";
+    calibration["artifacts_invalidated"] = false;
+    calibration["invalidation_id"] = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+    write(config_path, QByteArray::fromStdString(YAML::Dump(config)) + "\n");
+  };
+  const auto saved = [&] { return YAML::Load(read(config_path).toStdString()); };
+  const auto reference = [&] { return saved()["stitching"]["stitch_frame_time"].as<std::string>(""); };
+  const auto points_of = [&] { return saved()["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0); };
+  const auto complete = [&] {
+    return saved()["hstream_ui"]["stitching_calibration"]["status"].as<std::string>("") == "complete";
+  };
+  const auto record = [&] { return YAML::Dump(hm::stitching::RecordedStitchingCalibrationInputs(saved())); };
+  // The published calibration's identity, empty while the game has none.
+  const auto generation = [&] {
+    QFile file(game + "/_hockeymon/" + hm::stitching::kStitchGenerationArtifact);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+  };
+  // Candidates of these budgets, added in a dialog opened as the main window opens it with that
+  // Reference frame displayed, then solved. `start` is their own first frame; empty leaves the field.
+  const auto solve = [&](const char* displayed, const QString& points, const QString& frames, const QString& start) {
+    StitchingExperimentDialog dialog(game, runner, working, pipeline_config, environment, 100, 1, displayed);
+    dialog.show();
+    widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->setText(points);
+    widget<QLineEdit>(dialog, "stitchExperimentFrameCounts")->setText(frames);
+    // Ordinary candidates: a count above one would otherwise add a baseline and a player search.
+    widget<QCheckBox>(dialog, "stitchExperimentPreferPlayerFrames")->setChecked(false);
+    if (!start.isEmpty())
+      widget<QLineEdit>(dialog, "stitchExperimentStartFrames")->setText(start);
+    auto* rows = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+    const int before = rows->rowCount();
+    add_options(dialog);
+    const int added = rows->rowCount() - before;
+    auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+    if (added != points.count(',') + 1)
+      std::cerr << "Add answered: " << status->text().toStdString() << '\n';
+    require(added == points.count(',') + 1, "Add did not queue one candidate for each budget");
+    widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch complete."); }, timeout_ms),
+        "The candidates did not complete");
+    for (int row = before; row < rows->rowCount(); ++row) {
+      if (rows->item(row, 5)->text() != "Ready")
+        std::cerr << rows->item(row, 0)->text().toStdString() << ": " << rows->item(row, 5)->text().toStdString()
+                  << '\n'
+                  << widget<QPlainTextEdit>(dialog, "stitchExperimentLog")->toPlainText().right(4000).toStdString()
+                  << '\n';
+      require(rows->item(row, 5)->text() == "Ready", "A candidate did not solve");
+    }
+  };
+  struct Outcome {
+    bool selected{false};
+    QString status;
+    QString log;
+  };
+  // Opens the dialog as the main window does, highlights the candidate made with that budget and presses
+  // Use selected. A candidate is found by its budget: its number in the list is given anew at each open,
+  // after the main calibration's when the game has a completed one.
+  const auto use = [&](const char* displayed, const QString& points) {
+    Outcome outcome;
+    StitchingExperimentDialog dialog(
+        game, runner, working, pipeline_config, environment, 100, 1, displayed, nullptr, [&] {
+          outcome.selected = true;
+        });
+    dialog.show();
+    auto* rows = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+    int row = -1;
+    for (int index = 0; index < rows->rowCount(); ++index)
+      if (rows->item(index, 0)->text() != "Main calibration" && rows->item(index, 1)->text() == points)
+        row = index;
+    require(row >= 0, "A retained candidate is missing from the reopened dialog");
+    rows->selectRow(row);
+    auto* apply = widget<QPushButton>(dialog, "applyStitchExperimentButton");
+    auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+    require(
+        wait_until([&] { return apply->isEnabled(); }, 10000), "Use selected was not offered for a ready candidate");
+    require(rows->currentRow() == row, "The highlighted candidate changed before Use selected was pressed");
+    apply->click();
+    require(
+        wait_until(
+            [&] {
+              return outcome.selected ? !dialog.isVisible()
+                                      : apply->isEnabled() && !status->text().startsWith("Publishing");
+            },
+            timeout_ms),
+        "Use selected neither published nor answered");
+    outcome.status = status->text();
+    outcome.log = widget<QPlainTextEdit>(dialog, "stitchExperimentLog")->toPlainText();
+    require(outcome.selected != dialog.isVisible(), "A selection closes the dialog and a refusal leaves it open");
+    std::cout << "Use selected on the candidate of " << points.toStdString() << " points, the game's saved record "
+              << "holding Reference frame "
+              << hm::stitching::RecordedStitchingCalibrationInputs(saved())["stitching"]["stitch_frame_time"]
+                     .as<std::string>("")
+              << ": " << (outcome.selected ? "selected" : "refused, \"" + outcome.status.toStdString() + "\"")
+              << std::endl;
+    return outcome;
+  };
+  const auto refused = [&](const Outcome& outcome) {
+    return !outcome.selected && outcome.status == sentence &&
+        outcome.log.contains("Candidate publication failed: FAILED_PRECONDITION: " + sentence);
+  };
+
+  // Two candidates under the operator's settings, with a first frame of their own.
+  save("00:00:01");
+  const std::string first_record = record();
+  solve("00:00:01", "100,150", "1", "00:00:09");
+  // The operator saves another Reference frame after the candidates were made.
+  save("00:00:02");
+  const std::string second_record = record();
+  require(first_record != second_record, "A saved Reference frame must change the game's record");
+  QByteArray kept = read(config_path);
+  require(
+      refused(use("00:00:02", "100")) && read(config_path) == kept && generation().isEmpty(),
+      "A candidate made before a saved change must be refused in the one sentence, and nothing written");
+  // A calibration made with the newer Reference frame completes: a candidate made under it is selected.
+  solve("00:00:02", "120", "2", "");
+  require(
+      use("00:00:02", "120").selected && complete() && points_of() == 120 && reference() == "00:00:02" &&
+          record() == second_record && !generation().isEmpty(),
+      "A candidate made under the newer settings must be selected, and the record left as the operator saved it");
+  kept = read(config_path);
+  const QByteArray published = generation();
+  require(
+      refused(use("00:00:02", "150")) && read(config_path) == kept && generation() == published,
+      "A completed calibration with the newer settings must not be replaced by an older candidate");
+  // The earlier settings saved again: the first candidate, then the second. Each selection writes the
+  // candidate's own first frame into the game's settings and leaves the record.
+  save("00:00:01");
+  require(record() == first_record, "The settings saved again must give the record the candidates carry");
+  require(
+      use("00:00:01", "100").selected && complete() && points_of() == 100 && reference() == "00:00:09" &&
+          record() == first_record,
+      "The settings saved back must select a candidate made under them, with its own first frame");
+  require(
+      use("00:00:09", "150").selected && complete() && points_of() == 150 && reference() == "00:00:09" &&
+          record() == first_record,
+      "A second candidate made under the same saved settings must be selected after the first");
+  kept = read(config_path);
+  require(
+      refused(use("00:00:09", "120")) && read(config_path) == kept,
+      "A candidate made under settings saved in between must be refused");
+}
+
+// The same with a runner that copies a solved calibration's files into the candidate.
+void exercise_selection_after_saved_changes(const QString& game, const QString& root) {
+  const QString working = root + "/late-selection-fixture";
+  const QString fixtures = promotable_artifacts(working + "/artifacts");
+  const QString runner = working + "/runner";
+  write(runner, "#!/bin/sh\ncp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare the completing runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HSTREAM_TEST_ARTIFACTS", fixtures);
+  exercise_selection_after_saved_changes(game, runner, working, game + "/_hockeymon/config.yaml", environment, 10000);
+}
+
+void exercise_completed_workflow_preview(const QString& game, const QString& root) {
+  const QString working = root + "/workflow-preview-fixture";
+  const QString screenshots = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR");
+  require(screenshots.isEmpty() || QDir().mkpath(screenshots), "Cannot prepare preview ownership screenshots");
+  require(QDir().mkpath(working + "/scripts"), "Cannot create workflow preview fixture");
+  write(working + "/scripts/hstream-workflow", "#!/bin/sh\necho '{\"profiles\":[]}'\n");
+  require(
+      QFile::setPermissions(
+          working + "/scripts/hstream-workflow", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot isolate the initial workflow profile request");
+  auto main_config = YAML::Load(read(game + "/_hockeymon/config.yaml").toStdString());
+  main_config["workflow"]["registry"] = working.toStdString();
+  main_config["workflow"]["poll_interval_ms"] = 100;
+  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(main_config)));
+  const QString fixtures = promotable_artifacts(working + "/artifacts");
   const QString started = working + "/started";
   const QString release = working + "/release";
   const QString runner = working + "/runner";
@@ -5969,6 +6160,22 @@ int main(int argc, char** argv) {
       return 0;
     }
     // Real mode requires a disposable game copy: explicit selection changes it.
+    if (argc == 4 && QString(argv[1]) == "--gpu-late-selection") {
+      const QString repo = QString::fromLocal8Bit(argv[3]);
+      QTemporaryDir experiment_cache;
+      require(experiment_cache.isValid(), "Cannot create isolated experiment output for test");
+      auto environment = QProcessEnvironment::systemEnvironment();
+      environment.insert("HM_OUTPUT_WORK_DIR", experiment_cache.path());
+      exercise_selection_after_saved_changes(
+          QString::fromLocal8Bit(argv[2]),
+          repo + "/bazel-bin/src/apps/hstream-cli/hstream-cli",
+          repo,
+          repo + "/configs/ds_hockey_app_config.yaml",
+          environment,
+          900000);
+      std::cout << "Stitching selection after saved changes passed\n";
+      return 0;
+    }
     if (argc == 5 &&
         (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke" ||
          QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery" ||
@@ -6010,6 +6217,11 @@ int main(int argc, char** argv) {
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_PREVIEW_OWNERSHIP_ONLY") != 0) {
         exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
         std::cout << "Stitching workflow preview admission and promotion checks passed\n";
+        return 0;
+      }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_LATE_SELECTION_ONLY") != 0) {
+        exercise_selection_after_saved_changes(make_game("late-selection"), fixture.path());
+        std::cout << "Stitching selection after saved changes passed\n";
         return 0;
       }
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_LAYOUT_ONLY") != 0) {
@@ -6133,6 +6345,7 @@ int main(int argc, char** argv) {
       exercise_match_save_retry(make_game("match-save-retry"), fixture.path());
       exercise_preview_and_promotion_failure(make_game("promotion"), fixture.path());
       exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
+      exercise_selection_after_saved_changes(make_game("late-selection"), fixture.path());
       exercise_workflow_frame_selection(make_game("workflow-selection"), fixture.path());
       exercise_blend_preview(make_game("blend-preview"), fixture.path());
       exercise_line_command_stop(make_game("line-command-stop"), fixture.path());

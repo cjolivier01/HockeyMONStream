@@ -9,6 +9,7 @@
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 
 #include <opencv2/imgcodecs.hpp>
 #include <sys/syscall.h>
@@ -1251,7 +1252,12 @@ bool inherited_camera_handoff(const fs::path& root, bool saved_offsets = false) 
     return false;
   const auto rejected = promote();
   if (!expect(
-          !rejected.ok() && absl::IsAborted(rejected.status()), "promotion must not rewrite a different camera input"))
+          !rejected.ok() && absl::IsAborted(rejected.status()),
+          "promotion must not rewrite a different camera input") ||
+      !expect(
+          rejected.status().message().rfind(kStitchingExperimentBelongsElsewhere, 0) == 0 &&
+              rejected.status().message().find("camera input differs") != std::string::npos,
+          "other recordings must be refused in the one sentence, with what differs after it"))
     return false;
 
   YAML::Node ordinary = YAML::Clone(frozen);
@@ -1276,6 +1282,10 @@ bool inherited_camera_handoff(const fs::path& root, bool saved_offsets = false) 
   parent_videos["right"] = left_playlist;
   reversed_parent["hstream_ui"].remove("video_roles");
   auto reoriented = YAML::Clone(ordinary);
+  // This hand-written candidate stands for the ones solved under each game state it is selected into
+  // below. It carries no record of the calibration inputs it was made under, as a candidate made by an
+  // earlier build: the record of the fixture game it was copied from would refuse it in those games.
+  reoriented["hstream_ui"].remove("saved_calibration_inputs");
   StitchInputCameras input_cameras{{"cam1/left.mp4", {108, 70, {}}}, {"cam2/right.mp4", {108, 70, {}}}};
   for (auto& [name, camera] : input_cameras)
     camera.flip.horizontal = true;
@@ -1382,6 +1392,322 @@ bool inherited_camera_handoff(const fs::path& root, bool saved_offsets = false) 
           candidate->game_directory / "ordinary.yaml", game / "_hockeymon/config.yaml")
           .ok(),
       "ordinary artifact promotion must not require available media");
+}
+
+// Use selected takes a candidate made under the calibration settings the game's operator last saved, and
+// no other: selection writes the candidate's own frame policy over those settings.
+bool selection_after_saved_changes(const fs::path& root) {
+  using namespace hm::stitching;
+  const fs::path game = root / "late-game";
+  const fs::path experiments = root / "late-experiments";
+  const fs::path config_path = game / "_hockeymon/config.yaml";
+  const std::string saved =
+      "game:\n"
+      "  videos:\n"
+      "    left: [left.mp4]\n"
+      "    right: [right.mp4]\n"
+      "stitching:\n"
+      "  mapping_backend: nona\n"
+      "  projection: general-panini\n"
+      "  calibration_frame_count: 2\n"
+      "  sync_method: audio\n"
+      "  canvas_renderer: native\n"
+      "hstream_ui:\n"
+      "  stitching_calibration: {control_points: 100}\n";
+  if (!write(game / "left.mp4", "left") || !write(game / "right.mp4", "right") || !write(config_path, saved))
+    return false;
+  const auto select = [&](const fs::path& candidate_config) {
+    return BuildStitchingExperimentSelectionConfig(candidate_config, config_path);
+  };
+  const auto candidate_config = [](const StitchingExperimentWorkspace& candidate) {
+    return candidate.game_directory / "_hockeymon/config.yaml";
+  };
+  // Refused in the one sentence, and by nothing else.
+  const auto refused = [](const absl::StatusOr<std::string>& selected) {
+    return !selected.ok() && absl::IsFailedPrecondition(selected.status()) &&
+        selected.status().message() == kStitchingExperimentBelongsElsewhere;
+  };
+  // What the desktop's save writes beside a changed calibration input: the calibration owes a Play.
+  const auto owed = [](YAML::Node config) {
+    YAML::Node calibration = config["hstream_ui"]["stitching_calibration"];
+    calibration["status"] = "pending";
+    calibration["rink_mask_status"] = "pending";
+    calibration["stale_from"] = "input";
+    calibration["artifacts_invalidated"] = false;
+    calibration["invalidation_id"] = "a-saved-change";
+    return config;
+  };
+  const auto completed = [](YAML::Node config) {
+    YAML::Node calibration = config["hstream_ui"]["stitching_calibration"];
+    calibration["status"] = "complete";
+    calibration.remove("stale_from");
+    calibration.remove("artifacts_invalidated");
+    return config;
+  };
+
+  // A game that keeps no record yet, as one saved by an earlier build: the candidate records its inputs
+  // as they are, and they are compared while a calibration is owed for them.
+  const auto first = CreateStitchingExperimentWorkspace(game, experiments, {100, 2, "00:00:00", std::nullopt}, 1);
+  if (!expect(first.ok(), "a candidate of the fixture game must be made"))
+    return false;
+  const YAML::Node frozen = YAML::LoadFile(candidate_config(*first).string());
+  if (!expect(
+          RecordedStitchingCalibrationInputs(frozen).IsDefined() &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(frozen), SavedStitchingCalibrationInputs(YAML::Load(saved))),
+          "a candidate made from a game without the record must carry the game's inputs as they were") ||
+      !expect(select(candidate_config(*first)).ok(), "a candidate of the unchanged game must be selected"))
+    return false;
+  YAML::Node later_reference = YAML::Load(saved);
+  later_reference["stitching"]["stitch_frame_time"] = "00:00:02";
+  if (!write(config_path, YAML::Dump(owed(YAML::Clone(later_reference)))) ||
+      !expect(
+          refused(select(candidate_config(*first))),
+          "a Reference frame saved after the candidate was made must refuse it while its calibration is owed"))
+    return false;
+  // A setting that is no calibration input, and a review's decisions, defeat nothing.
+  YAML::Node other_settings = owed(YAML::Load(saved));
+  other_settings["stitching"]["canvas_renderer"] = "hugin";
+  other_settings["stitching"]["blend_mode"] = "alpha";
+  other_settings["stitching"]["projection_framing"]["auto_crop"] = true;
+  other_settings["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -1.5, 0.5]");
+  other_settings["video_out"]["tone"]["exposure"] = 0.6;
+  if (!write(config_path, YAML::Dump(other_settings)) ||
+      !expect(
+          select(candidate_config(*first)).ok(),
+          "a saved renderer, blend, tone or review decision must not refuse a candidate") ||
+      !write(config_path, YAML::Dump(owed(YAML::Load(saved)))) ||
+      !expect(select(candidate_config(*first)).ok(), "the earlier Reference frame saved back must select again"))
+    return false;
+  // Without the record nothing tells the operator's saved value from a selected candidate's once a
+  // calibration has completed, and such a game is selected into as before.
+  if (!write(config_path, YAML::Dump(completed(YAML::Clone(later_reference)))) ||
+      !expect(
+          select(candidate_config(*first)).ok(),
+          "a game that keeps no record must be compared only while a calibration is owed"))
+    return false;
+
+  // The first selection into a game without the record gives it one: its own inputs as its settings
+  // held them before the selection, which are this candidate's record. The settings then hold the
+  // candidate's frame policy, and a second candidate made under the same settings, or the first again,
+  // must still be selected when a review's decision or Clean Stitching leaves the calibration owed.
+  if (!write(config_path, saved))
+    return false;
+  const auto second = CreateStitchingExperimentWorkspace(game, experiments, {150, 2, "00:00:09", std::nullopt}, 5);
+  const auto taken = select(candidate_config(*first));
+  if (!expect(second.ok() && taken.ok(), "two candidates of the game without the record must be made and one selected"))
+    return false;
+  const YAML::Node game_after_first = YAML::Load(*taken);
+  if (!expect(
+          SameStitchingCalibrationInputs(
+              RecordedStitchingCalibrationInputs(game_after_first),
+              SavedStitchingCalibrationInputs(YAML::Load(saved))) &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(game_after_first), RecordedStitchingCalibrationInputs(frozen)) &&
+              !SameStitchingCalibrationInputs(
+                  SavedStitchingCalibrationInputs(game_after_first), RecordedStitchingCalibrationInputs(frozen)),
+          "a game without the record must take its own inputs as they were before the selection, not the "
+          "candidate's frame policy"))
+    return false;
+  YAML::Node reviewed_after_first = owed(YAML::Load(*taken));
+  reviewed_after_first["hstream_ui"]["stitching_calibration"]["stale_from"] = "view";
+  reviewed_after_first["stitching"]["projection_framing"]["auto_crop"] = true;
+  YAML::Node cleaned_after_first = YAML::Load(*taken);
+  cleaned_after_first["hstream_ui"].remove("stitching_calibration");
+  for (const auto& [later, message] :
+       {std::pair<YAML::Node, const char*>{
+            reviewed_after_first,
+            "after a first selection into a game without the record, a review's decision must refuse neither a "
+            "second candidate nor the first again"},
+        {cleaned_after_first,
+         "after a first selection into a game without the record, Clean Stitching must refuse neither a second "
+         "candidate nor the first again"}}) {
+    if (!write(config_path, YAML::Dump(later)) ||
+        !expect(select(candidate_config(*second)).ok() && select(candidate_config(*first)).ok(), message))
+      return false;
+  }
+  // Stream Studio's job promotes into a document its service staged, and writes no record into it: the
+  // same selection without the record is the same document without that key.
+  if (!write(config_path, saved))
+    return false;
+  const auto staged =
+      BuildStitchingExperimentSelectionConfig(candidate_config(*first), config_path, std::nullopt, false);
+  YAML::Node taken_without_record = YAML::Load(*taken);
+  taken_without_record["hstream_ui"].remove("saved_calibration_inputs");
+  if (!expect(
+          staged.ok() && !RecordedStitchingCalibrationInputs(YAML::Load(*staged)).IsDefined() &&
+              YAML::Dump(YAML::Load(*staged)) == YAML::Dump(taken_without_record),
+          "a selection asked to record nothing must leave a game without the record without one, and write "
+          "nothing else differently"))
+    return false;
+
+  // The first candidate selected can carry no record: one made by an earlier build, or a copy of the Main
+  // calibration's row of such a game. The game takes its own inputs all the same, so that a candidate made
+  // before that selection, and one made after it, answer to the same inputs, owed or complete.
+  YAML::Node unrecorded_first = YAML::LoadFile(candidate_config(*first).string());
+  unrecorded_first["hstream_ui"].remove("saved_calibration_inputs");
+  const fs::path earlier_first = first->game_directory / "_hockeymon/earlier-build.yaml";
+  if (!write(earlier_first, YAML::Dump(unrecorded_first)))
+    return false;
+  const auto after_earlier = select(earlier_first);
+  if (!expect(
+          after_earlier.ok() &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(YAML::Load(*after_earlier)),
+                  SavedStitchingCalibrationInputs(YAML::Load(saved))),
+          "a game without the record must take its own inputs from the selection of a candidate that carries "
+          "none") ||
+      !write(config_path, *after_earlier))
+    return false;
+  const auto after_it = CreateStitchingExperimentWorkspace(game, experiments, {120, 2, "00:00:05", std::nullopt}, 7);
+  if (!expect(
+          after_it.ok() &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(YAML::LoadFile(candidate_config(*after_it).string())),
+                  SavedStitchingCalibrationInputs(YAML::Load(saved))),
+          "a candidate made after such a selection must carry the game's inputs, not the selected candidate's "
+          "frame policy"))
+    return false;
+  const auto after_later = select(candidate_config(*after_it));
+  if (!expect(after_later.ok(), "a candidate made after such a selection must be selected") ||
+      !write(config_path, *after_later) ||
+      !expect(
+          select(candidate_config(*second)).ok(),
+          "a candidate made before the selection of one without the record must still be selected after a later "
+          "candidate was, with the calibration complete"))
+    return false;
+  YAML::Node reviewed_after_later = owed(YAML::Load(*after_later));
+  reviewed_after_later["hstream_ui"]["stitching_calibration"]["stale_from"] = "view";
+  if (!write(config_path, YAML::Dump(reviewed_after_later)) ||
+      !expect(
+          select(candidate_config(*second)).ok() && select(candidate_config(*after_it)).ok(),
+          "a candidate made before the selection of one without the record must still be selected after a later "
+          "candidate was, with the calibration owed"))
+    return false;
+
+  // A game whose settings changed with no record written, by another build or by hand, after a candidate
+  // was made, and whose calibration completed: that candidate is selected as before, and the game takes its
+  // own inputs, the newer ones, not the candidate's older record. A candidate made under the newer settings
+  // is selected after it, and the older one is refused from then on.
+  if (!write(config_path, YAML::Dump(completed(YAML::Clone(later_reference)))))
+    return false;
+  const auto newer = CreateStitchingExperimentWorkspace(game, experiments, {110, 2, "00:00:03", std::nullopt}, 8);
+  const auto over_newer = select(candidate_config(*first));
+  if (!expect(
+          newer.ok() && over_newer.ok() &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(YAML::Load(*over_newer)),
+                  SavedStitchingCalibrationInputs(later_reference)) &&
+              !SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(YAML::Load(*over_newer)),
+                  RecordedStitchingCalibrationInputs(frozen)),
+          "a game without the record must take its own inputs, not the older ones of the candidate selected into "
+          "it") ||
+      !write(config_path, *over_newer) ||
+      !expect(
+          select(candidate_config(*newer)).ok() && refused(select(candidate_config(*first))),
+          "after such a selection a candidate made under the game's newer settings must be selected and the older "
+          "one refused"))
+    return false;
+
+  // A game that keeps the record, as the desktop writes it with the first preset and with every save
+  // that changes a calibration input.
+  YAML::Node recorded = YAML::Load(saved);
+  RecordSavedStitchingCalibrationInputs(recorded);
+  if (!write(config_path, YAML::Dump(recorded)))
+    return false;
+  const auto a = CreateStitchingExperimentWorkspace(game, experiments, {150, 2, "00:00:09", std::nullopt}, 2);
+  const auto b = CreateStitchingExperimentWorkspace(game, experiments, {100, 2, "00:00:00", std::nullopt}, 3);
+  if (!expect(a.ok() && b.ok(), "two candidates of the recorded game must be made"))
+    return false;
+  const auto carries = [&](const fs::path& path) {
+    return SameStitchingCalibrationInputs(
+        RecordedStitchingCalibrationInputs(YAML::LoadFile(path.string())),
+        RecordedStitchingCalibrationInputs(recorded));
+  };
+  if (!expect(
+          carries(candidate_config(*a)) && carries(candidate_config(*b)) &&
+              YAML::LoadFile(candidate_config(*a).string())["stitching"]["stitch_frame_time"].as<std::string>() ==
+                  "00:00:09",
+          "a candidate must carry the game's record, whatever its own frame policy is"))
+    return false;
+  YAML::Node saved_later = YAML::Clone(recorded);
+  saved_later["stitching"]["stitch_frame_time"] = "00:00:02";
+  RecordSavedStitchingCalibrationInputs(saved_later);
+  if (!write(config_path, YAML::Dump(owed(YAML::Clone(saved_later)))) ||
+      !expect(
+          refused(select(candidate_config(*a))) && refused(select(candidate_config(*b))),
+          "a saved change must refuse every candidate made before it") ||
+      !write(config_path, YAML::Dump(completed(YAML::Clone(saved_later)))) ||
+      !expect(
+          refused(select(candidate_config(*a))) && refused(select(candidate_config(*b))),
+          "a main calibration completed with the newer settings must not let an older candidate replace them"))
+    return false;
+
+  // Select A, then B: both were made under the settings the operator saved, and A's own frame policy
+  // in the game's settings is no saved change.
+  if (!write(config_path, YAML::Dump(recorded)))
+    return false;
+  const auto after_a = select(candidate_config(*a));
+  if (!expect(after_a.ok(), "the settings saved back must select a candidate made under them"))
+    return false;
+  const YAML::Node game_after_a = YAML::Load(*after_a);
+  if (!expect(
+          game_after_a["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:09" &&
+              game_after_a["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 150 &&
+              game_after_a["hstream_ui"]["stitching_calibration"]["status"].as<std::string>("") == "complete" &&
+              SameStitchingCalibrationInputs(
+                  RecordedStitchingCalibrationInputs(game_after_a), RecordedStitchingCalibrationInputs(recorded)),
+          "selection must write the candidate's frame policy and leave the operator's record as it was") ||
+      !write(config_path, *after_a))
+    return false;
+  const auto after_b = select(candidate_config(*b));
+  if (!expect(after_b.ok(), "a second candidate made under the same saved settings must be selected after the first") ||
+      !expect(
+          YAML::Load(*after_b)["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:00",
+          "the second selection must replace the first one's frame policy"))
+    return false;
+  // A calibration owed after the first selection, for a review's decision, refuses nothing either.
+  YAML::Node reviewed = owed(YAML::Load(*after_a));
+  reviewed["stitching"]["projection_framing"]["auto_crop"] = true;
+  if (!write(config_path, YAML::Dump(reviewed)) ||
+      !expect(select(candidate_config(*b)).ok(), "a review after the first selection must not refuse the second"))
+    return false;
+  // A calibration input the operator saves after the first selection does.
+  YAML::Node saved_after_a = YAML::Load(*after_a);
+  saved_after_a["stitching"]["sync_method"] = "imu";
+  RecordSavedStitchingCalibrationInputs(saved_after_a);
+  if (!write(config_path, YAML::Dump(completed(YAML::Clone(saved_after_a)))) ||
+      !expect(
+          refused(select(candidate_config(*b))) && refused(select(candidate_config(*a))),
+          "a calibration input saved after the first selection must refuse the candidates made before it"))
+    return false;
+
+  // A candidate made from another candidate carries what that one carries, not that one's own settings.
+  if (!write(config_path, YAML::Dump(recorded)))
+    return false;
+  const auto copy = CreateStitchingExperimentEditableCopy(*a, experiments, 4);
+  if (!expect(copy.ok(), "an editable copy of a candidate must be made") ||
+      !expect(
+          carries(candidate_config(*copy)) && select(candidate_config(*copy)).ok(),
+          "a candidate made from another candidate must carry and answer to the game's record"))
+    return false;
+  // A candidate made by an earlier build carries nothing and is selected as before.
+  YAML::Node unrecorded_candidate = YAML::LoadFile(candidate_config(*a).string());
+  unrecorded_candidate["hstream_ui"].remove("saved_calibration_inputs");
+  const fs::path earlier = a->game_directory / "_hockeymon/earlier-build.yaml";
+  if (!write(earlier, YAML::Dump(unrecorded_candidate)) ||
+      !write(config_path, YAML::Dump(owed(YAML::Clone(saved_later)))) ||
+      !expect(select(earlier).ok(), "a candidate without the record must be selected as before"))
+    return false;
+  // A copy of such a candidate carries nothing either: its source's own settings are not the game's.
+  if (!write(candidate_config(*a), YAML::Dump(unrecorded_candidate)))
+    return false;
+  const auto earlier_copy = CreateStitchingExperimentEditableCopy(*a, experiments, 6);
+  return expect(
+      earlier_copy.ok() &&
+          !RecordedStitchingCalibrationInputs(YAML::LoadFile(candidate_config(*earlier_copy).string())).IsDefined(),
+      "a copy of a candidate without the record must carry none");
 }
 
 bool experiment_generated_backend_choices(const fs::path& root) {
@@ -1894,6 +2220,9 @@ int main() {
 
   if (!edited_match_workspace(root))
     return 24;
+
+  if (!selection_after_saved_changes(root))
+    return 26;
 
   if (!resolved_seam_blend() || !selected_seam_blend(root))
     return 25;

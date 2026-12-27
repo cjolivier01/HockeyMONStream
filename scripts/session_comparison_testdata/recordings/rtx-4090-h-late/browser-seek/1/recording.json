@@ -1,0 +1,130 @@
+{
+  "format": 2,
+  "session": {
+    "name": "browser-seek",
+    "sha256": "28fcea5c3b876d40ef208d54921d6a88b6501e44c165dd3e0c17413a3f9d3701",
+    "description": "A seek in a browser preview, with no browser connected: the command's answer, the seek's phases, its completion with the new topology, and a stop once the pipeline has played on."
+  },
+  "lines": [],
+  "host": "host",
+  "started": "2026-12-26T09:38:54Z",
+  "cli": {
+    "path": "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "sha256": "0db47dfefec9bc680f1575283ccb0edd8e598a35d2ea7aa649c691cf3355ff0a"
+  },
+  "arguments": [
+    "/build/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli",
+    "-g",
+    "session",
+    "--enable-sources=URI-MULTIPLE",
+    "--enable-sinks=WEBRTC",
+    "--options=pipeline.sink4.webrtc-port=51327",
+    "--web-preview-run-id=5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10",
+    "--options=telemetry.enabled=0",
+    "--start-time=60"
+  ],
+  "environment": {
+    "HOME": "/home/user",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin",
+    "USER": "user",
+    "LOGNAME": "user",
+    "LANG": "en_US.UTF-8",
+    "TMPDIR": "/work/run/tmp",
+    "XDG_CONFIG_HOME": "/work/run/config",
+    "XDG_CACHE_HOME": "/work/run/cache",
+    "XDG_STATE_HOME": "/work/run/state",
+    "XDG_RUNTIME_DIR": "/work/run/runtime",
+    "HM_GAME_DIR": "/work/games",
+    "HM_OUTPUT_WORK_DIR": "/work/run/output",
+    "HSTREAM_USER_CONFIG_SNAPSHOT": "/scripts/reference_run_user_config.yaml",
+    "HSTREAM_RUNTIME_CACHE_DIR": "/work/runtime-cache",
+    "HSTREAM_TENSORRT_CACHE_DIR": "/tensorrt",
+    "HSTREAM_SCOREBOARD_BROWSER": "/bin/true",
+    "ALSA_CONFIG_PATH": "/scripts/sessions/silent-sound.conf",
+    "HSTREAM_UI_PARENT_PID": "1669088"
+  },
+  "roots": {
+    "game": "/work/games/session",
+    "output": "/work/run/output",
+    "config": "/work/run/config",
+    "cache": "/work/run/cache",
+    "state": "/work/run/state",
+    "runtime": "/work/run/runtime",
+    "tmp": "/work/run/tmp",
+    "runtime-cache": "/work/runtime-cache",
+    "tensorrt": "/tensorrt",
+    "work": "/work",
+    "home": "/home/user"
+  },
+  "per_run": {
+    "port": "51327"
+  },
+  "window_ids": {},
+  "process": 1669095,
+  "steps": [
+    {
+      "step": "wait /^HSTREAM_PREVIEW_PRESENTATION / within 300 s",
+      "outcome": "matched",
+      "line": 134,
+      "seconds": 3.957
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW_OVERLAY_ARTIFACT .*\"operation\":\"1\"/ within 120 s",
+      "outcome": "matched",
+      "line": 181,
+      "seconds": 5.649
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 183,
+      "seconds": 7.551
+    },
+    {
+      "step": "send \"@preview-seek {\\\"version\\\":1,\\\"run\\\":\\\"5d0f2e0c-6a41-4a52-9d3b-0c1f8e7a9b10\\\",\\\"stage\\\":0,\\\"topology\\\":\\\"1\\\",\\\"requestId\\\":\\\"7\\\",\\\"positionNs\\\":\\\"20000000000\\\"}\\n\"",
+      "outcome": "sent",
+      "seconds": 7.551
+    },
+    {
+      "step": "wait /^HSTREAM_PREVIEW_SEEK (?=.*\"requestId\":\"7\")(?=.*\"status\":\"(completed|failed)\")/ within 120 s",
+      "outcome": "matched",
+      "line": 246,
+      "seconds": 9.26
+    },
+    {
+      "step": "wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s",
+      "outcome": "matched",
+      "line": 252,
+      "seconds": 13.216
+    },
+    {
+      "step": "send \"q\"",
+      "outcome": "sent",
+      "seconds": 13.216
+    },
+    {
+      "step": "exit within 120 s",
+      "outcome": "ended",
+      "seconds": 13.733
+    }
+  ],
+  "end": "status 0",
+  "told": null,
+  "game": [
+    "changed .hstream-rink-journal-v1",
+    "changed .hstream-stitch-journal-v1",
+    "changed config.yaml",
+    "added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml",
+    "changed manifest.json",
+    "changed stitching_generation_id"
+  ],
+  "beside": [],
+  "output": [],
+  "left": {
+    "settings": [],
+    "cache": [],
+    "runtime": [],
+    "processes": 0
+  },
+  "fixture": []
+}

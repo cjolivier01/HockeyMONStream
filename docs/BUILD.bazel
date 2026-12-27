@@ -11,6 +11,9 @@ filegroup(
     srcs = ["mainpage.md"],
 )
 
+# //scripts:session_comparison_test reads the page's copy of the tool's schema and lists.
+exports_files(["session-comparison.md"])
+
 # Build the documentation site from all workspace source files.
 doxygen_docs(
     name = "site",

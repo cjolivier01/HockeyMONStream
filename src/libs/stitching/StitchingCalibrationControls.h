@@ -73,6 +73,36 @@ int RemoveManualStitchingCleanConfigKeys(YAML::Node& config);
 // config references are removed; immutable historical bundles stay untouched.
 bool InvalidateStitchingSourceInputs(YAML::Node& config);
 
+// The calibration inputs a game's settings document holds, as one comparable
+// document: the settings whose saved change makes the desktop mark a
+// calibration pending (reference frame, synchronization, control-point budget,
+// frame count, matcher with its size, selection and filtering, mapping
+// backend, the autooptimizer switch, camera selection with the optics an
+// operator typed and each source's start and flips, projection with its
+// parameters, the framing choices, canvas width). It holds the document's own
+// values, compared as text: one left to
+// Defaults is absent here too. What a calibration or its review decides is
+// left out, as Clean Stitching removes it: the crop, automatic crop and
+// leveling angles, optics the application derived, and the field of view
+// Automatic resolved. The recordings are not among them: which files a game
+// plays is compared by the files themselves, where a name can have two
+// spellings.
+YAML::Node SavedStitchingCalibrationInputs(const YAML::Node& config);
+
+// A game keeps its calibration inputs as its operator last saved them under
+// `hstream_ui.saved_calibration_inputs`. The desktop writes the record with
+// the first preset and with every save that changes one of them. No
+// selection of a stitching experiment replaces it: a selected candidate's own
+// frame policy replaces the game's settings, and the record still says what
+// the operator saved. A stitching experiment candidate carries the record of
+// the game it was made from under the same key. A game that keeps none takes
+// one at the desktop's first selection into it: its own inputs as its
+// settings held them before that selection.
+void RecordSavedStitchingCalibrationInputs(YAML::Node& config);
+// Undefined for a document without the record.
+YAML::Node RecordedStitchingCalibrationInputs(const YAML::Node& config);
+bool SameStitchingCalibrationInputs(const YAML::Node& first, const YAML::Node& second);
+
 // Requires artifact -> config locks. Desired private controls have already been
 // written by the caller. On failure both that document and disk are unchanged.
 // The shared planner owns selected-input retention, manual matches, reframe
