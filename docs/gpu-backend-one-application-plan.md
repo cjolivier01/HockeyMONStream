@@ -9010,10 +9010,12 @@ these documents. Each line below names its commits.
   against the merge, 20,263 of master's 20,269 functions have the same
   instructions, the six that differ are the fifth pair's by name, and the
   six that are new are the table's. The unit's tests were built at this
-  merge and not run again: at the second merge six of them pass ten times of
-  ten there and the seventh on the RTX 4090's host. Nothing else was run at
-  this merge, and the provenance report was not made again: master changed
-  none of the three sources whose counts the unit changes.
+  merge; the six that need no device pass once there, each inside the
+  container with no GPU device in reach, and the seventh was not run again:
+  at the second merge six of them pass ten times of ten there and the
+  seventh on the RTX 4090's host. Nothing else was run at this merge, and
+  the provenance report was not made again: master changed none of the three
+  sources whose counts the unit changes.
 - *What shows what.* That the application does what it did: the unoptimised
   comparison, the suite, the sessions, the graphs and the launches. That it
   is as fast: the reference run and the start-up's steps, both in turn.
@@ -9471,11 +9473,13 @@ the call's name come, with the list's element where a loop used it.
 
 **NVIDIA's side is a library of its own**,
 `:deepstream_application_sources`, which `:deepstream_apps_common` names
-last among its dependencies. On a link line the side does not stand last: it
-depends on the model, which names `video_converter`, `archive_interpolation`
-and `gst_plugin_properties`, and a line puts a library before what it
-depends on, so those three stand behind the side where the base's line had
-them earlier (the measure below has every line). It stands in
+after the dependencies it had: last at the unit's own head, and since the
+second merge of master before unit 15's `:deepstream_factory_table`, which
+stands last. On a link line the side does not stand last either: it depends
+on the model, which names `video_converter`, `archive_interpolation` and
+`gst_plugin_properties`, and a line puts a library before what it depends
+on, so those three stand behind the side where the base's line had them
+earlier (the measure below has every line). It stands in
 `src/apps/apps-common`, beside `deepstream_source_bin.cpp`, whose state it
 reads, and not in that file: the file carries `LicenseRef-NvidiaProprietary`
 and stays tagged, and what this unit writes is the repository's. It is not
@@ -9510,14 +9514,12 @@ row either, 3% and 2%; 2 in the base, 1 elsewhere in 9.2 (an `#include`
 line), 0 earlier only, 25 first commit, 0 later commits. So neither file
 opens with a notice or has a line of the manifest.
 `docs/gpu-backend-provenance.md` is the report script's output at this tree:
-no row for either new file, and two rows moved against master's file,
-`deepstream_app.cpp` at 2,796 lines where it read 2,794, with 48% of its
-runs in any file of the SDK where it read 49%, and `PipelineApp.cpp` at
-10,965 lines where it read 10,953. That row moves with the unit, which takes
-3 lines out of the file (10,950 at the unit's head), and with master's own
-change of it, 15 lines that master's row did not yet count (under "Master,
-taken once"). Run at the base, the script gives the file the base has, byte
-for byte.
+no row for either new file, and 2 rows moved against master's file, each by
+the unit's own change of the file: `deepstream_app.cpp` at 2,797 lines where
+it read 2,795, with 48% of its runs in any file of the SDK where it read
+49%, and `PipelineApp.cpp` at 10,966 lines where it read 10,969 (at the
+unit's own head, against its base, 2,796 for 2,794 and 10,950 for 10,953).
+Run at the base, the script gives the file the base has, byte for byte.
 
 **Where the lines of the three files stand.** A line the base has at L
 stands at:
@@ -9595,24 +9597,26 @@ The three pass on x86-64 and natively on the Jetson. With the checks added
 after the head the three pass unedited wherever they were run since: in the
 single edits' container on ripper, as the control before the edits, at
 `b41693ce2` and at `a1ae4a5eb`; natively on the Jetson at `a1ae4a5eb` (3 of
-3); and at the merge `89dfe6c2a`, ten times each on the RTX 4090's host, in
-the CUDA suite there, and on ripper. After `a1ae4a5eb` only the docstring of
-the test that reads the sources changed (`36805b11d`, and `f178bcf36` after
-the merge); as it now stands that test passes over the head's three files
-and fails with 40 lines over the base's. None of the three needs a GPU: the
-single edits below run them, and five of the repository's tests that compile
-an edited file, inside a container that holds no device file of a GPU, and
-the unedited tree's tests pass there in each of its clones. That is not the
-whole of it. The callers' test starts GStreamer, and starts it before it
-gives itself a home of its own, so the registry of plugins is its caller's,
-as for the suite's other tests that start GStreamer: with a home of its own
-at that point every plugin would be scanned at each run. Where a host has
-the device's files the test's own process opens them: on the RTX 4090's host
-`/dev/nvidiactl`, `/dev/nvidia0` and `/dev/nvidia-uvm`, 24 opens in a run,
-and the plugin scanner 924 more when the registry is new, once with 386 MiB
-on the device; on the Jetson `/dev/nvmap`, a render node and the fence.
-Those are the test's file calls as traced in review on the two hosts. The
-side's test and the reading of the sources open no device.
+3); at the first merge `89dfe6c2a`, ten times each on the RTX 4090's host,
+in the CUDA suite there, and on ripper; and at the second, `dd8dc3e50`, ten
+times each there beside unit 15's seven, and in the suite. After `a1ae4a5eb`
+only the docstring of the test that reads the sources changed (`36805b11d`,
+and `f178bcf36` after the first merge); as it now stands that test passes
+over the head's three files and fails with 40 lines over the base's. None of
+the three needs a GPU: the single edits below run them, and five of the
+repository's tests that compile an edited file, inside a container that
+holds no device file of a GPU, and the unedited tree's tests pass there in
+each of its clones. That is not the whole of it. The callers' test starts
+GStreamer, and starts it before it gives itself a home of its own, so the
+registry of plugins is its caller's, as for the suite's other tests that
+start GStreamer: with a home of its own at that point every plugin would be
+scanned at each run. Where a host has the device's files the test's own
+process opens them: on the RTX 4090's host `/dev/nvidiactl`, `/dev/nvidia0`
+and `/dev/nvidia-uvm`, 24 opens in a run, and the plugin scanner 924 more
+when the registry is new, once with 386 MiB on the device; on the Jetson
+`/dev/nvmap`, a render node and the fence. Those are the test's file calls
+as traced in review on the two hosts. The side's test and the reading of the
+sources open no device.
 
 **Single edits.** The list is made by rule, by the script the cut units
 share, and was made at the unit's first commit before an edit was run: 99
@@ -9678,20 +9682,20 @@ base is `5e8e6f249`, unit 13's head, which master holds since unit 13
 landed; the head is `d3be06e64`, the tests' commit. After it the branch
 changes no code of the application: `5d0ed0786` changes one line of a
 comment in the seam's header, and `b41693ce2` to `36805b11d` add checks to
-the three tests (above). It then took master in the merge `89dfe6c2a`, which
-is measured apart, further down. The unit's first commit, `893c9777d`, holds
-the seam, NVIDIA's side and the three files as the head has them. The head
-adds the three tests and one line of `PipelineApp.h`, which names the
-callers' test's access as a friend: with it, 9,406 of the 9,406 outputs of
-`893c9777d` on x86-64 are the same bytes at `d3be06e64`, and 8,782 of 8,782
-under ROCm. The comparisons by symbol are of `5e8e6f249` and `893c9777d`.
-The hashes, the command lines, the tests and the target kinds are of
-`5e8e6f249` and `d3be06e64`, except on the Jetson, whose hashes and command
-lines are of `5e8e6f249` and `893c9777d`, a tree without that line. The
-objects compared were built on ripper; the programs that the reference run,
-the sessions and the launches ran are the RTX 4090 host's builds of
-`5e8e6f249` and `d3be06e64`, `78f7ce054c35` and `da7206a73daa` by the first
-twelve digits of their SHA-256.
+the three tests (above). It then took master in two merges, `89dfe6c2a` and
+`dd8dc3e50`, which are measured apart, further down. The unit's first
+commit, `893c9777d`, holds the seam, NVIDIA's side and the three files as
+the head has them. The head adds the three tests and one line of
+`PipelineApp.h`, which names the callers' test's access as a friend: with
+it, 9,406 of the 9,406 outputs of `893c9777d` on x86-64 are the same bytes
+at `d3be06e64`, and 8,782 of 8,782 under ROCm. The comparisons by symbol are
+of `5e8e6f249` and `893c9777d`. The hashes, the command lines, the tests and
+the target kinds are of `5e8e6f249` and `d3be06e64`, except on the Jetson,
+whose hashes and command lines are of `5e8e6f249` and `893c9777d`, a tree
+without that line. The objects compared were built on ripper; the programs
+that the reference run, the sessions and the launches ran are the RTX 4090
+host's builds of `5e8e6f249` and `d3be06e64`, `78f7ce054c35` and
+`da7206a73daa` by the first twelve digits of their SHA-256.
 
 - **The outputs.** On each host the base and then the head were built in one
   clone and one output root, with no disk cache and no remote one: the
@@ -9845,18 +9849,17 @@ twelve digits of their SHA-256.
   pass; 459 have the same status; and one has another,
   `//src/apps/hstream-ui:managed_publication_test`, a test of the desktop
   with a stand-in runner, which waits fifteen seconds for a publication to
-  finish and ran beside other jobs of the host. Run alone, 10 times at each
-  side, it passes every time: in 8.6 to 43.4 s at the base and 5.8 to 9.7 s
-  at the head, where the suite's failed run took 22.0 s. On ripper the
-  unit's three tests, nine of the repository's that compile one of the three
-  files, link the library that does or hold the library's parts and the
-  application's header, and `//scripts/...` pass at the head: 56 pass and 1
-  is skipped, the AMD-only `//scripts:deepstream_mux_copies_test`, which a
-  CUDA build leaves out. The target kinds at the head, asked of a CUDA build
-  on ripper and of a ROCm build on rocky: a CUDA build has 1,229 of the
-  1,387 rules and leaves out 157 as AMD-only and 1 by a constraint of its
-  own, a ROCm build has 1,063 and leaves out 324 as NVIDIA-only, and neither
-  has a problem.
+  finish. Run alone, 10 times at each side, it passes every time: in 8.6 to
+  43.4 s at the base and 5.8 to 9.7 s at the head, where the suite's failed
+  run took 22.0 s. On ripper the unit's three tests, nine of the
+  repository's that compile one of the three files, link the library that
+  does or hold the library's parts and the application's header, and
+  `//scripts/...` pass at the head: 56 pass and 1 is skipped, the AMD-only
+  `//scripts:deepstream_mux_copies_test`, which a CUDA build leaves out. The
+  target kinds at the head, asked of a CUDA build on ripper and of a ROCm
+  build on rocky: a CUDA build has 1,229 of the 1,387 rules and leaves out
+  157 as AMD-only and 1 by a constraint of its own, a ROCm build has 1,063
+  and leaves out 324 as NVIDIA-only, and neither has a problem.
 - **The reference run**, base and head in turn on the RTX 4090, the side
   that goes first changing every round, three pairs a profile; the device's
   other programs were read at both ends of every run and no pair had to be
@@ -9950,37 +9953,41 @@ A launch without a seek prints it three times as a rule, and twice where
 neither camera's first caps came before the seeks. Of the sessions that
 seek, `mute` and `browser-seek` print it 6 times as a rule and `seek` 14.
 
-First every kept launch on the RTX 4090's host as it was made, base and head
-at other hours: this unit's 56 of the base and 49 of the head, and the
-review's own 29 and 27 (`logs/fixate-all.txt`, kept with the evidence).
-Another count than the usual one of its kind is printed by 1 of the base's
-85 launches and by 8 of the head's 76: one-sided Fisher 0.011. The base's is
-a reference run that prints it twice. Of the head's, 5 are launches without
-a seek that print it twice, 2 of this unit's (one of them under the debugger
-that counts) and 3 of the review's; among the launches without a seek alone
-that is 1 of 76 against 5 of 67, 0.08. The other 3 are recordings of
-sessions that seek, where the base's 9 all print their kind's count: `mute`
-prints it 6 times in each of the base's three recordings and 5, 6 and 6
-times in the head's, `seek` 14 times in each of the base's three and 14, 15
-and 15 in the head's, `browser-seek` 6 times in all six. So 1 of the head's
-prints it once less and 2 print it once more.
+First every kept launch on the RTX 4090's host that prints it, before the
+hold made to count it: this unit's 58 of the base and 51 of the head, and
+the review's own 29 and 27, but for one launch with a seek of the review's,
+the only one of its kind, which prints it 15 times at the head
+(`logs/fixate-all.txt`, kept with the evidence). Another count than the
+usual one of its kind is printed by 1 of the base's 87 launches and by 8 of
+the head's 78: one-sided Fisher 0.011. The base's is a reference run that
+prints it twice. Of the head's, 5 are launches without a seek that print it
+twice, 2 of this unit's (one of them under the debugger that counts) and 3
+of the review's; among the launches without a seek alone that is 1 of 78
+against 5 of 69, 0.08. The other 3 are recordings of sessions that seek,
+where the base's 9 all print their kind's count: `mute` prints it 6 times in
+each of the base's three recordings and 5, 6 and 6 times in the head's,
+`seek` 14 times in each of the base's three and 14, 15 and 15 in the head's,
+`browser-seek` 6 times in all six. So 1 of the head's prints it once less
+and 2 print it once more. Most of this unit's launches were made base and
+head in turn, the sessions, the reference runs and the launches of the table
+above: among those it is 1 of 51 against 3 of 42, 0.24.
 
-Then a hold made to count it, the one comparison in which base and head run
-side by side under one condition: the same launch (`--start-time=60 -t 5`
-into the discard sink) at base and head in turn, the side that goes first
-changing every round, 19 rounds (`logs/fixate-monster-f1.txt`). The base
-printed it three times in 16 of its 19 launches, twice in 2 and once in 1, a
-launch that was still starting when the hold's limit of 60 s ended it; the
-head three times in 18 of 19 and twice in 1. Side by side the base had the
-lower count more often: 3 of 19 against 1 of 19, one-sided Fisher 0.30 that
-way. Where it came three times, the first came 0.193 s before the second at
-the base's median (0.119 to 0.347) and 0.178 s at the head's (0.125 to
-0.460). Every kept launch with the hold: 4 of 104 against 9 of 95, 0.09. On
-the Jetson it comes twice in 2 of 12 kept launches of the base and in 3 of
-12 of the head.
+Then the hold made to count it. It counts one launch without a seek
+(`--start-time=60 -t 5` into the discard sink), at base and head in turn,
+the side that goes first changing every round: 19 rounds, after one launch a
+side that warms the homes and is not counted (`logs/fixate-monster-f1.txt`).
+No session with a seek was counted again. The base printed it three times in
+16 of its 19 launches, twice in 2 and once in 1, a launch that was still
+starting when the hold's limit of 60 s ended it; the head three times in 18
+of 19 and twice in 1. In the hold the base had the lower count more often: 3
+of 19 against 1 of 19, one-sided Fisher 0.30 that way. Where it came three
+times, the first came 0.193 s before the second at the base's median (0.119
+to 0.347) and 0.178 s at the head's (0.125 to 0.460). Every kept launch with
+the hold's rounds: 4 of 106 against 9 of 97, 0.09. On the Jetson it comes
+twice in 2 of 12 kept launches of the base and in 3 of 12 of the head.
 
 The count differs from launch to launch at both sides, and the launches made
-in turn do not show it to be the head's.
+in turn, before the hold and in it, do not show it to be the head's.
 
 - **A manual hardware test on this path.** The repository's manual hardware
   test of which frames a bounded run publishes,
@@ -10036,19 +10043,19 @@ in turn do not show it to be the head's.
   outputs are the same bytes but for the licence check of the header's
   target, the command lines are identical and the target kinds hold (above).
   No ROCm test was run at the unit's own base and head. The ROCm test set
-  ran on rocky at the two sides of the merge of master, the new master and
-  the merge, each test run at each side; its counts are with the merge's
-  measure.
+  ran on rocky at the two sides of each merge of master, master and the
+  merge, each test run at each side; its counts are with the merges'
+  measures.
 
-**Master, taken once.** After the head the branch has commits of its own
+**The merges of master.** After the head the branch has commits of its own
 that change no code of the application: `5d0ed0786`, one line of a comment
 in the seam's header, and `b41693ce2` to `36805b11d`, checks added to the
-three tests. It then took master `009ea680a` in the merge `89dfe6c2a`.
-Nothing conflicted. Five files that both sides had changed since the branch
-began merged line for line, master's own change on the branch's file and the
-unit's on master's: the plan, the two build files, `PipelineApp.cpp`, where
-master changed a statement of `prepare_web_preview` and added
-`pause_web_preview_transport` with its three calls in
+three tests. It then took master `009ea680a` (04:11 PST, December 27) in the
+merge `89dfe6c2a`. Nothing conflicted. Five files that both sides had
+changed since the branch began merged line for line, master's own change on
+the branch's file and the unit's on master's: the plan, the two build files,
+`PipelineApp.cpp`, where master changed a statement of `prepare_web_preview`
+and added `pause_web_preview_transport` with its three calls in
 `handle_runtime_command_line`, and `PipelineApp.h`. Master changed no line
 of the eleven functions. Its changes reach three of them through headers, as
 the unit's base against the new master shows by symbol
@@ -10064,9 +10071,9 @@ row for `PipelineApp.cpp` was behind its tree by
 https://github.com/cjolivier01/HockeyMONStream/pull/745 (10,953 lines in the
 row, 10,968 in the file), so that row moves with master's change and with
 the unit's, to 10,965. After the report the branch has a docstring's change
-in the test that reads the sources (`f178bcf36`) and the plan's section: no
-build compiles either. Measured as a merge of master is, the new master
-against the merge:
+in the test that reads the sources (`f178bcf36`) and the plan's section
+(`662c0ba7e`): no build compiles either. Measured as a merge of master is,
+the new master against the merge:
 
 - **The outputs on x86-64**, on ripper, the new master and then the merge in
   the gate's root, with no cache (481 processes and then 660): 9,230 of
@@ -10155,10 +10162,141 @@ against the merge:
   three files or link the application's test library, with `//scripts/...`,
   pass at the merge: 65 pass and 1 is skipped, the AMD-only one of
   `//scripts`.
-- **Not run at the merge**: the reference run, the sessions and anything on
+- **Not run at this merge**: the reference run, the sessions and anything on
   the Jetson. Master's commits touch none of the unit's new files, and the
   board's gate is of the branch before the merge; its newest run there is of
   the three tests at `a1ae4a5eb`.
+
+Then unit 15, the factory table
+(https://github.com/cjolivier01/HockeyMONStream/pull/751), went into master
+ahead of this unit: master `d581926e4` (05:51 PST, December 27), which also
+holds https://github.com/cjolivier01/HockeyMONStream/pull/748 (master
+`dbefa2bff`, 04:59 PST). The branch took it in a second merge, `dd8dc3e50`.
+Four files conflict, each where the two units added lines at one place, and
+each keeps both units' lines whole, this unit's first: the last two
+dependencies of `:deepstream_apps_common`, which are now
+`:deepstream_application_sources` and then `:deepstream_factory_table`; the
+two include lines of `deepstream_app.cpp`, `ApplicationSources.h` and then
+`FactoryTable.h`; and in `src/apps/hstream-cli/BUILD.bazel` this unit's two
+test rules and then unit 15's `factory_table_launch_test`, with one closing
+parenthesis and one blank line added between them, where the hunk cut a rule
+before its last line. `docs/gpu-backend-provenance.md` is master's file in
+the merge, and the commit after it, `b7c2e7531`, makes it again by its
+script at the merged tree: 2 rows move against master's file,
+`deepstream_app.cpp` from 2,795 lines to 2,797 and `PipelineApp.cpp` from
+10,969 to 10,966, each by this unit's own change of the file. Every other
+file merges by itself, `PipelineApp.cpp`, `configurator.cpp` and the plan
+among them. Against the tree `git merge-tree` writes for the two commits the
+merge differs in the four conflicted files and no other: in the three that a
+build reads by the conflicts' markers, that parenthesis and that blank line.
+Against master it names the files this unit changes and no other. The tree
+was made first as a merge with unit 15's head, whose tree master's merge
+commit has, and measured as that; the merge's tree is the measured one
+(`bb46f74f3377`).
+
+Measured without the GPU, master against the merge:
+
+- **The outputs on x86-64**, on ripper, master's tree and then the merge's
+  in the gate's root, with no cache (725 processes and then 652): 9,276 of
+  master's 9,494 are the same bytes at the merge, 218 differ and 30 are only
+  the merge's, the 30 that only the unit's head has. By path, 206 of the 218
+  that differ are outputs that differ between the unit's base and head. The
+  other 12 are the programs, each with its two runfiles lists, of four tests
+  that master added since the branch began and that link what the unit
+  changes: `archive_encoder_io_mode_test`,
+  `browser_session_application_test`, `browser_session_test` and unit 15's
+  `render_window_sink_test`. And 9 programs that differ for the unit alone
+  are the same bytes here. Each links its dependencies' objects and asks no
+  function of the seam, so the linker leaves the side's object out; for the
+  unit alone three inputs stood elsewhere on its link line, behind the side,
+  and here no input that both lines name stands at another place on any of
+  the 59 lines (47 gain the side's shared object, 12 its object): at
+  master's tree unit 15's object already stands before those three, and the
+  side's object comes in before it.
+- **The compile command lines**: the 2,644 that master and the merge both
+  have are identical, and 6 are only the merge's.
+- **The unit's own objects.** Of the 31 objects of the unit's sources at the
+  head, 2 are the head's bytes at the merge, NVIDIA's side's two. Master
+  changed 27, each object of the three files; those are compared by symbol,
+  next. The other 2 are of the two tests whose sources gained checks after
+  the head.
+- **By symbol, unoptimised**, the three files' objects at `-O0
+  -D__LINE__=0`, master against the merge: of 19,895 functions at master and
+  19,934 at the merge, 19,823 are the same instructions, 11 differ, 61 are
+  only master's and 100 only the merge's: by name the three lists of the
+  unit alone (3 of the three the same). Inside the 11, 39 places differ, the
+  same places by the same changes: the listing is the unit's own, line for
+  line, once a place's position and its function's size and instruction
+  counts are taken out (0 lines differ;
+  `logs/callsame-ripper-x86-um-ux.txt`). 4 of the 11 functions have other
+  sizes or counts than for the unit alone, each by master's own change of
+  it: the three that master's headers reach, as at the first merge, and
+  `create_pipeline`, the one function that unit 15 and this unit both edit.
+- **`create_pipeline`, both changes.** Unit 15's, by symbol between master
+  before it and master's tree now (`logs/calls-o0-ripper-x86-mm-um.txt`; 3
+  functions of the three files differ there, in 7 places): at two places the
+  name `nvstreamdemux` is no longer loaded and
+  `hm::factories::SourceBatchDemux()` is called for it; the other two
+  functions it changes, `manages_its_own_window` and
+  `configure_archive_codecs`, are none of this unit's eleven. This unit's,
+  on top of that: the five places of the unit alone, which call `ForgetMux`,
+  `Element` twice, `Mux` and `Count`. The function has 1,908 and 1,925
+  instructions at the two sides here as for the unit alone, in 4 bytes less
+  at each side.
+- **Optimised**, lines fixed, master against the merge: of 2,007 functions
+  both have, 1,970 are the same instructions and 37 differ, by class 13
+  edited, 17 unedited of the three files and 7 inline functions of headers;
+  `logs/optimised-ripper-x86-um-ux.txt` names each. By name against the unit
+  alone (`logs/optsame-ripper-x86-um-ux.txt`): the edited are the unit's 12
+  (12 in both); of the files' own unedited functions 12 names are in both,
+  six of the unit's are not here and four are only here (the cold part of
+  `inspect_element_properties_runtime`, and
+  `recover_stale_archive_work_files` with its cold part and a lambda); of
+  the inline functions' 4 names 3 are the unit's, as at the first merge. The
+  ones that run while frames flow are the four edited ones, each with the
+  sizes it has for the unit alone: `observe_processed_output` 1,553 and
+  1,537 bytes, `collect_progress_metrics` 1,366 and 1,384,
+  `position_initial_sources_if_ready` 352 and 288, `playback_horizon_ns`
+  1,818 and 1,841. Master changed none of the four.
+- **`hstream-cli` as linked**, lines fixed, by symbol, master against the
+  merge (`logs/symcmp-cli-line0-ripper-x86-um-ux.all.txt`): 11,716 functions
+  are the same with the data they reach, 39 more without it, and 83 entries
+  are not: 53 names of functions whose instructions differ or that one side
+  alone has, where the unit alone has 53 (45 names in both). Each of the 53
+  is defined by an object of the unit's sources (PipelineApp.o 16;
+  configurator.o 20; deepstream_app.o 2; the side's object 15) and 0 by
+  another object: nothing else moved. The 1,015 data objects are the same
+  bytes, and the program needs the same 64 libraries, imports the same 1,845
+  symbols and exports the same 151. Of its weak functions, 2,794 at master
+  and 2,796 at the merge, 5 have another size, and for each the program
+  keeps the same object's copy at both sides (5 of 5: `PipelineApp.o`'s or
+  `configurator.o`'s own, compiled otherwise); 1 is only master's
+  (`std::vector<NvDsSrcBin*>::_M_realloc_insert`, `configurator.o`'s) and 2
+  only the merge's (the same of `std::vector<hm::sources::RecordedCamera>`,
+  the side's object's copy, and that vector's destructor,
+  `configurator.o`'s); none has the same size and other instructions.
+- **Tests in the merged tree**, on the RTX 4090's host: the unit's three ten
+  times, 3 of 3 pass in each of 10 runs; unit 15's seven once, 7 of 7 pass.
+- **The CUDA suite** once, at the merge, by test id against the suite at the
+  first merge: 474 tests, of which 466 pass, 8 are skipped and 0 fail. 4 are
+  only this merge's, the four tests that unit 15 adds, which pass; 467 have
+  the status they had and 3 another: the three that failed in the first
+  merge's suite and pass by themselves pass here.
+- **Under ROCm**, on rocky, in one root and with no `LD_LIBRARY_PATH`: 8,818
+  of master's 8,818 outputs are the same bytes at the merge, 0 differ and 1
+  is only the merge's, the licence check of the header's target; the 2,214
+  compile command lines both have are identical. The ROCm test set, each
+  test run at each side: 471 tests at master (387 pass, 84 are skipped) and
+  474 at the merge (387 and 87); by test id 471 have the same status and 0
+  another, and the 3 that only the merge has are the unit's, skipped as
+  NVIDIA-only.
+- **The target kinds** at the merge: a CUDA build, asked on ripper, has
+  1,246 of the 1,404 rules and leaves out 157 as AMD-only and 1 by a
+  constraint of its own; a ROCm build, asked on rocky, has 1,068 and leaves
+  out 336 as NVIDIA-only; 0 problems in the one and 0 in the other.
+- **Not run at this merge**: the reference run, the sessions, any launch,
+  and anything on the Jetson. The word from the device is the gate's, of the
+  unit's own base and head.
 
 **What no check holds.**
 
