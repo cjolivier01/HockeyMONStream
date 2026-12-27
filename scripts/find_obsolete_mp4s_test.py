@@ -10,8 +10,8 @@ import sys
 import tempfile
 import unittest
 
-from find_obsolete_mp4s import (TELEMETRY_RE, cleanup_targets, find_obsolete_mp4s, generation_stem, remove_obsolete,
-                                symlink_plex_programs)
+from find_obsolete_mp4s import (TELEMETRY_RE, VIDEO_RE, cleanup_targets, export_label, find_obsolete_mp4s,
+                                generation_stem, remove_obsolete, symlink_plex_programs)
 
 
 class PlexLinksTest(unittest.TestCase):
@@ -51,62 +51,147 @@ class PlexLinksTest(unittest.TestCase):
         return [[cell.strip() for cell in line.split('│')[1:4]]
                 for line in output.splitlines() if line.count('│') >= 4]
 
-    def test_labels_share_generation_cleanup_but_have_separate_plex_links(self):
-        old = self.video('game/game-program_8k_output-with-audio--first_trial-8.mp4')
-        sidecar = self.video(str(old.relative_to(self.root)) + '.hstream-archive.json')
-        current = self.video('game/game-program_8k_output-with-audio--camera_2-10.mp4')
-        older_db = self.video('game/game_telemetry--first_trial-8.db')
-        self.video('game/game_telemetry--camera_2-10.db')
-        old_csv = self.video('game/tracking--first_trial-8.csv')
-        new_csv = self.video('game/tracking--camera_2-10.csv')
+    def test_each_label_keeps_its_newest_generation_and_has_its_own_plex_link(self):
+        # A label is a series of its own for cleanup. The newest run of each stays, with its telemetry and its
+        # companions, whatever number another label has reached; an older run of the same label goes.
+        older = self.video('game/game-program_8k_output-with-audio-first_trial-6.mp4')
+        older_sidecar = self.video(str(older.relative_to(self.root)) + '.hstream-archive.json')
+        first = self.video('game/game-program_8k_output-with-audio-first_trial-8.mp4')
+        sidecar = self.video(str(first.relative_to(self.root)) + '.hstream-archive.json')
+        current = self.video('game/game-program_8k_output-with-audio-camera_2-10.mp4')
+        older_db = self.video('game/game_telemetry-first_trial-6.db')
+        first_db = self.video('game/game_telemetry-first_trial-8.db')
+        current_db = self.video('game/game_telemetry-camera_2-10.db')
+        older_csv = self.video('game/tracking-first_trial-6.csv')
+        first_csv = self.video('game/tracking-first_trial-8.csv')
+        current_csv = self.video('game/tracking-camera_2-10.csv')
         source = self.video('game/GX010001.MP4')
         successors = {}
-        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)), {old, older_db, old_csv})
-        self.assertEqual(successors[old], current)
-        self.assertEqual(successors[old_csv], new_csv)
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)), {older, older_db, older_csv})
+        self.assertEqual(successors, {older: first, older_db: first_db, older_csv: first_csv})
         symlink_plex_programs(self.root, self.plex)
-        self.assertEqual({p.name for p in self.plex.iterdir()}, {'game--first_trial.mp4', 'game--camera_2.mp4'})
-        self.assertEqual((self.plex / 'game--first_trial.mp4').resolve(), old)
-        self.assertEqual((self.plex / 'game--camera_2.mp4').resolve(), current)
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()},
+                         {'game-first_trial.mp4': first, 'game-camera_2.mp4': current})
         result = self.run_cli('--dry-run')
-        self.assertIn(str(sidecar.relative_to(self.root)), result.stderr)
-        self.assertTrue(all(path.exists() for path in (old, sidecar, current, source)))
+        self.assertIn(str(older_sidecar.relative_to(self.root)), result.stderr)
+        self.assertNotIn(str(sidecar.relative_to(self.root)), result.stderr)
+        self.assertIn('removed 4 files\n', self.run_cli('--clean', '--force').stderr)
+        self.assertFalse(any(path.exists() for path in (older, older_sidecar, older_db, older_csv)))
+        self.assertTrue(all(path.is_file() for path in (
+            first, sidecar, first_db, first_csv, current, current_db, current_csv, source)))
+        self.assertIn('removed 0 files\n', self.run_cli('--clean', '--force').stderr)
 
-    def test_a_planned_runs_label_stands_behind_one_dash(self):
-        # A run that planned its camera publishes `-lookahead-N`, or `-lookahead_label-N` with a label of its own:
-        # its files count in the game's one series of numbers, and its newest video gets a link of its own.
-        followed = self.video('game/game-program_8k_output-with-audio-19.mp4')
-        older = self.video('game/game-program_8k_output-with-audio-lookahead-18.mp4')
-        planned = self.video('game/game-program_8k_output-with-audio-lookahead-20.mp4')
-        labelled = self.video('game/game-program_8k_output-with-audio-lookahead_trial_2-21.mp4')
-        typed = self.video('game/game-program_8k_output-with-audio--lookahead-17.mp4')
-        other = self.video('game/game-program_8k_output-with-audio-trial-99.mp4')
-        older_db = self.video('game/game_telemetry-lookahead-18.db')
-        followed_db = self.video('game/game_telemetry-19.db')
-        planned_db = self.video('game/game_telemetry-lookahead_trial_2-21.db')
+    def test_planned_and_followed_runs_each_keep_their_newest(self):
+        # Runs that planned their camera publish under `lookahead`, or `lookahead_label`, beside runs that did not,
+        # all in the game's one series of numbers. The newest of each kind stays and gets a link of its own.
+        followed_old = self.video('game/game-program_8k_output-with-audio-33.mp4')
+        planned_old = self.video('game/game-program_8k_output-with-audio-lookahead-32.mp4')
+        planned = self.video('game/game-program_8k_output-with-audio-lookahead-35.mp4')
+        followed = self.video('game/game-program_8k_output-with-audio-36.mp4')
+        labelled = self.video('game/game-program_8k_output-with-audio-lookahead_trial_2-37.mp4')
+        planned_old_db = self.video('game/game_telemetry-lookahead-32.db')
+        planned_db = self.video('game/game_telemetry-lookahead-35.db')
+        # The followed runs recorded telemetry once, before their newest archive: it is still their newest.
+        followed_db = self.video('game/game_telemetry-33.db')
         successors = {}
-        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)),
-                         {followed, older, planned, typed, older_db, followed_db})
-        self.assertEqual(successors[older], labelled)
-        self.assertEqual(successors[older_db], planned_db)
-        self.assertEqual(successors[followed_db], planned_db)
-        expected = {'game.mp4': followed, 'game-lookahead.mp4': planned, 'game-lookahead_trial_2.mp4': labelled,
-                    'game--lookahead.mp4': typed}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)), {followed_old, planned_old, planned_old_db})
+        self.assertEqual(successors, {followed_old: followed, planned_old: planned, planned_old_db: planned_db})
+        self.assertTrue(followed_db.is_file())
+        # Two dashes are no label's form, and neither are two words: such a file is none of the game's exports.
+        typed = self.video('game/game-program_8k_output-with-audio--lookahead-99.mp4')
+        words = self.video('game/game-program_8k_output-with-audio-a-b-99.mp4')
+        self.assertEqual(set(find_obsolete_mp4s(self.root)), {followed_old, planned_old, planned_old_db})
+        expected = {'game.mp4': followed, 'game-lookahead.mp4': planned, 'game-lookahead_trial_2.mp4': labelled}
         self.assertEqual(symlink_plex_programs(self.root, self.plex), set(expected.values()))
         self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, expected)
-        # One dash before any other word is no label: that file is none of the game's exports.
-        self.assertTrue(other.is_file())
-        self.assertNotIn(other, set(find_obsolete_mp4s(self.root)))
-        # A planned run's database is the same kind of file as any other of its game: its label goes out of the
-        # stem with its number. A game whose id ends in the word keeps its id.
+        self.assertIn('removed 3 files\n', self.run_cli('--clean', '--force').stderr)
+        self.assertTrue(all(path.is_file() for path in (
+            planned, followed, labelled, planned_db, followed_db, typed, words)))
+
+    def test_a_label_is_one_word_behind_one_dash_and_never_a_number(self):
+        read = {name: ((match['label'] or ''), match['version']) if (match := VIDEO_RE.fullmatch(name)) else None
+                for name in ('game-program_8k_output-with-audio-17.mp4',
+                             'game-program_8k_output-with-audio-trial-17.mp4',
+                             'game-program_8k_output-with-audio-2nd_try-17.mp4',
+                             'game-program_8k_output-with-audio-1_2-17.mp4',
+                             'game-program_8k_output-with-audio-12-17.mp4',
+                             'game-program_8k_output-with-audio--trial-17.mp4',
+                             'tracking_output-trial.mkv', 'tracking_output-123.mkv', 'tracking_output.mkv')}
+        self.assertEqual(read, {
+            'game-program_8k_output-with-audio-17.mp4': ('', '17'),
+            'game-program_8k_output-with-audio-trial-17.mp4': ('-trial', '17'),
+            'game-program_8k_output-with-audio-2nd_try-17.mp4': ('-2nd_try', '17'),
+            'game-program_8k_output-with-audio-1_2-17.mp4': ('-1_2', '17'),
+            # A number is a generation, so two of them are no name of an export, and neither are two dashes.
+            'game-program_8k_output-with-audio-12-17.mp4': None,
+            'game-program_8k_output-with-audio--trial-17.mp4': None,
+            'tracking_output-trial.mkv': ('-trial', None),
+            'tracking_output-123.mkv': ('', '123'),
+            'tracking_output.mkv': ('', None)})
+        # Every kind of file carries its label at the same place, and a label is its text as it is written.
+        self.assertEqual({name: export_label(name) for name in (
+            'tracking-trial-3.csv', 'hstream_telemetry-trial.json', 'hstream_replay-trial-3.jsonl',
+            'game_telemetry-lookahead_trial-3.db', 'play_tracker_source-trial-3.yaml',
+            'play_tracker_event-trial-3-12.yaml', 'rink_mask_0-trial-3.png', 'rink_mask_0-Trial-3.png',
+            'tracking-3.csv', 'game_telemetry-3.db', 'a-lookahead_telemetry-3.db', 'rink_mask_0-3.png')}, {
+            'tracking-trial-3.csv': '-trial', 'hstream_telemetry-trial.json': '-trial',
+            'hstream_replay-trial-3.jsonl': '-trial', 'game_telemetry-lookahead_trial-3.db': '-lookahead_trial',
+            'play_tracker_source-trial-3.yaml': '-trial', 'play_tracker_event-trial-3-12.yaml': '-trial',
+            'rink_mask_0-trial-3.png': '-trial', 'rink_mask_0-Trial-3.png': '-Trial',
+            'tracking-3.csv': '', 'game_telemetry-3.db': '',
+            # A game whose id ends in a word keeps its id: this is its database, with no label.
+            'a-lookahead_telemetry-3.db': '', 'rink_mask_0-3.png': ''})
+        # So two labels that differ in a capital are two series: neither run supersedes the other.
+        capital = self.video('game/game-program_8k_output-with-audio-Trial-3.mp4')
+        small = self.video('game/game-program_8k_output-with-audio-trial-5.mp4')
+        self.assertEqual(find_obsolete_mp4s(self.root), [])
+        symlink_plex_programs(self.root, self.plex)
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()},
+                         {'game-Trial.mp4': capital, 'game-trial.mp4': small})
+        # A file's kind is its name without its label and its number, whatever the label.
         stems = {name: generation_stem(TELEMETRY_RE.fullmatch(name)) for name in (
             'game_telemetry-7.db', 'game_telemetry-lookahead-18.db', 'game_telemetry-lookahead_trial_2-21.db',
-            'game_telemetry--trial-9.db', 'a-lookahead_telemetry-3.db')}
+            'game_telemetry-trial-9.sqlite', 'a-lookahead_telemetry-3.db', 'tracking-trial-3.csv',
+            'hstream_telemetry-trial.json')}
         self.assertEqual(stems, {
             'game_telemetry-7.db': 'game_telemetry.db', 'game_telemetry-lookahead-18.db': 'game_telemetry.db',
             'game_telemetry-lookahead_trial_2-21.db': 'game_telemetry.db',
-            'game_telemetry--trial-9.db': 'game_telemetry.db',
-            'a-lookahead_telemetry-3.db': 'a-lookahead_telemetry.db'})
+            'game_telemetry-trial-9.sqlite': 'game_telemetry.db',
+            'a-lookahead_telemetry-3.db': 'a-lookahead_telemetry.db', 'tracking-trial-3.csv': 'tracking.csv',
+            'hstream_telemetry-trial.json': 'hstream_telemetry.json'})
+
+    def test_a_4k_copy_answers_to_the_newest_export_of_its_own_label(self):
+        # The companion rule retires a 4K copy that a newer Program export has left behind. That export is one of
+        # the copy's own label: a newer run under another label, or under none, leaves it alone.
+        planned = self.video('game/program_8k_output-lookahead-5.mp4')
+        planned_4k = self.video('game/program_4k_output-lookahead-5.mp4')
+        self.video('game/program_8k_output-6.mp4')
+        self.assertEqual(find_obsolete_mp4s(self.root), [])
+        newer = self.video('game/program_8k_output-lookahead-7.mp4')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)), {planned, planned_4k})
+        self.assertEqual(successors, {planned: newer, planned_4k: newer})
+
+    def test_masks_and_configs_answer_to_the_telemetry_of_their_own_label(self):
+        self.video('game/hstream_telemetry-9.db')
+        canonical = self.video('game/rink_mask_0.png')
+        unlabelled = self.video('game/rink_mask_0-4.png')
+        unlabelled_config = self.video('game/play_tracker_source-4-1.yaml')
+        # The labelled run's telemetry is at 3: what it left at 3 is current, whatever the unlabelled runs reached.
+        self.video('game/tracking-trial-3.csv')
+        kept = self.video('game/rink_mask_0-trial-3.png')
+        kept_config = self.video('game/play_tracker_source-trial-3-1.yaml')
+        older = self.video('game/rink_mask_0-trial-2.png')
+        older_config = self.video('game/play_tracker_source-trial-2-1.yaml')
+        # Another label's only mask is older than its telemetry, and the canonical mask stands in for it.
+        self.video('game/tracking-other-5.csv')
+        other = self.video('game/rink_mask_0-other-1.png')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)),
+                         {unlabelled, unlabelled_config, older, older_config, other})
+        self.assertEqual(successors, {unlabelled: canonical, older: kept, older_config: kept_config,
+                                      other: canonical})
+        self.assertTrue(canonical.is_file() and kept.is_file() and kept_config.is_file())
 
     def test_game_named_database_generations_and_legacy_recordings(self):
         legacy = self.video('game/hstream_telemetry-2.db')
@@ -116,76 +201,79 @@ class PlexLinksTest(unittest.TestCase):
         self.assertTrue(current.is_file())
 
     def test_role_names_in_labels_do_not_change_cleanup_or_plex_routing(self):
-        old = self.video('game/game-program_8k_output-with-audio--foo_tracking_output-1.mp4')
-        current = self.video('game/game-program_8k_output-with-audio--foo_stitched_output-2.mp4')
+        old = self.video('game/game-program_8k_output-with-audio-foo_tracking_output-1.mp4')
+        current = self.video('game/game-program_8k_output-with-audio-foo_tracking_output-2.mp4')
+        other = self.video('game/game-program_8k_output-with-audio-foo_stitched_output-2.mp4')
         self.assertEqual(find_obsolete_mp4s(self.root), [old])
         symlink_plex_programs(self.root, self.plex)
-        self.assertEqual((self.plex / 'game--foo_tracking_output.mp4').resolve(), old)
-        self.assertEqual((self.plex / 'game--foo_stitched_output.mp4').resolve(), current)
+        self.assertEqual((self.plex / 'game-foo_tracking_output.mp4').resolve(), current)
+        self.assertEqual((self.plex / 'game-foo_stitched_output.mp4').resolve(), other)
 
     def test_each_label_and_unlabeled_group_uses_generation_then_format(self):
         self.video('game/program_4k_output-9.mp4')
         unlabeled = self.video('game/program_mobile_output-10.mp4')
-        self.video('game/program_8k_output--trial-11.mp4')
-        self.video('game/program_4k_output--trial-11.mp4')
-        trial = self.video('game/program_4k_output-with-audio--trial-11.mp4')
-        self.video('game/program_mobile_output-with-audio--trial-11.mp4')
-        self.video('game/program_4k_output--older-1.mp4')
-        older = self.video('game/program_8k_output--older-2.mp4')
-        self.video('game/program_8k_output--123.mp4')
-        numeric = self.video('game/program_8k_output--123-7.mp4')
-        self.video('game/stitched_output--trial-99.mp4')
-        self.video('game/program_8k_output--trial-100.mkv')
-        expected = {'game.mp4': unlabeled, 'game--trial.mp4': trial,
-                    'game--older.mp4': older, 'game--123.mp4': numeric}
+        self.video('game/program_8k_output-trial-11.mp4')
+        self.video('game/program_4k_output-trial-11.mp4')
+        trial = self.video('game/program_4k_output-with-audio-trial-11.mp4')
+        self.video('game/program_mobile_output-with-audio-trial-11.mp4')
+        self.video('game/program_4k_output-older-1.mp4')
+        older = self.video('game/program_8k_output-older-2.mp4')
+        # A label can begin with a digit; without a number its file is the label's generation zero.
+        self.video('game/program_8k_output-2nd.mp4')
+        second = self.video('game/program_8k_output-2nd-7.mp4')
+        self.video('game/stitched_output-trial-99.mp4')
+        self.video('game/program_8k_output-trial-100.mkv')
+        expected = {'game.mp4': unlabeled, 'game-trial.mp4': trial,
+                    'game-older.mp4': older, 'game-2nd.mp4': second}
         self.assertEqual(symlink_plex_programs(self.root, self.plex), set(expected.values()))
         self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, expected)
 
     def test_republishing_labels_keeps_other_groups_and_retires_old_aliases(self):
-        old = self.video('game/program_8k_output--trial-1.mp4')
-        other = self.video('game/program_8k_output--other-3.mp4')
-        vanished = self.video('game/program_8k_output--vanished-4.mp4')
+        old = self.video('game/program_8k_output-trial-1.mp4')
+        other = self.video('game/program_8k_output-other-3.mp4')
+        vanished = self.video('game/program_8k_output-vanished-4.mp4')
         # Migrate the former single-per-game link too.
         (self.plex / 'game.mp4').symlink_to(old)
         (self.plex / 'old-alias.mp4').symlink_to(old)
         symlink_plex_programs(self.root, self.plex)
-        current = self.video('game/program_8k_output--trial-12.mp4')
+        current = self.video('game/program_8k_output-trial-12.mp4')
         vanished.unlink()
         symlink_plex_programs(self.root, self.plex)
         self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()},
-                         {'game--trial.mp4': current, 'game--other.mp4': other})
+                         {'game-trial.mp4': current, 'game-other.mp4': other})
 
     def test_a_label_collision_preserves_all_links_and_blocks_cleanup(self):
         chosen = self.video('game/program_8k_output-3.mp4')
-        labeled = self.video('game/program_8k_output--trial-4.mp4')
+        labeled = self.video('game/program_8k_output-trial-4.mp4')
         alias = self.plex / 'old.mp4'
         alias.symlink_to(chosen)
-        collision = self.plex / 'game--trial.mp4'
+        collision = self.plex / 'game-trial.mp4'
         collision.write_text('keep')
         failed = self.run_cli('--clean', '--force', '--symlink-plex', check=False)
         self.assertEqual(failed.returncode, 2)
         self.assertIn('cannot sweep games that were not published: game', failed.stderr)
-        self.assertEqual({p.name for p in self.plex.iterdir()}, {'old.mp4', 'game--trial.mp4'})
+        self.assertEqual({p.name for p in self.plex.iterdir()}, {'old.mp4', 'game-trial.mp4'})
         self.assertEqual(collision.read_text(), 'keep')
         self.assertTrue(chosen.is_file() and labeled.is_file())
 
     def test_dry_run_and_publication_detect_colliding_game_and_label_names(self):
-        labeled = self.video('game/program_8k_output--trial-2.mp4')
-        unlabeled = self.video('game--trial/program_8k_output-3.mp4')
+        # A game's label and another game's own name can spell one link: `game` labelled `trial`, and `game-trial`.
+        labeled = self.video('game/program_8k_output-trial-2.mp4')
+        unlabeled = self.video('game-trial/program_8k_output-3.mp4')
         dry = self.run_cli('--dry-run', '--symlink-plex', check=False)
         self.assertEqual(dry.returncode, 2)
-        self.assertIn('cannot sweep games that were not published: game--trial', dry.stderr)
+        self.assertIn('cannot sweep games that were not published: game-trial', dry.stderr)
         self.assertEqual(list(self.plex.iterdir()), [])
         live = self.run_cli('--clean', '--force', '--symlink-plex', check=False)
         self.assertEqual(live.returncode, 2)
-        self.assertIn('cannot sweep games that were not published: game--trial', live.stderr)
-        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, {'game--trial.mp4': labeled})
+        self.assertIn('cannot sweep games that were not published: game-trial', live.stderr)
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, {'game-trial.mp4': labeled})
         self.assertTrue(labeled.is_file() and unlabeled.is_file())
 
     def test_labeled_dry_run_and_cleanup_spare_every_published_group(self):
-        old = self.video('game/program_8k_output--trial-1.mp4')
-        trial = self.video('game/program_8k_output--trial-2.mp4')
-        other = self.video('game/program_8k_output--other-3.mp4')
+        old = self.video('game/program_8k_output-trial-1.mp4')
+        trial = self.video('game/program_8k_output-trial-2.mp4')
+        other = self.video('game/program_8k_output-other-3.mp4')
         unlabeled = self.video('game/program_8k_output-4.mp4')
         sidecars = [self.video(str(path.relative_to(self.root)) + '.hstream-archive.json')
                     for path in (trial, other, unlabeled)]
@@ -199,8 +287,8 @@ class PlexLinksTest(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(all(path.is_file() for path in (trial, other, unlabeled, *sidecars)))
         self.assertEqual({p.resolve() for p in self.plex.iterdir()}, {trial, other, unlabeled})
-        # A separate cleanup still compares generations across labels.
-        self.assertEqual(set(find_obsolete_mp4s(self.root)), {trial, other})
+        # A cleanup without publication keeps the newest of each label as well.
+        self.assertEqual(find_obsolete_mp4s(self.root), [])
 
     def test_latest_generation_then_4k_and_shallow_scan(self):
         self.video('sharks/tracking_output-2.mp4')
@@ -543,6 +631,22 @@ class PlexLinksTest(unittest.TestCase):
         self.assertEqual(self.table_cells(self.run_cli('--clean').stderr), [
             ['1', 'game/hstream_telemetry-5.json', 'game/hstream_telemetry-7.json'],
             ['2', 'game/play_tracker_source-5.yaml', 'game/play_tracker_source-7.yaml'],
+        ])
+
+    def test_a_labelled_config_artifact_answers_to_the_manifest_of_its_own_label(self):
+        (self.root / 'game').mkdir(parents=True)
+        for label, generations in (('', (5, 9)), ('-trial', (6, 7))):
+            for generation in generations:
+                (self.root / f'game/hstream_telemetry{label}-{generation}.json').write_text(json.dumps(
+                    {'config_provenance': {'source_artifact': f'play_tracker_source{label}-{generation}.yaml'}}))
+                self.video(f'game/play_tracker_source{label}-{generation}.yaml')
+        # Each -N is its run's generation, as its run's manifest says. The labelled run at 7 is the newest of its
+        # label and keeps its config beside the unlabelled run at 9.
+        self.assertEqual(self.table_cells(self.run_cli('--clean').stderr), [
+            ['1', 'game/hstream_telemetry-5.json', 'game/hstream_telemetry-9.json'],
+            ['2', 'game/hstream_telemetry-trial-6.json', 'game/hstream_telemetry-trial-7.json'],
+            ['3', 'game/play_tracker_source-5.yaml', 'game/play_tracker_source-9.yaml'],
+            ['4', 'game/play_tracker_source-trial-6.yaml', 'game/play_tracker_source-trial-7.yaml'],
         ])
 
     def test_the_4k_program_outranks_the_tracking_export_plex_passed_over(self):
