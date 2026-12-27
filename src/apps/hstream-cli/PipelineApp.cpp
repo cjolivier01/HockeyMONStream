@@ -2737,6 +2737,10 @@ absl::Status PipelineApplication::playPipelines(
     set_preview_active_runtime(channel, generation);
   }
   hm::diagnostics::Breadcrumb("pipeline", "enter main loop");
+  // A test holds the stage here, where everything of it runs but its loop: a stop request that is found
+  // now is found between createMainLoop's return and the loop's first turn.
+  if (const guint held_ms = test_delay_ms("HM_TEST_MAIN_LOOP_START_DELAY_MS"))
+    g_usleep(static_cast<gulong>(held_ms) * 1000);
   g_main_loop_run(main_loop_);
   hm::diagnostics::Breadcrumb("pipeline", "leave main loop");
   // Reported if another pass follows, when its configuration begins: the
