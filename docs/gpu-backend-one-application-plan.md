@@ -8010,16 +8010,18 @@ opens with the notice of the file it left and the comment that names the
 base, has a `rebuilt` line in the manifest, a line in the pin's
 `BUILD.bazel` and in `scripts/application_files.txt`, and a row in
 `LICENSING.md`. The two headers of the application's own
-(`ApplicationPreview.h`, `PreviewProtocol.h`) and `deepstream_hm_bin_helpers.h`
-carry no notice: measured, of `ApplicationPreview.h`'s 179 lines 59 are its own, 16 are lines
-a release has and none comes from a listed file's first version; of
-`PreviewProtocol.h`'s 21, 5 are its own, 1 a release has and 4 are the
-template's, which later commits wrote; of `deepstream_hm_bin_helpers.h`'s
-59, 8 are its own, 12 are lines a release has (include lines and the lines
-that close a macro and a function), 10 stood in the first version of
-`deepstream_dsfieldmask.cpp` (the two macros) and 11 are `link_to_tee`,
-which later commits wrote: no line of a sample's bin builder. The residue script, with
-every listed file and these measured together:
+(`ApplicationPreview.h`, `PreviewProtocol.h`) and
+`deepstream_hm_bin_helpers.h` carry no notice. Measured, by code lines:
+of `ApplicationPreview.h`'s, 59 are its own, 16 are lines a release has,
+one is a line later commits wrote in a listed file, and none comes from a
+listed file's first version; of `PreviewProtocol.h`'s, 5 are its own, 1 a
+release has and 4 are the template's, which later commits wrote; of
+`deepstream_hm_bin_helpers.h`'s, 8 are its own, 12 are lines a release has
+(include lines and the lines that close a macro and a function), 10 stood
+in the first version of `deepstream_dsfieldmask.cpp` (the two macros) and
+11 are `link_to_tee`, which later commits wrote: no line of a sample's bin
+builder.
+The residue script, with every listed file and these measured together:
 
 | File | Lines | In the base | Elsewhere in 9.2 | Earlier only | First commit | Later commits |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -8126,7 +8128,11 @@ NVIDIA's source of the application against `application_preview_test` and
 `application_windows_test`, an edit of `PipelineApp.cpp` against those two,
 `application_preview_calls_test` and `backend_identity_main_loop_test`, an
 edit of the stitcher's source against `hmstitcher_preview_sink_test`. The
-unedited tree passes the five at every commit a run was made at.
+unedited tree passes the five at each tests' commit a run was made at. At
+the code commit it passes four: the windows' test has the race there that
+the next commit takes out, so the first batch, of edits before the
+capture's functions, was run without it, and what passed that batch was run
+again with the five.
 
 | Part | Run | Fail a test | Do not build | Do not end | Same bytes | Pass every test |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -8302,8 +8308,9 @@ at the base, 1,954 at the head, the 1,942 identical. Target kinds: 1,378
 rules, 0 problems. One manual test, `configurator_scoreboard_uri_test`,
 does not link at the base or at the head (an NPP symbol): the base's own.
 
-**AMD.** `--config=rocm`, one root, without `LD_LIBRARY_PATH`: 8,781 outputs at
-the base and at the head, 8,770 the same bytes. The 11 that differ: the
+**AMD.** `--config=rocm`, one root, without `LD_LIBRARY_PATH`, the base
+against the second tests' commit `b2014a504`, whose sources are the code
+commit's: 8,781 outputs on both sides, 8,770 the same bytes. The 11 that differ: the
 published copy of `deepstream_dsfieldmask.h`, which gained a declaration
 and which the model's target publishes to both backends; the runfiles
 manifests of the pin's three tests (6 files), because two more files of
@@ -8348,8 +8355,8 @@ in one root.
   master's control against the merge, without optimisation: 10,344
   functions and 10,483; 10,320 the same; 1 the same but for numbers; 15
   differ; 6 only at master; 145 only at the merge. Those are the 15, the 6
-  and the 145 of the base's comparison; each side has 7 functions fewer,
-  which unit 14 took out. As built: 848 the same, 7 the same but for
+  and the 145 of the base's comparison, by name; each side has 7 functions
+  fewer than there, by master's own changes. As built: 848 the same, 7 the same but for
   numbers, 62 differ, 7 only at master and 22 only at the merge, where the
   code commit had 61 that differ: in the classes above, 16, 21, 36 of the
   application's own and 25 of headers. The three functions that run for a
@@ -8375,8 +8382,8 @@ in one root.
   there, and no test has another status.
 
 **On the GPU.** The base `f8aa9b789` against the code commit `1d93ab6f8`
-on the RTX 4090; each side's `hstream-cli` is the same bytes in two
-clones. **Three holds of the GPU are not in yet**: four more rounds of the
+on the RTX 4090; the code commit's `hstream-cli` is the same bytes built in
+two clones. **Three holds of the GPU are not in yet**: four more rounds of the
 capture's time together with the preview's frame rate; the reference run
 in the standard profile; the reference run in the low-memory profile. The
 reference run in both profiles is the measure that nothing got slower, and
