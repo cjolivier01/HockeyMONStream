@@ -76,12 +76,19 @@ QString HighlightTrackingDatabasePath(const QString& directory, const QString& g
   const uint64_t generation = match.hasMatch() ? match.captured(1).toULongLong(&valid) : 0;
   if (match.hasMatch() && !valid)
     return {};
-  // A published archive has its run's output label between the route and the number, where the run has one
-  // (`ROUTE_output[-with-audio]--label-N`, `docs/output-labels.md`): a run that planned its camera has one always.
-  // The run's telemetry database carries the same label and number. A label is read only at that place: a game's
-  // id can hold or end in hyphens of its own.
-  const QString label =
-      QRegularExpression(R"(_output(?:-with-audio)?(--[A-Za-z0-9_]+)-[0-9]+$)").match(name).captured(1);
+  // A published archive is `GAME-ROUTE_output[-with-audio][--label]-N`, as the archive catalog reads it
+  // (`DiscoverArchives`, `docs/output-labels.md`): its run's output label stands between the route and the number,
+  // and a run that planned its camera has one always. The run's telemetry database carries the same label and
+  // number. A label is read only at that place of a name of this game, whose id can hold hyphens, or a route's
+  // name, of its own.
+  QString safe = game.trimmed();
+  safe.replace(QRegularExpression(R"([\\/]+)"), "_");
+  const QString label = QRegularExpression(
+                            "^" + QRegularExpression::escape(safe) +
+                            R"(-(?:tracking|stitched|program_4k|program_mobile|program_8k)_output)"
+                            R"((?:-with-audio)?(--[A-Za-z0-9_]+)-[0-9]+$)")
+                            .match(name)
+                            .captured(1);
   const QString stem = qstring(hm::recording::TelemetryDatabaseStem(string(game)));
   const QString suffix = match.hasMatch() ? "-" + match.captured(1) : QString();
   // The database of the archive's run among the names that carry `with`, where one of them is there: named by the

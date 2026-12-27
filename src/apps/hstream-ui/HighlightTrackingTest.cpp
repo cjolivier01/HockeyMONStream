@@ -102,11 +102,25 @@ int main() {
       paired("game", "game-program_8k_output-with-audio--lookahead-15.mp4") !=
           dir.filePath("hstream_telemetry--lookahead-15.db"))
     return 1;
-  // A game's id can end in a hyphen or hold two: neither makes a label. Only the text after the route does.
+  // A label is read at its place in a name of the game, and nowhere else. A game's id can end in a hyphen, hold
+  // two, or end in a route's name and a hyphen: none of them makes a label. An archive of another game has none
+  // for this one.
   if (paired("x-", "x--tracking_output-21.mp4") != dir.filePath("x-_telemetry-21.db") ||
       paired("a--b", "a--b-program_8k_output-with-audio-22.mp4") != dir.filePath("a--b_telemetry-22.db") ||
       paired("a--b", "a--b-program_8k_output-with-audio--lookahead-23.mp4") !=
-          dir.filePath("a--b_telemetry--lookahead-23.db"))
+          dir.filePath("a--b_telemetry--lookahead-23.db") ||
+      paired("cup-stitched_output-", "cup-stitched_output--tracking_output-26.mp4") !=
+          dir.filePath("cup-stitched_output-_telemetry-26.db") ||
+      paired("game", "biggame-program_8k_output-with-audio--lookahead-30.mp4") != dir.filePath("game_telemetry-30.db"))
+    return 1;
+  // The game's id is in the name as the archive catalog writes it: as it stands where it holds a character a
+  // pattern would read, with a path separator replaced, and without the white space around it.
+  if (paired("a+b", "a+b-program_8k_output-with-audio--lookahead-27.mp4") !=
+          dir.filePath("a+b_telemetry--lookahead-27.db") ||
+      paired("a/b", "a_b-program_8k_output-with-audio--lookahead-28.mp4") !=
+          dir.filePath("a_b_telemetry--lookahead-28.db") ||
+      paired(" game ", "game-program_8k_output-with-audio--lookahead-29.mp4") !=
+          dir.filePath(QString::fromStdString(hm::recording::TelemetryDatabaseStem(" game ")) + "--lookahead-29.db"))
     return 1;
   const QString path = dir.filePath("tracks.sqlite");
   QString error;
