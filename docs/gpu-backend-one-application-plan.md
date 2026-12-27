@@ -4871,9 +4871,9 @@ every listed file measured at master `1f0578aa7` and at this unit's last
 commit of sources, the rows of 71 of the 72 files both list are the same
 text; the one that differs is `PipelineApp.cpp`'s.
 `docs/gpu-backend-provenance.md` is the script's output at this tree: the
-row of `PipelineApp.cpp` reads 10,848 lines where it read 10,881, no share
-moves, and the new file makes no row, since it shares fewer than 40 runs
-with any file of the SDK.
+row of `PipelineApp.cpp` reads 10,919 lines where master's reads 10,952, no
+share moves, and the new file makes no row, since it shares fewer than 40
+runs with any file of the SDK.
 
 **The header's target.** `TensorRtGpuIdentity.h` is in
 `//src/libs/common:tensorrt_gpu_identity_headers`, which carries no kind,
@@ -4901,22 +4901,23 @@ alone and runs on both backends.
 - `hm::inference::TensorRtGpuName` in `configureInstances`, with
   `TensorRtModelCache.h`. Unit 16's.
 
-**Where the lines of the two files stand.** `PipelineApp.cpp` is 10,848
-lines, 33 fewer. A line that `9abdec612` has at L stands at:
+**Where the lines of the two files stand.** `PipelineApp.cpp` is 10,919
+lines, 33 fewer than master's. A line that master `5329c3495` has at L
+stands at:
 
 | L | Stands at |
 | --- | --- |
-| 1 to 52 | L |
-| 53 to 79 | L + 1 |
-| 82 to 125 | L - 1 |
-| 127 to 148 | L - 2 |
-| 150 to 3249 | L - 3 |
-| 3255 to 4155 | L - 7 |
-| 4159 to 4162 | L - 9 |
-| 4167 to 10821 | L - 12 |
-| 10845 to 10845 | L - 33 |
-| 10847 to 10850 | L - 33 |
-| 10852 to 10881 | L - 33 |
+| 1 to 53 | L |
+| 54 to 80 | L + 1 |
+| 83 to 126 | L - 1 |
+| 128 to 149 | L - 2 |
+| 151 to 3258 | L - 3 |
+| 3264 to 4164 | L - 7 |
+| 4168 to 4171 | L - 9 |
+| 4176 to 10891 | L - 12 |
+| 10915 to 10915 | L - 33 |
+| 10917 to 10920 | L - 33 |
+| 10922 to 10952 | L - 33 |
 
 `configurator.cpp` keeps its length, and its lines stand where they stood
 but for five `#include` lines, 80 to 84, which stand at 81 to 85.
@@ -5451,26 +5452,27 @@ there is `36224b3b2`, the documents' commit after it), and by path the
 outputs are the ones that differed and were new there: on x86-64 and on the
 Jetson all 70 and all 49; under ROCm all 10 and all 9, which are 4 stamps of
 the licence check and 6 lists of files among the ten, and no object, library
-or program. Where master did not reach what an output is made of, its bytes
-are the ones it had there: on x86-64 and on the Jetson alike, 35 of the 70
-at the merge and 35 at master, the objects of `PipelineApp.cpp` among them,
-and 46 of the 49 new ones, every object of `DeepStreamBackendIdentity.cpp`
-among them; the other 35 are the 14 objects of `configurator.cpp`, which
-reads three headers of the scoreboard and stitching libraries that master
-changes, and what holds them, 4 library files, 15 programs and 2 lists of
-files; the 3 new ones with other bytes are the program of
-`backend_identity_main_loop_test`, which links the application's test
-library, and its two lists of files; under ROCm every one, at both sides. On
-x86-64 the five commits were also built in a second root, made new on the
-RTX 4090's host with the unit before the merge first: every count above is
-the same there. In the object of `configurator.cpp` in `hstream-cli`, as
-shipped, 1,135 of 1,136 functions on x86-64 and 942 of 943 on the Jetson
-have the same instructions with this unit and without, and the one that
-differs is `apply_gpu_memory_profile`, which the unit edits. The command
-lines of the compile actions both have, against a base that holds unit 9's
-split: 192 of 2,530 differ on x86-64 and 192 of 2,528 on the Jetson, each by
-the one directory at its place, as measured; under ROCm 2,186 of 2,186 are
-the same text and the 2 new ones are the portable test's.
+or program. By bytes, on x86-64 and on the Jetson alike: 35 of the 70 have
+at the merge the bytes they had there and 35 at master, and 46 of the 49 new
+ones, every object of `DeepStreamBackendIdentity.cpp` among them. Master
+changes three headers of the scoreboard and stitching libraries that
+`configurator.cpp` reads, and one of them, `ConfigureStitchingCore.h`,
+`PipelineApp.cpp` reads too, through `stitching/ConfigureStitching.h`: the
+four objects of `PipelineApp.cpp` are the same bytes all the same, and the
+other 35 are the 14 objects of `configurator.cpp` and what holds them, 4
+library files, 15 programs and 2 lists of files; the 3 new ones with other
+bytes are the program of `backend_identity_main_loop_test`, which links the
+application's test library, and its two lists of files; under ROCm every
+one, at both sides. On x86-64 the five commits were also built in a second
+root, made new on the RTX 4090's host with the unit before the merge first:
+every count above is the same there. In the object of `configurator.cpp` in
+`hstream-cli`, as shipped, 1,135 of 1,136 functions on x86-64 and 942 of 943
+on the Jetson have the same instructions with this unit and without, and the
+one that differs is `apply_gpu_memory_profile`, which the unit edits. The
+command lines of the compile actions both have, against a base that holds
+unit 9's split: 192 of 2,530 differ on x86-64 and 192 of 2,528 on the
+Jetson, each by the one directory at its place, as measured; under ROCm
+2,186 of 2,186 are the same text and the 2 new ones are the portable test's.
 
 **A limit on the tests' waits.** `backend_identity_launch_test` waited for
 each launch of the application, and `backend_identity_test` for each child
@@ -5517,8 +5519,8 @@ head: 448 tests where master has 443, the 5 more being this unit's
 had and 2 have another. `web_preview_signaling_test` failed in master's run,
 where the port it listens on was in use (`Address already in use`), and
 passed in the head's; `scoreboard_selector_test` passed in master's run and
-failed in the head's at its selector's `POST`, as in two of the suite runs
-above. The program of each is the same bytes in the two builds. Run by
+failed in the head's at its selector's `POST`, as in three earlier suite
+runs. The program of each is the same bytes in the two builds. Run by
 themselves, one at a time, ten times each at master and ten at the head, the
 first passes every time at both; the second fails once at master, at the
 same `POST`, and passes every time at the head: a test of master's that
@@ -5531,6 +5533,64 @@ report at master and at the head is the committed document of each, byte for
 byte. The residue script's rows of every listed file are the text they were
 before the merge, at master and at the head; of this unit's own files the
 two tests' rows alone moved, by the lines of the limit.
+
+**The merge of master `5329c3495`.** Master moved again before the pull
+request could be merged, to `5329c3495`: the scoreboard's timeline and a
+change of the desktop's, 62 files against the master the branch held, 11 of
+them in `src/apps/hstream-cli`. It changes three sources of this unit,
+`PipelineApp.cpp`, `PipelineApp.h` and `configurator.cpp`, and the build
+file, and of the files measured together `PipelineApp.cpp`,
+`deepstream_app.cpp` and `deepstream_app.h`; no line of it is one this unit
+took out or put in. The branch took it in one merge, `38e0bd2d9`. One file
+conflicted, `docs/gpu-backend-provenance.md`, in the row of
+`PipelineApp.cpp`: the document is the script's output and was made again by
+the script at the merged tree, where it is master's document with that row
+at 10,919 lines for master's 10,952. Git merged the seven other files both
+sides change. The token comparison from that master to the merge gives the
+pieces and the places it gave, at the lines master moved them to; the table
+of lines above is of this tree, and the 19 statements that print their line
+stand lower than master's as they did, so `<run:4030>` reads `<run:4023>`.
+It was measured as a later merge is, on x86-64 and under ROCm. Against
+master the merge changes 71 of 9,150 outputs on x86-64 and adds 49, and one
+only master has, the header's copy under the library's old target; under
+ROCm, in one root and without `LD_LIBRARY_PATH`, 10 of 8,724 and 9. By path
+they are the outputs that differed and were new before this merge,
+`5c94502c3` against `1f0578aa7` in the same roots, and one more on x86-64,
+the program of master's new `pipeline_scoreboard_timeline_test`, which links
+the application's test library. Under ROCm each of the 10 and of the 9 has
+the bytes it had. On x86-64 27 of the 70 have the bytes they had, at the
+merge and at master, and 44 of the 49 new ones, every object of
+`DeepStreamBackendIdentity.cpp` among them. Master reaches the other 43: the
+14 objects of `configurator.cpp` and the 4 of `PipelineApp.cpp`, both of
+which it edits, with the 4 dependency files of the second, and what holds
+them, 4 library files, 15 programs and 2 lists of files; and of the new ones
+the object, the dependency file, the program and the two lists of
+`backend_identity_main_loop_test`, which reads `PipelineApp.h`. By symbol,
+as shipped, 1,135 of 1,136 functions of `configurator.o` have the same
+instructions with this unit and without, and the one that differs is
+`apply_gpu_memory_profile`, as before. `PipelineApp.o` as shipped is
+optimised code that prints its lines: 1,052 of 1,071 functions are the same
+and 19 differ, 12 of them the ones that differed before this merge; the rest
+are the optimiser's, and move with master's edit of the file. So
+`PipelineApp.cpp` and `configurator.cpp` were compiled once more without
+optimisation and with `__LINE__` fixed, as in the measure, at master and at
+the merge, the new source with them there: 19,682 of 19,686 functions have
+the same instructions, the 4 that differ are the measure's four,
+`createMainLoop`, `run`, `main` and `apply_gpu_memory_profile`, and the 5
+new ones are the seam's. The command lines of the compile actions both have:
+194 of 2,542 differ on x86-64, each by the one directory at its place; under
+ROCm all 2,196 are the same text. Tests at the merge: this unit's 5 on the
+RTX 4090's host, 10 times each; under ROCm 381 pass, 71 are skipped and none
+fails. The CUDA suite by test id against that master's: 452 tests where
+master has 447, this unit's 5 more passing, 446 with the status they had and
+1 with another: `runtime_worker_test` failed in master's run, in
+`test_batch_cancel_is_bound_to_current_epoch_and_retires_detached_child`,
+and passed in the merge's. It is a test of the runtime worker, of which this
+unit touches nothing: every output whose path names it is the same bytes in
+the two builds. The target kinds hold: cuda 1,366 rules, 1,208 built, 157
+amd-only, 1 by its own constraint; rocm 1,056 built, 310 nvidia-only. The
+Jetson's gate is of the earlier merged head, `5c94502c3`: master's change
+touches none of this unit's new files.
 
 **What no check holds.** Of the sweep's 97 edits none is left. The list is
 what the tool's operators make of the lines it was given. It exchanges no
