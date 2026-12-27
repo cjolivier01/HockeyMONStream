@@ -192,6 +192,7 @@ cc_library(
     "//src/libs/common:config_path",
     "//src/libs/common:game_operation_owner",
     "//src/libs/common:game_storage",
+    "//src/libs/common:rewritten_time",
     ":player_frame_input_store",
     ":player_frame_selection",
     ":rink_mask_frame_time",
@@ -565,6 +566,7 @@ cc_test(
         ":game_config",
         ":player_frame_selection",
         ":transaction_state",
+        "//src/libs/common:yaml11_frame_times",
         "@yaml-cpp",
     ],
 )
@@ -1410,9 +1412,9 @@ cc_test(
   deps = [
     ":game_config",
     ":calibration_matches",
+    "//src/libs/common:yaml11_frame_times",
     "@opencv_linux//:opencv",
   ],
-    "//src/libs/common:yaml11_frame_times",
 )
 
 cc_library(
