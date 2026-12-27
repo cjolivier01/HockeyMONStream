@@ -4,6 +4,8 @@
 # the script always measures these, whichever of them it is asked to print. One path to a line, from the
 # repository's root. A unit of docs/gpu-backend-one-application-plan.md that renames or removes one of
 # them changes its line here in the same commit.
+# A unit that adds a file with a line of the manifest adds the file here: the script stops where the
+# list lacks one.
 
 # Replaced by upstream's text, and the version header with them.
 src/apps/apps-common/deepstream_c2d_msg.h
@@ -86,6 +88,9 @@ src/apps/hstream-cli/PipelineApp.cpp
 # Not one of the plan's: unit 12's source, which holds statements that left PipelineApp.cpp and is
 # recorded with its base.
 src/apps/hstream-cli/DeepStreamBackendIdentity.cpp
+
+# Split out of a listed file by a unit of the plan, and built on that file's base.
+src/apps/hstream-cli/DeepStreamSampleFeatures.cpp
 
 # The two structural configuration files, measured by the line.
 configs/ds_hockey_app_config.yaml

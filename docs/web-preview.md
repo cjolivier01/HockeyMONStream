@@ -593,20 +593,251 @@ The target asks for that IDR through the encoder's one-shot `force-idr`
 property, and refuses to build on an encoder without it. `nvv4l2h264enc` drops
 GStreamer's force-key-unit events in both directions on x86 DeepStream 9.1.1
 and 9.2, so a route or peer change used to wait for the periodic IDR: up to
-`web_preview.idr_interval` frames, one second as shipped. The property makes
-the frame after the one being admitted an IDR. The element declares it
-changeable only in NULL or READY and honours it while playing on both
-versions; GStreamer does not enforce that flag, so a release that started to
-would put the preview back to waiting for the periodic IDR, and the hardware
-test below is what would show it. A frame that follows a request
-therefore does not ask again while the endpoint takes packets; while the
-endpoint is closed every admitted frame asks, so the first frame after it opens
-is already an IDR. The identity ledger retires a rejected delta with the frames
-admitted before it and keeps the ones admitted after it, one of which is that
-IDR. `selected_preview_stream_gpu_test` sets the periodic interval longer than
-its fixture: on an RTX 5090 it makes five requests and loses four to six
-frames across its route and peer changes. With the request put back to the
-event it fails, with at least 86 requests unanswered.
+`web_preview.idr_interval` frames, one second as shipped. The element declares
+the property changeable only in NULL or READY and honours it while playing on
+both versions; GStreamer does not enforce that flag, so a release that started
+to would put the preview back to waiting for the periodic IDR, and the
+hardware test below is what would show it.
+
+The property does not key the submission it is set before. The encoder takes
+the request when the next access unit leaves it, clears the property when it
+has, and keys what is submitted after that; this is read from the timing
+below and the property, not from the encoder's source. With the
+encoder alone on an RTX 5090, twelve requests a case on each version, with
+frames flowing and for the first frame after a pause: the property read back
+false 0.9 to 1.3 ms after a submission (2.6 ms once); a second submission of
+the same surface made as soon as it did was the IDR 48 times of 48, and 48 of
+48 half a millisecond later; made back to back with the first it was a delta
+48 of 48 and the frame after it was the IDR; made one millisecond after the
+first by the clock alone it was the IDR 25 times of 48. A request therefore
+used to cost the frame it was made with: that frame came out as a delta, which
+a new peer or route cannot start from, and was dropped.
+
+So the frame that needs the IDR is submitted twice (`TransportFrames::Carry`).
+First ahead of itself, as its carrier: a second buffer header over the same
+surface, by reference, one millisecond earlier in time, which the admission
+probe chains into the encoder's pad. Then as itself, once the carrier's access
+unit has come back and the property reads back false; that submission is the
+IDR, about two milliseconds later than the frame would have gone in. The wait
+is bounded by one frame interval and ends when the target stops. The ledger
+judges both access units by the rules it had, so nothing depends on which of
+the two the encoder keys. A carrier that comes back as a delta is dropped and
+counted as nothing. A carrier that is kept while its frame is still held back
+is the frame from then on, which is every stream's first frame, since an
+encoder's first submission is a keyframe whatever it was asked. It is counted,
+reported and presented under the frame's identity and under the RTP timestamp
+of the access unit that was sent, which is how a page finds a frame's picture,
+and the frame is not submitted again, so the encoder never predicts from a
+picture nobody was sent. Where neither is keyed nothing is sent and the
+recovery stands: the next frame may be the late IDR, and the second frame that
+still needs one asks again. A recovery asks once. Every way of needing a
+keyframe anew (a peer, a route, a closed endpoint, an overflow, a lost access
+unit) has a number, and a request is made for a number, not for a frame. While
+the endpoint is closed nothing asks, where every frame used to; the first
+frame after it opens does. A carrier whose access unit comes back kept after
+its frame was released, which takes an encoder slower than a frame interval,
+is sent ahead of the frame and reported to nobody (`carriers_unlisted`). A
+frame the ledger still lists that comes back as a delta after its keyframe was
+asked for is a frame the request cost (`keyframe_misses`): one a request
+before the carrier, none with it, and the count an encoder that stopped
+answering in time would show. A frame that was in the encoder when its peer or
+route went is rejected as it always was and is not one of them, since a
+recovery clears the ledger.
+
+Readiness retires what was admitted before it, so a frame admitted while a new
+peer has not connected is lost when the peer does. At a page's Resume the gate
+opens for the new peer 3 to 5 ms after the pipeline plays again (in the traced
+sessions, where part of that is the trace's own printing) and the first frame
+is admitted anywhere in the first frame interval. The admission probe
+therefore waits for the gate before it admits (`rtp_gate_wait_open`): once for
+each time the gate closes or the pipeline starts playing, for at most one
+frame interval, beyond which a leaky route (the Program route's queue,
+Camera's source) lets a source frame go and waiting saves nothing; a
+Highlights reel's queue is not leaky, and there the wait holds the reel back
+and drops nothing. A wait that ran out is not repeated until the gate has
+been open, so a peer that never connects holds one frame and not each one. The
+gate ends the wait when it stops or leaves PAUSED for READY: the encoder in
+front of it is stopped after it and waits for the thread that admits.
+
+A process pause, which a page's Pause sends, pauses the pipeline, and its
+acknowledgment is what the page freezes its picture on. A frame's packets wait
+in the peer's transport for the frame's time: webrtcbin puts a `clocksync` in
+front of each track, and a frame is admitted about one interval before it is
+due. A transport that is PAUSED does not send what it holds: the packet leaves
+the `clocksync` at its time and stops at the sink behind it, which takes
+nothing while it is PAUSED, and the packets after it wait in the `clocksync`
+itself. The page renews its peer at Resume, so what the old peer's transport
+held at the pause was never sent, and neither was a frame still in the encoder
+behind it.
+`WebPreviewTarget::BeginPause` and `FinishPause` bracket the pipeline's state
+change (`PipelineApplication::pause_web_preview_transport`). `BeginPause`
+locks the endpoint's state, so the pipeline pauses without it: the transport
+goes on at the time it had and sends what was admitted, which the paused
+encoder and payloader still deliver, and nothing new is admitted, because the
+pipeline's own sinks have stopped the frames before the target. `FinishPause`
+waits until no packet is being pushed and the ledger holds nothing that was
+admitted (`rtp_gate_drain`), at most `kRtpGatePauseBound`, 250 ms, holds
+whatever comes later through resume as before, and lets the endpoint follow
+its pipeline to PAUSED. It then returns the bound after it began, or the bound
+after the peer was last sent a packet where that is sooner, so a peer that was
+sent nothing lately waits for nothing, as before. The acknowledgment follows
+it, and what the peer was just sent is still in the receiver's playout delay;
+250 ms after the pause is what the acknowledgment took before while frames
+flowed, when `rtp_gate_pause_presented` waited that long for a push that could
+not return. A Pause that caught no push in the transport was acknowledged at
+once before (2 Pauses of 12 in one session without trace lines) and waits the
+bound now, because its peer was sent a packet a moment earlier; at those two
+the page had paused its element one status read sooner, about a quarter of a
+second. The last packet leaves within a frame interval of the pause, so
+the acknowledgment follows it by most of the bound: by 219 to 251 ms in the
+sessions below. Measured once with the acknowledgment given as soon as the
+transport had drained, 10 to 35 ms after the pause: the last picture was shown
+71 to 94 ms after the acknowledgment, and the page lost nothing, because it
+read the acknowledgment only 145 to 224 ms after it was given. The bound is
+for a page that freezes sooner than that playout delay; shortening it belongs
+with the page's confirmation. The endpoint's running time goes on for as long
+as the drain takes and is set back to the pipeline's when it follows. A peer
+that stays through the pause has then been sent a frame up to one interval
+ahead of the paused position, at that frame's own time, and its sender
+reports' relative clock repeats that interval when the pipeline plays again;
+the mapping between RTP time and that clock does not change. That is read from
+the endpoint's clock handling: the staying peer of
+`web_preview_target_resume_test` is sent its next frame, and no test reads a
+sender report across a pause that leaves the endpoint out
+(`webrtc_sender_clock_test` pauses the endpoint with its pipeline). The page's
+next peer starts its own.
+
+A pause that took the endpoint along had one more effect. The push it left in
+the paused transport held the gate's flow for as long as the pause lasted, so
+nothing could be read past it: `rtp_gate_pause_presented` waited its bound and
+named no frame, at the pause (12 pauses of 12 in the session before the
+change) and for every exact request after it. That request is
+`scoreboard-presented`, with which the browser's scoreboard layout editor asks
+for the frame its page shows; the web service repeats it every quarter of a
+second, and each attempt then waited 250 ms and failed. So the editor, opened
+during a Pause that frames had been flowing into, had no frame: in two
+sessions before the change native answered `status=failed` six and seven times
+in the service's three seconds and the editor said that the displayed
+scoreboard frame is unavailable. With the transport drained the gate names the
+frame at once: in the same sequence after the change native answered once,
+`status=ready`, 326 and 332 ms after the click, with the frame the page had
+frozen on, the editor showed that frame, and a layout was chosen over it. The
+desktop's editor reads the frame the pause itself publishes, which names no
+receiver frame, and was not affected. A push that does stall through the whole
+drain has had its bound by then, and `rtp_gate_pause_presented` does not give
+it a second one.
+
+Measured with Chrome on the sender's host, in sessions of twelve Pause/Resume
+cycles of a Program preview (59.94 source frames a second, every second one
+previewed: a preview frame is 33.4 ms; three shorter sessions have one, three
+and three cycles). Before, the first frame the new peer
+was sent was 100.1 ms of source after the last frame the old peer was sent in
+eleven cycles and 116.8 ms in one, where the next preview frame is 33.4 ms
+after it: two frames lost, one of them encoded before the Pause and never
+packetized, and each Resume made two requests and two IDRs. That session's
+build printed trace lines on the streaming thread, which is what gave the
+second request its chance: without them the receiver decoded a second keyframe
+among a new peer's first frames at 4 Resumes of 24. After, it is
+33.4 ms, the next preview frame, in every one of 91 cycles in ten sessions,
+one of them on DeepStream 9.2 and one with Pauses of five seconds, which are
+long enough for the browser's picture-loss report to reach the paused target
+(every paused peer sent one; that build's target did not answer it, and the
+Resume was the same). In the 49 of those cycles that were traced,
+each pause's transport went on for 2 to 34 ms after the pipeline had paused
+and sent the last frame's packets, the acknowledgment came 251 to 256 ms after
+the pause as it had in the traced session before, and each Resume made one
+request and one IDR, the frame itself.
+
+Camera Experiments and the authored Highlights preview are built on the same
+target, and a stream's start, a peer and a route selection go the same way
+there: one request, and the frame it is made with is sent as an IDR. Neither
+is paused by the process pause, so the bracket is not theirs. A Camera tab or
+Play command selects twice, the first time for a frame or two, and the first
+of those is the one the request is made with. It used to be encoded as a delta
+and not sent (it was sent for 1 of 11 such commands in two sessions), so the
+page was told of operations 2, 4, 6; it is sent now (for 9 of 11; for the
+other two no frame was admitted between the two selections), and the page is
+told of 2, 3, 4. In one session of ten Pause/Resume cycles across both tabs
+the frame numbers the page was never told were sent at those selections went
+from 12 to 2 and the receiver's freezes from 8 (2.1 s in all) to 2 (0.5 s);
+traced, the same session made 17 recoveries with one request each, and none
+cost a frame. A change of peer or of selection drops the reports the page has
+not read yet, before the change and after it, so those counts are a little
+above the frames that were not sent.
+
+A peer that is given a playing stream takes tens of milliseconds to connect
+(34 to 86 ms in the traced sessions, and 475 ms once), so the first admission
+behind it waits for the gate for as long as its frame interval, once, and goes
+on with the endpoint closed if the gate is still closed then. That is so for
+every preview's first peer, the Program preview's included: the wait ran out
+in three of five traced Program sessions and took 21 and 24 ms in the other
+two, where the frame then spent 9 and 5 ms behind its carrier. One admission
+can take both waits, so the selected stream's lock, which every route's chain
+and the route commands wait on, can be held for two frame intervals. At a
+Resume the page's new peer has been given the stream before the pipeline plays
+again (50 to 130 ms before, on the sender's own host) and is reported
+connected 1 to 3 ms after it does, and the wait is 1 to 4 ms. A receiver away
+from the sender's host may take longer over that last step: past a frame
+interval the wait runs out and the frames admitted until the peer connects are
+not sent, as before the change. That was not run. In a
+Highlights preview whose peer was replaced while the reel played, the traced
+session did not send one frame across the replacement, the one whose request
+the replacement overtook, and the new peer's first frame was an IDR.
+
+One request can still make two IDRs. Where the encoder keys the carrier
+itself, the request made with that carrier is still pending and keys the frame
+after it as well: two IDRs in a row, and no frame lost or left without its
+reference. The encoder keys the carrier when it would have keyed that
+submission anyway. That is a stream's first submission; there, by the way the
+encoder takes a request, the frame after the first was a second IDR before the
+change too, and a second selection within a frame of the first makes it three
+(its carrier is keyed by the first request and its own request keys the frame
+after; seen once, at a Camera stream's start). It is the encoder's periodic
+IDR, every thirtieth submission, when a carrier falls on it: about one
+recovery in thirty, a Resume included, and none in the sessions here, whose
+traced Pauses came 7 to 27 frames into the period by the clock.
+And it is a carrier that follows a request left over, which is what the
+Highlights renewal above was: the new peer's replacement cleared the ledger
+while an admission's carrier was in the encoder, the admission had nothing
+left to wait for and sent its frame in right behind the carrier, both came
+back as deltas nobody was sent, the encoder took the request as the carrier's
+unit left, and the next recovery's carrier was keyed by it. The receiver
+decoded two keyframes among the new peer's first frames in both sessions of
+the change, where it decoded one before it. So a peer replaced while frames
+flow (a preview's Retry connection, the Program page's reconnect while
+playing, a Resume whose new peer reaches the sender only after the pipeline
+plays again) can cost one extra IDR, 97 kB in that session: when the
+replacement comes between an asking frame's admission and its carrier's unit
+leaving the encoder, and the new peer is ready before another frame goes in.
+A frame that goes in at the closed gate first takes the request and is sent
+to nobody, and the new peer then gets one IDR. Where the carrier
+came back as a delta the frame was the IDR and nothing followed it: at every
+route selection, at each stream's first peer and when a peer left in the
+traced Camera and Highlights sessions (22 recoveries of 22) and, by the
+receiver's count of keyframes among a new peer's first frames, at every Resume
+measured (84 of 84). Not asking again while a request has not been answered by
+a keyframe would end the pair behind a left-over request; the start's and the
+period's come from the one request itself, and need the admission to know that
+the encoder owes an IDR anyway. Neither is done here.
+
+`selected_preview_stream_gpu_test` sets the periodic interval longer than its
+fixture: on an RTX 5090 it makes five requests across its route and peer
+changes, each with its carrier, and none of them costs its frame
+(`keyframe_misses` is 0), where every request but the first used to. A sixth
+request is made in some runs, for a frame that is admitted between a peer's
+connection and the route change the test makes right behind it. The test's
+switches follow a source frame closely, so in some runs a frame is in the
+encoder when its route or peer goes and is rejected as it always was, twice
+in a few: the test bounds that and does not forbid it. Its switches, its
+checks and the ends of its two sources count from the source frame at which
+the target first packetized. The first run in a home directory without a
+CUDA compute cache takes two to three and a half seconds to start the encoder
+(59 to 101 source frames, the longest with every processor of the host busy,
+where a later run takes 5 to 9), and the test as it was failed its first
+check on such a run and passed on the next. Without the carrier it fails with
+four misses. With no request answered it fails with 84 misses and 43 requests:
+every frame behind the first recovery, and every second one of them asks
+again.
 
 Loss is answered in two ways. Each peer's video transceiver has `do-nack`
 (`webrtc_endpoint_reset_peer`): an offer that binds a retransmission format to
@@ -622,8 +853,10 @@ retransmission format for it: a receiver conceals a lost Opus packet, and
 Chrome offers none. A receiver that cannot have a picture again reports that
 instead (PLI or FIR), which reaches the target as an upstream key-unit event;
 the encoder drops it, so the target takes it on the RTP gate's source pad and
-sets `force-idr` itself, at most once in 300 ms, so that reports which come
-together or are repeated get one IDR. Every browser preview is one of these
+sets `force-idr` itself, without a carrier, at most once in 300 ms, so that
+reports which come together or are repeated get one IDR: the IDR is what is
+submitted after the next access unit has left. Every browser preview is one of
+these
 targets, the pipeline's, the Highlights reel's and Camera Experiments'; the
 WEBRTC output sink's encoder is left with the event as before.
 
@@ -635,26 +868,20 @@ request only when an access unit next leaves it. With the push of its last
 access unit held and the property set meanwhile, the property read back true
 until the push was released and false 0.3 ms after, and the next frame was the
 IDR; set while the encoder was idle, playing or paused, it read back true for
-the 4.5 s it was watched, and the frames after were a delta and then the IDR,
-as when it is set just before a submission. What the Resume then begins with
-depends on what the Pause left on its way out of the encoder. In the Program
-session that shows it, the push of the last frame before the Pause was held for
-the Pause's 7.7 s, until the page's new peer replaced the old one at the
-Resume. That push returning is an access unit leaving: the report's request was
-taken then, and the first frame after the Resume was encoded as an IDR, where
-the unchanged sender's is a delta that is not sent. The page saw no difference
-in that session. Its new peer connected 135 ms after the pipeline played again,
-by when four frames had been encoded as IDRs and none sent, and it was then
-sent an IDR, a delta and a second IDR, which is what the unchanged sender's
-peer was sent in the session beside it: there too the frame after the IDR asked
-again, the IDR's last packet not having left yet. Each page decoded two
-keyframes among its new peer's first frames. The encoder alone, with its last
-push held through a report, shows what the request does to the frames that
-follow: IDR, delta, delta, delta where nothing asks again, and IDR, IDR, delta,
-delta where an admission asks with the first submission, as a new peer's does,
-against delta, IDR, delta, delta without a report. No test holds this: it needs
-the hardware encoder with a push held. A sender that leaves nothing held
-through a Pause begins its Resume as without a report.
+the 4.5 s it was watched, and the frames after were a delta and then the IDR. A
+bracketed Pause leaves nothing on its way out of the encoder, so the request
+waits there for the Resume's carrier, whose access unit takes it, and the frame
+behind that carrier is the IDR: the Resume is as without a report. Before the
+bracket the last frame's push was held through the Pause and returned when the
+page's new peer replaced the old one: in one Program session of this change
+without the bracket the report's request was taken then, and the first frame
+after the Resume was encoded as an IDR where the unchanged sender's is a delta.
+The page saw no difference there: its new peer connected 135 ms after the
+pipeline played again, by when four frames had been encoded as IDRs and none
+sent, and it was sent what the unchanged sender's peer was. The encoder alone,
+with its last push held through a report, keys the frame after the push
+returns, and the one after that too where an admission asks with the first
+submission.
 
 Before this a lost packet cost the picture until an IDR arrived whole. With
 Chrome 159 on the CPU test server's viewer page and every packet crossing a
@@ -683,6 +910,32 @@ none, and one sent 300 ms after the answered report makes the second.
 `selected_preview_stream_gpu_test` sends the target two such reports at once
 after its last change of route and requires one more request, one IDR among
 the access units after it, still one four frames later, and no frame rejected.
+
+`web_preview_target_resume_test` holds the rest without a GPU, on the target's
+own probes, ledger, gate and endpoint. Stand-ins take the names the target
+asks the registry for; the encoder's takes a request as the real one was
+measured to, a little after an access unit has left it, and reads it back.
+Its cases are an encoder that keys the submission it is asked with, the
+measured one, one that takes the request an access unit too late and one that
+never does, each with what is submitted, sent, reported and counted; two
+recoveries one behind the other; a frame held once for a peer that has not
+connected; a stop during that hold and during the wait for an encoder that
+does not answer; an encoder whose request cannot be read back, on which no
+target is built; the endpoint left out of a bracketed pause; and a pause with
+a connected peer, GStreamer's `webrtcbin` on the other side of a loopback: the
+frame that is waiting in the transport is sent in the pause, the pause is
+finished its bound after it began and not when that frame has left, the same
+peer is sent the next frame when the pipeline plays again, and a peer that was
+sent nothing lately waits for nothing. `preview_rtp_gate_test` holds the
+drain with the one bound of a push that stalls through it, the two waits and,
+with GStreamer's own `clocksync` and a sink as the transport, both pauses:
+taken along, the packet is not sent, the drain cannot finish and the gate can
+name no frame; left out, the packet is sent at its time, the transport follows
+and the gate names the frame its receiver acknowledged at once.
+`preview_transport_frames_test` and `preview_transport_monitor_test` hold the
+ledger's and the monitor's side of a carried frame and each kind of rejected
+access unit. The tests' peer is not a browser: what a page shows of a pause is
+in the sessions above.
 
 A target that was stopped has `ResetMediaEpoch` called on it before it is
 started again, and that call closes the encoder's device: it takes the

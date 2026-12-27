@@ -5,8 +5,12 @@
 
 #include <nvbufsurface.h>
 
+#include <algorithm>
+#include <chrono>
 #include <climits>
 #include <exception>
+#include <new>
+#include <thread>
 
 namespace hm::preview {
 namespace {
@@ -19,40 +23,120 @@ bool fail(std::string* error, const char* message) {
 // nvv4l2h264enc drops GStreamer's force-key-unit events, downstream and
 // upstream, on x86 DeepStream 9.1.1 and 9.2: without this a new peer or route
 // waited for the periodic IDR, up to idr_interval frames. Its one-shot
-// force-idr property does make an IDR, and it is the frame after the one being
-// admitted. The element declares the property changeable only in NULL or
-// READY and honours it while playing all the same; GStreamer does not enforce
-// that flag, and only selected_preview_stream_gpu_test would notice a release
-// that did.
+// force-idr property does make an IDR, but not of the submission it is set
+// before: the encoder takes the request when the next access unit leaves it,
+// and clears the property when it has. So the frame that needs the IDR is
+// submitted twice, as TransportFrames::Carry says. The element declares the
+// property changeable only in NULL or READY and honours it while playing all
+// the same; GStreamer does not enforce that flag, and only
+// selected_preview_stream_gpu_test would notice a release that did.
 struct Admission {
   std::shared_ptr<TransportMonitor> monitor;
   // Borrowed: the target removes its probes before it releases the bin.
   GstElement* encoder;
   GstElement* gate;
-  // Streaming thread only. The previous admitted frame asked for an IDR.
-  bool requested{false};
+  // How long a frame may be held, for a peer that is about to connect and
+  // then for the encoder to take its request: one frame each, after which the
+  // next is due and the route's queue lets one go.
+  GstClockTime interval;
+  // Streaming thread only. The recovery the last request was made for, and
+  // the admissions since that still needed its keyframe.
+  std::uint64_t requested{0};
+  unsigned waiting{0};
+  // This probe is chaining a carrier into its own pad.
+  bool carrying{false};
 };
 
-GstPadProbeReturn admit(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+// A second header over the frame's surface: its memories by reference, never
+// copied, and the frame itself held so that its pool does not hand the surface
+// out again before the encoder has read it twice.
+GstBuffer* carrier_of(GstBuffer* frame, GstClockTime pts) {
+  GstBuffer* carrier = gst_buffer_new();
+  if (!carrier ||
+      !gst_buffer_copy_into(
+          carrier, frame, static_cast<GstBufferCopyFlags>(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1) ||
+      !gst_buffer_add_parent_buffer_meta(carrier, frame)) {
+    if (carrier)
+      gst_buffer_unref(carrier);
+    return nullptr;
+  }
+  for (guint index = 0; index < gst_buffer_n_memory(frame); ++index)
+    gst_buffer_append_memory(carrier, gst_memory_ref(gst_buffer_peek_memory(frame, index)));
+  // What describes the memory's layout is not copied without the memory: give
+  // the encoder each description the frame has, as the selected stream does.
+  gpointer iterator = nullptr;
+  while (GstMeta* meta = gst_buffer_iterate_meta(frame, &iterator)) {
+    if (meta->info->api == GST_PARENT_BUFFER_META_API_TYPE || !meta->info->transform_func)
+      continue;
+    GstMetaTransformCopy copy{FALSE, 0, gst_buffer_get_size(frame)};
+    meta->info->transform_func(carrier, meta, frame, _gst_meta_transform_copy, &copy);
+  }
+  GST_BUFFER_PTS(carrier) = pts;
+  return carrier;
+}
+
+// Whether the frame may follow its carrier: the carrier's access unit has come
+// back, and either it took the frame's place, or the encoder has taken the
+// request, which is when the property the request was made with reads back
+// false.
+bool request_taken(const Admission& admission) {
+  if (admission.monitor->Carrying())
+    return false;
+  if (!admission.monitor->Held())
+    return true;
+  gboolean pending = FALSE;
+  g_object_get(admission.encoder, "force-idr", &pending, nullptr);
+  return !pending;
+}
+
+GstPadProbeReturn admit(GstPad* pad, GstPadProbeInfo* info, gpointer data) noexcept {
   auto& admission = *static_cast<Admission*>(data);
+  if (admission.carrying)
+    return GST_PAD_PROBE_OK;
   try {
     auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    // A peer that has just been given the stream opens the gate a few
+    // milliseconds after the pipeline plays again, and opening clears what was
+    // admitted before it: the frame waits for that, for at most its own
+    // interval. The gate's state lock is taken with this pad's stream lock
+    // held; nothing that holds that lock may wait on this thread.
+    const bool open = rtp_gate_wait_open(admission.gate, std::chrono::nanoseconds(admission.interval));
     const auto result = admission.monitor->Admit(buffer ? frame_identity(buffer) : nullptr);
     if (!result.accepted)
       return GST_PAD_PROBE_DROP;
-    // A frame that follows a request is the IDR, so it does not ask again
-    // while the endpoint takes packets. While the endpoint is closed nothing
-    // is delivered and every frame asks: the first frame after it opens is
-    // then already an IDR. The gate's state lock is taken with this pad's
-    // stream lock held; nothing that holds that lock may wait on this thread.
-    const bool request = result.force_keyframe && !(admission.requested && rtp_gate_is_open(admission.gate));
-    admission.requested = request;
-    if (request) {
-      g_object_set(admission.encoder, "force-idr", TRUE, nullptr);
-      admission.monitor->KeyframeRequest(true);
+    if (!result.force_keyframe || !open)
+      // While the endpoint is closed nothing is delivered and nothing asks:
+      // the first frame after it opens does.
+      return GST_PAD_PROBE_OK;
+    // One request a recovery. The keyframe it makes clears the need only when
+    // its last packet has left, which the next admission can precede: that
+    // one waits for it. A second one that still needs it asks again.
+    if (result.recovery == admission.requested && ++admission.waiting < 2)
+      return GST_PAD_PROBE_OK;
+    admission.requested = result.recovery;
+    admission.waiting = 0;
+    g_object_set(admission.encoder, "force-idr", TRUE, nullptr);
+    admission.monitor->KeyframeRequest(true);
+    // The encoder takes the request when an access unit leaves it, so the
+    // frame goes in ahead of itself first, as its carrier, and as itself once
+    // the encoder has taken the request: that submission is the IDR.
+    if (const auto pts = admission.monitor->Carry()) {
+      GstBuffer* carrier = carrier_of(buffer, *pts);
+      if (!carrier)
+        throw std::bad_alloc();
+      admission.carrying = true;
+      const GstFlowReturn flow = gst_pad_chain(pad, carrier);
+      admission.carrying = false;
+      if (flow == GST_FLOW_OK)
+        rtp_gate_wait(admission.gate, std::chrono::nanoseconds(admission.interval), [&admission] {
+          return request_taken(admission);
+        });
     }
-    return GST_PAD_PROBE_OK;
+    // A carrier the ledger kept is the frame: the encoder is not given it again.
+    return admission.monitor->Release() ? GST_PAD_PROBE_OK : GST_PAD_PROBE_DROP;
   } catch (...) {
+    admission.carrying = false;
+    admission.monitor->Release();
     admission.monitor->ProbeFailure();
     return GST_PAD_PROBE_DROP;
   }
@@ -267,6 +351,9 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
   if (!force_idr || G_PARAM_SPEC_VALUE_TYPE(force_idr) != G_TYPE_BOOLEAN || !(force_idr->flags & G_PARAM_WRITABLE) ||
       (force_idr->flags & G_PARAM_CONSTRUCT_ONLY))
     return fail(error, "GPU H.264 encoder cannot be asked for an IDR while it runs");
+  // A request is found taken when the property reads back false.
+  if (!(force_idr->flags & G_PARAM_READABLE))
+    return fail(error, "GPU H.264 encoder's IDR request cannot be read back");
   g_object_set(
       convert,
       "gpu-id",
@@ -351,12 +438,13 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
     gst_object_unref(input);
   if (output)
     gst_object_unref(output);
+  const GstClockTime interval = gst_util_uint64_scale(GST_SECOND, c.surface.rate_denominator, c.surface.rate_numerator);
   if (!linked ||
       !Probe(
           encoder,
           "sink",
           admit,
-          new Admission{monitor_, encoder, rtp_gate_},
+          new Admission{monitor_, encoder, rtp_gate_, interval},
           [](gpointer data) { delete static_cast<Admission*>(data); }) ||
       !Probe(au, "src", encoded, new std::shared_ptr<TransportMonitor>(monitor_), [](gpointer data) {
         delete static_cast<std::shared_ptr<TransportMonitor>*>(data);
@@ -405,6 +493,28 @@ std::optional<PacketFrame> WebPreviewTarget::PausedFrame(
   // capture. Only an editor that named its own frame may consume a receipt.
   auto frame = rtp_gate_pause_presented(rtp_gate_, channel, operation, sequence);
   return sequence ? frame : std::nullopt;
+}
+
+void WebPreviewTarget::BeginPause() {
+  gst_element_set_locked_state(endpoint_, TRUE);
+}
+
+void WebPreviewTarget::FinishPause(bool paused) {
+  const auto deadline = std::chrono::steady_clock::now() + kRtpGatePauseBound;
+  // The drain a disconnected endpoint ends in takes whatever it is given.
+  const bool sending = paused && hstream::webrtc_endpoint_connected(endpoint_);
+  if (sending)
+    rtp_gate_drain(rtp_gate_, deadline);
+  gst_element_set_locked_state(endpoint_, FALSE);
+  gst_element_sync_state_with_parent(endpoint_);
+  // The pause is acknowledged when this returns, and a page freezes its
+  // picture when it learns of that. What the peer was sent last is still in
+  // the receiver's playout delay: the acknowledgment comes the bound after
+  // this began, which is the time it had while frames flowed, or the bound
+  // after the peer's last packet where that is sooner. A peer that was sent
+  // nothing lately waits for nothing.
+  if (sending)
+    std::this_thread::sleep_until(std::min(deadline, rtp_gate_handed_over(rtp_gate_) + kRtpGatePauseBound));
 }
 
 bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp) {
