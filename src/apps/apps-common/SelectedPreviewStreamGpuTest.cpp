@@ -19,6 +19,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -95,6 +96,9 @@ struct Observations {
   unsigned owned_frames{0};
   unsigned painted_frames{0};
   unsigned rtp_frames{0};
+  // IDR access units the target handed on to be packetized, counted where
+  // they pass.
+  std::atomic<unsigned> idr_units{0};
   unsigned keyframe_requests{0};
   unsigned errors{0};
   bool hold_pool{true};
@@ -183,6 +187,17 @@ GstPadProbeReturn observe_owned(GstPad*, GstPadProbeInfo* info, gpointer data) {
   return GST_PAD_PROBE_OK;
 }
 
+GstPadProbeReturn observe_unit(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+  GstMapInfo map{};
+  if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    if (hm::preview::H264AccessUnitHasIdr(map.data, map.size))
+      ++static_cast<Observations*>(data)->idr_units;
+    gst_buffer_unmap(buffer, &map);
+  }
+  return GST_PAD_PROBE_OK;
+}
+
 GstPadProbeReturn observe_raw(GstPad*, GstPadProbeInfo* info, gpointer data) {
   auto* observation = static_cast<Observations*>(data);
   GstBuffer* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
@@ -267,6 +282,13 @@ int main(int argc, char** argv) {
   GstPad* owned_output = gst_element_get_static_pad(surface, "src");
   gst_pad_add_probe(owned_output, GST_PAD_PROBE_TYPE_BUFFER, observe_owned, &observation, nullptr);
   gst_object_unref(owned_output);
+  GstElement* payloader = gst_bin_get_by_name(GST_BIN(target->bin()), "rtp");
+  GstPad* units = payloader ? gst_element_get_static_pad(payloader, "sink") : nullptr;
+  if (!units)
+    return 1;
+  gst_pad_add_probe(units, GST_PAD_PROBE_TYPE_BUFFER, observe_unit, &observation, nullptr);
+  gst_object_unref(units);
+  gst_object_unref(payloader);
   gst_object_unref(selected);
   gst_object_unref(surface);
 
@@ -363,6 +385,7 @@ int main(int argc, char** argv) {
   std::array<bool, 2> ended{};
   unsigned next = 0;
   bool eof = false;
+  bool loss_reported = false, loss_answered = false;
   // The source frame at which the target had packetized its first frame. The
   // thresholds and the sources' ends count from there, so that every check
   // finds the same stream whether the encoder took three frames to start or
@@ -385,6 +408,56 @@ int main(int argc, char** argv) {
     }
     if (started && sources[0].frames >= start + 23)
       observe_events(*target, observation);
+    if (started && next == thresholds.size() && !loss_reported && sources[0].frames >= start + 104) {
+      // A receiver's picture-loss report reaches the target as this upstream
+      // event, here through the drain that stands for a peer. The encoder
+      // drops the event; the target asks through the property, and three
+      // reports are one request and one IDR: the second, sent at once, finds
+      // the first one's request outstanding, and the third, sent when the IDR
+      // is back, is inside the 300 ms. Nothing is rejected: the peer keeps
+      // decoding the frames before the IDR. The IDR is counted where the
+      // target hands its access units on, not among the transport's events:
+      // those are a queue of four, which this thread would have to read
+      // within two frames of the IDR.
+      loss_reported = true;
+      const auto before = target->counters();
+      const unsigned keyframes = observation.idr_units;
+      const auto report = [&](guint count) {
+        gst_element_send_event(
+            target->endpoint(),
+            gst_event_new_custom(
+                GST_EVENT_CUSTOM_UPSTREAM,
+                gst_structure_new(
+                    "GstForceKeyUnit",
+                    "running-time",
+                    GST_TYPE_CLOCK_TIME,
+                    GST_CLOCK_TIME_NONE,
+                    "all-headers",
+                    G_TYPE_BOOLEAN,
+                    FALSE,
+                    "count",
+                    G_TYPE_UINT,
+                    count,
+                    nullptr)));
+      };
+      const auto reported = std::chrono::steady_clock::now();
+      report(0);
+      report(1);
+      const auto until = reported + std::chrono::seconds(2);
+      while (observation.idr_units == keyframes && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      // A thread that was held up for 200 ms does not send the third: by the
+      // time it arrived it might rightly be answered.
+      if (std::chrono::steady_clock::now() - reported < std::chrono::milliseconds(200))
+        report(2);
+      // Four frames on, the IDR is still the only one.
+      const unsigned answered = sources[0].frames;
+      while (sources[0].frames < answered + 4 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      const auto after = target->counters();
+      loss_answered = observation.idr_units == keyframes + 1 &&
+          after.keyframe_requests == before.keyframe_requests + 1 && after.rejected_encoded == before.rejected_encoded;
+    }
     if (started && next < thresholds.size() && sources[0].frames >= start + thresholds[next]) {
       if (next == 0) {
         std::lock_guard<std::mutex> lock(observation.mutex);
@@ -459,9 +532,10 @@ int main(int argc, char** argv) {
   }
   target.reset();
   gst_object_unref(pipeline);
-  success &= eof && next == thresholds.size() && observation.errors == 0 && sources[0].errors == 0 &&
-      sources[1].errors == 0 && observation.raw_frames > 40 && observation.encoded_frames > 40 &&
-      observation.raw_frames > observation.owned_frames && observation.owned_frames == observation.painted_frames &&
+  success &= eof && next == thresholds.size() && loss_reported && loss_answered && observation.errors == 0 &&
+      sources[0].errors == 0 && sources[1].errors == 0 && observation.raw_frames > 40 &&
+      observation.encoded_frames > 40 && observation.raw_frames > observation.owned_frames &&
+      observation.owned_frames == observation.painted_frames &&
       observation.encoded_frames <= observation.owned_frames &&
       // An IDR encoded while a peer is being replaced is dropped at the closed gate.
       counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
@@ -469,14 +543,15 @@ int main(int argc, char** argv) {
       // Five recoveries with the endpoint open, one request each, and a
       // carrier with each request; a sixth and a seventh request when a frame
       // is admitted between a peer's connection and the route change that
-      // follows it here. The frame a request is made with is the frame that
+      // follows it here; one more, without a carrier, for the picture-loss
+      // reports. The frame a request is made with is the frame that
       // is sent, as its carrier or as itself, so no request misses: what is
       // rejected is a frame, or a frame and its carrier, still in the encoder
       // when its route or peer went: one in a few runs. Submitted once, every
       // request but the first costs its frame: four misses and no carrier. An
       // encoder that answers no request misses every frame after the first
       // route change, and every second one of them asks again.
-      observation.keyframe_requests <= 8 && counters.rejected_encoded <= 16 && counters.keyframe_misses == 0 &&
+      observation.keyframe_requests <= 9 && counters.rejected_encoded <= 16 && counters.keyframe_misses == 0 &&
       counters.carriers >= 4 && counters.carriers <= observation.keyframe_requests && counters.carriers_unlisted == 0 &&
       observation.rtp_operations[1] > 0 && observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 &&
       observation.rtp_operations[4] == 0 && observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 &&
@@ -491,6 +566,6 @@ int main(int argc, char** argv) {
             << " keyframe-misses=" << counters.keyframe_misses << " started-at=" << start
             << " errors=" << observation.errors << " source-errors=" << sources[0].errors << ',' << sources[1].errors
             << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
-            << " eof=" << eof << '\n';
+            << " picture-loss-answered=" << loss_answered << " eof=" << eof << '\n';
   return success ? 0 : 1;
 }

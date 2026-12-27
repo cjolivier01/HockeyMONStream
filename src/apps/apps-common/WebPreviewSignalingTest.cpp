@@ -191,12 +191,20 @@ void negotiation_direction(SoupSession* session) {
   };
   {
     // A client that says nothing is sent this side's offer, under this side's
-    // numbers, and may not offer.
+    // numbers, and may not offer. The offer binds a retransmission format to
+    // the video and takes the receiver's reports of what it is missing.
     Client answering;
     answering.Connect(session, config.webrtc_port);
     check(
         pump([&] {
-          return sent(answering, {"\"type\":\"offer\"", "m=video 9 UDP/TLS/RTP/SAVPF 96\\r\\n", "a=sendonly"});
+          return sent(
+              answering,
+              {"\"type\":\"offer\"",
+               "m=video 9 UDP/TLS/RTP/SAVPF 96 ",
+               " rtx/90000\\r\\n",
+               " apt=96\\r\\n",
+               "a=rtcp-fb:96 nack\\r\\n",
+               "a=sendonly"});
         }),
         "A client that did not ask to offer was not sent this side's offer");
     answering.Send(offered(offer));
@@ -238,7 +246,7 @@ void negotiation_direction(SoupSession* session) {
     Client other;
     other.Connect(session, config.webrtc_port, "/ws?offer=browsers");
     check(
-        pump([&] { return sent(other, {"\"type\":\"offer\"", "m=video 9 UDP/TLS/RTP/SAVPF 96\\r\\n"}); }),
+        pump([&] { return sent(other, {"\"type\":\"offer\"", "m=video 9 UDP/TLS/RTP/SAVPF 96 "}); }),
         "A client with another query was not sent this side's offer");
   }
   // A client can leave the moment it has this side's description, which is

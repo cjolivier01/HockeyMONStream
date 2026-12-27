@@ -36,6 +36,7 @@
 #include "hstream/src/libs/common/ShutdownWatchdog.h"
 #include "hstream/src/libs/common/TrackColorMeta.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <gst/gst.h>
 #include <math.h>
@@ -2052,7 +2053,7 @@ gboolean create_pipeline(
       goto done;
     }
     pipeline->demuxer =
-        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX, "demuxer");
+        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : hm::factories::SourceBatchDemux(), "demuxer");
     if (!pipeline->demuxer) {
       NVGSTDS_ERR_MSG_V("Failed to create element 'demuxer'");
       goto done;
@@ -2165,7 +2166,7 @@ gboolean create_pipeline(
       goto done;
     }
     pipeline->demuxer =
-        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX, "demuxer");
+        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : hm::factories::SourceBatchDemux(), "demuxer");
     if (!pipeline->demuxer) {
       NVGSTDS_ERR_MSG_V("Failed to create element 'demuxer'");
       goto done;

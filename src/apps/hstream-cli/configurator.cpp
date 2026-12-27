@@ -24,6 +24,7 @@
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
+#include "src/apps/apps-common/FactoryTable.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -7448,7 +7449,7 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
       }
       const int global_gpu_id = get_node_value<int>(pipeline, "application.global-gpu-id", -1);
       const guint gpu_id = get_node_value<guint>(sink, "gpu-id", global_gpu_id < 0 ? 0U : guint(global_gpu_id));
-      GstElement* encoder = gst_element_factory_make("nvv4l2h264enc", nullptr);
+      GstElement* encoder = gst_element_factory_make(hm::factories::H264ArchiveEncoder(), nullptr);
       const auto limits = encoder
           ? hm::query_encoder_dimensions(encoder, false, gpu_id)
           : std::nullopt;

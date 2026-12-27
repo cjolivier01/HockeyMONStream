@@ -37,12 +37,9 @@ struct Admission {
   GstElement* gate;
   // How long a frame may be held, for a peer that is about to connect and
   // then for the encoder to take its request: one frame each, after which the
-  // next is due and the route's queue lets one go.
+  // next is due. A leaky route then lets a source frame go; a Highlights
+  // reel, whose queue is not leaky, is held back that long.
   GstClockTime interval;
-  // Streaming thread only. The recovery the last request was made for, and
-  // the admissions since that still needed its keyframe.
-  std::uint64_t requested{0};
-  unsigned waiting{0};
   // This probe is chaining a carrier into its own pad.
   bool carrying{false};
 };
@@ -110,13 +107,14 @@ GstPadProbeReturn admit(GstPad* pad, GstPadProbeInfo* info, gpointer data) noexc
       return GST_PAD_PROBE_OK;
     // One request a recovery. The keyframe it makes clears the need only when
     // its last packet has left, which the next admission can precede: that
-    // one waits for it. A second one that still needs it asks again.
-    if (result.recovery == admission.requested && ++admission.waiting < 2)
+    // one waits for it. A second one that still needs it asks again. And the
+    // property is not set while an earlier request has not been answered by
+    // an IDR: the monitor keeps both counts (TransportMonitor::AskKeyframe).
+    const auto ask = admission.monitor->AskKeyframe(result.recovery);
+    if (ask == TransportMonitor::KeyframeAsk::kWait)
       return GST_PAD_PROBE_OK;
-    admission.requested = result.recovery;
-    admission.waiting = 0;
-    g_object_set(admission.encoder, "force-idr", TRUE, nullptr);
-    admission.monitor->KeyframeRequest(true);
+    if (ask == TransportMonitor::KeyframeAsk::kSet)
+      g_object_set(admission.encoder, "force-idr", TRUE, nullptr);
     // The encoder takes the request when an access unit leaves it, so the
     // frame goes in ahead of itself first, as its carrier, and as itself once
     // the encoder has taken the request: that submission is the IDR.
@@ -151,6 +149,41 @@ GstPadProbeReturn encoded(GstPad*, GstPadProbeInfo* info, gpointer data) noexcep
     (**static_cast<std::shared_ptr<TransportMonitor>*>(data)).ProbeFailure();
     return GST_PAD_PROBE_DROP;
   }
+}
+
+// A receiver that cannot have a lost picture again asks for a new one (RTCP
+// PLI or FIR), which reaches this pad as GStreamer's force-key-unit event. The
+// encoder drops that event, so the request is made through its property:
+// without it such a receiver waited for the periodic IDR. Requests can come
+// together, a PLI and a FIR, or be repeated; one IDR answers the requests of
+// kPictureLossIntervalUs. A report that finds a request outstanding, a
+// recovery's or an earlier report's, is answered by that request's IDR and
+// sets nothing: set again between an admission's request and its read-back,
+// the property would read as pending and hold the frame behind its carrier for
+// its whole interval, and set after the encoder had taken a request it would
+// make a second IDR behind the first.
+constexpr gint64 kPictureLossIntervalUs = 300 * 1000;
+struct PictureLoss {
+  std::shared_ptr<TransportMonitor> monitor;
+  // Borrowed: the target removes its probes before it releases the bin.
+  GstElement* encoder;
+  std::atomic<gint64> answered{0};
+};
+GstPadProbeReturn picture_loss(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+  auto* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (GST_EVENT_TYPE(event) != GST_EVENT_CUSTOM_UPSTREAM || !gst_event_has_name(event, "GstForceKeyUnit"))
+    return GST_PAD_PROBE_OK;
+  auto& loss = *static_cast<PictureLoss*>(data);
+  const gint64 now = g_get_monotonic_time();
+  gint64 answered = loss.answered.load();
+  if ((!answered || now - answered >= kPictureLossIntervalUs) && loss.answered.compare_exchange_strong(answered, now)) {
+    try {
+      if (loss.monitor->AskPictureKeyframe())
+        g_object_set(loss.encoder, "force-idr", TRUE, nullptr);
+    } catch (...) {
+    }
+  }
+  return GST_PAD_PROBE_OK;
 }
 
 struct PeerGate {
@@ -420,6 +453,16 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
         delete static_cast<std::shared_ptr<TransportMonitor>*>(data);
       }))
     return fail(error, "Could not attach GPU preview transport and identity probes");
+  auto* feedback = gst_element_get_static_pad(rtp_gate_, "src");
+  const auto id = gst_pad_add_probe(
+      feedback, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM, picture_loss, new PictureLoss{monitor_, encoder}, [](gpointer data) {
+        delete static_cast<PictureLoss*>(data);
+      });
+  if (!id) {
+    gst_object_unref(feedback);
+    return fail(error, "Could not attach the preview's picture-loss feedback");
+  }
+  probes_.emplace_back(feedback, id);
   return true;
 }
 
@@ -557,7 +600,17 @@ bool WebPreviewTarget::ResetMediaEpoch() {
   if (gst_element_set_state(encoder_, GST_STATE_NULL) != GST_STATE_CHANGE_SUCCESS ||
       gst_element_set_state(encoder_, GST_STATE_READY) != GST_STATE_CHANGE_SUCCESS)
     return false;
-  return monitor_->ResetMediaEpoch();
+  if (!monitor_->ResetMediaEpoch())
+    return false;
+  // The property outlives the device. A request the encoder had not taken,
+  // such as a receiver's report made while nothing was encoded, still reads
+  // back after the closing, and would be taken behind the first access unit
+  // of the next start and key the second. The opened encoder owes that first
+  // unit an IDR by itself, so the request is withdrawn. The monitor has just
+  // been reset and lets nothing ask before the first submission, so nothing
+  // sets the property again behind this.
+  g_object_set(encoder_, "force-idr", FALSE, nullptr);
+  return true;
 }
 
 GstElement* WebPreviewTarget::ReplacePeer(std::uint64_t generation) {

@@ -1,0 +1,19 @@
+description: >-
+  A bounded run: five seconds of Program from one minute in, into the discard sink. It ends by itself when
+  the cameras have delivered the run's pairs.
+launch:
+  desktop: true
+  game: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=FAKE
+    - --options=telemetry.enabled=0
+    - --start-time=60
+    - -t
+    - "5"
+steps:
+  - wait: '^Bounded run: the cameras deliver \d+ pairs$'
+    within: 300
+  - wait: 'Pipeline running$'
+    within: 300
+  - exit: 300

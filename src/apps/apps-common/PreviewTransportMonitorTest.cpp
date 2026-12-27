@@ -220,6 +220,103 @@ bool missed_keyframe() {
       "A refused request's frame was counted as a miss of the encoder's");
   return passed;
 }
+// An IDR that is owed is not asked for again. The encoder's property is set
+// once for a request, and not again until an IDR access unit has come back: a
+// recovery or a receiver's report that finds a request outstanding is served
+// by it. An encoder's first submission since it was opened is owed an IDR
+// without any request. The second frame of a recovery that still needs its
+// keyframe asks again whatever is outstanding, and a request that was spent
+// on a frame nobody was sent is made again at once.
+bool outstanding_request() {
+  using Ask = hm::preview::TransportMonitor::KeyframeAsk;
+  hm::preview::TransportMonitor monitor(4, 8, 4);
+  bool passed = expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Cannot start a preview that asks");
+  const auto requests = [&] { return monitor.counters().keyframe_requests; };
+  // The stream's first submission: it asks, and sets nothing. So does a report meanwhile.
+  auto frame = identity("program", 1, 1);
+  const auto first = monitor.Admit(&frame);
+  passed &= expect(
+      first.force_keyframe && monitor.AskKeyframe(first.recovery) == Ask::kServed && requests() == 1,
+      "A stream's first frame set the property, or was not counted as asked");
+  passed &= expect(!monitor.AskPictureKeyframe() && requests() == 1, "A report before the stream's first IDR asked");
+  passed &= expect(encode(monitor, 1, true), "The stream's first IDR was not kept");
+  // A recovery after it sets the property; its next frame waits; the one after that asks again.
+  passed &= expect(monitor.SetPeer(2), "Cannot replace the peer");
+  frame = identity("program", 1, 2);
+  const auto second = monitor.Admit(&frame);
+  passed &= expect(
+      second.force_keyframe && monitor.AskKeyframe(second.recovery) == Ask::kSet && requests() == 2,
+      "A recovery's first frame did not make and count the request");
+  passed &= expect(
+      monitor.AskKeyframe(second.recovery) == Ask::kWait && requests() == 2, "The frame after a request asked again");
+  passed &= expect(
+      monitor.AskKeyframe(second.recovery) == Ask::kSet && requests() == 3,
+      "The second frame that still needed the keyframe did not make the request again");
+  // A newer recovery, and a receiver's report, while that request is unanswered.
+  passed &= expect(monitor.SetPeer(3), "Cannot replace the peer again");
+  frame = identity("program", 1, 3);
+  const auto third = monitor.Admit(&frame);
+  passed &= expect(
+      third.force_keyframe && third.recovery != second.recovery &&
+          monitor.AskKeyframe(third.recovery) == Ask::kServed && requests() == 4,
+      "A recovery that found a request outstanding set the property again, or was not counted as asked");
+  passed &= expect(
+      !monitor.AskPictureKeyframe() && requests() == 4,
+      "A report that found a request outstanding made or counted one of its own");
+  // The frame the served recovery asked for is a miss when it comes back as a delta.
+  passed &= expect(
+      !encode(monitor, 3, false) && monitor.counters().keyframe_misses == 1,
+      "A frame served by an outstanding request was not counted as that recovery's miss");
+  // A delta answers nothing; an IDR does, kept or not.
+  passed &= expect(!monitor.AskPictureKeyframe(), "A delta access unit answered a request");
+  // An IDR nobody lists answers the request without giving this recovery its
+  // keyframe: the request is spent, and the recovery's next frame asks again
+  // at once. The frame after that one waits for it.
+  encode(monitor, 98, true);
+  passed &= expect(
+      monitor.AskKeyframe(third.recovery) == Ask::kSet && requests() == 5,
+      "A recovery whose request was spent on a frame nobody was sent waited a frame before it asked again");
+  passed &= expect(
+      monitor.AskKeyframe(third.recovery) == Ask::kWait && requests() == 5,
+      "The frame after a request that is outstanding asked again");
+  // A report's request serves the recovery that follows it.
+  passed &= expect(monitor.SetPeer(4), "Cannot replace the peer a third time");
+  encode(monitor, 99, true);
+  passed &= expect(
+      monitor.AskPictureKeyframe() && requests() == 6, "A report after the IDR did not make and count a request");
+  frame = identity("program", 1, 4);
+  const auto fourth = monitor.Admit(&frame);
+  passed &= expect(
+      monitor.AskKeyframe(fourth.recovery) == Ask::kServed && requests() == 7,
+      "A recovery that found a report's request outstanding set the property again");
+  passed &= expect(encode(monitor, 4, true), "The IDR of the report's request was not kept as the recovery's");
+  passed &= expect(monitor.SetPeer(5), "Cannot replace the peer a fourth time");
+  frame = identity("program", 1, 5);
+  const auto fifth = monitor.Admit(&frame);
+  passed &= expect(
+      monitor.AskKeyframe(fifth.recovery) == Ask::kSet && requests() == 8,
+      "A recovery after the IDR did not set the property");
+  // An encoder that was closed and opened again owes its first submission an
+  // IDR as a new one does. Should that submission come back as a delta, the
+  // claim ends with it and the next frame sets the property.
+  passed &= expect(
+      monitor.Select("", 2) && monitor.ResetMediaEpoch() && monitor.Select("program", 3),
+      "Cannot reset the stopped preview");
+  frame = identity("program", 3, 6);
+  const auto reopened = monitor.Admit(&frame);
+  passed &= expect(
+      reopened.force_keyframe && monitor.AskKeyframe(reopened.recovery) == Ask::kServed && requests() == 9,
+      "A reopened encoder's first frame set the property, or was not counted as asked");
+  passed &= expect(
+      !encode(monitor, 6, false) && monitor.counters().keyframe_misses == 2,
+      "A first submission that came back as a delta was not the miss of the frame that asked");
+  frame = identity("program", 3, 7);
+  const auto next = monitor.Admit(&frame);
+  passed &= expect(
+      next.recovery == reopened.recovery && monitor.AskKeyframe(next.recovery) == Ask::kSet && requests() == 10,
+      "The frame after a first submission that came back as a delta did not set the property");
+  return passed;
+}
 bool packet(hm::preview::TransportMonitor& monitor, std::uint64_t sequence, bool marker = true) {
   GstBuffer* buffer = rtp_buffer(sequence, marker);
   const bool result = monitor.Rtp(buffer);
@@ -293,6 +390,7 @@ int main(int argc, char** argv) {
   passed &= expect(carried_frame(2), "A frame the encoder keyed behind its carrier changed the ledger");
   passed &= expect(unlisted_carrier(), "A carrier kept after its frame was released changed the ledger");
   passed &= expect(missed_keyframe(), "A missed keyframe was not told from a frame in flight");
+  passed &= expect(outstanding_request(), "A request was made again while one was outstanding");
   hm::preview::TransportMonitor monitor(1, 2, 4);
   passed &= expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Initial binding failed");
   auto frame = identity("program", 1, 1);
