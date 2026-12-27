@@ -622,31 +622,39 @@ retransmission format for it: a receiver conceals a lost Opus packet, and
 Chrome offers none. A receiver that cannot have a picture again reports that
 instead (PLI or FIR), which reaches the target as an upstream key-unit event;
 the encoder drops it, so the target takes it on the RTP gate's source pad and
-sets `force-idr` itself, at most once in 300 ms, since a receiver repeats the
-report until a keyframe arrives. Every browser preview is one of these targets,
-the pipeline's, the Highlights reel's and Camera Experiments'; the WEBRTC
-output sink's encoder is left with the event as before.
+sets `force-idr` itself, at most once in 300 ms, so that reports which come
+together or are repeated get one IDR. Every browser preview is one of these
+targets, the pipeline's, the Highlights reel's and Camera Experiments'; the
+WEBRTC output sink's encoder is left with the event as before.
 
 A report also comes while the target is paused. Chrome sends one three seconds
 after a peer's packets stop, with loss or without, so in every Pause of three
 seconds or more, and the target answers it as at any time: the property set,
 one request counted. Nothing is encoded in a Pause, and the encoder takes a
-request only when an access unit next leaves it: set while the encoder was
-idle, playing or paused, the property read back true for the 4.5 s it was
-watched, and the frames after were a delta and then the IDR, as when it is set
-just before a submission. What the Resume then begins with depends on what the
-Pause left on its way out of the encoder. In the Program session that shows it,
-the push of the last frame before the Pause was held for the Pause's 7.7 s,
-until the page's new peer replaced the old one at the Resume. That push
-returning is an access unit leaving: the report's request was taken then, and
-the first frame after the Resume was the IDR. The request that the new peer's
-admission makes, as for any new peer, is then taken behind it, and the frame
-after is an IDR too. Without a report the first frame is a delta that is not
-sent and the second the one IDR. The encoder alone, with its last push held
-through a report, shows both: IDR, IDR, delta, delta, against delta, IDR,
-delta, delta without a report. No test holds this: it needs the hardware
-encoder with a push held. A sender that leaves nothing held through a Pause
-begins its Resume as without a report.
+request only when an access unit next leaves it. With the push of its last
+access unit held and the property set meanwhile, the property read back true
+until the push was released and false 0.3 ms after, and the next frame was the
+IDR; set while the encoder was idle, playing or paused, it read back true for
+the 4.5 s it was watched, and the frames after were a delta and then the IDR,
+as when it is set just before a submission. What the Resume then begins with
+depends on what the Pause left on its way out of the encoder. In the Program
+session that shows it, the push of the last frame before the Pause was held for
+the Pause's 7.7 s, until the page's new peer replaced the old one at the
+Resume. That push returning is an access unit leaving: the report's request was
+taken then, and the first frame after the Resume was encoded as an IDR, where
+the unchanged sender's is a delta that is not sent. The page saw no difference
+in that session. Its new peer connected 135 ms after the pipeline played again,
+by when four frames had been encoded as IDRs and none sent, and it was then
+sent an IDR, a delta and a second IDR, which is what the unchanged sender's
+peer was sent in the session beside it: there too the frame after the IDR asked
+again, the IDR's last packet not having left yet. Each page decoded two
+keyframes among its new peer's first frames. The encoder alone, with its last
+push held through a report, shows what the request does to the frames that
+follow: IDR, delta, delta, delta where nothing asks again, and IDR, IDR, delta,
+delta where an admission asks with the first submission, as a new peer's does,
+against delta, IDR, delta, delta without a report. No test holds this: it needs
+the hardware encoder with a push held. A sender that leaves nothing held
+through a Pause begins its Resume as without a report.
 
 Before this a lost packet cost the picture until an IDR arrived whole. With
 Chrome 159 on the CPU test server's viewer page and every packet crossing a
