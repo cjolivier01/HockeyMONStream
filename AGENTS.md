@@ -52,18 +52,20 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   two of them. Keep any walk of the workspace out of a single call: on NFS a
   pass that ran to its end, reading the lease at every entry, held three
   quarters of a run and no command was looked for meanwhile.
-  The pass asks for everything a stat holds: on NFS that also writes out,
-  once a pass, what a task appended to a file without synchronizing it. A log
-  that another computer follows while its writer runs does not rely on that:
-  the worker opens a task's log with `O_DSYNC`, and the finalizer
-  synchronizes its job log itself while the job runs
-  (`publication::execute`; the web's supervisor reads a managed run's
-  acknowledgments from it against deadlines of 3 and 8 seconds). The
-  finalizer does not open that log with `O_DSYNC`: a pipeline prints from its
-  main thread, and every line would wait for the file server there. The full
-  question stays, as the one thing that writes out any other such file; do
-  not open the files a pass counts. A directory removed under a pass is stale
-  on NFS (`ESTALE`), not missing: the pass takes both for removed.
+  The pass asks for everything a stat holds: on NFS that also writes out, once
+  a pass, what a task appended to a file without synchronizing it. A log that
+  another computer follows while its writer runs does not rely on that: the
+  worker opens a task's log with `O_DSYNC`, and the finalizer synchronizes the
+  job log it opens while the job runs, at a look every twentieth of a second
+  when the log has grown (`publication::execute`; the web's supervisor reads a
+  managed run's acknowledgments from it against deadlines of 3 and 8 seconds).
+  The finalizer does not open that log with `O_DSYNC`: a pipeline prints from
+  its main thread, and every line would wait for the file server there. Nor
+  does it synchronize a log that has not grown: on a local disk each
+  synchronization flushes the device's cache. The full question stays, as the
+  one thing that writes out any other such file; do not open the files a pass
+  counts. A directory removed under a pass is stale on NFS (`ESTALE`), not
+  missing: the pass takes both for removed.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record

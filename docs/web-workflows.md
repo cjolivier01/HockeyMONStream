@@ -419,16 +419,28 @@ Its frozen finalizer run ID owns the existing manifest, runtime directory and
 publication transaction. Supervisor arguments, including the reserved signaling
 port and private preview run ID, pass through to the CLI unchanged. The bridge
 reads `work/game/runs/<native-id>/pipeline.log` while the finalizer owns stdout.
-The finalizer synchronizes that log every twentieth of a second while its job
-runs. The bridge can be on another NFS client, and what the pipeline writes is
-on the file server only once something has made the compute host write the
-file out; left to the runtime worker's storage pass, that came a second and
-more later. In Program sessions on two hosts with twelve Pauses and Resumes an
-acknowledgment was readable on the service host a median 33 ms after the
-pipeline printed it and 67 ms at the longest, where it had been 0.9 to 1.1 s
-and up to 1.7 s; in a traced session a write to the log cost the pipeline
-0.02 ms, and the finalizer made twenty synchronizations a second, 0.9 s of
-them in two minutes of playback. The pipeline's own writes stay buffered.
+The finalizer looks at that log every twentieth of a second while its job runs
+and synchronizes it when it has grown. The bridge can be on another NFS
+client, and what the pipeline writes is on the file server only once something
+has made the compute host write the file out; left to the runtime worker's
+storage pass, that came a second and more later. The size it compares is the
+one the compute host holds (`statx` with `AT_STATX_DONT_SYNC`): asking the
+file server would write the log out by itself. A log that has not grown is
+left alone because of local disks, where every synchronization flushes the
+device's cache (a median 4.7 ms a call for an unchanged file on an ext4 disk
+at that cadence, 0.008 ms on NFS). The pipeline's own writes stay buffered.
+
+Measured on two hosts. With the built finalizer and a stand-in for the
+pipeline that printed ten lines a second, a line was readable on the other
+computer a median 35 ms after it was printed and 0.25 s at the longest of
+six hundred; with the finalizer that synchronizes nothing, only when the job
+ended. A print cost the job 0.02 ms, and the finalizer made nineteen looks and
+ten synchronizations a second. In a Program session with twelve Pauses and
+Resumes, run with this change's first version, which synchronized at every
+look, an acknowledgment was readable on the service host a median 33 ms after
+the pipeline printed it and 67 ms at the longest (45 and 92 ms in a traced
+session), where it had been 0.9 to 1.1 s and up to 1.7 s.
+
 Opened with `O_DSYNC`, as the worker opens a task's log, the log reached the
 other computer within milliseconds, but every write then waited on the thread
 that printed it, and a pipeline prints from its main thread: the 512 writes

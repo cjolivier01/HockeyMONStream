@@ -160,17 +160,18 @@ A managed run's pipeline log was such a file: nothing synchronized it, and the
 web's supervisor reads the session record and every acknowledgment from it
 against deadlines of 3 and 8 seconds, so that a pass of seconds could cost a
 run a command its pipeline had acknowledged. The finalizer now synchronizes
-that log itself, every twentieth of a second while its job runs
-(`docs/web-workflows.md`), and its reader no longer waits for a pass. The pass
-asks for everything a stat holds all the same. It is the one thing that writes out any other file a
-task appends to without synchronizing it, and the narrower question would
-only make passes shorter: the longest of a session was 3.7 and 4.0 s in two
-sessions whose pass asked for the size alone, and 5.8 to 15.1 s with the full
-question. Asking the file system to start the write-out without waiting for
-it (`sync_file_range`) is no way round either: it needs the file opened, the
-close of that descriptor waits for the write-out as the stat does, and a file
-that is open cannot be removed cleanly on NFS, which a task's cleanup would
-then meet.
+the job log it opens while its job runs, at a look every twentieth of a second
+when the log has grown (`docs/web-workflows.md`), and its reader no longer
+waits for a pass. The pass asks for everything a stat holds all the same. It
+is the one thing that writes out any other file a task appends to without
+synchronizing it. The narrower question could at most make passes shorter, and
+the sessions do not show that it would: the longest pass of a session was 3.7
+and 4.0 s in the two sessions whose pass asked for the size alone, and 3.3 to
+17.3 s in thirteen with the full question. Asking the file system to start the
+write-out without waiting for it (`sync_file_range`) is no way round either:
+it needs the file opened, the close of that descriptor waits for the write-out
+as the stat does, and a file that is open cannot be removed cleanly on NFS,
+which a task's cleanup would then meet.
 
 Until this change a pass ran to its end in one call and made the deadline
 check, with its read of the lease, at every directory entry. A local disk
@@ -201,12 +202,17 @@ makes slow to read: commands go on being answered while one pass reads it, a
 lease that runs out during a pass ends the session, and the storage bound
 holds across the slices of a pass. The answers are counted between the first
 name and the last that the pass reads, and none is timed: on a busy computer a
-single answer is a second late now and then. The shim notes every name a read
-of a directory returns, which is how one pass is told from the next. The test
-also checks that each pass asks for a file's times, that a directory which
-answers as removed on a file server is passed over at each of the four calls
-that can meet it, and that a file a task is writing counts for what was
-written.
+single answer is a second late now and then. The shim notes every name read
+beneath the workspace, which is how one pass is told from the next; it notes
+no other, since every process that inherits the preload reads directories and
+the process guard reads `/proc`. The test also checks that each pass asks for
+a file's times, that a directory which answers as removed on a file server is
+passed over at each of the four calls that can meet it, that the workspace
+itself answering so ends the session, and that a file a task is writing counts
+for what was written. Its sessions ask for five seconds to prove a retirement,
+two minutes of session and a minute to end, where the harness gives 0.4 s,
+twenty seconds and five: on a busy computer each of those ran out now and
+then, and none of these tests is about them.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
