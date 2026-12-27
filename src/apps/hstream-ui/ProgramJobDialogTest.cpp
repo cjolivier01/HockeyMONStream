@@ -6,10 +6,12 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
+#include <QtCore/QTimer>
 #include <QtCore/QUuid>
 #include <QtGui/QTextBlock>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
@@ -394,4 +396,64 @@ else:
   waitFor([&] {
     return QFileInfo::exists(temp.filePath("cancelled")) && !stop->isEnabled() && toolbar->text() == "Submit to Slurm…";
   });
+
+  // A submission that plans the camera over a recording beside rink-aware framing is refused by the window's own
+  // check, with its reason in the dialog, and nothing is submitted.
+  auto* mode = window.findChild<QComboBox*>("runModeCombo");
+  auto* source = window.findChild<QComboBox*>("telemetryReplayMode");
+  auto* database = window.findChild<QComboBox*>("telemetryReplayDatabase");
+  auto* planned = window.findChild<QCheckBox*>("lookAheadCameraCheck");
+  auto* framing = window.findChild<QCheckBox*>("rinkFramingEnable");
+  auto* archive = window.findChild<QCheckBox*>("outputToggle_archive-file");
+  check(mode && source && database && planned && framing && archive, "The window has no planned-camera controls");
+  write(temp.filePath("other/recorded.db"), "");
+  QFile::remove(temp.filePath("submission"));
+  QFile::remove(temp.filePath("missing"));
+  const QString both = "The look-ahead camera and rink-aware framing both decide the Program frame";
+  const auto submit_through_the_dialog = [&] {
+    QString said;
+    bool pressed = false;
+    QElapsedTimer waited;
+    waited.start();
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, [&] {
+      for (auto* dialog : window.findChildren<QDialog*>("programJobDialog")) {
+        if (!dialog->isVisible())
+          continue;
+        auto* submit = dialog->findChild<QPushButton*>("submitProgramJob");
+        const bool offered = submit && submit->isVisible() && submit->isEnabled();
+        if (!offered && waited.elapsed() < 20000)
+          continue;
+        if (offered && !pressed) {
+          pressed = true;
+          submit->click();
+          for (auto* label : dialog->findChildren<QLabel*>())
+            said += label->text() + "\n";
+        }
+        dialog->reject();
+      }
+    });
+    driver.start(20);
+    toolbar->click();
+    driver.stop();
+    check(pressed, "The Program dialog never offered Submit");
+    return said;
+  };
+  mode->setCurrentIndex(mode->findData("program"));
+  archive->setChecked(true);
+  source->setCurrentIndex(source->findData("tracks"));
+  database->setEditText("recorded.db");
+  planned->setChecked(true);
+  framing->setChecked(true);
+  const QString refused = submit_through_the_dialog();
+  check(
+      refused.contains(both) && !QFile::exists(temp.filePath("submission")),
+      "A Program submission planned a camera beside rink-aware framing");
+  // With another observation source the box keeps its state and plans nothing: the refusal is not the planned
+  // camera's.
+  source->setCurrentIndex(source->findData("off"));
+  const QString unplanned = submit_through_the_dialog();
+  check(
+      planned->isChecked() && !unplanned.contains(both) && !unplanned.isEmpty(),
+      "A camera that is not planned was refused as a planned one");
 }
