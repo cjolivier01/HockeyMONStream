@@ -8449,7 +8449,7 @@ three, of an edit or of none, could open that device. None was traced.
   reference run, sessions, graph launches, launches of "What no session
   does" and two manual GPU tests there are of the first pair; the second set
   of the reference run is of the fourth. The unit is the same change on it,
-  but its programs are not the pull request's bytes: the base moved four
+  but its programs are not the pull request's bytes: the base moved six
   times under them. The Jetson's build, launches, sessions and graphs are of
   the fourth pair. The unit's two commits after it, `4c2d1f27d` and
   `6a5b57c82`, change tests and two comments. The new test,
@@ -8467,35 +8467,36 @@ three, of an edit or of none, could open that device. None was traced.
   `configurator_scoreboard_uri_test`, links at neither. On the Jetson they
   were not built.
 
-**Measure.** The base moved three times while the gate ran and twice more
-after the unit's first review round. The gate's measures are of five pairs
-of commits; a sixth merge, the second after the round, has a shorter list of
-its own. The first is what the GPU runs on the RTX 4090 measured: the base
-`e70cf2006`, which is unit 11's head of that morning, `8c8d15ddc`, with
-master `044779980`, against the unit's commits on it: `f83f30c75` is the cut
-with its tests; `c57b82578` changes one function of the launch test and
-nothing a build compiles; `55d13e2ec` adds comments to the header and to the
-three tests that define their own entry; `629414c19` makes two tests fail as
-checks where they ended otherwise. Unit 11's head then moved, to
-`3c368da17`, with master `f62785010` in it, and `57f6b5941` merges it: the
-second pair is `3c368da17` against `57f6b5941`. Unit 11 was then merged, and
-`58419e7ba` merges master `1f0578aa7`: the third pair. Master then moved
-under three of the four shared files
-(https://github.com/cjolivier01/HockeyMONStream/pull/717), and `522a61ef8`
-merges master `3ef00cd88`, with no conflict: the fourth pair, master against
-`522a61ef8`, is what the pull request opened with, and the Jetson's build,
-tests, launches, sessions and graphs are of it. The unit is one patch on the
-four bases, by `git patch-id`. After that round `4c2d1f27d` adds a test,
-takes a branch out of the launch test and rewords two comments, and
-`6c0867b7b` merges master `4a5e6a05d`, which holds units 12, 13 and 14 of
-the plan by then: the fifth pair, master against `6c0867b7b`, is the last
+**Measure.** The base moved three times while the gate ran and three times
+more after the unit's first review round. The gate's measures are of five
+pairs of commits; the two merges after the fifth pair's, the second and the
+third after the round, have shorter lists of their own. The first is what
+the GPU runs on the RTX 4090 measured: the base `e70cf2006`, which is unit
+11's head of that morning, `8c8d15ddc`, with master `044779980`, against the
+unit's commits on it: `f83f30c75` is the cut with its tests; `c57b82578`
+changes one function of the launch test and nothing a build compiles;
+`55d13e2ec` adds comments to the header and to the three tests that define
+their own entry; `629414c19` makes two tests fail as checks where they ended
+otherwise. Unit 11's head then moved, to `3c368da17`, with master
+`f62785010` in it, and `57f6b5941` merges it: the second pair is `3c368da17`
+against `57f6b5941`. Unit 11 was then merged, and `58419e7ba` merges master
+`1f0578aa7`: the third pair. Master then moved under three of the four
+shared files (https://github.com/cjolivier01/HockeyMONStream/pull/717), and
+`522a61ef8` merges master `3ef00cd88`, with no conflict: the fourth pair,
+master against `522a61ef8`, is what the pull request opened with, and the
+Jetson's build, tests, launches, sessions and graphs are of it. The unit is
+one patch on the four bases, by `git patch-id`. After that round `4c2d1f27d`
+adds a test, takes a branch out of the launch test and rewords two comments,
+and `6c0867b7b` merges master `4a5e6a05d`, which holds units 12, 13 and 14
+of the plan by then: the fifth pair, master against `6c0867b7b`, is the last
 the gate measured whole, and "The first merge of master after the unit's
 first review round" below has what was measured at it. `6a5b57c82` after it
 is two lines of the launch test's head, and `cbb0a25ff` the documents as
 they stood then. Master then moved once more under a line this unit changed,
 and `4e97f0975` merges master `8e704dbf2`: "The second merge" below has the
-conflict and what was run at it. The head adds these documents. Each line
-below names its commits.
+conflict and what was run at it. Master changed the line beside it again,
+and `52c231356` merges master `dbefa2bff`: "The third merge". The head adds
+these documents. Each line below names its commits.
 
 - *Built, x86-64* (`bazelisk build --config=opt --cpu=k8 //...
   //src/apps/hstream-cli:configurator_guard`, on ripper): a base from
@@ -8941,8 +8942,10 @@ below names its commits.
   `AGENTS.md`: master changed the paragraph on `WebPreviewTarget.*` and this
   branch the line after it, where it dated two counts. The merge has
   master's line and the branch's line, each whole; of the 3,066 paths of its
-  tree the other 3,065 are what `git merge-tree` writes. The gate's measures
-  above stay the fifth pair's. At this merge these were run, at the merge
+  tree the other 3,065 are what `git merge-tree` writes. The builds, the
+  comparisons, the suites and the tests above stay the fifth pair's, the RTX
+  4090's GPU runs the first pair's, and the second reference set and the
+  Jetson's gate the fourth's. At this merge these were run, at the merge
   alone where no base is named. *ROCm*, rocky: `//...` and the streaming
   launcher build; of 1,398 rules a ROCm build has 1,066 and leaves out 332
   as NVIDIA-only; of that build's 470 tests 386 pass and 84 are skipped.
@@ -8979,6 +8982,32 @@ below names its commits.
   report again; by its script the report differs between master and the
   merge in 3 counts, each by the one `#include` line the unit adds to a
   file.
+- *The third merge*, of master `dbefa2bff`, in `52c231356`. Master had moved
+  by 260 paths (https://github.com/cjolivier01/HockeyMONStream/pull/752,
+  https://github.com/cjolivier01/HockeyMONStream/pull/722 and
+  https://github.com/cjolivier01/HockeyMONStream/pull/748) and had changed
+  the line beside this unit's in `AGENTS.md` once more: the same conflict,
+  resolved the same way, with master's line and the branch's line, each
+  whole; of the 3,288 paths of the merge's tree the other 3,287 are what
+  `git merge-tree` writes. Of the files this branch changes master changed
+  three, all documents. It changed none of the unit's sources or tests and
+  neither of the two build files the unit changes; it changed one header
+  that four of the unit's sources read, `deepstream_dsfieldmask.h`. Run at
+  it, on ripper, in the root that holds the second merge's build:
+  `hstream-cli` and the unit's seven tests build. The seven sources without
+  optimisation and with `__LINE__` fixed, at master and at the merge: the
+  objects of three are the same bytes as at the second merge, at each side
+  (`DeepStreamFactoryTable.cpp`, `PlayerAnalyticsBin.cpp` and
+  `deepstream_video_converter.cpp`), and those of the four that read the
+  header are not (`PipelineApp.cpp`, `configurator.cpp`,
+  `deepstream_app.cpp` and `deepstream_dsfieldmask.cpp`). By symbol, master
+  against the merge, 20,263 of master's 20,269 functions have the same
+  instructions, the six that differ are the fifth pair's by name, and the
+  six that are new are the table's. The unit's tests were built at this
+  merge and not run again: at the second merge six of them pass ten times of
+  ten there and the seventh on the RTX 4090's host. Nothing else was run at
+  this merge, and the provenance report was not made again: master changed
+  none of the three sources whose counts the unit changes.
 - *What shows what.* That the application does what it did: the unoptimised
   comparison, the suite, the sessions, the graphs and the launches. That it
   is as fast: the reference run and the start-up's steps, both in turn.
@@ -9004,8 +9033,11 @@ below names its commits.
 
 **`hstream_ui_test`.** The desktop's test did not pass in 5 of this gate's
 19 whole runs of it at a merge of this unit, and passed in each of 20 at a
-base. By what was measured nothing of this change runs in that test, and the
-test fails about one run in ten on that host in any tree.
+base. By what was measured no statement of this change runs in that test; a
+run of it gets one shared object more. With a second set of runs, made
+independently, it is 5 of 27 at a merge and 1 of 27 at a base; and in trees
+that do not hold this change the test did not pass in 7 of 74 runs on that
+host since December 25, 16:00 PST.
 
 *The runs.* At a merge: 3 of 6 suites and 2 of 13 runs alone did not pass.
 At a base: 5 suites and 15 runs alone, and each passed. If the two sides
@@ -9057,22 +9089,26 @@ of about 12,307 steps a run.
 Nothing in the runs that pass separates the sides. The camera step has two
 shapes at both: the tracker's group before the rotation's in 3 of master's
 runs and 1 of the merge's that reach it, and the rotation's first in 1 and
-2, with the runner's first echo then near 175 ms where it is near 30. The
-window is late at 9.9 of a thousand steps at master and at 9.8 at the merge,
-on average; the run that failed is among the least late. The runs that pass
-take 513.6, 507.8, 585.0, 509.7 s at master and 519.3, 505.9, 509.3 s at the
-merge.
+2, with the runner's first echo then near 175 ms where it is near 30. Over
+every kept log of the test on that host that reaches the step, this unit's
+and the other units', the second set counts the rotation's group first in 7
+of 18 runs at a head and in 6 of 20 at a base: the order is no head's
+property. The window is late at 9.9 of a thousand steps at master and at 9.8
+at the merge, on average; the run that failed is among the least late. The
+runs that pass take 513.6, 507.8, 585.0, 509.7 s at master and 519.3, 505.9,
+509.3 s at the merge.
 
 *A second set, made independently.* At the fourth pair, a suite and two runs
 alone a side and one run at the merge under a library that logs the table's
 calls: 4 of 4 pass at the merge and 3 of 3 at the base. Then four runs alone
-a side, the fifth pair's master and `cbb0a25ff`, in turn
-(`job-uq-monster.out`): the head's four pass, in 516.3, 508.4, 513.1 and
-505.8 s, and of master's four three pass, in 516.8, 508.4 and 584.1 s, and
-one does not: its own log's last line is 322 s after its first, and the run
-is ended after 1,092.7 s. So a run alone has failed at a base too. With both
-sets, 5 of 27 whole runs did not pass at a merge and 1 of 27 at a base; by
-the same test that is 0.096.
+a side, the fifth pair's master and `cbb0a25ff`, in turn: the head's four
+pass, in 516.3, 508.4, 513.1 and 505.8 s, and of master's four three pass,
+in 516.8, 508.4 and 584.1 s, and one does not: its own log's last line is
+322 s after its first, and the run is ended after 1,092.7 s. So a run alone
+has failed at a base too, and in the runs made alike, this gate's crossed
+eight and those eight, each side passes 7 of 8. With both sets, 5 of 27
+whole runs did not pass at a merge and 1 of 27 at a base; by the same test
+that is 0.096.
 
 *In trees that do not hold this change*, on the same host, counted from the
 Bazel logs that the plan's other units kept of their own gates (counted
@@ -9080,42 +9116,50 @@ Bazel logs that the plan's other units kept of their own gates (counted
 passed and 7 did not, of 74; 5 of the 58 in suites and 2 of the 16 alone.
 Before that hour 35 of 35 passed.
 
-*What of the change runs in the test.* This was measured in the second set,
-whose files are named here. The test starts no application: in a whole run
-at `cbb0a25ff` under a preloaded library that writes a line as each process
-loads it (`job-uishim2-ripper.out`; the run passes, in 810 s), 472 processes
-load it, under 12 names: the test's stand-in runner, the process guard and
-small tools, and no `hstream-cli`. The same library counts the calls of the
-table's six functions: none, in any of those processes. Every statement the
-unit edited is a call of the table, so no edited statement ran. Of the 548
-files those processes map as code or execute, three shared objects have
-other bytes at master than at the head, `libdeepstream_apps_bins.so`,
-`libdeepstream_apps_common.so` and `libplayer_analytics_bin.so`, and the
-head alone has the table's library (`mech-cmp2.txt`). The test's program
-differs too, by the one library more it names: of its 3,235 functions 3,222
-have the same instructions, and the other 13 differ in the address of a slot
-of the dynamic section and nothing else (`mech-cmp-program.txt`). In the
-three objects 3 of 44, 12 of 215 and 1 of 52 functions differ as linked:
+*What of the change runs in the test.* This was measured in the second set.
+The test starts no `hstream-cli`: in a whole run at `cbb0a25ff` under a
+preloaded library that writes a line as each process loads it (the run
+passes, in 810 s), 472 processes load it 692 times, under 23 names: the
+test's own program, its stand-in programs, the process guard, `hstream-job`
+twice, and small tools, those of the test's wrapper among them. The guard
+and `hstream-job` are the same bytes at master and at the merge. The same
+library counts the calls of the table's six functions: none, in any of those
+processes, and none in the 426 processes of such a run at `522a61ef8` on the
+RTX 4090's host. Every statement the unit edited is a call of the table, so
+no edited statement ran; its one other edit is the first value of
+`g_video_converter_element`, which is data. Which files differ was read in
+another run at `cbb0a25ff`, under a tracer, which ends the test at its
+stop-protocol checks: of the 548 files that run's 65 processes map as code
+or execute in its 26 s, three shared objects have other bytes at master than
+at the head, `libdeepstream_apps_bins.so`, `libdeepstream_apps_common.so`
+and `libplayer_analytics_bin.so`, and the head alone has the table's
+library. The test's program differs too, by the one library more it names:
+of its 3,235 functions 3,222 have the same instructions, and the other 13
+differ in the address of a slot of the dynamic section and nothing else. In
+the three objects 3 of 44, 12 of 215 and 1 of 52 functions differ as linked:
 three hold a call of the table, two read or write the converter's variable,
 which the unit moved, at its new address, six differ in line numbers alone
-and five in the place of a jump table. From what the processes map, three of
-those 16 can be entered at all, on one chain: `create_multi_source_bin`,
-`video_converter_element_name()`, `default_video_converter_element_name()`,
-which ends in `hm::factories::DefaultVideoConverter()`; nothing the
-processes map names any of the others (`mech-reach-head.txt`). The chain's
-end was never called in the whole run above. And under gdb, with a
-breakpoint on each of the 357 function symbols of the four shared objects,
-set once they are loaded, the first 448 s of a run at the head enter 16 of
-them: the C runtime's finalisers, 12, and 4 destructors of library
-templates, which are the same instructions at both sides
-(`job-lane-ripper.out`). This gate compared the three edited sources'
-objects as shipped on the RTX 4090's host, master `8e704dbf2` against the
-second merge: 96 of 105 functions have the same instructions, 9 differ and
-the 6 new ones are the table's. Its own count under gdb did not finish and
-is no measurement: its breakpoints were set by name, a name of GCC's local
-copies of library templates is in many of the test's objects, and the
-debugger stopped the test's process at those all through its start; the run
-was ended by hand before the test's first line.
+and five in the place of a jump table. A whole run maps more than those 26 s
+show, so the names were read in every ELF file of the test's runfiles, 318,
+and of the build's output tree, 891. Among the runfiles
+`libcamera_experiment_source.so` alone names a function of the four objects
+from outside them, 9 functions; in the output tree two more libraries and 25
+other tests' programs do, and none of those is among the runfiles. From
+those 9 functions, three of the 16 that differ can be entered at all, on one
+chain: `create_multi_source_bin`, `video_converter_element_name()`,
+`default_video_converter_element_name()`, which ends in
+`hm::factories::DefaultVideoConverter()`. The chain's end was never called
+in the whole run above. And under gdb, with a breakpoint on each of the 357
+function symbols of the four shared objects, set once they are loaded, a run
+at the head enters 16 of them in the 448 s before it ends at a failed check
+of its own: the C runtime's finalisers, 12, and 4 destructors of library
+templates, which are the same instructions at both sides. This gate compared
+the three edited sources' objects as shipped on the RTX 4090's host, master
+`8e704dbf2` against the second merge: 96 of 105 functions have the same
+instructions, 9 differ and the 6 new ones are the table's. Its own count
+under gdb did not finish and is no measurement: its breakpoints were set by
+name, a name of GCC's local copies of library templates is in many of the
+test's objects, and the test under it printed no line of its own.
 
 *The loader.* The test's program has 520 shared objects at master and 521 at
 the merge. Over 1,000 starts a side in turn that end at `main`'s first
@@ -9125,23 +9169,21 @@ quartiles are -7.955 and +10.723 million, and the merge is the higher in 545
 of the 1,000); the table's library alone costs a process that loads nothing
 else 19.9 thousand cycles.
 
-*Two more whole runs at master*, `8e704dbf2`, alone, in a clone that had
-never run the test: both pass, in 598.9 and 643.3 s, where the eight's
-passing runs take 505.9 to 585.0 s. The two builds that made the clones had
-just been written, and other jobs built on the host beside the runs: the
-highest I/O pressure over each run is 38.5 and 71.7, the load 3.3 to 11.8
-and 4.0 to 12.7, and the window is late at 32.4 and 37.2 of a thousand
-steps, where the eight have 6.7 to 14.6. So a window that is late at more
-than twice as many steps as in any of the eight still passes: a run fails
-when one late step falls on one of the bounded waits. What the disk does to
-the test's bounded waits was not measured call by call. A tracer on the
-stand-in runner ends the test: under `strace -f` it stops at its
-stop-protocol checks after 19 s, twice of two, and those two are no runs of
-the test.
+*Two more whole runs at master*, `8e704dbf2`, alone, one after the other in
+one new clone: both pass, in 598.9 and 643.3 s, where the eight's passing
+runs take 505.9 to 585.0 s. The highest I/O pressure over each run is 38.5
+and 71.7, the load 3.3 to 11.8 and 4.0 to 12.7, and the window is late at
+32.4 and 37.2 of a thousand steps, where the eight have 6.7 to 14.6. So a
+window that is late at more than twice as many steps as in any of the eight
+still passes. What the disk does to the test's bounded waits was not
+measured call by call. A tracer on the stand-in runner ends the test: under
+`strace -f` it stops at its stop-protocol checks after 19 s, twice of two,
+and those two are no runs of the test.
 
-The test's verdict hangs on waits of half a second and of one second that a
-late window misses, in any tree. It goes to the owner as a test that fails
-about one run in ten on that host.
+In the two failures that were timed, the two alone, the window is late once,
+at the step of a check that waits a bounded time or one pass of the event
+loop. The three in suites are named above by their check, and the base's one
+is a run that went silent. The test goes to the owner with these counts.
 
 **The gate under ROCm.** The plan's row for this unit says "AMD gate: None",
 and the row stays as the plan had it. It does not hold for two of the seven
