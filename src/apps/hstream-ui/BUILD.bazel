@@ -1177,6 +1177,7 @@ cc_library(
         "//src/libs/recording",
         "@qt//:qt_network",
         ":game_ownership_dialog",
+        "//src/libs/common:config_layers",
         "//src/libs/common:config_path",
         "//src/libs/common:runtime_control_config",
         "//src/libs/stitching:calibration_failure_protocol",

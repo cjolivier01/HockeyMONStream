@@ -3,6 +3,7 @@
 #include <QtGui/QRegularExpressionValidator>
 #include "hstream/src/libs/common/OutputLabel.h"
 
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -22274,7 +22275,9 @@ bool HStreamWindow::savePreset(
   }
   const QString intended_active_sidecar =
       resolve_ui_persistent_playtracker_config(config, game_dir, pipelineWorkingDirectory());
-  if (!previous_active_sidecar.isEmpty() && !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
+  // A sidecar whose file is gone has nothing to retire, and its directory may be gone with it.
+  if (!previous_active_sidecar.isEmpty() && QFileInfo::exists(previous_active_sidecar) &&
+      !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
     const QString retirement_marker = playtracker_sidecar_retirement_marker(previous_active_sidecar);
     const absl::Status retirement_publish = qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAIL_PRESET_RETIREMENT_PUBLISH")
         ? absl::InternalError("sidecar retirement publication failure requested by test")
@@ -22921,12 +22924,46 @@ void HStreamWindow::updatePresetDirtyState() {
     set_control_help(save_preset_button_, description);
 }
 
+QString HStreamWindow::locatePlaytrackerConfig(const QString& configured, int native_rank, const QString& game_dir)
+    const {
+  QStringList candidates;
+  if (QFileInfo(configured).isAbsolute()) {
+    candidates << configured;
+  } else {
+    if (native_rank == 2)
+      candidates << QDir(game_dir).filePath(configured);
+    if (native_rank == 1) {
+      candidates << QFileInfo(user_config_source_).dir().filePath(configured);
+    }
+    candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
+               << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
+               << QDir(pipelineWorkingDirectory()).filePath(configured);
+  }
+  for (const QString& candidate : candidates) {
+    if (QFileInfo(candidate).isFile())
+      return QFileInfo(candidate).absoluteFilePath();
+  }
+  return {};
+}
+
+QString HStreamWindow::restoreGeneratedPlaytracker(YAML::Node& game_config, const QString& game_dir) const {
+  if (editing_defaults_)
+    return {};
+  const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(game_config, [&](const std::string& file) {
+    return !locatePlaytrackerConfig(QString::fromStdString(file), 2, game_dir).isEmpty();
+  });
+  return fallback ? QString::fromStdString(hm::config::GeneratedPlaytrackerNotice(*fallback)) : QString();
+}
+
 std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
-    const YAML::Node& game_config,
+    const YAML::Node& saved_game_config,
     bool original,
     const QString& game_dir) const {
   const YAML::Node& user = user_layer_;
   constexpr const char* file_key = "pipeline.ds-playtracker.config-file";
+  // A sidecar that a save generated and that cannot be read is read as its recorded base, as a launch reads it.
+  YAML::Node game_config = YAML::Clone(saved_game_config);
+  restoreGeneratedPlaytracker(game_config, game_dir);
   YAML::Node configured_file;
   YAML::Node original_file;
   const bool has_original = original &&
@@ -22953,23 +22990,9 @@ std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
     if (!configured_file.IsScalar())
       throw std::invalid_argument("pipeline.ds-playtracker.config-file must be a file path");
     const QString configured = QString::fromStdString(configured_file.as<std::string>());
-    QStringList candidates;
-    if (QFileInfo(configured).isAbsolute()) {
-      candidates << configured;
-    } else {
-      if (native_rank == 2)
-        candidates << QDir(game_dir).filePath(configured);
-      if (native_rank == 1) {
-        candidates << QFileInfo(user_config_source_).dir().filePath(configured);
-      }
-      candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
-                 << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
-                 << QDir(pipelineWorkingDirectory()).filePath(configured);
-    }
-    for (const QString& candidate : candidates) {
-      if (QFileInfo(candidate).isFile())
-        return {QFileInfo(candidate).absoluteFilePath(), native_rank};
-    }
+    const QString located = locatePlaytrackerConfig(configured, native_rank, game_dir);
+    if (!located.isEmpty())
+      return {located, native_rank};
     throw std::invalid_argument("Could not locate native playtracker config: " + configured.toStdString());
   }
   return {QString(), native_rank};
@@ -23976,6 +23999,9 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     updateCropRotationControls();
     synchronizeStitchedColorControls();
     appendLog(QString("loaded %1 saved camera controls").arg(loaded));
+    YAML::Node as_read = YAML::Clone(config);
+    if (const QString notice = restoreGeneratedPlaytracker(as_read, controlConfigDirectory()); !notice.isEmpty())
+      appendLog(notice);
     if (!unavailable_playtracker_config_error_.isEmpty())
       appendLog(QString("Loaded saved settings, but tracker defaults are unavailable: %1")
                     .arg(unavailable_playtracker_config_error_));
@@ -24180,6 +24206,11 @@ bool HStreamWindow::applySavedControlConfig(
   }
   const YAML::Node unavailable_tracker_snapshot =
       unavailable_playtracker_config_error_.isEmpty() ? YAML::Node() : YAML::Clone(config);
+  // A save writes the settings as they were read: a generated sidecar that cannot be read is no longer in
+  // them, and what follows sees its recorded base, or nothing, as the game's reference. Where the tracker
+  // configuration is unavailable all the same, the save keeps every tracker setting as written, below.
+  if (unavailable_playtracker_config_error_.isEmpty() && game_id_edit_)
+    restoreGeneratedPlaytracker(config, controlConfigDirectory());
   YAML::Node previous_hstream_ui = map_value(config, "hstream_ui");
   YAML::Node previous_generated = map_value(previous_hstream_ui, "generated_runtime_keys");
   YAML::Node previous_generated_values = map_value(previous_hstream_ui, "generated_runtime_values");
