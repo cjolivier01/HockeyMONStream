@@ -648,7 +648,7 @@ recovery clears the ledger.
 
 Readiness retires what was admitted before it, so a frame admitted while a new
 peer has not connected is lost when the peer does. At a page's Resume the new
-peer connects 3 to 4 ms after the pipeline plays again and the first frame is
+peer connects 3 to 5 ms after the pipeline plays again and the first frame is
 admitted anywhere in the first frame interval. The admission probe therefore
 waits for the gate before it admits (`rtp_gate_wait_open`): once for each time
 the gate closes or the pipeline starts playing, for at most one frame
@@ -700,6 +700,18 @@ the endpoint's clock handling: the staying peer of
 `web_preview_target_resume_test` is sent its next frame, and no test reads a
 sender report across a pause. The page's next peer starts its own.
 
+A pause that took the endpoint along had one more effect, read in the code and
+not yet seen in a session. The push it left in the paused transport held the
+gate's flow for as long as the pause lasted, so nothing could be read past it:
+`rtp_gate_pause_presented` waited its bound and named no frame, at the pause
+(12 pauses of 12 in the session before the change) and for every exact request
+after it. That request is `scoreboard-presented`, with which the scoreboard
+layout editor asks for the picture its browser shows; the web service repeats
+it every quarter of a second, and each attempt then waited 250 ms and failed.
+With the transport drained the gate names the frame at once. A push
+that does stall through the whole drain has had its bound by then, and
+`rtp_gate_pause_presented` does not give it a second one.
+
 Measured with Chrome on the sender's host, twelve Pause/Resume cycles a
 session of a Program preview (59.94 source frames a second, every second one
 previewed: a preview frame is 33.4 ms). Before, the first frame the new peer
@@ -707,22 +719,30 @@ was sent was 100.1 ms of source after the last frame the old peer was sent in
 eleven cycles and 116.8 ms in one, where the next preview frame is 33.4 ms
 after it: two frames lost, one of them encoded before the Pause and never
 packetized, and each Resume made two requests and two IDRs. After, it is
-33.4 ms, the next preview frame, in every one of 37 cycles
-in four sessions: each pause's transport went on for 2 to 34 ms after the
-pipeline had paused and sent the last frame's packets, the acknowledgment came
-251 to 253 ms after the pause as it had before, and each Resume made one
-request and one IDR, the frame itself.
+33.4 ms, the next preview frame, in every one of 49 cycles in five sessions,
+one of them on DeepStream 9.2: each pause's transport went on for 2 to 34 ms
+after the pipeline had paused and sent the last frame's packets, the
+acknowledgment came 251 to 256 ms after the pause as it had before, and each
+Resume made one request and one IDR, the frame itself.
 
 `selected_preview_stream_gpu_test` sets the periodic interval longer than its
 fixture: on an RTX 5090 it makes five requests across its route and peer
-changes, each with its carrier, and rejects no frame, where a request used to
-cost its frame and four to six were rejected. Its checks count from the frame
-at which the target first packetized: the first run in a home directory
-without a CUDA compute cache takes two seconds to start the encoder (60 source
-frames, where a later run takes 5 or 6), and the test as it was failed its
-first check on such a run and passed on the next. Without the carrier it
-fails: every request costs its frame again. With the request put back to the
-event it fails, with at least 86 requests unanswered.
+changes, each with its carrier, and none of them costs its frame
+(`keyframe_misses` is 0), where every request but the first used to. A sixth
+request is made in some runs, for a frame that is admitted between a peer's
+connection and the route change the test makes right behind it. The test's
+switches follow a source frame closely, so in some runs a frame is in the
+encoder when its route or peer goes and is rejected as it always was, twice
+in a few: the test bounds that and does not forbid it. Its switches, its
+checks and the ends of its two sources count from the source frame at which
+the target first packetized. The first run in a home directory without a
+CUDA compute cache takes two to three and a half seconds to start the encoder
+(59 to 101 source frames, the longest with every processor of the host busy,
+where a later run takes 5 to 9), and the test as it was failed its first
+check on such a run and passed on the next. Without the carrier it fails with
+four misses. With no request answered it fails with 84 misses and 43 requests:
+every frame behind the first recovery, and every second one of them asks
+again.
 
 `web_preview_target_resume_test` holds the rest without a GPU, on the target's
 own probes, ledger, gate and endpoint. Stand-ins take the names the target
@@ -733,19 +753,22 @@ measured one, one that takes the request an access unit too late and one that
 never does, each with what is submitted, sent, reported and counted; two
 recoveries one behind the other; a frame held once for a peer that has not
 connected; a stop during that hold and during the wait for an encoder that
-does not answer; the endpoint left out of a bracketed pause; and a pause with
+does not answer; an encoder whose request cannot be read back, on which no
+target is built; the endpoint left out of a bracketed pause; and a pause with
 a connected peer, GStreamer's `webrtcbin` on the other side of a loopback: the
 frame that is waiting in the transport is sent in the pause, the pause is
 finished its bound after it began and not when that frame has left, the same
 peer is sent the next frame when the pipeline plays again, and a peer that was
 sent nothing lately waits for nothing. `preview_rtp_gate_test` holds the
-drain, the two waits and,
-with GStreamer's own `clocksync` as the transport, both pauses: taken along,
-it keeps the packet and the drain cannot finish; left out, it sends the packet
-at its time and then follows. `preview_transport_frames_test` and
-`preview_transport_monitor_test` hold the ledger's and the monitor's side of a
-carried frame. The tests' peer is not a browser: what a page shows of a pause
-is in the sessions above.
+drain with the one bound of a push that stalls through it, the two waits and,
+with GStreamer's own `clocksync` and a sink as the transport, both pauses:
+taken along, the packet is not sent, the drain cannot finish and the gate can
+name no frame; left out, the packet is sent at its time, the transport follows
+and the gate names the frame its receiver acknowledged at once.
+`preview_transport_frames_test` and `preview_transport_monitor_test` hold the
+ledger's and the monitor's side of a carried frame and each kind of rejected
+access unit. The tests' peer is not a browser: what a page shows of a pause is
+in the sessions above.
 
 A target that was stopped has `ResetMediaEpoch` called on it before it is
 started again, and that call closes the encoder's device: it takes the
