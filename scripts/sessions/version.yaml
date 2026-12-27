@@ -1,0 +1,10 @@
+description: >-
+  The versions the application answers with: its own, the SDK's, and those of what it links.
+launch:
+  arguments:
+    - --version-all
+lines:
+  - match: '^(?!HStream diagnostics: ).+$'
+    why: Everything the launch prints is its answer, but the name of its diagnostics directory.
+steps:
+  - exit: 120

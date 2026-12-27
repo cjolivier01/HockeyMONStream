@@ -1,0 +1,76 @@
+description: >-
+  A desktop Play: Program with the desktop's four preview windows. Paused as the desktop pauses, sought,
+  switched among the channels, its layers and its players' drawing changed, a property set and one
+  refused, every channel switched off and Program on again, its graph asked for, and stopped.
+launch:
+  desktop: true
+  game: true
+  windows: [program, stitched, source0, source1]
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=RENDER
+    - --show
+    - --start-time=60
+    - --ui-preview-windows={windows}
+    - --ui-preview-active=program
+    - --options=pipeline.hmaudio.enable=1
+    - --options=telemetry.enabled=0
+  environment:
+    HSTREAM_RENDER_AUDIO_MUTED: "0"
+    HSTREAM_UI_PREVIEW_OVERLAYS: ""
+    HSTREAM_UI_PREVIEW_RINK_MAP: "0"
+steps:
+  - wait: '^HSTREAM_PREVIEW channel=program status=ready generation=2 '
+    within: 300
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@process-pause 1'
+  - wait: '^HSTREAM_PROCESS_PAUSE status=prepared generation=1$'
+    within: 30
+  - signal: STOP
+  - idle: 1
+  - signal: CONT
+  - send: '@process-resume 1'
+  - wait: '^HSTREAM_PROCESS_PAUSE status=resumed generation=1$'
+    within: 30
+  - send: '@reset-progress-rate 1'
+  - wait: '^HSTREAM_PROGRESS status=reset generation=1 '
+    within: 30
+  - send: '@seek 20000000000 1'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@set-preview-active stitched 3'
+  - wait: '^HSTREAM_PREVIEW channel=stitched status=activated generation=3 '
+    within: 30
+  - wait: '^HSTREAM_PREVIEW channel=stitched status=(ready|failed) generation=3 '
+    within: 60
+  - send: '@set-preview-active source0 4'
+  - wait: '^HSTREAM_PREVIEW channel=source0 status=activated generation=4 '
+    within: 30
+  - wait: '^HSTREAM_PREVIEW channel=source0 status=(ready|failed) generation=4 '
+    within: 60
+  - send: '@set-preview-overlays 1 1 1 1'
+  - wait: '^HSTREAM_PREVIEW_OVERLAYS status=\w+ generation=1 '
+    within: 30
+  - send: '@set-player-drawing 1 0'
+  - wait: '^HSTREAM_PLAYER_DRAWING status=\w+ generation=1 '
+    within: 30
+  - send: '@set-property playcropper0 exposure=0.1'
+  - wait: '^runtime property playcropper0 exposure='
+    within: 30
+  - send: '@set-property nosuch0 exposure=0.1'
+  - wait: '^runtime command failed: .*nosuch0'
+    within: 30
+  - send: '@set-preview-active none 5'
+  - wait: '^HSTREAM_PREVIEW channel=none status=deactivated generation=5 '
+    within: 30
+  - send: '@set-preview-active program 6'
+  - wait: '^HSTREAM_PREVIEW channel=program status=(ready|failed) generation=6 '
+    within: 60
+  - send: '@inspect-pipeline 7 0 2'
+  - wait: '^HSTREAM_PIPELINE_INSPECTOR \{.*"requestId":7[,}]'
+    within: 30
+  - send: "q"
+  - exit: 120

@@ -43,6 +43,12 @@ bool TransportMonitor::ResetMediaEpoch() {
   frames_.ResetMediaEpoch();
   events_.clear();
   ClearHistory();
+  // The caller has closed the encoder and opened it again, and withdraws
+  // whatever request it had not taken as soon as this returns: it holds none,
+  // and owes its first submission an IDR as a new one does. Until that
+  // submission a report is left to the opening's IDR (AskPictureKeyframe).
+  opening_ = true;
+  first_ = outstanding_ = owed_by_opening_ = false;
   return true;
 }
 
@@ -68,6 +74,8 @@ TransportFrames::Admission TransportMonitor::Admit(const FrameIdentityMeta* iden
     if (result.force_keyframe)
       ClearHistory();
     ++counters_.admitted;
+    first_ = opening_;
+    opening_ = false;
   } else
     ++counters_.rejected_raw;
   return result;
@@ -88,6 +96,38 @@ void TransportMonitor::KeyframeRequest(bool accepted) {
     requested_recovery_ = frames_.recovery();
   else
     ++counters_.keyframe_failures;
+}
+
+TransportMonitor::KeyframeAsk TransportMonitor::AskKeyframe(std::uint64_t recovery) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool again = recovery == asked_recovery_;
+  if (again && (outstanding_ || answered_recovery_ == recovery) && ++waiting_ < 2)
+    return KeyframeAsk::kWait;
+  asked_recovery_ = recovery;
+  waiting_ = 0;
+  ++counters_.keyframe_requests;
+  requested_recovery_ = recovery;
+  if (first_) {
+    first_ = false;
+    outstanding_ = owed_by_opening_ = true;
+    return KeyframeAsk::kServed;
+  }
+  if (outstanding_ && !again)
+    return KeyframeAsk::kServed;
+  outstanding_ = true;
+  owed_by_opening_ = false;
+  return KeyframeAsk::kSet;
+}
+
+bool TransportMonitor::AskPictureKeyframe() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (outstanding_ || opening_)
+    return false;
+  outstanding_ = true;
+  owed_by_opening_ = false;
+  ++counters_.keyframe_requests;
+  requested_recovery_ = frames_.recovery();
+  return true;
 }
 
 void TransportMonitor::ProbeFailure() noexcept {
@@ -114,6 +154,11 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
   if (buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
     const bool idr = H264AccessUnitHasIdr(map.data, map.size);
     gst_buffer_unmap(buffer, &map);
+    // An IDR, kept or not, is the encoder's answer to the request outstanding.
+    // A first submission that came back as a delta ends the opening's claim.
+    if (idr || owed_by_opening_)
+      outstanding_ = false;
+    owed_by_opening_ = false;
     frame = frames_.Encoded(GST_BUFFER_PTS(buffer), idr, &unit);
   } else {
     // Unknown compressed output may be a decoder reference; no later delta
@@ -137,6 +182,8 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
     return false;
   }
   ++counters_.encoded;
+  if (frame->keyframe)
+    answered_recovery_ = frames_.recovery();
   Push({TransportEvent::Kind::kEncoded, std::move(*frame)});
   return true;
 }
