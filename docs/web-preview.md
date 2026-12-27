@@ -613,19 +613,40 @@ Loss is answered in two ways. Each peer's video transceiver has `do-nack`
 the format the video is answered with gets that format in the answer, with
 `a=rtcp-fb:<payload> nack`, the sender's own offer to a client of the earlier
 protocol binds one, and the peer sends again, from the last 500 packets
-webrtcbin has it keep, each packet the receiver reports missing. A browser's
-offer binds one to every video format, so the answer decides and a page asks
-for nothing; GStreamer 1.24.2 and 1.28.2 answer Chrome's offer alike. That is
-the endpoint's, so the WEBRTC output sink, which shares it, sends lost packets
-again too. Audio is left without: a receiver conceals a lost Opus packet, and
-Chrome offers no retransmission for it. A receiver that cannot have a picture
-again reports that instead (PLI or FIR), which reaches the target as an
-upstream key-unit event; the encoder drops it, so the target takes it on the
-RTP gate's source pad and sets `force-idr` itself, at most once in 300 ms,
-since a receiver repeats the report until a keyframe arrives. Every browser
-preview is one of these targets, the pipeline's, the Highlights reel's and
-Camera Experiments'; the WEBRTC output sink's encoder is left with the event
-as before.
+webrtcbin has it keep, each packet the receiver reports missing. Chrome's offer
+binds one to each of its video formats, so the answer decides and a page asks
+for nothing; GStreamer 1.24.2 and 1.28.2 answer that offer alike. That is the
+endpoint's, so the WEBRTC output sink, which shares it, sends lost packets
+again too. Audio is left without, also for a receiver that offers a
+retransmission format for it: a receiver conceals a lost Opus packet, and
+Chrome offers none. A receiver that cannot have a picture again reports that
+instead (PLI or FIR), which reaches the target as an upstream key-unit event;
+the encoder drops it, so the target takes it on the RTP gate's source pad and
+sets `force-idr` itself, at most once in 300 ms, since a receiver repeats the
+report until a keyframe arrives. Every browser preview is one of these targets,
+the pipeline's, the Highlights reel's and Camera Experiments'; the WEBRTC
+output sink's encoder is left with the event as before.
+
+A report also comes while the target is paused. Chrome sends one three seconds
+after a peer's packets stop, with loss or without, so in every Pause of three
+seconds or more, and the target answers it as at any time: the property set,
+one request counted. Nothing is encoded in a Pause, and the encoder takes a
+request only when an access unit next leaves it: set while the encoder was
+idle, playing or paused, the property read back true for the 4.5 s it was
+watched, and the frames after were a delta and then the IDR, as when it is set
+just before a submission. What the Resume then begins with depends on what the
+Pause left on its way out of the encoder. In the Program session that shows it,
+the push of the last frame before the Pause was held for the Pause's 7.7 s,
+until the page's new peer replaced the old one at the Resume. That push
+returning is an access unit leaving: the report's request was taken then, and
+the first frame after the Resume was the IDR. The request that the new peer's
+admission makes, as for any new peer, is then taken behind it, and the frame
+after is an IDR too. Without a report the first frame is a delta that is not
+sent and the second the one IDR. The encoder alone, with its last push held
+through a report, shows both: IDR, IDR, delta, delta, against delta, IDR,
+delta, delta without a report. No test holds this: it needs the hardware
+encoder with a push held. A sender that leaves nothing held through a Pause
+begins its Resume as without a report.
 
 Before this a lost packet cost the picture until an IDR arrived whole. With
 Chrome 159 on the CPU test server's viewer page and every packet crossing a
@@ -644,11 +665,16 @@ encoder, before and after, are in the web repository's
 `docs/qt-web-parity.md`, under "The sender under packet loss".
 
 `webrtc_endpoint_test` holds the answer to a browser's offer with a bound
-format and without, this side's own offer, one packet repeated on a report,
-and a receiving peer's picture-loss report up to the endpoint's input, where
-the target takes it. `selected_preview_stream_gpu_test` sends the target two
-such reports at once after its last change of route and requires one more
-request, an IDR at RTP after it and no frame rejected.
+format and without, the audio answered with its format alone also when the
+offer has a retransmission format for it, this side's own offer, one packet
+repeated on a report, and a receiving peer's picture-loss report up to the
+endpoint's input, where the target takes it. `web_preview_target_reset_test`
+holds the bound on stand-ins, with the target paused: a report sets the
+encoder's property once and counts one request, two more inside 300 ms make
+none, and one sent 300 ms after the answered report makes the second.
+`selected_preview_stream_gpu_test` sends the target two such reports at once
+after its last change of route and requires one more request, one IDR among
+the access units after it, still one four frames later, and no frame rejected.
 
 A target that was stopped has `ResetMediaEpoch` called on it before it is
 started again, and that call closes the encoder's device: it takes the
