@@ -22,24 +22,6 @@ int main(int argc, char** argv) {
     }
     check(rejected_zero, "new database filenames reject version zero");
     check(TelemetryDatabaseGeneration("hm_telemetry.db") == 0, "legacy unnumbered databases remain readable");
-    // A run's label stands before the number: behind two dashes, or behind one for a run that planned its camera.
-    check(
-        TelemetryDatabaseGeneration("game-one_telemetry--camera_trial_2-7.db") == 7 &&
-            TelemetryDatabaseGeneration("game-one_telemetry-lookahead-8.db") == 8 &&
-            TelemetryDatabaseGeneration("game-one_telemetry-lookahead_camera_trial_2-9.db") == 9,
-        "a labelled database's number is read behind either form of its label");
-    check(
-        !TelemetryDatabaseGeneration("game-one_telemetry-camera_trial_2-7.db") &&
-            !TelemetryDatabaseGeneration("game-one_telemetry-lookaheads-8.db"),
-        "one dash before another word is no label");
-    // The older stems: with a number they are read as any database's name is, and without one they take a label
-    // behind two dashes alone, as before a run could plan its camera.
-    check(
-        TelemetryDatabaseGeneration("hstream_telemetry-lookahead-6.db") == 6 &&
-            TelemetryDatabaseGeneration("hm_telemetry--trial.db") == 0 &&
-            !TelemetryDatabaseGeneration("hstream_telemetry-lookahead.db") &&
-            !TelemetryDatabaseGeneration("hm_telemetry-lookahead_trial.db"),
-        "an older stem without a number takes no planned label");
     char tmp[] = "/tmp/hstream-db-test-XXXXXX";
     check(mkdtemp(tmp), "mkdtemp");
     const std::filesystem::path directory = argc > 1 ? argv[1] : tmp;

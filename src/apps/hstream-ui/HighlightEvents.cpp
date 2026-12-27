@@ -7,7 +7,6 @@
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
-#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 #include "yaml-cpp/yaml.h"
 
@@ -52,9 +51,9 @@ bool team_name(
 QString ScoreboardTimelinePath(const QString& game_dir, const ArchiveEntry& archive) {
   if (archive.generation <= 0 || archive.game_id.isEmpty())
     return {};
-  // An output label sits between the stem and the number, as in the archive's own name, in either published form.
+  // An output label sits between the stem and the number, as in the archive's own name.
   const QRegularExpression name(
-      "\\A" + QRegularExpression::escape(archive.game_id) + "_scoreboard" + hm::output_label::kPublishedPattern + "?-" +
+      "\\A" + QRegularExpression::escape(archive.game_id) + "_scoreboard(--[A-Za-z0-9_]+)?-" +
       QString::number(archive.generation) + "\\.jsonl\\z");
   const QDir directory(game_dir);
   for (const QString& entry : directory.entryList(QDir::Files, QDir::Name)) {

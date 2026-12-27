@@ -29,41 +29,32 @@ run; a standalone CLI's working video also carries the label.
 
 A run that plans its camera over a recording (`rink.camera.look_ahead.enabled`,
 `docs/look-ahead-camera.md`) publishes under `lookahead`, ahead of its own
-label where it has one, behind one dash where a run's own label has two:
+label where it has one:
 
 ```
-game-program_8k_output-with-audio-lookahead-18.mp4
-game_telemetry-lookahead-18.db
-game_scoreboard-lookahead-18.jsonl
-game-program_8k_output-with-audio-lookahead_camera_trial_2-19.mp4
+game-program_8k_output-with-audio--lookahead-18.mp4
+game_telemetry--lookahead-18.db
+game_scoreboard--lookahead-18.jsonl
+game-program_8k_output-with-audio--lookahead_camera_trial_2-19.mp4
 ```
 
 In a published name the word is part of the label. The number is the game's
 next whatever the outputs before it are named, planned or not. `--symlink-plex`
 links the newest video of each label, so the newest of the planned runs that
-have no label of their own is `GAME-ID-lookahead.mp4`, beside the follower's
-`GAME-ID.mp4`, and a planned run with a label gets the link of its whole label,
-`GAME-ID-lookahead_LABEL.mp4`. Cleanup compares numbers across labels as for
-any label. Highlights finds a planned archive's telemetry database and
-scoreboard timeline under the same label and number.
+have no label of their own is `GAME-ID--lookahead.mp4`, beside the follower's
+`GAME-ID.mp4`, and a planned run with a label gets the link of its whole label.
+Cleanup compares numbers across labels as for any label. Highlights finds a
+planned archive's telemetry database and scoreboard timeline under the same
+label and number.
 
-What reads a published name with a label takes either form between the name's
-stem and its number: `--label`, or `-lookahead` and `-lookahead_label`
-(`output_label::kPublishedPattern`; HockeyMON's telemetry reader and its
-publisher's numbering, and the browser service's name patterns, repeat it). One
-dash before any other word is no label. HockeyMON's workspace catalog lists no
-labelled archive, in either form.
+Two things said of a label above do not hold for the word. It comes on top of
+the 64 characters of the run's own label, with its separator. And a direct CLI
+run's working video does not carry it: nothing publishes that file.
 
-Three things said of a label above do not hold for the word. It stands behind
-one dash, not two. It comes on top of the 64 characters of the run's own label,
-with its separator. And a direct CLI run's working video does not carry it:
-nothing publishes that file.
-
-A planned run whose own label is `lookahead` or begins with `lookahead_` gets
-the word once: its label is left as it is. A run that did not plan keeps its
-two dashes whatever its label, so `-lookahead-18` is a camera that was planned
-and `--lookahead-18` a label the operator wrote, or the name of a planned run
-published in the day before the one dash, which stays as it is.
+A label that is `lookahead` or begins with `lookahead_` is left as it is. So a
+run that did not plan, and whose operator typed such a label, is named like one
+that did: the word in a name says that the camera was planned only where the
+operator did not write it.
 
 The play tracker marks a managed run's manifest (`planned_camera`) when it
 starts with the planned camera's switch, and the finalizer names the outputs
@@ -81,9 +72,7 @@ to this tracked script; no separate copy needs maintenance.
 
 `--symlink-plex` selects the largest numeric index separately for each label,
 including an unlabeled group. Plex links are named `GAME-ID--LABEL.mp4` and
-`GAME-ID.mp4`, respectively, and `GAME-ID-lookahead.mp4` or
-`GAME-ID-lookahead_LABEL.mp4` for a planned run, as the file has its label, so
-labeled experiments can be compared. Within
+`GAME-ID.mp4`, respectively, so labeled experiments can be compared. Within
 each group's newest generation it prefers 4K, then 8K/tracking, then mobile;
 audio wins within the same preference. Old links into that game are replaced
 by the selected set. As before, combining `--clean` with `--symlink-plex`
