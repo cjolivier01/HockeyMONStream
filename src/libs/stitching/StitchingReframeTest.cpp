@@ -496,13 +496,20 @@ bool test_camera_start_reframe(const fs::path& root, int version) {
 // The request is still the same request. Two forms compared before any request
 // is saved keep their text: the desktop's Save Preset of a game whose own
 // reference is written 00:00:08.000 depends on that (hstream_ui_test).
-bool test_rewritten_starts_and_reference(const fs::path& root) {
+// A view request of a game with a 3.2 s source start and the reference `spelling`, after the web service wrote
+// the game's file again: the start respelled, and the request's own plain copy of the reference left as `number`.
+// `another` is another time, as such a number.
+bool rewritten_request(
+    const fs::path& root,
+    const std::string& spelling,
+    const std::string& number,
+    const std::string& another) {
   auto before = fixture(root);
   auto camera = value(read_stitch_camera_selection(before));
   camera.input_start_times["right.mp4"] = 3.2;
   write_stitch_camera_selection(before, camera);
   // The game's own setting as the service's writer leaves it: a quoted string.
-  before["stitching"]["stitch_frame_time"] = YAML::Load("'00:00:05.500'");
+  before["stitching"]["stitch_frame_time"] = YAML::Load("'" + spelling + "'");
   before["hstream_ui"]["stitching_calibration"].remove("backend_generation");
   require(reserve_stitching_backend_generation_in_config(before, "completed-solve", choices(before)));
   provenance(root);
@@ -527,24 +534,36 @@ bool test_rewritten_starts_and_reference(const fs::path& root) {
   // The request's own copy of the reference is plain; the game's setting is quoted and stays a string.
   ok &= expect(
       respell("right.mp4: 3.2000000000000002\n", "right.mp4: 3.2\n") >= 2 &&
-          respell("stitch_frame_time: 00:00:05.500\n", "stitch_frame_time: 5.5\n") == 1,
+          respell("stitch_frame_time: " + spelling + "\n", "stitch_frame_time: " + number + "\n") == 1,
       "the fixture holds the start and the request's reference as yaml-cpp writes them");
   const auto rewritten = YAML::Load(written);
   const auto valid = ValidateStitchingReframeIntentLocked(root, rewritten);
-  ok &= expect(valid.ok(), "a request is still valid after the service wrote its source start and reference again");
-  if (!valid.ok())
-    std::cerr << valid.status() << '\n';
+  // The planner reads the number through the frame time grammar. Seconds with up to three decimals were always
+  // a time to it. Float noise is one from the change that makes the grammar read it (pull request 766); without
+  // that change the request is refused, like every other use of such a reference.
+  if (ParseRinkMaskFrameTime(number).ok()) {
+    ok &= expect(valid.ok(), "a request is still valid after the service wrote its source start and reference again");
+    if (!valid.ok())
+      std::cerr << valid.status() << '\n';
+  } else {
+    std::cerr << "note: the frame time grammar of this build does not read " << number << "\n";
+    ok &= expect(
+        !valid.ok() && valid.status().message().find("(solver: stitch_frame_time)") != std::string::npos,
+        "a request whose reference no reader takes is refused for its reference");
+  }
   for (const char* change : {"start", "reference"}) {
     auto changed = YAML::Clone(rewritten);
     auto solver = changed["hstream_ui"]["stitching_calibration"]["reframe"]["source_solver"];
     if (std::string(change) == "start")
       solver["input_start_times"]["right.mp4"] = YAML::Load("3.25");
     else
-      solver["stitch_frame_time"] = YAML::Load("5.501");
+      solver["stitch_frame_time"] = YAML::Load(another);
     ok &= expect(
         !ValidateStitchingReframeIntentLocked(root, changed).ok(),
         std::string("another ") + change + " is still another request after the service's rewrite");
   }
+  if (number != "5.5")
+    return ok;
   // Before a request is saved the planner compares two forms, and there a reference keeps its text.
   auto other = desired_view(before);
   other["stitching"]["stitch_frame_time"] = YAML::Load("5.5");
@@ -554,6 +573,13 @@ bool test_rewritten_starts_and_reference(const fs::path& root) {
   ok &= expect(
       result.ok() && !*result && inputs_changed,
       "two forms that write one reference differently are a changed solve input, as they were");
+  return ok;
+}
+
+bool test_rewritten_starts_and_reference(const fs::path& root) {
+  bool ok = rewritten_request(root / "seconds", "00:00:05.500", "5.5", "5.501");
+  // From the second minute on the service's writer leaves the seconds with float noise.
+  ok &= rewritten_request(root / "noise", "00:01:01.029", "61.028999999999996", "61.03");
   return ok;
 }
 
