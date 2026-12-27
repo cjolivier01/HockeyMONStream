@@ -575,6 +575,11 @@ def control_help(root, specs):
     result["stitchExperimentBlendMode"] = stitching.help(
         "stitchExperimentBlendMode", built=True
     )
+    # Its other text is what it says while no archive output is enabled,
+    # which `state_help` has.
+    result["scoreboardTimelineCheck"] = window.help(
+        "scoreboardTimelineCheck", built=True
+    )
     source = (root / (UI + "CameraExperimentDialog.cpp")).read_text()
     layers = re.search(r"kPlotLayers\[kPlotLayerCount\] = \{(.*?)\n\};", source, re.DOTALL)
     times = re.findall(r'time_control\(\s*"(\w+)"', source)
@@ -730,7 +735,13 @@ def state_help(root):
     result = {
         "playbackSeek.stopped": qt_literal(
             qt, rf"QString reason;\s*if \(!running\) \{{\s*reason = ({LITERAL});", "seek help"
-        )
+        ),
+        # Keep timeline while the next playback writes no archive.
+        "scoreboardTimelineCheck.no_archive": qt_literal(
+            qt,
+            rf"kScoreboardTimelineNeedsArchive\[\] =\s*({LITERALS});",
+            "Keep timeline help",
+        ),
     }
     for name, states, pattern in (
         (
@@ -960,6 +971,22 @@ def calibration_stages(root):
     ]
     if len(stages) != 8 or len({stage["id"] for stage in stages}) != len(stages):
         raise ValueError("Review the native calibration stage mapping")
+    # A calibration-only run omits the ice-surface stage. Qt relabels that row
+    # and explains it on hover; the browser shows the same two texts.
+    skipped = re.search(
+        r'\} else if \(status == "skipped"\) \{.{0,400}?'
+        r'label->setText\("([^"\n]+)"\);\s*label->setToolTip\("([^"\n]+)"\);',
+        source,
+        re.DOTALL,
+    )
+    rows = [
+        stage
+        for stage in stages
+        if skipped is not None and skipped.group(1).startswith(stage["label"])
+    ]
+    if len(rows) != 1:
+        raise ValueError("Qt's skipped calibration stage changed; review its row")
+    rows[0].update(skipped_label=skipped.group(1), skipped_help=skipped.group(2))
     return stages
 
 
@@ -1616,6 +1643,25 @@ def scoreboard_reading_rate_control(root):
     }
 
 
+def scoreboard_timeline_control(root):
+    """The Program scoreboard row's Keep timeline checkbox as Qt builds it."""
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    label = re.search(
+        r'scoreboard_timeline_check_ = new QCheckBox\("([^"\n]+)"\);', qt
+    )
+    description = re.search(
+        r"scoreboard_timeline_check_->setToolTip\(\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    if label is None or description is None:
+        raise ValueError("Qt Keep timeline control changed; review the shared control")
+    return {
+        "label": label.group(1),
+        "description": cpp_string(description.group(1)),
+    }
+
+
 def qt_location(key):
     if key.startswith("stitching."):
         if (
@@ -1949,6 +1995,24 @@ def generate(root, *, native_revision=None, include_revision=True):
         maximum_follows="recording_frame_rate",
     )
 
+    timeline = scoreboard_timeline_control(root)
+    add(
+        "rink.scoreboard.readings.record",
+        "Program scoreboard",
+        label=timeline["label"],
+    )
+    fields[-1].update(
+        qt_control_id="scoreboardTimelineCheck",
+        qt_stage="program",
+        qt_tab="Runtime",
+        description=timeline["description"],
+        # Qt disables the box while the next playback writes no archive, with
+        # the sentence `state_help` has as `scoreboardTimelineCheck.no_archive`
+        # for its help, and asks such a playback for no timeline. The browser
+        # does the same.
+        requires_archive_output=True,
+    )
+
     for key, label, identifier in (
         ("flip_horizontal", "Flip horizontally", "scoreboardFlipHorizontal"),
         ("flip_vertical", "Flip vertically", "scoreboardFlipVertical"),
@@ -2139,6 +2203,9 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "rink.camera.fixed_edge_rotation_angle",
                 "rink.camera.motion_overrides",
                 "rink.camera.motion_reference",
+                # The planned camera's switch is the look_ahead_camera entry
+                # below; its tuning has no control in either interface.
+                "rink.camera.look_ahead",
             }:
                 continue
             if isinstance(val, dict):
@@ -2610,8 +2677,55 @@ def generate(root, *, native_revision=None, include_revision=True):
     ]
     if {item["value"] for item in replay_modes} != {"off", "detections", "tracks"}:
         raise ValueError("Native telemetry reuse choices are unavailable")
+    # The look-ahead camera's checkbox sits with the observation source: a camera
+    # is planned only over a recording's tracks. Its texts are Qt's.
+    replay_text = (root / replay_source).read_text()
+    look_ahead_text = re.search(
+        r'look_ahead_ = new QCheckBox\("([^"\n]+)", this\);', replay_text
+    )
+    look_ahead_row = re.search(
+        r'form->addRow\("([^"\n]+)", look_ahead_\);', replay_text
+    )
+    look_ahead_help = re.search(
+        r"look_ahead_->setToolTip\(\s*" r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        replay_text,
+    )
+    # What Qt's status text gains while a camera is planned, and what refuses
+    # a planned camera beside rink-aware framing.
+    look_ahead_sentences = {
+        name: re.search(
+            r"constexpr char " + name + r"\[\] =\s*"
+            r'((?:"(?:[^"\\]|\\.)*"\s*)+);',
+            replay_text,
+        )
+        for name in ("kPlannedCameraStatus", "kCameraConflict")
+    }
+    look_ahead_default = value("rink.camera.look_ahead.enabled")
+    if (
+        look_ahead_text is None
+        or look_ahead_row is None
+        or look_ahead_help is None
+        or None in look_ahead_sentences.values()
+        or type(look_ahead_default) is not bool
+    ):
+        raise ValueError("Native look-ahead camera control is unavailable")
     return {
         "telemetry_reuse_modes": replay_modes,
+        "look_ahead_camera": {
+            "key": "rink.camera.look_ahead.enabled",
+            "default": look_ahead_default,
+            "label": look_ahead_row.group(1),
+            "text": look_ahead_text.group(1),
+            "description": cpp_string(look_ahead_help.group(1)),
+            "planned_status": cpp_string(
+                look_ahead_sentences["kPlannedCameraStatus"].group(1)
+            ),
+            "rink_framing_conflict": cpp_string(
+                look_ahead_sentences["kCameraConflict"].group(1)
+            ),
+            "requires_telemetry_reuse_mode": "tracks",
+            "qt_control_id": "lookAheadCameraCheck",
+        },
         "int8_preparation": {
             "samples": int8_samples,
             "minimum": minimum,

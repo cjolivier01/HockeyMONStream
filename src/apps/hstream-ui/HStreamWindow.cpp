@@ -103,6 +103,7 @@
 #include <QtGui/QPaintEngine>
 #include <QtGui/QPalette>
 #include <QtGui/QResizeEvent>
+#include <QtGui/QScreen>
 #include <QtGui/QShortcut>
 #include <QtGui/QStandardItemModel>
 #include <QtGui/QTextDocument>
@@ -298,6 +299,11 @@ constexpr char kStitchedPreviewPipelineOptions[] =
     "pipeline.streammux.batched-push-timeout=2147483647,pipeline.streammux.frame-num-reset-on-stream-reset=0,"
     "pipeline.streammux.frame-num-reset-on-eos=0,pipeline.hmstitcher.show=0";
 constexpr char kExternalStitchedPreviewRenderScale[] = "0.3012048193";
+// What the Keep timeline box says while no archive output is enabled. The generated web contract carries the
+// sentence for the browser's control.
+constexpr char kScoreboardTimelineNeedsArchive[] =
+    "Enable an archive output to keep the scoreboard timeline: it is saved with the run's archives, and Highlights "
+    "reads it with the archive of the same run.";
 
 bool is_cuda_out_of_memory_diagnostic(const QString& diagnostic) {
   return hm::stitching::failure::IsCudaOutOfMemory(diagnostic.toStdString());
@@ -7440,7 +7446,13 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
           toggle->setText(expanded ? label : QString());
           controls->setVisible(expanded);
           if (controls_column && splitter && previous_sizes.size() >= 2) {
-            int total = std::max(splitter->width(), previous_sizes.at(0) + previous_sizes.at(1));
+            // What the preview and the drawer share is the splitter's width
+            // less its handle. Sizes that add up to more are scaled down by
+            // setSizes, and the drawer came back about a pixel narrower from
+            // every collapse, which remembered the narrower width the next time.
+            int total = previous_sizes.at(0) + previous_sizes.at(1);
+            if (total <= 0)
+              total = splitter->width() - splitter->handleWidth();
             total = std::max(total, 1);
             if (expanded) {
               controls_column->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -7609,6 +7621,14 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   connect(scoreboard_reading_rate_spin_, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
     updatePresetDirtyState();
   });
+  scoreboard_timeline_check_ = new QCheckBox("Keep timeline");
+  scoreboard_timeline_check_->setObjectName("scoreboardTimelineCheck");
+  scoreboard_timeline_check_->setToolTip(
+      "On the next playback, keep the scoreboard readings Program publishes and save them with the run's archives "
+      "as a timeline. Highlights finds the game's goals in it and adds clips of them.");
+  scoreboard_timeline_help_ = scoreboard_timeline_check_->toolTip();
+  readings_row->addWidget(scoreboard_timeline_check_);
+  connect(scoreboard_timeline_check_, &QCheckBox::toggled, this, [this] { updatePresetDirtyState(); });
   readings_row->addStretch();
   const auto readings_changed = [this] {
     updateScoreboardControls();
@@ -9231,6 +9251,18 @@ bool HStreamWindow::setupPretrainedAssets(const QStringList& pipeline_args) {
   Q_UNUSED(pipeline_args);
   appendLog(QString("pretrained assets will be verified by %1").arg(hockeyMonProgram() ? "hm-cli" : "hstream-cli"));
   return true;
+}
+
+bool HStreamWindow::playWritesArchive() const {
+  const QStringList routes = enabledSinkNames(false);
+  return std::any_of(routes.begin(), routes.end(), [](const QString& sink) { return sink.startsWith("ENCODE_"); });
+}
+
+QString HStreamWindow::plannedCameraConflict() const {
+  // The planned camera takes the follower's place, which rink-aware framing adjusts: the runner refuses both.
+  return telemetry_replay_controls_ && rink_framing_controls_
+      ? telemetry_replay_controls_->cameraConflict(rink_framing_controls_->arguments())
+      : QString();
 }
 
 QStringList HStreamWindow::enabledSinkNames(bool job_export) const {
@@ -11450,9 +11482,26 @@ void HStreamWindow::showStitchingCalibrationDialog() {
     calibration_detail_ = new QLabel(dialog);
     calibration_detail_->setObjectName("stitchCalibrationDetail");
     calibration_detail_->setWordWrap(true);
+    calibration_detail_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     calibration_detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // The text is one caption line while a calibration runs and a page of
+    // analysis when it fails. A layout gives a word-wrapped label the height
+    // of its text at an unlimited width, one line for each line break, and the
+    // label draws no further: the analysis of a real failed solve, 24 lines
+    // before wrapping, lost its end at this dialog's width. The label is
+    // therefore the content of a view that scrolls, which
+    // fitStitchingCalibrationDialog() gives the height the wrapped text needs,
+    // up to what the screen leaves. Its width hint is ignored: the dialog
+    // keeps its own width whatever the text.
+    calibration_detail_scroll_ = new QScrollArea(dialog);
+    calibration_detail_scroll_->setObjectName("stitchCalibrationDetailScroll");
+    calibration_detail_scroll_->setFrameShape(QFrame::NoFrame);
+    calibration_detail_scroll_->setWidgetResizable(true);
+    calibration_detail_scroll_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    calibration_detail_scroll_->setWidget(calibration_detail_);
+    calibration_detail_scroll_->setFixedHeight(calibration_detail_->fontMetrics().lineSpacing());
     heading_text->addWidget(calibration_headline_);
-    heading_text->addWidget(calibration_detail_);
+    heading_text->addWidget(calibration_detail_scroll_);
     heading->addLayout(heading_text, 1);
     root->addLayout(heading);
 
@@ -11506,10 +11555,25 @@ void HStreamWindow::showStitchingCalibrationDialog() {
     buttons->addWidget(calibration_cancel_button_);
     buttons->addWidget(calibration_ok_button_);
     root->addLayout(buttons);
+    // The buttons keep the first place in the tab order, so the dialog opens
+    // with the keyboard on them as before; the text view, which the keyboard
+    // can scroll, follows.
+    QWidget::setTabOrder(calibration_cancel_button_, calibration_ok_button_);
+    QWidget::setTabOrder(calibration_ok_button_, calibration_detail_scroll_);
+    // A program learns where a compositor put its window only afterwards, and
+    // a failure's analysis still grows while the runner's last lines arrive.
+    // A quarter of a second after the last change a failed dialog that is not
+    // all on the screen is shown again, once.
+    calibration_dialog_placement_ = new QTimer(dialog);
+    calibration_dialog_placement_->setObjectName("stitchCalibrationPlacementTimer");
+    calibration_dialog_placement_->setSingleShot(true);
+    calibration_dialog_placement_->setInterval(250);
+    connect(
+        calibration_dialog_placement_, &QTimer::timeout, this, &HStreamWindow::placeFailedStitchingCalibrationDialog);
 
     connect(calibration_cancel_button_, &QPushButton::clicked, this, [this]() {
       if (calibration_detail_)
-        calibration_detail_->setText("Stopping calibration…");
+        setStitchingCalibrationDetail("Stopping calibration…");
       if (calibration_cancel_button_)
         calibration_cancel_button_->setEnabled(false);
       stopPipeline();
@@ -11553,7 +11617,7 @@ void HStreamWindow::showStitchingCalibrationDialog() {
   apply_state(calibration_headline_, "active");
   const QString start_stage =
       active_calibration_start_stage_.isEmpty() ? QString("input") : active_calibration_start_stage_;
-  calibration_detail_->clear();
+  setStitchingCalibrationDetail({});
   calibration_progress_->setVisible(true);
   calibration_ok_button_->setVisible(false);
   calibration_cancel_button_->setVisible(true);
@@ -11568,9 +11632,146 @@ void HStreamWindow::showStitchingCalibrationDialog() {
   setStitchingCalibrationStage(start_stage, "started", {});
   if (activeRunSkipsRinkMask())
     setStitchingCalibrationStage("rink-mask", "skipped", {});
+  // A calibration starts at the size of its caption, also in a dialog that
+  // last showed a failure's analysis.
+  fitStitchingCalibrationDialog(/*exact=*/true);
   calibration_dialog_->show();
+  keepStitchingCalibrationDialogOnScreen();
   // Let the outer event loop paint the dialog. Dispatching runner output here
   // can reenter calibration completion while its caller holds the config lock.
+}
+
+void HStreamWindow::setStitchingCalibrationDetail(const QString& text) {
+  if (!calibration_detail_ || calibration_detail_->text() == text)
+    return;
+  calibration_detail_->setText(text);
+  // A failure's analysis is fitted exactly. The captions of a running
+  // calibration only ever add lines, so that the dialog does not change its
+  // height as captions of one and two lines alternate.
+  fitStitchingCalibrationDialog(/*exact=*/calibration_dialog_failed_);
+}
+
+void HStreamWindow::fitStitchingCalibrationDialog(bool exact) {
+  QScrollArea* view = calibration_detail_scroll_;
+  if (!calibration_dialog_ || !calibration_detail_ || !view || !calibration_dialog_->layout())
+    return;
+  QDialog* dialog = calibration_dialog_;
+  QLayout* layout = dialog->layout();
+  dialog->ensurePolished();
+  const QScreen* screen = dialog->isVisible() ? dialog->screen() : this->screen();
+  if (!screen)
+    screen = QGuiApplication::primaryScreen();
+  const QRect available = screen ? screen->availableGeometry() : QRect();
+  const QSize before = dialog->size();
+  const bool inside_before = dialog->isVisible() && available.contains(dialog->geometry());
+  // The layout is asked again at each step: rows that were hidden and a view
+  // height that changed count from then on, and a dialog that is not shown has
+  // its children placed without waiting for its resize event. Each time, Qt
+  // also grows the window to the layout's new minimum.
+  const auto arrange = [layout]() {
+    layout->invalidate();
+    layout->activate();
+  };
+  arrange();
+  // Qt sizes a dialog when it is first shown. The text is measured at the
+  // width it will be read at, so a dialog without a size gets that one now.
+  if (!dialog->testAttribute(Qt::WA_Resized)) {
+    dialog->resize(layout->totalSizeHint().expandedTo(dialog->minimumSize()));
+    arrange();
+  }
+
+  const int line = calibration_detail_->fontMetrics().lineSpacing();
+  const int current = view->minimumHeight();
+  const int needed =
+      std::max(line, calibration_detail_->heightForWidth(std::max(1, view->width() - 2 * view->frameWidth())));
+  // What the screen leaves the text: its available height less the window's
+  // decoration and everything in the dialog that is not the text. Before a
+  // window is mapped its decoration is unknown; the main window's, or the
+  // style's title bar, stands in for it.
+  const auto decoration = [](const QWidget* widget) {
+    return widget->frameGeometry().height() - widget->geometry().height();
+  };
+  const int frame = std::max({decoration(dialog), decoration(this), style()->pixelMetric(QStyle::PM_TitleBarHeight)});
+  const int others = layout->totalSizeHint().height() - current;
+  const int room = screen ? available.height() - frame - others : needed;
+  int height = std::min(needed, std::max(room, 3 * line));
+  if (!exact)
+    height = std::max(height, current);
+  // A failure's analysis makes a shown dialog two or three times as high, and
+  // where the dialog is it may not have that room. A program cannot count on
+  // moving its own window: a Wayland compositor places every window itself,
+  // also an X11 program's, and ignores the request, while Qt goes on as if the
+  // window had moved. Such a dialog is taken off the screen before it grows
+  // and shown again at its new size, which Qt centres on the main window and
+  // a compositor gives a place where it fits.
+  bool shown_again = false;
+  if (exact && dialog->isVisible() && screen && height != current) {
+    QRect content = dialog->geometry();
+    content.setHeight(others + height);
+    shown_again = !available.contains(content);
+    if (shown_again)
+      dialog->hide();
+  }
+  if (height != current) {
+    view->setFixedHeight(height);
+    arrange();
+  }
+  const int fitted = layout->totalSizeHint().height();
+  if (exact ? dialog->height() != fitted : dialog->height() < fitted)
+    dialog->resize(dialog->width(), fitted);
+  if (shown_again) {
+    dialog->show();
+    keepStitchingCalibrationDialogOnScreen();
+  } else if (!exact && inside_before && dialog->size() != before) {
+    // A caption that added a line: the dialog goes up by as much where the
+    // window system lets it, unless the operator had already put it partly
+    // off the screen.
+    keepStitchingCalibrationDialogOnScreen();
+  }
+  // The analysis still changes while the runner's last lines arrive, and what
+  // was decided above was decided by where Qt believed the dialog to be.
+  if (exact && calibration_dialog_failed_ && dialog->isVisible() && calibration_dialog_placement_)
+    calibration_dialog_placement_->start();
+}
+
+void HStreamWindow::keepStitchingCalibrationDialogOnScreen() {
+  QDialog* dialog = calibration_dialog_;
+  if (!dialog || !dialog->isVisible())
+    return;
+  const QScreen* screen = dialog->screen();
+  if (!screen)
+    return;
+  // Qt centres the dialog on the main window and keeps it on the screen, not
+  // clear of a panel or a dock, and a caption that adds a line can push the
+  // last row past the edge. Move the dialog the least that brings its content
+  // inside the available area, where the window system lets a program move
+  // its window, and leave it for Qt to centre again the next time it is shown:
+  // an explicit move would otherwise pin it. The content is what is measured:
+  // a compositor's frame can include the shadow it draws around the window.
+  const QRect available = screen->availableGeometry();
+  const QRect content = dialog->geometry();
+  QPoint corner = content.topLeft();
+  corner.rx() -= std::max(0, content.right() - available.right());
+  corner.ry() -= std::max(0, content.bottom() - available.bottom());
+  corner.setX(std::max(corner.x(), available.left()));
+  corner.setY(std::max(corner.y(), available.top()));
+  if (corner == content.topLeft())
+    return;
+  const bool moved = dialog->testAttribute(Qt::WA_Moved);
+  dialog->move(dialog->pos() + corner - content.topLeft());
+  dialog->setAttribute(Qt::WA_Moved, moved);
+}
+
+void HStreamWindow::placeFailedStitchingCalibrationDialog() {
+  QDialog* dialog = calibration_dialog_;
+  if (!dialog || !calibration_dialog_failed_ || !dialog->isVisible())
+    return;
+  const QScreen* screen = dialog->screen();
+  if (!screen || screen->availableGeometry().contains(dialog->geometry()))
+    return;
+  dialog->hide();
+  dialog->show();
+  keepStitchingCalibrationDialogOnScreen();
 }
 
 bool HStreamWindow::beginObservedStitchingCalibration(const QString& reported_stage, bool terminal_failure) {
@@ -11731,7 +11932,7 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
   }
   if (update_detail && calibration_detail_ && !calibration_dialog_failed_ && !pipeline_stop_requested_ &&
       !calibration_waiting_for_playback_restart_)
-    calibration_detail_->setText(message.isEmpty() ? calibration_stage_caption(stage, status) : message);
+    setStitchingCalibrationDetail(message.isEmpty() ? calibration_stage_caption(stage, status) : message);
 }
 
 // Whether a rink-mask pass the runner announces now is the one this window's
@@ -11804,8 +12005,8 @@ void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
       if (calibration_headline_)
         calibration_headline_->setText("Restarting playback…");
       if (calibration_detail_)
-        calibration_detail_->setText(QString("Stitching is ready. Starting playback at %1.")
-                                         .arg(active_iteration_settings_.playback_start_time));
+        setStitchingCalibrationDetail(QString("Stitching is ready. Starting playback at %1.")
+                                          .arg(active_iteration_settings_.playback_start_time));
       if (preview_status_)
         preview_status_->setText("Restarting playback after stitching calibration");
       appendLog("one-pass stitching calibration complete; waiting for continuous playback to restart");
@@ -11827,11 +12028,11 @@ void HStreamWindow::recordStitchingCalibrationDiagnostic(const QString& line) {
   // processing outcome. The complete runtime log remains available.
   (void)calibration_failure_session_.Record(line.toStdString());
   if (calibration_dialog_failed_ && calibration_detail_ && !calibration_failure_message_.isEmpty())
-    calibration_detail_->setText(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
+    setStitchingCalibrationDetail(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
   if ((hypotheses != evidence.rejected_hypotheses() || candidates != evidence.rejected_candidates()) &&
       calibration_detail_ && calibration_pending_ && !calibration_dialog_failed_ && !pipeline_stop_requested_ &&
       !calibration_waiting_for_playback_restart_) {
-    calibration_detail_->setText(
+    setStitchingCalibrationDetail(
         QString(
             "An alignment candidate was rejected safely. Trying another geometry hypothesis or sampled frame "
             "(%1 hypothesis rejection%2, %3 frame-set rejection%4 so far). This fallback search is bounded.")
@@ -11923,7 +12124,7 @@ void HStreamWindow::completeStitchingCalibration() {
     calibration_headline_->setProperty("calibrationState", "complete");
   }
   if (calibration_detail_) {
-    calibration_detail_->setText(
+    setStitchingCalibrationDetail(
         active_run_is_calibration_
             ? "The stitching maps and panorama are ready. Program will validate or build its rink mask when it starts."
             : "The stitched panorama and ice-surface calibration are ready.");
@@ -12002,13 +12203,18 @@ void HStreamWindow::failStitchingCalibration(const QString& message) {
   calibration_headline_->style()->unpolish(calibration_headline_);
   calibration_headline_->style()->polish(calibration_headline_);
   calibration_failure_message_ = message;
-  calibration_detail_->setText(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
   calibration_progress_->setVisible(false);
   calibration_cancel_button_->setVisible(false);
   calibration_ok_button_->setVisible(true);
   calibration_ok_button_->setEnabled(true);
   static_cast<StitchingCalibrationDialog*>(calibration_dialog_)->setCloseAllowed(true);
+  // The analysis comes last, so that the dialog is fitted to it with the rows
+  // a failure shows: the progress bar and Stop have left the layout.
+  setStitchingCalibrationDetail(stitchingCalibrationFailureAnalysis(calibration_failure_message_));
+  fitStitchingCalibrationDialog(/*exact=*/true);
   calibration_dialog_->show();
+  keepStitchingCalibrationDialogOnScreen();
+  calibration_dialog_placement_->start();
   appendLog(QString("stitching calibration failed: %1").arg(message));
 }
 
@@ -12261,6 +12467,15 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     }
     if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
       args << QString("--options=rink.scoreboard.readings.per_second=%1").arg(scoreboard_reading_rate_spin_->value());
+    // A timeline is kept with a run's archives, and Highlights reads it with the archive of its run. A Play that
+    // writes no archive is asked for none, also where it records telemetry: no archive of its number would go
+    // with the file. An exported job always has an archive.
+    const QStringList routes = enabledSinkNames(job_export);
+    const bool archives =
+        std::any_of(routes.begin(), routes.end(), [](const QString& sink) { return sink.startsWith("ENCODE_"); });
+    const bool keeps_timeline = scoreboard_timeline_check_->isChecked() && archives;
+    if (keeps_timeline != saved_scoreboard_timeline_)
+      args << QString("--options=rink.scoreboard.readings.record=%1").arg(keeps_timeline ? "true" : "false");
     if (scoreboardGraphicSelected()) {
       // A job can run on a host with different account defaults.
       for (size_t i = 0; i < scoreboard_teams_.size(); ++i) {
@@ -12837,6 +13052,12 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
     if (!error.isEmpty()) {
       appendLog("pipeline not started: " + error);
       preview_status_->setText(error);
+      return;
+    }
+    const QString both = plannedCameraConflict();
+    if (!both.isEmpty()) {
+      appendLog("pipeline not started: " + both);
+      preview_status_->setText(both);
       return;
     }
   }
@@ -13663,7 +13884,7 @@ void HStreamWindow::stopPipeline(bool publish_partial) {
   pending_playback_seek_target_ns_.reset();
   resume_progress_reset_waiting_for_seek_ = false;
   if (calibration_pending_ && calibration_detail_ && !calibration_dialog_failed_)
-    calibration_detail_->setText("Stopping calibration…");
+    setStitchingCalibrationDetail("Stopping calibration…");
 #ifdef Q_OS_UNIX
   const qint64 pid = pipeline_process_->processId();
   const pid_t target = pipeline_uses_process_group_ ? -static_cast<pid_t>(pid) : static_cast<pid_t>(pid);
@@ -13838,10 +14059,12 @@ void HStreamWindow::handlePipelineFinished(int exit_code, QProcess::ExitStatus e
   const bool stopped_by_user = pipeline_stop_requested_;
   const bool calibration_ended_incomplete = calibration_pending_ && !stopped_by_user;
   const auto terminal_diagnosis = calibration_failure_session_.Analyze(calibration_failure_message_.toStdString());
-  const bool native_verdict_available =
-      calibration_failure_session_.has_context() && calibration_failure_session_.error().empty();
-  const bool calibration_failure_applicable = !native_verdict_available ||
-      terminal_diagnosis.applicability == "calibration" || terminal_diagnosis.applicability == "playback-restart";
+  // The web's diagnosis helper applies this rule to its supervisor's launch statement, so that a run that
+  // ends before the runner's context is the same failure in the browser.
+  const std::string terminal_applicability = hm::stitching::failure::TerminalApplicability(
+      calibration_failure_session_, terminal_diagnosis, calibration_ended_incomplete);
+  const bool calibration_failure_applicable =
+      terminal_applicability == "calibration" || terminal_applicability == "playback-restart";
   // Waiting for restart remains a completion/publication fence. It does not
   // establish a calibration failure when the shared native verdict excludes
   // one. Preserve an already-reported local save/ownership failure separately.
@@ -13952,9 +14175,9 @@ void HStreamWindow::handlePipelineFinished(int exit_code, QProcess::ExitStatus e
   if (calibration_failure_needed) {
     appendLog("one-pass stitching calibration ended before completion; calibration remains pending");
     if (!calibration_dialog_failed_) {
-      failStitchingCalibration(QString("The calibration process ended before it finished (exit %1, %2).")
-                                   .arg(exit_code)
-                                   .arg(exit_status == QProcess::NormalExit ? "normal exit" : "crashed"));
+      // The web's diagnosis helper writes the same sentence from its supervisor's exit status.
+      failStitchingCalibration(QString::fromStdString(
+          hm::stitching::failure::EndedBeforeFinished(exit_code, exit_status != QProcess::NormalExit)));
     }
   } else if (calibration_pending_) {
     if (!stopped_by_user)
@@ -18707,6 +18930,15 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
   updateScoreboardReadingRateRange();
   scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
+  // The reader takes true or false and refuses anything else, by the key's name: so does this.
+  const auto readings_record = board["readings"]["record"];
+  bool record = false;
+  if (!readings_record.IsDefined() || !readings_record.IsScalar() ||
+      !YAML::convert<bool>::decode(readings_record, record))
+    throw std::invalid_argument("rink.scoreboard.readings.record must be a boolean");
+  saved_scoreboard_timeline_ = record;
+  const QSignalBlocker timeline_blocker(scoreboard_timeline_check_);
+  scoreboard_timeline_check_->setChecked(saved_scoreboard_timeline_);
   const auto flips = savedScoreboardFlips(config, user_layer_);
   for (size_t i = 0; i < flips.size(); ++i) {
     auto& flip = scoreboard_flips_[i];
@@ -18788,6 +19020,12 @@ void HStreamWindow::updateScoreboardControls() {
   scoreboard_teams_button_->setEnabled(scoreboard_display_combo_->isEnabled() && scoreboardGraphicSelected());
   scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
   scoreboard_reading_rate_spin_->setEnabled(scoreboard_layout_combo_->isEnabled());
+  // With no archive output enabled the next playback keeps no timeline: the box is disabled and says why, and
+  // keeps its state. The Defaults editor launches nothing, and edits the default whatever the outputs are.
+  const bool writes_archive = editing_defaults_ || playWritesArchive();
+  scoreboard_timeline_check_->setEnabled(scoreboard_layout_combo_->isEnabled() && writes_archive);
+  scoreboard_timeline_check_->setToolTip(
+      writes_archive ? scoreboard_timeline_help_ : QString(kScoreboardTimelineNeedsArchive));
   QString reason = scoreboard_layout_reason_;
   if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
     reason = "Select a game to manage its scoreboard layouts.";
@@ -21363,6 +21601,8 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
       return "Submission cancelled.";
     if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
       return "Check the Program settings.";
+    if (const QString both = plannedCameraConflict(); !both.isEmpty())
+      return both;
     if (rink_framing_controls_) {
       rink_framing_controls_->setGameDirectory(game);
       const auto error = rink_framing_controls_->validateForRun();
@@ -21442,6 +21682,11 @@ void HStreamWindow::saveJobScript() {
   }
   if (!stitched_only && !validateProgramControlsForRun())
     return;
+  // A job saved with both the planned camera and rink framing would be refused only where it runs.
+  if (const QString both = stitched_only ? QString() : plannedCameraConflict(); !both.isEmpty()) {
+    QMessageBox::warning(this, "Save job script", both);
+    return;
+  }
   if (!stitched_only && rink_framing_controls_) {
     rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
     const auto error = rink_framing_controls_->validateForRun();
@@ -22145,6 +22390,7 @@ void HStreamWindow::resetCameraControls() {
     // use what the row shows, as after the browser's Reset Controls. The range of the readings a second goes back
     // to the one the saved number has, and a number above it comes down to it.
     const int saved_reading_rate = saved_scoreboard_reading_rate_;
+    const bool saved_timeline = saved_scoreboard_timeline_;
     const QString saved_display = saved_scoreboard_display_, saved_layout = saved_scoreboard_layout_;
     const QString saved_position = saved_scoreboard_position_;
     const double saved_scale = saved_scoreboard_scale_;
@@ -22155,6 +22401,7 @@ void HStreamWindow::resetCameraControls() {
     loadRinkLevelingControls(baseline_config_);
     scoreboard_camera_config_ = saved_camera;
     saved_scoreboard_reading_rate_ = saved_reading_rate;
+    saved_scoreboard_timeline_ = saved_timeline;
     saved_scoreboard_display_ = saved_display;
     saved_scoreboard_layout_ = saved_layout;
     saved_scoreboard_position_ = saved_position;
@@ -22365,6 +22612,7 @@ void HStreamWindow::captureSavedControlState() {
     scoreboard_unlisted_layout_.clear();
   saved_scoreboard_reading_rate_ = scoreboard_reading_rate_spin_->value();
   updateScoreboardReadingRateRange();
+  saved_scoreboard_timeline_ = scoreboard_timeline_check_->isChecked();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
@@ -22452,6 +22700,7 @@ void HStreamWindow::updatePresetDirtyState() {
       (scoreboardLayout() != saved_scoreboard_layout_ ||
        scoreboard_display_combo_->currentData() != saved_scoreboard_display_ ||
        scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_ ||
+       scoreboard_timeline_check_->isChecked() != saved_scoreboard_timeline_ ||
        scoreboard_teams_ != saved_scoreboard_teams_);
   bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
@@ -23695,6 +23944,8 @@ bool HStreamWindow::applySavedControlConfig(
           layout.isEmpty() ? YAML::Node() : YAML::Node(layout.toStdString());
     if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
       config["rink"]["scoreboard"]["readings"]["per_second"] = scoreboard_reading_rate_spin_->value();
+    if (scoreboard_timeline_check_->isChecked() != saved_scoreboard_timeline_)
+      config["rink"]["scoreboard"]["readings"]["record"] = scoreboard_timeline_check_->isChecked();
     for (size_t i = 0; i < scoreboard_teams_.size(); ++i)
       if (!(scoreboard_teams_[i] == saved_scoreboard_teams_[i]))
         hm::ui::WriteScoreboardTeam(config["rink"]["scoreboard"], hm::ui::kScoreboardSides[i], scoreboard_teams_[i]);

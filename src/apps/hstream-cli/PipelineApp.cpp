@@ -40,16 +40,19 @@
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+#include "hstream/src/libs/scoreboard/GameTimeline.h"
 #include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/tracking/CameraSeekState.h"
+#include "hstream/src/libs/tracking/LookAheadCamera.h"
 /* clang-format off */
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
 #include "ApplicationStartup.h"
+#include "BackendIdentity.h"
 #include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
 #include "PipelineApp.h"
@@ -77,8 +80,6 @@
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/wireless/StreamControl.h"
 
-#include <cuda_runtime_api.h>
-#include <dlfcn.h>
 #include <gst-nvevent.h>
 #include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
@@ -123,7 +124,6 @@
 #include "hstream/src/apps/apps-common/AsyncInferenceSeekRecovery.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
-#include "hstream/src/apps/apps-common/deepstream_app_version.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/assets/AssetManager.h"
@@ -146,7 +146,6 @@
 #include "absl/cleanup/cleanup.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "nvds_version.h"
 
 #include "hstream/src/libs/stitching/CalibrationFailureProtocol.h"
 
@@ -1148,6 +1147,7 @@ absl::Status PipelineApplication::initializeInstances(CleanupStack& cleanup_stac
     app_ctx->index = i;
     app_ctx->active_source_index = -1;
     app_ctx->element_message_cb = handle_element_message_static;
+    app_ctx->sync_element_message_cb = keep_scoreboard_reading_static;
     app_ctx->bus_message_cb = handle_bus_message_static;
     app_ctx->defer_eos_cb = should_defer_eos_static;
     app_ctx->fatal_pipeline_error_cb = handle_fatal_pipeline_error_static;
@@ -1638,6 +1638,39 @@ absl::Status PipelineApplication::configureInstances(
             replay_selection.mode == hm::recording::ReplayMode::kTracks ? "tracks" : "detections",
             app_ctx->telemetry_replay->run_id().c_str());
       }
+      // The look-ahead camera is planned over the recording this run replays, before a frame is read. It takes
+      // the follower's place, so it does not run with rink framing, which adjusts the follower.
+      bool look_ahead = false;
+      HM_ASSIGN_OR_RETURN(
+          look_ahead,
+          hm::tracking::ResolveLookAheadLaunch(
+              config,
+              !stitching_calibration_only_ && !stitching_player_scan_output_ &&
+                  !stitching_materialize_selected_frames_ && !int8_sample_output_,
+              app_ctx->telemetry_replay && replay_selection.mode == hm::recording::ReplayMode::kTracks));
+      // Only a launch that planned sets the play tracker's switch: one a configuration carries is taken out,
+      // under every spelling the play tracker reads. A play tracker section that is no map is the configurator's
+      // to refuse.
+      hm::tracking::ClearLookAheadSwitch(config);
+      if (look_ahead) {
+        hm::tracking::LookAheadSettings look_ahead_settings{};
+        HM_ASSIGN_OR_RETURN(look_ahead_settings, hm::tracking::ResolveLookAheadSettings(config));
+        // Reading a game's camera rows takes seconds from local disk and most of a minute over NFS. The desktop
+        // shows this under the stage that follows, model preparation; no start-up stage of its own is timed.
+        if (g_getenv("HSTREAM_UI_PARENT_PID")) {
+          g_print("HSTREAM_STARTUP stage=models message=Planning the camera over the recording\n");
+          std::fflush(stdout);
+        }
+        const auto planning = std::chrono::steady_clock::now();
+        HM_RETURN_IF_ERROR(app_ctx->telemetry_replay->PlanCamera(look_ahead_settings));
+        config["pipeline"]["ds-playtracker"]["private-properties"]["look-ahead-camera"] = 1;
+        g_print(
+            "HSTREAM_LOOK_AHEAD_CAMERA status=planned run=%s ms=%lld\n",
+            app_ctx->telemetry_replay->run_id().c_str(),
+            static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - planning)
+                    .count()));
+      }
       HM_RETURN_IF_ERROR(
           ensure_effective_inference_assets(config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path()));
       // The benchmark's runner compares this record with the case it asked for.
@@ -1720,6 +1753,13 @@ absl::Status PipelineApplication::configureInstances(
       }
     } catch (const std::exception& error) {
       return absl::InternalError(error.what());
+    }
+    // One recorder for the run: a calibration's restart and a seek build the graph again and keep it.
+    if (!app_ctx->configurator().scoreboard_timeline_directory().empty() && !scoreboard_timeline_) {
+      scoreboard_timeline_ =
+          std::make_unique<hm::scoreboard::TimelineRecorder>(app_ctx->configurator().scoreboard_timeline_bytes());
+      scoreboard_timeline_directory_ = app_ctx->configurator().scoreboard_timeline_directory();
+      scoreboard_timeline_game_id_ = app_ctx->configurator().game_id();
     }
     const bool launched_by_ui = std::getenv("HSTREAM_UI_PARENT_PID") != nullptr;
     if (hm::playback_progress_sampling_enabled(app_ctx->config.enable_perf_measurement, launched_by_ui)) {
@@ -2088,7 +2128,7 @@ absl::Status PipelineApplication::prepare_web_preview(HmApp& app) {
   }
   HM_ASSIGN_OR_RETURN(
       web_preview_,
-      hm::preview::WebPreviewSession::Prepare(
+      hm::preview::PrepareBrowserSession(
           app,
           app.configurator().config(),
           {web_preview_run_id_, static_cast<int>(current_stage_), inspector_topology_generation_ + 1},
@@ -3247,11 +3287,7 @@ absl::Status PipelineApplication::createMainLoop(
         x_event_thread_ = g_thread_new("nvds-window-event-thread", nvds_x_event_thread_static, nullptr);
     }
 #if !defined(__aarch64__)
-    int current_device = -1;
-    cudaGetDevice(&current_device);
-    struct cudaDeviceProp prop;
-    cudaGetDeviceProperties(&prop, current_device);
-    if (!prop.integrated && !g_getenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION")) {
+    if (!hm::application::DeviceIsIntegrated() && !g_getenv("HM_TEST_CONCURRENT_STITCHING_CALIBRATION")) {
       auto pause_status = pause_pipeline_for_model_initialization(app_contexts[i].get(), &cintr_);
       if (!pause_status.ok()) {
         if (absl::IsCancelled(pause_status)) {
@@ -4153,17 +4189,12 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 #endif
 
   if (print_version_) {
-    g_print(
-        "deepstream-app version %d.%d.%d\n", NVDS_APP_VERSION_MAJOR, NVDS_APP_VERSION_MINOR, NVDS_APP_VERSION_MICRO);
-    nvds_version_print();
+    hm::application::PrintVersion(/*with_dependencies=*/false);
     return status;
   }
 
   if (print_dependencies_version_) {
-    g_print(
-        "deepstream-app version %d.%d.%d\n", NVDS_APP_VERSION_MAJOR, NVDS_APP_VERSION_MINOR, NVDS_APP_VERSION_MICRO);
-    nvds_version_print();
-    nvds_dependencies_version_print();
+    hm::application::PrintVersion(/*with_dependencies=*/true);
     return status;
   }
 
@@ -4451,26 +4482,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
             break;
         }
       }
-      for (auto& previous : app_contexts) {
-        auto next = std::make_shared<HmApp>(game_id_ ? *game_id_ : "", previous->app_config_file(), override_gpu_id_);
-        next->person_class_id = -1;
-        next->car_class_id = -1;
-        next->index = previous->index;
-        next->active_source_index = -1;
-        next->element_message_cb = handle_element_message_static;
-        next->bus_message_cb = handle_bus_message_static;
-        next->defer_eos_cb = should_defer_eos_static;
-        next->fatal_pipeline_error_cb = handle_fatal_pipeline_error_static;
-        next->show_bbox_text = previous->show_bbox_text;
-        // The previous pipeline has stopped and its cleanup stack has run.
-        // Release its archive locks before the replacement config claims the
-        // same output paths. The stage loop must not hold another shared copy.
-        previous = std::move(next);
-        const absl::Status reload_status = previous->load_config();
-        if (!reload_status.ok())
-          return absl::Status(
-              reload_status.code(), "Reloading configuration after rink preparation: " + reload_status.ToString());
-      }
+      HM_RETURN_IF_ERROR(replace_stage_contexts(app_contexts));
       runtime_seek_shutdown_requested_ = false;
     }
     if (stage_count) {
@@ -4485,6 +4497,31 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   }
   if (stitching_materialize_selected_frames_ && (!stitching_frames_materialized_ || cintr_))
     return absl::FailedPreconditionError("Selected-frame materialization stopped without a verified complete bundle");
+  return absl::OkStatus();
+}
+
+absl::Status PipelineApplication::replace_stage_contexts(std::vector<std::shared_ptr<HmApp>>& app_contexts) {
+  for (auto& previous : app_contexts) {
+    auto next = std::make_shared<HmApp>(game_id_ ? *game_id_ : "", previous->app_config_file(), override_gpu_id_);
+    next->person_class_id = -1;
+    next->car_class_id = -1;
+    next->index = previous->index;
+    next->active_source_index = -1;
+    next->element_message_cb = handle_element_message_static;
+    next->sync_element_message_cb = keep_scoreboard_reading_static;
+    next->bus_message_cb = handle_bus_message_static;
+    next->defer_eos_cb = should_defer_eos_static;
+    next->fatal_pipeline_error_cb = handle_fatal_pipeline_error_static;
+    next->show_bbox_text = previous->show_bbox_text;
+    // The previous pipeline has stopped and its cleanup stack has run.
+    // Release its archive locks before the replacement config claims the
+    // same output paths. The stage loop must not hold another shared copy.
+    previous = std::move(next);
+    const absl::Status reload_status = previous->load_config();
+    if (!reload_status.ok())
+      return absl::Status(
+          reload_status.code(), "Reloading configuration after rink preparation: " + reload_status.ToString());
+  }
   return absl::OkStatus();
 }
 
@@ -8761,6 +8798,61 @@ bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, cons
   return stitcher != nullptr;
 }
 
+absl::Status PipelineApplication::write_scoreboard_timeline() {
+  if (!scoreboard_timeline_ || !scoreboard_timeline_->readings())
+    return absl::OkStatus();
+  const hm::scoreboard::TimelineHeader header{scoreboard_timeline_game_id_, publication_start_ms()};
+  std::error_code error;
+  std::filesystem::create_directories(scoreboard_timeline_directory_, error);
+  // A managed run's directory is its own, and publication numbers the file. A direct run writes beside its
+  // other working output, under the first number that is free.
+  const bool managed = !hm::publication::EnvironmentManifest().empty();
+  std::filesystem::path path;
+  absl::StatusOr<size_t> written = absl::ResourceExhaustedError(
+      "No free name for the scoreboard timeline in " + scoreboard_timeline_directory_.string());
+  for (int number = 1; number <= 9999; ++number) {
+    path = scoreboard_timeline_directory_ /
+        (managed ? scoreboard_timeline_game_id_ + "_scoreboard.jsonl"
+                 : scoreboard_timeline_game_id_ + "_scoreboard-" + std::to_string(number) + ".jsonl");
+    if (!managed && std::filesystem::exists(path, error))
+      continue;
+    written = scoreboard_timeline_->Write(path.string(), header);
+    break;
+  }
+  if (!written.ok())
+    return written.status();
+  if (const auto dropped = scoreboard_timeline_->dropped())
+    g_printerr(
+        "Scoreboard timeline: %zu readings past rink.scoreboard.readings.record_max_bytes were not kept\n", dropped);
+  g_print("Scoreboard timeline: %zu readings in %s\n", *written, path.c_str());
+  try {
+    hm::publication::RegisterOutput(path, "scoreboard");
+  } catch (const std::exception& failure) {
+    return absl::InternalError(failure.what());
+  }
+  return absl::OkStatus();
+}
+
+absl::Status PipelineApplication::finish_scoreboard_timeline(const absl::Status& run) {
+  if (run.ok() && !was_interrupted())
+    return write_scoreboard_timeline();
+  return run;
+}
+
+gboolean PipelineApplication::keep_scoreboard_reading_static(AppCtx* /*app_ctx*/, GstMessage* message) {
+  const GstStructure* structure = message ? gst_message_get_structure(message) : nullptr;
+  if (!structure || !gst_structure_has_name(structure, "hstream-scoreboard-reading"))
+    return FALSE;
+  const gchar* reading = gst_structure_get_string(structure, "reading");
+  PipelineApplication* app = instance_;
+  if (app && app->scoreboard_timeline_ && reading) {
+    const auto kept = app->scoreboard_timeline_->Append(reading);
+    if (!kept.ok() && !app->scoreboard_timeline_refused_.exchange(true))
+      g_printerr("Scoreboard timeline: %s\n", kept.ToString().c_str());
+  }
+  return TRUE;
+}
+
 gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage* message) {
   const GstStructure* structure = message ? gst_message_get_structure(message) : nullptr;
   if (structure && gst_structure_has_name(structure, "hstream-operator-selection-phase")) {
@@ -10819,36 +10911,15 @@ int main(int argc, char* argv[]) {
     return code;
   }
   // Must precede GStreamer sinks or any other Xlib user in this process.
-  if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info") {
-    // Resolve through DeepStream's dependency handle, not the system's
-    // unversioned libnvinfer.so (which may select a different installed major).
-    void* library = dlopen("libnvds_infer.so", RTLD_NOW | RTLD_LOCAL);
-    auto version = library ? reinterpret_cast<int (*)()>(dlsym(library, "getInferLibVersion")) : nullptr;
-    cudaDeviceProp device{};
-    if (!version || cudaGetDeviceProperties(&device, 0) != cudaSuccess) {
-      std::cerr << "Cannot inspect DeepStream TensorRT runtime and GPU 0\n";
-      if (library)
-        dlclose(library);
-      return finish(1);
-    }
-    Dl_info location{};
-    if (dladdr(reinterpret_cast<void*>(version), &location) && location.dli_fname)
-      std::cerr << "DeepStream TensorRT library: " << location.dli_fname << '\n';
-    std::cout << "HSTREAM_TENSORRT_RUNTIME version=" << version() << " gpu_uuid=";
-    const char* hex = "0123456789abcdef";
-    for (unsigned char byte : device.uuid.bytes)
-      std::cout << hex[byte >> 4] << hex[byte & 15];
-    std::cout << " gpu_name=" << hm::inference::SanitizeGpuName(device.name) << '\n';
-    dlclose(library);
-    return finish(0);
-  }
+  if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info")
+    return finish(hm::application::PrintInferenceRuntime());
   if (argc == 3 && std::string(argv[1]) == "--resolve-engine-path") {
-    auto gpu = hm::inference::TensorRtGpuName(0);
+    auto gpu = hm::application::DeviceName(0);
     if (!gpu.ok()) {
       std::cerr << gpu.status() << '\n';
       return finish(gpu.status().raw_code());
     }
-    std::cout << hm::inference::ResolveGpuEnginePath(argv[2], *gpu) << '\n';
+    std::cout << hm::application::EnginePath(argv[2], *gpu) << '\n';
     return finish(0);
   }
   if (argc == 3 && std::string(argv[1]) == "--int8-sample-verify") {
@@ -10866,6 +10937,7 @@ int main(int argc, char* argv[]) {
   PipelineApplication app;
   absl::Status status = app.run(argc, argv);
   disable_perf_measurement();
+  status = app.finish_scoreboard_timeline(status);
   try {
     hm::publication::CompletePipeline(status.ok() && !app.was_interrupted(), app.publication_start_ms());
   } catch (const std::exception& error) {

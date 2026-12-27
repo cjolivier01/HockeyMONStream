@@ -295,6 +295,15 @@ absl::Status PlayTrackerPriv::PostCapsInit(DSCustom_CreateParams* params) {
   if (!status.ok()) {
     return status;
   }
+  if (init_params_.look_ahead_camera) {
+    // This run's Program camera is the planned one. A managed run says so in its manifest, and publishes under
+    // the label's `lookahead` form.
+    try {
+      hm::publication::SetCameraPlanned();
+    } catch (const std::exception& error) {
+      return absl::InternalError(error.what());
+    }
+  }
   if (!telemetry_csv_dir_.empty()) {
     // Caps renegotiation can replace this implementation before its first
     // frame. The element retains the exact prior writer across that replacement.
@@ -482,6 +491,14 @@ bool PlayTrackerPriv::SetProperty(const Property& prop) {
       init_params_.rink_camera.settings.adaptive_zoom = enabled;
     else
       return false;
+    return true;
+  }
+  if (key == "look-ahead-camera") {
+    // A next-run choice, like rink framing: the plan is made before frames.
+    std::lock_guard<std::mutex> lk(context_mu_);
+    if (pt_context_ || (prop.value != "0" && prop.value != "1" && prop.value != "false" && prop.value != "true"))
+      return false;
+    init_params_.look_ahead_camera = prop.value == "1" || prop.value == "true";
     return true;
   }
   auto apply_camera_geometry_locked = [this](const DsPlayTrackerRuntimeTuning& tuning) {

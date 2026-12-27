@@ -44,6 +44,10 @@ class TestPlayTrackerPriv : public hm::playtracker::PlayTrackerPriv {
     return play_tracker_effective_config_contents_;
   }
 
+  bool plansCamera() const {
+    return init_params_.look_ahead_camera;
+  }
+
   size_t retainedRuntimeTuningCount() const {
     return runtime_tuning_history_.size();
   }
@@ -565,6 +569,20 @@ int main() {
     }
   }
 
+  {
+    // The planned camera is a choice for the next run: a boolean before the tracker exists.
+    TestPlayTrackerPriv planned(/*gpu_id=*/0, /*batch_size=*/1);
+    if (planned.plansCamera() || planned.SetProperty(hm::Property("look-ahead-camera", "2")) ||
+        planned.SetProperty(hm::Property("look-ahead-camera", "")) || planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "true")) || !planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "0")) || planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "1")) || !planned.plansCamera() ||
+        !planned.SetProperty(hm::Property("look-ahead-camera", "false")) || planned.plansCamera()) {
+      std::cerr << "look-ahead-camera must take 0, 1, true and false, and nothing else\n";
+      return 94;
+    }
+  }
+
   absl::Status status = priv.PreCapsInit(&params);
   if (!status.ok()) {
     std::cerr << "PreCapsInit failed: " << status << std::endl;
@@ -615,6 +633,11 @@ int main() {
   if (!context) {
     std::cerr << "vpplaytracker context missing after initialization\n";
     return 3;
+  }
+  if (priv.SetProperty(hm::Property("look-ahead-camera", "1")) || priv.plansCamera() ||
+      context->initParams.look_ahead_camera) {
+    std::cerr << "A running play tracker took the planned camera, which is made before its first frame\n";
+    return 95;
   }
 
   NvDsBatchMeta* initial_batch = nvds_create_batch_meta(1);
@@ -1147,7 +1170,53 @@ int main() {
     std::cerr << "Caps replacement lost the previous recording's ownership\n";
     return 53;
   }
+  // A play tracker that is told the run plans its camera says so in the managed run's manifest when it is
+  // initialized, which is what gives the run's published names their `lookahead`. One that is not told says
+  // nothing: the three above were not.
+  if (managed_run["planned_camera"]) {
+    std::cerr << "A play tracker that plans no camera marked the managed run as planned\n";
+    return 96;
+  }
+  {
+    TestPlayTrackerPriv planned_priv(/*gpu_id=*/0, /*batch_size=*/1);
+    if (!planned_priv.SetProperty(hm::Property("look-ahead-camera", "1")) || !planned_priv.PreCapsInit(&params).ok())
+      return 97;
+    const auto initialized = planned_priv.PostCapsInit(&params);
+    if (!initialized.ok() || !YAML::LoadFile(manifest.string())["planned_camera"].as<bool>(false)) {
+      std::cerr << "A play tracker that plans its camera must mark the managed run as planned: " << initialized << '\n';
+      return 98;
+    }
+  }
+  {
+    // The mark is the run's, made while it runs: a play tracker that plans does not start under a managed run that
+    // has not begun, which publication would name as if its camera had followed.
+    const auto idle_game = tmpdir / "idle-game";
+    fs::create_directories(idle_game);
+    const auto idle = hm::publication::CreateRun(idle_game, tmpdir / "idle-work", "planned-before-the-run");
+    setenv("HSTREAM_JOB_MANIFEST", idle.c_str(), 1);
+    TestPlayTrackerPriv early(/*gpu_id=*/0, /*batch_size=*/1);
+    if (!early.SetProperty(hm::Property("look-ahead-camera", "1")) || !early.PreCapsInit(&params).ok())
+      return 99;
+    const auto refused = early.PostCapsInit(&params);
+    if (refused.ok() || refused.message().find("running manifest") == std::string::npos ||
+        YAML::LoadFile(idle.string())["planned_camera"]) {
+      std::cerr << "A play tracker that plans must not start under a managed run that is not running: " << refused
+                << '\n';
+      return 100;
+    }
+  }
   unsetenv("HSTREAM_JOB_MANIFEST");
+  {
+    // A run with no manifest publishes nothing: its play tracker plans without one.
+    TestPlayTrackerPriv direct(/*gpu_id=*/0, /*batch_size=*/1);
+    if (!direct.SetProperty(hm::Property("look-ahead-camera", "1")) || !direct.PreCapsInit(&params).ok())
+      return 101;
+    const auto initialized = direct.PostCapsInit(&params);
+    if (!initialized.ok()) {
+      std::cerr << "A play tracker that plans must start in a run with no manifest: " << initialized << '\n';
+      return 102;
+    }
+  }
   params.m_element = nullptr;
   gst_object_unref(managed_element);
 

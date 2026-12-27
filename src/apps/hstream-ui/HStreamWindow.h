@@ -62,6 +62,7 @@ class QEvent;
 class QGroupBox;
 class QIcon;
 class QProgressBar;
+class QScrollArea;
 class QSplitter;
 class QFileSystemWatcher;
 class QThread;
@@ -359,6 +360,18 @@ class HStreamWindow : public QMainWindow {
   bool releaseArchiveFinalizeTarget(bool remove_guard);
   bool isArchiveFinalizing() const;
   void showStitchingCalibrationDialog();
+  // The text below the calibration dialog's headline. Every change of it goes
+  // through here, so that the dialog is fitted to it.
+  void setStitchingCalibrationDetail(const QString& text);
+  // Gives that text's view the height the wrapped text needs, up to what the
+  // screen leaves beside the dialog's other rows, and sizes the dialog to its
+  // content: exactly, or only ever larger while a calibration's captions change.
+  void fitStitchingCalibrationDialog(bool exact);
+  // Moves a shown calibration dialog back inside the screen's available area.
+  void keepStitchingCalibrationDialogOnScreen();
+  // Shows a failed calibration dialog again when it is not all on the screen
+  // once the window system has said where it is.
+  void placeFailedStitchingCalibrationDialog();
   bool beginObservedStitchingCalibration(const QString& reported_stage, bool terminal_failure = false);
   bool liveRotationOwnsRinkMaskPass() const;
   void handleStitchingCalibrationOutput(const QString& line);
@@ -621,6 +634,10 @@ class HStreamWindow : public QMainWindow {
       bool require_matching_pending,
       bool* applied = nullptr);
   QStringList enabledSinkNames(bool job_export = false) const;
+  // Whether the next Play writes an archive: one of its outputs is an encoded file.
+  bool playWritesArchive() const;
+  // Why this Play or job cannot start: it plans the camera and frames by the rink map. Empty when it can.
+  QString plannedCameraConflict() const;
   bool isCalibrationRun() const;
   bool activeRunSkipsRinkMask() const;
   // Re-reads the game directory for published archives. Highlights has nothing
@@ -1135,6 +1152,11 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_layout_combo_{nullptr};
   QSpinBox* scoreboard_reading_rate_spin_{nullptr};
   int saved_scoreboard_reading_rate_{};
+  // rink.scoreboard.readings.record: the next playback keeps its readings as a timeline with its archives.
+  QCheckBox* scoreboard_timeline_check_{nullptr};
+  bool saved_scoreboard_timeline_{false};
+  // The box's help, which it shows but while no archive output is enabled.
+  QString scoreboard_timeline_help_;
   // The frame rate Program plays the selected game's recordings at, as a header read on the layout check's
   // worker gave it. Empty until that read ends, and for a game whose recordings give none.
   std::optional<std::pair<int, int>> scoreboard_recording_rate_;
@@ -1180,6 +1202,10 @@ class HStreamWindow : public QMainWindow {
   QLabel* calibration_icon_{nullptr};
   QLabel* calibration_headline_{nullptr};
   QLabel* calibration_detail_{nullptr};
+  // Scrolls calibration_detail_, whose text can be longer than the screen is high.
+  QScrollArea* calibration_detail_scroll_{nullptr};
+  // Runs placeFailedStitchingCalibrationDialog() shortly after the dialog last changed.
+  QTimer* calibration_dialog_placement_{nullptr};
   QProgressBar* calibration_progress_{nullptr};
   QPushButton* calibration_ok_button_{nullptr};
   QPushButton* calibration_cancel_button_{nullptr};

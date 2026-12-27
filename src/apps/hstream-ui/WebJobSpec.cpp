@@ -112,6 +112,7 @@ QJsonObject Capabilities() {
       "highlight-live-preview",
       "highlight-card-preview",
       "highlight-archive-info",
+      "highlight-scoreboard-goals",
       "matches-read",
       "matches-publish",
       "experiment-create",
@@ -140,6 +141,7 @@ QJsonObject Capabilities() {
        QJsonArray{
            "source-camera-preview-v1",
            "calibration-failure-diagnosis-v1",
+           "calibration-failure-launch-v1",
            "runtime-defaults-v1",
            "detector-controls-v1",
            "camera-optics-read-v1",
@@ -161,6 +163,7 @@ QJsonObject Capabilities() {
            "highlight-frame-inspection-v1",
            "highlight-pinned-archive-v1",
            "highlight-archive-info-v1",
+           "highlight-scoreboard-goals-v1",
            "highlight-card-without-archive-v1",
            "camera-legacy-recording-v1",
            "camera-view-catalog-v3",

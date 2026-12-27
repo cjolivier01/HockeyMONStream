@@ -612,6 +612,21 @@ completion metadata. No video is copied, decoded or mapped to the CPU for this
 description. Active readers retain the source's cleanup exclusion until the
 supervisor retires them.
 
+`highlight-scoreboard-goals` (`highlight-scoreboard-goals-v1`) returns the
+desktop's clips for the goals of a run's scoreboard timeline, for the browser's
+Highlights to merge. Its payload names the timeline, which the service stages
+inside the request's workspace from the run's published `scoreboard` artifact,
+the archive's game and, where the service knows it, its start, and the earliest
+time a clip may begin. It shares `HighlightEvents` with Qt: a file whose header
+names another game or another start is refused, the lengths come from
+`hstream_ui.highlights`, and the team names from the request's game or else
+from the baseline, whose missing names fail the operation. A timeline outside
+the request's workspace is refused. It reads that file and the game's
+configuration, and no archive. Each clip carries its event's id, for a page to
+merge by and to remember a removed clip with, as the desktop does; HockeyMONWeb's
+companion change is that page. The receipt of a managed run names the timeline with kind `scoreboard`:
+it is none of the run's videos and has no sidecar.
+
 `calibration-view-rotation-stage` is an internal prelaunch operation advertised
 by `calibration-view-rotation-stage-v1`. Its payload contains the private copy's
 exact `source_generation` and finite `post_stitch_rotate_degrees`. It locks the
@@ -942,7 +957,34 @@ marking the saved calibration failed or inferring that playback restarted. The
 pending restart still fences successful completion and output publication.
 Explicit native solve/restart failures and already-reported local save/ownership
 errors remain failures; cancellation closes progress and retains saved state.
-Missing or invalid native context retains the legacy terminal-error fallback.
+
+An invocation can end with no verdict of its own: before its context record, as
+when the cameras of a recording cannot be synchronized and configuration fails,
+or after a record the session rejected. `Session::has_verdict()` says which, and
+`TerminalApplicability()` in `stitching/CalibrationFailureProtocol` is the one
+rule for it: the analysis stands when there is a verdict; without one, a launch
+whose owner had a calibration still to finish has failed that calibration, and
+any other launch keeps the analysis, which names none. Qt gives the rule its
+pending state. The helper gives it the supervisor's launch statement (below),
+less a calibration whose solve and playback restart the log shows complete,
+which is when Qt drops its pending state. The text is the same analysis on
+both: no context, so "Native launch context unavailable", and the cause the
+runner printed. Qt marks the stage its launch started at as failed; the web
+marks the first stage.
+
+The desktop's dialog shows the analysis below its headline in a view that
+scrolls, with the stage rows and the buttons outside it. A layout gives a
+word-wrapped label one line for each of its line breaks and the label draws no
+further: the analysis of a real failed solve, 1,261 characters in 24 lines, had
+a label of 458 by 408 pixels and lost its end. The window now gives the view
+the height the wrapped text needs at its width, up to what the screen's
+available area leaves beside the rest of the dialog, and sizes the dialog to
+its content: exactly for a failure, only ever larger while a running
+calibration's captions change. A failed dialog that would leave the screen
+where it is, is hidden before it grows and shown again, because a compositor
+places windows itself and ignores a program's move; where a move works, the
+dialog is brought back inside the available area. The browser's dialog has the
+same shape: only its text scrolls, and its rows and OK stay in view.
 
 Failure stage recognition covers native substeps as well as the visible progress
 rows, including Hugin's `projection` and selected-frame `materialize`. An emitted
@@ -956,11 +998,33 @@ root. Managed runs' original log is `work/game/runs/<native_run_id>/pipeline.log
 contains an empty `game` directory, its own request/receipts, and `pipeline.log`.
 It must never be the original run's operation root or game directory.
 
-The exact operation payload has `version: 1`, `binding`, `terminal`, and `log`.
+The exact operation payload has `version: 1`, `binding`, `terminal`, and `log`,
+and may have `launch`. `launch` is `{"calibration_pending": <boolean>}`: the
+supervisor's record of whether the launch it admitted still had a calibration
+to make, which is what the desktop keeps as its pending state. A helper that
+accepts it advertises `calibration-failure-launch-v1`. With it the helper reads
+a log to its end after a rejected record, as Qt does, and answers for a launch
+without a verdict by the rule above; such an answer has cause generation zero,
+no context-record hash and, when the runner ended before its scope record, an
+empty invocation. Without a pending calibration, or without `launch`, a log
+that has no verdict still has no diagnosis.
 Binding contains `parent_run_id`, `native_run_id`, `binding_token`,
 `deployment_digest`, `supervisor_request_sha256`, `admission_digest`, and
 `workflow` (null for the initial main-Studio integration). Terminal contains the
-original `returncode`, `message`, and `cancelled: false`. Log contains
+original `returncode`, `message`, and `cancelled: false`. The supervisor's
+`returncode` is its runner's exit status, the signal that ended the runner,
+negated, or -1 when it observed neither; `message` is empty unless the
+supervisor itself has a cause to name. The runner is the process guard, in
+the window and under the runtime worker alike, and the guard's exit status
+carries a signal that ended the pipeline as 128 plus its number; the negated
+form reaches the helper from a local run only. For a calibration that was still owed
+(a verdict of `calibration` or `playback-restart`) and an empty message, the
+helper tells the analysis how the runner ended, in the sentence the desktop
+window uses for its own process (`failure::EndedBeforeFinished`): "The
+calibration process ended before it finished (exit 137, normal exit)." for an
+exit status from 1 to 255, "(exit 9, crashed)" for a signal. It makes no
+sentence of -1 or of any other number, and the analysis keeps the sentence as
+the reported cause only where the output names nothing better. Log contains
 `path: "pipeline.log"`, `size`, `sha256`, `complete: true`, and
 `original_identity` with decimal-string device/inode/size/mtime_ns/ctime_ns.
 The ordinary operation receipt binds the request hash and one

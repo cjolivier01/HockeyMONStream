@@ -10,6 +10,7 @@ cc_library(
         "//src/libs/recording:telemetry_replay",
         "//src/libs/stitching:stitched_output_generation_meta",
         "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/common:planned_camera_meta",
         "//src/libs/common:application_payload",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
         "//src/libs/dsbase:deepstream",

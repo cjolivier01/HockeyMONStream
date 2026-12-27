@@ -34,6 +34,12 @@ previous behavior. Checkpoints and replay inputs remain native, and startup
 configuration events preserve the guide settings and reviewed map evidence.
 There is no schema change. Seek restoration seeds native policy state and warms
 the optional guide from new observations rather than old player velocities.
+
+A run that shows a camera planned over a recording (`rink.camera.look_ahead.enabled`,
+[look-ahead camera](look-ahead-camera.md)) records the same two roles the same
+way: `program` is the planned frame it showed and `program-native` the
+follower's own. Its `fast` rows are the native policy's, so such a recording can
+be planned from again.
 - `replay_frames`, `replay_tracks`, `checkpoints`: exact native TLBR inputs, wrapper state, rotations, and periodic complete native snapshots/base configurations captured before the associated step.
 - `config_events`: effective sample boundaries and configuration contents.
 - The startup `run-configuration` event contains `run-config.yaml`: the full resolved launch YAML (including CLI overrides and generated settings), loaded baseline/user/game layers, app/subconfiguration documents, current game settings, and referenced text config contents. Layer snapshots preserve parsed values; referenced files preserve raw text. Missing optional files and directory references are explicit. Binary models/video remain external. This archive is captured once before startup and survives database publication/merging under the run UUID; existing tracker runtime changes continue to be recorded at their effective sample boundaries. That is the NVIDIA application's archive. The opt-in AMD streaming runner writes the same schema with its own layers and launch keys; [AMD GPU support](amd-gpu.md) lists the differences.
@@ -51,7 +57,7 @@ Native checkpoints remain periodic (normally every 120 frames, plus initializati
 
 ## Consumers
 
-Highlights defaults to the database matching the selected archive's numeric suffix: `my-game-program_8k_output-with-audio-2.mp4` uses `my-game_telemetry-2.db`. It accepts older database names for that same generation when the new name is absent. Choose a database explicitly when the archive uses a custom name; run/archive binding remains explicit.
+Highlights defaults to the database matching the selected archive's numeric suffix, and its output label where the archive has one: `my-game-program_8k_output-with-audio-2.mp4` uses `my-game_telemetry-2.db`, and `my-game-program_8k_output-with-audio--lookahead-3.mp4`, the archive of a run that planned its camera, uses `my-game_telemetry--lookahead-3.db`. Where that name is absent it accepts, in this order, the older database names of that generation (`hstream_telemetry`, `hm_telemetry`) under the same label and then, for a labelled archive, the same three names without the label, the game's first: a game's numbers are one series, so a database of the same number is the same run's. Choose a database explicitly when the archive uses a custom name; run/archive binding remains explicit.
 
 Camera experiments read the database directly, select a positive publication version and native run, query the checkpoint before the requested in point, and replay exact native inputs to reconstruct full state. Trials clone that state. The default current-config trial applies the main window's Camera controls from that same starting state. Recorded-only preparation reads the archived camera outputs without native checkpoints or current-code parity. Preview hardware-decodes original camera chapters and stitches on the GPU using the archived launch configuration and a matching output/artifact generation, or uses an uncropped proportionally scaled archive. The selector binds an archive of the recording's own generation; one browsed by hand is checked for geometry and confirmed by the operator instead. Media/time binding remains explicit. A 16K-wide canvas is never required to be encoded for this workflow.
 
