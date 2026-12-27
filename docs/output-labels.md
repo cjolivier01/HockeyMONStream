@@ -77,8 +77,11 @@ timeline under the same label and number.
 - HockeyMON's workspace catalog lists no labelled archive.
 
 Until December 27, 2026 a run's own label stood behind two dashes
-(`--camera_trial_2-17`). Nothing reads such a name now; renaming it to the
-one-dash form brings it back.
+(`--camera_trial_2-17`). No reader takes such a name for a game's file now:
+the catalog, Highlights, the desktop's numbering and the sweep pass it by, and
+`--symlink-plex` removes a link that points at one. The managed publisher
+alone still counts the number it ends in, as it counts any name's. Renaming
+the file to the one-dash form brings it back.
 
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.
@@ -92,7 +95,9 @@ export, a telemetry file, a mask or a config is superseded only by a newer one
 that carries the same label, or by a newer one without a label where it has
 none. So the newest planned run, the newest run that followed, and the newest
 run of each label a game has seen survive a sweep, each with its database and
-its companions, and an older run of the same label goes. The numbers stay one
+its companions, and an older run of the same label goes. Each file is filed
+under the label its own name carries, read behind the shortest stem, so a label
+such as `new_telemetry` stays a label. The numbers stay one
 series for the game; only what supersedes what goes by label. A label that is
 no longer used keeps its last generation until somebody removes it. Original
 camera files are outside the script's export-name patterns.

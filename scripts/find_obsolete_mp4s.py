@@ -20,6 +20,8 @@ from pathlib import Path
 # stem and its number (docs/output-labels.md). A number there is the generation, never a label. A run that planned
 # its camera has the label `lookahead`, or `lookahead_LABEL`. Each pattern below names the group that holds a label
 # `...label` and the one that holds a generation `...version`; the functions after them go by those names.
+# A stem is taken as short as it can be, so that a label which holds a stem's own word (`new_telemetry`, a
+# route's name) stays the label.
 LABEL = r"-[0-9]*[A-Za-z_][A-Za-z0-9_]*"
 VIDEO_RE = re.compile(
     r"^(?P<base>.*?(?:tracking|stitched|program_4k|program-4k|program_mobile|program-mobile|program_8k)_output(?:-with-audio)?)"
@@ -30,7 +32,7 @@ TELEMETRY_RE = re.compile(
     r"^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)"
     r"(?P<csv_label>" + LABEL + r")?(?:-(?P<version>\d+))?\.csv$"
     r"|^(?:hm|hstream)_telemetry(?P<database_label>" + LABEL + r")?(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
-    r"|^.+_telemetry(?P<game_database_label>" + LABEL + r")?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
+    r"|^.+?_telemetry(?P<game_database_label>" + LABEL + r")?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
     r"|^hstream_replay(?P<replay_label>" + LABEL + r")?(?:-(?P<replay_version>\d+))?\.jsonl$",
     re.IGNORECASE,
 )

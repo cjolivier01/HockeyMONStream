@@ -160,6 +160,28 @@ class PlexLinksTest(unittest.TestCase):
             'a-lookahead_telemetry-3.db': 'a-lookahead_telemetry.db', 'tracking-trial-3.csv': 'tracking.csv',
             'hstream_telemetry-trial.json': 'hstream_telemetry.json'})
 
+    def test_a_label_that_holds_a_stems_word_stays_its_runs_label(self):
+        # `new telemetry` is a label, and its run's database is `game_telemetry-new_telemetry-17.db`: the stem
+        # ends at the name's first `_telemetry`. Each file here is the newest of its label, so nothing goes.
+        followed = self.video('game/game-program_8k_output-with-audio-5.mp4')
+        followed_db = self.video('game/game_telemetry-5.db')
+        labelled = self.video('game/game-program_8k_output-with-audio-new_telemetry-17.mp4')
+        labelled_db = self.video('game/game_telemetry-new_telemetry-17.db')
+        self.assertEqual({name: export_label(name) for name in (labelled.name, labelled_db.name, followed_db.name)},
+                         {labelled.name: '-new_telemetry', labelled_db.name: '-new_telemetry', followed_db.name: ''})
+        self.assertEqual(find_obsolete_mp4s(self.root), [])
+        # A newer run without a label supersedes the older one without a label, database and all, and leaves
+        # the labelled run alone; a newer labelled run does the same for its own.
+        newer = self.video('game/game-program_8k_output-with-audio-20.mp4')
+        newer_db = self.video('game/game_telemetry-20.db')
+        again = self.video('game/game-program_8k_output-with-audio-new_telemetry-21.mp4')
+        again_db = self.video('game/game_telemetry-new_telemetry-21.db')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)),
+                         {followed, followed_db, labelled, labelled_db})
+        self.assertEqual(successors, {followed: newer, followed_db: newer_db, labelled: again,
+                                      labelled_db: again_db})
+
     def test_a_4k_copy_answers_to_the_newest_export_of_its_own_label(self):
         # The companion rule retires a 4K copy that a newer Program export has left behind. That export is one of
         # the copy's own label: a newer run under another label, or under none, leaves it alone.
