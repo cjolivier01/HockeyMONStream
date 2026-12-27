@@ -95,6 +95,11 @@ src/apps/apps-common/deepstream_hmaudio_bin.cpp
 src/apps/apps-common/DeepStreamApplicationSinks.cpp
 src/apps/apps-common/DeepStreamSourceErrors.cpp
 
+# Unit 17's two sources hold statements that left PipelineApp.cpp and deepstream_dsfieldmask.cpp, and each
+# is recorded with the base of the file it left.
+src/apps/hstream-cli/DeepStreamApplicationPreview.cpp
+src/apps/apps-common/deepstream_hmstitcher_preview.cpp
+
 # The two structural configuration files, measured by the line.
 configs/ds_hockey_app_config.yaml
 configs/ds_hockey_configure_stitching.yaml

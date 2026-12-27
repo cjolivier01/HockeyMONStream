@@ -88,6 +88,14 @@ use those copies under the terms they received.
   taken out of `deepstream_app.cpp`. So it is built on the file that
   source is built on, the sample's `deepstream_app.c`, opens with the same
   notice, and is listed in the same table.
+- `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` holds statements
+  that were in `PipelineApp.cpp` too, and among them the sample's own
+  windows: the X11 window the application makes for a render sink and the
+  thread that takes its events. `src/apps/apps-common/deepstream_hmstitcher_preview.cpp`
+  holds statements that were in `deepstream_dsfieldmask.cpp`, a bin
+  builder's lines in the sample's manner. Each is built on the sample file
+  the file it left is built on, opens with that file's notice and is listed
+  in the same table.
 - `src/apps/apps-common/WebRtcSignaling.cpp` carried the tag and no longer
   does. It was split out of the sink bin, which descends from a sample of
   NVIDIA's. Read beside that sample in four releases, it shares with it only
@@ -288,6 +296,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
 | `src/apps/apps-common/deepstream_hmaudio_bin.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
+| `src/apps/apps-common/deepstream_hmstitcher_preview.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_osd_bin.cpp` | `src/apps/common/src/deepstream_osd_bin.c` |
 | `src/apps/apps-common/deepstream_perf.cpp` | `src/apps/common/src/deepstream_perf.c` |
 | `src/apps/apps-common/deepstream_perf.h` | `src/apps/common/includes/deepstream_perf.h` |
@@ -304,6 +313,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_tiled_display_bin.cpp` | `src/apps/common/src/deepstream_tiled_display_bin.c` |
 | `src/apps/apps-common/deepstream_tracker.h` | `src/apps/common/includes/deepstream_tracker.h` |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | `src/apps/common/src/deepstream_tracker_bin.c` |
+| `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/DeepStreamBackendIdentity.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
 | `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app.c` |
 | `src/apps/hstream-cli/PipelineApp.cpp` | `src/apps/sample_apps/deepstream-app/deepstream_app_main.c` |
