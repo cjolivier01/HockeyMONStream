@@ -295,6 +295,15 @@ absl::Status PlayTrackerPriv::PostCapsInit(DSCustom_CreateParams* params) {
   if (!status.ok()) {
     return status;
   }
+  if (init_params_.look_ahead_camera) {
+    // This run's Program camera is the planned one. A managed run says so in its manifest, and publishes under
+    // the label's `lookahead` form.
+    try {
+      hm::publication::SetCameraPlanned();
+    } catch (const std::exception& error) {
+      return absl::InternalError(error.what());
+    }
+  }
   if (!telemetry_csv_dir_.empty()) {
     // Caps renegotiation can replace this implementation before its first
     // frame. The element retains the exact prior writer across that replacement.
