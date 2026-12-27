@@ -642,6 +642,26 @@ identity receipts. `desired_generation` describes the source dimensions with
 the requested rotation; startup owns publication of the actual output geometry
 and regenerated downstream artifacts.
 
+This operation and `calibration-controls-stage` ask
+`refuse_pending_stitched_output_key` (`LiveStitchingGeneration.*`) about each
+`rink` key of the game they stage. A live rotation's authorization belongs to
+the process that wrote it, and each of its seven keys is refused by name:
+`stitched_output_pending_generation`, `stitched_output_pending_authorization_id`,
+`stitched_output_pending_owner_process`, the three `stitched_output_pending_previous_*`
+keys of the same names and `stitched_output_pending_completed_scoreboard_polygon`.
+The publication of the turned output's rink mask removes exactly those seven and
+leaves `stitched_output_pending_scoreboard_polygon_invalidated`, the record that
+the rotation retired saved scoreboard corners. No process owns that record and
+the game is complete with it, so neither staging refuses it: unchanged controls
+and an unchanged rotation leave it in the staged copy, where the run finds it
+as the desktop's next Play finds it in the game, and a changed rotation retires
+it with the output it described. While both stagings refused every key with
+that prefix, every later launch of a recording whose scoreboard corners a
+rotation during Play had retired ended with "Calibration staging cannot adopt a
+pending live authorization". Any other `stitched_output_pending_*` key is
+refused as unknown until it is named with the authorization or beside that
+record.
+
 `calibration-clean` (`calibration-clean-v1`) runs the desktop Clean Stitching
 policy in a private successor. Its payload contains the exact `config_sha256`
 and, when saved controls changed since the selected source, paired
