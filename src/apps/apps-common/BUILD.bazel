@@ -1326,6 +1326,7 @@ cc_library(
         "@json_glib",
         "@libsoup",
         "@opencv_linux//:opencv",
+        ":deepstream_application_sources",
         ":deepstream_factory_table",
     ]),
 )
@@ -1341,6 +1342,47 @@ source_partition(
         "deepstream_apps_common",
     ],
     sources = APPS_COMMON_SOURCES,
+)
+
+# The application's sources: the header through which the files both backends
+# compile ask the source bin's flags, counts and elements, and NVIDIA's side of
+# it. The header's target has no include_prefix: a source names the file by its
+# path from the root, so a rule that takes the target hands its sources no new
+# directory.
+cc_library(
+    name = "application_sources",
+    hdrs = ["ApplicationSources.h"],
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+# A program links one side. NVIDIA's programs get this one from
+# :deepstream_apps_common, which names it last, behind the library's own
+# dependencies: it hands a dependent one header and no directory. It reads the
+# members of the source bin that deepstream_source_bin.cpp fills.
+cc_library(
+    name = "deepstream_application_sources",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamApplicationSources.cpp"],
+    visibility = ["//visibility:public"],
+    implementation_deps = [":deepstream_apps_model"],
+    deps = [":application_sources"],
+)
+
+# NVIDIA's side with the model alone, over source bins the test fills by hand:
+# no element is made and nothing is started.
+cc_test(
+    name = "application_sources_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ApplicationSourcesTest.cpp"],
+    deps = [
+        ":deepstream_application_sources",
+        ":deepstream_apps_model",
+        "@gstreamer",
+    ],
 )
 
 cc_binary(
