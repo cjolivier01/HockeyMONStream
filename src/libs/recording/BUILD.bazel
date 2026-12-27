@@ -13,7 +13,6 @@ cc_library(
     include_prefix = "hstream/src/libs/recording",
     linkopts = ["-lsqlite3"],
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/common:output_label"],
 )
 
 cc_library(
