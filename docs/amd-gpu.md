@@ -4946,7 +4946,10 @@ solved when the batch was started again. The NVIDIA runner on an RTX 4090
 was still alive after the dialog's three seconds in four of six runs, was
 killed, and its candidate was kept as `Process group still active; workspace
 retained`; in the other two it ended in time. Those are counts and no rate:
-the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+the last runs were repeated until the runner was killed, and all were made
+while the process guard acted on the kill within its poll of about a second,
+mostly after the dialog's one look for the stop; a request now wakes the
+guard, and the runs have not been repeated since. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too

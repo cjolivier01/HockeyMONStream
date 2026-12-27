@@ -39,6 +39,8 @@ struct CommandProof {
   bool exited{false};
   bool complete{false};
   bool retiring_unlaunched{false};
+  // The guard's process while its launcher holds it unreaped, else 0.
+  pid_t guard{0};
   std::filesystem::path command_game;
   std::optional<Owner> command_owner;
   ~CommandProof() {
@@ -714,6 +716,14 @@ absl::Status retire_unlaunched_command(CommandProof& proof) {
   proof.descriptor = -1;
   return absl::OkStatus();
 }
+// A request is a byte in the command's receipt. The guard reads the receipt once per poll interval, so the guard
+// this process launched is also woken: the request then takes effect now and not up to an interval later.
+absl::Status request_signal(const CommandProof& proof, int signal) {
+  const auto requested = process_guard::RequestSignal(proof.descriptor, proof.path, proof.header, signal);
+  if (requested.ok())
+    process_guard::Wake(proof.guard);
+  return requested;
+}
 absl::StatusOr<char> proof_state(CommandProof& proof) {
   if (proof.complete)
     return 'C';
@@ -840,12 +850,13 @@ absl::StatusOr<SupervisedCommand> PrepareSupervisedCommand(
   return result;
 }
 
-absl::Status SupervisedCommandStarted(const std::string& token, const std::string& id) {
+absl::Status SupervisedCommandStarted(const std::string& token, const std::string& id, pid_t guard) {
   std::lock_guard<std::mutex> lock(authorizations_mutex);
   const auto proof = command_proof(token, id);
   if (!proof.ok())
     return proof.status();
   (*proof)->launched = true;
+  (*proof)->guard = guard > 0 ? guard : 0;
   return absl::OkStatus();
 }
 
@@ -855,6 +866,7 @@ absl::Status SupervisedCommandFinished(const std::string& token, const std::stri
   if (!proof.ok())
     return proof.status();
   (*proof)->exited = true;
+  (*proof)->guard = 0;
   return absl::OkStatus();
 }
 
@@ -899,8 +911,7 @@ absl::Status SignalSupervisedCommand(const std::string& token, const std::string
   const auto proof = command_proof(token, id);
   if (proof.ok() && (*proof)->complete)
     return absl::OkStatus();
-  return proof.ok() ? process_guard::RequestSignal((*proof)->descriptor, (*proof)->path, (*proof)->header, signal)
-                    : proof.status();
+  return proof.ok() ? request_signal(**proof, signal) : proof.status();
 }
 
 absl::StatusOr<bool> LocalChildrenStopped(const std::string& token) {
@@ -936,7 +947,7 @@ absl::Status SignalLocalChildren(const std::string& token, int signal) {
   for (const auto& [id, proof] : (*admission)->commands) {
     if (proof->complete)
       continue;
-    const auto status = process_guard::RequestSignal(proof->descriptor, proof->path, proof->header, signal);
+    const auto status = request_signal(*proof, signal);
     if (!status.ok())
       return status;
   }
