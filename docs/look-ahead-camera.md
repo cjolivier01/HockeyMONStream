@@ -261,12 +261,13 @@ run named.
   for the planned camera and run by such a runner publishes the follower's camera. A deployment installs the
   desktop and its runner together.
 * Reading a game's camera rows cannot be cancelled once it has begun; Stop is answered when it ends.
-* Two ways out of a save replace a game's settings and leave the window's controls unmarked: a publish that
-  reports failure whose file the window then cannot read back, and an inventory that cannot be refreshed right
-  after the publish, which the window reports as saved with the inventory not updated. The window marks none of
-  its controls saved then, as before the planned camera, and takes the file to hold what it held. The next save
-  can leave the key as that save wrote it; the box shows the file's value again once a save completes, and a
-  change made after that is written.
+* Two ways out of a save leave the window's controls unmarked though the game's settings are replaced, or can
+  be: a publish that reports failure whose file the window then cannot read back, which may have replaced the
+  file or not, and an inventory that cannot be refreshed right after a publish that did replace it, which the
+  window reports as saved with the inventory not updated. The window marks none of its controls saved then, as
+  before the planned camera, and takes the file to hold what it held. The next save can leave the key as that
+  save wrote it; the box shows the file's value again once a save completes, and a change made after that is
+  written.
 * The shortest path is found by a walk that starts again at every bend. A stretch along which the path follows
   a floor or a ceiling that curves one way throughout costs time that grows with the square of its length. A
   game's corridor bends both ways every few seconds. Nothing bounds the time for a recording whose corridor does
