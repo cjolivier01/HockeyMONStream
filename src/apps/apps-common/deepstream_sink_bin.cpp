@@ -41,7 +41,7 @@
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
-#include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
+#include "hstream/src/gst-plugins/gst-program-watch/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/WebPreviewObserver.h"
 #include "hstream/src/apps/apps-common/WebRtcEndpoint.h"
 #include "hstream/src/apps/apps-common/WebRtcSignaling.h"
@@ -2040,17 +2040,25 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
   NVGSTDS_LINK_ELEMENT(bin->cap_filter, bin->encoder);
   NVGSTDS_LINK_ELEMENT(bin->encoder, bin->codecparse);
   if (rate) {
-    if (!hm::preview::LinkProgramWatchVideo(
-            bin->bin,
-            bin->sink,
-            bin->codecparse,
-            bin->rtppay_or_flvmux,
-            config->watch_rate_numerator,
-            config->watch_rate_denominator,
-            config->watch_pending_frames,
-            config->watch_max_age_ms))
+    if (!config->watch_pending_frames || !config->watch_max_age_ms || !hm::preview::RegisterProgramWatchPlayout() ||
+        config->watch_rate_numerator > G_MAXINT || config->watch_rate_denominator > G_MAXINT)
+      goto done;
+    bin->watch_playout = gst_element_factory_make_full(
+        "hmprogramwatchplayout",
+        "frame-rate",
+        gint(config->watch_rate_numerator),
+        gint(config->watch_rate_denominator),
+        "max-frames",
+        config->watch_pending_frames,
+        "max-age-ms",
+        config->watch_max_age_ms,
+        nullptr);
+    if (!bin->watch_playout || !gst_bin_add(GST_BIN(bin->bin), bin->watch_playout) ||
+        !gst_element_link_pads(bin->codecparse, "src", bin->watch_playout, "video_sink") ||
+        !gst_element_link_pads(bin->watch_playout, "video_src", bin->rtppay_or_flvmux, "sink"))
       goto done;
   } else {
+    bin->watch_playout = nullptr;
     NVGSTDS_LINK_ELEMENT(bin->codecparse, bin->rtppay_or_flvmux);
   }
   NVGSTDS_LINK_ELEMENT(bin->rtppay_or_flvmux, bin->enc_caps_filter);
@@ -2242,6 +2250,7 @@ gboolean create_sink_bin(guint num_sub_bins, NvDsSinkSubBinConfig* config_array,
         if (config_array[i].encoder_config.preview_bin && config_array[i].encoder_config.preview_endpoint) {
           // Shared target owns its single encoder and stable audio endpoint.
           // Native routes attach later; do not create/link a static video path.
+          bin->sub_bins[i].watch_playout = nullptr;
           bin->sub_bins[i].bin = config_array[i].encoder_config.preview_bin;
           bin->sub_bins[i].sink = config_array[i].encoder_config.preview_endpoint;
         } else if (!create_webrtc_sink_bin(&config_array[i].encoder_config, &bin->sub_bins[i]))

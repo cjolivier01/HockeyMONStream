@@ -30,7 +30,6 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_hm_bin_helpers.h"
 #include "deepstream_sinks.h"
-#include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
@@ -302,13 +301,17 @@ bool make_audio_bin_element(
     NvDsHmAudioBin* bin,
     GstElement** element,
     const char* factory_name,
-    const std::string& element_name) {
+    const std::string& element_name,
+    GstElement* parent = nullptr) {
   *element = gst_element_factory_make(factory_name, element_name.c_str());
   if (!*element) {
     g_printerr("Failed to create '%s' of type '%s'\n", element_name.c_str(), factory_name);
     return false;
   }
-  gst_bin_add(GST_BIN(bin->bin), *element);
+  if (!gst_bin_add(GST_BIN(parent ? parent : bin->bin), *element)) {
+    gst_clear_object(element);
+    return false;
+  }
   return true;
 }
 
@@ -318,7 +321,9 @@ bool create_audio_branch_queue(NvDsHmAudioBin* bin, const NvDsSinkSubBinConfig* 
   }
   if (sink_config->type == NV_DS_SINK_WEBRTC && sink_config->encoder_config.watch_max_age_ms &&
       (g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0)) {
-    hm::preview::ConfigureProgramWatchAudioIngress(*queue, sink_config->encoder_config.watch_max_age_ms);
+    // File audio may lead video by one source window plus one playout window.
+    const guint64 age = sink_config->encoder_config.watch_max_age_ms * GST_MSECOND;
+    g_object_set(*queue, "leaky", 2, "max-size-buffers", 0u, "max-size-time", 2 * age, nullptr);
   } else if (!is_archive_file_sink(sink_config->type)) {
     g_object_set(G_OBJECT(*queue), "leaky", 2, "max-size-buffers", 30, "max-size-time", 0, "max-size-bytes", 0, NULL);
   }
@@ -464,6 +469,7 @@ bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& ta
   GstElement* audioconvert{nullptr};
   GstElement* audioresample{nullptr};
   GstElement* raw_capsfilter{nullptr};
+  auto* playout = target.sub_bin->watch_playout;
   GstElement* opusenc{nullptr};
   GstElement* rtppay{nullptr};
   if (!create_audio_branch_queue(bin, target.config, &queue) ||
@@ -474,7 +480,12 @@ bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& ta
       !make_audio_bin_element(
           bin, &raw_capsfilter, "capsfilter", branch_element_name("webrtc", target.config, "rawcaps")) ||
       !make_audio_bin_element(bin, &opusenc, "opusenc", branch_element_name("webrtc", target.config, "opusenc")) ||
-      !make_audio_bin_element(bin, &rtppay, "rtpopuspay", branch_element_name("webrtc", target.config, "rtpopuspay"))) {
+      !make_audio_bin_element(
+          bin,
+          &rtppay,
+          "rtpopuspay",
+          branch_element_name("webrtc", target.config, "rtpopuspay"),
+          playout ? target.sub_bin->bin : bin->bin)) {
     return false;
   }
   if (render_playback_realtime() && target.config->encoder_config.preview_endpoint) {
@@ -518,8 +529,15 @@ bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& ta
       return false;
     input = decoder;
   }
-  if (!link_audio_elements({input, audioconvert, audioresample, raw_capsfilter, opusenc}) ||
-      !hm::preview::LinkProgramWatchAudio(bin->bin, target.sub_bin->sink, opusenc, rtppay)) {
+  if (!link_audio_elements({input, audioconvert, audioresample, raw_capsfilter, opusenc}))
+    return false;
+  if (playout) {
+    // Derive RTP time from the mapped PTS even across skipped source intervals.
+    g_object_set(rtppay, "perfect-rtptime", FALSE, nullptr);
+    if (!gst_element_link_pads(opusenc, "src", playout, "audio_sink") ||
+        !gst_element_link_pads(playout, "audio_src", rtppay, "sink"))
+      return false;
+  } else if (!gst_element_link(opusenc, rtppay)) {
     return false;
   }
 

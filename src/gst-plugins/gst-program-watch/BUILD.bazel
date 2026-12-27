@@ -1,0 +1,10 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "program_watch_playout",
+    srcs = ["ProgramWatchPlayout.cpp"],
+    hdrs = ["ProgramWatchPlayout.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-program-watch",
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/media:preview_running_time", "@gstreamer"],
+)
