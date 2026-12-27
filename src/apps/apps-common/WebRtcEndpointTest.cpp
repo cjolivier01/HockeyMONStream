@@ -304,7 +304,7 @@ GstPadProbeReturn key_unit_asked(GstPad*, GstPadProbeInfo* info, gpointer data) 
 // offers to ask for lost video packets again, as a browser does. The receiver
 // that puts the video's profile first offers the same for audio, which a
 // browser does not: its answer shows that the endpoint takes that for video
-// alone. A browser binds a retransmission format to each of its video formats.
+// alone. Chrome binds a retransmission format to each of its video formats.
 // GStreamer's own offer does that in 1.28 and binds one to its first format
 // alone in 1.24, so only the offer that puts the video's profile first has one
 // for it on both.

@@ -784,41 +784,79 @@ Highlights preview whose peer was replaced while the reel played, the traced
 session did not send one frame across the replacement, the one whose request
 the replacement overtook, and the new peer's first frame was an IDR.
 
-One request can still make two IDRs. Where the encoder keys the carrier
-itself, the request made with that carrier is still pending and keys the frame
-after it as well: two IDRs in a row, and no frame lost or left without its
-reference. The encoder keys the carrier when it would have keyed that
-submission anyway. That is a stream's first submission; there, by the way the
-encoder takes a request, the frame after the first was a second IDR before the
-change too, and a second selection within a frame of the first makes it three
-(its carrier is keyed by the first request and its own request keys the frame
-after; seen once, at a Camera stream's start). It is the encoder's periodic
-IDR, every thirtieth submission, when a carrier falls on it: about one
-recovery in thirty, a Resume included, and none in the sessions here, whose
-traced Pauses came 7 to 27 frames into the period by the clock.
-And it is a carrier that follows a request left over, which is what the
-Highlights renewal above was: the new peer's replacement cleared the ledger
-while an admission's carrier was in the encoder, the admission had nothing
-left to wait for and sent its frame in right behind the carrier, both came
-back as deltas nobody was sent, the encoder took the request as the carrier's
-unit left, and the next recovery's carrier was keyed by it. The receiver
-decoded two keyframes among the new peer's first frames in both sessions of
-the change, where it decoded one before it. So a peer replaced while frames
-flow (a preview's Retry connection, the Program page's reconnect while
-playing, a Resume whose new peer reaches the sender only after the pipeline
-plays again) can cost one extra IDR, 97 kB in that session: when the
-replacement comes between an asking frame's admission and its carrier's unit
-leaving the encoder, and the new peer is ready before another frame goes in.
-A frame that goes in at the closed gate first takes the request and is sent
-to nobody, and the new peer then gets one IDR. Where the carrier
-came back as a delta the frame was the IDR and nothing followed it: at every
-route selection, at each stream's first peer and when a peer left in the
-traced Camera and Highlights sessions (22 recoveries of 22) and, by the
-receiver's count of keyframes among a new peer's first frames, at every Resume
-measured (84 of 84). Not asking again while a request has not been answered by
-a keyframe would end the pair behind a left-over request; the start's and the
-period's come from the one request itself, and need the admission to know that
-the encoder owes an IDR anyway. Neither is done here.
+One request could make two IDRs, and at the encoder's period still can. Where
+the encoder keys the carrier itself, the request made with that carrier is
+still pending and keys the frame after it as well: two IDRs in a row, and no
+frame lost or left without its reference. The encoder keys the carrier when it
+would have keyed that submission anyway. That was a stream's first submission;
+there, by the way the encoder takes a request, the frame after the first was a
+second IDR before the change too, and a second selection within a frame of the
+first made it three (its carrier is keyed by the first request and its own
+request keys the frame after; seen once, at a Camera stream's start). It is the
+encoder's periodic IDR, every thirtieth submission, when a carrier falls on it:
+about one recovery in thirty, a Resume included, and none in the sessions here,
+whose traced Pauses came 7 to 27 frames into the period by the clock. And it
+was a carrier that follows a request left over, which is what the Highlights
+renewal above was: the new peer's replacement cleared the ledger while an
+admission's carrier was in the encoder, the admission had nothing left to wait
+for and sent its frame in right behind the carrier, both came back as deltas
+nobody was sent, the encoder took the request as the carrier's unit left, and
+the next recovery's carrier was keyed by it. The receiver decoded two keyframes
+among the new peer's first frames in both sessions of the change, where it
+decoded one before it. So a peer replaced while frames flow (a preview's Retry
+connection, the Program page's reconnect while playing, a Resume whose new peer
+reaches the sender only after the pipeline plays again) could cost one extra
+IDR, 97 kB in that session: when the replacement came between an asking frame's
+admission and its carrier's unit leaving the encoder, and the new peer was
+ready before another frame went in. A frame that goes in at the closed gate
+first takes the request and is sent to nobody, and the new peer then gets one
+IDR. Where the carrier came back as a delta the frame was the IDR and nothing
+followed it: at every route selection, at each stream's first peer and when a
+peer left in the traced Camera and Highlights sessions (22 recoveries of 22)
+and, by the receiver's count of keyframes among a new peer's first frames, at
+every Resume measured (84 of 84). A receiver's picture-loss report leaves a
+request in the same way whenever an access unit is still on its way out of the
+encoder: the encoder alone, asked while its last access unit's push was held
+and asked again once it was released, keyed the next two submissions.
+
+So an IDR that is owed is not asked for again. The monitor holds a request
+outstanding from the moment the property is set until an IDR access unit comes
+back, kept or not (`TransportMonitor::AskKeyframe`, `AskPictureKeyframe`). A
+recovery that asks meanwhile still sends its carrier first, is counted as a
+request and recorded as asked, and sets nothing: its carrier is keyed by the
+request left over and is the frame, and the frame after it is a delta. A report
+that comes meanwhile sets and counts nothing, and its answer is that request's
+IDR; this also keeps a report from holding a frame behind its carrier, since a
+property set again between an admission's request and its read-back would read
+as pending for the frame's whole interval. A request can also be spent before
+the recovery it serves gets anything: taken, its keyframe still in the encoder
+when a newer peer clears the ledger and the new peer's first frame is admitted.
+That keyframe comes back as nobody's and the frame is lost, where a request
+made with every recovery had keyed it: the rule costs that order one frame. The
+next frame asks again at once, since nothing is outstanding and no keyframe was
+kept for the recovery. The second frame of a recovery that still needs its
+keyframe sets the property again whatever is outstanding, for an encoder that
+lost the request.
+
+An encoder that has just been opened owes an IDR in the same way: the first
+access unit of a stream is an IDR whatever is asked, so its first submission,
+at a stream's start and after `ResetMediaEpoch`, counts as a request that is
+outstanding and no property is set with it. The carrier is then that keyed
+first submission and is the frame, and the frame after it is a delta, where it
+used to be a second IDR. Should an encoder ever start on a delta, the claim
+ends with that access unit: the first frame is lost without waiting for a
+request nobody made, and the second sets the property. A request the encoder
+had not taken when it was closed, a receiver's report made after the last frame
+for one, does not go with the device. On the encoder alone the property still
+read back after NULL and READY, and the request was taken behind the first
+access unit of the next start and keyed the second; written false at READY, the
+start made one IDR. `ResetMediaEpoch` writes it so once the encoder is open
+again. The period's pair stays: ending it would mean counting submissions
+against the configured interval inside the monitor, where a miscount costs a
+frame and the pair costs one IDR. Held on stand-ins, by what the encoder alone
+does with a second request and with one it keeps through its closing, and at a
+start and a reset by the hardware restart test; the Highlights renewal has not
+been run again with it.
 
 `selected_preview_stream_gpu_test` sets the periodic interval longer than its
 fixture: on an RTX 5090 it makes five requests across its route and peer
@@ -903,12 +941,13 @@ encoder, before and after, are in the web repository's
 format and without, the audio answered with its format alone also when the
 offer has a retransmission format for it, this side's own offer, one packet
 repeated on a report, and a receiving peer's picture-loss report up to the
-endpoint's input, where the target takes it. `web_preview_target_reset_test`
-holds the bound on stand-ins, with the target paused: a report sets the
-encoder's property once and counts one request, two more inside 300 ms make
-none, and one sent 300 ms after the answered report makes the second.
-`selected_preview_stream_gpu_test` sends the target two such reports at once
-after its last change of route and requires one more request, one IDR among
+endpoint's input, where the target takes it. `web_preview_target_resume_test`
+holds the bound on stand-ins: a report sets the encoder's property once and
+counts one request, two more inside 300 ms make none, one sent 300 ms after the
+answered report makes the second, and one after that makes none while the
+second is unanswered. `selected_preview_stream_gpu_test` sends the target three
+such reports after its last change of route, two at once and one when the IDR
+is back, and requires one more request, one IDR among
 the access units after it, still one four frames later, and no frame rejected.
 
 `web_preview_target_resume_test` holds the rest without a GPU, on the target's
@@ -921,7 +960,18 @@ never does, each with what is submitted, sent, reported and counted; two
 recoveries one behind the other; a frame held once for a peer that has not
 connected; a stop during that hold and during the wait for an encoder that
 does not answer; an encoder whose request cannot be read back, on which no
-target is built; the endpoint left out of a bracketed pause; and a pause with
+target is built; the endpoint left out of a bracketed pause; a request that a
+newer peer overtook and a picture-loss report made while an access unit was
+leaving, after each of which the next recovery's carrier is the one IDR and
+nothing is asked again; a request already spent when the recovery it serves
+asks, which costs that one frame and no more; a stream's first frame behind a
+peer change and after the encoder was opened again, each sent as its keyed
+carrier with nothing set and followed by a delta; the same after a reset that
+found a report's request in the encoder, which the reset withdraws; an encoder
+whose first submission is a delta, whose second frame sets the property; a
+report in a bracketed pause, which leaves the Resume as without one; a report
+between an admission's request and its frame, which holds nothing up; the
+reports of 300 ms, which make one request; and a pause with
 a connected peer, GStreamer's `webrtcbin` on the other side of a loopback: the
 frame that is waiting in the transport is sent in the pause, the pause is
 finished its bound after it began and not when that frame has left, the same
@@ -978,6 +1028,10 @@ during the reset, so that a run without the tunable fails too. On an RTX
 place of the application's crash, and failed on the state check five times
 of five where the tunable was not set; with the NULL it passed fifteen of
 fifteen.
+It also measures what a start relies on. The first access unit of each of its
+two starts is an IDR, and the only one among that start's first ten: the second
+start's although a picture-loss report, made with the route closed and the
+encoder at rest, had left the encoder a request that read back until the reset.
 `web_preview_target_reset_test` holds the rule in the ordinary suite, without
 a GPU: stand-ins take the two NVIDIA factory names the target asks for, and
 the encoder's records its own state changes across a reset, a second reset and

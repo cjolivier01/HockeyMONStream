@@ -411,16 +411,18 @@ int main(int argc, char** argv) {
     if (started && next == thresholds.size() && !loss_reported && sources[0].frames >= start + 104) {
       // A receiver's picture-loss report reaches the target as this upstream
       // event, here through the drain that stands for a peer. The encoder
-      // drops the event; the target asks through the property, and two
-      // reports at once are one request and one IDR. Nothing is rejected: the
-      // peer keeps decoding the frames before the IDR. The IDR is counted
-      // where the target hands its access units on, not among the transport's
-      // events: those are a queue of four, which this thread would have to
-      // read within two frames of the IDR.
+      // drops the event; the target asks through the property, and three
+      // reports are one request and one IDR: the second, sent at once, finds
+      // the first one's request outstanding, and the third, sent when the IDR
+      // is back, is inside the 300 ms. Nothing is rejected: the peer keeps
+      // decoding the frames before the IDR. The IDR is counted where the
+      // target hands its access units on, not among the transport's events:
+      // those are a queue of four, which this thread would have to read
+      // within two frames of the IDR.
       loss_reported = true;
       const auto before = target->counters();
       const unsigned keyframes = observation.idr_units;
-      for (guint count = 0; count < 2; ++count)
+      const auto report = [&](guint count) {
         gst_element_send_event(
             target->endpoint(),
             gst_event_new_custom(
@@ -437,9 +439,17 @@ int main(int argc, char** argv) {
                     G_TYPE_UINT,
                     count,
                     nullptr)));
-      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      };
+      const auto reported = std::chrono::steady_clock::now();
+      report(0);
+      report(1);
+      const auto until = reported + std::chrono::seconds(2);
       while (observation.idr_units == keyframes && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      // A thread that was held up for 200 ms does not send the third: by the
+      // time it arrived it might rightly be answered.
+      if (std::chrono::steady_clock::now() - reported < std::chrono::milliseconds(200))
+        report(2);
       // Four frames on, the IDR is still the only one.
       const unsigned answered = sources[0].frames;
       while (sources[0].frames < answered + 4 && std::chrono::steady_clock::now() < until)

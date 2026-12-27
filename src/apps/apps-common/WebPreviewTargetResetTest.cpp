@@ -6,18 +6,13 @@
 // transport's clock again. The fault the rule answers is in NVIDIA's encoder
 // library and needs the hardware: web_preview_target_restart_gpu_test runs it.
 //
-// The same target holds the bound on what a receiver's picture-loss reports
-// ask of the encoder: one request for the reports of 300 ms, also while the
-// target is paused and encodes nothing. That the request makes an IDR needs
-// the hardware: selected_preview_stream_gpu_test runs it.
-//
 // Two stand-ins take the NVIDIA factory names the target asks for. They carry
 // the properties the target sets and take what they are given without passing
-// anything on. The encoder's stand-in records its own state changes and how
-// often it was asked for an IDR; the converter's can be held in its opening.
-// In the clock's case, what leaves the target's selected stream is handed to
-// the encoder's stand-in, where the target admits frames by their identity:
-// the surface between the two needs a GPU.
+// anything on. The encoder's stand-in records its own state changes; the
+// converter's can be held in its opening. In the clock's case, what leaves the
+// target's selected stream is handed to the encoder's stand-in, where the
+// target admits frames by their identity: the surface between the two needs a
+// GPU.
 #include "hstream/src/apps/apps-common/WebPreviewTarget.h"
 
 #include <atomic>
@@ -51,13 +46,7 @@ std::mutex hold;
 std::condition_variable hold_changed;
 bool hold_opening = false, opening_held = false, change_returned = false;
 
-// How often the encoder's stand-in was asked for an IDR through its property.
-std::atomic<unsigned> idr_asked{0};
-
-void set_property(GObject*, guint, const GValue* value, GParamSpec* property) {
-  if (!g_strcmp0(property->name, "force-idr") && g_value_get_boolean(value))
-    ++idr_asked;
-}
+void set_property(GObject*, guint, const GValue*, GParamSpec*) {}
 void get_property(GObject*, guint, GValue*, GParamSpec*) {}
 
 GstFlowReturn take_frame(GstPad*, GstObject*, GstBuffer* frame) {
@@ -186,18 +175,6 @@ GstFlowReturn feed_frame(GstPad* feed, GstClockTime time) {
   GstBuffer* frame = gst_buffer_new_allocate(nullptr, 16, nullptr);
   GST_BUFFER_PTS(frame) = time;
   return gst_pad_push(feed, frame);
-}
-
-// A receiver's picture-loss report as a peer's RTP session hands it on: an
-// upstream force-key-unit event with the stream's source. The endpoint has no
-// peer here, and the event goes up through the drain that stands for one.
-void report_picture_loss(hm::preview::WebPreviewTarget& target) {
-  gst_element_send_event(
-      target.endpoint(),
-      gst_event_new_custom(
-          GST_EVENT_CUSTOM_UPSTREAM,
-          gst_structure_new(
-              "GstForceKeyUnit", "ssrc", G_TYPE_UINT, 1u, "all-headers", G_TYPE_BOOLEAN, FALSE, nullptr)));
 }
 } // namespace
 
@@ -366,54 +343,6 @@ int main(int argc, char** argv) {
   gst_object_unref(encoder_input);
   gst_object_unref(frames);
   gst_object_unref(selected);
-
-  // A receiver that cannot have a lost picture again reports it (RTCP PLI or
-  // FIR) and repeats the report until a keyframe arrives. The encoder drops
-  // the event the report arrives as, so the target asks through the encoder's
-  // property: once for the reports of 300 ms, counted from the report it
-  // answered. The target is paused and is given no frame, as in an operator's
-  // Pause, three seconds into which a browser reports that no picture has
-  // come: the request is made all the same, and waits in the encoder for the
-  // first frame after the Resume.
-  Check(
-      gst_element_set_state(target->bin(), GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS, "Could not pause the target");
-  const gint64 interval = 300 * G_TIME_SPAN_MILLISECOND;
-  bool bound_held = false;
-  for (int attempt = 0; attempt < 5 && !bound_held; ++attempt) {
-    // An attempt this thread was too slow in may have had a report answered.
-    if (attempt)
-      g_usleep(interval);
-    const unsigned asked = idr_asked;
-    const auto requests = target->counters().keyframe_requests;
-    const auto made = [&](unsigned count) {
-      return idr_asked == asked + count && target->counters().keyframe_requests == requests + count;
-    };
-    const gint64 before = g_get_monotonic_time();
-    report_picture_loss(*target);
-    // Not earlier than the answer.
-    const gint64 answered = g_get_monotonic_time();
-    Check(made(1), "A picture-loss report did not set the encoder's property once and count one request");
-    // Two more inside the interval, at once and 200 ms on: a receiver repeats
-    // its report while it waits.
-    report_picture_loss(*target);
-    g_usleep(2 * interval / 3);
-    report_picture_loss(*target);
-    if (g_get_monotonic_time() - before >= interval)
-      continue;
-    Check(made(1), "A report within 300 ms of an answered one made a request of its own");
-    // The interval is counted from the answered report: the two that were not
-    // answered do not put the next answer off.
-    while (g_get_monotonic_time() < answered + interval)
-      g_usleep(G_TIME_SPAN_MILLISECOND);
-    report_picture_loss(*target);
-    Check(made(2), "A report 300 ms after the last answered one made no request");
-    bound_held = true;
-  }
-  Check(bound_held, "This thread could not send three reports within 300 ms in five attempts");
-  Check(
-      gst_element_set_state(target->bin(), GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS,
-      "Could not stop the paused target");
-  take_changes();
 
   // A device that does not open again fails the reset: the seek that asked for it fails by name.
   fail_next_opening = true;
