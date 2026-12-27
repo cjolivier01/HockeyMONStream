@@ -176,6 +176,7 @@ typedef struct {
   GstElement* mux;
   GstElement* sink;
   GstElement* rtppay_or_flvmux;
+  GstElement* watch_playout; // Owned by the WebRTC sub-bin for a paced batch monitor.
   gulong sink_buffer_probe;
 } NvDsSinkBinSubBin;
 

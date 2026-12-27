@@ -1,0 +1,35 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+cc_library(
+    name = "scoreboard_observe",
+    srcs = ["ScoreboardObserver.cpp"],
+    hdrs = ["ScoreboardObserver.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-scoreboard-observe",
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/common:gst_registration_lock", "//src/libs/program:scoreboard_reading_property", "//src/libs/scoreboard:polygon", "//src/libs/scoreboard:readings", "@gstreamer"],
+)
+
+cc_test(
+    name = "scoreboard_observer_test",
+    srcs = ["ScoreboardObserverTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":scoreboard_observe", "//src/libs/program:scoreboard_reading_property", "//src/libs/gpu:runtime", "@gstreamer"],
+)
+
+cc_binary(
+    name = "scoreboard_registration_test_plugin.so",
+    srcs = ["RegistrationTestLibrary.cpp"],
+    linkopts = ["-Wl,-Bsymbolic"],
+    linkshared = True,
+    linkstatic = True,
+    deps = [":scoreboard_observe"],
+)
+
+cc_test(
+    name = "scoreboard_registration_test",
+    srcs = ["RegistrationTest.cpp", "RegistrationTestLibrary.cpp"],
+    args = ["$(location :scoreboard_registration_test_plugin.so)"],
+    data = [":scoreboard_registration_test_plugin.so"],
+    linkopts = ["-ldl"],
+    deps = [":scoreboard_observe", "@gstreamer"],
+)

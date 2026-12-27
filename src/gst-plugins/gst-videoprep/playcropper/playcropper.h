@@ -4,6 +4,7 @@
 #include "hstream/src/libs/common/Status.h"
 #endif
 #include "cupano/pano/cudaMat.h"
+#include "hstream/src/gst-plugins/gst-scoreboard-observe/ScoreboardObserver.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CudaStreamCompletionFence.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h"
 #include "hstream/src/libs/draw_display/Fonts.h"
@@ -11,7 +12,6 @@
 #include "hstream/src/libs/program/FrameGeometry.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
 #include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
-#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/Scoreboard.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
@@ -104,13 +104,6 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   absl::Status RenderScoreboardCamera(surface::Surface output, const NvDsFrameMeta* frame, cudaStream_t stream);
   void CancelScoreboardCamera();
   absl::StatusOr<GstClockTime> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
-  // Gives the reader a frame. In a run that keeps its readings, an observation the reader makes of it is posted
-  // as `hstream-scoreboard-reading`.
-  absl::Status ObserveScoreboard(
-      const gpu::Image& image,
-      const std::array<std::array<float, 2>, 4>& polygon,
-      uint64_t game_time_ns,
-      cudaStream_t stream);
   bool ShowRealScoreboard() const;
   absl::Status AppendScorebug(int width, int height);
   const std::shared_ptr<scoreboard::PausedLayoutFrame> layout_frame_ = scoreboard::PausedLayoutFrame::Create();
@@ -118,16 +111,8 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   bool layout_camera_failed_ = false;
   void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
   scoreboard::ReadingSettings scoreboard_reading_settings_{};
-  std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
-  // The run keeps its readings: each observation the reader makes is posted as `hstream-scoreboard-reading`.
-  bool scoreboard_record_timeline_{false};
-  // Whether this frame's pixels inside the corners in force are as the cameras gave them, by what its stitcher
-  // says of it (`stitching::StitchedScoreboardTone`). True for a frame that says nothing: only a stitcher that
-  // tones the panorama does. False without four corners.
-  bool ScoreboardUntoned(const NvDsFrameMeta* frame_meta) const;
-  // How many frames in a row the reader has passed over because they are toned at its corners. The cropper says
-  // when such a wait begins and, with this count, when the reader reads again.
-  uint64_t scoreboard_frames_toned_{0};
+  scoreboard::ObserverPtr scoreboard_observer_;
+  absl::Status ObservePanorama(surface::Surface input, const NvDsFrameMeta* frame, cudaStream_t stream);
   std::optional<scoreboard::Teams> scoreboard_teams_;
   scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
 
