@@ -1203,8 +1203,8 @@ cc_test(
 # preparation, the detector and then the player models; a model that is not there; the detector each memory
 # profile takes; the player models' word under a desktop and on the console; an interrupt while a builder
 # runs; and the sampler's two launches with nothing to sample. No engine is built, no model fetched and no
-# picture played. A host needs DeepStream's plugins. Where it has an NVIDIA device a launch opens it for a
-# moment.
+# picture played. A host needs DeepStream's plugins and an NVIDIA device: a launch opens it for a moment and
+# asks its name, and where CUDA finds none the launches end there and the test fails.
 py_test(
     name = "model_preparation_launch_test",
     size = "medium",
