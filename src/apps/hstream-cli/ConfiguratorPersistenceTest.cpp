@@ -702,6 +702,20 @@ int main() {
         message.c_str());
   }
 
+  // The question is asked of the structural file's detector alone. A file that a layer above it names is the
+  // operator's, a bundled FP32 file like any other: the profile keeps it, and sizes the detector as it does
+  // for every bundled one.
+  hm::Configurator chosen_detector_memory("", "", hm::Configurator::kUseConfigFileGpu);
+  hm::ConfiguratorTestAccess::set_config(&chosen_detector_memory, memory_profile_fixture());
+  ok &= expect(
+      chosen_detector_memory.apply_config_item("pipeline.primary-gie.config-file", "config_infer_yolov8_hockey.yaml")
+              .ok() &&
+          hm::ConfiguratorTestAccess::apply_gpu_memory_profile(&chosen_detector_memory, 8 * kGiB).ok() &&
+          chosen_detector_memory.config()["pipeline"]["primary-gie"]["config-file"].as<std::string>() ==
+              "config_infer_yolov8_hockey.yaml" &&
+          chosen_detector_memory.config()["pipeline"]["primary-gie"]["batch-size"].as<int>() == 1,
+      "The low-memory profile must keep a bundled detector file that a layer above the structural file names");
+
   hm::Configurator custom_engine_memory("", "", hm::Configurator::kUseConfigFileGpu);
   hm::ConfiguratorTestAccess::set_config(&custom_engine_memory, memory_profile_fixture());
   ok &= expect(
