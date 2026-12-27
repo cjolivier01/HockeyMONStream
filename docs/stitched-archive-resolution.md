@@ -43,20 +43,33 @@ the archive's converter, as an error on the bus. x86-64 and ARM64/SBSA have no
 such check.
 
 On the Jetson the hardware encoder of every file archive, the Program master's
-too, imports the converter's frames (`output-io-mode=dmabuf-import`). x86-64
-and ARM64/SBSA keep `mmap`, which the sink bin asked of every platform before.
+and the stitched archive's too, imports the converter's frames
+(`output-io-mode=dmabuf-import`). x86-64 and ARM64/SBSA keep `mmap`, which the
+sink bin asks for wherever a sink's configuration names no mode: YAML has no
+key for one, a key-file has (`output-io-mode`).
 On Jetson Linux 39.2.2 a frame handed to `nvv4l2h265enc` in `mmap` mode came
-out of the stream spread over the height the encoder codes and cut at its own:
-a 3840x2160 archive, coded as 3840x2176, showed the picture's first 2,144 rows
-over its 2,160, one row repeated every 136, and its last 16 rows nowhere; a
-5792x3258 one, coded as 3264 rows, lost its last 6; Main10 did the same. So
-did `nvv4l2h264enc` at a height that is not a multiple of 16 (1920x1080, coded
-as 1088 rows, lost its last 8), and not at 2160. An imported frame, and one
-handed over in the element's default mode, came out row for row, with the last
-row repeated only in the rows the stream crops, as on x86-64 in either mode.
-`gst-launch-1.0` shows it with the SDK's elements alone: a picture whose rows
-all differ, through `nvvideoconvert` into `nvv4l2h265enc output-io-mode=2`, and
-the same with `output-io-mode=5`.
+out of the stream spread over the height that encoder codes, the next multiple
+of 32 rows, and cut at its own: a 3840x2160 archive, coded as 3840x2176,
+showed the picture's first 2,144 rows over its 2,160, one row repeated every
+136, and its last 16 rows nowhere; a 5792x3258 one, coded as 3264 rows, lost
+its last 6; Main10 did the same. So did `nvv4l2h264enc`, which codes a
+multiple of 16 rows, at 1920x1080 (coded as 1088 rows, it lost its last 8),
+and not at 2160. An imported frame, and one handed over in the element's
+default mode, came out row for row, with the last row repeated only in the
+rows the stream crops.
+`gst-launch-1.0` shows it with the SDK's elements and GStreamer's and nothing
+else in the process: a picture whose rows all differ, through `nvvideoconvert`
+into `nvv4l2h265enc output-io-mode=2`, and the same with `output-io-mode=5`.
+On x86-64 (RTX 4090) the same pictures, HEVC at 3840x2160 and H.264 at
+1920x1080, came out row for row in `mmap` mode, in the default mode and asked
+to import. ARM64/SBSA was neither built nor run for this: its entry in the
+table is x86-64's.
+
+Only the sink bin's file branch names a mode. Its RTSP and WebRTC branches,
+the browser preview's target, the Highlights export, the experiment task's
+qualification pipelines, `video-player`'s recording, `dual-record` and
+`simple-pipeline` name none, so their hardware encoders run in the element's
+default mode.
 
 The limit is queried for the selected codec and GPU at startup:
 
@@ -106,10 +119,13 @@ bazelisk run --config=opt //src/apps/apps-common:program_h264_archive_gpu_test
 ```
 
 `archive_converter_compute_test` needs no GPU: it holds which converter an
-archive gets on each platform and how its encoder is handed the frames, that
-the limit's installer sets the converter for both bit depths, VIC's bounds on
-each side of each, and the error the Jetson's build puts on the bus at the
-CAPS.
+archive gets on each platform, the table of the encoders' io mode
+(`archive_encoder_io_mode`) and this build's constant, that the limit's
+installer sets the converter for both bit depths, VIC's bounds on each side of
+each, and the error the Jetson's build puts on the bus at the CAPS. It does
+not hold that the sink bin asks an encoder for that mode: only the two manual
+Program archive tests below do, which read `output-io-mode` from every encoder
+the factory built.
 
 The manual GPU test requires three nonempty encoded frames from 10000x3000
 RGBA input (BGR10A2 for Main10), and verifies both the encoder's fitted NVMM
@@ -121,7 +137,19 @@ The two Program archive tests, manual too, build the master, the 4K copy and
 the mobile copy from a red picture whose last 16 rows are blue, as HEVC and as
 H.264. Besides that 32x32 sample they decode each archive's last 32 rows and
 hold them to the band: an archive spread over its coded height shows 8 rows of
-it at 1080 rows and none at 2160.
+it at 1080 rows and none at 2160. The HEVC one also builds the stitched
+archive's own sub-bin from the factory, as Main and as Main10: its converter,
+the brand mark, the batch demux and the encoder, fed a batch of one from the
+application's mux (`hstreamlosslessmux`; the batch demux passes no frame from
+the SDK's first `nvstreammux`) with a blue 1920x1080 picture whose last 16
+rows are green. It holds that archive to the band, to the mark's pixels in the
+stream and to its encoder's io mode. It is the only test that runs that
+sub-bin without the application, a stitcher and a recording.
+These tests read their archives back with the `ffmpeg` on `PATH`, which has to
+decode HEVC and H.264 in software and to crop and scale. The Jetson's own
+`ffmpeg` (Jetson Linux 39.2.2) has hardware decoders only and, called as the
+tests call it, decodes none of these archives: put one with software decoders
+ahead of it on `PATH` there. A test that gets nothing back says so and fails.
 On Jetson, add `--config=jetson` to these commands. For headless SSH checks,
 unset a forwarded `DISPLAY` so NVIDIA EGL uses the local device.
 
