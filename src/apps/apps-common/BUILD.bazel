@@ -559,6 +559,7 @@ exports_files(
         "deepstream_dsfieldmask.cpp",
         "deepstream_dsfieldmask.h",
         "deepstream_gie.h",
+        "deepstream_hmaudio_bin.cpp",
         "deepstream_osd_bin.cpp",
         "deepstream_perf.cpp",
         "deepstream_perf.h",
@@ -1012,13 +1013,15 @@ cc_test(
 # :deepstream_apps_common gets what it got.
 #
 # What it got includes its compile line. A source that names the old label, and
-# each of NVIDIA's six sources in it, is compiled by the action that compiled it
-# before the split: the old label publishes the library's headers under its own
-# name and names the library's dependencies in the library's order, and the two
-# parts that hold sources stand ahead of them with implementation_deps, which
-# hands a dependent their objects and no directory. Only the 34 sources that
-# moved into the parts are compiled by another action, against what a part
-# depends on. The parts keep the library's options word for word.
+# each of the six sources of NVIDIA's that the library had, is compiled by the
+# action that compiled it before the split: the old label publishes the
+# library's headers under its own name and names the library's dependencies in
+# the library's order, and the two parts that hold sources stand ahead of them
+# with implementation_deps, which hands a dependent their objects and no
+# directory. Only the 34 sources that moved into the parts are compiled by
+# another action, against what a part depends on. The parts keep the library's
+# options word for word. A source of NVIDIA's sides that left
+# deepstream_dsfieldmask.cpp later is compiled by that file's command line.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1073,11 +1076,15 @@ APPS_COMMON_BINS = [
 ]
 
 # NVIDIA's sides: the source bin, the sink bin, the detector's and the
-# tracker's bins, the cloud messages, and the builder of the stitcher, play
-# tracker, cropper and audio bins until its NVIDIA places are cut.
+# tracker's bins, the cloud messages, the audio branches, and the builder of
+# the stitcher, play tracker and cropper bins until its NVIDIA places are cut.
+# The header is what the builders that began in deepstream_dsfieldmask.cpp
+# share; only those sources include it.
 APPS_COMMON_NVIDIA = [
     "deepstream_c2d_msg.cpp",
     "deepstream_dsfieldmask.cpp",
+    "deepstream_hm_bin_helpers.h",
+    "deepstream_hmaudio_bin.cpp",
     "deepstream_primary_gie_bin.cpp",
     "deepstream_sink_bin.cpp",
     "deepstream_source_bin.cpp",
@@ -1093,6 +1100,7 @@ APPS_COMMON_SOURCES = glob([
 ]) + [
     "NativeSinkSchema.cpp",
     "ProgramTrackColors.cpp",
+    "deepstream_hm_bin_helpers.h",
 ]
 
 # The library's headers, in the order it named them. The old label publishes
@@ -1345,6 +1353,25 @@ cc_test(
         "@gstreamer",
         "@yaml-cpp",
     ],
+)
+
+# NVIDIA's audio branches: the graph the builder makes for each kind of sink,
+# each source of sound and each way a configuration picks its sinks, against
+# the graphs the builder made before it left deepstream_dsfieldmask.cpp. It
+# starts no device and needs no GPU.
+cc_test(
+    name = "hmaudio_bin_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["HmAudioBinTest.cpp"],
+    args = ["$(location testdata/hmaudio_bin_graphs.txt)"],
+    data = ["testdata/hmaudio_bin_graphs.txt"],
+    deps = cuda_dependencies(
+        "hmaudio_bin_test",
+        [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
+        testonly = True,
+    ),
 )
 
 cc_test(

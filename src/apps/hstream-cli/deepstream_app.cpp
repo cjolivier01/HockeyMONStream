@@ -2199,7 +2199,7 @@ gboolean create_pipeline(
                   GST_BIN(pipeline->instance_bins[i].bin),
                   &appCtx->config.hmaudio_config[hmaudio_index],
                   &pipeline->instance_bins[i].hmaudio_bin,
-                  appCtx->pipeline.multi_src_bin.sub_bins,
+                  &appCtx->pipeline.multi_src_bin,
                   appCtx->config.sink_bin_sub_bin_config,
                   &pipeline->instance_bins[i].sink_bin)) {
             goto done;

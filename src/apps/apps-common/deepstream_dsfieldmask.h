@@ -361,11 +361,15 @@ struct NvDsHmAudioBin {
 //   GstElement* muxer;
 // };
 
+// Makes an instance's audio branches inside `parent_bin`, for the sinks of `sink_bin` that the
+// configuration routes sound to. `sources` and `sink_bin` are the source bin's and the sink bin's
+// handles: the caller reads neither. TRUE with `bin` left as it was where the configuration asks
+// for nothing that can be made.
 gboolean create_hmaudio_bin(
     GstBin* parent_bin,
     const NvDsHmAudioConfig* config,
     NvDsHmAudioBin* bin,
-    NvDsSrcBin* src_sub_bins,
+    NvDsSrcParentBin* sources,
     const NvDsSinkSubBinConfig* config_array,
     NvDsSinkBin* sink_bin);
 

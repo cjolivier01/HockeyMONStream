@@ -1,0 +1,1003 @@
+case no sink is enabled
+result TRUE
+no bin
+
+case a destination that names no sink
+result TRUE
+no bin
+
+case several sinks asked for and none named
+result TRUE
+no bin
+
+case a source that is not there
+result TRUE
+no bin
+
+case a source without its configuration
+result TRUE
+no bin
+
+case a source that is no file
+result TRUE
+no bin
+
+case sinks that take no sound
+result TRUE
+no bin
+
+case the source's tee into a file
+result TRUE
+bin hmaudio_bin in tee-file
+  pad audio_in_0 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+  pad src src -> the inside of audio_in_0
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into the four archives
+result TRUE
+bin hmaudio_bin in tee-archives
+  pad audio_in_1 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+  pad audio_in_2 src -> mux1.audio_0 (ghost of hmaudio_file_sink1_aacparse.src)
+  pad audio_in_3 src -> mux2.audio_0 (ghost of hmaudio_file_sink2_aacparse.src)
+  pad audio_in_4 src -> mux3.audio_0 (ghost of hmaudio_file_sink3_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_branch_sink1_queue queue
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_file_sink1_encoder.sink
+element hmaudio_branch_sink2_queue queue
+  pad sink sink -> hmaudio_tee.src_2
+  pad src src -> hmaudio_file_sink2_encoder.sink
+element hmaudio_branch_sink3_queue queue
+  pad sink sink -> hmaudio_tee.src_3
+  pad src src -> hmaudio_file_sink3_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+  pad src src -> the inside of audio_in_1
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_file_sink1_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink1_encoder.src
+  pad src src -> the inside of audio_in_2
+element hmaudio_file_sink1_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+  pad src src -> hmaudio_file_sink1_aacparse.sink
+element hmaudio_file_sink2_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink2_encoder.src
+  pad src src -> the inside of audio_in_3
+element hmaudio_file_sink2_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+  pad src src -> hmaudio_file_sink2_aacparse.sink
+element hmaudio_file_sink3_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink3_encoder.src
+  pad src src -> the inside of audio_in_4
+element hmaudio_file_sink3_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink3_queue.src
+  pad src src -> hmaudio_file_sink3_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+  pad src_2 src -> hmaudio_branch_sink2_queue.sink
+  pad src_3 src -> hmaudio_branch_sink3_queue.sink
+
+case the source's tee into the discard sink
+result TRUE
+bin hmaudio_bin in tee-discard
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into the local monitor
+result TRUE
+bin hmaudio_bin in tee-render
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the local monitor, muted at its start, on a named device
+result TRUE
+bin hmaudio_bin in tee-render-muted
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set device="hw:7,3"
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  set mute=true
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the local monitor at normal speed
+result TRUE
+bin hmaudio_bin in tee-render-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into an RTSP sink
+result TRUE
+bin hmaudio_bin in tee-rtsp
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> hmaudio_rtsp_sink0_l16pay.sink
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> hmaudio_rtsp_sink0_caps.src
+  pad src src -> hmaudio_rtsp_sink0_udpsink.sink
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  pad sink sink -> hmaudio_rtsp_sink0_l16pay.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into an RTMP sink
+result TRUE
+bin hmaudio_bin in tee-rtmp
+  pad audio_in_5 src -> flv.audio (ghost of hmaudio_rtmp_sink0_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtmp_sink0_encoder.sink
+element hmaudio_rtmp_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_rtmp_sink0_encoder.src
+  pad src src -> the inside of audio_in_5
+element hmaudio_rtmp_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtmp_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into a browser's sink
+result TRUE
+bin hmaudio_bin in tee-browser
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_0 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_0
+
+case a browser's private session at normal speed
+result TRUE
+bin hmaudio_bin in tee-browser-private-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_1 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_1
+
+case a browser's public sink at normal speed
+result TRUE
+bin hmaudio_bin in tee-browser-public-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_2 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_2
+
+case one sink named of three
+result TRUE
+bin hmaudio_bin in one-of-three
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink1_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink1_sink.sink
+element hmaudio_fake_sink1_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink1_queue.sink
+
+case two sinks named of three
+result TRUE
+bin hmaudio_bin in two-of-three
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_branch_sink2_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_fake_sink2_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_fake_sink2_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink2_queue.sink
+
+case a branch made by any of four members
+result TRUE
+bin hmaudio_bin in made-by-any-member
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_branch_sink1_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_fake_sink1_sink.sink
+element hmaudio_branch_sink2_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_2
+  pad src src -> hmaudio_fake_sink2_sink.sink
+element hmaudio_branch_sink3_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_3
+  pad src src -> hmaudio_fake_sink3_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_fake_sink1_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+element hmaudio_fake_sink2_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+element hmaudio_fake_sink3_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink3_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+  pad src_2 src -> hmaudio_branch_sink2_queue.sink
+  pad src_3 src -> hmaudio_branch_sink3_queue.sink
+
+case a decoder's audio pad, once it appears
+result TRUE
+bin hmaudio_bin in decoder-pads
+  pad hmaudio_source_bin_peer_sink sink -> source-decoder.audio_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_source_bin_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file's sound into a file, as it was encoded
+result TRUE
+bin hmaudio_bin in file-file
+  pad audio_in_6 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad audio_0 src -> nothing
+  pad sink sink -> hmaudio_filsrc.src
+  pad video_0 src -> nothing
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> the inside of audio_in_6
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file named by its address
+result TRUE
+bin hmaudio_bin in file-uri-file
+  pad audio_in_7 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> the inside of audio_in_7
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file's sound decoded for the local monitor and encoded again for a file
+result TRUE
+bin hmaudio_bin in file-render-and-file
+  pad audio_in_8 src -> mux1.audio_0 (ghost of hmaudio_file_sink1_aacparse.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> hmaudio_decoder.src_8
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_branch_sink1_queue queue
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_file_sink1_encoder.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> hmaudio_demuxer.audio_0
+  pad src_7 src -> nothing
+  pad src_8 src -> hmaudio_audioconvert0.sink
+element hmaudio_demuxer qtdemux
+  pad audio_0 src -> hmaudio_decoder.sink
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_file_sink1_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink1_encoder.src
+  pad src src -> the inside of audio_in_8
+element hmaudio_file_sink1_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+  pad src src -> hmaudio_file_sink1_aacparse.sink
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+
+case a file's sound for a batch viewer's browser
+result TRUE
+bin hmaudio_bin in file-watch
+  pad webrtc_audio_in_3 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_3
+
+case a file's sound for a batch preview without a playout bound
+result TRUE
+bin hmaudio_bin in file-batch
+  pad webrtc_audio_in_4 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_4
+
+case a file's sound decoded for a browser's sink
+result TRUE
+bin hmaudio_bin in file-browser
+  pad webrtc_audio_in_5 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_5
+
+case a device's sound into the discard sink
+result TRUE
+bin hmaudio_bin in device-discard
+element hmaudio_alsasrc0 alsasrc
+  pad src src -> hmaudio_audioconvert0.sink
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> hmaudio_alsasrc0.src
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file sink without its muxer
+result FALSE
+bin hmaudio_bin in file-without-muxer
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case an RTMP sink without its muxer
+result FALSE
+bin hmaudio_bin in rtmp-without-muxer
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case an RTSP sink without its payloader
+result FALSE
+bin hmaudio_bin in rtsp-without-payloader
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case a browser's sink without its element
+result FALSE
+bin hmaudio_bin in browser-without-sink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case the second of three branches cannot be made
+result FALSE
+bin hmaudio_bin in second-branch-fails
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+

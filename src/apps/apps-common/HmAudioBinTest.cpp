@@ -1,0 +1,811 @@
+// NVIDIA's audio branches (deepstream_hmaudio_bin.cpp), held on the graphs the builder makes.
+//
+//   hmaudio_bin_test GOLDEN          builds every case and compares its graphs with GOLDEN
+//   hmaudio_bin_test --print FILE    writes the graphs to FILE
+//
+// The graphs. create_hmaudio_bin() is run for each kind of sink it knows, for each source of
+// sound, for each way a configuration picks its sinks and for each way it ends without a bin.
+// Every element it makes is plain GStreamer's; the sinks' muxers and the source bin are stand-ins
+// of GStreamer's own, and the browser's sink is this repository's endpoint with no peer. Nothing
+// is started: no device, no file and no network is opened. A case is written down as its result
+// and, for the bin it made, each element with its factory, every property whose value is not a
+// newly made element's, and every pad with what it is linked to. Nothing in those lines is
+// GStreamer's own count or default, so they are the builder's. The golden file is those lines as the
+// builder gave them while it still stood in deepstream_dsfieldmask.cpp: it was printed at the
+// commit before the builder moved, by this source with the builder's fourth argument written as
+// that commit takes it, so a difference here is a difference from the builder before the move.
+
+#include "hstream/src/apps/apps-common/WebRtcEndpoint.h"
+#include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/apps/apps-common/deepstream_sources.h"
+
+#include <gst/gst.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+GST_DEBUG_CATEGORY(NVDS_APP);
+
+namespace {
+
+int failures = 0;
+
+void Check(bool value, const std::string& what) {
+  if (!value) {
+    std::cerr << "FAILED: " << what << '\n';
+    ++failures;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A graph, written down.
+
+std::string NameOf(GstObject* object) {
+  return object ? GST_OBJECT_NAME(object) : "none";
+}
+
+// A pad as "element.pad". The inner end of a ghost pad is written as its ghost pad: its own name
+// is a number GStreamer counts over the whole process.
+std::string PadName(GstPad* pad) {
+  if (!pad) {
+    return "nothing";
+  }
+  GstObject* parent = gst_pad_get_parent(pad);
+  std::string name;
+  if (parent && GST_IS_GHOST_PAD(parent)) {
+    name = "the inside of " + NameOf(parent);
+  } else {
+    name = NameOf(parent) + "." + GST_PAD_NAME(pad);
+  }
+  if (parent) {
+    gst_object_unref(parent);
+  }
+  return name;
+}
+
+bool Serialisable(GType type, bool caps_too) {
+  switch (G_TYPE_FUNDAMENTAL(type)) {
+    case G_TYPE_BOOLEAN:
+    case G_TYPE_INT:
+    case G_TYPE_UINT:
+    case G_TYPE_LONG:
+    case G_TYPE_ULONG:
+    case G_TYPE_INT64:
+    case G_TYPE_UINT64:
+    case G_TYPE_ENUM:
+    case G_TYPE_FLAGS:
+    case G_TYPE_FLOAT:
+    case G_TYPE_DOUBLE:
+    case G_TYPE_STRING:
+      return true;
+    default:
+      return caps_too && type == GST_TYPE_CAPS;
+  }
+}
+
+std::string FactoryOf(GstElement* element) {
+  GstElementFactory* factory = gst_element_get_factory(element);
+  return factory ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)) : "no-factory";
+}
+
+// A property's value as text: caps and strings as they read, everything else as GStreamer writes it.
+std::string Text(const GValue* value) {
+  if (G_VALUE_TYPE(value) == GST_TYPE_CAPS) {
+    const GstCaps* caps = gst_value_get_caps(value);
+    gchar* text = caps ? gst_caps_to_string(caps) : nullptr;
+    const std::string out = text ? text : "none";
+    g_free(text);
+    return out;
+  }
+  if (G_VALUE_HOLDS_STRING(value)) {
+    const gchar* text = g_value_get_string(value);
+    return text ? std::string("\"") + text + "\"" : "none";
+  }
+  gchar* text = gst_value_serialize(value);
+  const std::string out = text ? text : "?";
+  g_free(text);
+  return out;
+}
+
+// The properties of an element that can be written and do not have the value a newly made element
+// of its factory has: what a builder set. An element's own choices when it is made, and a default
+// that another version of GStreamer has, are in both and so in no line. Caps are read off a
+// capsfilter alone: other elements' own caps follow GStreamer's version.
+std::vector<std::string> SetProperties(GstElement* element) {
+  std::vector<std::string> lines;
+  const std::string factory = FactoryOf(element);
+  const bool caps_too = factory == "capsfilter";
+  GstElement* fresh = gst_element_factory_make(factory.c_str(), nullptr);
+  if (!fresh) {
+    lines.push_back("  no second element of the factory " + factory);
+    return lines;
+  }
+  gst_object_ref_sink(fresh);
+  guint count = 0;
+  GParamSpec** specs = g_object_class_list_properties(G_OBJECT_GET_CLASS(element), &count);
+  for (guint i = 0; i < count; ++i) {
+    GParamSpec* spec = specs[i];
+    const std::string name = spec->name;
+    if (!(spec->flags & G_PARAM_READABLE) || !(spec->flags & G_PARAM_WRITABLE) || name == "name" || name == "parent" ||
+        !Serialisable(spec->value_type, caps_too)) {
+      continue;
+    }
+    GValue value = G_VALUE_INIT, made = G_VALUE_INIT;
+    g_value_init(&value, spec->value_type);
+    g_value_init(&made, spec->value_type);
+    g_object_get_property(G_OBJECT(element), spec->name, &value);
+    g_object_get_property(G_OBJECT(fresh), spec->name, &made);
+    const std::string text = Text(&value);
+    if (text != Text(&made)) {
+      lines.push_back("  set " + name + "=" + text);
+    }
+    g_value_unset(&value);
+    g_value_unset(&made);
+  }
+  g_free(specs);
+  gst_object_unref(fresh);
+  std::sort(lines.begin(), lines.end());
+  return lines;
+}
+
+// An element's pads with their peers. `targets` adds what a ghost pad stands for: asked for the
+// builder's bin alone, whose ghost pads are the builder's; a child's are its own.
+std::vector<std::string> Pads(GstElement* element, bool targets) {
+  std::vector<std::string> lines;
+  GstIterator* iterator = gst_element_iterate_pads(element);
+  GValue item = G_VALUE_INIT;
+  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
+    GstPad* pad = GST_PAD(g_value_get_object(&item));
+    GstPad* peer = gst_pad_get_peer(pad);
+    std::string line = std::string("  pad ") + GST_PAD_NAME(pad) +
+        (GST_PAD_DIRECTION(pad) == GST_PAD_SRC ? " src" : " sink") + " -> " + PadName(peer);
+    if (targets && GST_IS_GHOST_PAD(pad)) {
+      GstPad* target = gst_ghost_pad_get_target(GST_GHOST_PAD(pad));
+      line += " (ghost of " + PadName(target) + ")";
+      if (target) {
+        gst_object_unref(target);
+      }
+    }
+    lines.push_back(line);
+    if (peer) {
+      gst_object_unref(peer);
+    }
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(iterator);
+  std::sort(lines.begin(), lines.end());
+  return lines;
+}
+
+// The bin and its children, each by name. The children of a child are its own, not the builder's.
+void Describe(GstElement* bin, std::ostream& out) {
+  out << "bin " << GST_ELEMENT_NAME(bin) << " in " << NameOf(GST_OBJECT_PARENT(bin)) << '\n';
+  for (const std::string& line : Pads(bin, true)) {
+    out << line << '\n';
+  }
+  std::vector<std::pair<std::string, GstElement*>> children;
+  GstIterator* iterator = gst_bin_iterate_elements(GST_BIN(bin));
+  GValue item = G_VALUE_INIT;
+  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
+    GstElement* child = GST_ELEMENT(g_value_get_object(&item));
+    children.emplace_back(GST_ELEMENT_NAME(child), child);
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(iterator);
+  std::sort(children.begin(), children.end());
+  for (const auto& [name, child] : children) {
+    out << "element " << name << " " << FactoryOf(child) << '\n';
+    for (const std::string& line : SetProperties(child)) {
+      out << line << '\n';
+    }
+    for (const std::string& line : Pads(child, false)) {
+      out << line << '\n';
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A case's world: a pipeline, the sinks' configurations and record, the sources' record.
+
+GstStaticPadTemplate audio_pad_template =
+    GST_STATIC_PAD_TEMPLATE("audio_%u", GST_PAD_SRC, GST_PAD_SOMETIMES, GST_STATIC_CAPS("audio/x-raw"));
+GstStaticPadTemplate video_pad_template =
+    GST_STATIC_PAD_TEMPLATE("video_%u", GST_PAD_SRC, GST_PAD_SOMETIMES, GST_STATIC_CAPS("video/x-raw"));
+
+struct World {
+  explicit World(const std::string& name)
+      : pipeline(gst_pipeline_new(name.c_str())),
+        sink_configs(new NvDsSinkSubBinConfig[MAX_SINK_BINS]()),
+        sinks(new NvDsSinkBin()),
+        sources(new NvDsSrcParentBin()) {
+    audio.enable = TRUE;
+    audio.dest = DEST_SINK;
+    audio.sink_id = -1;
+    for (gint& id : audio.multi_sink_ids) {
+      id = -1;
+    }
+  }
+  ~World() {
+    gst_object_unref(pipeline);
+  }
+  World(const World&) = delete;
+  World& operator=(const World&) = delete;
+
+  GstElement* Add(const char* factory, const std::string& name) {
+    GstElement* element = gst_element_factory_make(factory, name.c_str());
+    if (!element) {
+      Check(false, std::string("no element ") + factory);
+      return nullptr;
+    }
+    gst_bin_add(GST_BIN(pipeline), element);
+    return element;
+  }
+
+  // A sink of the configuration, enabled, with its number for its id.
+  NvDsSinkSubBinConfig& Sink(guint index, NvDsSinkType type) {
+    NvDsSinkSubBinConfig& config = sink_configs[index];
+    config.enable = TRUE;
+    config.sink_id = index;
+    config.type = type;
+    return config;
+  }
+  NvDsSinkBinSubBin& Branch(guint index) {
+    return sinks->sub_bins[index];
+  }
+
+  // A file sink whose muxer stands in the pipeline, as the sink bin's stands in its branch.
+  void FileSink(guint index, NvDsSinkType type = NV_DS_SINK_ENCODE_FILE) {
+    Sink(index, type);
+    Branch(index).mux = Add("qtmux", "mux" + std::to_string(index));
+  }
+  void FakeSink(guint index) {
+    Sink(index, NV_DS_SINK_FAKE);
+    Branch(index).bin = Add("identity", "fake-branch" + std::to_string(index));
+  }
+  void RenderSink(guint index) {
+#ifndef IS_TEGRA
+    Sink(index, NV_DS_SINK_RENDER_EGL);
+#else
+    Sink(index, NV_DS_SINK_RENDER_3D);
+#endif
+    Branch(index).sink = Add("identity", "render-sink" + std::to_string(index));
+  }
+  NvDsSinkSubBinConfig& NetworkSink(guint index, const char* destination) {
+    NvDsSinkSubBinConfig& config = Sink(index, NV_DS_SINK_UDPSINK);
+    config.encoder_config.output_file_path = const_cast<gchar*>(destination);
+    return config;
+  }
+  NvDsSinkSubBinConfig& BrowserSink(guint index) {
+    NvDsSinkSubBinConfig& config = Sink(index, NV_DS_SINK_WEBRTC);
+    GstElement* endpoint = hstream::webrtc_endpoint_create(("endpoint" + std::to_string(index)).c_str(), nullptr);
+    Check(endpoint != nullptr, "no endpoint for a browser's sink");
+    if (endpoint) {
+      gst_bin_add(GST_BIN(pipeline), endpoint);
+    }
+    Branch(index).sink = endpoint;
+    return config;
+  }
+
+  // The source bin's sound: from its audio tee, or from a decoder that has none.
+  void SourceWithTee() {
+    source_config.type = NV_DS_SOURCE_URI_MULTIPLE;
+    GstElement* source_bin = gst_bin_new("test-source");
+    GstElement* source = gst_element_factory_make("identity", "source-pcm");
+    GstElement* tee = gst_element_factory_make("tee", "source-audio-tee");
+    gst_bin_add(GST_BIN(pipeline), source_bin);
+    gst_bin_add_many(GST_BIN(source_bin), source, tee, nullptr);
+    gst_element_link(source, tee);
+    NvDsSrcBin& source_record = sources->sub_bins[0];
+    source_record.source_id = 0;
+    source_record.config = &source_config;
+    source_record.bin = source_bin;
+    source_record.src_elem = source;
+    source_record.uri_audio_tee = tee;
+    audio.src = SRC_SOURCE_BIN;
+    audio.source_id = 0;
+  }
+  void SourceWithoutTee() {
+    source_config.type = NV_DS_SOURCE_URI;
+    GstElement* source = Add("identity", "source-decoder");
+    NvDsSrcBin& source_record = sources->sub_bins[0];
+    source_record.source_id = 0;
+    source_record.config = &source_config;
+    source_record.bin = source;
+    source_record.src_elem = source;
+    audio.src = SRC_SOURCE_BIN;
+    audio.source_id = 0;
+  }
+  void FileSource() {
+    audio.src = SRC_FILE;
+    g_strlcpy(audio.audio_location, "/no/such/directory/sound.mp4", sizeof(audio.audio_location));
+  }
+
+  void Build() {
+    built = create_hmaudio_bin(GST_BIN(pipeline), &audio, &bin, sources.get(), sink_configs.get(), sinks.get());
+  }
+
+  void Write(const std::string& name, std::ostream& out) const {
+    out << "case " << name << '\n';
+    out << "result " << (built ? "TRUE" : "FALSE") << '\n';
+    if (bin.bin) {
+      Describe(bin.bin, out);
+    } else {
+      out << "no bin\n";
+    }
+    out << '\n';
+  }
+
+  GstElement* pipeline;
+  std::unique_ptr<NvDsSinkSubBinConfig[]> sink_configs;
+  std::unique_ptr<NvDsSinkBin> sinks;
+  std::unique_ptr<NvDsSrcParentBin> sources;
+  NvDsSourceConfig source_config{};
+  NvDsHmAudioConfig audio{};
+  NvDsHmAudioBin bin{};
+  gboolean built{FALSE};
+};
+
+void Environment(const char* muted, const char* batch_directory, const char* watch) {
+  auto set = [](const char* name, const char* value) {
+    if (value) {
+      g_setenv(name, value, TRUE);
+    } else {
+      g_unsetenv(name);
+    }
+  };
+  set("HSTREAM_RENDER_AUDIO_MUTED", muted);
+  set("HSTREAM_BATCH_PREVIEW_DIR", batch_directory);
+  set("HSTREAM_PROGRAM_WATCH", watch);
+}
+
+// A pad that appears on an element, as a demuxer's or a decoder's does while it runs: with a
+// template of its kind and, where `negotiated`, with the caps a stream has by then.
+GstPad* AppearingPad(GstElement* element, GstStaticPadTemplate* pad_template, const char* name, bool negotiated) {
+  GstPad* pad = gst_pad_new_from_static_template(pad_template, name);
+  gst_pad_set_active(pad, TRUE);
+  if (negotiated) {
+    GstCaps* caps = gst_static_pad_template_get_caps(pad_template);
+    gst_pad_push_event(pad, gst_event_new_stream_start(name));
+    gst_pad_push_event(pad, gst_event_new_caps(caps));
+    gst_caps_unref(caps);
+  }
+  gst_element_add_pad(element, pad);
+  return pad;
+}
+
+GstElement* Child(World& world, const char* name) {
+  GstElement* child = world.bin.bin ? gst_bin_get_by_name(GST_BIN(world.bin.bin), name) : nullptr;
+  Check(child != nullptr, std::string("the bin has no ") + name);
+  return child;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The cases, in an order that is part of the golden file: two of the builder's pad names count
+// the links made in the process.
+
+void Graphs(std::ostream& out) {
+  set_render_playback_realtime(FALSE);
+  Environment(nullptr, nullptr, nullptr);
+
+  // --- no bin at all ---
+  {
+    World world("no-sink-enabled");
+    world.SourceWithTee();
+    world.Build();
+    world.Write("no sink is enabled", out);
+  }
+  {
+    World world("independent");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.audio.dest = DEST_INDEPENDENT;
+    world.Build();
+    world.Write("a destination that names no sink", out);
+  }
+  {
+    World world("multi-none");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.audio.dest = DEST_MULTI_SINK;
+    world.Build();
+    world.Write("several sinks asked for and none named", out);
+  }
+  {
+    World world("source-absent");
+    world.FakeSink(0);
+    world.audio.src = SRC_SOURCE_BIN;
+    world.audio.source_id = 7;
+    for (guint i = 0; i < MAX_SOURCE_BINS; ++i) {
+      world.sources->sub_bins[i].source_id = i + 100;
+    }
+    world.Build();
+    world.Write("a source that is not there", out);
+  }
+  {
+    World world("source-unconfigured");
+    world.FakeSink(0);
+    world.audio.src = SRC_SOURCE_BIN;
+    world.audio.source_id = 0;
+    world.Build();
+    world.Write("a source without its configuration", out);
+  }
+  {
+    World world("source-live");
+    world.SourceWithTee();
+    world.source_config.type = NV_DS_SOURCE_RTSP;
+    world.FakeSink(0);
+    world.Build();
+    world.Write("a source that is no file", out);
+  }
+  {
+    World world("sinks-passed-over");
+    world.SourceWithTee();
+    // Not made, sent to the demux, of a kind that takes no sound, and not enabled.
+    world.Sink(0, NV_DS_SINK_FAKE);
+    world.FakeSink(1);
+    world.sink_configs[1].link_to_demux = TRUE;
+    world.Sink(2, NV_DS_SINK_RENDER_DRM);
+    world.Branch(2).bin = world.Add("identity", "drm-branch");
+    world.Sink(3, NV_DS_SINK_MSG_CONV_BROKER);
+    world.Branch(3).bin = world.Add("identity", "broker-branch");
+    world.FakeSink(4);
+    world.sink_configs[4].enable = FALSE;
+    world.Build();
+    world.Write("sinks that take no sound", out);
+  }
+
+  // --- the source bin's sound, each kind of sink ---
+  {
+    World world("tee-file");
+    world.SourceWithTee();
+    world.FileSink(0);
+    world.Build();
+    world.Write("the source's tee into a file", out);
+  }
+  {
+    World world("tee-archives");
+    world.SourceWithTee();
+    world.FileSink(0, NV_DS_SINK_ENCODE_FILE);
+    world.FileSink(1, NV_DS_SINK_ENCODE_STITCHED_FILE);
+    world.FileSink(2, NV_DS_SINK_ENCODE_PROGRAM_4K_FILE);
+    world.FileSink(3, NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE);
+    world.Build();
+    world.Write("the source's tee into the four archives", out);
+  }
+  {
+    World world("tee-discard");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.Build();
+    world.Write("the source's tee into the discard sink", out);
+  }
+  {
+    World world("tee-render");
+    world.SourceWithTee();
+    world.RenderSink(0);
+    world.Build();
+    world.Write("the source's tee into the local monitor", out);
+  }
+  {
+    Environment("1", nullptr, nullptr);
+    World world("tee-render-muted");
+    world.SourceWithTee();
+    world.RenderSink(0);
+    g_strlcpy(world.audio.alsa_dest_device, "hw:7,3", sizeof(world.audio.alsa_dest_device));
+    world.Build();
+    world.Write("the local monitor, muted at its start, on a named device", out);
+    Environment(nullptr, nullptr, nullptr);
+  }
+  {
+    set_render_playback_realtime(TRUE);
+    World world("tee-render-paced");
+    world.SourceWithTee();
+    world.RenderSink(0);
+    world.Build();
+    world.Write("the local monitor at normal speed", out);
+    set_render_playback_realtime(FALSE);
+  }
+  {
+    World world("tee-rtsp");
+    world.SourceWithTee();
+    NvDsSinkSubBinConfig& config = world.NetworkSink(0, nullptr);
+    config.encoder_config.udp_port = 5400;
+    config.sync = 1;
+    world.Branch(0).rtppay_or_flvmux = world.Add("identity", "video-payloader");
+    world.Build();
+    world.Write("the source's tee into an RTSP sink", out);
+  }
+  {
+    World world("tee-rtmp");
+    world.SourceWithTee();
+    world.NetworkSink(0, "rtmp://localhost/live/key");
+    world.Branch(0).rtppay_or_flvmux = world.Add("flvmux", "flv");
+    world.Build();
+    world.Write("the source's tee into an RTMP sink", out);
+  }
+  {
+    World world("tee-browser");
+    world.SourceWithTee();
+    world.BrowserSink(0);
+    world.Build();
+    world.Write("the source's tee into a browser's sink", out);
+  }
+  {
+    set_render_playback_realtime(TRUE);
+    World world("tee-browser-private-paced");
+    world.SourceWithTee();
+    NvDsSinkSubBinConfig& config = world.BrowserSink(0);
+    config.encoder_config.preview_endpoint = world.Branch(0).sink;
+    world.Build();
+    world.Write("a browser's private session at normal speed", out);
+    set_render_playback_realtime(FALSE);
+  }
+  {
+    set_render_playback_realtime(TRUE);
+    World world("tee-browser-public-paced");
+    world.SourceWithTee();
+    world.BrowserSink(0);
+    world.Build();
+    world.Write("a browser's public sink at normal speed", out);
+    set_render_playback_realtime(FALSE);
+  }
+
+  // --- which sinks a configuration picks ---
+  {
+    World world("one-of-three");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.FakeSink(1);
+    world.FakeSink(2);
+    world.audio.sink_id = 1;
+    world.Build();
+    world.Write("one sink named of three", out);
+  }
+  {
+    World world("two-of-three");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.FakeSink(1);
+    world.FakeSink(2);
+    world.audio.dest = DEST_MULTI_SINK;
+    world.audio.multi_sink_ids[0] = 2;
+    world.audio.multi_sink_ids[5] = 0;
+    world.audio.sink_id = 1;
+    world.Build();
+    world.Write("two sinks named of three", out);
+  }
+  {
+    World world("made-by-any-member");
+    world.SourceWithTee();
+    // A branch counts as made by any one of four of its members.
+    world.Sink(0, NV_DS_SINK_FAKE);
+    world.Branch(0).bin = world.Add("identity", "by-bin");
+    world.Sink(1, NV_DS_SINK_FAKE);
+    world.Branch(1).mux = world.Add("identity", "by-mux");
+    world.Sink(2, NV_DS_SINK_FAKE);
+    world.Branch(2).sink = world.Add("identity", "by-sink");
+    world.Sink(3, NV_DS_SINK_FAKE);
+    world.Branch(3).rtppay_or_flvmux = world.Add("identity", "by-payloader");
+    world.Sink(4, NV_DS_SINK_FAKE);
+    world.Branch(4).queue = world.Add("identity", "by-queue-alone");
+    world.Build();
+    world.Write("a branch made by any of four members", out);
+  }
+
+  // --- a source without an audio tee: the decoder's pads as they appear ---
+  {
+    World world("decoder-pads");
+    world.SourceWithoutTee();
+    world.FakeSink(0);
+    world.Build();
+    GstElement* source = world.sources->sub_bins[0].src_elem;
+    AppearingPad(source, &video_pad_template, "video_0", false);
+    AppearingPad(source, &audio_pad_template, "audio_0", false);
+    world.Write("a decoder's audio pad, once it appears", out);
+  }
+
+  // --- a file of its own ---
+  {
+    World world("file-file");
+    world.FileSource();
+    world.FileSink(0);
+    world.Build();
+    if (GstElement* demuxer = Child(world, "hmaudio_demuxer")) {
+      AppearingPad(demuxer, &video_pad_template, "video_0", true);
+      AppearingPad(demuxer, &audio_pad_template, "audio_0", true);
+      gst_object_unref(demuxer);
+    }
+    world.Write("a file's sound into a file, as it was encoded", out);
+  }
+  {
+    World world("file-uri-file");
+    g_strlcpy(world.audio.audio_location, "file:///no/such/directory/sound.mp4", sizeof(world.audio.audio_location));
+    world.FileSink(0);
+    world.Build();
+    world.Write("a file named by its address", out);
+  }
+  {
+    World world("file-render-and-file");
+    world.FileSource();
+    world.RenderSink(0);
+    world.FileSink(1);
+    world.Build();
+    if (GstElement* demuxer = Child(world, "hmaudio_demuxer")) {
+      AppearingPad(demuxer, &audio_pad_template, "audio_0", true);
+      gst_object_unref(demuxer);
+    }
+    if (GstElement* decoder = Child(world, "hmaudio_decoder")) {
+      AppearingPad(decoder, &video_pad_template, "src_7", false);
+      AppearingPad(decoder, &audio_pad_template, "src_8", false);
+      gst_object_unref(decoder);
+    }
+    world.Write("a file's sound decoded for the local monitor and encoded again for a file", out);
+  }
+  {
+    Environment(nullptr, nullptr, "1");
+    World world("file-watch");
+    world.FileSource();
+    NvDsSinkSubBinConfig& config = world.BrowserSink(0);
+    config.encoder_config.watch_max_age_ms = 750;
+    world.Build();
+    world.Write("a file's sound for a batch viewer's browser", out);
+    Environment(nullptr, nullptr, nullptr);
+  }
+  {
+    Environment(nullptr, "/no/such/batch", nullptr);
+    World world("file-batch");
+    world.FileSource();
+    world.BrowserSink(0);
+    world.Build();
+    world.Write("a file's sound for a batch preview without a playout bound", out);
+    Environment(nullptr, nullptr, nullptr);
+  }
+  {
+    World world("file-browser");
+    world.FileSource();
+    world.BrowserSink(0);
+    world.Build();
+    world.Write("a file's sound decoded for a browser's sink", out);
+  }
+
+  // --- a device ---
+  {
+    World world("device-discard");
+    world.FakeSink(0);
+    world.Build();
+    world.Write("a device's sound into the discard sink", out);
+  }
+
+  // --- a sink whose branch cannot be finished ---
+  {
+    World world("file-without-muxer");
+    world.SourceWithTee();
+    world.Sink(0, NV_DS_SINK_ENCODE_FILE);
+    world.Branch(0).bin = world.Add("identity", "file-branch");
+    world.Build();
+    world.Write("a file sink without its muxer", out);
+  }
+  {
+    World world("rtmp-without-muxer");
+    world.SourceWithTee();
+    world.NetworkSink(0, "rtmp://localhost/live/key");
+    world.Branch(0).bin = world.Add("identity", "rtmp-branch");
+    world.Build();
+    world.Write("an RTMP sink without its muxer", out);
+  }
+  {
+    World world("rtsp-without-payloader");
+    world.SourceWithTee();
+    world.NetworkSink(0, "rtsp");
+    world.Branch(0).bin = world.Add("identity", "rtsp-branch");
+    world.Build();
+    world.Write("an RTSP sink without its payloader", out);
+  }
+  {
+    World world("browser-without-sink");
+    world.SourceWithTee();
+    world.Sink(0, NV_DS_SINK_WEBRTC);
+    world.Branch(0).bin = world.Add("identity", "browser-branch");
+    world.Build();
+    world.Write("a browser's sink without its element", out);
+  }
+  {
+    World world("second-branch-fails");
+    world.SourceWithTee();
+    world.FakeSink(0);
+    world.Sink(1, NV_DS_SINK_ENCODE_FILE);
+    world.Branch(1).bin = world.Add("identity", "file-branch");
+    world.FakeSink(2);
+    world.Build();
+    world.Write("the second of three branches cannot be made", out);
+  }
+}
+
+std::string Slurp(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::ostringstream text;
+  text << file.rdbuf();
+  return text.str();
+}
+
+std::vector<std::string> Lines(const std::string& text) {
+  std::vector<std::string> lines;
+  std::istringstream stream(text);
+  for (std::string line; std::getline(stream, line);) {
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+  const std::string first = argc > 1 ? argv[1] : "";
+  const std::string second = argc > 2 ? argv[2] : "";
+  if (first.empty() || (first == "--print" && second.empty())) {
+    std::cerr << "usage: hmaudio_bin_test GOLDEN | --print FILE\n";
+    return 2;
+  }
+  // The golden file is named from where the test was started.
+  const std::string golden_text = first == "--print" ? "" : Slurp(first);
+  // A decoder's pad writes a graph file where the process stands: that is the test's own
+  // directory from here on, never the tree the test was started in.
+  if (const char* scratch = std::getenv("TEST_TMPDIR")) {
+    if (chdir(scratch) != 0) {
+      std::cerr << "cannot enter " << scratch << '\n';
+      return 2;
+    }
+  }
+  gst_init(&argc, &argv);
+  GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
+
+  std::ostringstream graphs;
+  Graphs(graphs);
+  if (first == "--print") {
+    std::ofstream file(second, std::ios::binary);
+    file << graphs.str();
+    file.close();
+    if (!file) {
+      std::cerr << "cannot write " << second << '\n';
+      return 2;
+    }
+    std::cout << "hmaudio_bin_test: wrote " << Lines(graphs.str()).size() << " lines to " << second << '\n';
+    return failures == 0 ? 0 : 1;
+  }
+
+  const std::vector<std::string> expected = Lines(golden_text), made = Lines(graphs.str());
+  Check(!expected.empty(), "the golden file " + first + " is empty or cannot be read");
+  std::string current_case = "before the first case";
+  for (size_t i = 0; i < std::max(expected.size(), made.size()); ++i) {
+    const std::string want = i < expected.size() ? expected[i] : "<the golden file ends>";
+    const std::string got = i < made.size() ? made[i] : "<the graphs end>";
+    if (got.rfind("case ", 0) == 0) {
+      current_case = got;
+    }
+    if (want != got) {
+      Check(
+          false,
+          "graphs differ at line " + std::to_string(i + 1) + ", in " + current_case + ":\n  golden: " + want +
+              "\n  built:  " + got);
+      break;
+    }
+  }
+
+  if (failures != 0) {
+    std::cerr << failures << " checks failed\n";
+    return 1;
+  }
+  std::cout << "hmaudio_bin_test: passed, " << made.size() << " lines of graphs\n";
+  return 0;
+}
