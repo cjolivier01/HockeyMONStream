@@ -938,6 +938,8 @@ cc_library(
     srcs = ["GameOperationOwner.cpp"],
     hdrs = ["GameOperationOwner.h"],
     include_prefix = INCLUDE_PREFIX,
+    # The stop watch is a thread of this library: a program that links nothing else with threads gets them here.
+    linkopts = ["-pthread"],
     visibility = ["//visibility:public"],
     deps = [":game_storage", ":process_guard", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
 )
