@@ -808,6 +808,9 @@ bool recording_version_controls() {
     std::cerr << "A planned generation was not explicitly selectable with its complete media binding\n";
     return false;
   }
+  version->setCurrentIndex(0);
+  if (!manifest->text().endsWith("game_telemetry-14.sqlite3"))
+    return false;
   const QString sqlite3_path = manifest->text();
   QFile::remove(sqlite3_path);
   publish(14, "replacement-run", "", ".sqlite3");

@@ -124,7 +124,7 @@ bool write_file_durably(const QString& path, const QByteArray& contents, QString
 } // namespace
 
 bool IsSqliteRecordingPath(const QString& path) {
-  return path.endsWith(".db") || path.endsWith(".sqlite") || path.endsWith(".sqlite3");
+  return hm::recording::IsSqliteRecordingPath(path.toStdString());
 }
 
 QString ArchiveKindDisplayName(const QString& kind) {
@@ -265,7 +265,7 @@ std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRe
         ambiguous = true;
         break;
       }
-    if (!recording.planned_camera && !ambiguous)
+    if (!recording.planned_camera && !ambiguous && !recording.run_id.isEmpty())
       return recording;
   }
   return std::nullopt;

@@ -63,6 +63,14 @@ int main(int argc, char** argv) {
     Check(
         hm::ui::PopulateRecordingVersionCombo(&duplicates, {recordings[0], recordings[1]}) == -1,
         "duplicate generations have no Latest row");
+    QComboBox empty_ids;
+    Check(
+        hm::ui::PopulateRecordingVersionCombo(
+            &empty_ids,
+            {Recording(7, "/game/game_telemetry-7.db", ""), Recording(2, "/game/game_telemetry-2.db", "run-two")}) ==
+                0 &&
+            hm::ui::SelectedCameraRecording(&empty_ids)->run_id == "run-two",
+        "an empty native run ID cannot become Latest");
     QComboBox planned_only;
     Check(
         hm::ui::PopulateRecordingVersionCombo(&planned_only, {recordings[6]}) == -1,

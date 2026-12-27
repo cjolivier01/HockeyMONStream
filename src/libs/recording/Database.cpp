@@ -128,6 +128,13 @@ std::string NewGuid() {
 const char* Schema() {
   return kRecordingSchema;
 }
+bool IsSqliteRecordingPath(const std::string& path) {
+  const auto has_suffix = [&path](const char* suffix) {
+    const size_t length = std::char_traits<char>::length(suffix);
+    return path.size() >= length && path.compare(path.size() - length, length, suffix) == 0;
+  };
+  return has_suffix(".db") || has_suffix(".sqlite") || has_suffix(".sqlite3");
+}
 std::string TelemetryDatabaseStem(const std::string& game_id) {
   if (game_id.empty() || game_id.find('\0') != std::string::npos)
     throw std::runtime_error("Telemetry requires a nonempty game ID without NUL characters");
