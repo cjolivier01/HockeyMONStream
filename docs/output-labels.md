@@ -72,7 +72,13 @@ none. So the newest planned run, the newest run that followed, and the newest
 run of each label a game has seen survive a sweep, each with its database and
 its companions, and an older run of the same label goes. Each file is filed
 under the label its own name carries, read behind the shortest stem, so a label
-such as `new_telemetry` stays a label. The numbers stay one series for the
+such as `new_telemetry` stays a label. A companion named by the number alone
+(`tracking-17.csv`, `rink_mask_0-17.png`) is therefore one of the files without
+a label, whatever video shares its number. No publisher gives a labelled run
+such a companion: managed publication and HockeyMON's publisher write a run's
+label into every name they publish for it, and the desktop's older
+finalization, which names its telemetry by the number alone, publishes its
+video without a label. The numbers stay one series for the
 game; only what supersedes what goes by label. A label that is no longer used
 keeps its last generation until somebody removes it. Original camera files are
 outside the script's export-name patterns. `~/Videos/find_obsolete_mp4s.py` may

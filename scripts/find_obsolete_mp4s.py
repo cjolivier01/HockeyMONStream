@@ -161,8 +161,10 @@ def find_obsolete_mp4s(root: Path, superseded_by: dict[Path, Path] | None = None
     A label is a series of its own here: an export is superseded only by a
     newer one that carries the same label, or by a newer unlabelled one where
     it carries none, so the newest generation of every label survives a sweep
-    with its telemetry and its companions. The numbers themselves stay one
-    series for the game.
+    with the telemetry and the companions that carry its label. A file belongs
+    to the label its own name carries: one named by the number alone is swept
+    with the files without a label. The numbers themselves stay one series for
+    the game.
 
     Records the surviving file of the same kind into superseded_by, because a
     caller about to delete something has to be able to show what replaces it.
