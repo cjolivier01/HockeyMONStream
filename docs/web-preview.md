@@ -608,27 +608,47 @@ its fixture: on an RTX 5090 it makes five requests and loses four to six
 frames across its route and peer changes. With the request put back to the
 event it fails, with at least 86 requests unanswered.
 
-Loss is answered in two ways. Each peer's video transceiver has `do-nack`: a
-browser's offer that binds a retransmission format to the video's is answered
-with that format and with `a=rtcp-fb:<payload> nack`, the sender's own offer
-to a client of the earlier protocol lists one, and the peer sends again, from
-what it kept of the last 500 packets, each packet the receiver reports
-missing. Audio is left without: a receiver conceals a lost Opus packet, and
+Loss is answered in two ways. Each peer's video transceiver has `do-nack`
+(`webrtc_endpoint_reset_peer`): an offer that binds a retransmission format to
+the format the video is answered with gets that format in the answer, with
+`a=rtcp-fb:<payload> nack`, the sender's own offer to a client of the earlier
+protocol binds one, and the peer sends again, from the last 500 packets
+webrtcbin has it keep, each packet the receiver reports missing. A browser's
+offer binds one to every video format, so the answer decides and a page asks
+for nothing; GStreamer 1.24.2 and 1.28.2 answer Chrome's offer alike. That is
+the endpoint's, so the WEBRTC output sink, which shares it, sends lost packets
+again too. Audio is left without: a receiver conceals a lost Opus packet, and
 Chrome offers no retransmission for it. A receiver that cannot have a picture
 again reports that instead (PLI or FIR), which reaches the target as an
 upstream key-unit event; the encoder drops it, so the target takes it on the
 RTP gate's source pad and sets `force-idr` itself, at most once in 300 ms,
-since a receiver repeats the report until a keyframe arrives. Before this a
-lost packet cost the picture until an IDR arrived whole. With Chrome 159 on
-the CPU test server's viewer page and every packet crossing a relay that
-dropped a share of them and held the rest 20 ms each way, the receiver
-decoded 0.91 and 0.92 of 600 frames at 0.5 % loss, 0.73 and 0.80 at 2 % and
-0.41 and 0.42 at 5 %, with the picture frozen for 9 to 10 %, 22 to 27 % and
-54 to 60 % of 40 s; with retransmission it decoded all 600 at 0.5 % and 2 %
-with no freeze and 595 at 5 % with one freeze of 0.3 s, having received 10,
-20 and 66 retransmitted packets for 10, 20 and 69 lost. That fixture sends
-about two packets a frame and the preview some 25, which is why 0.5 % froze
-the preview for most of a session on December 23.
+since a receiver repeats the report until a keyframe arrives. Every browser
+preview is one of these targets, the pipeline's, the Highlights reel's and
+Camera Experiments'; the WEBRTC output sink's encoder is left with the event
+as before.
+
+Before this a lost packet cost the picture until an IDR arrived whole. With
+Chrome 159 on the CPU test server's viewer page and every packet crossing a
+relay that dropped a share of them and held the rest 20 ms each way, the
+receiver decoded 0.91 and 0.92 of 600 frames at 0.5 % loss, 0.73 and 0.80 at
+2 % and 0.41 and 0.42 at 5 %, with the picture frozen for 9 to 10 %, 22 to
+27 % and 54 to 60 % of 40 s. With retransmission, in two runs, it decoded 600
+and 599 at 0.5 % and 600 twice at 2 % without a freeze, and 595 and 598 at 5 %
+with one freeze of 0.3 s and three of 0.9 s together, having received 10 and
+12, 20 and 20, and 66 and 67 retransmitted packets for 10 and 12, 20 and 20,
+and 69 and 68 lost. That fixture is the endpoint without a target, so its
+runs measure the retransmission alone, and it sends about two packets a frame
+where the preview sends some 25, which is why 0.5 % froze the preview for
+most of a session on December 23. The sessions through the preview's own
+encoder, before and after, are in the web repository's
+`docs/qt-web-parity.md`, under "The sender under packet loss".
+
+`webrtc_endpoint_test` holds the answer to a browser's offer with a bound
+format and without, this side's own offer, one packet repeated on a report,
+and a receiving peer's picture-loss report up to the endpoint's input, where
+the target takes it. `selected_preview_stream_gpu_test` sends the target two
+such reports at once after its last change of route and requires one more
+request, an IDR at RTP after it and no frame rejected.
 
 A target that was stopped has `ResetMediaEpoch` called on it before it is
 started again, and that call closes the encoder's device: it takes the
