@@ -11,6 +11,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QHash>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonParseError>
@@ -204,9 +205,11 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
       generation = *parsed;
       hm::recording::Database db(file.absoluteFilePath().toStdString());
       db.Validate();
+      // Count across the database before filtering the visible rows to this game.
       hm::recording::Statement runs(
           db.get(),
-          "SELECT run_id,started_utc FROM runs WHERE completed=1 AND game_id=? ORDER BY started_utc DESC LIMIT 10000");
+          "SELECT run_id,started_utc,EXISTS(SELECT 1 FROM runs WHERE completed=1 LIMIT 1 OFFSET 1) "
+          "FROM runs WHERE completed=1 AND game_id=? ORDER BY started_utc DESC LIMIT 10000");
       runs.Bind(1, game_id.toStdString());
       while (runs.Next()) {
         CameraRecordingEntry entry;
@@ -214,6 +217,7 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
         entry.database_path = file.absoluteFilePath();
         entry.run_id = QString::fromStdString(runs.Text(0));
         entry.started_utc = QString::fromStdString(runs.Text(1));
+        entry.merged = runs.Int(2) != 0;
         entry.planned_camera = kPlannedTelemetryName.match(file.fileName()).hasMatch();
         result.push_back(entry);
       }
@@ -236,7 +240,7 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
         "^" + QRegularExpression::escape(canonical_stem) + hm::output_label::kPublishedPattern + "?-" +
         QString::number(entry.generation) + "\\.(?:db|sqlite|sqlite3)$");
     const bool canonical_identity = canonical_pattern.match(filename).hasMatch();
-    if (!unique_generation || !canonical_identity)
+    if (!unique_generation || !canonical_identity || entry.merged)
       continue;
     const ArchiveEntry* panorama = nullptr;
     for (const auto& archive : archives) {
@@ -254,18 +258,27 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
   return result;
 }
 
+bool HasCompletedRecording(const QString& database_path, const QString& run_id, const QString& game_id) {
+  if (run_id.isEmpty())
+    return false;
+  try {
+    hm::recording::Database db(database_path.toStdString());
+    db.Validate();
+    hm::recording::Statement run(db.get(), "SELECT game_id FROM runs WHERE completed=1 AND run_id=? LIMIT 1");
+    run.Bind(1, run_id.toStdString());
+    return run.Next() && (game_id.isEmpty() || run.Text(0) == game_id.toStdString());
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings) {
-  for (int index = 0; index < recordings.size(); ++index) {
-    const auto& recording = recordings[index];
-    bool ambiguous = false;
-    for (int other = 0; other < recordings.size(); ++other)
-      if (other != index &&
-          (recordings[other].database_path == recording.database_path ||
-           recordings[other].generation == recording.generation)) {
-        ambiguous = true;
-        break;
-      }
-    if (!recording.planned_camera && !ambiguous && !recording.run_id.isEmpty())
+  QHash<qint64, int> counts;
+  for (const auto& recording : recordings)
+    ++counts[recording.generation];
+  for (const auto& recording : recordings) {
+    if (!recording.planned_camera && !recording.merged && counts.value(recording.generation) == 1 &&
+        !recording.run_id.isEmpty())
       return recording;
   }
   return std::nullopt;

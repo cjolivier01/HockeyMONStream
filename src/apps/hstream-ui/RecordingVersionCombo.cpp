@@ -12,6 +12,7 @@ enum ItemRole {
   kPanoramaPath,
   kGeneration,
   kPlannedCamera,
+  kMerged,
   kRecording,
   kLatest,
 };
@@ -25,6 +26,7 @@ void AddRecording(QComboBox* combo, const QString& label, const CameraRecordingE
   combo->setItemData(index, recording.panorama_path, kPanoramaPath);
   combo->setItemData(index, recording.generation, kGeneration);
   combo->setItemData(index, recording.planned_camera, kPlannedCamera);
+  combo->setItemData(index, recording.merged, kMerged);
   combo->setItemData(index, true, kRecording);
   combo->setItemData(index, latest, kLatest);
 }
@@ -59,6 +61,7 @@ std::optional<CameraRecordingEntry> SelectedCameraRecording(const QComboBox* com
   recording.panorama_path = combo->itemData(index, kPanoramaPath).toString();
   recording.generation = combo->itemData(index, kGeneration).toLongLong();
   recording.planned_camera = combo->itemData(index, kPlannedCamera).toBool();
+  recording.merged = combo->itemData(index, kMerged).toBool();
   return recording;
 }
 
@@ -84,7 +87,8 @@ int FindCameraRecordingVersion(const QComboBox* combo, const QString& database_p
         return index;
       continue;
     }
-    if (matched >= 0 && combo->itemData(matched, kRunId) != combo->itemData(index, kRunId))
+    if (combo->itemData(index, kMerged).toBool() ||
+        (matched >= 0 && combo->itemData(matched, kRunId) != combo->itemData(index, kRunId)))
       return -1;
     matched = index;
   }

@@ -306,7 +306,19 @@ int main() {
   ok &= expect(labelled == 3, "a labelled run's recordings are discovered");
   recording_database(34, "run-duplicate-a", "game", true, "2026-12-09T00:00:00Z", "game");
   recording_database(34, "run-duplicate-b", "game", true, "2026-12-09T00:00:00Z", "foreign");
+  recording_database(35, "run-local", "game", true);
+  {
+    hm::recording::Database db(published.filePath("game_telemetry-35.db").toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-away','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  ok &= expect(write_file(published.filePath("game-stitched_output-35.mp4"), "mixed"), "mixed-game panorama");
   const auto with_labels = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  ok &= expect(
+      !with_labels.isEmpty() && with_labels.front().run_id == "run-local" && with_labels.front().merged &&
+          with_labels.front().panorama_path.isEmpty(),
+      "a mixed-game database keeps the matching run explicit and its panorama unbound");
   QVector<hm::ui::CameraRecordingEntry> planned_only, duplicate_generations;
   int ordinary = 0;
   for (const auto& entry : with_labels) {

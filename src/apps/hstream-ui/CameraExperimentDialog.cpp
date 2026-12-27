@@ -1075,15 +1075,9 @@ struct CameraExperimentDialog::Impl {
       show_status("The selected recording changed. Select its recording version again.", true);
       return false;
     }
-    try {
-      hm::recording::Database db(selected->database_path.toStdString());
-      db.Validate();
-      hm::recording::Statement run(db.get(), "SELECT 1 FROM runs WHERE completed=1 AND run_id=? LIMIT 1");
-      run.Bind(1, selected->run_id.toStdString());
-      if (run.Next())
-        return true;
-    } catch (const std::exception&) {
-    }
+    if (hm::ui::HasCompletedRecording(
+            selected->database_path, selected->run_id, QFileInfo(selected->database_path).dir().dirName()))
+      return true;
     show_status("The selected recording changed. Select its recording version again.", true);
     return false;
   }

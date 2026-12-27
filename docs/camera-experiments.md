@@ -51,14 +51,15 @@ outside that crop.
 
 **Recording version** defaults to **Latest unplanned**, meaning the highest
 positive numeric publication generation that is unique in the catalog, has one
-completed native run in its database and did not plan its camera. Planned
-generations, duplicate generations and merged databases remain explicitly
-selectable, with planned runs marked **Lookahead**.
+completed native run across all games in its database and lacks a Lookahead
+label. The picker marks `lookahead` and `lookahead_…` as **Lookahead** even
+when supplied by the operator. Those generations, duplicate generations and
+merged databases remain explicitly selectable.
 Each explicit version binds its exact database and native run UUID. Changing
 **Recording** reselects the catalog row for that database/run, or **Custom
 recording** when no row matches. Preparation freezes that selection. A unique
 stitched archive with the same generation is paired as its panorama candidate
-when a canonical game database has one completed selected-game run and an
+when a canonical game database's only completed run belongs to this game and has an
 unambiguous stitched candidate. Merged databases, foreign-prefix databases and
 duplicate archives stay unbound and require explicit media selection. The two
 interfaces part company on how far that goes: the browser refuses such a version

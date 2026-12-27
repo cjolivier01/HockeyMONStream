@@ -16,8 +16,8 @@ It takes two passes over a game. The first is an ordinary Program run with telem
 
 * Desktop: Program → Detection, set **Observation source (next run)** to **Historical detections and tracks**,
   keep **Latest unplanned** or choose an explicit **Recording version**, and check **Plan the camera over this
-  recording** in the **Look-ahead camera (next run)** row below it. Latest never selects a recording whose own run
-  planned its camera, a duplicate generation or a merged database; all three remain explicitly selectable, with
+  recording** in the **Look-ahead camera (next run)** row below it. Latest skips any recording with a
+  `lookahead` or `lookahead_…` label, a duplicate generation or a merged database. All remain explicitly selectable, with
   planned runs marked **Lookahead**. The checkbox
   is enabled for that source alone. Save Preset keeps it with the game while that
   source is selected. With another source the choice is sent and saved as off, so a game's saved settings do not

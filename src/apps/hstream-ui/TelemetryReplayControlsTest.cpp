@@ -368,10 +368,20 @@ int main(int argc, char** argv) {
       Check(
           recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
           "a saved explicit generation reloads as that version");
+      publish(3, "-lookahead", ordinary_run);
+      QString stale_error;
+      Check(
+          controls->validateForRun().contains("run is unavailable") && controls->arguments(&stale_error).isEmpty() &&
+              stale_error.contains("run is unavailable"),
+          "an explicit UUID must still exist in the database at launch");
+      controls->loadConfig(pinned, directory.path());
+      Check(!controls->validateForRun().isEmpty(), "a saved run that disappeared cannot launch as Custom");
+      publish(3, "-lookahead", planned_run);
+      controls->loadConfig(pinned, directory.path());
       database->setEditText("game_telemetry-2.db");
       const auto manual_arguments = arguments();
       Check(
-          run->text().isEmpty() && recording_version->currentText().startsWith("Version 2 ·") &&
+          run->text().isEmpty() && recording_version->currentText() == "Custom recording" &&
               controls->validateForRun().isEmpty() && manual_arguments.contains("--options=telemetry.reuse.run_id=") &&
               !manual_arguments.contains("--options=telemetry.reuse.run_id=" + planned_run),
           "a manual database change clears the previous run UUID");
@@ -387,7 +397,12 @@ int main(int argc, char** argv) {
               recording_version->currentText() == "Latest unplanned (4)",
           "Latest resolves again at launch after a newer unplanned generation is published");
       int rejected_generation = 5;
-      for (const QString& rejected_run : {QString("not-a-uuid"), QString("00000000-0000-0000-0000-000000000000")}) {
+      for (const QString& rejected_run :
+           {QString("not-a-uuid"),
+            QString("00000000-0000-0000-0000-000000000000"),
+            QString("   "),
+            ordinary_run + " ",
+            ordinary_run + "suffix"}) {
         publish(rejected_generation, "", rejected_run);
         QString error;
         const auto rejected_arguments = controls->arguments(&error);

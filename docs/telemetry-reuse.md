@@ -9,11 +9,13 @@ Program → Detection has an **Observation source (next run)** selector:
   player IDs and tracked boxes go directly to the downstream Program stages.
 
 **Recording version** defaults to **Latest unplanned**, the highest positive
-publication generation that is unique in the catalog, has one completed native
-run in its database and did not plan its camera. Planned generations, duplicate
-generations and merged databases remain explicit, with planned runs marked
-**Lookahead**. A version selection binds its
-exact database and native run UUID for the launch. Latest resolves again at
+publication generation that is unique in the catalog and has exactly one
+completed run across all games in its database. That run must belong to the
+selected game. A label of `lookahead` or `lookahead_…` marks the version
+**Lookahead** and excludes it from Latest, even when the operator entered the
+label by hand. Duplicate generations and merged databases also require an
+explicit choice. A version selection binds its exact database and native run
+UUID for the launch. Latest resolves again at
 launch, so a newer unplanned publication takes effect without another manual
 selection. An empty saved database selection keeps Latest dynamic; an explicitly
 saved version keeps that database and UUID. Play, Program submission and job
@@ -22,12 +24,12 @@ a malformed, nil or unavailable candidate stops the launch or preset write.
 If that final Play check fails after calibration setup started, the calibration
 dialog shows a dismissible failure instead of remaining busy. The browser keeps
 a malformed newest candidate for that same rejection rather than silently
-admitting an older generation. **Custom recording** retains manual
-database selection,
-including browsing to another database and entering a run UUID to disambiguate a
-multi-run database. The browser offers the same generations among completed
-results belonging to the project and freezes the exact selected artifact at
-admission. Save Preset retains the selection; Reset restores the baseline. The
+admitting an older generation. **Custom recording** allows browsing to another
+database and entering a run UUID to disambiguate a multi-run database.
+The browser freezes the exact project artifact and completed run at admission.
+With a single completed run it reads the UUID from the selected database.
+For a merged database enter the UUID of the run for this game.
+Save Preset retains the selection. Reset restores the baseline. The
 selection is locked during playback. Seeking is disabled: choose Playback start
 before launching a new run.
 Replay selections belong to a game and are unavailable in the global Defaults editor.

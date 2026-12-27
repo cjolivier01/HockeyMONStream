@@ -144,7 +144,7 @@ QStringList TelemetryReplayControls::values() const {
   return {
       mode_->currentData().toString(),
       database_->currentText().trimmed(),
-      run_->text().trimmed(),
+      run_->text(),
       plansCamera() ? "true" : "false"};
 }
 QStringList TelemetryReplayControls::storedValues() const {
@@ -160,7 +160,7 @@ void TelemetryReplayControls::setValues(const QStringList& values) {
   const auto index = mode_->findData(values[0]);
   if (index < 0)
     throw std::runtime_error("Unknown historical telemetry reuse mode");
-  automatic_recording_ = values[1].trimmed().isEmpty() && values[2].trimmed().isEmpty();
+  automatic_recording_ = values[1].trimmed().isEmpty() && values[2].isEmpty();
   mode_->setCurrentIndex(index);
   database_->setEditText(values[1]);
   run_->setText(values[2]);
@@ -177,7 +177,7 @@ void TelemetryReplayControls::setValues(const QStringList& values) {
               : recording->database_path);
       run_->setText(recording->run_id);
     }
-  } else {
+  } else if (!values[2].isEmpty()) {
     const QString path = QDir(game_).absoluteFilePath(values[1]);
     const int found = hm::ui::FindCameraRecordingVersion(recording_version_, path, values[2]);
     if (found >= 0)
@@ -192,7 +192,8 @@ void TelemetryReplayControls::setValues(const QStringList& values) {
 }
 void TelemetryReplayControls::syncRecordingVersion() {
   const QString path = QDir(game_).absoluteFilePath(database_->currentText().trimmed());
-  const int index = hm::ui::FindCameraRecordingVersion(recording_version_, path, run_->text().trimmed());
+  const int index =
+      run_->text().isEmpty() ? -1 : hm::ui::FindCameraRecordingVersion(recording_version_, path, run_->text());
   const QSignalBlocker blocker(recording_version_);
   recording_version_->setCurrentIndex(index >= 0 ? index : recording_version_->count() - 1);
 }
@@ -286,10 +287,20 @@ QString TelemetryReplayControls::validateSelection(const QStringList& selected) 
   if (selected[1].contains(';') || selected[1].contains(',') || selected[1].contains('=') ||
       selected[1].contains('\n') || selected[1].contains('\r'))
     return "The telemetry database path cannot contain commas, semicolons, equals signs or newlines.";
-  if (!selected[2].isEmpty() && QUuid(selected[2]).isNull())
-    return "Recorded run must be a UUID, or empty for automatic selection.";
-  if (!QFileInfo(QDir(game_).filePath(selected[1])).isFile())
+  const auto recording = hm::ui::SelectedCameraRecording(recording_version_);
+  const QString& run_id = selected[2];
+  if (!run_id.isEmpty() || recording) {
+    const QUuid uuid(run_id);
+    if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces).compare(run_id, Qt::CaseInsensitive) != 0 ||
+        (recording && recording->run_id != run_id))
+      return "Recorded run must be a UUID, or empty for automatic selection.";
+  }
+  const QString path = QDir(game_).absoluteFilePath(selected[1]);
+  if (!QFileInfo(path).isFile())
     return "The selected historical telemetry database is unavailable.";
+  if (!run_id.isEmpty() &&
+      !hm::ui::HasCompletedRecording(path, run_id, recording ? QFileInfo(game_).fileName() : QString()))
+    return "The selected historical telemetry run is unavailable.";
   return {};
 }
 QStringList TelemetryReplayControls::arguments(QString* error, bool validate) {
