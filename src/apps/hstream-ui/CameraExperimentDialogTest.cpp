@@ -293,10 +293,11 @@ bool wider_dialog_shares_its_width() {
   if (widest.value(1) - wider.value(1) < 20 ||
       !follows("200 px wider, after the preview was maximized and restored", widest))
     return false;
-  // Narrowed to the width it opens with: the widths it opens with.
+  // Narrowed to the width it opens with: the widths it opens with, to the pixel a share rounds to.
   dialog.resize(size);
   const QList<int> narrowed = panes();
-  if (narrowed != opened) {
+  if (narrowed.size() != 2 || std::abs(narrowed.at(0) - opened.value(0)) > 1 ||
+      std::abs(narrowed.at(1) - opened.value(1)) > 1) {
     std::cerr << "Narrowed to its opening width the Camera experiments dialog must have its opening widths: "
               << narrowed.value(0) << ", " << narrowed.value(1) << " where it opened with " << opened.value(0) << ", "
               << opened.value(1) << '\n';
