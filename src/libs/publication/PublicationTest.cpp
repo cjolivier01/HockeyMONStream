@@ -20,15 +20,15 @@
 namespace fs = std::filesystem;
 namespace pub = hm::publication;
 // This program's own fdatasync, in front of the C library's, so that a test can tell when the finalizer
-// synchronized a job's log. While HSTREAM_TEST_LOG_SYNCED names a file, a successful synchronization of a file
-// named pipeline.log leaves there the size that log had when the call began: everything up to that size is
-// synchronized.
+// synchronized a job's log. While HSTREAM_TEST_LOG_SYNCED names a file, every synchronization of a file named
+// pipeline.log adds a line to that file with ".calls" after its name, and a successful one then leaves in the
+// file itself the size that log had when the call began: everything up to that size is synchronized.
 extern "C" int fdatasync(int descriptor) {
   struct stat before {};
   const bool sized = ::fstat(descriptor, &before) == 0;
   const int result = static_cast<int>(::syscall(SYS_fdatasync, descriptor));
   const char* marker = std::getenv("HSTREAM_TEST_LOG_SYNCED");
-  if (marker && *marker && sized && result == 0) {
+  if (marker && *marker && sized) {
     char link[64];
     char path[4096];
     std::snprintf(link, sizeof(link), "/proc/self/fd/%d", descriptor);
@@ -36,9 +36,12 @@ extern "C" int fdatasync(int descriptor) {
     if (length > 0) {
       path[length] = '\0';
       if (fs::path(path).filename() == "pipeline.log") {
-        const std::string next = std::string(marker) + ".next";
-        std::ofstream(next) << before.st_size << std::endl;
-        ::rename(next.c_str(), marker);
+        std::ofstream(std::string(marker) + ".calls", std::ios::app) << before.st_size << std::endl;
+        if (result == 0) {
+          const std::string next = std::string(marker) + ".next";
+          std::ofstream(next) << before.st_size << std::endl;
+          ::rename(next.c_str(), marker);
+        }
       }
     }
   }
@@ -156,6 +159,19 @@ int main(int argc, char** argv) {
             ::usleep(100000);
         }
         require(synchronized, "the job log is synchronized while its job runs");
+        // A second in which the pipeline prints nothing: twenty of the finalizer's looks. The log is not
+        // synchronized again for a look alone. One more call is allowed for: a line written between a look's
+        // reading of the size and its synchronization is on the disk, and the next look cannot know that.
+        const auto calls = [marker] {
+          std::ifstream noted(std::string(marker) + ".calls");
+          int count = 0;
+          for (std::string line; std::getline(noted, line);)
+            ++count;
+          return count;
+        };
+        const int before = calls();
+        ::usleep(1000000);
+        require(calls() <= before + 1, "a job log nothing was written to is not synchronized again");
       }
       produce(
           argv[2],
@@ -538,7 +554,8 @@ int main(int argc, char** argv) {
     {
       // The pipeline's output goes to the job's own log, which a supervisor on another computer may be reading
       // while the job runs. The finalizer synchronizes that log while it waits for the pipeline: a line is on the
-      // file server soon after it was written, and the pipeline's own writes stay as they were.
+      // file server soon after it was written, the pipeline's own writes stay as they were, and a log nothing
+      // was written to is left alone.
       const auto game = base / "synchronized-log/game";
       fs::create_directories(game);
       const auto marker = base / "synchronized-log/synced";

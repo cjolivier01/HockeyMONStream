@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -235,8 +236,22 @@ void snapshot_tree(const fs::path& root, YAML::Node entries, const std::set<std:
 }
 volatile sig_atomic_t interrupted = 0;
 volatile sig_atomic_t child_pid = 0;
-// How often a job's log is synchronized while the job runs, in milliseconds.
+// How often a job's log is looked at while the job runs, in milliseconds.
 constexpr long kJobLogSyncMs = 50;
+// Synchronizes a job's log if it has grown since it last was synchronized. The size is the one this computer
+// holds (AT_STATX_DONT_SYNC): the child appends through this computer, and asking a file server for the size
+// would write the log out by itself and wait for that. A log nothing was written to is left alone, because on a
+// local disk every synchronization flushes the device's cache, written to or not. A failed synchronization is not
+// the job's failure: the next look tries again.
+void synchronize_job_log(int log, std::uint64_t& synchronized) {
+  struct statx seen {};
+  const bool sized =
+      ::statx(log, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_SIZE, &seen) == 0 && (seen.stx_mask & STATX_SIZE);
+  if (sized && seen.stx_size == synchronized)
+    return;
+  if (::fdatasync(log) == 0 && sized)
+    synchronized = seen.stx_size;
+}
 void forward_signal(int signal) {
   interrupted = signal;
   const pid_t pid = child_pid;
@@ -300,10 +315,13 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
   if (interrupted)
     ::kill(-pid, interrupted);
   int status = 0;
+  // The size the log had when it was last synchronized: none yet, so the first look synchronizes what it holds.
+  std::uint64_t synchronized = std::numeric_limits<std::uint64_t>::max();
   for (;;) {
-    // With a log, the wait is a look every kJobLogSyncMs: between two looks this process synchronizes the log, so
-    // that what the child has written is on the file server within that time and one write-out, whatever the
-    // child's own writes cost it. A failed synchronization is not the job's failure; the next look tries again.
+    // With a log, the wait is a look every kJobLogSyncMs: at each look this process synchronizes what the child
+    // has written since the last, so that it is on the file server within that time and one write-out, whatever
+    // the child's own writes cost it. A signal that arrives during a synchronization is forwarded when that call
+    // returns.
     const pid_t ended = ::waitpid(pid, &status, output.value >= 0 ? WNOHANG : 0);
     if (ended == pid)
       break;
@@ -312,14 +330,14 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
         fail("Cannot wait for child process");
       continue;
     }
-    (void)::fdatasync(output.value);
+    synchronize_job_log(output.value, synchronized);
     const timespec pause{0, kJobLogSyncMs * 1000000L};
     (void)::nanosleep(&pause, nullptr);
   }
+  child_pid = 0;
   // The child's last lines.
   if (output.value >= 0)
-    (void)::fdatasync(output.value);
-  child_pid = 0;
+    synchronize_job_log(output.value, synchronized);
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 void message(const Progress& progress, const std::string& text) {
