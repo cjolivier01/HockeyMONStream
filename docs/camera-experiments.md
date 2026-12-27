@@ -441,10 +441,11 @@ layout. A wider dialog shares its width between the preview and the controls by 
 each keeps the share the dialog opens with, 1,024 px to 390 px, so the controls have 390 / 1,414 of the two panes and
 never less than their 390 px; dragging the handle between them changes the shares. Restoring the preview from its
 maximized layout returns the widths the panes had, with their shares: the same shares, unless the dialog was then
-narrower than it opens and the controls at their minimum, after which a wider dialog gives the controls more. Stream
-Studio's dialog has the same shares, and none of that history. `camera_experiment_dialog_test` holds the rule for a
-newly opened dialog and after the preview was maximized and restored (`--wider-dialog` runs that check alone). **Stop**
-closes the preview and
+narrower than it opens and the controls at their minimum, after which a wider dialog gives the controls more. The same
+shares are the rule for Stream Studio's dialog, which computes them from its width alone and so has no handle and none
+of that history; the web repository's parity record says which of its revisions carries the rule and what the two
+dialogs measure. `camera_experiment_dialog_test` holds the rule for a newly opened dialog and after the preview was
+maximized and restored (`--wider-dialog` runs that check alone). **Stop** closes the preview and
 restores the normal layout. Cancel stops pending work, and closing the dialog keeps the window responsive while the
 renderer finishes using its native video window. Cancellation can take time while
 a decoder operation finishes.

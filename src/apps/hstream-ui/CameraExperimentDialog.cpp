@@ -2099,7 +2099,8 @@ CameraExperimentDialog::CameraExperimentDialog(
   // never go under their minimum. A splitter that was never given sizes weighs its panes by size
   // hint times stretch factor, which gave a newly opened dialog's first widening wholly to the
   // preview; after the preview had been maximized and restored, or the handle dragged, it weighed
-  // them by their widths. Stream Studio's dialog has the same shares.
+  // them by their widths. The same shares are the rule for Stream Studio's dialog, which computes
+  // them from its width alone; see docs/camera-experiments.md.
   splitter->setSizes({1024, 390});
   root->addWidget(splitter, 1);
   s.provenance = new QLabel("Historical state has not been prepared.");
