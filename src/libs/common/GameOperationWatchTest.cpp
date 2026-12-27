@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -25,7 +26,8 @@
 // is over, so the calls of any thread but this program's first are the
 // watch's looks: they are counted here. And a look reads the owner record
 // once it has its admission: that read can be made to last, as it does when
-// it waits on a file server.
+// it waits on a file server. Its own getenv is there to hold a start of the
+// watch between its two halves.
 namespace {
 namespace op = hm::game_operation;
 namespace fs = std::filesystem;
@@ -52,6 +54,12 @@ std::atomic<int> refused{0};
 // exclusive admission, and when that request returned.
 std::atomic<int> begun_at_exclusive{0};
 std::atomic<int> begun_after_exclusive{0};
+// How long this program's first thread is held when the library asks the
+// environment for an inherited authorization, which a start of the watch does
+// after it has stopped the watch before and before it begins its own; and
+// whether that thread is there now.
+std::atomic<int> start_waits_ms{0};
+std::atomic<bool> start_held{false};
 // The test's directory, removed when the process exits: after the library has
 // stopped a watch that was left running, whose look would make it again.
 std::string doomed;
@@ -134,6 +142,20 @@ extern "C" int flock(int descriptor, int operation) {
     ++looks_ended;
   }
   return result;
+}
+
+extern "C" char* getenv(const char* name) {
+  if (std::this_thread::get_id() == first_thread && std::strcmp(name, "HSTREAM_GAME_OPERATION_GAME") == 0) {
+    if (const int waits = start_waits_ms.load()) {
+      start_held = true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(waits));
+    }
+  }
+  const size_t length = std::strlen(name);
+  for (char** entry = environ; entry && *entry; ++entry)
+    if (std::strncmp(*entry, name, length) == 0 && (*entry)[length] == '=')
+      return *entry + length + 1;
+  return nullptr;
 }
 
 extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {
@@ -381,14 +403,21 @@ int main() {
       require(comes([&stopped_itself] { return stopped_itself == 1; }), "the observer must be told");
       op::StopCancellationWatch();
       require(gone(alone), "a watch that its observer stopped must leave no thread");
-      // Two threads start the watch at once, many times over: one start waits
-      // for the other, and one watch is left.
+      // Two threads start the watch at once. A start stops the watch before
+      // and then begins its own. This thread is held between the two, and
+      // the other thread starts the watch meanwhile. Kept apart, that start
+      // waits for this one and stops its watch, and one watch is left;
+      // otherwise this start would give the watch a thread while it has the
+      // other's, which ends the process.
+      start_held = false;
+      start_waits_ms = 200;
       std::thread starter([period] {
-        for (int round = 0; round < 200; ++round)
-          op::StartCancellationWatch({}, period);
-      });
-      for (int round = 0; round < 200; ++round)
+        while (!start_held)
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
         op::StartCancellationWatch({}, period);
+      });
+      op::StartCancellationWatch({}, period);
+      start_waits_ms = 0;
       starter.join();
       require(comes([alone] { return threads() == alone + 1; }), "two starts at once must leave one watch");
       op::StopCancellationWatch();
