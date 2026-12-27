@@ -429,7 +429,7 @@ line of its own. `--compare` alone holds that the first is the base's
 notice byte for byte. Nothing holds that the base a file names is the right
 one: a file whose line and whose comment both name another file of the
 commit, with that file's hash, passes both. `clang-format` with this
-repository's style leaves both comments as they are in the fifty-six C++
+repository's style leaves both comments as they are in the fifty-seven C++
 files listed, so a rebuilt file has no line in `.clang-format-ignore`. It
 has none in `.gitattributes` either: its line ends are not held. A checkout
 that converts them still passes `--check`, and `--compare` then names the
@@ -834,7 +834,7 @@ figures are of the 77 listed files, measured with `--upstream`.
   the file through its copy and has none. Unit 7 gives both.
 - **What nothing holds.** `scripts/application_files.txt` is held to the
   manifest and not to the plan: nothing holds that it is the plan's 70
-  sources, the three that its units 12, 13 and 20 have added since and
+  sources, the five that its units 12, 13, 20 and 21 have added since and
   two configuration files. Nothing holds that the base a
   `rebuilt` line names is the file its file was built on: the script
   measures against the base the line names and says where the closest
