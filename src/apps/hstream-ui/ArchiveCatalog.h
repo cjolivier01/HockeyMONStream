@@ -35,6 +35,8 @@ struct CameraRecordingEntry {
   bool planned_camera{false};
 };
 
+bool IsSqliteRecordingPath(const QString& path);
+
 // Label for an archive kind, as shown in the UI.
 QString ArchiveKindDisplayName(const QString& kind);
 

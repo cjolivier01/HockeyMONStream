@@ -742,8 +742,12 @@ bool recording_version_controls() {
   const QString game = temporary.filePath("game");
   if (!QDir().mkpath(game))
     return false;
-  const auto publish = [&](int generation, const QString& run, const QString& label = QString()) {
-    const QString database = QDir(game).filePath(QString("game_telemetry%1-%2.db").arg(label).arg(generation));
+  const auto publish = [&](int generation,
+                           const QString& run,
+                           const QString& label = QString(),
+                           const QString& extension = ".db") {
+    const QString database =
+        QDir(game).filePath(QString("game_telemetry%1-%2%3").arg(label).arg(generation).arg(extension));
     QFile empty(database);
     if (!empty.open(QIODevice::WriteOnly))
       throw std::runtime_error("Cannot create dialog recording fixture");
@@ -768,6 +772,7 @@ bool recording_version_controls() {
   publish(2, "run-two");
   publish(10, "run-ten");
   publish(12, "run-planned", "-lookahead");
+  publish(14, "run-sqlite3", "", ".sqlite3");
   publish(11, "run-incomplete");
   {
     const QString path = QDir(game).filePath("game_telemetry-11.db");
@@ -781,9 +786,10 @@ bool recording_version_controls() {
   auto* panorama = widget<QLineEdit>(dialog, "experimentMedia");
   auto* run = widget<QComboBox>(dialog, "experimentRunId");
   auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
-  if (!version->isEnabled() || version->currentText() != "Latest unplanned (10)" || version->count() != 5 ||
-      !manifest->text().endsWith("game_telemetry-10.db") || !panorama->text().endsWith("-10.mp4") ||
-      run->currentData().toString() != "run-ten" || mode->currentText() != "Current code + current config") {
+  if (!version->isEnabled() || version->currentText() != "Latest unplanned (14)" || version->count() != 6 ||
+      !manifest->text().endsWith("game_telemetry-14.sqlite3") || !panorama->text().endsWith("-14.mp4") ||
+      run->currentData().toString() != "run-sqlite3" || !mode->isEnabled() ||
+      mode->currentText() != "Current code + current config") {
     std::cerr << "Camera recording Latest did not bind the exact newest unplanned completed generation\n";
     return false;
   }
@@ -841,7 +847,7 @@ bool legacy_source_controls() {
     return false;
   arena->setText("unfinished arena draft");
   config->setText(directory.filePath("historical.yaml"));
-  for (const QString& extension : {QString("db"), QString("sqlite")}) {
+  for (const QString& extension : {QString("db"), QString("sqlite"), QString("sqlite3")}) {
     manifest->setText(directory.filePath("recording." + extension));
     if (arena->isEnabled() || config->isEnabled() || !trajectory->isEnabled()) {
       std::cerr << "SQLite recording exposes unused Legacy controls or disables trajectory selection\n";

@@ -123,6 +123,10 @@ bool write_file_durably(const QString& path, const QByteArray& contents, QString
 
 } // namespace
 
+bool IsSqliteRecordingPath(const QString& path) {
+  return path.endsWith(".db") || path.endsWith(".sqlite") || path.endsWith(".sqlite3");
+}
+
 QString ArchiveKindDisplayName(const QString& kind) {
   if (kind == "program")
     return "Program";
@@ -230,7 +234,7 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
     const QString filename = QFileInfo(entry.database_path).fileName();
     const QRegularExpression canonical_pattern(
         "^" + QRegularExpression::escape(canonical_stem) + hm::output_label::kPublishedPattern + "?-" +
-        QString::number(entry.generation) + "\\.(?:db|sqlite)$");
+        QString::number(entry.generation) + "\\.(?:db|sqlite|sqlite3)$");
     const bool canonical_identity = canonical_pattern.match(filename).hasMatch();
     if (!unique_generation || !canonical_identity)
       continue;

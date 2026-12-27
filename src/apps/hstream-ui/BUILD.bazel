@@ -486,6 +486,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
+        ":archive_catalog",
         ":highlight_plan",
         "//src/libs/recording",
         "//src/libs/stitching:canvas_constraint_check",

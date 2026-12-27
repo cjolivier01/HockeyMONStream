@@ -800,7 +800,7 @@ struct CameraExperimentDialog::Impl {
 
   bool legacy_source() const {
     const QString path = manifest->text().trimmed();
-    return !path.isEmpty() && !path.endsWith(".db") && !path.endsWith(".sqlite");
+    return !path.isEmpty() && !hm::ui::IsSqliteRecordingPath(path);
   }
 
   void update_controls() {
@@ -1654,7 +1654,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   file_row(
       "experimentManifest",
       "DriveGPT recording",
-      "Telemetry database (*.db *.sqlite);;Legacy recording (hstream_telemetry*.json)",
+      "Telemetry database (*.db *.sqlite *.sqlite3);;Legacy recording (hstream_telemetry*.json)",
       &s.manifest);
   s.recording_version = new QComboBox();
   s.recording_version->setObjectName("experimentRecordingVersion");
@@ -1692,7 +1692,7 @@ CameraExperimentDialog::CameraExperimentDialog(
     const QSignalBlocker blocker(s.run_id);
     s.run_id->clear();
     const QString path = s.manifest->text().trimmed();
-    if (path.endsWith(".db") || path.endsWith(".sqlite")) {
+    if (hm::ui::IsSqliteRecordingPath(path)) {
       try {
         hm::recording::Database db(path.toStdString());
         db.Validate();
