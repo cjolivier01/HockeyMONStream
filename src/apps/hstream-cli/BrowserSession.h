@@ -46,7 +46,10 @@ class BrowserSession {
   // `reconcile_overlays` for the routes it opens.
   virtual absl::Status Attach(const std::function<bool()>& reconcile_overlays) = 0;
   virtual void SetOverlays(pipeline_internal::PreviewOverlaySelection selection, uint64_t generation) = 0;
-  // After the acknowledgment of a query of that session has been published.
+  // The application calls this after it has published the answer to an overlay query: for every such query
+  // it answers while it holds a session and rebuilds no graph, with the identity the query named. That
+  // identity need not be the session's own. A query of another identity was answered as stale, and a
+  // session must replay nothing for it.
   virtual void RefreshOverlayStatus(const RouteOwner::Session& session) = 0;
   // Retires signaling and status callbacks on their main context. Closing the routes stays Stop's.
   virtual void RetireCallbacks() = 0;

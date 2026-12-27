@@ -703,8 +703,10 @@ cc_test(
     ],
 )
 
-# NVIDIA's side of the browser session's seam, without a GPU: the refusals of the factory and the session
-# it gives, whose target is built on stand-ins for the two NVIDIA elements it asks for.
+# NVIDIA's side of the browser session's seam: the refusals of the factory and the session it gives, whose
+# target is built on stand-ins for the two NVIDIA elements it asks for. It needs no GPU. Where GStreamer has
+# no plugin registry yet, its plugin scanner opens the device on a host that has one, as in any test that
+# starts GStreamer.
 cc_test(
     name = "browser_session_test",
     size = "small",
@@ -717,7 +719,7 @@ cc_test(
 )
 
 # The application with another side of that seam: the test defines the factory itself, and the session it
-# gives writes down what the application asks of it. No graph is built.
+# gives writes down what the application asks of it. No graph of the application's is built.
 cc_test(
     name = "browser_session_application_test",
     size = "small",
