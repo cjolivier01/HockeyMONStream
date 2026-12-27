@@ -743,6 +743,43 @@ int main(int argc, char** argv) {
         prompt({"/bin/sh", "-c", "sleep 1; exit 5"}, 5, "guard did not report its command without sigtimedwait");
         refuse_wait = false;
         require(used() - before < std::chrono::milliseconds(300), "guard spun while sigtimedwait was refused");
+        // A wake cannot end a sleep that is not made on the signal. It stays pending in such a guard and harms
+        // nothing: the request is served at the next reading, a fifth of a second here, as before there was a wake.
+        const auto receipt = root / "refused-wait-request";
+        std::ofstream(receipt) << header << "0P";
+        require(::chmod(receipt.c_str(), 0600) == 0, "cannot prepare the refused-wait receipt");
+        const int request = ::open(receipt.c_str(), O_RDWR | O_CLOEXEC);
+        require(request >= 0, "cannot open the refused-wait receipt");
+        const auto parent = ::getpid();
+        Pipe started;
+        Child plain;
+        plain.pid = ::fork();
+        require(plain.pid >= 0, "cannot launch the refused-wait guard");
+        if (!plain.pid) {
+          if (!refuse_sigtimedwait())
+            ::_exit(124);
+          const auto result = hm::process_guard::Run(
+              receipt,
+              token,
+              nonce,
+              parent,
+              20000,
+              200,
+              {self, "--worker-wait", std::to_string(started.descriptors[1])});
+          ::_exit(result.ok() ? *result : 125);
+        }
+        (void)started.receive<pid_t>();
+        check(hm::process_guard::RequestSignal(request, receipt, header, SIGKILL));
+        hm::process_guard::Wake(plain.pid);
+        const int ended =
+            plain.wait_bounded("a guard that sleeps the plain way did not serve a request it was woken for");
+        require(
+            WIFEXITED(ended) && WEXITSTATUS(ended) == 128 + SIGKILL,
+            "the refused-wait guard must report its killed command");
+        require(
+            take(hm::process_guard::ReadReceipt(request, receipt, header)) == 'C',
+            "the refused-wait request did not retire");
+        ::close(request);
       } else {
         std::cout << "No system call filter may be installed here: the refused sigtimedwait case did not run\n";
       }

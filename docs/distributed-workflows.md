@@ -481,7 +481,8 @@ effect 3 to 950 ms after it was written, 600 ms at the median, before; a
 desktop Resume was a second from the click to the first picture where the
 click fell just after a reading. Only the caller's own child is woken, and
 only while it is unreaped and running: the kernel is asked through a pidfd, so
-a number that has passed to another process is never signalled. A guard that
+a number that has passed to a process that is not the caller's child is never
+signalled. A guard that
 another process launched, and one that sleeps the plain way, read the receipt
 at their next reading as before. The runtime worker wakes its tasks' guards
 the same way for `signal`, `retire-task`, `retire`, `finish` and an expired

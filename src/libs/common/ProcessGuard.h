@@ -31,8 +31,9 @@ absl::Status RequestSignal(int descriptor, const std::filesystem::path& path, co
 // request just written is acted on at once. `guard` is the process the caller
 // launched the guard as. Nothing is sent unless that process is the caller's
 // own child, not yet reaped and still running: a guard somebody else launched,
-// one that has exited, or a number that has passed to another process, is left
-// alone and the request waits for the next reading as before. The wake is a
+// one that has exited, or a number that has passed to a process that is not the
+// caller's child, is left alone and the request waits for the next reading as
+// before. The wake is a
 // SIGCHLD, which the guard already sleeps on and every other program ignores
 // unless it asked for it.
 void Wake(pid_t guard);
