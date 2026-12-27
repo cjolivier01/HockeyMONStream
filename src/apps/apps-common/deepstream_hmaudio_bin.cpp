@@ -22,9 +22,10 @@
  * The changes are under HockeyMONStream's own licence, which LICENSING.md states.
  */
 
-// NVIDIA's audio branches: the builder of an instance's audio bin (deepstream_dsfieldmask.h). The
-// builder and its helpers stood in deepstream_dsfieldmask.cpp, whose notice this file carries; they
-// read NVIDIA's source bin and sink bin, which is why they are NVIDIA's side.
+// NVIDIA's audio branches: the builder of an instance's audio bin and what the application asks of the
+// bin once it is made (deepstream_dsfieldmask.h). The builder and its helpers stood in
+// deepstream_dsfieldmask.cpp, whose notice this file carries; they read NVIDIA's source bin and sink
+// bin, which is why they are NVIDIA's side.
 
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_hm_bin_helpers.h"
@@ -36,6 +37,7 @@
 #include "hstream/src/libs/common/pipeline_utils.h" // For gst_element_request_pad_simple on jetson
 
 #include <glib-2.0/glib.h>
+#include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstelement.h>
 #include <gstreamer-1.0/gst/gstbin.h>
 #include <gstreamer-1.0/gst/gstelementfactory.h>
@@ -872,4 +874,72 @@ done:
   }
 
   return ret;
+}
+
+// What the application asks of the bin (deepstream_dsfieldmask.h). Each is the statements the
+// application had where it read the bin itself.
+
+// The local monitor's volume elements, which create_render_audio_branch() names for their sinks.
+guint hmaudio_bin_set_render_muted(NvDsHmAudioBin* bin, gboolean muted) {
+  guint updated = 0;
+  GstElement* hmaudio_bin = bin->bin;
+  if (!hmaudio_bin) {
+    return updated;
+  }
+  for (size_t sink_id = 0; sink_id < MAX_SINK_BINS; ++sink_id) {
+    const std::string element_name = "hmaudio_render_sink" + std::to_string(sink_id) + "_volume";
+    GstElement* volume = gst_bin_get_by_name(GST_BIN(hmaudio_bin), element_name.c_str());
+    if (!volume) {
+      continue;
+    }
+    g_object_set(G_OBJECT(volume), "mute", muted ? TRUE : FALSE, nullptr);
+    gst_object_unref(volume);
+    ++updated;
+  }
+  return updated;
+}
+
+// One walk of the bin: an element that is an audio sink of a device, and an Opus encoder where a
+// browser's private session takes the sound.
+gboolean hmaudio_bin_paced_outputs(
+    const NvDsHmAudioBin* bin,
+    gboolean browser_transport,
+    std::vector<GstElement*>* device_sinks,
+    std::vector<GstElement*>* transports) {
+  gboolean found = FALSE;
+  if (!bin->bin)
+    return found;
+  auto* iterator = gst_bin_iterate_recurse(GST_BIN(bin->bin));
+  GValue item = G_VALUE_INIT;
+  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
+    auto* element = GST_ELEMENT(g_value_get_object(&item));
+    if (GST_IS_AUDIO_BASE_SINK(element)) {
+      device_sinks->push_back(GST_ELEMENT(gst_object_ref(element)));
+      found = TRUE;
+    }
+    auto* factory = gst_element_get_factory(element);
+    if (browser_transport && factory &&
+        std::string(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))) == "opusenc") {
+      transports->push_back(GST_ELEMENT(gst_object_ref(element)));
+      found = TRUE;
+    }
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(iterator);
+  return found;
+}
+
+// A flushed ALSA ring buffer keeps its old sample cursor: READY and back gives the lightweight
+// audio branches a new one.
+gboolean hmaudio_bin_reset_for_seek(NvDsHmAudioBin* bin) {
+  if (bin->bin &&
+      (gst_element_set_state(bin->bin, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE ||
+       !gst_element_sync_state_with_parent(bin->bin)))
+    return FALSE;
+  return TRUE;
+}
+
+gboolean hmaudio_bin_seek_to_start(NvDsHmAudioBin* bin, guint64 start_time_ns) {
+  return !bin->bin || hm::seek_element(bin->bin, start_time_ns);
 }

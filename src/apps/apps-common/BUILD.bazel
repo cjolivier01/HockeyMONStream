@@ -1357,8 +1357,9 @@ cc_test(
 
 # NVIDIA's audio branches: the graph the builder makes for each kind of sink,
 # each source of sound and each way a configuration picks its sinks, against
-# the graphs the builder made before it left deepstream_dsfieldmask.cpp. It
-# starts no device and needs no GPU.
+# the graphs the builder made before it left deepstream_dsfieldmask.cpp, and
+# what the application asks of the bin afterwards. It starts no device and
+# needs no GPU.
 cc_test(
     name = "hmaudio_bin_test",
     size = "small",

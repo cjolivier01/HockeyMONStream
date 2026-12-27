@@ -781,6 +781,19 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The mute command from the application's side of the audio seam: which contexts and instances
+# it asks, its record and its refusal. NVIDIA's side of the seam is linked; nothing is started.
+cc_test(
+    name = "pipeline_render_audio_mute_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineRenderAudioMuteTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The scoreboard corners the application gives a running stitcher, on stand-in elements.
 cc_test(
     name = "pipeline_scoreboard_corners_test",
@@ -1714,6 +1727,19 @@ cc_test(
         "//src/libs/media:test_mp4",
     ], testonly = True),
     tags = ["local", "nvidia-only"],
+)
+
+# Standalone audio put at the launch's start: the three places the configurator asks the audio
+# seam, on stand-in bins. NVIDIA's side of the seam is linked; no game is opened and no GPU needed.
+cc_test(
+    name = "configurator_audio_start_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ConfiguratorAudioStartTest.cpp", "configurator.cpp"] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("configurator_audio_start_test", HSTREAM_CLI_DEPS, testonly = True),
 )
 
 cc_test(

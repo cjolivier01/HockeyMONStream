@@ -1,4 +1,5 @@
-// NVIDIA's audio branches (deepstream_hmaudio_bin.cpp), held on the graphs the builder makes.
+// NVIDIA's audio branches (deepstream_hmaudio_bin.cpp), held on the graphs the builder makes and
+// on what the application asks of the bin afterwards (deepstream_dsfieldmask.h).
 //
 //   hmaudio_bin_test GOLDEN          builds every case and compares its graphs with GOLDEN
 //   hmaudio_bin_test --print FILE    writes the graphs to FILE
@@ -14,6 +15,8 @@
 // builder gave them while it still stood in deepstream_dsfieldmask.cpp: it was printed at the
 // commit before the builder moved, by this source with the builder's fourth argument written as
 // that commit takes it, so a difference here is a difference from the builder before the move.
+//
+// The four questions are asked of a bin never made and of bins filled here.
 
 #include "hstream/src/apps/apps-common/WebRtcEndpoint.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
@@ -34,6 +37,33 @@
 #include <vector>
 
 GST_DEBUG_CATEGORY(NVDS_APP);
+
+// A bin that writes down the states it is asked for, and can refuse one.
+struct RecordingBin {
+  GstBin parent;
+};
+struct RecordingBinClass {
+  GstBinClass parent;
+};
+G_DEFINE_TYPE(RecordingBin, recording_bin, GST_TYPE_BIN)
+
+static std::vector<std::string>* recorded_transitions = nullptr;
+static GstState* recorded_refusal = nullptr;
+
+static GstStateChangeReturn recording_bin_change_state(GstElement* element, GstStateChange transition) {
+  const GstState next = GST_STATE_TRANSITION_NEXT(transition);
+  if (recorded_transitions) {
+    recorded_transitions->push_back(gst_element_state_get_name(next));
+  }
+  if (recorded_refusal && next == *recorded_refusal) {
+    return GST_STATE_CHANGE_FAILURE;
+  }
+  return GST_ELEMENT_CLASS(recording_bin_parent_class)->change_state(element, transition);
+}
+static void recording_bin_class_init(RecordingBinClass* klass) {
+  GST_ELEMENT_CLASS(klass)->change_state = recording_bin_change_state;
+}
+static void recording_bin_init(RecordingBin*) {}
 
 namespace {
 
@@ -732,6 +762,232 @@ void Graphs(std::ostream& out) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// What the application asks of the bin.
+
+std::vector<std::string> transitions;
+GstState refused_state = GST_STATE_VOID_PENDING;
+
+std::string Joined(const std::vector<std::string>& items) {
+  std::string out;
+  for (const std::string& item : items) {
+    out += (out.empty() ? "" : " ") + item;
+  }
+  return out;
+}
+
+bool Muted(GstElement* volume) {
+  gboolean muted = FALSE;
+  g_object_get(volume, "mute", &muted, nullptr);
+  return muted;
+}
+
+GstElement* AddTo(GstElement* bin, const char* factory, const std::string& name) {
+  GstElement* element = gst_element_factory_make(factory, name.c_str());
+  Check(element != nullptr, std::string("no element ") + factory);
+  if (element) {
+    gst_bin_add(GST_BIN(bin), element);
+  }
+  return element;
+}
+
+void NeverMade() {
+  NvDsHmAudioBin bin{};
+  Check(hmaudio_bin_set_render_muted(&bin, TRUE) == 0, "a bin never made muted a branch");
+  std::vector<GstElement*> device_sinks, transports;
+  Check(!hmaudio_bin_paced_outputs(&bin, TRUE, &device_sinks, &transports), "a bin never made paces playback");
+  Check(device_sinks.empty() && transports.empty(), "a bin never made has outputs");
+  Check(hmaudio_bin_reset_for_seek(&bin), "a bin never made refused a seek's reset");
+  Check(hmaudio_bin_seek_to_start(&bin, 5 * GST_SECOND), "a bin never made refused its start");
+}
+
+void Mute() {
+  NvDsHmAudioBin bin{};
+  bin.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
+  GstElement* first = AddTo(bin.bin, "volume", "hmaudio_render_sink0_volume");
+  GstElement* seventh = AddTo(bin.bin, "volume", "hmaudio_render_sink7_volume");
+  GstElement* last = AddTo(bin.bin, "volume", "hmaudio_render_sink" + std::to_string(MAX_SINK_BINS - 1) + "_volume");
+  // Not the local monitor's: a sink past the last there can be, another branch's, another name.
+  GstElement* past = AddTo(bin.bin, "volume", "hmaudio_render_sink" + std::to_string(MAX_SINK_BINS) + "_volume");
+  GstElement* file = AddTo(bin.bin, "volume", "hmaudio_file_sink0_volume");
+  GstElement* longer = AddTo(bin.bin, "volume", "hmaudio_render_sink3_volume0");
+  if (!first || !seventh || !last || !past || !file || !longer) {
+    gst_object_unref(bin.bin);
+    return;
+  }
+  Check(hmaudio_bin_set_render_muted(&bin, TRUE) == 3, "mute did not take three branches");
+  Check(Muted(first) && Muted(seventh) && Muted(last), "a monitor's volume was not muted");
+  Check(!Muted(past) && !Muted(file) && !Muted(longer), "an element that is no monitor's volume was muted");
+  Check(hmaudio_bin_set_render_muted(&bin, FALSE) == 3, "unmute did not take three branches");
+  Check(!Muted(first) && !Muted(seventh) && !Muted(last), "a monitor's volume stayed muted");
+  // Any value but zero mutes.
+  Check(hmaudio_bin_set_render_muted(&bin, 2) == 3 && Muted(first), "a value that is not 1 did not mute");
+  const gint references = GST_OBJECT_REFCOUNT_VALUE(first);
+  hmaudio_bin_set_render_muted(&bin, FALSE);
+  Check(GST_OBJECT_REFCOUNT_VALUE(first) == references, "mute kept a reference to a volume");
+  gst_object_unref(bin.bin);
+
+  // No monitor: nothing is counted.
+  NvDsHmAudioBin silent{};
+  silent.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
+  AddTo(silent.bin, "volume", "hmaudio_file_sink0_volume");
+  Check(hmaudio_bin_set_render_muted(&silent, TRUE) == 0, "a bin without a monitor muted a branch");
+  gst_object_unref(silent.bin);
+}
+
+void PacedOutputs() {
+  NvDsHmAudioBin bin{};
+  bin.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
+  GstElement* device = AddTo(bin.bin, "alsasink", "device");
+  GstElement* discard = AddTo(bin.bin, "fakesink", "discard");
+  GstElement* encoder = AddTo(bin.bin, "opusenc", "browser");
+  GstElement* inner = AddTo(bin.bin, "bin", "inner");
+  GstElement* inner_device = inner ? AddTo(inner, "alsasink", "inner-device") : nullptr;
+  GstElement* inner_encoder = inner ? AddTo(inner, "opusenc", "inner-browser") : nullptr;
+  if (!device || !discard || !encoder || !inner_device || !inner_encoder) {
+    gst_object_unref(bin.bin);
+    return;
+  }
+  // The order the bin holds its elements in, which is the order of the answer.
+  std::vector<GstElement*> expected_devices, expected_encoders;
+  GstIterator* iterator = gst_bin_iterate_recurse(GST_BIN(bin.bin));
+  GValue item = G_VALUE_INIT;
+  while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
+    GstElement* element = GST_ELEMENT(g_value_get_object(&item));
+    if (element == device || element == inner_device) {
+      expected_devices.push_back(element);
+    }
+    if (element == encoder || element == inner_encoder) {
+      expected_encoders.push_back(element);
+    }
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(iterator);
+
+  {
+    GstElement* held = GST_ELEMENT(gst_object_ref(discard));
+    std::vector<GstElement*> device_sinks{held}, transports;
+    const gint before = GST_OBJECT_REFCOUNT_VALUE(device);
+    Check(hmaudio_bin_paced_outputs(&bin, FALSE, &device_sinks, &transports), "a device's sink was not found");
+    Check(device_sinks.size() == 3 && device_sinks[0] == held, "the answer did not keep what the list held");
+    Check(
+        expected_devices.size() == 2 &&
+            std::vector<GstElement*>(device_sinks.begin() + (device_sinks.empty() ? 0 : 1), device_sinks.end()) ==
+                expected_devices,
+        "the devices' sinks are not the two audio sinks in the bin's order");
+    Check(transports.empty(), "an encoder was taken for a session that is no browser's");
+    Check(GST_OBJECT_REFCOUNT_VALUE(device) == before + 1, "a device's sink came without a reference");
+    for (GstElement* element : device_sinks) {
+      gst_object_unref(element);
+    }
+  }
+  {
+    std::vector<GstElement*> device_sinks, transports;
+    const gint before = GST_OBJECT_REFCOUNT_VALUE(encoder);
+    Check(hmaudio_bin_paced_outputs(&bin, TRUE, &device_sinks, &transports), "nothing was found for a browser");
+    Check(device_sinks.size() == 2, "a browser's session lost the devices' sinks");
+    Check(
+        expected_encoders.size() == 2 && transports == expected_encoders,
+        "the browser's encoders are not the two Opus encoders in the bin's order");
+    Check(device_sinks == expected_devices, "a browser's session has other devices' sinks than a local one");
+    Check(GST_OBJECT_REFCOUNT_VALUE(encoder) == before + 1, "an encoder came without a reference");
+    for (GstElement* element : device_sinks) {
+      gst_object_unref(element);
+    }
+    for (GstElement* element : transports) {
+      gst_object_unref(element);
+    }
+  }
+  gst_object_unref(bin.bin);
+
+  // An encoder alone paces only a browser's session; a discard sink paces nothing.
+  NvDsHmAudioBin encoded{};
+  encoded.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
+  AddTo(encoded.bin, "opusenc", "browser");
+  AddTo(encoded.bin, "fakesink", "discard");
+  AddTo(encoded.bin, "voaacenc", "another-encoder");
+  {
+    std::vector<GstElement*> device_sinks, transports;
+    Check(!hmaudio_bin_paced_outputs(&encoded, FALSE, &device_sinks, &transports), "an encoder paces a local session");
+    Check(device_sinks.empty() && transports.empty(), "a local session without a device has outputs");
+    Check(hmaudio_bin_paced_outputs(&encoded, TRUE, &device_sinks, &transports), "an encoder does not pace a browser");
+    Check(device_sinks.empty() && transports.size() == 1, "a browser's session without a device: not one encoder");
+    for (GstElement* element : transports) {
+      gst_object_unref(element);
+    }
+  }
+  gst_object_unref(encoded.bin);
+}
+
+void ResetForSeek() {
+  recorded_transitions = &transitions;
+  recorded_refusal = &refused_state;
+  // Inside a paused pipeline: READY, then the parent's state again.
+  GstElement* pipeline = gst_pipeline_new("reset");
+  NvDsHmAudioBin bin{};
+  bin.bin = GST_ELEMENT(g_object_new(recording_bin_get_type(), "name", "hmaudio_bin", nullptr));
+  gst_bin_add(GST_BIN(pipeline), bin.bin);
+  gst_element_set_state(pipeline, GST_STATE_PAUSED);
+  transitions.clear();
+  Check(hmaudio_bin_reset_for_seek(&bin), "the reset of a paused bin failed");
+  Check(Joined(transitions) == "READY PAUSED", "the reset asked for [" + Joined(transitions) + "]");
+  // READY refused: FALSE, and the parent's state is not asked for.
+  refused_state = GST_STATE_READY;
+  transitions.clear();
+  Check(!hmaudio_bin_reset_for_seek(&bin), "a bin that refused READY was taken for reset");
+  Check(Joined(transitions) == "READY", "after a refused READY the reset asked for [" + Joined(transitions) + "]");
+  refused_state = GST_STATE_VOID_PENDING;
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+
+  // Without a parent there is no state to follow: FALSE.
+  NvDsHmAudioBin orphan{};
+  orphan.bin = GST_ELEMENT(gst_object_ref_sink(g_object_new(recording_bin_get_type(), "name", "orphan", nullptr)));
+  transitions.clear();
+  Check(!hmaudio_bin_reset_for_seek(&orphan), "a bin without a parent was taken for reset");
+  Check(Joined(transitions) == "READY", "a bin without a parent was asked for [" + Joined(transitions) + "]");
+  gst_element_set_state(orphan.bin, GST_STATE_NULL);
+  gst_object_unref(orphan.bin);
+  recorded_transitions = nullptr;
+  recorded_refusal = nullptr;
+}
+
+void SeekToStart() {
+  // A bin whose sink has nothing before it: the seek fails.
+  NvDsHmAudioBin unfed{};
+  unfed.bin = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("hmaudio_bin")));
+  AddTo(unfed.bin, "fakesink", "unfed");
+  Check(!hmaudio_bin_seek_to_start(&unfed, 2 * GST_SECOND), "a bin that cannot seek was taken for sought");
+  gst_object_unref(unfed.bin);
+
+  // A bin with a source that can: the seek lands where it was asked.
+  GstElement* pipeline = gst_pipeline_new("seek");
+  NvDsHmAudioBin bin{};
+  bin.bin = gst_bin_new("hmaudio_bin");
+  gst_bin_add(GST_BIN(pipeline), bin.bin);
+  GstElement* source = AddTo(bin.bin, "audiotestsrc", "tone");
+  GstElement* sink = AddTo(bin.bin, "fakesink", "end");
+  if (source && sink && gst_element_link(source, sink)) {
+    gst_element_set_state(pipeline, GST_STATE_PAUSED);
+    Check(
+        gst_element_get_state(pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+        "the test's own pipeline did not pause");
+    Check(hmaudio_bin_seek_to_start(&bin, 2 * GST_SECOND), "a bin that can seek refused its start");
+    Check(
+        gst_element_get_state(pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+        "the pipeline did not settle after the seek");
+    gint64 position = -1;
+    Check(
+        gst_element_query_position(bin.bin, GST_FORMAT_TIME, &position) && position == gint64{2} * GST_SECOND,
+        "the seek landed at " + std::to_string(position));
+  } else {
+    Check(false, "the test's own tone could not be linked");
+  }
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+}
+
 std::string Slurp(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   std::ostringstream text;
@@ -801,6 +1057,12 @@ int main(int argc, char** argv) {
       break;
     }
   }
+
+  NeverMade();
+  Mute();
+  PacedOutputs();
+  ResetForSeek();
+  SeekToStart();
 
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";

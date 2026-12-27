@@ -81,7 +81,6 @@
 #include "hstream/src/libs/wireless/StreamControl.h"
 
 #include <gst-nvevent.h>
-#include <gst/audio/gstaudiobasesink.h>
 #include <gst/gstbin.h>
 #include <gst/video/video.h>
 #include <gst/video/videooverlay.h>
@@ -704,26 +703,8 @@ absl::Status configure_paced_local_playback(HmApp& app) {
       });
   NvDsSinkBin* video_output = nullptr;
   for (auto& instance : app.pipeline.instance_bins) {
-    if (!instance.hmaudio_bin.bin)
-      continue;
-    auto* iterator = gst_bin_iterate_recurse(GST_BIN(instance.hmaudio_bin.bin));
-    GValue item = G_VALUE_INIT;
-    while (gst_iterator_next(iterator, &item) == GST_ITERATOR_OK) {
-      auto* element = GST_ELEMENT(g_value_get_object(&item));
-      if (GST_IS_AUDIO_BASE_SINK(element)) {
-        audio_sinks.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      auto* factory = gst_element_get_factory(element);
-      if (private_web && factory &&
-          std::string(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))) == "opusenc") {
-        audio_transports.push_back(GST_ELEMENT(gst_object_ref(element)));
-        video_output = &instance.sink_bin;
-      }
-      g_value_reset(&item);
-    }
-    g_value_unset(&item);
-    gst_iterator_free(iterator);
+    if (hmaudio_bin_paced_outputs(&instance.hmaudio_bin, private_web, &audio_sinks, &audio_transports))
+      video_output = &instance.sink_bin;
   }
   const auto release_audio = absl::MakeCleanup([&] {
     for (auto* sink : audio_sinks)
@@ -5932,20 +5913,7 @@ bool PipelineApplication::set_render_audio_muted_runtime(bool muted) {
       continue;
     }
     for (size_t instance_id = 0; instance_id < MAX_SOURCE_BINS; ++instance_id) {
-      GstElement* hmaudio_bin = app->pipeline.instance_bins[instance_id].hmaudio_bin.bin;
-      if (!hmaudio_bin) {
-        continue;
-      }
-      for (size_t sink_id = 0; sink_id < MAX_SINK_BINS; ++sink_id) {
-        const std::string element_name = "hmaudio_render_sink" + std::to_string(sink_id) + "_volume";
-        GstElement* volume = gst_bin_get_by_name(GST_BIN(hmaudio_bin), element_name.c_str());
-        if (!volume) {
-          continue;
-        }
-        g_object_set(G_OBJECT(volume), "mute", muted ? TRUE : FALSE, nullptr);
-        gst_object_unref(volume);
-        ++updated;
-      }
+      updated += hmaudio_bin_set_render_muted(&app->pipeline.instance_bins[instance_id].hmaudio_bin, muted);
     }
   }
   if (updated == 0) {
@@ -10513,9 +10481,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   // waiting for video paced by the same clock. Reset only the lightweight
   // audio branches to READY so their ring buffers start a fresh sample epoch.
   for (auto& instance : app->pipeline.instance_bins) {
-    if (instance.hmaudio_bin.bin &&
-        (gst_element_set_state(instance.hmaudio_bin.bin, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE ||
-         !gst_element_sync_state_with_parent(instance.hmaudio_bin.bin)))
+    if (!hmaudio_bin_reset_for_seek(&instance.hmaudio_bin))
       return FALSE;
   }
   for (const auto& link : links) {
