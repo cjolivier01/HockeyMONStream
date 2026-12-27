@@ -582,20 +582,25 @@ pending. A Reset that changes the view alone, such as the framing or an
 inherited rink's angles, keeps the alignment: the receipt says `pending` with
 `alignment_reused: true`, and the configuration is pending from `canvas` with
 its reframe request. Only a changed input of the solve stages a solve from
-`input`: the frame count, the reference time, the cameras' optics and sources,
-which the shared planner compares, and the synchronization method, which the
-adapter compares itself. The adapter also refuses a Reset to another reference
-time while a selected-frame plan stays ("Restore the saved reference time or
-change the frame count before resetting selected frames").
+`input`: what the shared planner compares (among them the frame count, the
+reference time, the matcher and its settings, the mapping backend, the cameras'
+optics and sources), the synchronization method, which the adapter compares
+itself, and a request that says its sources changed. The adapter also refuses a
+Reset to another reference time while a selected-frame plan stays ("Restore the
+saved reference time or change the frame count before resetting selected
+frames").
 
 It compares those two settings of its own as values: the method's text, and the
 reference time as a parsed time. A game's file holds them as plain scalars and
 the service's request as JSON strings, and yaml-cpp as this build patches it
 (`third_party/patches/yaml_cpp_preserve_quoted_scalars.patch`) dumps a scalar
 that was parsed from a quoted string in quotes. The dumps of two equal settings
-therefore differ: compared by `YAML::Dump`, every Reset of a game the service
-had made staged a solve, and every Reset of a game with selected frames was
-refused.
+therefore differ. Compared by `YAML::Dump`, every Reset of a game whose file
+holds the two settings, as the file of every game the service has made does,
+staged a solve; and where such a game kept its selected frames, the Reset was
+refused whatever reference time it asked for. A setting that is no such value
+on either side, a method that is no scalar or a time that does not parse, still
+counts as changed.
 
 Reset keeps the crop review record (`hstream_ui.projection_crop_geometry`)
 whatever it leaves pending, as the desktop does: only Clean Stitching and the
