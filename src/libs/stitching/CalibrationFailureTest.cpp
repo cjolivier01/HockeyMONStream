@@ -487,5 +487,91 @@ int main() {
         reported ? "A rotation's mask that fails before the rink model must be reported as a failed calibration"
                  : "The fixture would not show a failure with no record taken for no calibration");
   }
+  // A launch whose cameras cannot be synchronized ends in configuration: after the runner's scope record, before
+  // its context and before any calibration stage. The lines are that runner's output. The invocation has no
+  // verdict and its analysis names no calibration, so the launch's owner decides: the desktop window from its
+  // pending state, the web's helper from its supervisor's launch statement. Both read the same text.
+  {
+    failure::Session early(binding);
+    const auto start = failure::ScopeRecord(binding, invocation, 1, 0, 1);
+    check(start.ok() && early.Record(*start).ok(), "Scope must round-trip");
+    line(early, "Using persisted stitching calibration frame count 4");
+    line(early, "HSTREAM_TIMING scope=startup step=sync ms=120.4 detail=audio");
+    const std::string cause =
+        "FAILED_PRECONDITION: Audio synchronization could not find a reliable match. Set each camera's source "
+        "start to roughly the same event before retrying synchronization.";
+    line(early, cause);
+    result = early.Analyze("");
+    check(
+        !early.has_verdict() && early.invocation() == invocation && result.applicability == "none" &&
+            result.solve_outcome == "not-observed" && result.stage == "calibration" &&
+            result.configuration == "Native launch context unavailable" && result.reported_cause == cause,
+        "A launch that ends before its context must have no verdict and name its cause");
+    check(
+        failure::TerminalApplicability(early, result, true) == "calibration" &&
+            failure::TerminalApplicability(early, result, false) == "none",
+        "Without a verdict an unfinished calibration is a failed one, and only an unfinished one");
+    check(
+        early.Analyze(failure::EndedBeforeFinished(9, false)).rendered_text == result.rendered_text,
+        "The desktop's sentence and the supervisor's empty message must give one text when the runner named a cause");
+  }
+  // A calibration's process that is ended while a stage is in progress prints no cause. The desktop window and
+  // the web's helper then tell the analysis how the process ended, in one sentence made here, so that the two
+  // cannot word the event differently. The analysis keeps it as the reported cause where the output offers
+  // nothing better, and an owner that says nothing leaves the analysis its own sentence.
+  {
+    const std::string wrapped = "The calibration process ended before it finished (exit 137, normal exit).";
+    check(
+        failure::EndedBeforeFinished(137, false) == wrapped &&
+            failure::EndedBeforeFinished(9, true) ==
+                "The calibration process ended before it finished (exit 9, crashed).",
+        "The sentence for a calibration process that ended early changed");
+    failure::Session killed(binding);
+    scope(killed, 1, context());
+    line(killed, "HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps");
+    result = killed.Analyze(failure::EndedBeforeFinished(137, false));
+    check(
+        result.applicability == "calibration" && result.solve_outcome == "started" &&
+            result.stage == "Build stitch maps and panorama" && result.reported_cause == wrapped &&
+            result.rendered_text.find("Reported cause\n" + wrapped) != std::string::npos,
+        "An interrupted solve must report how its process ended");
+    check(
+        killed.Analyze("").reported_cause == "The calibration process ended without reporting a specific cause.",
+        "An owner that does not say how the process ended must leave the analysis its own sentence");
+    line(killed, "FAILED_PRECONDITION: Hugin could not write the panorama");
+    check(
+        killed.Analyze(failure::EndedBeforeFinished(137, false)).reported_cause ==
+            "FAILED_PRECONDITION: Hugin could not write the panorama",
+        "A cause the output names must outrank how the process ended");
+  }
+  // With a verdict the analysis stands, whatever the owner recorded.
+  {
+    failure::Session later(binding);
+    auto playing = context();
+    playing.calibration_required = false;
+    playing.calibration_start_stage.clear();
+    scope(later, 1, playing);
+    line(later, "PERMISSION_DENIED: archive output failed");
+    result = later.Analyze("INTERNAL: App run failed");
+    check(
+        later.has_verdict() && result.applicability == "none" &&
+            failure::TerminalApplicability(later, result, true) == "none",
+        "A verdict that excludes a calibration must not be overruled by the launch's owner");
+    // A record the session rejects takes the verdict away, and a failed restart stays one.
+    const auto repeated = failure::ScopeRecord(binding, invocation, 1, 0, 1);
+    check(repeated.ok() && !later.Record(*repeated).ok() && !later.has_verdict(), "A repeated scope must be rejected");
+    result = later.Analyze("INTERNAL: App run failed");
+    check(
+        failure::TerminalApplicability(later, result, true) == "calibration" &&
+            failure::TerminalApplicability(later, result, false) == "none",
+        "A rejected record must leave the decision to the launch's owner");
+    (void)later.Record("HSTREAM_CALIBRATION stage=calibration status=complete");
+    (void)later.Record("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback could not restart");
+    result = later.Analyze("INTERNAL: App run failed");
+    check(
+        result.applicability == "playback-restart" &&
+            failure::TerminalApplicability(later, result, true) == "playback-restart",
+        "A failed playback restart must stay a restart failure without a verdict");
+  }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

@@ -27,6 +27,39 @@ keep the original destinations. Archive origin sidecars follow their video names
 Private working files and protocol identities remain owned by their existing
 run; a standalone CLI's working video also carries the label.
 
+A run that plans its camera over a recording (`rink.camera.look_ahead.enabled`,
+`docs/look-ahead-camera.md`) publishes under `lookahead`, ahead of its own
+label where it has one:
+
+```
+game-program_8k_output-with-audio--lookahead-18.mp4
+game_telemetry--lookahead-18.db
+game_scoreboard--lookahead-18.jsonl
+game-program_8k_output-with-audio--lookahead_camera_trial_2-19.mp4
+```
+
+In a published name the word is part of the label. The number is the game's
+next whatever the outputs before it are named, planned or not. `--symlink-plex`
+links the newest video of each label, so the newest of the planned runs that
+have no label of their own is `GAME-ID--lookahead.mp4`, beside the follower's
+`GAME-ID.mp4`, and a planned run with a label gets the link of its whole label.
+Cleanup compares numbers across labels as for any label. Highlights finds a
+planned archive's telemetry database and scoreboard timeline under the same
+label and number.
+
+Two things said of a label above do not hold for the word. It comes on top of
+the 64 characters of the run's own label, with its separator. And a direct CLI
+run's working video does not carry it: nothing publishes that file.
+
+A label that is `lookahead` or begins with `lookahead_` is left as it is. So a
+run that did not plan, and whose operator typed such a label, is named like one
+that did: the word in a name says that the camera was planned only where the
+operator did not write it.
+
+The play tracker marks a managed run's manifest (`planned_camera`) when it
+starts with the planned camera's switch, and the finalizer names the outputs
+from the mark when it first lists them, so a retry keeps them.
+
 HockeyMON uses the same spelling and generation rules for published videos,
 telemetry and companions. Explicit numbered output filenames retain their index.
 Unlabeled existing exports remain readable by Highlights, Camera Experiments and
