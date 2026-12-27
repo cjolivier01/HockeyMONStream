@@ -3,6 +3,13 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "preview_running_time",
+    hdrs = ["PreviewRunningTime.h"],
+    include_prefix = "hstream/src/libs/media",
+    deps = ["@gstreamer"],
+)
+
+cc_library(
     name = "camera_display_caps",
     hdrs = ["CameraDisplayCaps.h"],
     include_prefix = "hstream/src/libs/media",
