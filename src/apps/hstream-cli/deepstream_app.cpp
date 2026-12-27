@@ -24,6 +24,7 @@
 
 #include "deepstream_app.h"
 #include "PreviewQueueTask.h"
+#include "SampleFeatureHooks.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/apps/apps-common/ProgramTrackColors.h"
@@ -52,8 +53,6 @@
 #include <string>
 #include <vector>
 
-#include <gst-nvdscommonconfig.h>
-#include <gst-nvdscustommessage.h>
 #include <gst/gstelementfactory.h>
 
 #define MAX_DISPLAY_LEN 64
@@ -106,20 +105,6 @@ static inline void add_bbox_probe(NvDsConfig* config, NvDsInstanceBin* instance_
 }
 
 /**
- * @brief  Add the (nvmsgconv->nvmsgbroker) sink-bin to the
- *         overall DS pipeline (if any configured) and link the same to
- *         common_elements.tee (This tee connects
- *         the common analytics path to Tiler/display-sink and
- *         to configured broker sink if any)
- *         NOTE: This API shall return TRUE if there are no
- *         broker sinks to add to pipeline
- *
- * @param  appCtx [IN]
- * @return TRUE if succussful; FALSE otherwise
- */
-static gboolean add_and_link_broker_sink(AppCtx* appCtx);
-
-/**
  * @brief  Checks if there are any [sink] groups
  *         configured for source_id=provided source_id
  *         NOTE: source_id key and this API is valid only when we
@@ -130,9 +115,6 @@ static gboolean add_and_link_broker_sink(AppCtx* appCtx);
  *         group is searched for
  */
 static gboolean is_sink_available_for_source_id(NvDsConfig* config, guint source_id);
-
-static NvDsSensorInfo* s_sensor_info_create(NvDsSensorInfo* sensor_info);
-static void s_sensor_info_destroy(NvDsSensorInfo* sensor_info);
 
 // static bool is_file_src(GObject* object) {
 //   if (GST_IS_ELEMENT(object)) {
@@ -152,101 +134,6 @@ static void s_sensor_info_destroy(NvDsSensorInfo* sensor_info);
 //     // Optionally, store a reference to the file source for later use.
 //   }
 // }
-
-static NvDsSensorInfo* s_sensor_info_create(NvDsSensorInfo* sensor_info) {
-  NvDsSensorInfo* sensorInfoToHash = (NvDsSensorInfo*)g_malloc0(sizeof(NvDsSensorInfo));
-  *sensorInfoToHash = *sensor_info;
-  sensorInfoToHash->sensor_id = (gchar const*)g_strdup(sensor_info->sensor_id);
-  sensorInfoToHash->sensor_name = (gchar const*)g_strdup(sensor_info->sensor_name);
-  sensorInfoToHash->uri = (gchar const*)g_strdup(sensor_info->uri);
-  return sensorInfoToHash;
-}
-
-static void s_sensor_info_destroy(NvDsSensorInfo* sensor_info) {
-  if (!sensor_info)
-    return;
-  if (sensor_info->sensor_id) {
-    g_free((void*)sensor_info->sensor_id);
-  }
-  if (sensor_info->sensor_name) {
-    g_free((void*)sensor_info->sensor_name);
-  }
-
-  g_free(sensor_info);
-}
-
-static void s_sensor_info_callback_stream_added(AppCtx* appCtx, NvDsSensorInfo* sensorInfo) {
-  NvDsSensorInfo* sensorInfoToHash = s_sensor_info_create(sensorInfo);
-  /** save the sensor info into the hash map */
-  g_hash_table_insert(appCtx->sensorInfoHash, sensorInfo->source_id + (char*)NULL, sensorInfoToHash);
-}
-
-NvDsSensorInfo* get_sensor_info(AppCtx* appCtx, guint source_id) {
-  NvDsSensorInfo* sensorInfo = (NvDsSensorInfo*)g_hash_table_lookup(appCtx->sensorInfoHash, source_id + (gchar*)NULL);
-  return sensorInfo;
-}
-
-static void s_sensor_info_callback_stream_removed(AppCtx* appCtx, NvDsSensorInfo* sensorInfo) {
-  NvDsSensorInfo* sensorInfoFromHash = get_sensor_info(appCtx, sensorInfo->source_id);
-  /** remove the sensor info from the hash map */
-  if (sensorInfoFromHash) {
-    g_hash_table_remove(appCtx->sensorInfoHash, sensorInfo->source_id + (gchar*)NULL);
-    s_sensor_info_destroy(sensorInfoFromHash);
-  }
-}
-
-/*Note: Below callbacks/functions defined for FPS logging,
- *  when nvmultiurisrcbin is being used*/
-static NvDsFPSSensorInfo* s_fps_sensor_info_create(NvDsFPSSensorInfo* sensor_info);
-NvDsFPSSensorInfo* get_fps_sensor_info(AppCtx* appCtx, guint source_id);
-static void s_fps_sensor_info_destroy(NvDsFPSSensorInfo* sensor_info);
-
-static NvDsFPSSensorInfo* s_fps_sensor_info_create(NvDsFPSSensorInfo* sensor_info) {
-  NvDsFPSSensorInfo* fpssensorInfoToHash = (NvDsFPSSensorInfo*)g_malloc0(sizeof(NvDsFPSSensorInfo));
-  *fpssensorInfoToHash = *sensor_info;
-  fpssensorInfoToHash->uri = (gchar const*)g_strdup(sensor_info->uri);
-  fpssensorInfoToHash->source_id = sensor_info->source_id;
-  fpssensorInfoToHash->sensor_id = (gchar const*)g_strdup(sensor_info->sensor_id);
-  fpssensorInfoToHash->sensor_name = (gchar const*)g_strdup(sensor_info->sensor_name);
-  return fpssensorInfoToHash;
-}
-
-static void s_fps_sensor_info_destroy(NvDsFPSSensorInfo* sensor_info) {
-  if (!sensor_info)
-    return;
-  if (sensor_info->sensor_id) {
-    g_free((void*)sensor_info->sensor_id);
-  }
-  if (sensor_info->sensor_name) {
-    g_free((void*)sensor_info->sensor_name);
-  }
-  if (sensor_info->uri) {
-    g_free((void*)sensor_info->uri);
-  }
-
-  g_free(sensor_info);
-}
-
-static void s_fps_sensor_info_callback_stream_added(AppCtx* appCtx, NvDsFPSSensorInfo* sensorInfo) {
-  NvDsFPSSensorInfo* fpssensorInfoToHash = s_fps_sensor_info_create(sensorInfo);
-  /** save the sensor info into the hash map */
-  g_hash_table_insert(appCtx->perf_struct.FPSInfoHash, GUINT_TO_POINTER(sensorInfo->source_id), fpssensorInfoToHash);
-}
-
-NvDsFPSSensorInfo* get_fps_sensor_info(AppCtx* appCtx, guint source_id) {
-  NvDsFPSSensorInfo* sensorInfo =
-      (NvDsFPSSensorInfo*)g_hash_table_lookup(appCtx->perf_struct.FPSInfoHash, GUINT_TO_POINTER(source_id));
-  return sensorInfo;
-}
-
-static void s_fps_sensor_info_callback_stream_removed(AppCtx* appCtx, NvDsFPSSensorInfo* sensorInfo) {
-  NvDsFPSSensorInfo* fpsensorInfoFromHash = get_fps_sensor_info(appCtx, sensorInfo->source_id);
-  /** remove the sensor info from the hash map */
-  if (fpsensorInfoFromHash) {
-    g_hash_table_remove(appCtx->perf_struct.FPSInfoHash, GUINT_TO_POINTER(sensorInfo->source_id));
-    s_fps_sensor_info_destroy(fpsensorInfoFromHash);
-  }
-}
 
 static gboolean message_source_is_ui_preview(GstMessage* message) {
   GstObject* current =
@@ -614,77 +501,8 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
         }
         break;
       }
-      if (gst_nvmessage_is_stream_add(message)) {
-        g_mutex_lock(&(appCtx->perf_struct).struct_lock);
-
-        appCtx->config.num_source_sub_bins++;
-        NvDsSensorInfo sensorInfo = {0};
-        gst_nvmessage_parse_stream_add(message, &sensorInfo);
-        g_print(
-            "new stream added [%d:%s:%s]\n\n\n\n", sensorInfo.source_id, sensorInfo.sensor_id, sensorInfo.sensor_name);
-        /** Callback */
-        s_sensor_info_callback_stream_added(appCtx, &sensorInfo);
-        gboolean is_rtsp = g_str_has_prefix(sensorInfo.uri, "rtsp://");
-        gboolean is_ipc = g_str_has_prefix(sensorInfo.uri, "ipc://");
-        appCtx->config.multi_source_config[sensorInfo.source_id].uri = g_strdup(sensorInfo.uri);
-        if (is_rtsp) {
-          appCtx->config.multi_source_config[sensorInfo.source_id].type = NV_DS_SOURCE_RTSP;
-        } else if (is_ipc) {
-          appCtx->config.multi_source_config[sensorInfo.source_id].type = NV_DS_SOURCE_IPC;
-        } else {
-          appCtx->config.multi_source_config[sensorInfo.source_id].type = NV_DS_SOURCE_URI;
-        }
-        GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(appCtx->pipeline.pipeline), GST_DEBUG_GRAPH_SHOW_ALL, "ds-app-added");
-        NvDsFPSSensorInfo fpssensorInfo = {0};
-        gst_nvmessage_parse_fps_stream_add(message, &fpssensorInfo);
-        s_fps_sensor_info_callback_stream_added(appCtx, &fpssensorInfo);
-
-        g_mutex_unlock(&(appCtx->perf_struct).struct_lock);
-        break;
-      }
-      if (gst_nvmessage_is_stream_remove(message)) {
-        g_mutex_lock(&(appCtx->perf_struct).struct_lock);
-        appCtx->config.num_source_sub_bins--;
-        NvDsSensorInfo sensorInfo = {0};
-        gst_nvmessage_parse_stream_remove(message, &sensorInfo);
-        g_print("new stream removed [%d:%s]\n\n\n\n", sensorInfo.source_id, sensorInfo.sensor_id);
-        GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(
-            GST_BIN(appCtx->pipeline.pipeline), GST_DEBUG_GRAPH_SHOW_ALL, "ds-app-removed");
-        /** Callback */
-        s_sensor_info_callback_stream_removed(appCtx, &sensorInfo);
-        NvDsFPSSensorInfo fpssensorInfo = {0};
-        gst_nvmessage_parse_fps_stream_remove(message, &fpssensorInfo);
-        s_fps_sensor_info_callback_stream_removed(appCtx, &fpssensorInfo);
-        g_mutex_unlock(&(appCtx->perf_struct).struct_lock);
-        break;
-      }
-      if (gst_nvmessage_is_reconnect_attempt_exceeded(message)) {
-        NvDsRtspAttemptsInfo rtsp_info = {0};
-        gboolean rec_attempt_exceeded_for_all = TRUE;
-        if (gst_nvmessage_parse_reconnect_attempt_exceeded(message, &rtsp_info)) {
-          if (rtsp_info.attempt_exceeded) {
-            appCtx->config.multi_source_config[rtsp_info.source_id].rtsp_reconnect_attempt_exceeded =
-                rtsp_info.attempt_exceeded;
-            NVGSTDS_INFO_MSG_V("rtsp reconnect attempt exceeded for source_id : %d\n", rtsp_info.source_id);
-          }
-
-          if (appCtx->eos_received) {
-            for (int i = 0; i < MAX_SOURCE_BINS; i++) {
-              if (appCtx->config.multi_source_config[i].type == NV_DS_SOURCE_RTSP) {
-                if (appCtx->config.multi_source_config[i].rtsp_reconnect_attempt_exceeded != TRUE) {
-                  rec_attempt_exceeded_for_all = FALSE;
-                }
-              }
-            }
-
-            if (rec_attempt_exceeded_for_all) {
-              NVGSTDS_INFO_MSG_V("Exiting ...\n");
-              appCtx->quit = TRUE;
-              return FALSE;
-            }
-          }
-        }
-        break;
+      if (!hm::application::SampleFeatureElementMessage(appCtx, message)) {
+        return FALSE;
       }
       // Unhandled GST_MESSAGE_ELEMENT
       break;
@@ -1465,46 +1283,6 @@ static GstPadProbeReturn demux_latency_measurement_buf_prob(GstPad* pad, GstPadP
   return GST_PAD_PROBE_OK;
 }
 
-static gboolean add_and_link_broker_sink(AppCtx* appCtx) {
-  NvDsConfig* config = &appCtx->config;
-  /** Only first instance_bin broker sink
-   * employed as there's only one analytics path for N sources
-   * NOTE: There shall be only one [sink] group
-   * with type=6 (NV_DS_SINK_MSG_CONV_BROKER)
-   * a) Multiple of them does not make sense as we have only
-   * one analytics pipe generating the data for broker sink
-   * b) If Multiple broker sinks are configured by the user
-   * in config file, only the first in the order of
-   * appearance will be considered
-   * and others shall be ignored
-   * c) Ideally it should be documented (or obvious) that:
-   * multiple [sink] groups with type=6 (NV_DS_SINK_MSG_CONV_BROKER)
-   * is invalid
-   */
-  NvDsInstanceBin* instance_bin = &appCtx->pipeline.instance_bins[0];
-  NvDsPipeline* pipeline = &appCtx->pipeline;
-
-  for (guint i = 0; i < config->num_sink_sub_bins; i++) {
-    if (config->sink_bin_sub_bin_config[i].type == NV_DS_SINK_MSG_CONV_BROKER) {
-      if (!pipeline->common_elements.tee) {
-        NVGSTDS_ERR_MSG_V("%s failed; broker added without analytics; check config file\n", __func__);
-        return FALSE;
-      }
-      /** add the broker sink bin to pipeline */
-      if (!gst_bin_add(GST_BIN(pipeline->pipeline), instance_bin->sink_bin.sub_bins[i].bin)) {
-        return FALSE;
-      }
-      /** link the broker sink bin to the common_elements tee
-       * (The tee after nvinfer -> tracker (optional) -> sgies (optional) block)
-       */
-      if (!link_element_to_tee_src_pad(pipeline->common_elements.tee, instance_bin->sink_bin.sub_bins[i].bin)) {
-        return FALSE;
-      }
-    }
-  }
-  return TRUE;
-}
-
 static gboolean create_demux_pipeline(AppCtx* appCtx, guint index) {
   gboolean ret = FALSE;
   NvDsConfig* config = &appCtx->config;
@@ -2010,39 +1788,8 @@ static gboolean create_common_elements(
         GST_PAD_PROBE_TYPE_BUFFER,
         &pipeline->common_elements);
 
-    /* Add common message converter */
-    if (config->msg_conv_config.enable) {
-      NvDsSinkMsgConvBrokerConfig* convConfig = &config->msg_conv_config;
-      pipeline->common_elements.msg_conv = gst_element_factory_make(NVDS_ELEM_MSG_CONV, "common_msg_conv");
-      if (!pipeline->common_elements.msg_conv) {
-        NVGSTDS_ERR_MSG_V("Failed to create element 'common_msg_conv'");
-        goto done;
-      }
-
-      g_object_set(
-          G_OBJECT(pipeline->common_elements.msg_conv),
-          "config",
-          convConfig->config_file_path,
-          "msg2p-lib",
-          (convConfig->conv_msg2p_lib ? convConfig->conv_msg2p_lib : "null"),
-          "payload-type",
-          convConfig->conv_payload_type,
-          "comp-id",
-          convConfig->conv_comp_id,
-          "debug-payload-dir",
-          convConfig->debug_payload_dir,
-          "multiple-payloads",
-          convConfig->multiple_payloads,
-          "msg2p-newapi",
-          convConfig->conv_msg2p_new_api,
-          "frame-interval",
-          convConfig->conv_frame_interval,
-          NULL);
-
-      gst_bin_add(GST_BIN(pipeline->pipeline), pipeline->common_elements.msg_conv);
-
-      NVGSTDS_LINK_ELEMENT(*src_elem, pipeline->common_elements.msg_conv);
-      *src_elem = pipeline->common_elements.msg_conv;
+    if (!hm::application::AddMessageConverter(config, pipeline, src_elem)) {
+      goto done;
     }
     pipeline->common_elements.tee = gst_element_factory_make(NVDS_ELEM_TEE, "common_analytics_tee");
     if (!pipeline->common_elements.tee) {
@@ -2095,9 +1842,7 @@ gboolean create_second_streammux(AppCtx* appCtx) {
 static void reset_pipeline_generation_state(AppCtx* appCtx) {
   release_uri_playlist_generation_state(&appCtx->pipeline.multi_src_bin);
   appCtx->pipeline = {};
-  for (NvDsC2DContext*& context : appCtx->c2d_ctx) {
-    context = nullptr;
-  }
+  hm::application::ResetSampleFeatureGeneration(appCtx);
   appCtx->sensorInfoHash = nullptr;
   appCtx->perf_struct.FPSInfoHash = nullptr;
   appCtx->perf_struct.sink_bin_pad = nullptr;
@@ -2233,29 +1978,7 @@ gboolean create_pipeline(
       // mark num-source-bins=1 as one source-bin is indeed created
       config->num_source_sub_bins = 1;
     }
-    /** set properties for nvmultiurisrcbin */
-    if (config->uri_list) {
-      gchar* uri_list_comma_sep = g_strjoinv(",", config->uri_list);
-      g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "uri-list", uri_list_comma_sep, NULL);
-      g_free(uri_list_comma_sep);
-    }
-    if (config->sensor_id_list) {
-      gchar* uri_list_comma_sep = g_strjoinv(",", config->sensor_id_list);
-      g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "sensor-id-list", uri_list_comma_sep, NULL);
-      g_free(uri_list_comma_sep);
-    }
-    if (config->sensor_name_list) {
-      gchar* uri_list_comma_sep = g_strjoinv(",", config->sensor_name_list);
-      g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "sensor-name-list", uri_list_comma_sep, NULL);
-      g_free(uri_list_comma_sep);
-    }
-    g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "batch-size", config->max_batch_size, NULL);
-    g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "ip-address", config->http_ip, NULL);
-    g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "port", config->http_port, NULL);
-    g_object_set(
-        pipeline->multi_src_bin.nvmultiurisrcbin, "extract-sei-type5-data-dec", config->extract_sei_type5_data, NULL);
-    g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "low-latency-mode", config->low_latency_mode, NULL);
-    g_object_set(pipeline->multi_src_bin.nvmultiurisrcbin, "sei-uuid", config->sei_uuid, NULL);
+    hm::application::ConfigureMultiUriSource(config, pipeline);
   } else {
     for (guint i = 0; i < config->num_source_sub_bins; ++i)
       if (config->multi_source_config[i].stitch_input_width)
@@ -2599,7 +2322,7 @@ gboolean create_pipeline(
     }
   }
 
-  if (!add_and_link_broker_sink(appCtx)) {
+  if (!hm::application::AddAndLinkBrokerSink(appCtx)) {
     goto done;
   }
 
@@ -2641,15 +2364,8 @@ gboolean create_pipeline(
 
   latency_probe_id = latency_probe_id;
 
-  if (config->num_message_consumers) {
-    for (i = 0; i < config->num_message_consumers; i++) {
-      appCtx->c2d_ctx[i] =
-          start_cloud_to_device_messaging(&config->message_consumer_config[i], NULL, &appCtx->pipeline.multi_src_bin);
-      if (appCtx->c2d_ctx[i] == NULL) {
-        NVGSTDS_ERR_MSG_V("Failed to create message consumer");
-        goto done;
-      }
-    }
+  if (!hm::application::StartCloudMessages(appCtx)) {
+    goto done;
   }
 
   GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(appCtx->pipeline.pipeline), GST_DEBUG_GRAPH_SHOW_ALL, "ds-app-null");
@@ -2856,11 +2572,11 @@ void destroy_pipeline(AppCtx* appCtx) {
   if (appCtx->pipeline.pipeline) {
     // Same unbounded synchronous transition, and this one runs under app_lock,
     // so wedging here also starves the bus callbacks that would report it.
-    // destroy_smart_record_bin() is inside the guard because it joins the
+    // Smart record is destroyed inside the guard because that joins the
     // smart-record threads and can stall on the same teardown.
     ShutdownWatchdog watchdog(
         "Pipeline teardown GST_STATE_NULL transition", watchdog_grace_us(kTeardownWatchdogGraceUs));
-    destroy_smart_record_bin(&appCtx->pipeline.multi_src_bin);
+    hm::application::DestroySmartRecord(appCtx);
     // A change down to NULL is synchronous: every element has stopped when this
     // returns, which is what the teardown below needs. Nothing waits on
     // app_cond for the bus to say so: a pipeline flushes its bus on the way to
@@ -2950,12 +2666,7 @@ void destroy_pipeline(AppCtx* appCtx) {
     }
   }
 
-  for (i = 0; i < MAX_MESSAGE_CONSUMERS; i++) {
-    if (appCtx->c2d_ctx[i]) {
-      stop_cloud_to_device_messaging(appCtx->c2d_ctx[i]);
-      appCtx->c2d_ctx[i] = nullptr;
-    }
-  }
+  hm::application::StopCloudMessages(appCtx);
   reset_pipeline_generation_state(appCtx);
   appCtx->pipeline_cleanup_complete = TRUE;
 }
