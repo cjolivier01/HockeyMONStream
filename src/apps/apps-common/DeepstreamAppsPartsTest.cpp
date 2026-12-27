@@ -38,6 +38,7 @@
 #include "hstream/src/apps/apps-common/deepstream_tracker.h"
 #include "hstream/src/apps/apps-common/gst_plugin_properties.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "src/apps/apps-common/FactoryTable.h"
 #include "src/apps/int8-calib-builder/Bf16Engine.h"
 
 #include <gst/gst.h>
@@ -57,6 +58,9 @@ void Check(bool value, const char* what) {
     ++failures;
   }
 }
+
+// How often the shared bins asked this program's side of the factory table, below.
+int default_converter_asked = 0;
 
 struct Mux {
   NvDsStreammuxConfig yaml{};
@@ -180,19 +184,35 @@ void TestTeeHelper() {
     gst_object_unref(sink);
 }
 
-// Which converter is the default is not this test's to say: it holds that a
-// choice is kept and that a name no backend has is refused.
+// The shared bins name no default converter of their own. Until a choice is
+// made they report what the factory table's side says, asked each time; a
+// choice is kept and the table is not asked again; a name no backend has is
+// refused.
+// A name as text. A converter's name that is nothing is a failed check and not
+// a null pointer handed to a comparison.
+std::string Name(const char* name) {
+  return name ? name : "(no name)";
+}
+
 void TestConverterName() {
   using namespace hm::deepstream;
-  const std::string before = video_converter_element_name();
-  Check(before == default_video_converter_element_name(), "the converter before a choice");
+  const int asked = default_converter_asked;
+  Check(
+      Name(default_video_converter_element_name()) == kDsxVideoConvertElement,
+      "the default converter is not the factory table's");
+  Check(default_converter_asked == asked + 1, "the default converter was not asked of the factory table");
+  const std::string before = Name(video_converter_element_name());
+  Check(before == kDsxVideoConvertElement, "the converter before a choice is not the factory table's default");
+  Check(default_converter_asked == asked + 2, "the converter before a choice was not asked of the factory table");
   Check(!set_video_converter_element_name("no-such-converter"), "an unknown converter was taken");
-  Check(before == video_converter_element_name(), "a refused name changed the converter");
-  Check(set_video_converter_element_name(kDsxVideoConvertElement), "dsxvideoconvert was refused");
-  Check(std::strcmp(video_converter_element_name(), kDsxVideoConvertElement) == 0, "the chosen converter");
+  Check(before == Name(video_converter_element_name()), "a refused name changed the converter");
+  Check(default_converter_asked == asked + 3, "a refused name ended the asking");
   Check(set_video_converter_element_name(kNvVideoConvertElement), "nvvideoconvert was refused");
-  Check(std::strcmp(video_converter_element_name(), kNvVideoConvertElement) == 0, "the converter chosen second");
-  Check(set_video_converter_element_name(before.c_str()), "the first converter was refused");
+  Check(Name(video_converter_element_name()) == kNvVideoConvertElement, "the chosen converter");
+  Check(default_converter_asked == asked + 3, "a chosen converter was asked of the factory table");
+  Check(set_video_converter_element_name(kDsxVideoConvertElement), "dsxvideoconvert was refused");
+  Check(Name(video_converter_element_name()) == kDsxVideoConvertElement, "the converter chosen second");
+  Check(default_converter_asked == asked + 3, "the second choice was asked of the factory table");
 }
 
 void TestTrackColors() {
@@ -209,6 +229,18 @@ void TestTrackColors() {
 }
 
 } // namespace
+
+// This test's own entry of the factory table, and nobody's default. The
+// application's is NVIDIA's, in DeepStreamFactoryTable.cpp, and the table has
+// no other. This program links the shared bins with nothing of NVIDIA's sides,
+// so it has to answer what they ask, the converter of a launch without a
+// choice: without this definition it does not link. The answer is the one
+// NVIDIA's side does not give, so shared bins that named NVIDIA's converter
+// themselves would fail above.
+const char* hm::factories::DefaultVideoConverter() {
+  ++default_converter_asked;
+  return hm::deepstream::kDsxVideoConvertElement;
+}
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
