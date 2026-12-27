@@ -270,6 +270,11 @@ int main() {
     }
   }
   ok &= expect(merged == 2 && foreign == 1, "merged and foreign fixtures remain visible for explicit media selection");
+  QVector<hm::ui::CameraRecordingEntry> merged_only;
+  for (const auto& entry : ambiguous_identities)
+    if (entry.generation == 20)
+      merged_only.push_back(entry);
+  ok &= expect(!hm::ui::LatestCameraRecording(merged_only), "a merged database has no automatic Latest candidate");
   ok &= expect(
       hm::ui::DiscoverCameraRecordings(published.path(), "missing").isEmpty(),
       "recording discovery does not borrow another game's telemetry");

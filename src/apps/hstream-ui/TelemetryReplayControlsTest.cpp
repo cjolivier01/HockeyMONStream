@@ -364,6 +364,16 @@ int main(int argc, char** argv) {
       Check(
           recording_version->currentText().startsWith("Version 3 · Lookahead") && !controls->isDirty(),
           "a saved explicit generation reloads as that version");
+      const QString newest_run = "44444444-4444-4444-8444-444444444444";
+      controls->loadConfig(baseline->values, directory.path());
+      mode->setCurrentIndex(mode->findData("tracks"));
+      publish(4, "", newest_run);
+      const auto launch_arguments = controls->arguments();
+      Check(
+          launch_arguments.contains("--options=telemetry.reuse.database=game_telemetry-4.db") &&
+              launch_arguments.contains("--options=telemetry.reuse.run_id=" + newest_run) &&
+              recording_version->currentText() == "Latest unplanned (4)",
+          "Latest resolves again at launch after a newer unplanned generation is published");
       controls->loadConfig(saved, directory.path());
       Check(controls->plansCamera() && !controls->isDirty(), "the original saved replay is restored");
     }

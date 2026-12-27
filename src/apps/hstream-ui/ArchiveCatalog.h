@@ -50,7 +50,7 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
 // generation first. Invalid, incomplete and other-game databases are skipped.
 QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id);
 
-// Newest recording whose own run did not plan its camera. Explicit catalog rows retain planned recordings.
+// Newest unplanned recording whose database has one completed run. Merged and planned recordings stay explicit.
 std::optional<CameraRecordingEntry> LatestCameraRecording(const QVector<CameraRecordingEntry>& recordings);
 
 // Fills the sidecar-backed fields of entry. Returns false and sets error when

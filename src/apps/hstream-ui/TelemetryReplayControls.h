@@ -27,8 +27,8 @@ class TelemetryReplayControls : public QWidget {
   // What stops a launch with these rink framing arguments: a planned camera takes the place of the follower that
   // rink-aware framing adjusts, and the runner refuses both. Empty where nothing does.
   QString cameraConflict(const QStringList& rink_framing_arguments) const;
-  QString validateForRun() const;
-  QStringList arguments() const;
+  QString validateForRun();
+  QStringList arguments();
   void applyChanges(YAML::Node& destination) const;
   void setChangedCallback(std::function<void()> callback) {
     changed_ = std::move(callback);
@@ -38,6 +38,8 @@ class TelemetryReplayControls : public QWidget {
   QStringList values() const;
   QStringList storedValues() const;
   void setValues(const QStringList& values);
+  void loadRecordings();
+  void refreshRecordings();
   void syncRecordingVersion();
   void refresh();
   QComboBox* mode_;

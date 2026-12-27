@@ -186,15 +186,12 @@ void TelemetryReplayControls::syncRecordingVersion() {
   const QSignalBlocker blocker(recording_version_);
   recording_version_->setCurrentIndex(index >= 0 ? index : recording_version_->count() - 1);
 }
-void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QString& game) {
-  // Read first: a value that is refused leaves the control as it was.
-  const QStringList loaded = Read(effective);
-  game_ = game;
+void TelemetryReplayControls::loadRecordings() {
   loading_ = true;
   database_->clear();
   std::vector<std::pair<uint64_t, QString>> recordings;
   for (const auto& name :
-       game.isEmpty() ? QStringList() : QDir(game).entryList({"*.db", "*.sqlite", "*.sqlite3"}, QDir::Files)) {
+       game_.isEmpty() ? QStringList() : QDir(game_).entryList({"*.db", "*.sqlite", "*.sqlite3"}, QDir::Files)) {
     try {
       const auto generation = hm::recording::TelemetryDatabaseGeneration(name.toStdString());
       if (generation)
@@ -206,7 +203,20 @@ void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QStr
   for (const auto& recording : recordings)
     database_->addItem(recording.second);
   hm::ui::PopulateRecordingVersionCombo(
-      recording_version_, hm::ui::DiscoverCameraRecordings(game, QFileInfo(game).fileName()));
+      recording_version_, hm::ui::DiscoverCameraRecordings(game_, QFileInfo(game_).fileName()));
+}
+void TelemetryReplayControls::refreshRecordings() {
+  if (!automatic_recording_)
+    return;
+  const auto stored = storedValues();
+  loadRecordings();
+  setValues(stored);
+}
+void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QString& game) {
+  // Read first: a value that is refused leaves the control as it was.
+  const QStringList loaded = Read(effective);
+  game_ = game;
+  loadRecordings();
   setValues(loaded);
   markSaved();
   stored_look_ahead_ = loaded[3];
@@ -248,7 +258,9 @@ QString TelemetryReplayControls::cameraConflict(const QStringList& rink_framing_
     return kCameraConflict;
   return {};
 }
-QString TelemetryReplayControls::validateForRun() const {
+QString TelemetryReplayControls::validateForRun() {
+  if (active())
+    refreshRecordings();
   if (!active())
     return {};
   const auto selected = values();
@@ -263,7 +275,9 @@ QString TelemetryReplayControls::validateForRun() const {
     return "The selected historical telemetry database is unavailable.";
   return {};
 }
-QStringList TelemetryReplayControls::arguments() const {
+QStringList TelemetryReplayControls::arguments() {
+  if (active())
+    refreshRecordings();
   const auto selected = values();
   // A camera is planned only over recorded tracks. A choice kept from another selection goes as off.
   const QString look_ahead = QString("--options=rink.camera.look_ahead.enabled=") + (plansCamera() ? "true" : "false");
