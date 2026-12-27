@@ -683,7 +683,10 @@ sent nothing lately waits for nothing, as before. The acknowledgment follows
 it, and what the peer was just sent is still in the receiver's playout delay;
 250 ms after the pause is what the acknowledgment took before while frames
 flowed, when `rtp_gate_pause_presented` waited that long for a push that could
-not return. The last packet leaves within a frame interval of the pause, so
+not return. A Pause that caught no push in the transport was acknowledged at
+once before (2 Pauses of 12 in one session without trace lines) and waits the
+bound now, because its peer was sent a packet a moment earlier. The last
+packet leaves within a frame interval of the pause, so
 the acknowledgment follows it by most of the bound: by 219 to 251 ms in the
 sessions below. Measured once with the acknowledgment given as soon as the
 transport had drained, 10 to 35 ms after the pause: the last picture was shown
@@ -722,9 +725,10 @@ receiver frame, and was not affected. A push that does stall through the whole
 drain has had its bound by then, and `rtp_gate_pause_presented` does not give
 it a second one.
 
-Measured with Chrome on the sender's host, twelve Pause/Resume cycles a
-session of a Program preview (59.94 source frames a second, every second one
-previewed: a preview frame is 33.4 ms). Before, the first frame the new peer
+Measured with Chrome on the sender's host, in sessions of twelve Pause/Resume
+cycles of a Program preview (59.94 source frames a second, every second one
+previewed: a preview frame is 33.4 ms; three shorter sessions have one, three
+and three cycles). Before, the first frame the new peer
 was sent was 100.1 ms of source after the last frame the old peer was sent in
 eleven cycles and 116.8 ms in one, where the next preview frame is 33.4 ms
 after it: two frames lost, one of them encoded before the Pause and never
@@ -739,49 +743,70 @@ long enough for the browser's picture-loss report to reach the paused target
 same). In the 49 of those cycles that were traced,
 each pause's transport went on for 2 to 34 ms after the pipeline had paused
 and sent the last frame's packets, the acknowledgment came 251 to 256 ms after
-the pause as it had before, and each Resume made one request and one IDR, the
-frame itself.
+the pause as it had in the traced session before, and each Resume made one
+request and one IDR, the frame itself.
 
 Camera Experiments and the authored Highlights preview are built on the same
 target, and a stream's start, a peer and a route selection go the same way
 there: one request, and the frame it is made with is sent as an IDR. Neither
 is paused by the process pause, so the bracket is not theirs. A Camera tab or
-Play command selects twice, the first time for a single frame, and that frame
-is the one the request is made with. It used to be encoded as a delta and not
-sent (it was sent for 1 of 11 such commands in two sessions), so the page was
-told of operations 2, 4, 6; it is sent now (for 9 of 11; for the other two no
-frame was admitted between the two selections), and the page is told of 2, 3,
-4. In one session of ten Pause/Resume cycles across both tabs the frame
-numbers that were never sent at those selections went from 12 to 2 and the
-receiver's freezes from 8 (2.1 s in all) to 2 (0.5 s); traced, the same
-session made 17 recoveries with one request each, and none cost a frame. A
-Camera peer is given the stream before it has connected, which took about
-50 ms, so the first admission behind it waits its whole frame interval for the
-gate, once, and goes on with the endpoint closed; the page's Program peer is
-connected before its pipeline plays again, and that wait is 1 to 4 ms there.
-In a Highlights preview whose peer was replaced while the reel played, the
-frames admitted while the new peer connected were not sent (one or two, as two
-before the change) and the new peer's first frame was an IDR.
+Play command selects twice, the first time for a frame or two, and the first
+of those is the one the request is made with. It used to be encoded as a delta
+and not sent (it was sent for 1 of 11 such commands in two sessions), so the
+page was told of operations 2, 4, 6; it is sent now (for 9 of 11; for the
+other two no frame was admitted between the two selections), and the page is
+told of 2, 3, 4. In one session of ten Pause/Resume cycles across both tabs
+the frame numbers the page was never told were sent at those selections went
+from 12 to 2 and the receiver's freezes from 8 (2.1 s in all) to 2 (0.5 s);
+traced, the same session made 17 recoveries with one request each, and none
+cost a frame. A change of peer or of selection drops the reports the page has
+not read yet, before the change and after it, so those counts are a little
+above the frames that were not sent.
+
+A peer that is given a playing stream takes tens of milliseconds to connect
+(34 to 86 ms in the traced sessions, and 475 ms once), so the first admission
+behind it waits for the gate for as long as its frame interval, once, and goes
+on with the endpoint closed if the gate is still closed then. That is so for
+every preview's first peer, the Program preview's included: the wait ran out
+in three of five traced Program sessions and took 21 and 24 ms in the other
+two, where the frame then spent 9 and 5 ms behind its carrier. One admission
+can take both waits, so the selected stream's lock can be held for two frame
+intervals. At a Resume the page's new peer has been given the stream before
+the pipeline plays again (50 to 130 ms before, on the sender's own host) and
+is reported connected 1 to 3 ms after it does, and the wait is 1 to 4 ms. In a
+Highlights preview whose peer was replaced while the reel played, the traced
+session did not send one frame across the replacement, the one whose request
+the replacement overtook, and the new peer's first frame was an IDR.
 
 One request can still make two IDRs. Where the encoder keys the carrier
 itself, the request made with that carrier is still pending and keys the frame
-after it as well: two IDRs in a row, and no frame lost. The encoder keys the
-carrier when it would have keyed the next submission anyway: a stream's first
-submission (there, by the way the encoder takes a request, the frame after the
-first was a second IDR before the change too), and a carrier that follows a
-request a peer's replacement overtook, which is what the Highlights renewal
-above was: an admission asked 1.5 ms before the peer was replaced, its two
-submissions came back as deltas nobody was sent, and the next recovery's
-carrier was keyed by that request. The receiver decoded two keyframes among
-the new peer's first frames, where it decoded one before the change. So a peer
-replaced while frames flow (a preview's Retry connection, the Program page's
-reconnect while playing) can cost one extra IDR, 97 kB in that session. Where
-the carrier comes back as a delta the frame is the IDR and nothing follows it:
-at every route selection, at each stream's first peer and when a peer left in
-the traced Camera and Highlights sessions (22 recoveries of 22) and, by the
+after it as well: two IDRs in a row, and no frame lost or left without its
+reference. The encoder keys the carrier when it would have keyed that
+submission anyway. That is a stream's first submission; there, by the way the
+encoder takes a request, the frame after the first was a second IDR before the
+change too. It is the encoder's periodic IDR, every thirtieth submission, when
+a carrier falls on it: about one recovery in thirty, a Resume included, and
+none in the sessions here, whose traced Pauses came 8 to 27 frames into the
+period.
+And it is a carrier that follows a request left over, which is what the
+Highlights renewal above was: the new peer's replacement cleared the ledger
+while an admission's carrier was in the encoder, the admission had nothing
+left to wait for and sent its frame in right behind the carrier, both came
+back as deltas nobody was sent, the encoder took the request as the carrier's
+unit left, and the next recovery's carrier was keyed by it. The receiver
+decoded two keyframes among the new peer's first frames in both sessions of
+the change, where it decoded one before it. So a peer replaced while frames
+flow (a preview's Retry connection, the Program page's reconnect while
+playing, a Resume whose new peer reaches the sender only after the pipeline
+plays again) can cost one extra IDR, 97 kB in that session. Where the carrier
+came back as a delta the frame was the IDR and nothing followed it: at every
+route selection, at each stream's first peer and when a peer left in the
+traced Camera and Highlights sessions (22 recoveries of 22) and, by the
 receiver's count of keyframes among a new peer's first frames, at every Resume
-(84 of 84). Not asking again while a request has not been answered by a
-keyframe would end it, and is not done here.
+measured (84 of 84). Not asking again while a request has not been answered by
+a keyframe would end the pair behind a left-over request; the start's and the
+period's come from the one request itself, and need the admission to know that
+the encoder owes an IDR anyway. Neither is done here.
 
 `selected_preview_stream_gpu_test` sets the periodic interval longer than its
 fixture: on an RTX 5090 it makes five requests across its route and peer
