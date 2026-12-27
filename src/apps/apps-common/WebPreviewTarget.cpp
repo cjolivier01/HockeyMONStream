@@ -107,9 +107,10 @@ GstPadProbeReturn admit(GstPad* pad, GstPadProbeInfo* info, gpointer data) noexc
       return GST_PAD_PROBE_OK;
     // One request a recovery. The keyframe it makes clears the need only when
     // its last packet has left, which the next admission can precede: that
-    // one waits for it. A second one that still needs it asks again. And the
-    // property is not set while an earlier request has not been answered by
-    // an IDR: the monitor keeps both counts (TransportMonitor::AskKeyframe).
+    // one waits for it. A second one that still needs it asks again, counted
+    // from the keyframe once it is kept. And the property is not set while an
+    // earlier request has not been answered by an IDR: the monitor keeps both
+    // counts (TransportMonitor::AskKeyframe).
     const auto ask = admission.monitor->AskKeyframe(result.recovery);
     if (ask == TransportMonitor::KeyframeAsk::kWait)
       return GST_PAD_PROBE_OK;

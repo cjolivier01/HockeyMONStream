@@ -59,6 +59,8 @@ class Reader {
   ~Reader();
   // Forgets the reads, the last observation and the schedule.
   void Reset();
+  // End this stream and release its device workspace. The next stream may use another GPU.
+  absl::Status Stop();
   // The observation of the last due frame, until the next Observe or Reset. Null before the first.
   const Observation* latest() const;
   // Frames read since the reader was made, for tests and measurements.
@@ -72,6 +74,15 @@ class Reader {
       Orientation flip,
       uint64_t game_time_ns,
       cudaStream_t stream);
+  // With a publication receiver, return the observation made by this frame, or
+  // nullptr when none was due. Its lifetime is the same as latest().
+  absl::Status Observe(
+      const gpu::Image& image,
+      const std::array<std::array<float, 2>, 4>& polygon,
+      Orientation flip,
+      uint64_t game_time_ns,
+      cudaStream_t stream,
+      const Observation** published);
 
  private:
   struct Impl;

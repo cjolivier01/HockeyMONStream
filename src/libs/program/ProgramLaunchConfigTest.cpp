@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -945,6 +946,71 @@ int main(int argc, char** argv) {
     Check(
         overridden.ok() && overridden->camera["zoom-in-aggressiveness"].as<int>() == 83,
         "Higher canonical layer did not override the selected native camera");
+    {
+      // A camera file that a desktop save generated and the game still records, and that is not there: the
+      // launch reads the file's recorded base in its place, and the saved game keeps the name.
+      const std::string camera_key = "pipeline.ds-playtracker.config-file";
+      const std::string gone = "_hockeymon/hstream-ui/play_tracker_config_gone.yaml";
+      auto generated = YAML::Clone(game);
+      generated["pipeline"]["ds-playtracker"]["config-file"] = gone;
+      generated["hstream_ui"]["generated_runtime_keys"].push_back(camera_key);
+      generated["hstream_ui"]["generated_runtime_values"][camera_key] = gone;
+      generated["hstream_ui"]["playtracker_config_base"] = "custom-camera.yaml";
+      Write(game_dir / "_hockeymon" / "config.yaml", generated);
+      // What the launch says on its error output, while this is in scope.
+      struct Heard {
+        std::ostringstream text;
+        std::streambuf* terminal = std::cerr.rdbuf(text.rdbuf());
+        ~Heard() {
+          std::cerr.rdbuf(terminal);
+        }
+      };
+      const std::string cannot =
+          "Play-tracker file " + gone + " cannot be read. A save generated it from this game's settings";
+      std::string said;
+      {
+        Heard heard;
+        const auto prepared = hm::program::LoadProgramLaunchConfig(
+            "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
+        said = heard.text.str();
+        Check(prepared.ok(), prepared.status().ToString());
+      }
+      Check(
+          said.find("Play-tracker file ") == std::string::npos,
+          "A launch that prepares the calibration reads no camera file and must say nothing of one: " + said);
+      {
+        Heard heard;
+        (void)load();
+        said = heard.text.str();
+      }
+      Check(
+          said == cannot + ", so its recorded base custom-camera.yaml is used instead.\n",
+          "A Program launch must say once what it reads in place of the generated camera file: " + said);
+      const auto based = load();
+      Check(based.ok(), based.status().ToString());
+      Check(
+          based->camera_file == game_dir / "custom-camera.yaml" &&
+              based->camera["zoom-in-aggressiveness"].as<int>() == 29 &&
+              based->configuration.ranks.at(camera_key) == 2 && YAML::Dump(based->saved_game) == YAML::Dump(generated),
+          "A generated camera file that is gone did not give way to its recorded base, at the game's rank");
+      generated["hstream_ui"]["playtracker_config_base"] = YAML::Node(YAML::NodeType::Null);
+      Write(game_dir / "_hockeymon" / "config.yaml", generated);
+      const auto inherited = load();
+      Check(inherited.ok(), inherited.status().ToString());
+      // The file below the game is the bundled one; the game's own tuning, written beside the name, is above it.
+      Check(
+          inherited->camera_file == fs::canonical(config_root / "play_tracker_config.yaml") &&
+              inherited->camera["zoom-in-aggressiveness"].as<int>() == 61 &&
+              !inherited->configuration.ranks.count(camera_key) &&
+              YAML::Dump(inherited->saved_game) == YAML::Dump(generated),
+          "A generated camera file with no base did not give way to the configuration the game inherits");
+      // A name that the record no longer holds is somebody's own reference, and a missing one still fails.
+      generated["hstream_ui"]["generated_runtime_values"][camera_key] = "_hockeymon/hstream-ui/other.yaml";
+      Write(game_dir / "_hockeymon" / "config.yaml", generated);
+      Check(
+          absl::IsNotFound(load().status()), "A missing camera file that no save generated must still stop the launch");
+      Write(game_dir / "_hockeymon" / "config.yaml", game);
+    }
     game["pipeline"]["hmstitcher"]["blend-mode"] = "laplacian";
     game["pipeline"]["hmstitcher"]["blend-feather-fraction"] = 0.12;
     Write(game_dir / "_hockeymon" / "config.yaml", game);

@@ -8,12 +8,30 @@ Program → Detection has an **Observation source (next run)** selector:
 * **Historical detections and tracks** also replaces the player tracker. Saved
   player IDs and tracked boxes go directly to the downstream Program stages.
 
-Select a telemetry database and, if it contains multiple matching completed runs,
-enter the recorded run UUID. Qt lists the game's published databases and permits
-browsing to another database. The browser selects a completed result belonging to
-the same project. Save Preset retains the selection; Reset restores the baseline.
-The selection is locked during playback. Seeking is disabled: choose Playback
-start before launching a new run.
+**Recording version** defaults to **Latest unplanned**, the highest positive
+publication generation that is unique in the catalog and has exactly one
+completed run across all games in its database. That run must belong to the
+selected game. A label of `lookahead` or `lookahead_…` marks the version
+**Lookahead** and excludes it from Latest, even when the operator entered the
+label by hand. Duplicate generations and merged databases also require an
+explicit choice. A version selection binds its exact database and native run
+UUID for the launch. Latest resolves again at
+launch, so a newer unplanned publication takes effect without another manual
+selection. An empty saved database selection keeps Latest dynamic; an explicitly
+saved version keeps that database and UUID. Play, Program submission and job
+export each validate the final database/run pair while constructing arguments;
+a malformed, nil or unavailable candidate stops the launch or preset write.
+If that final Play check fails after calibration setup started, the calibration
+dialog shows a dismissible failure instead of remaining busy. The browser keeps
+a malformed newest candidate for that same rejection rather than silently
+admitting an older generation. **Custom recording** allows browsing to another
+database and entering a run UUID to disambiguate a multi-run database.
+The browser freezes the exact project artifact and completed run at admission.
+With a single completed run it reads the UUID from the selected database.
+For a merged database enter the UUID of the run for this game.
+Save Preset retains the selection. Reset restores the baseline. The
+selection is locked during playback. Seeking is disabled: choose Playback start
+before launching a new run.
 Replay selections belong to a game and are unavailable in the global Defaults editor.
 
 The browser freezes the artifact, camera selection and file identity at admission,
@@ -24,6 +42,9 @@ calibration compatibility to the native reader.
 
 Both interfaces include `--require-telemetry-replay` in reuse launches. An older
 CLI rejects that argument instead of ignoring the settings and running models.
+Legacy publication's generation scan and dispatch accept `.db`, `.sqlite` and
+`.sqlite3`, so an existing `.sqlite3` reserves its generation and reaches native
+database publication.
 
 ## Contents and performance
 
@@ -109,6 +130,11 @@ Track replacement verifies the immutable CPU calibration mask once per mask
 instance. Encoding that existing mask for its database hash does not read video
 back from the GPU. Detector metadata remains available to telemetry capture even
 after the current rink filter removes objects.
+
+An active preset with both the database and run ID empty requests Latest.
+Qt resolves it when building the launch arguments. Direct native launches use
+the same catalog when opening replay on either backend. Calibration can read
+the preset without opening a recording. A run ID alone is invalid.
 
 The defaults live in `configs/baseline.yaml`:
 

@@ -67,6 +67,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "ModelPreparation.h"
 #include "StitcherOnePassConfig.h"
 #include "WebPreviewOptions.h"
 #include "absl/cleanup/cleanup.h"
@@ -4940,13 +4941,9 @@ absl::Status Configurator::apply_gpu_memory_profile(
     }
     if (explicit_value_rank("pipeline.primary-gie.config-file") < 1 && primary_gie["config-file"] &&
         primary_gie["config-file"].IsScalar()) {
-      // Upgrade whichever bundled detector is in force to its FP16 variant.
-      for (const std::string& prefix : detector_prefixes) {
-        if (detector_name != prefix + ".yaml")
-          continue;
-        primary_gie["config-file"] = (detector_config.parent_path() / (prefix + "_fp16.yaml")).string();
-        break;
-      }
+      // Model preparation says which inference file the profile takes for the detector in force.
+      if (const auto file = hm::application::LowMemoryDetectorFile(detector_config, detector_prefixes))
+        primary_gie["config-file"] = *file;
     }
   }
 
@@ -8644,12 +8641,22 @@ absl::StatusOr<YAML::Node> Configurator::load_config() {
     loaded_generated_stitching_backend_choices_ = stitching::RestoreCalibrationBackendChoices(private_config_);
     persisted_private_config_ =
         YAML::Clone(loaded_generated_stitching_backend_choices_ ? original_private_config : private_config_);
-    record_explicit_overlay(private_config_, {}, 2);
+    // The launch merges a copy. In it a play-tracker file that a save generated and that cannot be read goes
+    // back to its recorded base; private_config_ is saved back, and keeps the name.
+    YAML::Node game_layer = YAML::Clone(private_config_);
+    const hm::config::ReferenceRoots roots{
+        application_config_directory_, config_root_dir_, resolved_game_dir(), {}, fs::current_path()};
+    const auto generated_tracker = hm::config::RestoreUnreadableGeneratedPlaytracker(game_layer, [&](const auto& file) {
+      return hm::config::ResolveReference(file, 2, roots, "pipeline.ds-playtracker.config-file").ok();
+    });
+    if (generated_tracker)
+      std::cerr << hm::config::GeneratedPlaytrackerNotice(*generated_tracker) << '\n';
+    record_explicit_overlay(game_layer, {}, 2);
     // Runtime mappings can overwrite native properties (for example, suppress
     // crop rotation). Keep those nodes separate from the saved private intent.
     config = merge_nodes(
         config,
-        YAML::Clone(private_config_),
+        game_layer,
         /*warn_if_key_not_in_dest=*/!config);
     stitching::PreserveLegacyInputLensSelection(config, private_config_);
     // A pending view is already bound to its saved solver. Resolve that mode
@@ -9799,8 +9806,7 @@ absl::Status Configurator::post_config_pipeline(
       return absl::OkStatus();
     }
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
@@ -9808,9 +9814,8 @@ absl::Status Configurator::post_config_pipeline(
   }
   if (hm::sources::InitialOffsetsConfigured(&pipeline.multi_src_bin)) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin && config.hmaudio_config[i].enable &&
-          config.hmaudio_config[i].src == SRC_FILE &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (config.hmaudio_config[i].enable && config.hmaudio_config[i].src == SRC_FILE &&
+          !hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }
@@ -9860,8 +9865,7 @@ absl::Status Configurator::post_config_pipeline(
   }
   if (start_time_ns && has_standalone_file_audio) {
     for (size_t i = 0; i < MAX_SOURCE_BINS; ++i) {
-      if (pipeline.instance_bins[i].hmaudio_bin.bin &&
-          !seek_element(pipeline.instance_bins[i].hmaudio_bin.bin, start_time_ns)) {
+      if (!hmaudio_bin_seek_to_start(&pipeline.instance_bins[i].hmaudio_bin, start_time_ns)) {
         return absl::InternalError("Failed to seek standalone audio to the requested start time");
       }
     }

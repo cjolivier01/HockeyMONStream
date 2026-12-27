@@ -385,7 +385,7 @@ int main(int argc, char** argv) {
   std::array<bool, 2> ended{};
   unsigned next = 0;
   bool eof = false;
-  bool loss_reported = false, loss_answered = false;
+  bool loss_reported = false, loss_answered = false, third_report = false;
   // The source frame at which the target had packetized its first frame. The
   // thresholds and the sources' ends count from there, so that every check
   // finds the same stream whether the encoder took three frames to start or
@@ -447,8 +447,10 @@ int main(int argc, char** argv) {
       while (observation.idr_units == keyframes && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       // A thread that was held up for 200 ms does not send the third: by the
-      // time it arrived it might rightly be answered.
-      if (std::chrono::steady_clock::now() - reported < std::chrono::milliseconds(200))
+      // time it arrived it might rightly be answered. The result line says
+      // whether it was sent: a run without it has not held the 300 ms.
+      third_report = std::chrono::steady_clock::now() - reported < std::chrono::milliseconds(200);
+      if (third_report)
         report(2);
       // Four frames on, the IDR is still the only one.
       const unsigned answered = sources[0].frames;
@@ -566,6 +568,6 @@ int main(int argc, char** argv) {
             << " keyframe-misses=" << counters.keyframe_misses << " started-at=" << start
             << " errors=" << observation.errors << " source-errors=" << sources[0].errors << ',' << sources[1].errors
             << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
-            << " picture-loss-answered=" << loss_answered << " eof=" << eof << '\n';
+            << " picture-loss-answered=" << loss_answered << " third-report=" << third_report << " eof=" << eof << '\n';
   return success ? 0 : 1;
 }

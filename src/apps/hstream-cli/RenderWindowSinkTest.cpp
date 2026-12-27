@@ -5,7 +5,7 @@
 // Such a sink takes the window. Stand-in elements, no graph.
 // An application that read a factory's name where there is no factory would end by a signal, so the checks
 // run in a child process: its end by a signal is a failed check of this test, and it writes no core.
-// As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
+// As in PipelineApp.cpp, Status.h comes first: it consumes GLX and takes back the name X11 gives to Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 

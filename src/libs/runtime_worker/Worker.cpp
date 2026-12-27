@@ -195,7 +195,9 @@ Json File(
       "File is not a bounded regular file: " + path.string());
   auto* checksum = g_checksum_new(G_CHECKSUM_SHA256);
   try {
-    std::array<guchar, 1024 * 1024> buffer;
+    // On Jetson an exception during inspection or cancellation can abort
+    // while unwinding a frame with a 1 MiB array. Keep the read size.
+    std::vector<guchar> buffer(1024 * 1024);
     int64_t total = 0;
     for (;;) {
       checkpoint();
@@ -457,6 +459,12 @@ class Worker {
           accounting = Clock::now() + std::chrono::seconds(1);
         Wait();
       }
+      // A batch or Finish can end the loop just after a slow stale read.
+      // Settle that error before reporting success, without walking further.
+      while (!stale_name_.empty()) {
+        CheckDeadline();
+        CheckRemoval();
+      }
       stopped = Retire();
       Require(stopped, "Runtime descendant retirement is unproved");
     } catch (const std::exception& failure) {
@@ -598,11 +606,44 @@ class Worker {
     }
   };
   using Directory = std::unique_ptr<DIR, CloseDirectory>;
-  static Directory OpenDirectory(Fd directory) {
+  struct WalkDirectory {
+    Directory stream;
+    std::string name;
+  };
+  void EnterDirectory(Fd directory, const std::string& name) {
+    // fdopendir can stat the open descriptor and find it stale already.
     DIR* opened = ::fdopendir(directory.value);
-    Require(opened != nullptr, "Cannot inspect workspace directory");
+    if (!opened) {
+      const int error = errno;
+      if (error == ESTALE && !walk_.empty()) {
+        stale_name_ = name;
+        return;
+      }
+      throw std::runtime_error("Cannot inspect workspace directory: " + std::string(std::strerror(error)));
+    }
     directory.value = -1;
-    return Directory(opened);
+    walk_.push_back({Directory(opened), name});
+  }
+  // A different NFS client can remove a temporary directory between
+  // openat and readdir. ESTALE alone doesn't prove cleanup: check the name
+  // through the still-open parent before continuing that directory's walk.
+  void LeaveStaleDirectory() {
+    Require(walk_.size() > 1, "Cannot enumerate workspace directory: stale workspace root");
+    stale_name_ = std::move(walk_.back().name);
+    walk_.pop_back();
+  }
+  void CheckRemoval() {
+    const int parent = ::dirfd(walk_.back().stream.get());
+    struct stat info {};
+    if (::fstatat(parent, stale_name_.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0)
+      throw std::runtime_error("Cannot enumerate workspace directory: stale entry still present");
+    const int error = errno;
+    if (error == ENOENT)
+      stale_name_.clear();
+    else if (error == ESTALE)
+      LeaveStaleDirectory();
+    else
+      throw std::runtime_error("Cannot verify workspace entry removal: " + std::string(std::strerror(error)));
   }
   // One slice of a storage pass; true when the pass has ended. The pass reads
   // every directory of the workspace, and on shared storage each read can
@@ -614,15 +655,27 @@ class Worker {
   bool Account() {
     if (walk_.empty()) {
       walk_bytes_ = 0;
-      walk_.push_back(OpenDirectory(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))));
+      EnterDirectory(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)), {});
     }
     const auto slice = Clock::now() + std::chrono::milliseconds(poll_ms_);
     do {
-      DIR* stream = walk_.back().get();
+      if (!stale_name_.empty()) {
+        // An entire subtree may have gone. Check one level per iteration
+        // so even that case yields to supervision at the slice boundary.
+        CheckRemoval();
+        continue;
+      }
+      DIR* stream = walk_.back().stream.get();
       errno = 0;
       const auto* entry = ::readdir(stream);
       if (!entry) {
-        Require(errno == 0, "Cannot enumerate workspace directory");
+        const int error = errno;
+        if (error == ESTALE) {
+          LeaveStaleDirectory();
+          continue;
+        }
+        if (error)
+          throw std::runtime_error("Cannot enumerate workspace directory: " + std::string(std::strerror(error)));
         walk_.pop_back();
         continue;
       }
@@ -641,6 +694,10 @@ class Worker {
       if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno == ENOENT)
           continue; // Native finalization and preview cleanup remove entries.
+        if (errno == ESTALE) {
+          stale_name_ = name;
+          continue;
+        }
         throw std::runtime_error("Cannot inspect workspace entry");
       }
       if (S_ISREG(info.st_mode)) {
@@ -650,7 +707,11 @@ class Worker {
         const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (child < 0 && errno == ENOENT)
           continue;
-        walk_.push_back(OpenDirectory(Fd(child)));
+        if (child < 0 && errno == ESTALE) {
+          stale_name_ = name;
+          continue;
+        }
+        EnterDirectory(Fd(child), name);
       } else {
         Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
       }
@@ -1235,7 +1296,8 @@ class Worker {
   std::map<fs::path, Clock::time_point> directory_refreshes_;
   // The open directories of a storage pass in progress, the workspace first,
   // and what the pass has counted so far.
-  std::vector<Directory> walk_;
+  std::vector<WalkDirectory> walk_;
+  std::string stale_name_;
   int64_t walk_bytes_ = 0;
   std::vector<std::string> read_files_;
   Fd port_lease_;
