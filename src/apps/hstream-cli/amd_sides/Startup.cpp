@@ -48,10 +48,19 @@
 //    registry's place stay what the runtime's selection left, as in the launcher: this build's graph
 //    plugins are loaded by file once GStreamer has started (ModelSteps.h), and are never on the path the
 //    registry's scanner reads.
-// 7. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 7. Program of a saved game into a sink that discards goes on (unit 25): the same line without the stage's
+//    flag, under the same rules for its words and its environment, for a game whose saved calibration is
+//    complete, and only where the launch as the AMD launcher would resolve it, read here without writing
+//    anything (ProgramLaunch.h), is one the launcher would play without calibrating first, replays no
+//    recording, passes the launcher's admission and needs no scoreboard selector. Each of those is refused
+//    by name. What the start-up cannot see meets model preparation, the sources' side and the builders:
+//    what the application's own configurator makes of the options (a section that runs a model AMD
+//    prepares none for), a game the configurator's own dependency check takes for stale, and a game that
+//    changes before it is claimed.
+// 8. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -101,6 +110,7 @@
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
@@ -409,24 +419,24 @@ bool OneStructuralFile() {
   return same && !failed;
 }
 
-// What the start-up makes of a launch that may be a stitched playback: nothing where the line is none, so
-// that it is refused as any other launch is; else the words it is refused with, which are empty where it
-// goes on.
-std::optional<std::string> StitchedPlayback(
+// What the start-up makes of a launch that may be a playback the application plays on AMD: nothing where
+// the line is none, so that it is refused as any other launch is; else the words it is refused with, which
+// are empty where it goes on. The two playbacks are the stitched panorama alone (unit 24: the line has the
+// stage's flag) and Program (unit 25: it has not).
+std::optional<std::string> Playback(
     int argc,
     char* argv[],
     const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
   if (!IsAPlaybackLine(argc, argv) || !read.ok())
     return std::nullopt;
   const hm::program::AmdPipelineOptions& launch = *read;
-  // The launcher's reading: a stitched playback into the sink that discards, alone, with no window.
-  if (!launch.calibration_only || launch.sinks != std::set<std::string>{"FAKE"} || launch.calibration_with_mask ||
-      launch.force_reconfigure || launch.materialize_selected_frames || launch.player_scan_output ||
-      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection ||
-      launch.require_telemetry_replay || launch.window || !launch.preview_windows.empty() ||
-      !launch.preview_active.empty() || launch.show_scale || launch.realtime || launch.progress_ui ||
-      !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
+  // The launcher's reading: a playback into the sink that discards, alone, with no window.
+  if (launch.sinks != std::set<std::string>{"FAKE"} || launch.calibration_with_mask || launch.force_reconfigure ||
+      launch.materialize_selected_frames || launch.player_scan_output || launch.player_scan_reference ||
+      launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count ||
+      launch.benchmark_stitching || launch.benchmark_detection || launch.require_telemetry_replay || launch.window ||
+      !launch.preview_windows.empty() || !launch.preview_active.empty() || launch.show_scale || launch.realtime ||
+      launch.progress_ui || !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
     return std::nullopt;
   // The environment: a calibration that a supervisor left pending is completed by the configurator, a
   // launch that is given the calibration's revision it expects fails where the game's is another, and a
@@ -446,6 +456,14 @@ std::optional<std::string> StitchedPlayback(
     return std::nullopt;
   if (const auto incomplete = IncompleteCalibration(launch.game))
     return "calibrating: the saved stitching calibration of " + launch.game + " is not complete (" + *incomplete + ")";
+  if (launch.calibration_only)
+    return std::string();
+  // Program: the launch as the AMD launcher would resolve it, read without writing anything.
+  const auto program = hm::application::amd::ResolveProgramLaunch(launch);
+  if (!program.ok())
+    return "a Program launch whose settings do not resolve: " + std::string(program.status().message());
+  if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*program))
+    return *refused;
   return std::string();
 }
 
@@ -525,9 +543,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     } else if (Captures() && !ForcesReconfiguration(argc, argv)) {
       // A capture goes on, but not one that would have the application clean the game first.
       return std::nullopt;
-    } else if (const auto playback = StitchedPlayback(argc, argv, options)) {
-      // A stitched playback of a saved game into a sink that discards: it goes on, or is refused for the
-      // calibration the application would have to make first.
+    } else if (const auto playback = Playback(argc, argv, options)) {
+      // A playback of a saved game into a sink that discards, the stitched panorama's or Program's: it goes
+      // on, or is refused by name for what the application would have to do first or does not do yet.
       if (playback->empty()) {
         // The application asks for its converter by the saved name: from here the build's one converter
         // serves both names.

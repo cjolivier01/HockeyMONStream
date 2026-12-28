@@ -1,0 +1,434 @@
+// What the start-up reads of a Program launch before a game is claimed (ProgramLaunch.h): the launch
+// resolved without writing anything, held equal to what the AMD launcher's own loader resolves for it;
+// and what the one application does not play, each by its name, held to the loader's own choice of a
+// launch's stages where the loader makes that choice.
+//
+// The game is this test's own, of files that hold nothing, as the loader's own test makes one: no media is
+// read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
+// is made on that game instead: a private copy of a real one, on a host that has it.
+// docs/gpu-backend-one-application-plan.md, unit 25.
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+
+namespace {
+namespace fs = std::filesystem;
+namespace amd = hm::application::amd;
+using hm::program::LaunchStages;
+
+int failures = 0;
+int checked = 0;
+
+void Expect(bool condition, const std::string& what) {
+  ++checked;
+  if (!condition) {
+    ++failures;
+    std::cout << "FAILED: " << what << std::endl;
+  }
+}
+
+void Write(const fs::path& path, const YAML::Node& value) {
+  std::ofstream output(path);
+  output << value << '\n';
+}
+
+// Every entry below a directory: its name, its kind, and for a file its size, its time and its bytes
+// (the bytes of a file of at most `most` bytes). Two listings are equal where nothing was made, removed
+// or written.
+std::string Listing(const fs::path& root, uintmax_t most = UINTMAX_MAX) {
+  std::map<std::string, std::string> entries;
+  std::error_code error;
+  for (fs::recursive_directory_iterator entry(root, fs::directory_options::skip_permission_denied, error), end;
+       !error && entry != end;
+       entry.increment(error)) {
+    struct stat info{};
+    if (lstat(entry->path().c_str(), &info) != 0)
+      continue;
+    std::string line = S_ISDIR(info.st_mode) ? "directory" : S_ISLNK(info.st_mode) ? "link" : "file";
+    if (S_ISREG(info.st_mode)) {
+      line += " " + std::to_string(info.st_size) + " " + std::to_string(info.st_mtim.tv_sec) + "." +
+          std::to_string(info.st_mtim.tv_nsec);
+      if (static_cast<uintmax_t>(info.st_size) <= most) {
+        uint64_t hash = 1469598103934665603ull;
+        std::ifstream input(entry->path(), std::ios::binary);
+        char buffer[1 << 16];
+        while (input.read(buffer, sizeof buffer) || input.gcount())
+          for (std::streamsize index = 0; index < input.gcount(); ++index)
+            hash = (hash ^ static_cast<unsigned char>(buffer[index])) * 1099511628211ull;
+        line += " " + std::to_string(hash);
+      }
+    }
+    entries[entry->path().lexically_relative(root).string()] = line;
+  }
+  std::string listing;
+  for (const auto& [name, line] : entries)
+    listing += name + ": " + line + "\n";
+  return listing;
+}
+
+hm::program::AmdPipelineOptions Launch(
+    const std::string& game,
+    const std::vector<std::string>& options = {},
+    const fs::path& overlay = {}) {
+  hm::program::AmdPipelineOptions launch{};
+  launch.game = game;
+  launch.options = options;
+  launch.settings_overlay = overlay.string();
+  return launch;
+}
+
+std::string Said(const std::optional<std::string>& refused) {
+  return refused ? *refused : std::string("it plays");
+}
+
+// One launch as the start-up resolves it and as the launcher's loader does. The start-up's reading comes
+// first and may write nothing below `watched`. Where the loader chooses to play Program, the two
+// configurations are the same; where it chooses to calibrate first, the start-up says so too. Returns
+// what the start-up says of the launch: nothing where the one application plays it.
+std::optional<std::string> Compared(
+    const std::string& game,
+    const fs::path& application,
+    const std::vector<std::string>& options,
+    const fs::path& overlay,
+    const fs::path& watched,
+    uintmax_t most,
+    const std::string& what) {
+  const std::string before = Listing(watched, most);
+  const auto mine = amd::ResolveProgramLaunch(Launch(game, options, overlay));
+  std::optional<std::string> refused;
+  if (mine.ok())
+    refused = amd::ProgramLaunchNotPlayed(*mine);
+  Expect(Listing(watched, most) == before, what + ": the start-up's reading wrote nothing");
+  const auto loaders =
+      hm::program::LoadProgramLaunchConfig(game, application, options, overlay, LaunchStages::kProgramOrCalibration);
+  if (!mine.ok()) {
+    Expect(
+        !loaders.ok(),
+        what + ": what the start-up does not resolve, the loader does not either: " + mine.status().ToString() + " | " +
+            loaders.status().ToString());
+    return std::string(mine.status().message());
+  }
+  if (!loaders.ok()) {
+    // The loader ends the launch for something it reads once its layers are merged: the start-up refuses
+    // the launch in the loader's words.
+    Expect(
+        refused && *refused == "a Program launch the AMD launcher refuses: " + std::string(loaders.status().message()),
+        what + ": what the loader refuses, the start-up refuses in its words: " + Said(refused) + " | " +
+            loaders.status().ToString());
+    return refused;
+  }
+  const bool calibrates = loaders->stages != LaunchStages::kProgram;
+  const bool says_so = refused && refused->rfind("calibrating: ", 0) == 0;
+  Expect(
+      calibrates == says_so,
+      what + ": the loader " + (calibrates ? "calibrates first" : "plays Program") +
+          " and the start-up says: " + (refused ? *refused : "it plays"));
+  Expect(mine->game == loaders->game, what + ": the game's directory");
+  Expect(YAML::Dump(mine->saved) == YAML::Dump(loaders->saved_game), what + ": the saved settings as they were read");
+  if (!calibrates) {
+    Expect(
+        YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
+        what + ": the resolved configuration is the loader's");
+    bool layers = mine->configuration.layers.size() == loaders->configuration.layers.size();
+    for (size_t index = 0; layers && index < mine->configuration.layers.size(); ++index)
+      layers = YAML::Dump(mine->configuration.layers[index]) == YAML::Dump(loaders->configuration.layers[index]);
+    Expect(layers, what + ": its layers are the loader's");
+    Expect(mine->configuration.ranks == loaders->configuration.ranks, what + ": and so is each leaf's rank");
+  }
+  return refused;
+}
+
+// A real game, named by the launch's own environment: the two readings of it.
+int OnAGame(const std::string& game, const std::vector<std::string>& options) {
+  const auto resolved = amd::ResolveProgramLaunch(Launch(game, options));
+  if (!resolved.ok()) {
+    std::cout << "the launch does not resolve: " << resolved.status() << std::endl;
+    return 1;
+  }
+  const auto root = hm::baseline_config::resolve_root();
+  if (!root.ok()) {
+    std::cout << root.status() << std::endl;
+    return 1;
+  }
+  // The game's own state, and its directory's entries: a file of more than 64 MiB by its size and time.
+  const auto said =
+      Compared(game, *root / "ds_hockey_app_config.yaml", options, {}, resolved->game, 64ull << 20, "the game " + game);
+  std::cout << "the start-up says of the launch: " << Said(said) << std::endl;
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures == 0 ? 0 : 1;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc >= 3 && std::string(argv[1]) == "--game")
+    return OnAGame(argv[2], {argv + 3, argv + argc});
+  if (argc != 5) {
+    std::cout << "expected the baseline, the application's file, the camera's and an inference file" << std::endl;
+    return 2;
+  }
+  const char* const scratch = std::getenv("TEST_TMPDIR");
+  const fs::path root =
+      fs::path(scratch && *scratch ? scratch : "/tmp") / ("amd-program-launch-" + std::to_string(getpid()));
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  const fs::path configs = root / "configs", games = root / "games", home = root / "home";
+  const fs::path game = games / "game", state = game / "_hockeymon", settings = state / "config.yaml";
+  for (const fs::path& directory : {configs, state, home})
+    fs::create_directories(directory);
+  fs::copy_file(argv[1], configs / "baseline.yaml");
+  fs::copy_file(argv[2], configs / "ds_hockey_app_config.yaml");
+  fs::copy_file(argv[3], configs / fs::path(argv[3]).filename());
+  fs::copy_file(argv[4], configs / fs::path(argv[4]).filename());
+  const fs::path application = configs / "ds_hockey_app_config.yaml";
+  setenv("HOME", home.c_str(), 1);
+  setenv("HM_CONFIG_ROOT", configs.c_str(), 1);
+  setenv("HM_GAME_DIR", games.c_str(), 1);
+  for (const char* name : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HSTREAM_JOB_MANAGED_RUNTIME"})
+    unsetenv(name);
+
+  // A game no launch has settings for.
+  auto none = amd::ResolveProgramLaunch(Launch("game"));
+  Expect(!none.ok(), "a game without saved settings does not resolve: " + none.status().ToString());
+  Expect(!fs::exists(settings) && !fs::exists(home / ".hstream"), "and nothing was made for it");
+
+  // A calibrated game as the loader's own test makes one: saved cameras, the alignment's files, the maps'
+  // record, a rink mask and the frame it was made from; and a scoreboard that is switched off, as four
+  // corners at nought say.
+  YAML::Node saved = YAML::Load(
+      "game: {videos: {left: [left.mp4], right: [right.mp4]}, stitching: {frame_offsets: {left: 1.25, right: 0}}}\n"
+      "rink: {mask_frame: {selection: '-00:00:01'}, camera: {zoom_in_aggressiveness: 41},"
+      " scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}}\n"
+      "hstream_ui: {stitching_calibration: {status: complete, rink_mask_status: complete, invalidation_id: solve}}\n");
+  for (const auto& name : hm::stitching::required_stitch_artifact_names())
+    std::ofstream(state / name) << "metadata-only fixture";
+  std::ofstream(state / "seam_file.png") << "seam";
+  const fs::path provenance = state / hm::stitching::kStitchCanvasProvenanceArtifact;
+  const auto write_canvas = [&](bool capped) {
+    std::ofstream(provenance)
+        << "version=2\nmax-output-width=" << (capped ? 1024 : 0)
+        << "\nmax-canvas-dimension=0\nsource-canvas-width=2048\nsource-canvas-height=1024\ncanvas-width="
+        << (capped ? 1024 : 2048) << "\ncanvas-height=" << (capped ? 512 : 1024)
+        << "\nmax-output-width-applied=" << capped << "\nmax-canvas-dimension-applied=0\n";
+  };
+  write_canvas(false);
+  const fs::path mask = state / "rink_mask_0.png";
+  std::ofstream(mask) << "a mask";
+  Write(settings, saved);
+  const auto compared =
+      [&](const std::string& what, const std::vector<std::string>& options = {}, const fs::path& overlay = {}) {
+        return Compared("game", application, options, overlay, root, UINTMAX_MAX, what);
+      };
+
+  // An account that has no preferences yet. The start-up's reading makes none; the loader's makes the
+  // first-run file, and the two configurations differ by nothing but what that file holds.
+  {
+    const std::string before = Listing(root);
+    const auto mine = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(mine.ok(), "a calibrated game resolves in an account without preferences: " + mine.status().ToString());
+    Expect(Listing(root) == before && !fs::exists(home / ".hstream"), "and the account still has none");
+    const auto loaders =
+        hm::program::LoadProgramLaunchConfig("game", application, {}, {}, LaunchStages::kProgramOrCalibration);
+    Expect(loaders.ok(), "the loader resolves it too: " + loaders.status().ToString());
+    if (mine.ok() && loaders.ok()) {
+      YAML::Node own = YAML::Clone(mine->configuration.values), theirs = YAML::Clone(loaders->configuration.values);
+      const bool same = YAML::Dump(own) == YAML::Dump(theirs);
+      own.remove("paths");
+      theirs.remove("paths");
+      Expect(
+          YAML::Dump(own) == YAML::Dump(theirs),
+          "the two configurations differ by nothing outside `paths`, which the first-run file names");
+      std::cout << "an account without preferences: the loader's configuration is "
+                << (same ? "the start-up's" : "the start-up's but for `paths`") << std::endl;
+    }
+  }
+
+  // From here the account has preferences, as the loader left or as written here.
+  fs::create_directories(home / ".hstream");
+  YAML::Node user = YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}");
+  Write(home / ".hstream" / "hstream.yaml", user);
+  compared("a calibrated game");
+  const auto plays = compared("a calibrated game, asked again");
+  Expect(!plays, "the one application plays Program of a calibrated game: " + Said(plays));
+
+  // The launch's options and its overlay are layers of the loader's, in the loader's order.
+  const fs::path overlay = root / "run,settings=1.yaml";
+  Write(overlay, YAML::Load("rink: {camera: {zoom_in_aggressiveness: 77}}\nplayback: {start_seconds: 60}\n"));
+  compared("a launch with options", {"hstream_ui.playback_start_time=00:01:02", "video_out.output_width=1920"});
+  compared("a launch with an overlay", {}, overlay);
+  compared(
+      "a launch with both",
+      {"rink.camera.zoom_in_aggressiveness=12", "pipeline.ds-playtracker.private-properties.telemetry-db-dir=/t"},
+      overlay);
+  const auto unread = amd::ResolveProgramLaunch(Launch("game", {}, root / "no-overlay.yaml"));
+  Expect(!unread.ok(), "an overlay that is not there does not resolve: " + unread.status().ToString());
+
+  // What the loader chooses its stages by, each changed alone: the start-up says what the loader does.
+  const auto calibrating = [](const std::string& why) {
+    return "calibrating: the AMD launcher would calibrate game before it plays Program (" + why + ")";
+  };
+  const auto edited = [&](const std::string& what, const std::string& key, const YAML::Node& value) {
+    YAML::Node changed = YAML::Clone(saved);
+    YAML::Node at = changed;
+    size_t begin = 0;
+    for (size_t dot; (dot = key.find('.', begin)) != std::string::npos; begin = dot + 1)
+      at.reset(at[key.substr(begin, dot - begin)]);
+    at[key.substr(begin)] = value;
+    Write(settings, changed);
+    const auto said = compared(what);
+    Write(settings, saved);
+    return said;
+  };
+  Expect(
+      edited("a pending calibration", "hstream_ui.stitching_calibration.status", YAML::Node("pending")) ==
+          calibrating("the calibration is pending"),
+      "a pending calibration is named");
+  for (const char* state_of_mask : {"pending", "omitted"}) {
+    const auto said = edited(
+        std::string("a rink mask that is ") + state_of_mask,
+        "hstream_ui.stitching_calibration.rink_mask_status",
+        YAML::Node(state_of_mask));
+    Expect(said == calibrating(std::string("the rink mask is ") + state_of_mask), "it is named: " + Said(said));
+  }
+  {
+    const auto said = edited("no saved cameras", "game.videos.left", YAML::Node(YAML::NodeType::Null));
+    Expect(said == calibrating("no saved cameras"), "a game without a camera's chapters: " + Said(said));
+  }
+  fs::remove(mask);
+  Expect(compared("no rink mask") == calibrating("no saved rink mask"), "a game without a rink mask is named");
+  std::ofstream(mask) << "a mask";
+  fs::remove(state / "seam_file.png");
+  Expect(
+      compared("no seam") == calibrating("a file of the alignment is missing"),
+      "a game without a file of its alignment is named");
+  std::ofstream(state / "seam_file.png") << "seam";
+  // The maps against the canvas the launch asks for.
+  write_canvas(true);
+  compared("maps capped at a width the launch does not ask for");
+  compared("maps capped at the width the launch asks for", {"stitching.max_output_width=1024"});
+  fs::remove(provenance);
+  Expect(
+      compared("maps without their record") == calibrating("a file of the alignment is missing"),
+      "maps whose record is gone lack a file of the alignment");
+  std::ofstream(provenance) << "not a record\n";
+  {
+    const auto said = compared("maps whose record does not read");
+    Expect(
+        said == std::string("a Program launch the AMD launcher refuses: Invalid canvas provenance format"),
+        "a record of the maps that does not read is the launcher's own refusal: " + Said(said));
+  }
+  write_canvas(false);
+  {
+    const auto said = compared("a narrower canvas asked for", {"stitching.max_output_width=1024"});
+    Expect(said == calibrating("the saved maps are of another canvas width"), "another canvas: " + Said(said));
+  }
+  // The mask against the frame time the launch asks for.
+  compared("the same frame time, written another way", {"stitching.rink_mask_frame_time=-1"});
+  {
+    const auto said = compared("another frame time", {"stitching.rink_mask_frame_time=auto"});
+    Expect(said == calibrating("the saved rink mask is of another frame time"), "another frame time: " + Said(said));
+  }
+  {
+    // A time a worker wrote into the game from the account's own is taken back before the launch's applies.
+    YAML::Node generated = YAML::Clone(saved);
+    generated["stitching"]["rink_mask_frame_time"] = "-00:00:01";
+    generated["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "-00:00:01";
+    Write(settings, generated);
+    compared("a generated frame time under the account's default");
+    user["stitching"]["rink_mask_frame_time"] = "auto";
+    Write(home / ".hstream" / "hstream.yaml", user);
+    const auto said = compared("a generated frame time under an account that asks for another");
+    Expect(
+        said == calibrating("the saved rink mask is of another frame time"),
+        "the account's time counts where the game's was generated: " + Said(said));
+    user.remove("stitching");
+    Write(home / ".hstream" / "hstream.yaml", user);
+    Write(settings, saved);
+  }
+
+  // What the launcher decides after its loader, and what the one application does not do yet.
+  {
+    // A mask saved for the output of another rotation.
+    const auto output =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
+    Expect(output.ok(), "an output's name: " + output.status().ToString());
+    YAML::Node turned = YAML::Clone(saved);
+    turned["rink"]["stitched_output_generation"] = output.ok() ? *output : std::string();
+    Write(settings, turned);
+    compared("a saved output of the launch's rotation");
+    const auto same = amd::ResolveProgramLaunch(Launch("game"));
+    const auto said_same = same.ok() ? amd::ProgramLaunchNotPlayed(*same) : std::optional<std::string>("unresolved");
+    const auto other = amd::ResolveProgramLaunch(Launch("game", {"stitching.post_stitch_rotate_degrees=5"}));
+    const auto said_other = other.ok() ? amd::ProgramLaunchNotPlayed(*other) : std::optional<std::string>("unresolved");
+    Expect(
+        said_same == plays &&
+            said_other == calibrating("the saved rink mask is of another rotation of the stitched output"),
+        "a mask of another rotation is named: " + Said(said_same) + " | " + Said(said_other));
+    Write(settings, saved);
+  }
+  const auto said_of = [&](const std::vector<std::string>& options) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch) : std::optional<std::string>(launch.status().ToString());
+  };
+  for (const char* mode : {"tracks", "detections"}) {
+    const auto said = said_of({std::string("telemetry.reuse.mode=") + mode});
+    Expect(
+        said == std::string("replaying a recording's detections or tracks"),
+        std::string("a launch that replays a recording's ") + mode + " is named: " + Said(said));
+  }
+  {
+    const auto said = said_of({"pipeline.player-analytics.pose.enable=1"});
+    Expect(
+        said ==
+            std::string(
+                "what the AMD launcher's admission refuses: AMD Program does not yet support player "
+                "analytics; disable pipeline.player-analytics.pose.enable"),
+        "what the launcher's admission refuses is refused in its words: " + Said(said));
+  }
+  {
+    // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
+    // plays it, on the graph that has the selector; the one application has none yet.
+    YAML::Node unselected = YAML::Clone(saved);
+    unselected["rink"]["scoreboard"].remove("perspective_polygon");
+    Write(settings, unselected);
+    const auto said = compared("a scoreboard without corners");
+    Expect(
+        said ==
+            std::string(
+                "selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has "
+                "no saved corners"),
+        "a launch that needs the scoreboard's selector is named: " + Said(said));
+    Write(settings, saved);
+  }
+  // Settings that do not read.
+  {
+    std::ofstream(settings) << "not: [a, map";
+    const auto broken = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(!broken.ok(), "settings that are no YAML do not resolve: " + broken.status().ToString());
+    std::ofstream(settings) << "- a\n- sequence\n";
+    const auto sequence = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(
+        absl::IsInvalidArgument(sequence.status()) &&
+            sequence.status().message() == "Saved game configuration must be a map",
+        "settings that are no map: " + sequence.status().ToString());
+    Write(settings, saved);
+  }
+
+  fs::remove_all(root, ignored);
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures == 0 ? 0 : 1;
+}

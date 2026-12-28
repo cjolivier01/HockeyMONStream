@@ -1,0 +1,56 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
+#include "yaml-cpp/yaml.h"
+
+// What the AMD start-up reads of a Program launch before the application claims its game: the launch as
+// the AMD launcher would resolve it, read without writing anything.
+//
+// The launcher's own loader (program/ProgramLaunchConfig.h) is not read-only: it makes the account's first
+// preferences, takes the game's configuration lock, which leaves a lock's file in a game that had none,
+// and repairs and publishes the game's settings where a frame selection needs it. A launch that is refused
+// must leave its game and its account as they were, so the start-up resolves with the loader's own public
+// pieces instead, in the loader's order: the baseline, the account's settings as they stand, the game's
+// settings read once and bounded with no lock, the structural file, the launch's options and its overlay,
+// through hm::config::ResolveProgramConfiguration. For a game the launcher would play, the configuration
+// is the one the loader resolves; amd_program_launch_test holds that on a copy of a game. One difference:
+// in an account that has no preferences yet the loader's has the first-run file's `paths.output-root`,
+// which nothing asked here reads.
+//
+// The reading says whether the one application plays the launch: Program of a saved, calibrated game,
+// into the launcher's shared graph's stages. What would make the launcher calibrate first (a game with no
+// rink mask, maps of another canvas, a mask of another time or of another rotation) is refused by name:
+// the one application for AMD does not calibrate yet, and the application's configurator would drop a
+// saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
+// admission refuses, and one that needs the scoreboard's selector.
+// docs/gpu-backend-one-application-plan.md, unit 25.
+namespace hm::application::amd {
+
+// A Program launch as the start-up resolved it.
+struct ProgramLaunch {
+  // The game's directory, as the application will name it.
+  std::filesystem::path game;
+  // The game's saved settings as they were read.
+  YAML::Node saved;
+  // What the launcher's loader resolves for the launch.
+  hm::config::ProgramConfiguration configuration;
+};
+
+// Resolves a Program launch of the launcher's reading of the command line, writing nothing. An error
+// where a layer cannot be read or the layers do not resolve, in the loader's words where it has them.
+absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelineOptions& options);
+
+// Why the one application does not play a resolved Program launch, as the words of a refusal; nothing
+// where it plays it. "calibrating: ..." where the launcher would calibrate first, with the reason; "a
+// Program launch the AMD launcher refuses: ..." with the launcher's own words where the launcher would end
+// the launch (a record of the maps that does not read, a rotation its settings do not resolve); the
+// admission's sentence; a replay; the scoreboard's selector.
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
+
+} // namespace hm::application::amd

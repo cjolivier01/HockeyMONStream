@@ -1316,8 +1316,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            with({"--output-label=-x", "--label=-f"})})
     opened(line, "opened: " + asked(line));
 
-  // The same game, and a line that is no such playback: refused as a launch.
-  refused({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"}, "Program");
+  // Program of the same game (unit 25): the start-up reads the launch as the AMD launcher would resolve it,
+  // and the launcher would make the game's rink mask first.
+  {
+    std::optional<int> finished;
+    const std::string said = Says("Program", [&] {
+      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"});
+    });
+    Expect(finished && *finished == 78, "Program: refused with 78");
+    Expect(
+        said ==
+            Refusal(
+                "hm::application::StartUp",
+                "calibrating: the AMD launcher would calibrate saved before it plays Program (no saved rink mask)"),
+        "Program of a game that has no rink mask is refused for the calibration: " + said);
+  }
+  // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");

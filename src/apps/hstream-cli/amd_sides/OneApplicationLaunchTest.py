@@ -136,12 +136,31 @@ PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks
                     "--time-limit": True, "--clip-end-time": True, "--options": True, "--settings-overlay": True,
                     "--output-label": True, "--label": True, "--stitching-calibration-only": False}
 PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit"}
+# Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
+# that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
+PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
+PROGRAM_SETTINGS = (COMPLETE_SETTINGS +
+                    "    rink_mask_status: complete\n"
+                    "rink:\n"
+                    "  mask_frame: {selection: '-00:00:01'}\n")
+CANVAS = ("version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+          "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+          "max-canvas-dimension-applied=0\n")
 
 
 def complete_game(settings=COMPLETE_SETTINGS, without=()):
     files = {"_hockeymon/" + name: "alignment\n" for name in ALIGNMENT if name not in without}
     if settings is not None:
         files["_hockeymon/config.yaml"] = settings
+    return files
+
+
+def program_game(settings=PROGRAM_SETTINGS, without=(), canvas=CANVAS):
+    files = complete_game(settings, without)
+    if "rink_mask_0.png" not in without:
+        files["_hockeymon/rink_mask_0.png"] = "a mask\n"
+    if "stitching_canvas_provenance" not in without:
+        files["_hockeymon/stitching_canvas_provenance"] = canvas
     return files
 
 
@@ -462,9 +481,9 @@ def main():
     # The launches above name a registry for GStreamer. Where none is named the runtime's selection makes
     # the directory of the one it selects, under the home, as in the AMD launcher: that is what a refused
     # launch leaves there, and all it leaves.
-    run = launch("-g", "game", "--enable-sinks=FAKE", GST_REGISTRY_1_0=None)
+    run = launch("-g", "game", "--enable-sinks=RENDER", GST_REGISTRY_1_0=None)
     expect((run.status, run.out, run.notes, run.diagnostics) == (78, "", [], 0) and
-           run.err == refusal("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") and
+           run.err == refusal("hm::application::StartUp", "starting a launch: -g game --enable-sinks=RENDER") and
            run.made == ["home/.hstream", "home/.hstream/gstreamer-1.0"],
            f"a refused launch with no registry named leaves the registry's directory alone: {run.status} "
            f"{run.err!r} {run.made}")
@@ -602,8 +621,7 @@ def main():
     complete = complete_game()
 
     # A game that is complete, and a line that is not the playback: refused as a launch, the game as it was.
-    for words in (["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"],
-                  ["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
+    for words in (["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
@@ -715,6 +733,73 @@ def main():
     # The game's root is the application's: a complete game under the home is not the game of a launch
     # whose root is elsewhere.
     uncalibrated(complete, "no saved settings", "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
+
+    # Unit 25: Program into the sink that discards. The start-up reads the launch as the AMD launcher
+    # would resolve it and writes nothing while it does: every case below is refused before the game is
+    # claimed, and the whole tree of the launch (the game, the home, the settings, the state, the cache)
+    # is as it was, by every file's bytes and time. No preferences are made for the account, no lock's
+    # file in the game, nothing is published.
+    def program_refused(arguments, words, name, game, **more):
+        run = launch(*PROGRAM, *arguments, game=game, **more)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    def calibrating(why):
+        return f"calibrating: the AMD launcher would calibrate game before it plays Program ({why})"
+
+    def program_settings(old, new):
+        expect(old in PROGRAM_SETTINGS, f"the test's Program settings have {old!r}")
+        return PROGRAM_SETTINGS.replace(old, new)
+
+    program = program_game()
+    # The saved calibration first, as for the stitched playback.
+    program_refused([], "calibrating: the saved stitching calibration of game is not complete (no saved settings)",
+                    "Program of no game", False)
+    program_refused([], "calibrating: the saved stitching calibration of game is not complete (status pending)",
+                    "Program of a pending calibration",
+                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
+    # What the launcher would calibrate first.
+    program_refused([], calibrating("no saved rink mask"), "Program without a rink mask", complete)
+    program_refused([], calibrating("no saved rink mask"), "Program without the mask's file",
+                    program_game(without=("rink_mask_0.png",)))
+    for state in ("pending", "omitted"):
+        program_refused([], calibrating(f"the rink mask is {state}"), f"Program with a mask that is {state}",
+                        program_game(program_settings("rink_mask_status: complete", f"rink_mask_status: {state}")))
+    program_refused(["--options=stitching.max_output_width=1024"],
+                    calibrating("the saved maps are of another canvas width"), "Program at another canvas width",
+                    program)
+    program_refused(["--options=stitching.rink_mask_frame_time=auto"],
+                    calibrating("the saved rink mask is of another frame time"), "Program with a mask of another time",
+                    program)
+    # A launch the launcher would play, which the one application does not yet: the whole reading ran.
+    selector = ("selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has no saved "
+                "corners")
+    program_refused([], selector, "Program that needs the scoreboard's selector", program)
+    program_refused(["--start-time=60", "-t", "60", "--label=x", "--options=rink.camera.zoom_in_aggressiveness=40"],
+                    selector, "the same with a window, a label and an option", program)
+    switched_off = program_game(
+        PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n")
+    program_refused(["--options=telemetry.reuse.mode=tracks"], "replaying a recording's detections or tracks",
+                    "Program that replays a recording's tracks", switched_off)
+    program_refused(["--options=pipeline.player-analytics.pose.enable=1"],
+                    "what the AMD launcher's admission refuses: AMD Program does not yet support player analytics; "
+                    "disable pipeline.player-analytics.pose.enable", "Program with player analytics", switched_off)
+    run = launch(*PROGRAM, "--settings-overlay=" + os.path.join(root, "no-overlay.yaml"), game=switched_off)
+    expect(run.status == 78 and run.out == "" and run.made == [] and
+           run.err.startswith("The AMD application does not yet support a Program launch whose settings do not "
+                              "resolve: ") and run.err.endswith(" (hm::application::StartUp)\n"),
+           f"Program with an overlay that is not there: {run.status} {run.err!r} {run.made}")
+    # A line that is not Program's, on a game Program would be read for: refused as a launch.
+    for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c", "x.yaml"], [*PROGRAM, "--render-realtime"],
+                  [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
+                  ["-g", "game", "--enable-sinks=FAKE,RENDER"], ["-g", "game", "--enable-sinks=ENCODE_FILE"],
+                  ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
+        refused_at_the_start(words, game=switched_off)
+    refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
