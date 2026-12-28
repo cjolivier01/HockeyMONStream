@@ -1,4 +1,5 @@
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <locale>
 #include <sstream>
 #include <string_view>
-#include <thread>
 
 #include <fcntl.h>
 #include <openssl/evp.h>
@@ -259,17 +259,20 @@ absl::StatusOr<std::vector<cv::Vec3d>> RinkProjectionRays(
 }
 
 namespace {
+// `asking` is for the load's lock requests, which are made without waiting: each one that is refused because its
+// lock is held is made again as it says. The advisory snapshot asks once.
 absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> loadPlaybackRinkMap(
     const std::filesystem::path& directory,
     const std::function<bool()>& cancelled,
-    bool* snapshot_recovery_required) {
+    bool* snapshot_recovery_required,
+    hm::game_operation::Asking* asking = nullptr) {
   auto result = std::make_shared<PlaybackRinkMap>();
   RinkMapDocument document;
   std::string pto;
   MappingCanvasPlacement canvas;
   {
     auto lock = snapshot_recovery_required ? try_lock_canvas_constraint_snapshot(directory, snapshot_recovery_required)
-                                           : try_lock_canvas_constraint_artifacts(directory);
+                                           : try_lock_canvas_constraint_artifacts(directory, asking);
     if (!lock.ok())
       return lock.status();
     if (!*lock) {
@@ -281,7 +284,7 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> loadPlaybackRinkMap(
     // The advisory snapshot already holds config and rink locks.
     std::unique_ptr<GameConfigTransactionLock> config_lock;
     if (!snapshot_recovery_required) {
-      auto config = GameConfigTransactionLock::TryAcquire(directory);
+      auto config = GameConfigTransactionLock::TryAcquire(directory, asking);
       if (!config.ok())
         return config.status();
       config_lock = std::move(*config);
@@ -396,17 +399,13 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMapWhenFr
     const std::filesystem::path& directory,
     std::chrono::milliseconds patience,
     const std::function<bool()>& cancelled) {
-  const auto give_up = std::chrono::steady_clock::now() + patience;
-  while (true) {
-    auto map = loadPlaybackRinkMap(directory, cancelled, nullptr);
-    // Every "unavailable" of the load is a lock that somebody else holds now: the game's admission, the game's
-    // configuration, the rink transactions or the calibration's artifacts. Each is asked for before the map is
-    // read, so asking again costs a few file calls.
-    if (map.ok() || !absl::IsUnavailable(map.status()) || (cancelled && cancelled()) ||
-        std::chrono::steady_clock::now() >= give_up)
-      return map;
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
+  // The load is made once. Each of its lock requests that somebody else's hold refuses (the calibration's
+  // artifacts, the game's admission, the game's configuration, the rink transactions) is asked again at the lock
+  // itself, so that it waits for a holder that comes and goes instead of beginning the load again: the load is
+  // some three dozen file calls, and where each takes long, few whole loads fit into any patience while a holder
+  // that returns every 0.4 s can refuse each of them. `patience` is the time spent refused, over all the requests.
+  hm::game_operation::Asking asking{patience, cancelled};
+  return loadPlaybackRinkMap(directory, cancelled, nullptr, &asking);
 }
 
 absl::Status InspectPlaybackRinkMap(

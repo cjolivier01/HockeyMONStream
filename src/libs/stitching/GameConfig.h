@@ -21,6 +21,10 @@
 #include "hstream/src/libs/stitching/InputLens.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
+namespace hm::game_operation {
+struct Asking;
+}
+
 namespace hm::stitching {
 
 struct StitchCameraConfiguration {
@@ -326,10 +330,12 @@ class GameConfigLock final {
 
   static absl::StatusOr<std::unique_ptr<GameConfigLock>> Acquire(const std::filesystem::path& game_dir);
 
-  // Returns Unavailable instead of waiting when another config transaction is active.
+  // Returns Unavailable instead of waiting when another config transaction is active. With `asking`, a request that
+  // is refused because its lock is held, the game's admission or the configuration's, is made again as it says.
   static absl::StatusOr<std::unique_ptr<GameConfigLock>> TryAcquire(
       const std::filesystem::path& game_dir,
-      bool advisory_read = false);
+      bool advisory_read = false,
+      hm::game_operation::Asking* asking = nullptr);
 
  private:
   friend class GameConfigTransactionLock;
@@ -355,8 +361,12 @@ class GameConfigTransactionLock final {
   absl::Status RequireActiveOperation(const std::string& token) const;
 
   // Returns Unavailable instead of waiting when either publication lock is
-  // active. Interrupted rink transactions are recovered before success.
-  static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> TryAcquire(const std::filesystem::path& game_dir);
+  // active. Interrupted rink transactions are recovered before success. With
+  // `asking`, each of its three requests that is refused because its lock is
+  // held is made again as it says.
+  static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> TryAcquire(
+      const std::filesystem::path& game_dir,
+      hm::game_operation::Asking* asking = nullptr);
 
   // Optional readers acquire the same locks without recovering journals. Returns
   // Unavailable when a writer or possible interrupted transaction owns the state.

@@ -19,6 +19,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #include "hstream/src/libs/common/GameStorage.h"
@@ -194,15 +195,37 @@ absl::StatusOr<bool> Lock::LockedOn(int descriptor) const {
   return held.st_dev == other.st_dev && held.st_ino == other.st_ino;
 }
 
-absl::StatusOr<std::unique_ptr<Lock>> Lock::Acquire(const std::filesystem::path& game, bool wait) {
-  return AcquireWithFlags(game, LOCK_EX | (wait ? 0 : LOCK_NB));
+bool AskAgain(Asking* asking, std::chrono::steady_clock::time_point* since) {
+  if (!asking)
+    return false;
+  const auto spend = [asking, since] {
+    const auto now = std::chrono::steady_clock::now();
+    asking->refused += now - *since;
+    *since = now;
+  };
+  spend();
+  if ((asking->cancelled && asking->cancelled()) || asking->refused >= asking->patience)
+    return false;
+  // Short against a look at the game's operation record, which holds the
+  // shared admission for a millisecond on a local disk and for a tenth of a
+  // second on a slow file server, and long enough not to load that server.
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  spend();
+  return true;
+}
+
+absl::StatusOr<std::unique_ptr<Lock>> Lock::Acquire(const std::filesystem::path& game, bool wait, Asking* asking) {
+  return AcquireWithFlags(game, LOCK_EX | (wait ? 0 : LOCK_NB), wait ? nullptr : asking);
 }
 
 absl::StatusOr<std::unique_ptr<const Lock>> Lock::TryAcquireRead(const std::filesystem::path& game) {
   return AcquireWithFlags(game, LOCK_SH | LOCK_NB);
 }
 
-absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(const std::filesystem::path& game, int flock_flags) {
+absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(
+    const std::filesystem::path& game,
+    int flock_flags,
+    Asking* asking) {
   auto status = game_storage::EnsureStateDirectory(game);
   if (!status.ok())
     return status;
@@ -217,14 +240,21 @@ absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(const std::filesyst
     return error;
   }
   auto lock = std::unique_ptr<Lock>(new Lock(directory, descriptor));
+  auto asked = std::chrono::steady_clock::now();
   struct stat metadata{};
   if (::fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode))
     return absl::FailedPreconditionError("Game admission lock is not a regular file");
   while (::flock(descriptor, flock_flags) != 0) {
     if (errno == EINTR)
       continue;
-    if (errno == EWOULDBLOCK || errno == EAGAIN)
+    if (errno == EWOULDBLOCK || errno == EAGAIN) {
+      // Asked again here, the request waits for a holder that comes and goes,
+      // as a look at the operation record does, without anything before it
+      // being done again.
+      if (AskAgain(asking, &asked))
+        continue;
       return absl::UnavailableError("Game admission is busy");
+    }
     return io("Cannot lock game admission");
   }
   return lock;
@@ -545,8 +575,8 @@ absl::Status Lock::Recover(const std::string& token, uint64_t revision, bool for
   return Release(token, revision, true);
 }
 
-absl::StatusOr<std::unique_ptr<Lock>> Mutation(const std::filesystem::path& game, bool wait) {
-  auto lock = Lock::Acquire(game, wait);
+absl::StatusOr<std::unique_ptr<Lock>> Mutation(const std::filesystem::path& game, bool wait, Asking* asking) {
+  auto lock = Lock::Acquire(game, wait, asking);
   if (!lock.ok())
     return lock.status();
   const auto allowed = (*lock)->Authorize(Authorization(game));
