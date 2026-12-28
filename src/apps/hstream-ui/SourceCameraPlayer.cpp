@@ -593,8 +593,8 @@ SourceCameraPlayer::Status SourceCameraPlayer::Poll() {
     if (item.track.codec == media::VideoCodec::kHevc) {
       // The probe stops the positioning seek's pictures, so a short rest of the
       // chapter runs out at once and its end of stream can stand in the PAUSED
-      // renderer before this line, holding the decoder's pad. Release the
-      // renderer first; the seek below sends the flush-stop that reopens it.
+      // renderer before this line, holding the decoder's pad. The restart keeps
+      // the renderer flushing while the decoder changes state.
       if (!RestartSourceCameraDecoder(s.decoder, s.sink)) {
         s.fail("Could not restart the camera decoder after seeking.");
         return s.status;
