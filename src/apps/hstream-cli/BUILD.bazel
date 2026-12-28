@@ -613,6 +613,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/PanoramaCopy.h",
     "amd_sides/WaitReasons.h",
     "amd_sides/RunPause.h",
+    "amd_sides/PreviewSettings.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -2991,4 +2992,22 @@ cc_test(
         "//src/libs/media:test_mp4",
     ], testonly = True),
     tags = ["manual", "local", "nvidia-only", "requires-gpu"],
+)
+
+# The preview of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 28). Its sources
+# are sides like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here.
+
+# What the preview of an AMD launch is made with: the channels' names, what the environment asks, the rink
+# map's choice, the document's part of a launch with the shipped baseline's, each channel's output settings
+# with their sizes and waits, the window a channel is given, and each refusal's words. No GPU.
+cc_test(
+    name = "amd_preview_settings_test",
+    size = "small",
+    srcs = ["amd_sides/PreviewSettingsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
