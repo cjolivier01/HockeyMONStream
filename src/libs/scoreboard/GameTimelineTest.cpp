@@ -253,6 +253,17 @@ void RecordsAndWrites() {
   Check(!ReadTimeline(path, 16).ok(), "refuses a file over its limit");
   Check(!ReadTimeline(path + ".absent", 16).ok(), "refuses a missing file");
 
+  TimelineRecorder editable(1 << 20, true);
+  Check(
+      editable.Append(reading("first", "{}")).ok() && editable.Append(reading("second", "{}")).ok(),
+      "An edited run refused the replacement layout");
+  const auto edited = (directory / "edited.jsonl").string();
+  const auto count = editable.Write(edited, {"game", 0});
+  const auto mixed = ReadTimeline(edited, 1 << 20);
+  Check(
+      count.ok() && *count == 2 && mixed.ok() && mixed->layout.empty(),
+      "Could not read back a run that switched layouts");
+
   // A recorder at its limit drops and counts.
   std::istringstream again(board.text);
   std::string first;

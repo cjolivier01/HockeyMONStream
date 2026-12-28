@@ -50,8 +50,8 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
     }
     scoreboard_camera_config_ = std::move(*config);
     layout_camera_failed_ = false;
-    if (scoreboard_reader_)
-      scoreboard_reader_->Reset();
+    if (scoreboard_observer_)
+      scoreboard_observer_->Reset();
     scoreboard_camera_enabled_.store(scoreboard_camera_config_.has_value(), std::memory_order_release);
     scoreboard_camera_stopping_.store(false, std::memory_order_release);
     scoreboard_camera_plan_.reset();
@@ -88,8 +88,8 @@ absl::Status PlayCropperPriv::SetScoreboardCameraTimeline(const std::string& val
     scoreboard_camera_session_.reset();
   }
   scoreboard_camera_stopping_.store(false, std::memory_order_release);
-  if (scoreboard_reader_)
-    scoreboard_reader_->Reset();
+  if (scoreboard_observer_)
+    scoreboard_observer_->Reset();
   scoreboard_source_segment_clock_ = segment_clock;
   scoreboard_camera_origin_frame_ = origin;
   scoreboard_camera_fps_n_ = numerator;
@@ -211,8 +211,8 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
       layout_frame_->Reset(
           "The scoreboard camera has not reached its configured start.",
           scoreboard::PausedLayoutFrame::Unavailable::kCameraWait);
-    if (scoreboard_reader_)
-      scoreboard_reader_->Reset();
+    if (scoreboard_observer_)
+      scoreboard_observer_->Reset();
     return absl::OkStatus();
   }
   std::shared_ptr<scoreboard::CameraSession> session;
@@ -243,9 +243,14 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
         frame->buf_pts);
   // Continue draining the bounded live queue while hidden. A later Show uses
   // the same camera clock and cannot start a connection behind the game frame.
-  if (scoreboard_reader_ && !scoreboard_selection_cancelled_)
-    HM_RETURN_IF_ERROR(
-        ObserveScoreboard(*image, scoreboard_camera_config_->decoder.region.polygon, overlay_time, stream));
+  if (scoreboard_observer_ && !scoreboard_selection_cancelled_)
+    HM_RETURN_IF_ERROR(scoreboard_observer_->Observe(
+        *image,
+        scoreboard_camera_config_->decoder.region.polygon,
+        scoreboard_flip_,
+        overlay_time,
+        stream,
+        GST_ELEMENT_CAST(m_element)));
   if (!ShowRealScoreboard())
     return absl::OkStatus();
   const auto position = scoreboard_frame_position_;

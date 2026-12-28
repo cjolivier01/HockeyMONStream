@@ -105,6 +105,12 @@ class Configurator {
       bool clean_only = false);
   virtual ~Configurator();
   absl::StatusOr<YAML::Node> load_config();
+  // Where the application's YAML is, which is one of the places a game's file reference is looked for. A
+  // launch says it before configure(), so that load_config() asks for a game's play-tracker file where the
+  // launch later looks for it.
+  void set_application_config_directory(const std::filesystem::path& directory) {
+    application_config_directory_ = directory;
+  }
 
   virtual absl::Status configure();
 
@@ -204,7 +210,10 @@ class Configurator {
   // panorama and not from a camera of its own. The launch gives such a stitcher the corners the
   // play cropper starts with. Corners selected during the run are for the application to give it.
   bool stitcher_leaves_scoreboard_untoned() const {
-    return stitcher_leaves_scoreboard_untoned_;
+    return scoreboard_readings_enabled_ && stitcher_leaves_scoreboard_untoned_;
+  }
+  void enable_edited_scoreboard_readings() {
+    scoreboard_readings_enabled_ = true;
   }
   // rink.scoreboard.readings.record in a launch of a game that reads a board: the directory the run writes its
   // scoreboard timeline in, the managed run's or the game's working output, and the most it keeps of readings.
@@ -342,6 +351,7 @@ class Configurator {
   const bool clean_only_;
   const std::string game_id_;
   const std::string config_root_dir_;
+  std::filesystem::path application_config_directory_;
   const int override_gpu_id_;
 
   // The fully-realzied merged config

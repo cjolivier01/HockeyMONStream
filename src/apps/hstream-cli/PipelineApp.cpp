@@ -1766,8 +1766,8 @@ absl::Status PipelineApplication::configureInstances(
     }
     // One recorder for the run: a calibration's restart and a seek build the graph again and keep it.
     if (!app_ctx->configurator().scoreboard_timeline_directory().empty() && !scoreboard_timeline_) {
-      scoreboard_timeline_ =
-          std::make_unique<hm::scoreboard::TimelineRecorder>(app_ctx->configurator().scoreboard_timeline_bytes());
+      scoreboard_timeline_ = std::make_unique<hm::scoreboard::TimelineRecorder>(
+          app_ctx->configurator().scoreboard_timeline_bytes(), hm::scoreboard::PausedLayoutFrame::Requested());
       scoreboard_timeline_directory_ = app_ctx->configurator().scoreboard_timeline_directory();
       scoreboard_timeline_game_id_ = app_ctx->configurator().game_id();
     }
@@ -6517,6 +6517,14 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
         const auto context = paused.lock();
         if (!context || !context->pipeline.pipeline)
           continue;
+        if (const auto owner = hm::scoreboard::PausedLayoutFrame::From(
+                context->pipeline.common_elements.hmplaycropper_bin.playcropper)) {
+          const auto corners = owner->BeforeResume(generation);
+          if (!corners.empty() && !context->configurator().stitcher_leaves_scoreboard_untoned()) {
+            context->configurator().enable_edited_scoreboard_readings();
+            give_stitcher_scoreboard_corners(context.get(), corners, true);
+          }
+        }
         if (!resume_pipeline(context.get())) {
           g_printerr("runtime process resume failed: paced pipeline did not restart\n");
           return false;
@@ -7966,25 +7974,7 @@ void PipelineApplication::remember_scoreboard_selection(
   // stitcher that tones the panorama is given them, as a launch gives it corners that were saved
   // before the run. The checks above are on the frame the corners were selected on: its stitched
   // output is the saved one, and its authorization is still the stitcher's.
-  if (give_stitcher_scoreboard_corners(app_ctx, polygon)) {
-    // The stitcher leaves the corners its epoch carries untoned before the ones it is given. An
-    // epoch a live rotation gave carries its own, none for a turned output, so corners chosen on
-    // that output would be read from a toned board until a rebuild replayed the epoch rewritten
-    // above. The running stitcher is given that epoch now. It leaves the corners untoned from its
-    // next frame, its frames name them, and the cropper takes them once more at the first such
-    // frame. The rotation and the authorization are the ones the stitcher has, so it makes no mask.
-    if (const auto chosen = hm::stitching::live_output_epoch_with_chosen_scoreboard(*current_epoch, polygon)) {
-      GstElement* const stitcher = app_ctx->pipeline.hmstitcher_bin.elem_hmstitcher;
-      const std::string value = hm::stitching::serialize_live_output_epoch(*chosen);
-      g_object_set(G_OBJECT(stitcher), "stitched-output-epoch", value.c_str(), nullptr);
-      gboolean accepted = FALSE;
-      g_object_get(G_OBJECT(stitcher), "last-property-set-ok", &accepted, nullptr);
-      if (accepted)
-        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", polygon);
-      else
-        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", value.c_str());
-    }
-  }
+  give_stitcher_scoreboard_corners(app_ctx, polygon, true);
   g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
 }
 
@@ -8010,7 +8000,10 @@ void PipelineApplication::record_epoch_scoreboard_corners(AppCtx* app_ctx, const
     record("hmstitcher0", "scoreboard-ungraded-polygon");
 }
 
-bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners) {
+bool PipelineApplication::give_stitcher_scoreboard_corners(
+    AppCtx* app_ctx,
+    const std::string& corners,
+    bool update_epoch) {
   static constexpr char kElement[] = "hmstitcher0";
   static constexpr char kProperty[] = "scoreboard-ungraded-polygon";
   // The configurator decides which stitchers leave the board untoned, for the launch and for this.
@@ -8031,6 +8024,26 @@ bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, cons
     if (!accepted) {
       g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners.c_str());
       return false;
+    }
+    if (update_epoch) {
+      // A live rotation carries its own corners and takes precedence over the
+      // property. Update that epoch when the corners came from its own frame.
+      gchar* text = nullptr;
+      g_object_get(stitcher, "stitched-output-epoch", &text, nullptr);
+      const auto epoch = hm::stitching::parse_live_output_epoch(text ? text : "");
+      g_free(text);
+      if (epoch.ok()) {
+        if (const auto chosen = hm::stitching::live_output_epoch_with_chosen_scoreboard(*epoch, corners)) {
+          const auto value = hm::stitching::serialize_live_output_epoch(*chosen);
+          g_object_set(stitcher, "stitched-output-epoch", value.c_str(), nullptr);
+          g_object_get(stitcher, "last-property-set-ok", &accepted, nullptr);
+          if (accepted)
+            g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners.c_str());
+          else
+            g_printerr(
+                "The stitcher refused its output epoch with the selected scoreboard corners: %s\n", value.c_str());
+        }
+      }
     }
   }
   // Recorded as the cropper's own polygon is, so that the stitcher a seek rebuilds is given them.

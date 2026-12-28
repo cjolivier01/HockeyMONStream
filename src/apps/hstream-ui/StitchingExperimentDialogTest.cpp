@@ -4667,10 +4667,9 @@ void exercise_line_command_stop(const QString& game, const QString& root) {
 
 // A stop written while a preview's runner is still starting is not lost: it waits in the runner's
 // standard input until the runner reads its commands. This runner sleeps before it reads. The dialog
-// asks for a runner to be killed three seconds after Stop, and the process guard acts on that within
-// its poll interval of one second. So a runner that starts for a second and a half ends by the
-// command, and one that starts for eight has been killed, four seconds earlier, before it read
-// anything.
+// asks for a runner to be killed three seconds after Stop, and the process guard, which the request
+// wakes, acts on that at once. So a runner that starts for a second and a half ends by the command,
+// and one that starts for eight has been killed, five seconds earlier, before it read anything.
 void exercise_starting_runner_stop(const QString& game, const QString& root) {
   const QString started = root + "/starting-runner-started";
   const QString ended = root + "/starting-runner-ended";

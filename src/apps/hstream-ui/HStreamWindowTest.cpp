@@ -9,9 +9,7 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
-#ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/recording/Database.h"
-#endif
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -909,8 +907,12 @@ for line in sys.stdin:
     window->active_run_game_id_ = prior_game;
     return prepared;
   }
-  static bool savePreset(HStreamWindow* window, bool require_rink_framing_ready = false, QString* error = nullptr) {
-    return window->savePreset(require_rink_framing_ready, error);
+  static bool savePreset(
+      HStreamWindow* window,
+      bool require_rink_framing_ready = false,
+      QString* error = nullptr,
+      bool validate_telemetry = false) {
+    return window->savePreset(require_rink_framing_ready, error, /*initialize_only=*/false, validate_telemetry);
   }
   static QCheckBox* useRinkMapCheck(HStreamWindow* window, RinkFramingControls::MapCheck check) {
     delete window->rink_framing_controls_;
@@ -11453,6 +11455,120 @@ bool test_planned_camera_after_an_unconfirmed_save() {
   return true;
 }
 
+bool test_latest_recording_validation() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_edit = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* action = require_child<QAction>(&window, "saveJobScriptAction");
+  if (!game_edit || !create || !mode || !source || !action)
+    return false;
+  game_edit->setText("ui-latest-recording");
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  const QString game = game_edit->text().trimmed();
+  const QString path = QDir(window.gameDirectoryText()).filePath(game + "_telemetry-1.db");
+  const auto publish = [&](const QString& run_id) {
+    QFile::remove(path);
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      throw std::runtime_error("Cannot create Latest recording fixture");
+    empty.close();
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement insert(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES(?,?,?,?,?,?,1)");
+    insert.Bind(1, run_id.toStdString());
+    insert.Bind(2, game.toStdString());
+    insert.Bind(3, "2026-12-27T00:00:00Z");
+    insert.Bind(4, "hstream");
+    insert.Bind(5, "{}");
+    insert.Bind(6, "{}");
+    insert.Execute();
+  };
+  QString refusal;
+  bool file_dialog_shown = false;
+  QTimer dialogs;
+  QObject::connect(&dialogs, &QTimer::timeout, [&] {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+      refusal += message->text();
+      message->accept();
+    } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+      file_dialog_shown = true;
+      file->reject();
+    } else if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+      file_dialog_shown = true;
+      input->reject();
+    }
+  });
+  source->setCurrentIndex(source->findData("tracks"));
+  dialogs.start(20);
+  for (const QString& rejected : {QString("not-a-uuid"), QString("00000000-0000-0000-0000-000000000000")}) {
+    publish(rejected);
+    const int launches = window.logText().count("pipeline started pid=");
+    activate(require_child<QPushButton>(&window, "startPipelineButton"));
+    if (!expect(
+            window.logText().contains("Recorded run must be a UUID") &&
+                window.logText().count("pipeline started pid=") == launches && window.pipelineStateText() == "STOPPED",
+            "Play must reject the final malformed or nil Latest run identity"))
+      return false;
+    refusal.clear();
+    file_dialog_shown = false;
+    action->trigger();
+    if (!expect(
+            refusal.contains("Recorded run must be a UUID") && !file_dialog_shown,
+            "Job export must reject an invalid Latest candidate before asking for a destination"))
+      return false;
+    QString error;
+    if (!expect(
+            !HStreamWindowTestAccess::savePreset(&window, false, &error, true) &&
+                error.contains("Recorded run must be a UUID"),
+            "The export's preset save must reject the same final recording identity"))
+      return false;
+  }
+  const QString valid = "11111111-1111-4111-8111-111111111111";
+  publish(valid);
+  auto* start = require_child<QPushButton>(&window, "startPipelineButton");
+  await_admission_poll(start);
+  const int launches = window.logText().count("pipeline started pid=");
+  QTimer::singleShot(0, &window, [&] { publish("not-a-uuid"); });
+  start->click();
+  QApplication::processEvents();
+  auto* calibration = window.findChild<QDialog*>("stitchCalibrationDialog");
+  auto* headline = calibration ? calibration->findChild<QLabel*>("stitchCalibrationHeadline") : nullptr;
+  if (!expect(
+          window.logText().contains("Recorded run must be a UUID") &&
+              window.logText().count("pipeline started pid=") == launches &&
+              !HStreamWindowTestAccess::calibrationPending(&window) && calibration && calibration->isVisible() &&
+              headline && headline->text() == "Stitching calibration failed",
+          "A Latest replaced between Play's checks must leave a dismissible calibration failure"))
+    return false;
+  calibration->close();
+  dialogs.stop();
+  publish(valid);
+  QString error;
+  if (!expect(HStreamWindowTestAccess::savePreset(&window, false, &error, true), "A valid Latest export must save"))
+    return false;
+  const YAML::Node config =
+      YAML::LoadFile(QDir(window.gameDirectoryText()).filePath("_hockeymon/config.yaml").toStdString());
+  const auto arguments = config["hstream_ui"]["job"]["arguments"];
+  return expect(
+      std::find_if(
+          arguments.begin(),
+          arguments.end(),
+          [&](const auto& argument) {
+            return argument.template as<std::string>() == "--options=telemetry.reuse.run_id=" + valid.toStdString();
+          }) != arguments.end(),
+      "The exported job must carry the validated exact Latest run identity");
+}
+
 // A Play and a job that plan the camera over a recording beside rink framing are refused, by the reason that names
 // both, before either validates the rink map or asks where to save.
 bool test_planned_camera_conflict() {
@@ -18820,6 +18936,250 @@ bool test_preset_reload_with_missing_tracker() {
     }
   }
   return QDir(game_directory).removeRecursively();
+}
+
+// A play-tracker sidecar that a save generated and the game still records, and whose file is gone: the
+// settings are read with the sidecar's recorded base, a line of the log says so, nothing is written until a
+// save, and a save writes the game as it was read. One of the eight games still holds its file, where the
+// flat layout had it: that one is read as the game names it, and nothing is said.
+bool test_preset_reload_with_missing_generated_tracker() {
+  const QString games = qEnvironmentVariable("HM_GAME_DIR");
+  const std::string file_key = "pipeline.ds-playtracker.config-file";
+  const auto read_bytes = [](const std::string& file) {
+    std::ifstream input(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  };
+  struct Variant {
+    QString name;
+    // The recorded base: "" as the save left it (null), "there" and "gone" a full path, "relative" a name
+    // in the game that is not there.
+    std::string base;
+    bool flat = false, remove_directory = false, default_tracker_controls = false;
+    // The file is not gone: it lies where the flat layout had it, beside the recordings.
+    bool flat_file_there = false;
+  };
+  const std::vector<Variant> variants{
+      {"inherited", ""},
+      {"flat", "", true},
+      {"flat-there", "", true, false, false, true},
+      {"path-there", "there"},
+      {"path-gone", "gone"},
+      {"relative", "relative"},
+      {"directory-gone", "", false, true, true},
+      {"back-to-base", "there", false, false, true},
+  };
+  for (const auto& variant : variants) {
+    const QString game_name = "generated-tracker-" + variant.name;
+    const QString game_directory = QDir(games).filePath(game_name);
+    if (!QDir().mkpath(QDir(game_directory).filePath("_hockeymon")))
+      return false;
+    const std::string config_path = QDir(game_directory).filePath("_hockeymon/config.yaml").toStdString();
+    std::ofstream(config_path) << "stitching:\n"
+                                  "  mapping_backend: nona\n"
+                                  "  run_autooptimizer: true\n"
+                                  "  projection: general-panini\n"
+                                  "  projection_framing: {auto_fov: true, horizontal_fov: 160}\n"
+                                  "  camera_config: gopro-hero-11\n"
+                                  "  camera_fov: {horizontal_fov: 108, vertical_fov: 90}\n"
+                                  "  stitch_frame_time: '00:00:07.125'\n"
+                                  "hstream_ui:\n"
+                                  "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
+                                  "  playback_start_time: '00:12:30.250'\n";
+    const auto fail = [&](const HStreamWindow& window, const std::string& message) {
+      std::cerr << "generated tracker, " << variant.name.toStdString() << ": " << message << '\n'
+                << window.logText().toStdString() << '\n'
+                << read_bytes(config_path) << '\n';
+      return false;
+    };
+    // The slider's default, a value away from it, and another for the save that is refused.
+    int default_share = 0, changed_share = 0, refused_share = 0;
+    std::string generated;
+    {
+      // The game's own save writes the sidecar and its record.
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      auto* save = require_child<QPushButton>(&window, "savePresetButton");
+      if (!selector || !share || !save)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      default_share = share->value();
+      const int direction = default_share + 9 <= share->maximum() ? 1 : -1;
+      changed_share = default_share + 7 * direction;
+      refused_share = default_share + 9 * direction;
+      share->setValue(changed_share);
+      activate(save);
+      const auto saved = YAML::LoadFile(config_path);
+      YAML::Node name, base;
+      if (!lookup_yaml_path(saved, {"pipeline", "ds-playtracker", "config-file"}, &name) || !name.IsScalar() ||
+          !lookup_yaml_path(saved, {"hstream_ui", "playtracker_config_base"}, &base) || !base.IsNull() ||
+          save->isEnabled())
+        return fail(window, "the first save did not write a sidecar with a null base");
+      generated = name.as<std::string>();
+      if (generated.rfind("_hockeymon/hstream-ui/play_tracker_config_", 0) != 0 ||
+          !QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).isFile() ||
+          saved["hstream_ui"]["generated_runtime_values"][file_key].as<std::string>("") != generated)
+        return fail(window, "the first save's sidecar is not where its record says");
+    }
+    // The file goes, and the game is given the name and the base this variant is about.
+    const QString custom_directory = QDir(games).filePath("checkout-" + variant.name + "/configs");
+    std::string base, expected;
+    YAML::Node saved = YAML::LoadFile(config_path);
+    if (variant.remove_directory) {
+      QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).removeRecursively();
+    } else if (variant.flat_file_there) {
+      const QString flat_file =
+          QDir(game_directory).filePath(QString::fromStdString(generated.substr(std::string("_hockeymon/").size())));
+      if (!QDir().mkpath(QFileInfo(flat_file).absolutePath()) ||
+          !QFile::rename(QDir(game_directory).filePath(QString::fromStdString(generated)), flat_file))
+        return false;
+    } else {
+      QFile::remove(QDir(game_directory).filePath(QString::fromStdString(generated)));
+    }
+    if (variant.flat) {
+      generated = generated.substr(std::string("_hockeymon/").size());
+      saved["pipeline"]["ds-playtracker"]["config-file"] = generated;
+      saved["hstream_ui"]["generated_runtime_values"][file_key] = generated;
+    }
+    const std::string intro =
+        "Play-tracker file " + generated + " cannot be read. A save generated it from this game's settings";
+    if (variant.base == "there" || variant.base == "gone") {
+      base = QDir(custom_directory).filePath("play_tracker_config.yaml").toStdString();
+      if (variant.base == "there") {
+        QDir().mkpath(custom_directory);
+        std::ofstream(base) << "play-tracker: {min-tracked-players: 7}\n";
+      }
+      expected = variant.base == "there" ? intro + ", so its recorded base " + base + " is used instead."
+                                         : intro + ", and its recorded base " + base +
+              " is not available either, so the inherited play-tracker configuration is used instead.";
+    } else if (variant.base == "relative") {
+      base = "custom/tracker.yaml";
+      expected = intro + ", so its recorded base custom/tracker.yaml is used instead.";
+    } else {
+      expected = intro + ", so the inherited play-tracker configuration is used instead.";
+    }
+    if (!base.empty())
+      saved["hstream_ui"]["playtracker_config_base"] = base;
+    std::ofstream(config_path) << YAML::Dump(saved) << '\n';
+    const std::string as_given = read_bytes(config_path);
+    const QString unavailable = "tracker defaults are unavailable";
+    {
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      auto* auto_fov = require_child<QCheckBox>(&window, "projectionAutoFovCheck");
+      auto* save = require_child<QPushButton>(&window, "savePresetButton");
+      if (!selector || !share || !auto_fov || !save)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      const QString log = window.logText();
+      if (variant.flat_file_there) {
+        // A flat-layout file that the folder still holds is read as the game names it: nothing goes back to a
+        // base, nothing is said, and nothing waits to be saved.
+        if (log.contains("cannot be read") || log.contains(unavailable) || share->value() != changed_share ||
+            save->isEnabled() || read_bytes(config_path) != as_given ||
+            !QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).isFile())
+          return fail(window, "a flat-layout play-tracker file that is still there must be read as the game names it");
+        continue;
+      }
+      if (!log.contains(QString::fromStdString(expected)) || log.contains(unavailable) != (variant.base == "relative"))
+        return fail(window, "the log does not say what the settings were read with: " + expected);
+      if (variant.base == "relative" &&
+          !log.contains("tracker defaults are unavailable: Could not locate native playtracker config: "
+                        "custom/tracker.yaml"))
+        return fail(window, "a relative base that is not there must be named as the unavailable file");
+      if (share->value() != changed_share || window.cameraControlValue("Breakaway_Group_Share_x100") != changed_share ||
+          save->isEnabled())
+        return fail(window, "the game's own tracker settings must load, and nothing waits to be saved");
+      // Nothing is written by reading the settings or by what a Play would pass, and a Play names no file.
+      const auto launch = HStreamWindowTestAccess::pipelineArguments(&window);
+      for (const auto& argument : launch) {
+        if (argument.contains("ds-playtracker.config-file"))
+          return fail(window, "a Play must pass the pipeline no play-tracker file: " + argument.toStdString());
+      }
+      if (read_bytes(config_path) != as_given ||
+          QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).exists() ||
+          (variant.remove_directory && QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).exists()))
+        return fail(window, "reading the settings wrote something");
+      if (variant.base == "relative") {
+        // The tracker configuration is unavailable all the same: as before, a changed tracker control is
+        // refused and another save keeps every tracker setting as written.
+        share->setValue(refused_share);
+        activate(save);
+        if (!save->isEnabled() || !window.logText().contains("Could not save changed tracker controls") ||
+            read_bytes(config_path) != as_given)
+          return fail(window, "a changed tracker control was saved while its base is unavailable");
+        share->setValue(changed_share);
+        auto_fov->setChecked(!auto_fov->isChecked());
+        activate(save);
+        const auto kept = YAML::LoadFile(config_path);
+        if (save->isEnabled() || kept["pipeline"]["ds-playtracker"]["config-file"].as<std::string>("") != generated ||
+            kept["hstream_ui"]["playtracker_config_base"].as<std::string>("") != base ||
+            kept["hstream_ui"]["generated_runtime_values"][file_key].as<std::string>("") != generated)
+          return fail(window, "a save beside an unavailable base must keep the name, its record and the base");
+        continue;
+      }
+      if (variant.default_tracker_controls)
+        share->setValue(default_share);
+      else
+        auto_fov->setChecked(!auto_fov->isChecked());
+      activate(save);
+      if (save->isEnabled())
+        return fail(window, "Save Preset must write the game as it was read");
+    }
+    const auto repaired = YAML::LoadFile(config_path);
+    YAML::Node name, kept_base, listed;
+    const bool names = lookup_yaml_path(repaired, {"pipeline", "ds-playtracker", "config-file"}, &name);
+    const bool has_base = lookup_yaml_path(repaired, {"hstream_ui", "playtracker_config_base"}, &kept_base);
+    bool lists = false;
+    if (lookup_yaml_path(repaired, {"hstream_ui", "generated_runtime_keys"}, &listed) && listed.IsSequence()) {
+      for (const auto& key : listed)
+        lists |= key.as<std::string>() == file_key;
+    }
+    {
+      // Whatever the save wrote, the settings now read without the sentence.
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      if (!selector || !share)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      if (window.logText().contains("cannot be read") || window.logText().contains(unavailable) ||
+          share->value() != (variant.default_tracker_controls ? default_share : changed_share))
+        return fail(window, "after a save the settings must read without a missing sidecar");
+    }
+    if (variant.default_tracker_controls) {
+      // No tracker control is away from its default: no sidecar, and the game names its base again or nothing.
+      const bool to_base = variant.base == "there";
+      if (lists || has_base || names != to_base || (to_base && name.as<std::string>("") != base) ||
+          (variant.remove_directory && QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).exists())) {
+        std::cerr << "generated tracker, " << variant.name.toStdString()
+                  << ": a save with default tracker controls must leave no sidecar behind\n"
+                  << repaired << '\n';
+        return false;
+      }
+      continue;
+    }
+    // A tracker control is away from its default: a new sidecar, made from the recorded base.
+    const std::string written = names && name.IsScalar() ? name.as<std::string>() : std::string();
+    const QString sidecar = QDir(game_directory).filePath(QString::fromStdString(written));
+    const bool keeps_base = variant.base == "there";
+    if (!lists || written.rfind("_hockeymon/hstream-ui/play_tracker_config_", 0) != 0 || written == generated ||
+        !QFileInfo(sidecar).isFile() || !has_base ||
+        (keeps_base ? kept_base.as<std::string>("") != base : !kept_base.IsNull()) ||
+        YAML::LoadFile(sidecar.toStdString())["play-tracker"]["min-tracked-players"].as<int>(0) !=
+            (keeps_base ? 7 : 0)) {
+      std::cerr << "generated tracker, " << variant.name.toStdString()
+                << ": the save must write a new sidecar from the recorded base\n"
+                << repaired << '\n';
+      return false;
+    }
+  }
+  for (const auto& variant : variants) {
+    QDir(QDir(games).filePath("generated-tracker-" + variant.name)).removeRecursively();
+    QDir(QDir(games).filePath("checkout-" + variant.name)).removeRecursively();
+  }
+  return true;
 }
 
 bool test_rink_mask_time(const QString& source_game_directory) {
@@ -28546,10 +28906,17 @@ int main(int argc, char** argv) {
     HStreamWindow window;
     window.show();
     return test_blend_mode() && test_preset_reload_with_missing_tracker() &&
-            test_game_setup(&window, source_root.path()) && test_fresh_calibration_evidence_controls(&window) &&
+            test_preset_reload_with_missing_generated_tracker() && test_game_setup(&window, source_root.path()) &&
+            test_fresh_calibration_evidence_controls(&window) &&
             test_stitching_iteration_controls(window.gameDirectoryText())
         ? 0
         : 1;
+  }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_MISSING_TRACKER_ONLY")) {
+    // The two games whose play-tracker file is gone, alone: one whose name the record no longer holds, and
+    // one a save generated. No pipeline is started, so a busy host's stop timings do not enter.
+    HStreamWindow window;
+    return test_preset_reload_with_missing_tracker() && test_preset_reload_with_missing_generated_tracker() ? 0 : 1;
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAILURE_ONLY")) {
     HStreamWindow window;
@@ -28688,6 +29055,8 @@ int main(int argc, char** argv) {
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_JOB_EXPORT_ONLY"))
     return test_job_export() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_LATEST_RECORDING_ONLY"))
+    return test_latest_recording_validation() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PLANNED_CAMERA_ONLY"))
     return test_planned_camera_conflict() && test_planned_camera_written_by_hand() &&
             test_planned_camera_after_an_unconfirmed_save()
@@ -28765,7 +29134,7 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PRESET_RELOAD_ONLY")) {
     HStreamWindow window;
     return test_control_point_limit_precedence() && test_preset_reload_with_missing_tracker() &&
-            test_game_setup(&window, source_root.path()) &&
+            test_preset_reload_with_missing_generated_tracker() && test_game_setup(&window, source_root.path()) &&
             test_nonzero_user_stitch_frame_default(window.gameDirectoryText()) && test_camera_controls(&window)
         ? 0
         : 1;
@@ -28786,6 +29155,10 @@ int main(int argc, char** argv) {
     std::cerr << "test_planned_camera_conflict failed\n";
     return 1;
   }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_latest_recording_validation()) {
+    std::cerr << "test_latest_recording_validation failed\n";
+    return 1;
+  }
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_written_by_hand()) {
     std::cerr << "test_planned_camera_written_by_hand failed\n";
     return 1;
@@ -28799,7 +29172,8 @@ int main(int argc, char** argv) {
   window.show();
 
   if (iteration_only)
-    return test_preset_reload_with_missing_tracker() && test_game_setup(&window, source_root.path()) &&
+    return test_preset_reload_with_missing_tracker() && test_preset_reload_with_missing_generated_tracker() &&
+            test_game_setup(&window, source_root.path()) &&
             test_stitching_iteration_controls(window.gameDirectoryText())
         ? 0
         : 1;
@@ -28883,7 +29257,8 @@ int main(int argc, char** argv) {
       !(test_control_point_resolution(window.gameDirectoryText()) &&
         test_control_point_filtering(window.gameDirectoryText())) ||
       !test_control_point_limit_precedence() || !test_preset_reload_with_missing_tracker() ||
-      !test_fresh_stitching_experiments() || !test_stitching_iteration_controls(window.gameDirectoryText()))
+      !test_preset_reload_with_missing_generated_tracker() || !test_fresh_stitching_experiments() ||
+      !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
   if (!test_first_use_after_imports()) {
     std::cerr << "test_first_use_after_imports failed\n";

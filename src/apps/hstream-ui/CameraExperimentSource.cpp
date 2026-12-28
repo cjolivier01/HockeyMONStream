@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
 
 #include "hstream/src/libs/recording/Database.h"
+#include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
 
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
@@ -27,8 +28,7 @@
 
 std::optional<std::string> CameraExperimentRecordingRunConfiguration(
     const hm::playtracker_replay::PrepareOptions& options) {
-  if (!QString::fromStdString(options.manifest_path).endsWith(".db") &&
-      !QString::fromStdString(options.manifest_path).endsWith(".sqlite"))
+  if (!hm::ui::IsSqliteRecordingPath(QString::fromStdString(options.manifest_path)))
     return std::nullopt;
   hm::recording::Database db(options.manifest_path);
   db.Validate();
@@ -442,7 +442,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     hm::playtracker_replay::StitchingMedia media;
     media.directory = fs::absolute(directory).string();
     const QString manifest = QString::fromStdString(recording.manifest_path);
-    const bool sqlite_recording = manifest.endsWith(".db") || manifest.endsWith(".sqlite");
+    const bool sqlite_recording = hm::ui::IsSqliteRecordingPath(manifest);
     QFile file(QString::fromStdString((fs::path(media.directory) / "_hockeymon/config.yaml").string()));
     if (!file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
       return absl::InvalidArgumentError("Select the game directory containing the recorded camera configuration");

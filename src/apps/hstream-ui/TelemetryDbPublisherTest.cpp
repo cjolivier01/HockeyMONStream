@@ -17,6 +17,7 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/PlayTrackerTelemetryDb.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "src/apps/hstream-ui/TelemetryCsvPublisher.h"
 using namespace hm::playtracker;
 using namespace hm::ui_internal;
 void check(bool condition, const std::string& message) {
@@ -136,6 +137,12 @@ int main(int argc, char** argv) {
     check(sqlite_alias.open(QIODevice::WriteOnly), "reserve legacy SQLite generation");
     sqlite_alias.close();
     check(!publish_telemetry_database(source, game, QString("-14")).ok, "reject legacy SQLite generation alias");
+    const QString sqlite3_source = root.filePath("recording.sqlite3");
+    check(QFile::link(source, sqlite3_source), "link sqlite3 recording source");
+    const auto through_dispatch = publish_telemetry_csvs(sqlite3_source, game, "-15");
+    check(
+        through_dispatch.ok && through_dispatch.published_paths.front().endsWith("game-one_telemetry-15.db"),
+        "sqlite3 dispatch uses native database publication");
     hm::recording::Database copy(first.published_paths.front().toStdString());
     hm::recording::Database original(source.toStdString());
     hm::recording::Statement a(copy.get(), "SELECT run_id FROM runs"), b(original.get(), "SELECT run_id FROM runs");

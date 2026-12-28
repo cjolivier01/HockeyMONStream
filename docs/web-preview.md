@@ -640,7 +640,10 @@ is sent ahead of the frame and reported to nobody (`carriers_unlisted`). A
 frame the ledger still lists that comes back as a delta after its keyframe was
 asked for is a frame the request cost (`keyframe_misses`): one a request
 before the carrier, none with it, and the count an encoder that stopped
-answering in time would show. A frame that was in the encoder when its peer or
+answering in time would show. One order more counts there since requests are
+not made twice: a recovery served by a request whose keyframe a newer peer or
+route then retires loses its first frame (the spent request, below). A frame
+that was in the encoder when its peer or
 route went is rejected as it always was and is not one of them, since a
 recovery clears the ledger.
 
@@ -786,8 +789,13 @@ the replacement overtook, and the new peer's first frame was an IDR.
 
 One request could make two IDRs, and at the encoder's period still can. Where
 the encoder keys the carrier itself, the request made with that carrier is
-still pending and keys the frame after it as well: two IDRs in a row, and no
-frame lost or left without its reference. The encoder keys the carrier when it
+still pending and keys a frame after it as well: two IDRs for one request, and
+no frame lost or left without its reference. They were in a row while the frame
+still went in behind its keyed carrier. Since a keyed carrier is taken as the
+frame, the request keys the next submission after the carrier's push has
+returned: the frame after it, or the one after that where the next frame goes
+in while the keyed carrier's packets are still leaving. The encoder keys the
+carrier when it
 would have keyed that submission anyway. That was a stream's first submission;
 there, by the way the encoder takes a request, the frame after the first was a
 second IDR before the change too, and a second selection within a frame of the
@@ -795,7 +803,17 @@ first made it three (its carrier is keyed by the first request and its own
 request keys the frame after; seen once, at a Camera stream's start). It is the
 encoder's periodic IDR, every thirtieth submission, when a carrier falls on it:
 about one recovery in thirty, a Resume included, and none in the sessions here,
-whose traced Pauses came 7 to 27 frames into the period by the clock. And it
+whose traced Pauses came 7 to 27 frames into the period by the clock. A Program
+page's first peer is likelier to meet it, since it comes about a second after
+the stream's first frame and the period is a second: in two of the follow-up's
+sessions (below) that peer's one request found nothing outstanding and its
+carrier came back keyed, the next frame went in while the carrier's packets
+were leaving and was a delta, and the frame after it was the second IDR. That
+the keyed carrier was the periodic IDR is by the frames' numbering there, those
+two streams' first second not being traced: in one it is the thirtieth
+submission after the stream's first, and in the other the thirty-third, which
+is the period's if that start made a second IDR at its third unit, as a traced
+start on the same code did. And it
 was a carrier that follows a request left over, which is what the Highlights
 renewal above was: the new peer's replacement cleared the ledger while an
 admission's carrier was in the encoder, the admission had nothing left to wait
@@ -834,23 +852,39 @@ when a newer peer clears the ledger and the new peer's first frame is admitted.
 That keyframe comes back as nobody's and the frame is lost, where a request
 made with every recovery had keyed it: the rule costs that order one frame. The
 next frame asks again at once, since nothing is outstanding and no keyframe was
-kept for the recovery. The second frame of a recovery that still needs its
-keyframe sets the property again whatever is outstanding, for an encoder that
-lost the request.
+kept for the recovery. Behind a request the property was set for, the second
+frame that still needs the keyframe sets the property again whatever is
+outstanding, for an encoder that lost the request. Behind a kept keyframe the
+count starts again, and behind an opened encoder's first submission no frame
+asks: both below.
 
 An encoder that has just been opened owes an IDR in the same way: the first
 access unit of a stream is an IDR whatever is asked, so its first submission,
 at a stream's start and after `ResetMediaEpoch`, counts as a request that is
 outstanding and no property is set with it. The carrier is then that keyed
 first submission and is the frame, and the frame after it is a delta, where it
-used to be a second IDR. Should an encoder ever start on a delta, the claim
+used to be a second IDR. A first frame whose time leaves no room for a carrier
+ahead of it, a Program stream's at time zero, at its start and after a seek,
+goes in as itself and is that IDR. That is a start whose first frame is
+admitted with the endpoint open, so that it asks, and whose route is selected
+once: a first frame admitted at a closed endpoint goes in unasked and the frame
+that asks behind it sets the property, and a second selection before the first
+frame is sent retires that IDR and makes a recovery of its own. The frames
+behind an opening's first submission wait for its first access unit, however
+many they are (below). Should an encoder ever start on a delta, the claim
 ends with that access unit: the first frame is lost without waiting for a
 request nobody made, and the second sets the property. A request the encoder
 had not taken when it was closed, a receiver's report made after the last frame
 for one, does not go with the device. On the encoder alone the property still
 read back after NULL and READY, and the request was taken behind the first
 access unit of the next start and keyed the second; written false at READY, the
-start made one IDR. `ResetMediaEpoch` writes it so once the encoder is open
+start made one IDR. A property pending at a start did not key the second access
+unit in every run: with the hardware test built without the opening's claim, or
+without the reset's write, the start made two IDRs in twenty of this change's
+twenty-four runs and one in four (three of fourteen on 9.1.1, one of ten on
+9.2.0), and why is not known. That test notices such a property in most runs;
+the tests on stand-ins notice it in every one. `ResetMediaEpoch` writes it so
+once the encoder is open
 again. The period's pair stays: ending it would mean counting submissions
 against the configured interval inside the monitor, where a miscount costs a
 frame and the pair costs one IDR. Held on stand-ins, by what the encoder alone
@@ -858,22 +892,130 @@ does with a second request and with one it keeps through its closing, and at a
 start and a reset by the hardware restart test; the sessions on a build of both
 changes follow.
 
-Known beside the period's pair, and left as it is here: a start in a burst. The
-admission gives the frame behind a request one wait and lets the second frame
-that still needs the keyframe ask again, and it counts frames, not time. After
-a seek while the preview played, three frames were admitted within 6.1 ms. The
-first asked for nothing, being the opened encoder's first submission; the
-second waited; the third came after the IDR had left the encoder and 1.4 ms
-before its last packet left the target, so it still needed the keyframe and set
-the property, and the encoder made a second IDR three access units after the
-first (`request recovery=258 ask=served`, `encoded seq=3025 idr=1`, `request
+A start in a burst asked twice, in two orders, and no longer does in either.
+The admission gives the frame behind a request one wait and lets the second
+frame that still needs the keyframe ask again, and it counts frames, not time.
+In the first order the third frame comes behind the kept IDR. After a seek
+while the preview played, three frames were admitted within 6.1 ms: the first
+asked for nothing, being the opened encoder's first submission; the second
+waited; the third came after the IDR had left the encoder and 2.5 ms before its
+last packet left the target, asked 1.1 ms later, and, counted as the second
+frame that still needed
+the keyframe, set the property: a second IDR three access units after the first
+(`request recovery=258 ask=served`, `encoded seq=3025 idr=1`, `request
 recovery=258 ask=set` 6.8 ms after the first request, then `encoded seq=3029
-idr=1`). Before this rule the same burst makes three, by reading. Nobody
-received either IDR in that session: the page had closed its peer for the seek
-and made the next one 0.86 s after the click. The count is to start again when
-the recovery's keyframe is kept, in a follow-up; no test holds the wait behind
-a kept keyframe yet. A criterion written after that attempt, one IDR and one
-request after a seek while playing, is what the session does not hold.
+idr=1`): what a criterion written after that attempt, one IDR and one request
+after a seek while playing, did not hold there. Before the rule above the same
+burst made three, by reading. The count now starts again when the recovery's
+keyframe is kept (`TransportMonitor::Encoded`): one frame may wait for the
+keyframe to come back from the encoder and one more while its packets leave. In
+the second order the third frame comes before the IDR is back. A Program
+stream's own first frames come back to back, before any peer, and the opened
+encoder's first IDR took 3.3 to 9.3 ms to come back: in one traced session of
+three on a build of the count's restart, three frames were admitted within 7.9
+ms, the third 1.4 ms before the IDR was back, and it set the property (`request
+recovery=7 ask=served`, `keyframe on its way`, `request recovery=7 ask=set`,
+`encoded seq=1 idr=1`, then `encoded seq=5 idr=1`). Behind an opened encoder's
+first submission every frame now waits until an access unit is back
+(`TransportMonitor::AskKeyframe`, while the claim outstanding is the opening's
+own). The second frame asks again for an encoder that lost the request, and an
+opened encoder has none to lose: its first access unit is an IDR whatever is
+asked. The frames that wait there are not counted, so at an opening this wait
+ends the first order as well; the count's restart is what ends it behind a
+request the property was set for or one that a left-over request serves, as
+when a new peer or route comes while frames arrive in a burst. What ends that
+wait is the first access unit the monitor can read, IDR
+or not. A frame that waits is submitted all the same: the answer decides what
+is asked of the encoder and whether a carrier goes first, never whether the
+frame goes in. So a unit follows unless the encoder returns none, and then
+there is no stream for a request to mend: nothing times the wait and no new
+state records it. Nobody received the second IDR in either session: after the
+seek the page had closed its peer and made the next one 0.86 s after the click,
+and at a Program stream's start no peer exists yet. The two conditions are
+there because an IDR that is owed is not asked for again, not because a picture
+was seen to suffer.
+
+What stays. Behind a request the property was set for, the second frame asks
+again before its IDR is back. Behind a kept keyframe the second frame asks
+again before its last packet has left, so two frames admitted behind a kept
+keyframe, an opening's included, still make a second IDR. A keyed carrier that
+comes back after its frame was released, which takes an encoder slower than a
+frame interval, is sent ahead of that frame and is not noted as the recovery's
+kept keyframe: a frame admitted while its packets leave asks at once. That is
+by reading: the stand-in burst makes such a carrier, and nothing admits a frame
+while its packets leave. An access unit the
+monitor cannot read ends nothing: it discards what was admitted, and an
+opening's claim then waits for the next unit that can be read. And a unit that
+never reached the monitor, dropped between the encoder and the parser's output
+where the monitor reads, would leave an opening's claim to the next unit that
+does arrive, at worst the encoder's periodic IDR thirty frames later, where the
+second frame's request used to bring one two frames later: no way into that is
+known, the opened encoder's first unit carrying its parameter sets, and no test
+makes it. `preview_transport_monitor_test` holds each wait and each second
+frame, the claim's end at a delta and the unit that cannot be read;
+`web_preview_target_resume_test` holds on the stand-ins that the frames which
+wait behind an opening are submitted and that none of them, nor a report, sets
+the property.
+One monitor case holds the count's restart, the burst behind a recovery's own
+request. The stand-in case is not the traced order: its first frame has a
+carrier and its wait runs out, so its IDR is a carrier kept after its frame was
+released, and no stand-in case starts at time zero without a carrier, as a
+Program stream does. A change that broke the restart, or the wait at such a
+start, would show in the monitor's test alone.
+
+Sessions on builds of it, December 27 (the lines that date the preview's steps
+on `b46d75eb2` and on `4ec6e9f98`; DeepStream 9.1.1, Chrome on the sender's
+host, no relay): twelve Program sessions, each with Pause and Resume cycles and
+one seek while the preview played. Three of twelve cycles and three of two on
+the count's restart, the last three with the lines armed across the stream's
+own first frames, which no Program session had traced; six of two cycles on the
+commit that adds the wait behind an opening, armed the same way. The stream's
+start, traced in nine, was of the first kind in all nine: the first frame asked
+for nothing, was the opened encoder's IDR and was packetized for nobody, with a
+delta after it; the IDR was back 3.3 to 9.3 ms after the first admission and
+its last packet left the target 7.7 to 13.7 ms after it. One frame was admitted
+behind the first before the IDR was back in eight of the nine, and waited; in
+the ninth, before the wait behind an opening, two were, and the second set the
+property, as told above. By the frames' numbering one of the three starts that
+were not traced, on that same code, did as the ninth did (above). So on the
+commit that ends both orders neither came,
+in six starts: both rest on the tests. In one session the page's first peer
+came 1.10 s after the stream's first frame and the encoder's periodic IDR, its
+thirtieth submission after the first, came before it: two IDRs before any peer,
+with one request, the first frame's.
+
+The seek's start was of the second kind in eleven of the twelve: the page's new
+peer was given the stream 0.20 to 0.36 s after the reset and the first frame
+came 0.39 to 0.71 s after it, so the first frames went in unasked at the closed
+endpoint, the opened encoder's IDR among them unsent, and the new peer's own
+recovery made one request and one IDR. In the session that showed the burst the
+first frame came 0.50 s after the reset and the new peer 0.61 s after it. One
+seek's start was of the first kind, on the count's restart: the first frame,
+0.35 s after the reset, asked for nothing, the frame 1.8 ms behind it waited,
+the IDR left the encoder 3.1 ms after the first admission, and the page's new
+peer came 94 ms later and got an IDR of its own request: one IDR and one
+request by the start's recovery, where the session that showed the burst had
+two of each. Two frames only were inside that IDR's way out, so the count's
+restart was not exercised. The reset found no request to withdraw in any of the
+twelve.
+
+At 52 of the 54 Resumes the page's new peer was sent one IDR among its first
+frames: the Pause's report had set the property, the Resume's frame was served
+by it, the carrier came back a delta and the frame was the IDR. At one the
+Pause had come 29.4 frames into the encoder's period, the Resume's carrier was
+its periodic IDR and was the frame, the next frame was a delta and the one
+after it the request's IDR: the period's pair, as at two sessions' first peers
+(above). At one the Resume's command came 164.5 ms after the page's new peer
+was given the stream (45 to 136 ms at the other 53) and the new peer's IDR left
+the target 218.8 ms after the peer was given the stream; 4.9 ms earlier that
+peer's picture-loss report
+had arrived. Nothing was outstanding by the rule, the IDR being back from the
+encoder, so the property was set and the second frame after it was a second
+IDR. A report that arrives while a recovery's keyframe is kept and has not left
+is answered with a second IDR: seen once, and left as it is. By the receiver,
+64 of the 66 peers made at a Resume or a seek decoded one keyframe at their
+first reading and those two decoded two; ten of the twelve first peers decoded
+one, and the two whose carrier came back keyed two.
 
 Sessions on a build of both changes, December 27 (`9733f0048` with lines that
 date the preview's steps; Chrome on the sender's host, no relay). The
@@ -893,10 +1035,16 @@ the carrier came back a delta, the frame was the one IDR among the first five
 sent, and the new peer decoded one keyframe at its first reading. A start asks
 for nothing where its first frame is admitted with the endpoint open: one
 Highlights start of three, whose first access unit was the keyed carrier, sent,
-with a delta after it. In the other two, and at both Program starts (the page's
-peer came 15 to 17 s after the route), the first frame was admitted with the
+with a delta after it. In the other two the first frame was admitted with the
 endpoint closed and went in unasked, and the frame that asked behind it set the
-property, as before. A Camera Experiments start selected its route twice 33 ms
+property, as before. So did, in both Program sessions, the first frame after
+the page's first peer was given the stream, 15 to 17 s after the route: that
+was half a second to a second into the stream, and not its start. The stream's
+own first frames are not in those traces, whose lines are armed for three
+seconds by a peer or route event; the follow-up's sessions trace them (above):
+no peer exists then, the gate is ready for the drain, and the first frame asks
+for nothing and is the opened encoder's IDR. A Camera Experiments start
+selected its route twice 33 ms
 apart: the first selection's IDR was made with no property set and retired by
 the second selection 1.9 ms after it left the encoder, the second selection
 asked once, and its IDR was the first frame sent: two IDRs for two selections,
@@ -997,7 +1145,10 @@ IDR; set while the encoder was idle, playing or paused, it read back true for
 the 4.5 s it was watched, and the frames after were a delta and then the IDR. A
 bracketed Pause leaves nothing on its way out of the encoder, so the request
 waits there for the Resume's carrier, whose access unit takes it, and the frame
-behind that carrier is the IDR: the Resume is as without a report. Before the
+behind that carrier is the IDR: the Resume is as without a report. That is with
+the new peer connected before the first frame; where it connects later, the
+frames admitted at the closed endpoint take the request first and one of them
+is an IDR that nobody is sent, as in the relayed sessions above. Before the
 bracket the last frame's push was held through the Pause and returned when the
 page's new peer replaced the old one: in one Program session of this change
 without the bracket the report's request was taken then, and the first frame

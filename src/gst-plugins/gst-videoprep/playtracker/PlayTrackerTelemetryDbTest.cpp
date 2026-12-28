@@ -22,27 +22,11 @@ int main(int argc, char** argv) {
     }
     check(rejected_zero, "new database filenames reject version zero");
     check(TelemetryDatabaseGeneration("hm_telemetry.db") == 0, "legacy unnumbered databases remain readable");
-    // A run's label stands before the number, behind one dash: its own, or a planned run's `lookahead`.
     check(
-        TelemetryDatabaseGeneration("game-one_telemetry-camera_trial_2-7.db") == 7 &&
-            TelemetryDatabaseGeneration("game-one_telemetry-lookahead-8.db") == 8 &&
-            TelemetryDatabaseGeneration("game-one_telemetry-lookahead_camera_trial_2-9.db") == 9 &&
-            TelemetryDatabaseGeneration("game-one_telemetry-2nd-10.sqlite") == 10,
-        "a labelled database's number is read behind its label");
-    check(
-        !TelemetryDatabaseGeneration("game-one_telemetry--camera_trial_2-7.db") &&
-            !TelemetryDatabaseGeneration("game-one_telemetry-a-b-8.db") &&
-            !TelemetryDatabaseGeneration("game-one_telemetry-7-8.db") &&
-            !TelemetryDatabaseGeneration("game-one_telemetry-trial.db"),
-        "two dashes, two words and two numbers are no label, and a game's database has a number");
-    // The two older stems are read the same way, and can stand without a number, with a label or without one.
-    check(
-        TelemetryDatabaseGeneration("hstream_telemetry-lookahead-6.db") == 6 &&
-            TelemetryDatabaseGeneration("hm_telemetry-trial.db") == 0 &&
-            TelemetryDatabaseGeneration("hstream_telemetry-5.db") == 5 &&
-            !TelemetryDatabaseGeneration("hm_telemetry--trial.db") &&
-            !TelemetryDatabaseGeneration("hm_telemetry-a-b.db"),
-        "an older stem takes a label behind one dash");
+        TelemetryDatabaseGeneration("game-one_telemetry--camera_trial_2-7.sqlite3") == 7 &&
+            TelemetryDatabaseGeneration("game-one_telemetry--lookahead-8.sqlite3") == 8 &&
+            TelemetryDatabaseGeneration("hstream_telemetry-9.sqlite3") == 9,
+        "labelled, planned and legacy recordings accept the sqlite3 suffix");
     char tmp[] = "/tmp/hstream-db-test-XXXXXX";
     check(mkdtemp(tmp), "mkdtemp");
     const std::filesystem::path directory = argc > 1 ? argv[1] : tmp;

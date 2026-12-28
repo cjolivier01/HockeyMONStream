@@ -5,7 +5,6 @@
 #include <QtCore/QStringList>
 #include <algorithm>
 #include <cmath>
-#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/recording/Database.h"
 
 namespace hm::ui {
@@ -77,18 +76,17 @@ QString HighlightTrackingDatabasePath(const QString& directory, const QString& g
   const uint64_t generation = match.hasMatch() ? match.captured(1).toULongLong(&valid) : 0;
   if (match.hasMatch() && !valid)
     return {};
-  // A published archive is `GAME-ROUTE_output[-with-audio][-LABEL]-N`, as the archive catalog reads it
+  // A published archive is `GAME-ROUTE_output[-with-audio][--label]-N`, as the archive catalog reads it
   // (`DiscoverArchives`, `docs/output-labels.md`): its run's output label stands between the route and the number,
-  // and a run that planned its camera has one always, `lookahead` or `lookahead_label`. The run's telemetry
-  // database carries the same label and the same number. A label is read only at that place of a name of this
-  // game, whose id can hold hyphens, or a route's name, of its own.
+  // and a run that planned its camera has one always. The run's telemetry database carries the same label and
+  // number. A label is read only at that place of a name of this game, whose id can hold hyphens, or a route's
+  // name, of its own.
   QString safe = game.trimmed();
   safe.replace(QRegularExpression(R"([\\/]+)"), "_");
   const QString label = QRegularExpression(
                             "^" + QRegularExpression::escape(safe) +
                             R"(-(?:tracking|stitched|program_4k|program_mobile|program_8k)_output)"
-                            R"((?:-with-audio)?()" +
-                            hm::output_label::kPublishedPattern + R"()-[0-9]+$)")
+                            R"((?:-with-audio)?(--[A-Za-z0-9_]+)-[0-9]+$)")
                             .match(name)
                             .captured(1);
   const QString stem = qstring(hm::recording::TelemetryDatabaseStem(string(game)));

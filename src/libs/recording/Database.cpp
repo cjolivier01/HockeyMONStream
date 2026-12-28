@@ -6,7 +6,6 @@
 #include <limits>
 #include <regex>
 #include <sstream>
-#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/recording/Schema.h"
 
 namespace hm::recording {
@@ -128,6 +127,13 @@ std::string NewGuid() {
 const char* Schema() {
   return kRecordingSchema;
 }
+bool IsSqliteRecordingPath(const std::string& path) {
+  const auto has_suffix = [&path](const char* suffix) {
+    const size_t length = std::char_traits<char>::length(suffix);
+    return path.size() >= length && path.compare(path.size() - length, length, suffix) == 0;
+  };
+  return has_suffix(".db") || has_suffix(".sqlite") || has_suffix(".sqlite3");
+}
 std::string TelemetryDatabaseStem(const std::string& game_id) {
   if (game_id.empty() || game_id.find('\0') != std::string::npos)
     throw std::runtime_error("Telemetry requires a nonempty game ID without NUL characters");
@@ -140,10 +146,8 @@ std::string TelemetryDatabaseFilename(const std::string& game_id, uint64_t gener
   return TelemetryDatabaseStem(game_id) + "-" + std::to_string(generation) + ".db";
 }
 std::optional<uint64_t> TelemetryDatabaseGeneration(const std::string& filename) {
-  // A run's label stands between the stem and the number. The two older stems can stand without a number.
-  static const std::string label = std::string(hm::output_label::kPublishedPattern) + "?";
-  static const std::regex numbered(R"(^.+_telemetry)" + label + R"(-([0-9]+)\.(?:db|sqlite)$)");
-  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry)" + label + R"((?:-([0-9]+))?\.(?:db|sqlite)$)");
+  static const std::regex numbered(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-([0-9]+)\.(?:db|sqlite|sqlite3)$)");
+  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry(?:--[A-Za-z0-9_]+)?(?:-([0-9]+))?\.(?:db|sqlite|sqlite3)$)");
   std::smatch match;
   if (!std::regex_match(filename, match, numbered) && !std::regex_match(filename, match, legacy))
     return std::nullopt;

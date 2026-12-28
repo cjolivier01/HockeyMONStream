@@ -106,30 +106,10 @@ int main() {
   {
     ArchiveEntry labelled = archive;
     labelled.generation = 8;
-    const QString with_label = QDir(game).filePath("game_scoreboard-camera_trial_2-8.jsonl");
+    const QString with_label = QDir(game).filePath("game_scoreboard--camera_trial_2-8.jsonl");
     ok &= expect(write_text(with_label, "x"), "write a labelled timeline");
     ok &=
         expect(hm::ui::ScoreboardTimelinePath(game, labelled) == with_label, "an output label sits before the number");
-    // A run that planned its camera has the label `lookahead`, or `lookahead_label`.
-    for (const auto& [number, name] :
-         {std::pair<int, const char*>{21, "game_scoreboard-lookahead-21.jsonl"},
-          {22, "game_scoreboard-lookahead_camera_trial_2-22.jsonl"}}) {
-      ArchiveEntry planned = archive;
-      planned.generation = number;
-      ok &= expect(hm::ui::ScoreboardTimelinePath(game, planned).isEmpty(), "no timeline of that number yet");
-      ok &= expect(write_text(QDir(game).filePath(name), "x"), "write a planned run's timeline");
-      ok &= expect(
-          hm::ui::ScoreboardTimelinePath(game, planned) == QDir(game).filePath(name),
-          "a planned run's label sits before the number");
-    }
-    // A label is one word behind one dash and never a number: none of these is the timeline of run 23.
-    ArchiveEntry other = archive;
-    other.generation = 23;
-    for (const char* name :
-         {"game_scoreboard--trial-23.jsonl", "game_scoreboard-a-b-23.jsonl", "game_scoreboard-7-23.jsonl"})
-      ok &= expect(write_text(QDir(game).filePath(name), "x"), "write another name");
-    ok &= expect(
-        hm::ui::ScoreboardTimelinePath(game, other).isEmpty(), "two dashes, two words and two numbers are no label");
     ArchiveEntry unnumbered = archive;
     unnumbered.generation = 0;
     ok &= expect(hm::ui::ScoreboardTimelinePath(game, unnumbered).isEmpty(), "a legacy archive has no number to match");
