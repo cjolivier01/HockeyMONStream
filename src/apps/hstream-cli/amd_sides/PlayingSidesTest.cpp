@@ -1310,10 +1310,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            with({"-s", "0:01", "-t", "2", "--clip-end-time", "0:03"}),
            with({"--time-limit=2", "--options", "runtime.amd.operation_timeout_ms=1000", "--options=a.b=1"}),
            with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}),
-           with({"--stitch-rotate-degrees", "1.5", "--stitching-calibration-only"}),
+           with({"--output-label", "word", "--stitching-calibration-only"}),
            // A value in its option's own word is a value whatever it begins with.
            with({"--label=--force-reconfigure", "--output-label", "word"}),
-           with({"--stitch-rotate-degrees=-1.5", "--label=-f"})})
+           with({"--output-label=-x", "--label=-f"})})
     opened(line, "opened: " + asked(line));
 
   // The same game, and a line that is no such playback: refused as a launch.
@@ -1334,14 +1334,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       {"p", "--game-id=saved", "--enable-sinks", "FAKE", "--stitching-calibration-only", "--start-time=1", "-t=0.251"},
       "no sources, with a start and a limit");
   // What a line may leave out and still be opened: its start, its limit, its clip's end, and the options
-  // that give settings (the options' list, the overlay, a label, the rotation). The launcher's parser puts
-  // nothing of its own in the place of any of them: it reads such a line with no start, no limit, no
-  // clip's end, no setting and no overlay. A label and a rotation are settings to it, so a line without
-  // them has none. What a program then plays by is the configuration's, which both read: the start is its
-  // `playback.start_seconds` (the hardware harness plays a line whose start is given by that key alone
-  // with both programs), and a limit and a clip's end are none for either. The application's limit is the
-  // start-up's seam's, which its own option alone writes: the start-up gives a line that names none no
-  // limit of its own. (That both then play to the recording's end is the hardware harness's case.)
+  // that give settings (the options' list, the overlay, a label). The launcher's parser puts nothing of
+  // its own in the place of any of them: it reads such a line with no start, no limit, no clip's end, no
+  // setting and no overlay. A label is a setting to it, and so is the rotation a playback line may not
+  // name: a line without them has none. What a program then plays by is the configuration's, which both
+  // read: the start is its `playback.start_seconds` (the hardware harness plays a line whose start is
+  // given by that key alone with both programs), and a limit and a clip's end are none for either. The
+  // application's limit is the start-up's seam's, which its own option alone writes: the start-up gives a
+  // line that names none no limit of its own. (That both then play to the recording's end is the hardware
+  // harness's case.)
   {
     const auto read = hm::program::ParseAmdPipelineOptions(
         {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"},
@@ -1354,7 +1355,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "nor as one of the three read to the nearest nanosecond");
     Expect(
         read.ok() && read->options.empty() && read->settings_overlay.empty(),
-        "the launcher reads a line without a setting, a label, a rotation and an overlay as none of them");
+        "the launcher reads a line without a setting, a label and an overlay as none of them");
     opened(playback, "a line without a limit");
     Expect(hm::application::TimeLimitNanoseconds() == 0, "the start-up hands the application no limit of its own");
   }
@@ -1429,7 +1430,13 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(with({"--label", "--force-reconfigure"}), "a forced reconfiguration as a value");
   refused(with({"--label", "-f"}), "its letter as a value");
   refused(with({"--label", "--", "--output-label", "word"}), "the end of the options as a value");
-  refused(with({"--stitch-rotate-degrees", "-1.5"}), "a negative number as a word of its own");
+  refused(with({"--output-label", "-x"}), "a value that begins with a dash as a word of its own");
+  // A rotation, in each form and whatever its value: the application's configurator would drop the game's
+  // saved mask and corners where the rotation is not the saved output's, which the launcher's does not.
+  refused(with({"--stitch-rotate-degrees", "1.5"}), "a rotation named on the line");
+  refused(with({"--stitch-rotate-degrees=1.5"}), "a rotation in its option's own word");
+  refused(with({"--stitch-rotate-degrees=-1.5"}), "a rotation to the other side");
+  refused(with({"--stitch-rotate-degrees=0"}), "a rotation of nought");
   refused(with({"-s", "-1"}), "a letter's value that begins with a dash");
   // The environment asks for a calibration to be completed, or for a managed run.
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);

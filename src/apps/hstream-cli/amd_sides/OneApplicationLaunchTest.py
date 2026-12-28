@@ -129,12 +129,12 @@ ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "map
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
 # The line the start-up opens for such a game, and the options such a line may hold, with whether each
-# takes a value: twelve names, three of them with a letter.
+# takes a value: eleven names, three of them with a letter. A rotation is not among them: the application
+# would drop a game's saved mask and corners for one that is not the saved output's.
 PLAYBACK = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"]
 PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks": True, "--start-time": True,
                     "--time-limit": True, "--clip-end-time": True, "--options": True, "--settings-overlay": True,
-                    "--output-label": True, "--label": True, "--stitch-rotate-degrees": True,
-                    "--stitching-calibration-only": False}
+                    "--output-label": True, "--label": True, "--stitching-calibration-only": False}
 PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit"}
 
 
@@ -597,7 +597,7 @@ def main():
             letters = [table.get(name, (None, None))[0] for table in tables]
             expect(letters[0] != letters[1] or letters == [None, None],
                    f"{name} has no letter both tables share: {letters}")
-    expect(len(PLAYBACK_OPTIONS) == 12, "twelve options")
+    expect(len(PLAYBACK_OPTIONS) == 11, "eleven options")
 
     complete = complete_game()
 
@@ -644,7 +644,10 @@ def main():
                   [*PLAYBACK, "--label", "--clean"],
                   [*PLAYBACK, "--label", "--force-reconfigure"],
                   [*PLAYBACK, "--label", "-f"],
-                  [*PLAYBACK, "--stitch-rotate-degrees", "-1.5"],
+                  [*PLAYBACK, "--output-label", "-x"],
+                  # A rotation, as its option's own word too.
+                  [*PLAYBACK, "--stitch-rotate-degrees=1.5"],
+                  [*PLAYBACK, "--stitch-rotate-degrees=0"],
                   [*PLAYBACK, "-s", "-1"]):
         refused_at_the_start(words, game=complete)
     # Every option of the application's table that a playback's line may not hold, beside the playback.

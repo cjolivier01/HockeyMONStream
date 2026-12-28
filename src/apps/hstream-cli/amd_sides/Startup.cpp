@@ -26,11 +26,11 @@
 //    application has a graph for on AMD. The start-up opens a line only where its reading and the
 //    application's are shown to agree on the game, the sources, the sinks and the stage, and where it cannot
 //    show that it refuses:
-//    - every word of the line is one of twelve options a playback may be given, written in a form both
+//    - every word of the line is one of eleven options a playback may be given, written in a form both
 //      option tables read alike, or such an option's value, which begins with no dash where it is a word
 //      of its own; the game, the sinks and the sources are each named, once: the application's table
 //      takes each as a list and the launcher's as one, and where a line names no sources the launcher
-//      reads the saved cameras and the application enables none;
+//      reads the saved cameras and the application enables none; a rotation is none of the eleven;
 //    - what a line may leave out both readers take from the same place: the structural file (the bundled
 //      one of the configuration's directory), the start (`playback.start_seconds` of the launch's
 //      configuration) and a limit (none);
@@ -271,9 +271,14 @@ int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> option
 
 // ---- The launch the application plays on AMD (unit 24) ----
 
-// The options a stitched playback may be given, by their long names: the eleven that take a value, which
+// The options a stitched playback may be given, by their long names: the ten that take a value, which
 // both option tables take one for, and the stage's flag. `--options` and `--cfg-file` aside, the two tables
 // give no option of these a different kind; the three the application takes as a list are counted below.
+// `--stitch-rotate-degrees` is not among them, though both tables take it alike. Where the rotation is not
+// the saved output's, the application's configurator drops the game's saved rink mask, its stitched still
+// and the scoreboard's corners, as on NVIDIA, and the launcher's stitched playback leaves them: a playback
+// that plays does not take from a game what the launcher's did not. A line that names a rotation is
+// refused until the unit that gives the application its calibration and its rotation on AMD (unit 30).
 constexpr const char* kPlaybackValues[] = {
     "game-id",
     "enable-sources",
@@ -284,8 +289,7 @@ constexpr const char* kPlaybackValues[] = {
     "options",
     "settings-overlay",
     "output-label",
-    "label",
-    "stitch-rotate-degrees"};
+    "label"};
 constexpr char kPlaybackStage[] = "stitching-calibration-only";
 
 // Whether every word of the line is one of those options or the value of one, in a form both readers take
