@@ -18,7 +18,8 @@ namespace {
 // The launcher's output, behind what a channel asks of its output.
 class Bridged final : public PreviewOutput {
  public:
-  Bridged(std::pair<int, int> size, PreviewPictureTaken taken) : size_(size), taken_(std::move(taken)) {}
+  Bridged(std::string name, std::pair<int, int> size, PreviewPictureTaken taken)
+      : name_(std::move(name)), size_(size), taken_(std::move(taken)) {}
 
   // What the launcher's output says for each picture it takes.
   program::VaProgramBridge::FrameCompleted Completed() {
@@ -65,15 +66,10 @@ class Bridged final : public PreviewOutput {
   }
   absl::StatusOr<bool> SetPaused(bool paused) override {
     // The launcher's output finishes the picture it has on its own thread and pauses its pipeline there,
-    // or starts it again: no wait or deadline of its remains active once this has returned.
-    const absl::Status status = bridge_->SetPaused(paused);
-    if (status.ok())
-      return true;
-    // An output whose stream has ended in order, or that ended while it was asked, has nothing to pause.
-    if (absl::IsFailedPrecondition(status) &&
-        (status.message() == "Program branch has ended" || status.message() == "Program branch ended before control"))
-      return false;
-    return status;
+    // or starts it again: no wait or deadline of its remains active once this has returned. What it says
+    // is read as an archive's output's is: one whose stream has ended in order, or that ended while it was
+    // asked, has nothing to pause.
+    return PauseAnswer(name_, bridge_->SetPaused(paused));
   }
   GstClockTime PausedPicture() override {
     return bridge_->PausedFramePts();
@@ -89,6 +85,8 @@ class Bridged final : public PreviewOutput {
   }
 
  private:
+  // What a status of the output's is said in the name of.
+  const std::string name_;
   const std::pair<int, int> size_;
   const PreviewPictureTaken taken_;
   // Last, so that it goes first: the launcher's output ends its thread, which says its pictures into this
@@ -223,7 +221,7 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
   std::optional<program::VaBridgeRinkMap> map;
   if (rink_map)
     map = program::VaBridgeRinkMap{rink_map->map, rink_map->choice.options, rink_map->choice.run, name};
-  auto output = std::make_unique<Bridged>(std::make_pair(width, height), std::move(taken));
+  auto output = std::make_unique<Bridged>("The preview of " + name, std::make_pair(width, height), std::move(taken));
   absl::StatusOr<std::unique_ptr<program::VaProgramBridge>> bridge = absl::InternalError("No preview output was made");
   switch (picture) {
     case PreviewPicture::kProgram:

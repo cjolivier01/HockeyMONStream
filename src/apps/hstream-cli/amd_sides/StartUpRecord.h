@@ -8,7 +8,7 @@
 // What the start-up's AMD side found of the process it prepared, kept for the rest of the launch. The
 // start-up writes it, on the main thread, each time it is called; nothing else writes it. A cleanup, which
 // selects no runtime, leaves it empty.
-// docs/gpu-backend-one-application-plan.md, unit 23.
+// docs/gpu-backend-one-application-plan.md, units 23 and 28.
 namespace hm::application::amd {
 struct StartUpRecord {
   // Why a private runtime was not selected (gpu/AmdRuntime.h), for the log.
@@ -19,6 +19,11 @@ struct StartUpRecord {
   // The private VA plugin the runtime's selection chose. A launch that starts GStreamer has to find the VA
   // plugin loaded from this file (hm::gpu::RequireAmdGstPlugin). Empty where no private runtime is selected.
   std::filesystem::path va_plugin;
+  // The launch draws a preview: the start-up opened a line with a render sink, and selected for it, before
+  // GStreamer starts, what the AMD launcher selects for a preview: EGL, and GStreamer's window system where
+  // the launch names a window or draws into none (unit 28). The preview's side answers the application by
+  // it (hm::gpu_preview::renderer_available): no other launch has a renderer prepared.
+  bool draws = false;
 };
 
 // The record of the last start-up of this process.

@@ -506,8 +506,9 @@ def main():
     # the option and answer the version, and with another option's value in the word's place it would not.
     # So the application refuses it at the start-up like any other. The capture program takes such a launch
     # where it is given the place for the document, and there the application's own table reads it: the
-    # table takes the option and the version is answered. One is refused there by the side it asks: preview
-    # windows ask for the desktop's renderer before the version. Six ask for a mode that needs more than the
+    # table takes the option and the version is answered. One the application refuses there itself: preview
+    # windows ask the side for the preview's renderer before the version, which the start-up selects for a
+    # launch it opens with a render sink and for no capture. Six ask for a mode that needs more than the
     # option, and the application says so itself. The two that name a cleanup are the launcher's parser's in
     # either program, and that parser has no `--version`.
     for option in OPTIONS:
@@ -529,9 +530,10 @@ def main():
                    (78, "", refusal("hm::application::StartUp", "starting a launch: --force-reconfigure --version")),
                    f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
         elif option[0] == "--ui-preview-windows":
-            expect(run.status == 9 and run.out == "" and
-                   run.err.startswith(refusal("hm::gpu_preview::renderer_available", "the desktop's preview renderer")),
-                   f"{option[0]} --version: {run.status} {run.err!r}")
+            expect((run.status, run.out, run.err) ==
+                   (9, "", "FAILED_PRECONDITION: GPU-native embedded preview is unavailable on this platform; "
+                    "no CPU preview fallback was enabled\n"),
+                   f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
         elif option[0] in NEEDS_MORE:
             expect((run.status, run.out, run.err) == (3, "", f"INVALID_ARGUMENT: {NEEDS_MORE[option[0]]}\n"),
                    f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")

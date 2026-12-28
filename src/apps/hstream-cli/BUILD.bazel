@@ -618,6 +618,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/PreviewOutputs.h",
     "amd_sides/PreviewAttach.h",
     "amd_sides/MonitorSound.h",
+    "amd_sides/PreviewBranch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -665,6 +666,10 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:va_stitched_archive_branch",
     "//src/libs/gpu/vaapi:va_output_pool",
     "//src/gst-plugins/gst-rink-map:config",
+] + [
+    # What the preview's side makes a launch's preview with (unit 28): the display of a launch that draws
+    # into no window. The application's own dependencies bring the rest.
+    "//src/libs/program:va_offscreen_display",
 ]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
@@ -1132,11 +1137,12 @@ cc_test(
 # The archives of an instance from the launch to the outputs (amd_sides/ArchiveLaunch.h), with stand-ins
 # for the run's record and for the launcher's outputs: what the document gives a launch, what is said and
 # opened when the sinks are made, what each output is opened with at the first picture, what is refused and
-# that a refused launch leaves nothing. No GPU.
+# that a refused launch leaves nothing; and Program's preview at a render sink's place, with a stand-in for
+# its output: what it is opened with, the sound it plays and its mute. No GPU.
 cc_test(
     name = "amd_archive_launch_test",
     size = "small",
-    srcs = ["amd_sides/ArchiveLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = ["amd_sides/ArchiveLaunchTest.cpp", "amd_sides/PreviewTestOutput.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location //configs:baseline.yaml)"],
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:baseline.yaml"],
@@ -3040,6 +3046,20 @@ cc_test(
     name = "amd_preview_channel_test",
     size = "small",
     srcs = ["amd_sides/PreviewChannelTest.cpp", "amd_sides/PreviewTestOutput.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Program's preview as an output of the sinks' bin, with a stand-in for the output and Program's own
+# channel in front of it: the output lent to the channel while the branch stands and taken back when it
+# goes, what the channel keeps of it, its end and its pause, and each picture said to the channel and to
+# the bin. No GPU.
+cc_test(
+    name = "amd_preview_branch_test",
+    size = "small",
+    srcs = ["amd_sides/PreviewBranchTest.cpp", "amd_sides/PreviewTestOutput.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,

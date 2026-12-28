@@ -4,10 +4,13 @@
 // the cameras' colorimetry and the first pair's time, and for an instance with sound the selected camera's
 // chapters and where its track begins), the stitched archive, whose settings are made and said at the
 // first panorama and which takes the stitcher's ten-bit panorama alone, what is refused and that a refused
-// launch leaves nothing, and what is forgotten when the sinks are destroyed. No device is needed.
+// launch leaves nothing, and what is forgotten when the sinks are destroyed. And Program's preview at a
+// render sink's place (unit 28), with a stand-in for its output: what makes the sinks, what the output is
+// opened with at the first picture, the sound it plays and on which device, its mute, and what the first
+// picture can find wrong. No device is needed.
 //
 //   ArchiveLaunchTest BASELINE
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 28.
 #include <fcntl.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -15,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +34,7 @@
 
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 
@@ -96,6 +101,16 @@ std::string Said(const std::function<void()>& call) {
   return text;
 }
 
+// How many files a directory holds.
+int Files(const fs::path& directory) {
+  int count = 0;
+  for (const auto& entry : fs::directory_iterator(directory)) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
 int Descriptors() {
   int count = 0;
   for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
@@ -105,7 +120,7 @@ int Descriptors() {
   return count;
 }
 
-constexpr guint kProgram = 2, kStitched = 5, kCopy = 6, kMobile = 7;
+constexpr guint kPreview = 1, kProgram = 2, kStitched = 5, kCopy = 6, kMobile = 7;
 
 // A sink as the application parses the structural file's and the configurator completes it.
 NvDsSinkSubBinConfig Sink(NvDsSinkType type, guint id, const std::string& file) {
@@ -232,6 +247,26 @@ struct Run {
   int ends = 0;
   // What an opening answers instead of an output.
   absl::Status refused;
+  // Program's preview. What the launch's preview gives its output, or what it answers instead; the names
+  // the channel's element was asked for under, and the element; what its output was opened with; what the
+  // output answers; and what the channel says.
+  ProgramPreview preview;
+  absl::Status no_preview;
+  std::vector<std::string> channel_names;
+  GstElement* channel = nullptr;
+  bool makes_no_channel = false;
+  struct OpenedPreview {
+    PreviewOutputSettings settings;
+    PreviewClock clock;
+    std::optional<PreviewSound> sound;
+    bool rink_map = false;
+    std::string handoff;
+  };
+  std::vector<OpenedPreview> previews;
+  absl::Status preview_refused;
+  bool preview_makes_none = false;
+  std::shared_ptr<preview_test::Controls> controls = std::make_shared<preview_test::Controls>();
+  std::vector<std::string> records;
 
   Run() {
     run::FirstPair pair{};
@@ -243,6 +278,16 @@ struct Run {
       gst_video_colorimetry_from_string(&camera.colorimetry, "bt709");
     }
     first = pair;
+    // What a launch's preview gives Program's output: the launch's settings, a window and no display.
+    preview.launch.device = 3;
+    preview.launch.pool_frames = 8;
+    preview.launch.operation_timeout = 30 * GST_SECOND;
+    preview.launch.cancellation_poll = 100 * GST_MSECOND;
+    preview.launch.maximum_encoded_packet_bytes = 32u << 20;
+    preview.launch.pending_events = 16;
+    preview.launch.resolution = {3840, 2160, 2147483648ull, 2};
+    preview.launch.overlay_reference = {3840, 2160};
+    preview.window = 41943047;
     positions = run::Positions{60 * GST_SECOND, {0.0, 7.0}, 1};
     recording = run::Recordings{
         {{{"/games/g/left-1.mp4"}, {"/games/g/right-1.mp4", "/games/g/right-2.mp4"}}},
@@ -321,7 +366,47 @@ struct Run {
       gst_object_unref(entry);
       return std::unique_ptr<ArchiveOutput>(new StandIn(handoff, std::move(taken), element));
     };
+    functions.preview_channel = [this](const char* name) -> GstElement* {
+      std::lock_guard<std::mutex> lock(mutex);
+      channel_names.push_back(name);
+      if (makes_no_channel)
+        return nullptr;
+      PreviewChannelParts parts;
+      parts.channel = {PreviewPicture::kProgram, 0};
+      parts.say = [this](const std::string& record) {
+        std::lock_guard<std::mutex> said(mutex);
+        records.push_back(record);
+      };
+      channel = NewProgramPreviewChannel(name, std::move(parts));
+      return channel;
+    };
+    functions.preview = [this]() -> absl::StatusOr<ProgramPreview> {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (!no_preview.ok())
+        return no_preview;
+      return preview;
+    };
+    functions.open_preview = [this](
+                                 const PreviewOutputSettings& settings,
+                                 const PreviewClock& clock,
+                                 const std::optional<PreviewSound>& sound,
+                                 const std::optional<PreviewRinkMap>& rink_map,
+                                 GstElement* handoff,
+                                 PreviewPictureTaken taken) -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
+      std::lock_guard<std::mutex> lock(mutex);
+      previews.push_back({settings, clock, sound, rink_map.has_value(), GST_OBJECT_NAME(handoff)});
+      if (!preview_refused.ok())
+        return preview_refused;
+      if (preview_makes_none)
+        return std::unique_ptr<PreviewOutput>();
+      return std::unique_ptr<PreviewOutput>(
+          std::make_unique<preview_test::StandIn>(controls, handoff, std::move(taken)));
+    };
     return functions;
+  }
+  size_t Previews() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return previews.size();
   }
   size_t Opens() {
     std::lock_guard<std::mutex> lock(mutex);
@@ -362,6 +447,7 @@ struct Instance {
         sinks(8) {
     fs::create_directories(scratch);
     sinks[0].type = NV_DS_SINK_FAKE;
+    sinks[kPreview].type = NV_DS_SINK_RENDER_EGL;
     sinks[kProgram] = Sink(NV_DS_SINK_ENCODE_FILE, 2, program_file);
     sinks[kStitched] = Sink(NV_DS_SINK_ENCODE_STITCHED_FILE, 5, stitched_file);
     sinks[kCopy] = Sink(NV_DS_SINK_ENCODE_PROGRAM_4K_FILE, 6, copy_file);
@@ -784,6 +870,285 @@ void TestTheSeamsSound(const fs::path& scratch) {
             "The AMD application could not make the archives' sound (create_hmaudio_bin): INVALID_ARGUMENT: "
             "Invalid Program audio configuration: Missing audio bound: x\n",
         "and the seam says why: " + said);
+  }
+}
+
+// How Program's preview plays an instance's sound.
+MonitorSound Monitor(const std::string& device, bool muted) {
+  MonitorSound monitor;
+  monitor.device = device;
+  monitor.muted = muted;
+  monitor.paced.device_buffer_us = 200000;
+  monitor.paced.history_frames = 7;
+  return monitor;
+}
+
+// Program's preview at a render sink's place: its branch is the element of the preview's `program`
+// channel, its output is opened at the first picture from what the launch's preview knows by then, and it
+// plays the recorded track the instance's archives carry.
+void TestThePreview(const fs::path& scratch) {
+  using hm::application::amd::RunPause;
+  Expect(HasArchiveSink(0, nullptr, 0) == false, "no configuration has no sink of this side's");
+  {
+    Instance none(scratch / "preview-none", {0});
+    Expect(
+        !HasArchiveSink(none.sinks.size(), none.sinks.data(), 0),
+        "a sink that discards alone is not the archives' bin's");
+    Instance window(scratch / "preview-window", {0, kPreview});
+    Expect(HasArchiveSink(window.sinks.size(), window.sinks.data(), 0), "a render sink is");
+    Expect(!HasArchiveSink(window.sinks.size(), window.sinks.data(), 1), "for its own source alone");
+    window.sinks[kPreview].link_to_demux = TRUE;
+    Expect(!HasArchiveSink(window.sinks.size(), window.sinks.data(), 0), "and not one behind the demux");
+  }
+  {
+    // A render sink and a sink that discards, with no archive and no sound: no file, no record, one
+    // output, which is the preview's.
+    Instance instance(scratch / "preview-alone", {0, kPreview});
+    const size_t outputs = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+    absl::Status made;
+    const std::string printed = Printed([&] { made = instance.Make(); });
+    Expect(made.ok(), "sinks with a render sink are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    Expect(printed.empty(), "a preview has no record at the launch: " + printed);
+    Expect(Files(instance.directory) == 0, "and no file");
+    Expect(
+        instance.run.channel_names == std::vector<std::string>{"sink_sub_bin1"},
+        "the preview's channel is asked for once, by its branch's name");
+    Expect(
+        instance.bin->sub_bins[kPreview].bin == instance.run.channel && instance.run.channel,
+        "the branch's bin is the channel's element");
+    Expect(instance.bin->sub_bins[0].sink && instance.bin->num_bins == 2, "the sink that discards stands beside it");
+    Expect(
+        HasLaunchArchiveSinks(instance.bin.get()) && HasLaunchPreview(instance.bin.get()),
+        "an instance with a preview");
+    Expect(
+        RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == outputs + 1,
+        "which has its place in the process's pause");
+    GstElement* channel = LaunchPreviewChannel(instance.bin.get());
+    Expect(channel == instance.run.channel, "the launch's preview finds the channel's element by the sinks");
+    if (channel)
+      gst_object_unref(channel);
+    // The mute before the output stands: an instance without sound has no branch that takes it.
+    Expect(MuteLaunchPreview(instance.bin.get(), true) == 0, "an instance without sound has nothing to mute");
+    instance.Start();
+    g_usleep(100000);
+    Expect(instance.run.Previews() == 0, "no output opens before a picture comes");
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.controls->pictures == 1; }), "the first picture opens the preview's output");
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      Expect(
+          instance.run.previews.size() == 1 && instance.run.opened.empty(), "the preview's output, and no archive's");
+      if (instance.run.previews.size() == 1) {
+        const Run::OpenedPreview& opened = instance.run.previews[0];
+        Expect(opened.handoff == "sink_sub_bin_sink1", "for the element its branch ends in");
+        Expect(
+            opened.settings.channel.picture == PreviewPicture::kProgram && opened.settings.picture_width == 3840 &&
+                opened.settings.picture_height == 2160,
+            "Program's channel, of Program's picture as the launch gives it");
+        Expect(
+            opened.settings.sink.window == 41943047 && opened.settings.sink.video.fps_n == 60000 &&
+                opened.settings.sink.video.fps_d == 1001,
+            "into the window the launch's preview names, at the pair clock's rate");
+        Expect(
+            opened.clock.first_pair == 60'008'904'171 &&
+                gst_video_colorimetry_matches(&opened.clock.colorimetry, "bt709"),
+            "with the first pair's time and the cameras' colorimetry");
+        Expect(!opened.sound && !opened.rink_map, "without sound, and without a map the launch did not ask for");
+      }
+    }
+    instance.Push(1);
+    Expect(Until([&] { return instance.run.Pictures() == 2; }), "a pair is out for each picture the preview took");
+    // The output is lent to the channel: what the channel is asked for reaches it.
+    instance.run.controls->Clear();
+    Expect(MutePreviewChannel(instance.run.channel, true).ok(), "a mute of the channel");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"muted 1"}, "reaches the output that is lent to it");
+    gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+    Expect(Until([&] { return instance.Ended(); }), "the stream ends once the preview has drawn what it was given");
+    Expect(instance.Errors().empty() && instance.run.Ends() == 1, "with no error, and the end said once");
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    Expect(instance.run.controls->destroyed, "the output goes when the sinks go down");
+    ForgetLaunchArchiveSinks();
+    Expect(
+        !HasLaunchPreview(instance.bin.get()) && !LaunchPreviewChannel(instance.bin.get()),
+        "forgotten sinks have no preview");
+    Expect(MuteLaunchPreview(instance.bin.get(), true) == 0, "and nothing to mute");
+  }
+  {
+    // With an archive beside it and a camera's sound: the preview plays the track the archive carries, on
+    // the device its block names, paced where the launch is.
+    for (const bool realtime : {false, true}) {
+      Instance instance(scratch / (realtime ? "preview-paced" : "preview-sound"), {kPreview, kProgram});
+      instance.run.preview.launch.realtime = realtime;
+      Expect(instance.Make().ok(), "sinks with a render sink and an archive are made");
+      Expect(
+          RouteLaunchAudio(Block(1), instance.bin.get(), Monitor("hw:7", true)).ok(),
+          "the instance's sound, with how the preview plays it");
+      Expect(
+          MuteLaunchPreview(instance.bin.get(), false) == 1, "an instance with sound has a branch that takes a mute");
+      instance.Start();
+      instance.Push(0);
+      Expect(Until([&] { return instance.run.Previews() == 1 && instance.run.Opens() == 1; }), "both outputs open");
+      {
+        std::lock_guard<std::mutex> lock(instance.run.mutex);
+        const Run::OpenedPreview& opened = instance.run.previews[0];
+        Expect(opened.sound.has_value(), "the preview is opened with sound");
+        if (opened.sound) {
+          Expect(
+              opened.sound->track.chapters == instance.run.opened[0].sound->chapters &&
+                  opened.sound->track.source_offset == instance.run.opened[0].sound->source_offset,
+              "the recorded track the archive carries, from where the archive's starts");
+          Expect(
+              opened.sound->device == "hw:7" && opened.sound->muted, "on the block's device, muted as the launch says");
+          Expect(
+              opened.sound->paced.has_value() == realtime &&
+                  (!realtime ||
+                   (opened.sound->paced->device_buffer_us == 200000 && opened.sound->paced->history_frames == 7)),
+              std::string(
+                  realtime ? "paced by the document's bounds in a launch at normal speed"
+                           : "and not paced in a launch that is not"));
+        }
+      }
+      // The mute the launch asked for before the output stood was kept by the channel and given to it.
+      Expect(
+          Until([&] {
+            const auto calls = instance.run.controls->Calls();
+            return std::find(calls.begin(), calls.end(), "muted 0") != calls.end();
+          }),
+          "the mute that came before the output stood reaches it when it opens");
+      instance.run.controls->Clear();
+      Expect(MuteLaunchPreview(instance.bin.get(), true) == 1, "a mute while the output stands");
+      Expect(instance.run.controls->Calls() == std::vector<std::string>{"muted 1"}, "reaches the output");
+      instance.run.controls->muted = absl::UnavailableError("the device is gone");
+      Expect(MuteLaunchPreview(instance.bin.get(), false) == 0, "a mute the output refuses took no branch");
+    }
+  }
+  {
+    // A second block is refused, and what the preview was given with the first stays.
+    Instance instance(scratch / "preview-two-blocks", {kPreview});
+    Expect(instance.Make().ok(), "sinks with a render sink are made");
+    Expect(RouteLaunchAudio(Block(0), instance.bin.get(), Monitor("first", false)).ok(), "the first block");
+    Expect(
+        absl::IsUnimplemented(RouteLaunchAudio(Block(1), instance.bin.get(), Monitor("second", true))),
+        "a second block is refused");
+    instance.run.positions->audio_source = 0;
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Previews() == 1; }), "the preview's output opens");
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(
+        instance.run.previews[0].sound && instance.run.previews[0].sound->device == "first" &&
+            !instance.run.previews[0].sound->muted,
+        "with the device of the block that was taken");
+  }
+  {
+    // The audio's seam for an instance with a preview asks the stage for the document the device's bounds
+    // are read from: outside a stage's pipeline it is a build that failed, in the seam's words.
+    Instance instance(scratch / "preview-seam", {kPreview});
+    Expect(instance.Make().ok(), "sinks with a render sink are made");
+    const NvDsHmAudioConfig block = Block(1);
+    const std::string said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, &block, nullptr, nullptr, nullptr, instance.bin.get()),
+          "the preview's sound is not made outside a stage");
+    });
+    Expect(
+        said ==
+            "The AMD application could not make the preview's sound (create_hmaudio_bin): FAILED_PRECONDITION: "
+            "The audio was asked for outside the pipeline of a stage\n",
+        "and the seam says why: " + said);
+  }
+  // What the first picture can find wrong: an error of the bin's that names the preview.
+  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
+    Instance instance(scratch / name, {kPreview});
+    Expect(instance.Make().ok(), std::string(name) + ": made");
+    change(instance);
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+    const auto errors = instance.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "Program's preview could not be opened: " + words,
+        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+  };
+  refused(
+      "preview-no-first-pair",
+      [](Instance& instance) { instance.run.first.reset(); },
+      "The run's first pair is not known at its first picture");
+  refused(
+      "preview-two-colorimetries",
+      [](Instance& instance) {
+        gst_video_colorimetry_from_string(&instance.run.first->cameras[1].colorimetry, "bt2020");
+      },
+      "Camera colorimetry differs");
+  refused(
+      "preview-not-known",
+      [](Instance& instance) { instance.run.no_preview = absl::FailedPreconditionError("no display stands"); },
+      "no display stands");
+  refused(
+      "preview-no-bounds",
+      [](Instance& instance) { instance.run.preview.launch.resolution = {}; },
+      "Invalid desktop preview geometry or GPU memory budget");
+  refused(
+      "preview-sound-without-a-device",
+      [](Instance& instance) {
+        Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "a block without how the preview plays it");
+      },
+      "Program's preview plays the instance's sound and was given no device");
+  refused(
+      "preview-no-recording",
+      [](Instance& instance) {
+        Expect(RouteLaunchAudio(Block(1), instance.bin.get(), Monitor("", false)).ok(), "a block");
+        instance.run.recording.reset();
+      },
+      "The run's record has no recording of camera 1, whose sound the archives carry");
+  refused(
+      "preview-refused",
+      [](Instance& instance) { instance.run.preview_refused = absl::UnavailableError("the window said no"); },
+      "the window said no");
+  refused(
+      "preview-made-none", [](Instance& instance) { instance.run.preview_makes_none = true; }, "its opener made none");
+  // What is refused before anything is made.
+  {
+    Instance instance(scratch / "preview-no-run", {kPreview});
+    for (int missing = 0; missing < 3; ++missing) {
+      ArchiveRun functions = instance.run.Functions();
+      if (missing == 0)
+        functions.preview_channel = nullptr;
+      if (missing == 1)
+        functions.preview = nullptr;
+      if (missing == 2)
+        functions.open_preview = nullptr;
+      const absl::Status made = MakeLaunchArchiveSinks(
+          instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), functions);
+      Expect(
+          absl::IsInvalidArgument(made) &&
+              made.message() == "The render sink was asked for without the run its preview opens from",
+          "a render sink without the run its preview opens from: " + made.ToString());
+    }
+    Expect(instance.run.channel_names.empty() && !instance.bin->bin, "nothing was asked for and nothing made");
+    // A run that hands over no channel: the bin cannot be made.
+    instance.run.makes_no_channel = true;
+    const absl::Status made = instance.Make();
+    Expect(absl::IsInternal(made) && !instance.bin->bin, "a preview without its channel's element: " + made.ToString());
+    Expect(!HasLaunchArchiveSinks(instance.bin.get()), "and no instance is kept");
+    // Archives without a render sink need none of the three.
+    Instance archive(scratch / "preview-not-asked", {kCopy});
+    ArchiveRun functions = archive.run.Functions();
+    functions.preview_channel = nullptr;
+    functions.preview = nullptr;
+    functions.open_preview = nullptr;
+    Expect(
+        MakeLaunchArchiveSinks(archive.sinks.size(), archive.sinks.data(), archive.bin.get(), 0, Launch(), functions)
+            .ok(),
+        "archives without a render sink are made without what a preview opens from");
+    Expect(!HasLaunchPreview(archive.bin.get()) && !LaunchPreviewChannel(archive.bin.get()), "and have no preview");
+    Expect(
+        RouteLaunchAudio(Block(1), archive.bin.get(), Monitor("kept nowhere", true)).ok() &&
+            MuteLaunchPreview(archive.bin.get(), true) == 0,
+        "nor a branch that takes a mute, with sound or without");
   }
 }
 
@@ -1318,6 +1683,7 @@ int main(int argc, char** argv) {
   TestTheRunsPause(scratch);
   TestTheSound(scratch);
   TestTheSeamsSound(scratch);
+  TestThePreview(scratch);
   TestARunToldNowhere(scratch);
   TestTheFirstPicture(scratch);
   TestTheStitchedArchive(scratch);

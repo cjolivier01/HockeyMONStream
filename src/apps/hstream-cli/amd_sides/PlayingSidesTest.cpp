@@ -29,6 +29,7 @@
 #include <gst/video/video.h>
 
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
+#include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
@@ -142,11 +143,16 @@ struct Application {
   std::atomic<bool> recreation{false}, seek_blocks{false};
   std::mutex access;
 
+  // The launch's memory profile, as the preview's builder asks it of a context's configuration.
+  static bool LowMemory(const YAML::Node&) {
+    return false;
+  }
+
   std::unique_ptr<hm::application::Preview> MakePreview() {
     return hm::application::MakePreview({windows, source_windows,   render_window,  routes,      channels,    overlays,
                                          game,    rink_requested,   rink_active,    interrupted, layers,      {},
                                          {},      stage_windows,    stage_contexts, stage,       quit,        loop,
-                                         scan,    scan_interrupted, recreation,     access,      seek_blocks, nullptr,
+                                         scan,    scan_interrupted, recreation,     access,      seek_blocks, LowMemory,
                                          nullptr, nullptr,          nullptr});
   }
 };
@@ -1009,33 +1015,35 @@ void TheSinks() {
     Expect(std::memcmp(&made, &none, sizeof made) == 0, std::string(what) + ": the bin is as it was");
   };
   auto window = sinks;
-  window[1].type = NV_DS_SINK_RENDER_EGL;
-  refused(window, 0, "a sink of type 2");
-  // An archive is the archives' bin's to make (unit 26), from the context its bin belongs to: a bin that is
-  // in no stage's pipeline has none, and nothing is made.
-  {
+  window[1].type = NV_DS_SINK_RENDER_DRM;
+  refused(window, 0, "a sink of type 5");
+  // An archive is the archives' bin's to make (unit 26), and so is a render sink, which is Program's
+  // preview (unit 28): from the context its bin belongs to. A bin that is in no stage's pipeline has none,
+  // and nothing is made.
+  for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+    const std::string what = type == NV_DS_SINK_ENCODE_FILE ? "an archive" : "a render sink";
     auto file = sinks;
-    file[1].type = NV_DS_SINK_ENCODE_FILE;
+    file[1].type = type;
     NvDsSinkBin made{};
-    said = Says("an archive outside a stage", [&] {
-      Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for an archive outside a stage");
+    said = Says(what + " outside a stage", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for " + what + " outside a stage");
     });
     Expect(
         said ==
             "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
             "stage (create_sink_bin)\n",
-        "an archive outside a stage: " + said);
-    Expect(std::memcmp(&made, &none, sizeof made) == 0, "an archive outside a stage: the bin is as it was");
+        what + " outside a stage: " + said);
+    Expect(std::memcmp(&made, &none, sizeof made) == 0, what + " outside a stage: the bin is as it was");
     // Without a place for the bin no context is looked for: the sinks' own refusal, whatever the
     // configuration holds.
-    said = Says("an archive without a place", [&] {
-      Expect(!create_sink_bin(file.size(), file.data(), nullptr, 0), "no bin for an archive without a place");
+    said = Says(what + " without a place", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), nullptr, 0), "no bin for " + what + " without a place");
     });
     Expect(
         said ==
             "The sinks' bin could not be made: The sinks' bin was asked for without its configuration or its "
             "place (create_sink_bin)\n",
-        "an archive without a place: " + said);
+        what + " without a place: " + said);
   }
   auto two = sinks;
   two[2] = two[1];
@@ -1066,8 +1074,9 @@ void TheSinks() {
       "the run's records through the sinks' side: " + printed);
 }
 
-// The windows of a context that has a render sink are not made yet: opening the display for them is
-// refused, and making one is said.
+// The windows of a context that has a render sink. The application makes no window on AMD: the preview's
+// sink has one of its own, or is given the launch's. What is opened is the display of a launch that draws
+// into no window, on the launch's device, which is the hardware cases': here, what is asked before it.
 void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
   Application application;
   const auto preview = application.MakePreview();
@@ -1078,36 +1087,135 @@ void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
   config.num_sink_sub_bins = 2;
   config.sink_bin_sub_bin_config[0].enable = TRUE;
   config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_FAKE;
-  // A render sink that is off takes no window.
-  config.sink_bin_sub_bin_config[1].enable = FALSE;
+  // A render sink that is off takes no window; nor does a sink that draws without a window system, which
+  // is refused where the sinks are made. The environment is not read for such a context: a value that
+  // nothing takes changes nothing.
   config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_EGL;
-  Silent("the windows of a context whose sink discards", [&] {
-    Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
-    std::map<int, guintptr> made;
-    preview->MakeWindows(contexts, 0, made, nullptr);
-    preview->MakeWindows(contexts, 5, made, nullptr);
-    Expect(made.empty(), "no window is made");
-  });
-  for (const NvDsSinkType type : {NV_DS_SINK_RENDER_EGL, NV_DS_SINK_RENDER_DRM}) {
-    config.sink_bin_sub_bin_config[1].enable = TRUE;
-    config.sink_bin_sub_bin_config[1].type = type;
-    absl::Status opened;
-    Silent("opening the display for a render sink", [&] { opened = preview->OpenWindows(contexts); });
-    Expect(
-        absl::IsUnimplemented(opened) &&
-            std::string(opened.message()) + "\n" ==
-                Refusal("hm::application::Preview::OpenWindows", "opening the display for its windows"),
-        "a render sink's display is refused: " + opened.ToString());
-    std::map<int, guintptr> made;
-    const std::string said =
-        Says("a window for a render sink", [&] { preview->MakeWindows(contexts, 0, made, nullptr); });
-    Expect(
-        said == Refusal("hm::application::Preview::MakeWindows", "making windows for its sinks") && made.empty(),
-        "a render sink's window is said and not made: " + said);
+  application.render_window = 41943046;
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+  for (const bool off : {true, false}) {
+    config.sink_bin_sub_bin_config[1].enable = off ? FALSE : TRUE;
+    if (!off)
+      config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_DRM;
+    Silent("the windows of a context no sink of which takes one", [&] {
+      Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
+      std::map<int, guintptr> made;
+      preview->MakeWindows(contexts, 0, made, nullptr);
+      preview->MakeWindows(contexts, 5, made, nullptr);
+      Expect(made.empty(), "no window is made");
+    });
   }
+  config.sink_bin_sub_bin_config[1].enable = TRUE;
+  config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_EGL;
+  // With a render sink the environment is read, in the AMD launcher's words.
+  absl::Status opened;
+  Silent("an environment the preview does not take", [&] { opened = preview->OpenWindows(contexts); });
+  Expect(
+      absl::IsInvalidArgument(opened) && opened.message() == "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+      "the environment's refusal is the launcher's: " + opened.ToString());
+  // A launch that draws into a window opens no display: its sink opens its own.
+  for (const char* value : {"0", static_cast<const char*>(nullptr)}) {
+    if (value)
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", value, 1);
+    else
+      unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    Silent("the display of a launch that draws into a window", [&] {
+      Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
+    });
+  }
+  // The launch's own window is the first context's, said in the words NVIDIA's side says it with, and no
+  // other context gets one; a launch that names none gets none.
+  std::map<int, guintptr> made;
+  std::string printed;
+  Silent("the launch's window", [&] {
+    printed = Written(STDOUT_FILENO, [&] {
+      preview->MakeWindows(contexts, 0, made, nullptr);
+      preview->MakeWindows(contexts, 1, made, nullptr);
+    });
+  });
+  Expect(
+      printed == "Using external render window id: 41943046\n" && made == (std::map<int, guintptr>{{0, 41943046}}),
+      "the launch's window is the first context's, and is said once: " + printed);
+  application.render_window = 0;
+  made.clear();
+  Silent("a launch without a window of its own", [&] {
+    preview->MakeWindows(contexts, 0, made, nullptr);
+    Expect(made.empty(), "no window is made, and none is recorded");
+  });
+  // No preview of Program stands in a stage that has made no sinks: no sink takes a window, and none is
+  // there to capture.
+  Silent("a window for a preview that does not stand", [&] {
+    Expect(preview->GiveRenderSinksWindow(contexts, 7) == 0, "no sink took the window");
+    bool release = true;
+    Expect(preview->CaptureProgramSink(contexts, release) == nullptr && !release, "and none is there to capture");
+    Expect(preview->CaptureSourceSink(contexts, 0) == nullptr, "nor a camera's");
+  });
   // A sink past the configuration's count is not the configuration's.
   config.num_sink_sub_bins = 1;
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
   Silent("a render sink past the count", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
+  unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+}
+
+// The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
+// name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
+void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "preview", chapters);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  const auto refused = [&](const std::vector<std::shared_ptr<HmApp>>& stage, bool retiring, const char* what) {
+    absl::Status built;
+    Silent(what, [&] { built = preview->Build(stage, false, retiring); });
+    Expect(
+        absl::IsUnimplemented(built) &&
+            std::string(built.message()) + "\n" == Refusal("hm::application::Preview::Build", what),
+        std::string(what) + ": " + built.ToString());
+    Expect(application.channels.empty(), std::string(what) + ": no channel is recorded");
+  };
+  Silent("a stage without a window", [&] {
+    Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+  });
+  // A stage of two pipelines, a stage whose one context is none, and a graph a calibration is about to
+  // retire.
+  application.windows["stitched"] = 41943048;
+  refused({context, context}, false, "the desktop's preview on a stage that is not one pipeline");
+  refused({nullptr}, false, "the desktop's preview on a stage that is not one pipeline");
+  refused(contexts, true, "the desktop's preview on a graph a calibration retires");
+  // The desktop names a window for Program with every other: channels without one are refused, once the
+  // launch's settings for a preview have been read.
+  refused(contexts, false, "the desktop's channels without a window for Program");
+  // A window for Program where the instance has no render sink: this stage made no sinks at all.
+  application.windows["program"] = 41943047;
+  refused(contexts, false, "a window for Program without a render sink (RENDER)");
+  // A camera's window for the older renderer goes before everything.
+  application.source_windows.push_back(41943049);
+  refused({context, context}, true, "a window a camera for the older renderer (--source-render-window-ids)");
+  application.source_windows.clear();
+  // What the environment asks of a preview is read by the builder, in the launcher's words, before
+  // anything is attached.
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "yes", 1);
+  absl::Status built;
+  Silent("an environment the builder does not take", [&] { built = preview->Build(contexts, false, false); });
+  Expect(
+      absl::IsInvalidArgument(built) && built.message() == "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+      "the builder reads the environment: " + built.ToString());
+  unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+  Expect(application.channels.empty(), "and records no channel");
+  // The elements a preview's sink is made of are GStreamer's GL elements: the side asks the registry for
+  // their plugin, and says nothing either way.
+  GstPlugin* plugin = gst_registry_find_plugin(gst_registry_get(), "opengl");
+  Silent("the preview's elements", [&] {
+    Expect(
+        hm::gpu_preview::register_elements() == (plugin != nullptr),
+        "the preview's elements are there where GStreamer's GL plugin is");
+  });
+  if (plugin)
+    gst_object_unref(plugin);
+  Silent("the renderer of a launch no start-up opened", [] {
+    Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
+  });
 }
 
 // The last record is said for a stage that has not failed. The application ends the sources of a failed
@@ -2223,6 +2331,7 @@ int main(int argc, char** argv) {
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
+  ThePreviewOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
