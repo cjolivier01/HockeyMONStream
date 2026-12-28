@@ -145,6 +145,10 @@ def main():
                 ("one_more", bounded, ()),
                 ("stranger", bounded, ("changed in the game",))):
             refused(case, program(programs, "one-" + fault, True, fault), launcher, fault, *named)
+        # Two recordings that hold one run are a recording and its copy, which say equal of anything: the
+        # comparison refuses them, and the case with it.
+        refused(bounded, program(programs, "one-same_run", True, "same_run"),
+                program(programs, "launcher-same_run", False, "same_run"), "same_run", against, "hold one run")
         # A stopped run is not compared: the two programs stop at pairs of their own.
         accepted(quit, program(programs, "one-rectangle-quit", True, "rectangle"), launcher,
                  "a rectangle off in a run that is stopped")

@@ -163,6 +163,31 @@ absl::StatusOr<std::optional<hm::application::amd::DetectorRequest>> hm::applica
   return std::optional<DetectorRequest>(std::move(*request));
 }
 
+absl::Status hm::application::amd::models::ReadsEveryFrame(const DetectorRequest& request) {
+  constexpr char kPreparation[] = "hm::application::PrepareModels";
+  // The inference file with the request's interval in the file's own place: what the detector is made from.
+  const auto inference = ReadDetectorInference(request);
+  if (!inference.ok())
+    return inference.status();
+  const YAML::Node property = (*inference)["property"];
+  const YAML::Node interval = property["interval"];
+  int passed_by = 0;
+  if (interval.IsDefined() && !interval.IsNull()) {
+    try {
+      passed_by = interval.as<int>();
+    } catch (const YAML::Exception&) {
+      return absl::InvalidArgumentError(
+          "The detector's inference file " + request.inference_file.string() + ": interval is not a whole number");
+    }
+  }
+  if (passed_by == 0)
+    return absl::OkStatus();
+  const std::string where = request.interval ? std::string("pipeline.primary-gie.interval")
+                                             : "interval of " + request.inference_file.string();
+  return Unsupported(
+      kPreparation, ("a detector that passes frames by (" + where + " is " + std::to_string(passed_by) + ")").c_str());
+}
+
 absl::Status hm::application::amd::models::CompileDetector(const DetectorRequest& request, const DetectorMaker& make) {
   auto made = make(request);
   if (!made.ok())
@@ -219,6 +244,8 @@ absl::Status PrepareModels(
   if (!detector.ok())
     return detector.status();
   if (*detector) {
+    if (const absl::Status every = amd::models::ReadsEveryFrame(**detector); !every.ok())
+      return every;
     if (const absl::Status cache = amd::RequireMiopenKernelCache(); !cache.ok())
       return cache;
     // The launch's maker: the compile, through the launch's model cache and under the launch's stop.

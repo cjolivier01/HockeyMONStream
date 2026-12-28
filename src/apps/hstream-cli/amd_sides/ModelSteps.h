@@ -24,13 +24,14 @@
 //   4. DetectorOf                the launch's detector, where its section is on: the section read as a
 //                                request
 //   and for a launch that has a detector:
-//   5. RequireMiopenKernelCache  the directory MIOpen keeps its kernels in is one it can write
+//   5. ReadsEveryFrame           the detector passes no frame by: an interval is refused by name
+//   6. RequireMiopenKernelCache  the directory MIOpen keeps its kernels in is one it can write
 //                                (MiopenCache.h)
-//   6. CompileDetector           the detector is made, which is the compile, and kept for the builder of
+//   7. CompileDetector           the detector is made, which is the compile, and kept for the builder of
 //                                its bin
-//   7. WritePreparedDetector     its section is written for the application's parser (DetectorRequest.h)
+//   8. WritePreparedDetector     its section is written for the application's parser (DetectorRequest.h)
 //   and for every launch:
-//   8. LoadGraphPlugins          this build's graph plugins are loaded, by file
+//   9. LoadGraphPlugins          this build's graph plugins are loaded, by file
 //
 // The order is the application's need. A launch that is refused is refused before anything is compiled
 // or loaded: every step that reads the document comes before the compile, and the kernel cache is looked
@@ -68,6 +69,16 @@ absl::Status NoOtherModel(const YAML::Node& pipeline, bool recorded_tracks);
 absl::StatusOr<std::optional<DetectorRequest>> DetectorOf(
     const YAML::Node& pipeline,
     const std::filesystem::path& config_directory);
+
+// The detector reads every frame (unit 25). The detector the launch is given is the AMD launcher's shared
+// graph's, which passes frames by where its inference file's `interval` says so, the request's in its
+// place where the section has one; the tracker then carries its tracks over the frames passed by. No run
+// of the one application has played that, and the launcher this application is held to reads every
+// frame and ends a launch whose inference file names an interval. So one that is not 0 is refused by
+// name, the section's by its key and the file's by the file, until a unit plays it. The start-up refuses
+// the section's key before the game is claimed (the launcher's admission); the file's is read here, where
+// the file is.
+absl::Status ReadsEveryFrame(const DetectorRequest& request);
 
 // The detector of `request` made by `make`, which for a launch is the compile, through the launch's model
 // cache and under the launch's stop, and kept for the builder of its bin (PreparedDetector.h). A maker

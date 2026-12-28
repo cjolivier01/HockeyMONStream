@@ -4,6 +4,8 @@
 #include <unistd.h>
 
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <system_error>
 
 namespace hm::application::amd {
@@ -92,6 +94,12 @@ std::optional<std::string> MiopenCannotKeepKernels(const fs::path& named) {
 }
 
 absl::Status RequireMiopenKernelCache() {
+  // A name MIOpen does not take as it is written.
+  if (const char* named = std::getenv("MIOPEN_CUSTOM_CACHE_DIR"); named && std::strchr(named, '~'))
+    return absl::FailedPreconditionError(
+        std::string("MIOPEN_CUSTOM_CACHE_DIR names ") + named +
+        ": MIOpen reads each `~` of a name as the account's home, and the directory it then keeps its kernel "
+        "cache in is not looked at here. Name the directory by its full path (hm::application::PrepareModels)");
   const fs::path directory = MiopenKernelCache();
   const auto why = MiopenCannotKeepKernels(directory);
   if (!why)

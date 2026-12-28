@@ -78,6 +78,24 @@ std::string Printed(const std::function<void()>& call) {
   return text;
 }
 
+// What a call says on the standard error.
+std::string Said(const std::function<void()>& call) {
+  fflush(stderr);
+  const fs::path file = fs::temp_directory_path() / ("archive-launch-" + std::to_string(getpid()) + ".err");
+  const int saved = dup(STDERR_FILENO);
+  const int capture = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  dup2(capture, STDERR_FILENO);
+  close(capture);
+  call();
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+  std::ifstream in(file);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  fs::remove(file);
+  return text;
+}
+
 int Descriptors() {
   int count = 0;
   for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
@@ -662,6 +680,69 @@ void TestTheSound(const fs::path& scratch) {
   }
 }
 
+// The audio's seam itself for an instance with archives (create_hmaudio_bin): the block's camera is kept
+// through it and nothing is said; a block that is refused is said as the refusal it is; bounds that do not
+// read are a build that failed, in the seam's words; and without a block the sinks are the branches' to
+// refuse, as before the unit.
+void TestTheSeamsSound(const fs::path& scratch) {
+  {
+    Instance instance(scratch / "seam", {kCopy});
+    Expect(instance.Make().ok(), "an instance for the audio's seam is made");
+    const NvDsHmAudioConfig block = Block(1);
+    std::string said = Said([&] {
+      Expect(
+          create_hmaudio_bin(nullptr, &block, nullptr, nullptr, nullptr, instance.bin.get()),
+          "the seam takes the audio block of an instance with archives");
+    });
+    Expect(said.empty(), "and says nothing: " + said);
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Opens() == 1; }), "the instance's output opens");
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      Expect(
+          instance.run.opened.size() == 1 && instance.run.opened[0].sound &&
+              instance.run.opened[0].sound->chapters ==
+                  std::vector<fs::path>{"/games/g/right-1.mp4", "/games/g/right-2.mp4"},
+          "with the track of the camera the block names");
+    }
+    const NvDsHmAudioConfig second = Block(0);
+    said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, &second, nullptr, nullptr, nullptr, instance.bin.get()),
+          "a second block is refused through the seam");
+    });
+    Expect(
+        said == UnsupportedText("create_hmaudio_bin", "more than one enabled audio block") + "\n",
+        "as the refusal it is: " + said);
+    said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, instance.bin.get()),
+          "no block for sinks that hold archives is not the archives' to take");
+    });
+    Expect(
+        said == UnsupportedText("create_hmaudio_bin", "the audio's branches") + "\n",
+        "the branches refuse it: " + said);
+  }
+  {
+    ArchiveLaunch launch = Launch();
+    launch.audio = absl::InvalidArgumentError("Invalid Program audio configuration: Missing audio bound: x");
+    Instance instance(scratch / "seam-unbounded", {kCopy});
+    Expect(instance.Make(launch).ok(), "an instance whose audio bounds do not read is made for the seam");
+    const NvDsHmAudioConfig block = Block(0);
+    const std::string said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, &block, nullptr, nullptr, nullptr, instance.bin.get()),
+          "its sound is not made through the seam");
+    });
+    Expect(
+        said ==
+            "The AMD application could not make the archives' sound (create_hmaudio_bin): INVALID_ARGUMENT: "
+            "Invalid Program audio configuration: Missing audio bound: x\n",
+        "and the seam says why: " + said);
+  }
+}
+
 // A run that is told nowhere to say a pair or the end: the sinks play and end all the same.
 void TestARunToldNowhere(const fs::path& scratch) {
   Instance instance(scratch / "told-nowhere", {kCopy});
@@ -1155,10 +1236,13 @@ void TestForgotten(const fs::path& scratch) {
       "which says what is missing: " + (errors.empty() ? std::string("nothing") : errors[0]));
 
   // The stitched archive's file is kept and forgotten the same way, and a panorama after that is an error.
+  // Forgotten through the seam here, as the application forgets an instance's sinks (destroy_sink_bin): with
+  // no run that ended, it says nothing.
   Instance stitched(scratch / "forgotten-stitched", {kStitched});
   const int open_before = Descriptors();
   Expect(stitched.Make().ok() && Descriptors() == open_before + 1, "the stitched archive's file is open");
-  ForgetLaunchArchiveSinks();
+  const std::string last_words = Printed([] { destroy_sink_bin(); });
+  Expect(last_words.empty(), "the seam says nothing where no run ended: " + last_words);
   Expect(
       Descriptors() == open_before && fs::exists(stitched.stitched_file) && fs::file_size(stitched.stitched_file) == 0,
       "forgotten, it is closed, and stays, empty");
@@ -1188,6 +1272,7 @@ int main(int argc, char** argv) {
   TestTheDocument(argv[1]);
   TestThreeArchives(scratch);
   TestTheSound(scratch);
+  TestTheSeamsSound(scratch);
   TestARunToldNowhere(scratch);
   TestTheFirstPicture(scratch);
   TestTheStitchedArchive(scratch);

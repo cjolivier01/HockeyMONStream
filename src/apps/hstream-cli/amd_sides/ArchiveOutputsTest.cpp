@@ -103,7 +103,11 @@ void TestTheFile(const fs::path& scratch) {
     const int descriptor = file->descriptor();
     Expect(file->Close().ok(), "the file is flushed and closed");
     Expect(file->descriptor() == -1 && ::fcntl(descriptor, F_GETFD) == -1, "its descriptor is closed");
-    Expect(absl::IsFailedPrecondition(file->Close()), "a second close is refused");
+    const absl::Status again = file->Close();
+    Expect(
+        absl::IsFailedPrecondition(again) &&
+            again.message() == "The archive's file " + made.string() + " is closed already",
+        "a second close is refused: " + again.ToString());
     Expect(fs::file_size(made) == 7 && Stat(made).st_ino == status.st_ino, "the bytes are in the very file");
   }
   // A file that holds something is not written over, and nothing of it changes.
@@ -151,6 +155,31 @@ void TestTheFile(const fs::path& scratch) {
       Expect(Stat(reserved).st_ino == before.st_ino, "and leaves the file where it was");
     }
   }
+  // A file assigned over another: the file it held is closed, and it is the other one, with its path and
+  // with whether its opening made it. Assigned to itself, it is as it was.
+  {
+    const fs::path found = scratch / "assigned-found.mkv";
+    std::ofstream(found).close();
+    auto over = ArchiveFile::Open(scratch / "assigned-over.mkv");
+    auto other = ArchiveFile::Open(found);
+    Expect(over.ok() && other.ok() && over->created() && !other->created(), "two files for an assignment");
+    if (over.ok() && other.ok()) {
+      const int held = over->descriptor();
+      const int taken = other->descriptor();
+      const int before = Descriptors();
+      *over = std::move(*other);
+      Expect(
+          ::fcntl(held, F_GETFD) == -1 && Descriptors() == before - 1, "a file assigned over closes the file it held");
+      Expect(
+          over->descriptor() == taken && over->path() == found && !over->created() && other->descriptor() == -1,
+          "and is the other file, with its path and with what made it");
+      ArchiveFile& same = *over;
+      *over = std::move(same);
+      Expect(
+          over->descriptor() == taken && ::fcntl(taken, F_GETFD) != -1 && over->path() == found,
+          "a file assigned to itself is as it was");
+    }
+  }
   // What is no file to write an archive into.
   const fs::path directory = scratch / "a-directory.mkv";
   fs::create_directory(directory);
@@ -174,6 +203,16 @@ void TestTheFile(const fs::path& scratch) {
   fs::create_symlink(nowhere, dangling);
   Expect(absl::IsUnavailable(ArchiveFile::Open(dangling).status()), "a link to nothing is refused");
   Expect(!fs::exists(nowhere), "and what it names is not made");
+  // What stands at the path and is no file: a pipe holds nothing, and is no file to write an archive into.
+  const fs::path pipe = scratch / "a-pipe.mkv";
+  Expect(::mkfifo(pipe.c_str(), 0600) == 0, "the test makes a pipe");
+  const auto at_pipe = ArchiveFile::Open(pipe);
+  Expect(
+      absl::IsFailedPrecondition(at_pipe.status()) &&
+          at_pipe.status().message() ==
+              "The archive's file " + pipe.string() +
+                  " is not an empty file: an archive is written into the file as it is named, and over nothing",
+      "a pipe is refused: " + at_pipe.status().ToString());
   // A directory that is not there is not made either.
   const fs::path orphan = scratch / "no-directory" / "program.mkv";
   Expect(absl::IsUnavailable(ArchiveFile::Open(orphan).status()), "a file in a directory that is not there is refused");
@@ -219,10 +258,18 @@ void TestTurnedDown(const fs::path& scratch) {
   // The stitched archive's settings at the Program archives' opener, and no element to read.
   auto opened =
       OpenProgramArchive(Settings(ArchiveRoute::kStitched, "x"), file(), device, Clock(), std::nullopt, handoff, {});
-  Expect(absl::IsInvalidArgument(opened.status()), "the stitched archive is not a Program archive's output");
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() ==
+              name("stitched") + ": a Program archive's output reads the element of its branch",
+      "the stitched archive is not a Program archive's output: " + opened.status().ToString());
   opened =
       OpenProgramArchive(Settings(ArchiveRoute::kProgram4K, "x"), file(), device, Clock(), std::nullopt, nullptr, {});
-  Expect(absl::IsInvalidArgument(opened.status()), "a Program archive's output needs its branch's element");
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() ==
+              name("program-4k") + ": a Program archive's output reads the element of its branch",
+      "a Program archive's output needs its branch's element: " + opened.status().ToString());
   // A clock that is none.
   auto still = Clock();
   still.rate_n = 0;
@@ -232,6 +279,14 @@ void TestTurnedDown(const fs::path& scratch) {
       absl::IsInvalidArgument(opened.status()) &&
           opened.status().message() == name("program-4k") + ": no encoder surface is 384x192 at 0/1",
       "a pair clock that does not run: " + opened.status().ToString());
+  still = Clock();
+  still.rate_d = 0;
+  opened =
+      OpenProgramArchive(Settings(ArchiveRoute::kProgram4K, "x"), file(), device, still, std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program-4k") + ": no encoder surface is 384x192 at 25/0",
+      "a pair clock over nothing: " + opened.status().ToString());
   // A picture that is none.
   auto flat = Settings(ArchiveRoute::kProgramMobile, "x");
   flat.hevc = false;
@@ -241,7 +296,24 @@ void TestTurnedDown(const fs::path& scratch) {
       absl::IsInvalidArgument(opened.status()) &&
           opened.status().message() == name("program-mobile") + ": no encoder surface is 384x0 at 25/1",
       "a picture without a height: " + opened.status().ToString());
-  // Sound without a chapter, and from a chapter that is not there.
+  auto thin = Settings(ArchiveRoute::kProgramMobile, "x");
+  thin.width = 0;
+  opened = OpenProgramArchive(thin, file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program-mobile") + ": no encoder surface is 0x192 at 25/1",
+      "a picture without a width: " + opened.status().ToString());
+  // A picture no surface holds: its sides are numbers, and GStreamer makes no picture of them.
+  auto vast = Settings(ArchiveRoute::kProgram, "x");
+  vast.width = 1 << 30;
+  vast.height = 1 << 30;
+  opened = OpenProgramArchive(vast, file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program") + ": no encoder surface is 1073741824x1073741824 at 25/1",
+      "a picture no surface holds: " + opened.status().ToString());
+  // Sound without a chapter, with bounds that are none, and from a chapter that is not there: each in the
+  // reader's words with the archive's name.
   ArchiveSound sound;
   sound.bounds = {5000000000, 1048576, 4096, 8192, 192000};
   opened = OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), sound, handoff, {});
@@ -252,8 +324,18 @@ void TestTurnedDown(const fs::path& scratch) {
   sound.chapters = {scratch / "no-such-chapter.mp4"};
   opened = OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), sound, handoff, {});
   Expect(
-      !opened.ok() && opened.status().message().find(name("program") + ": ") == 0,
-      "sound from a chapter that is not there, said with the archive's name: " + opened.status().ToString());
+      absl::IsNotFound(opened.status()) &&
+          opened.status().message() ==
+              name("program") + ": MP4 audio requires a local regular file: " + sound.chapters.front().string(),
+      "sound from a chapter that is not there: " + opened.status().ToString());
+  ArchiveSound unbounded = sound;
+  unbounded.bounds.maximum_packet_bytes = 0;
+  opened = OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), unbounded, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() ==
+              name("program") + ": MP4 audio requires positive finite packet, frame and time bounds",
+      "sound read within bounds that are none: " + opened.status().ToString());
   // A filter that is none of the schema's.
   auto filtered = Settings(ArchiveRoute::kProgram4K, "x");
   filtered.interpolation = static_cast<hm::program::ArchiveInterpolation>(42);

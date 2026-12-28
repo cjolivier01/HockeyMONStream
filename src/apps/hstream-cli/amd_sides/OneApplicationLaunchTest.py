@@ -927,6 +927,39 @@ def main():
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
                     switched_off, line=PROGRAM_OF)
+    # The launcher's own bitrate named by a layer: the launcher writes its Program archive and its 4K copy at
+    # it, the one application's archives take their sink's, so a line the launcher would write at it is
+    # refused by name before the game is claimed. The key in the game's own settings is such a layer too.
+    by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)"
+    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", ARCHIVES, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, "--options=runtime.amd.output.bitrate_kbps=20000"], by_key,
+                        f"Program into {sinks} at the launcher's own bitrate", switched_off, line=PROGRAM_OF)
+    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE", "--options=runtime.amd.output.bitrate_kbps=20000",
+                     "--options=pipeline.sink2.bitrate=30000000"], by_key,
+                    "the 4K copy at the launcher's own bitrate beside another sink's", switched_off, line=PROGRAM_OF)
+    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE"], by_key,
+                    "the 4K copy of a game whose settings name the launcher's own bitrate",
+                    program_game(PROGRAM_SETTINGS +
+                                 "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+                                 "runtime: {amd: {output: {bitrate_kbps: 20000}}}\n"), line=PROGRAM_OF)
+    # A container or a profile that a layer names for the sink of one of the line's archives and that the AMD
+    # outputs do not write: every archive is MP4, an HEVC archive Main 10. The structural file's sinks: 2 the
+    # Program archive's, 5 the stitched archive's, 6 the 4K copy's, 7 the mobile copy's.
+    for sinks, option, words in (
+            ("ENCODE_FILE", "pipeline.sink2.container=2",
+             "an archive in a container other than MP4 (pipeline.sink2.container)"),
+            (ARCHIVES, "pipeline.sink7.container=2",
+             "an archive in a container other than MP4 (pipeline.sink7.container)"),
+            (STITCHED, "pipeline.sink5.container=2",
+             "an archive in a container other than MP4 (pipeline.sink5.container)"),
+            ("ENCODE_PROGRAM_4K_FILE", "pipeline.sink6.profile=0",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink6.profile)"),
+            ("ENCODE_PROGRAM_4K_FILE", "pipeline.sink6.profile=4",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink6.profile)"),
+            (STITCHED, "pipeline.sink5.profile=0",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink5.profile)")):
+        program_refused(["--enable-sinks=" + sinks, "--options=" + option], words,
+                        f"Program into {sinks} with {option}", switched_off, line=PROGRAM_OF)
     # What refuses either playback line refuses an archive's: a calibration left pending, the calibration's
     # revision a launch is given to expect, a runner of the launcher's by name; a rotation as an option of
     # the line, a structural file of the line's own, and a line without its sources.
@@ -955,6 +988,134 @@ def main():
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
                                      recorded), line=PROGRAM_OF)
+
+    # A scoreboard in use on Program's line: no launch of the one application has played one, and the
+    # application does more with one than its cropper draws. Refused by its form: the board's own camera,
+    # and saved corners at which the board is drawn. Four corners at nought are no scoreboard.
+    not_yet = "what the one application does not play yet: "
+    program_refused(["--options=rink.scoreboard.camera.enabled=true"],
+                    not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+                    "Program with the scoreboard's own camera", switched_off)
+    program_refused([], not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+                    "Program of a game whose scoreboard is drawn at saved corners",
+                    program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+                                 "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n"))
+
+    # A setting of the stitching's calibration that the options or the overlay name, for both lines. For a
+    # frame count of the command line's rank that is not the saved frame plan's the application's
+    # configurator replaces the plan and deletes the calibration's files, and for another view, another
+    # calibration choice or another bit depth of the stitcher it publishes the game as pending, each before
+    # an AMD side refuses to calibrate. A playback line names none of them, whatever value it gives: the
+    # line is refused by the key, with everything as it was.
+    def naming(key):
+        return (f"calibrating: the launch's options or overlay name {key}, a setting the stitching's calibration "
+                "of game is made from, and a playback line names none of them")
+
+    for option in ("stitching.calibration_frame_count=3", "hstream_ui.stitching_calibration.frame_count=3",
+                   "pipeline.hmstitcher.calibration_frame_count=3", "pipeline.hmstitcher.calibration-frame-count=3",
+                   "stitching.calibration_frame_count=4", "stitching.control_point_matcher=superpoint-lightglue",
+                   "stitching.control_point_selection=legacy", "stitching.projection=cylindrical",
+                   "pipeline.hmstitcher.properties.high-bit-depth=0",
+                   "hstream_ui.camera_controls.Use_10_Bit_Grading=0", "game.videos.left=other.mp4",
+                   "video_in.rotate_degrees=90"):
+        key = option.split("=")[0]
+        playback_refused(["--options=" + option], naming(key), f"a stitched playback that names {key}", complete)
+        program_refused(["--options=" + option], naming(key), f"Program that names {key}", switched_off)
+    # The stitcher's own switch: the stitched playback is refused by the key, Program by the launcher's
+    # admission, which is asked first and has its own words for a stitcher that is off.
+    playback_refused(["--options=pipeline.hmstitcher.enable=0"], naming("pipeline.hmstitcher.enable"),
+                     "a stitched playback that names the stitcher's switch", complete)
+    program_refused(["--options=pipeline.hmstitcher.enable=0"],
+                    "what the AMD launcher's admission refuses: AMD Program currently requires "
+                    "stitching.enabled=true", "Program with the stitcher switched off", switched_off)
+    # The width: the stitched playback is refused by the key; Program by its saved maps where they are of
+    # another width, as before, and by the key where they fit.
+    playback_refused(["--options=stitching.max_output_width=1024"], naming("stitching.max_output_width"),
+                     "a stitched playback at another canvas width", complete)
+    program_refused(["--options=stitching.max_output_width=4096"], naming("stitching.max_output_width"),
+                    "Program at a canvas width its saved maps fit", switched_off)
+    # The rink mask's frame time: a stitched playback, which has no mask stage, is refused by the key (its
+    # configurator writes a time the line names into the game's settings); Program is refused by the saved
+    # mask where the time is another, as before, and by the key where it is the mask's own.
+    playback_refused(["--options=stitching.rink_mask_frame_time=00:01:00"], naming("stitching.rink_mask_frame_time"),
+                     "a stitched playback that names a frame time of the mask", complete)
+    program_refused(["--options=stitching.rink_mask_frame_time=-1"], naming("stitching.rink_mask_frame_time"),
+                    "Program that names the mask's own frame time", switched_off)
+    counting = {"~/counting.yaml": "stitching: {calibration_frame_count: 3}\n"}
+    playback_refused(["--settings-overlay=../home/counting.yaml"], naming("stitching.calibration_frame_count"),
+                     "a stitched playback with a frame count by an overlay", dict(complete, **counting))
+    program_refused(["--settings-overlay=../home/counting.yaml"], naming("stitching.calibration_frame_count"),
+                    "Program with a frame count by an overlay", dict(switched_off, **counting))
+
+    # The saved maps against the canvas the launch's settings ask for, on the stitched line as on Program's:
+    # an account's settings name a width where the line cannot, and the launcher makes the calibration
+    # again for it. Refused where the maps' record reads and is of another canvas, with everything as it was.
+    narrower = {"~/.hstream/hstream.yaml": "stitching:\n  max_output_width: 1024\n"}
+    playback_refused([], "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama "
+                     "(the saved maps are of another canvas width)",
+                     "a stitched playback at a narrower canvas by the account's settings",
+                     dict(program_game(), **narrower))
+    program_refused([], calibrating("the saved maps are of another canvas width"),
+                    "Program at a narrower canvas by the account's settings", dict(switched_off, **narrower))
+
+    # A rotation of the stitched output that the game's saved settings hold as authorized and unfinished,
+    # for both lines: the application's configurator settles it when it loads the game, which publishes
+    # into it. Refused by the key the settings hold, with everything as it was.
+    def finishing(key):
+        return (f"finishing a rotation of the stitched output: the saved settings of game hold {key}, a rotation "
+                "that was authorized while the game played and neither published nor taken back")
+
+    playback_refused([], finishing("rink.stitched_output_pending_generation"),
+                     "a stitched playback of a game with a rotation left authorized",
+                     complete_game(COMPLETE_SETTINGS + "rink:\n  stitched_output_pending_generation: an-output\n"))
+    program_refused([], finishing("rink.stitched_output_pending_authorization_id"),
+                    "Program of a game with a rotation left authorized",
+                    program_game(PROGRAM_SETTINGS +
+                                 "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+                                 "  stitched_output_pending_authorization_id: one\n"))
+    # The job's telemetry choice (unit 26) is the one key of `hstream_ui` a playback line may name: the
+    # exporter and the desktop put it on every line they write, a managed run's among them. A line that goes
+    # on needs a device, so here the key stands beside one that is refused, and the refusal names that one:
+    # the keys are read in their own order, and the telemetry choice comes first. The saved job's other
+    # keys stay refused by name.
+    chosen = "--options=hstream_ui.job.capture_telemetry=false"
+    counted = "--options=stitching.calibration_frame_count=3"
+    playback_refused([chosen, counted], naming("stitching.calibration_frame_count"),
+                     "a stitched playback with the job's telemetry choice beside a frame count", complete)
+    program_refused([chosen, counted], naming("stitching.calibration_frame_count"),
+                    "Program with the job's telemetry choice beside a frame count", switched_off)
+    playback_refused(["--options=hstream_ui.job.arguments=x"], naming("hstream_ui.job.arguments"),
+                     "a stitched playback that names the saved job's arguments", complete)
+    program_refused(["--options=hstream_ui.job.arguments=x", chosen], naming("hstream_ui.job.arguments"),
+                    "Program that names the saved job's arguments beside the telemetry choice", switched_off)
+    # Unit 25's two rules above hold for an archive's line as for Program's other one (unit 26): they are
+    # asked after the archives' own, of the same resolved launch.
+    for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
+                        f"Program into {sinks} that names a frame count", switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks], finishing("rink.stitched_output_pending_authorization_id"),
+                        f"Program into {sinks} of a game with a rotation left authorized",
+                        program_game(PROGRAM_SETTINGS +
+                                     "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+                                     "  stitched_output_pending_authorization_id: one\n"), line=PROGRAM_OF)
+    # The archives' own refusals come first: a line that names the rink map and a frame count is refused for
+    # the map.
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", counted],
+                    "the rink map on an archive (output.rink-map)",
+                    "Program into its archives with the rink map and a frame count", switched_off, line=PROGRAM_OF)
+    # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
+    # played there, where the line into the sink that discards is refused for them (above). A line that goes
+    # on needs a device, so here it also names a frame count, and the refusal names the frame count: the
+    # board is not what refuses it. The board's own camera is refused into archives too.
+    drawn = program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+                         "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
+    for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
+                        f"Program into {sinks} of a game whose scoreboard is drawn, with a frame count", drawn,
+                        line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
+                        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+                        f"Program into {sinks} with the scoreboard's own camera", switched_off, line=PROGRAM_OF)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
