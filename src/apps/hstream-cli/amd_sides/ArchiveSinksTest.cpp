@@ -2135,6 +2135,89 @@ void TestAPausedProcess() {
     Expect(graph.Ended(10000), "the stream ends");
   }
   {
+    // An output that is being finished when the pause comes is not whole: the pause waits no longer, and is
+    // made for the others.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kProgram).Set([&] {
+      graph.At(kProgram).hold_finish = true;
+      graph.At(kProgram).whole = absl::DataLossError("a picture is missing");
+    });
+    graph.End(graph.program);
+    Expect(Until([&] { return FinishesOf(graph, kProgram) == 1; }), "an output is being finished");
+    {
+      Pausing pausing(graph.bin->bin);
+      g_usleep(200000);
+      Expect(!pausing.returned, "a pause waits for an output that is being finished");
+      graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = false; });
+      Expect(Until([&] { return pausing.returned.load(); }), "and waits no longer once that output is not whole");
+      Expect(pausing.answer.ok() && *pausing.answer, "the pause is made");
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+    }
+    Expect(
+        Until([&] { return graph.Errors().size() == 1; }) &&
+            graph.Errors()[0].find("An archive is not whole: a picture is missing") != std::string::npos,
+        "the output that is not whole is said, once");
+  }
+  {
+    // The run fails elsewhere while a pause waits for an output that is being finished: the pause waits no
+    // longer, with that output still being finished.
+    Graph graph({kProgram, kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    Expect(graph.PanoramaStarted(), "the panorama's stream has started");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.At(kProgram).Taken() == 1; }), "Program's output has taken a picture");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(Until([&] { return FinishesOf(graph, kProgram) == 1; }), "Program's output is being finished");
+    {
+      Pausing pausing(graph.bin->bin);
+      g_usleep(200000);
+      Expect(!pausing.returned, "a pause waits for an output that is being finished");
+      for (int event = 0; event < 80 && graph.Errors().empty(); ++event)
+        graph.PushNow(graph.panorama, OfTheStart());
+      Expect(graph.Errors().size() == 1, "the stitched archive's start fails the run");
+      Expect(Until([&] { return pausing.returned.load(); }, 3000), "the pause waits no longer");
+      Expect(pausing.answer.ok() && *pausing.answer, "and is made");
+      Expect(
+          graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).hold_finish; }) && graph.asked->Ends() == 0,
+          "with Program's output still being finished");
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+    }
+  }
+  {
+    // The bin goes down while a pause waits for an output that is being finished: the pause waits no
+    // longer, there is nothing to pause, and no output of a bin that goes down is asked. The bin is held
+    // where it gives its first output up until the pause has answered: its other output is still open.
+    Graph graph({kProgram, kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    graph.Push(graph.panorama, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of both outputs");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(Until([&] { return FinishesOf(graph, kProgram) == 1; }), "Program's output is being finished");
+    {
+      Pausing pausing(graph.bin->bin);
+      g_usleep(200000);
+      Expect(!pausing.returned, "a pause waits for an output that is being finished");
+      std::atomic<bool> answered_meanwhile{false};
+      graph.At(kProgram).Set([&] {
+        graph.At(kProgram).at_cancel = [&] { answered_meanwhile = Until([&] { return pausing.returned.load(); }); };
+      });
+      gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      Expect(answered_meanwhile, "the pause answers while the bin gives its outputs up");
+      Expect(Until([&] { return pausing.returned.load(); }), "the pause waits no longer");
+      Expect(pausing.answer.ok() && !*pausing.answer, "a bin that goes down has nothing to pause");
+    }
+    Expect(PausesOf(graph, kStitched) == std::make_pair(0, 0), "its open output is not asked");
+  }
+  {
     // The stream ends while the outputs are asked: each has read its end and has nothing to pause, and
     // the pause waits for the one that is still being finished.
     Graph graph({kProgram, kCopy});
@@ -2312,6 +2395,54 @@ void TestAPausedProcess() {
         "the bin says it, once");
   }
   {
+    // One output cannot be paused, and the other, which was, cannot be resumed when the pause is undone:
+    // the error is the pause's, once.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).resume_answer = absl::InternalError("its clock is gone"); });
+    graph.At(kCopy).Set([&] { graph.At(kCopy).pause_answer = absl::InternalError("its encoder is gone"); });
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(
+        absl::IsInternal(paused.status()) && paused.status().message() == "its encoder is gone",
+        "the status is the output's that could not be paused: " + paused.status().ToString());
+    Expect(PausesOf(graph, kProgram) == std::make_pair(1, 1), "the other output's pause is undone");
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "the bin says an error");
+    g_usleep(200000);
+    Expect(
+        graph.Errors().size() == 1 &&
+            graph.Errors()[0].find("An archive's output could not be paused: its encoder is gone") != std::string::npos,
+        "the pause's, once: the resume that undoes it says none of its own");
+  }
+  {
+    // The bin goes down while a pause asks an output: the output is kept until it has answered.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    std::atomic<bool> gone_while_asked{true};
+    std::thread down;
+    graph.At(kProgram).Set([&] {
+      graph.At(kProgram).at_pause = [&] {
+        down = std::thread([&] { gst_element_set_state(graph.pipeline, GST_STATE_NULL); });
+        g_usleep(300000);
+        gone_while_asked = graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).destroyed; });
+      };
+    });
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(!gone_while_asked, "an output that is being asked is not destroyed");
+    Expect(paused.ok() && !*paused, "the bin went down meanwhile: nothing to pause");
+    if (down.joinable())
+      down.join();
+    Expect(
+        graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).destroyed; }) &&
+            graph.At(kCopy).Get<bool>([&] { return graph.At(kCopy).destroyed; }),
+        "the outputs go once the pause has asked them");
+  }
+  {
     // The bin goes down while a picture waits for the resume: the picture waits no longer, no output opens.
     Graph graph({kProgram});
     if (!graph.made.ok() || !graph.Play())
@@ -2341,6 +2472,11 @@ void TestAPausedProcess() {
         graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).cancels; }) >= 1 &&
             graph.At(kCopy).Get<int>([&] { return graph.At(kCopy).cancels; }) >= 1,
         "its paused outputs are given up");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+    Expect(resumed.ok(), "a resume of a bin that went down paused: " + resumed.status().ToString());
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 0) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
+        "it asks no output: the bin has given them up");
   }
   // What is none of these sinks has nothing to pause.
   GstElement* other = gst_bin_new(nullptr);
