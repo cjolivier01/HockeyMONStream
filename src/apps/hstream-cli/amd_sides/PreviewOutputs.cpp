@@ -1,0 +1,265 @@
+// The outputs of an AMD launch's preview (PreviewOutputs.h).
+// docs/gpu-backend-one-application-plan.md, unit 28.
+#include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <mutex>
+
+#include "hstream/src/apps/apps-common/RinkMaskImage.h"
+#include "hstream/src/libs/media/Mp4AudioReader.h"
+#include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/stitching/FieldMaskArtifact.h"
+
+namespace hm::application::amd {
+namespace {
+
+// The launcher's output, behind what a channel asks of its output.
+class Bridged final : public PreviewOutput {
+ public:
+  Bridged(std::pair<int, int> size, PreviewPictureTaken taken) : size_(size), taken_(std::move(taken)) {}
+
+  // What the launcher's output says for each picture it takes.
+  program::VaProgramBridge::FrameCompleted Completed() {
+    return [this](uint64_t sequence, GstClockTime timestamp, GstClockTime) {
+      if (taken_)
+        taken_(sequence, timestamp);
+    };
+  }
+  void Take(std::unique_ptr<program::VaProgramBridge> bridge) {
+    bridge_ = std::move(bridge);
+  }
+
+  std::pair<int, int> Size() const override {
+    return size_;
+  }
+  absl::Status SetVisible(bool visible, GstClockTime minimum_time) override {
+    return bridge_->SetPreviewVisible(visible, minimum_time);
+  }
+  absl::StatusOr<bool> Ready() override {
+    return bridge_->PreviewReady();
+  }
+  absl::Status Failure() override {
+    return bridge_->PreviewFailure();
+  }
+  absl::Status SetLayers(bool players, bool play, const PreviewRinkMask* rink, const std::string& record) override {
+    return bridge_->SetPreviewLayers(
+        players,
+        play,
+        rink ? rink->image : nullptr,
+        record,
+        rink ? rink->generation : std::string(),
+        rink ? rink->authorization : std::string());
+  }
+  absl::StatusOr<hm::program::PreviewFrameCapture> Capture(
+      size_t maximum_bytes,
+      std::optional<hm::preview::CaptureMetadata>* metadata) override {
+    return bridge_->CapturePresented(maximum_bytes, metadata);
+  }
+  absl::Status SetMuted(bool muted) override {
+    return bridge_->SetAudioMuted(muted);
+  }
+  absl::Status SetWindow(uintptr_t window) override {
+    return bridge_->SetWindow(window);
+  }
+  absl::StatusOr<bool> SetPaused(bool paused) override {
+    // The launcher's output finishes the picture it has on its own thread and pauses its pipeline there,
+    // or starts it again: no wait or deadline of its remains active once this has returned.
+    const absl::Status status = bridge_->SetPaused(paused);
+    if (status.ok())
+      return true;
+    // An output whose stream has ended in order, or that ended while it was asked, has nothing to pause.
+    if (absl::IsFailedPrecondition(status) &&
+        (status.message() == "Program branch has ended" || status.message() == "Program branch ended before control"))
+      return false;
+    return status;
+  }
+  GstClockTime PausedPicture() override {
+    return bridge_->PausedFramePts();
+  }
+  absl::StatusOr<PreviewDraws> Drawn() override {
+    return bridge_->PreviewDrawn();
+  }
+  absl::Status Finish() override {
+    return bridge_->Wait();
+  }
+  void Cancel() override {
+    bridge_->Cancel();
+  }
+
+ private:
+  const std::pair<int, int> size_;
+  const PreviewPictureTaken taken_;
+  // Last, so that it goes first: the launcher's output ends its thread, which says its pictures into this
+  // object, before anything else of it goes.
+  std::unique_ptr<program::VaProgramBridge> bridge_;
+};
+
+// The launcher's sound for Program's preview: the track's format, which is its first chapter's as the
+// launcher takes it, the device, and how the track is read.
+absl::Status Sound(
+    const PreviewSound& sound,
+    const PreviewClock& clock,
+    program::VaProgramSinkConfig* sink,
+    std::optional<program::VaBridgeAudio>* audio) {
+  if (sound.track.chapters.empty())
+    return absl::InvalidArgumentError("the recorded track has no chapter");
+  const media::Mp4AudioReaderConfig reader{
+      sound.track.bounds.operation_timeout_ns,
+      sound.track.bounds.maximum_packet_bytes,
+      sound.track.bounds.maximum_frame_samples};
+  auto header = media::Mp4AudioReader::Create(reader);
+  if (!header.ok())
+    return header.status();
+  const absl::Status opened = (*header)->Open(sound.track.chapters.front());
+  if (!opened.ok())
+    return opened;
+  sink->audio = program::VaProgramAudioConfig{
+      (*header)->format(),
+      sound.track.bounds.queue_samples,
+      sound.track.bounds.bitrate,
+      sound.device,
+      sound.muted,
+      sound.paced};
+  *audio = program::VaBridgeAudio{reader, sound.track.chapters, clock.first_pair + sound.track.source_offset};
+  return absl::OkStatus();
+}
+
+void Say(const std::function<void(const std::string&)>& say, const std::string& record) {
+  if (say) {
+    say(record);
+    return;
+  }
+  g_print("%s", record.c_str());
+  std::fflush(stdout);
+}
+
+std::string OneLine(std::string text) {
+  std::replace_if(text.begin(), text.end(), [](char character) { return character == '\n' || character == '\r'; }, ' ');
+  return text;
+}
+
+// What a launch's Rink layer keeps of its mask.
+struct Masks {
+  PreviewRinkMaskSource source;
+  std::mutex mutex;
+  bool read = false;
+  PreviewRinkMask mask;
+};
+
+void Read(Masks* masks) {
+  const PreviewRinkMaskSource& source = masks->source;
+  PreviewRinkMask& mask = masks->mask;
+  mask.generation = source.generation;
+  mask.authorization = source.authorization;
+  mask.file = (source.game / "_hockeymon" / "rink_mask_0.png").string();
+  gpu_preview::RinkMaskLoadResult loaded;
+  const auto reader = [&](const std::string& path) -> absl::Status {
+    mask.file = path;
+    // The launcher's bounds: a mask as large as the panorama is taken, and brought down to what a texture
+    // holds.
+    gpu_preview::RinkMaskLoadOptions options;
+    options.downsample_to_texture_budget = true;
+    options.maximum_source_dimension = std::max<std::uint32_t>(
+        gpu_preview::kMaximumRinkMaskDimension,
+        static_cast<std::uint32_t>(std::max(source.canvas_width, source.canvas_height)));
+    options.maximum_source_pixels = gpu_preview::kMaximumPreviewRinkMaskSourcePixels;
+    options.maximum_resource_bytes = gpu_preview::kMaximumPreviewRinkMaskResourceBytes;
+    loaded = gpu_preview::load_rink_mask_png(path, {}, {}, options);
+    if (!loaded)
+      return absl::FailedPreconditionError(loaded.message);
+    if (!gpu_preview::rink_mask_dimensions_match(
+            loaded.image,
+            static_cast<std::uint32_t>(source.canvas_width),
+            static_cast<std::uint32_t>(source.canvas_height)))
+      return absl::FailedPreconditionError("field mask dimensions do not exactly match the live stitched canvas");
+    return absl::OkStatus();
+  };
+  const absl::Status status = source.canvas_width <= 0 || source.canvas_height <= 0
+      ? absl::FailedPreconditionError("the stitched canvas has no size")
+      : source.visit
+      ? source.visit(reader)
+      : stitching::visit_current_field_mask(source.game.string(), source.generation, source.invalidation, reader);
+  if (status.ok()) {
+    mask.image = std::make_shared<const gpu_preview::RinkMaskImage>(std::move(loaded.image));
+    return;
+  }
+  // The desktop reads this record, so it goes where its lines are framed.
+  for (const std::string& channel : source.channels)
+    Say(source.say,
+        "HSTREAM_PREVIEW_OVERLAY channel=" + channel + " rink-mask=" + mask.file +
+            " status=validation-failed message=" + OneLine(status.ToString()) + "\n");
+}
+} // namespace
+
+absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
+    const PreviewOutputSettings& settings,
+    const PreviewClock& clock,
+    const std::optional<PreviewSound>& sound,
+    const std::optional<PreviewRinkMap>& rink_map,
+    GstElement* handoff,
+    PreviewPictureTaken taken) {
+  const std::string name = PreviewChannelText(settings.channel);
+  const PreviewPicture picture = settings.channel.picture;
+  const int width = GST_VIDEO_INFO_WIDTH(&settings.sink.video), height = GST_VIDEO_INFO_HEIGHT(&settings.sink.video);
+  if (width <= 0 || height <= 0 || settings.picture_width <= 0 || settings.picture_height <= 0)
+    return absl::InvalidArgumentError("The preview of " + name + " was given no size");
+  if (sound && picture != PreviewPicture::kProgram)
+    return absl::InvalidArgumentError("The preview of " + name + " plays no sound");
+  if (rink_map && (picture == PreviewPicture::kCamera || !rink_map->map))
+    return absl::InvalidArgumentError(
+        picture == PreviewPicture::kCamera ? "The preview of " + name + " draws no rink map"
+                                           : "The preview of " + name + " was given a rink map that is not prepared");
+  program::VaProgramSinkConfig sink = settings.sink;
+  sink.video.colorimetry = clock.colorimetry;
+  std::optional<program::VaBridgeAudio> audio;
+  if (sound) {
+    const absl::Status described = Sound(*sound, clock, &sink, &audio);
+    if (!described.ok())
+      return described;
+  }
+  // Each preview draws the previews' map and reports it under its own channel.
+  std::optional<program::VaBridgeRinkMap> map;
+  if (rink_map)
+    map = program::VaBridgeRinkMap{rink_map->map, rink_map->choice.options, rink_map->choice.run, name};
+  auto output = std::make_unique<Bridged>(std::make_pair(width, height), std::move(taken));
+  absl::StatusOr<std::unique_ptr<program::VaProgramBridge>> bridge = absl::InternalError("No preview output was made");
+  switch (picture) {
+    case PreviewPicture::kProgram:
+      bridge = program::VaProgramBridge::Create(
+          handoff, sink, settings.filter, std::move(audio), output->Completed(), std::move(map));
+      break;
+    case PreviewPicture::kStitched:
+      bridge = program::VaProgramBridge::CreateStitchedPreview(
+          handoff,
+          sink,
+          settings.filter,
+          {settings.picture_width, settings.picture_height},
+          output->Completed(),
+          std::move(map));
+      break;
+    case PreviewPicture::kCamera:
+      bridge = program::VaProgramBridge::CreateCameraPreview(handoff, sink, settings.filter, output->Completed());
+      break;
+  }
+  if (!bridge.ok())
+    return bridge.status();
+  output->Take(std::move(*bridge));
+  return std::unique_ptr<PreviewOutput>(std::move(output));
+}
+
+std::function<PreviewRinkMask()> ReadsPreviewRinkMask(PreviewRinkMaskSource source) {
+  auto masks = std::make_shared<Masks>();
+  masks->source = std::move(source);
+  return [masks] {
+    std::lock_guard<std::mutex> lock(masks->mutex);
+    if (!masks->read) {
+      masks->read = true;
+      Read(masks.get());
+    }
+    return masks->mask;
+  };
+}
+
+} // namespace hm::application::amd
