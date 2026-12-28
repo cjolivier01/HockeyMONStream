@@ -2525,3 +2525,29 @@ cc_test(
         "//src/libs/program:va_stereo_source_element",
     ],
 )
+
+# The seek cases of the lifecycle list (AmdSeekCases.py), by the AMD launcher asked for the shared graph:
+# three seeks under a time limit, a seek in a run that records and in one that writes an archive, a clip, a
+# generation that is not new, the process's pause, twenty seeks in one run, the camera a recording gives, the
+# recording's last pair and its end. Every case plays a private copy of the game.
+py_test(
+    name = "amd_seek_lifecycle_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCases.py"],
+    main = "AmdSeekCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays and answers a seek as each of the two
+# programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_seek_case_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCaseTest.py", "AmdSeekCases.py", "AmdSeekStandIn.py"],
+    main = "AmdSeekCaseTest.py",
+)
