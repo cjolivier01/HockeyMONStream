@@ -195,10 +195,11 @@ def main(cli, finalizer, tool):
     rate = recording_rate(tool, game_directory)
     end = lambda seconds: "--clip-end-time=" + str(Decimal(start) + Decimal(seconds))
     # Program's archive and its 4K and mobile copies, and the stitched archive where the runner has one. The
-    # default AMD runner has none: its structural file names no scaling filter for it. There the clip case
-    # writes the three Program archives in the runner's own graph, without the telemetry that would select the
-    # shared one.
-    stitched = backend != "amd" or Path(cli).name.endswith("-streaming")
+    # default AMD runner, which is the program named hstream-cli in an AMD build, has none: its structural file
+    # names no scaling filter for it. There the clip case writes the three Program archives in the runner's own
+    # graph, without the telemetry that would select the shared one. Every other AMD program writes the four:
+    # the launcher that always takes the shared graph, and the one application.
+    stitched = backend != "amd" or Path(cli).name != "hstream-cli"
     archives = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE" + (
         ",ENCODE_STITCHED_FILE" if stitched else "")
     with tempfile.TemporaryDirectory(prefix="clip-length-", dir=os.environ.get("TEST_TMPDIR")) as directory:

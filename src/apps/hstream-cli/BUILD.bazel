@@ -1162,8 +1162,8 @@ py_test(
 
 # The frames a bounded run of the one application publishes on AMD (ClipLengthTest.py, as clip_length_test
 # and clip_length_streaming_test run it for the launcher's two runners): managed runs through the finalizer
-# into the three Program archives, read back with media/Mp4VideoTrack and the audio reader. It publishes into
-# the game it is given: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, a private copy.
+# into the Program archives and the stitched one, read back with media/Mp4VideoTrack and the audio reader.
+# It publishes into the game it is given: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, a private copy.
 py_test(
     name = "clip_length_one_test",
     srcs = ["ClipLengthTest.py"],
