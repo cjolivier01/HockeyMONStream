@@ -1456,7 +1456,10 @@ compiles three of the four shared files and links the fourth,
 `//src/apps/apps-common:deepstream_apps_common_amd`, an AMD-only library
 that is not manual. The program is AMD-only and `manual`. No package ships
 it and nothing starts it: the ROCm build's `hstream-cli` is the launcher
-this document describes, unchanged.
+this document describes, unchanged. From [unit
+24](gpu-backend-one-application-plan.md#unit-24-sources) it plays one
+launch, [a stitched playback into the sink that
+discards](#the-one-applications-stitched-playback).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1473,8 +1476,9 @@ with the launcher's parser, runs a valid `--clean` or
 `--clean-from-control-points` with the launcher's cleaner, the text of
 `AmdCleanStitching.inc` that both programs include, without selecting a
 runtime, and selects the private runtimes for every other launch. A launch
-that is neither a question nor a cleanup still ends there, before diagnostics,
-before GStreamer and before a game is claimed, with status 78 and one line:
+that is neither a question nor a cleanup, and not the stitched playback below,
+still ends there, before diagnostics, before GStreamer and before a game is
+claimed, with status 78 and one line:
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`. Three one-question forms that `main` answers
 through a seam's function pass the start-up and are refused by that function.
@@ -1509,6 +1513,99 @@ launches the two built programs, which are its data, so `make build-rocm` and
 `make test-rocm` link them: a function that a seam's header gains and a source
 of the application calls needs its AMD side in the same change, where a
 refusal by name is enough until the unit that owns the seam.
+
+#### The one application's stitched playback
+
+`hstream-cli-one` plays a saved game's stitched panorama into the sink that
+discards, the launch the launcher makes for the same words:
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --stitching-calibration-only --start-time=270 -t=0.251
+```
+
+It prints the launcher's two records, `HSTREAM_AMD_FRAME sequence=N time-ns=T`
+for each stitched picture that reaches the sink and `HSTREAM_AMD_COMPLETE
+frames=N track-observations=0` once the stream has ended and the pipeline has
+stopped, and for the same command line they are the launcher's, byte for
+byte. A run bounded by `-t` or `--clip-end-time` holds `ceil(length × rate)`
+pairs; one that is not plays to the recording's end; `q` with its line's end
+and an interrupt stop it behind the pairs already taken, with status 0 and
+the last record.
+
+The graph is the NVIDIA application's, made by its own code: the cameras, the
+lossless stream mux, the stitcher's bin, the batch demux and the sinks' bin.
+AMD's sides supply two of its parts. The cameras are one element,
+`program/VaStereoSourceElement.h`: the launcher's decode and conversion chain
+(`VaStereoSourceBin`) with a thread that reads the two recordings, where the
+launcher's runner reads them itself. Each camera is converted on its own pad
+there, so the stitcher's bin has no converter of its own. The sink is a
+`fakesink` in a bin laid out as NVIDIA's.
+
+The start-up lets the launch on only in a form both programs' option tables
+read alike (the playback's own options; a value that is a word of its own
+may not begin with a dash; the game, the sinks and the sources each named
+once; no rotation named), only into `FAKE` alone, only where both programs
+would read the same structural file, which `HM_CONFIG_ROOT` naming another
+directory undoes, only in an environment that asks for no calibration and no
+managed run and names neither a revision of the calibration to expect nor a
+runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`), and only for a game
+whose saved stitching calibration is complete: the one application does not
+calibrate on AMD yet, and a game it would calibrate first is refused by name
+before it is claimed (`calibrating: the saved stitching calibration of GAME
+is not complete (REASON)`). One game gets past that reading: a game whose
+saved state says complete and whose files are there, but which the
+configurator's own check, made with the game's lock, finds stale (a file of
+the alignment older than what it was made from). The configurator marks it
+for a calibration, as on NVIDIA, and removes its rink mask and stitched
+still; the launch then ends at the sources with `calibrating a game's
+stitching: a calibration is required, from the stage input`, status 13. The
+launcher's stitched playback refuses such a game and changes nothing in it
+but three times, the state directory's and the two journals'. That holds
+until the one application calibrates on AMD ([unit
+30](gpu-backend-one-application-plan.md#unit-30-calibration)).
+
+A rotation is refused on the line (`--stitch-rotate-degrees`) until the one
+application has its calibration on AMD: where the rotation is not the saved
+output's, the application's configurator drops the game's saved rink mask,
+its stitched still and the scoreboard's corners, as on NVIDIA, and the
+launcher's stitched playback of the same line leaves them. A rotation that
+`--options`, a settings overlay or the account's settings give is not caught
+there: the application then drops them and plays. [Unit
+25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) of
+the plan is to refuse such a line at its start-up, which resolves the
+layers.
+
+The saved configuration's converter name is served by the build's one
+converter: a game or a baseline that says `nvvideoconvert` plays through
+`dsxvideoconvert`, and the log says so once. An AMD launch runs on one
+device: a graph section whose `gpu-id` is not `runtime.amd.gpu_id` is
+refused with both numbers.
+
+What differs from the launcher's playback of the same line, beside the two
+records, is listed in [the plan's
+section](gpu-backend-one-application-plan.md#unit-24-sources): the other
+lines each program prints (the application prints its playback record only
+as a desktop's child, one every five seconds), the stitcher's output depth,
+the stitcher's pool and workspace, which the application takes from the
+memory profile the configurator resolves for the card
+(`runtime.gpu_memory_profile`: one output buffer and the compact workspace
+on a card of at most 8 GiB, two buffers and no compact workspace on a larger
+one) where the launcher's stitched playback has two buffers on every card
+and the compact workspace by `runtime.amd.compact_stitch_workspace`, a key
+nothing on the application's path reads, the rink model the application's
+asset stage fetches into a home that lacks it, the settings file the
+application writes again with the same document at every playback, and a
+termination, which the application does not take: it dies by SIGTERM with
+its claim left on the game, where the launcher releases it. Seeking,
+pausing, a window, sound, every other sink and every stage that runs a model
+are still refused by name.
+
+`amd_stitched_playback_one_test` plays the launch on a Radeon with both
+programs and holds the application to the launcher, and holds what a stale
+game's launch leaves. It and `amd_stitched_playback_lifecycle_test`, the
+same cases for the launcher alone, need a saved game as the lifecycle tests
+do (`HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`).
 
 ## Hardware evidence
 

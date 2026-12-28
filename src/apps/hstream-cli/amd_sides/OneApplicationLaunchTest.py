@@ -2,7 +2,7 @@
 """The built hstream-cli-one, launched: what the one application answers on AMD at this unit, and that a
 launch it refuses starts nothing.
 
-    OneApplicationLaunchTest.py CLI CAPTURE
+    OneApplicationLaunchTest.py CLI CAPTURE LAUNCHER
 
 amd_sides_test holds each AMD side by itself. This holds them in the program that is built, with the
 application's own main and option table around them: the five words it answers (`--benchmark-backend` and
@@ -31,6 +31,13 @@ valid cleanup here finds no game in its home.
 
 CAPTURE is configurator_guard_one, the same application built to capture the configurator's document: of
 the two programs it alone takes a launch that is given the place for the document.
+
+From unit 24 the start-up opens one launch: a stitched playback of a saved game into a sink that discards,
+for a game whose saved calibration is complete. That launch needs a device and is not made here (the
+function-level test asks the start-up for it, the hardware harness plays it). What is made here is every
+launch next to it that must stay refused, on a game that is complete and on games that are not, each leaving
+its game and everything else as it was. LAUNCHER is the AMD launcher, hstream-cli: the options a playback's
+line may hold are held to both programs' `--help`, which have to give each the same kind.
 """
 import hashlib
 import os
@@ -107,6 +114,50 @@ DESKTOP = [
     ["--encode-job", "-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"],
 ]
 
+# Unit 24: a saved game whose stitching calibration is complete, as far as the start-up reads it.
+COMPLETE_SETTINGS = ("game:\n"
+                     "  videos:\n"
+                     "    left: [GX010107.MP4, GX020107.MP4]\n"
+                     "    right: [GX010106.MP4]\n"
+                     "  stitching:\n"
+                     "    frame_offsets: {left: 1.062687, right: 0}\n"
+                     "hstream_ui:\n"
+                     "  stitching_calibration:\n"
+                     "    status: complete\n"
+                     "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n")
+ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "mapping_0000_x.tif",
+             "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
+             "right.png", "stitching_canvas_provenance", "seam_file.png"]
+# The line the start-up opens for such a game, and the options such a line may hold, with whether each
+# takes a value: eleven names, three of them with a letter. A rotation is not among them: the application
+# would drop a game's saved mask and corners for one that is not the saved output's.
+PLAYBACK = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"]
+PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks": True, "--start-time": True,
+                    "--time-limit": True, "--clip-end-time": True, "--options": True, "--settings-overlay": True,
+                    "--output-label": True, "--label": True, "--stitching-calibration-only": False}
+PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit"}
+
+
+def complete_game(settings=COMPLETE_SETTINGS, without=()):
+    files = {"_hockeymon/" + name: "alignment\n" for name in ALIGNMENT if name not in without}
+    if settings is not None:
+        files["_hockeymon/config.yaml"] = settings
+    return files
+
+
+def option_table(usage):
+    """The options a program's `--help` lists: for each long name, its letter, if it has one, and whether it
+    takes a value."""
+    table = {}
+    for line in usage.splitlines():
+        if not line.startswith("  -"):
+            continue
+        names = line.strip().split("  ")[0].split(", ")
+        long_name = names[-1].split("=")[0]
+        table[long_name] = (names[0] if len(names) == 2 else None, "=" in names[-1])
+    return table
+
+
 failures = []
 launches = 0
 
@@ -132,6 +183,36 @@ def listed(root, names):
     return found
 
 
+# How many of the logs that were read the writer finished, and how many it did not.
+logs = {"finished": 0, "cut": 0}
+
+
+def log_holds(session, category, expected):
+    """Whether the diagnostics' log of `session` holds exactly the records `expected` under `category`, and
+    the records it holds there. Each record is a time, a thread, a category and a message, in which the end
+    of a line that was said is a space. The log's writer is a thread no producer waits for. A record that
+    meets it at the queue is dropped and counted, and the log then says how many were: a log that says so is
+    not held to its records. Nor is a log the writer did not finish. The process gives the writer a tenth of
+    a second at its exit, and on a busy host the last records miss it. The last record of all is the exit's
+    own, which the writer puts into the breadcrumbs beside the log, after every record before it: a session
+    whose breadcrumbs lack it was cut."""
+    def records(name):
+        path = session / name if session is not None else None
+        if path is None or not path.is_file():
+            return None, ""
+        text = path.read_text()
+        return [line.split(" ", 3) for line in text.splitlines()], text
+
+    found, text = records("events.log")
+    if found is None:
+        return False, []
+    held = [record[3].rstrip() for record in found if len(record) == 4 and record[2] == category]
+    crumbs, _ = records("breadcrumbs.log")
+    finished = any(len(record) == 4 and record[2] == "process-exit" for record in crumbs or [])
+    logs["finished" if finished else "cut"] += 1
+    return held == expected or "diagnostics dropped-records=" in text or not finished, held
+
+
 class Launch:
     """One launch in a tree of its own, with a game in its home unless it is given none. `made` is every path
     of its home, settings, state, cache, temporary directory and working directory that is new, gone or
@@ -146,7 +227,8 @@ class Launch:
         places = {name: self.root / name for name in kept + ("plugins",)}
         for place in places.values():
             place.mkdir()
-        for name, text in GAME.items() if game else ():
+        # A game given as its files is that game; any other true value is the plain one.
+        for name, text in (game if isinstance(game, dict) else GAME).items() if game else ():
             path = places["home"] / "Videos" / "game" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -183,18 +265,10 @@ class Launch:
         self.made = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
     def logged(self, category, expected):
-        """Whether the diagnostics' log holds exactly the records `expected` under `category`. Each record
-        is a time, a thread, a category and a message, in which the end of a line that was said is a space.
-        The log's writer is a thread no producer waits for: a record that meets it at the queue is dropped
-        and counted, and the log then says how many were. A log that says so is not held to its records."""
-        log = self.session / "events.log" if self.session is not None else None
-        if log is None or not log.is_file():
-            return False
-        text = log.read_text()
-        records = [line.split(" ", 3) for line in text.splitlines()]
-        held = [record[3].rstrip() for record in records if len(record) == 4 and record[2] == category]
-        self.held = held
-        return held == expected or "diagnostics dropped-records=" in text
+        """Whether the diagnostics' log holds exactly the records `expected` under `category`, as
+        `log_holds` reads a log."""
+        holds, self.held = log_holds(self.session, category, expected)
+        return holds
 
     def noted(self):
         """Whether the log has the one note of a selection that found no private runtime in this home."""
@@ -205,7 +279,7 @@ class Launch:
 
 
 def main():
-    cli, capture = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    cli, capture, launcher = (os.path.abspath(path) for path in sys.argv[1:4])
     root = os.environ.get("TEST_TMPDIR") or tempfile.mkdtemp()
 
     def launch(*arguments, program=cli, game=True, **more):
@@ -489,7 +563,195 @@ def main():
         "hm::application::VerifyFrameSamples", "verifying sampled frames"),
         f"--int8-sample-verify: {run.status} {run.err!r}")
 
-    print(f"{launches} launches, {len(failures)} failed expectations")
+    # ---- Unit 24: the stitched playback the start-up opens, and every launch next to it that it refuses ----
+
+    # The options a playback's line may hold have one kind in both programs' tables: a value in both or a
+    # flag in both, and the three letters name the same options. (`--options` has another letter in each
+    # table, and neither letter is taken.) The launcher's usage says the kind of each. The application's
+    # says it only of an option whose value it names, so its table is asked: in a launch the capture
+    # program takes, an option that takes a value and is the line's last word lacks its argument, by its
+    # long name and by its letter, and the flag is read without one.
+    tables = [option_table(launch("--help", program=program).out) for program in (cli, launcher)]
+    expect(all(len(table) > 40 for table in tables), f"both programs list their options: {[len(t) for t in tables]}")
+    for name, takes_value in PLAYBACK_OPTIONS.items():
+        expect(all(name in table for table in tables), f"{name} is in both tables")
+        kind = tables[1].get(name, (None, None))[1]
+        expect(kind == takes_value, f"{name} takes a value in the launcher's table, or is a flag there: {kind}")
+        expect(not tables[0].get(name, (None, False))[1] or takes_value,
+               f"{name} is given no value in the application's usage unless it takes one")
+        for spelled in [name] + [letter for letter, long_name in PLAYBACK_LETTERS.items() if long_name == name]:
+            run = launch("--version", spelled, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+            lacks = f"INTERNAL: Missing argument for {spelled}\n" in run.err
+            if takes_value:
+                expect(run.status != 0 and VERSION not in run.out and lacks,
+                       f"{spelled} takes a value in the application's table: {run.status} {run.out!r} {run.err!r}")
+            else:
+                expect(not lacks and "Missing argument" not in run.err,
+                       f"{spelled} is a flag in the application's table: {run.status} {run.err!r}")
+            game_untouched(run, f"--version {spelled} in the capture program")
+    for letter, name in PLAYBACK_LETTERS.items():
+        letters = [table.get(name, (None, None))[0] for table in tables]
+        expect(letters == [letter, letter], f"{name} has the letter {letter} in both tables: {letters}")
+    for name in PLAYBACK_OPTIONS:
+        if name not in PLAYBACK_LETTERS.values():
+            letters = [table.get(name, (None, None))[0] for table in tables]
+            expect(letters[0] != letters[1] or letters == [None, None],
+                   f"{name} has no letter both tables share: {letters}")
+    expect(len(PLAYBACK_OPTIONS) == 11, "eleven options")
+
+    complete = complete_game()
+
+    # A game that is complete, and a line that is not the playback: refused as a launch, the game as it was.
+    for words in (["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"],
+                  ["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
+                  ["-g", "game", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"],
+                  ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
+                  ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  [*PLAYBACK, "-f"],
+                  [*PLAYBACK, "-c", "x.yaml"],
+                  [*PLAYBACK, "-p", "a=b"],
+                  [*PLAYBACK, "-o", "a=b"],
+                  [*PLAYBACK, "--stitching-calibration-only=1"],
+                  # The end of the options, a word that stands alone, a group of letters, a letter with
+                  # its value.
+                  [*PLAYBACK, "--"],
+                  [*PLAYBACK, "--", "word"],
+                  [*PLAYBACK, "word"],
+                  ["word", *PLAYBACK],
+                  ["-sg", "1", "game", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  ["-ggame", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  [*PLAYBACK, "-t"],
+                  # The game, the sinks and the sources are each named once: the application takes each
+                  # as a list, and would claim both games of a line that names two.
+                  [*PLAYBACK, "-g", "other"],
+                  [*PLAYBACK, "--game-id=other"],
+                  [*PLAYBACK, "--game-id", "other"],
+                  [*PLAYBACK, "--enable-sinks=FAKE"],
+                  [*PLAYBACK, "--enable-sources=URI-MULTIPLE"],
+                  # And each is named: a line without its sources is the saved cameras to the launcher's
+                  # parser and no source at all to the application's table, which would claim the game
+                  # and configure it before a side refused the launch.
+                  ["-g", "game", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  ["--game-id=game", "--enable-sinks", "FAKE", "--stitching-calibration-only", "--start-time=1",
+                   "-t=0.251"],
+                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--stitching-calibration-only"],
+                  ["--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  # The playback's words as another option's value make no playback.
+                  ["-g", "game", "--label", "--stitching-calibration-only", "--enable-sinks=FAKE"],
+                  ["-g", "game", "--options", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  # A cleanup's word and a forced reconfiguration as a value, and any other value that is
+                  # a word of its own and begins with a dash.
+                  [*PLAYBACK, "--label", "--clean"],
+                  [*PLAYBACK, "--label", "--force-reconfigure"],
+                  [*PLAYBACK, "--label", "-f"],
+                  [*PLAYBACK, "--output-label", "-x"],
+                  # A rotation, as its option's own word too.
+                  [*PLAYBACK, "--stitch-rotate-degrees=1.5"],
+                  [*PLAYBACK, "--stitch-rotate-degrees=0"],
+                  [*PLAYBACK, "-s", "-1"]):
+        refused_at_the_start(words, game=complete)
+    # Every option of the application's table that a playback's line may not hold, beside the playback.
+    for option in OPTIONS:
+        if option[0] not in PLAYBACK_OPTIONS and option[0] not in CLEANUPS:
+            refused_at_the_start([*PLAYBACK, *option], game=complete)
+    # The environment asks for a calibration to be completed, names the calibration's revision the launch
+    # expects, asks for a managed run, or names a runner of the launcher's.
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(PLAYBACK, game=complete,
+                         HSTREAM_CALIBRATION_INVALIDATION_ID="8829c680-ca2d-4a48-90ac-4c39669a597e")
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="streaming")
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="no-such-runner")
+    # The structural file a line names none of is the configuration directory's to the launcher and the
+    # runtime root's to the application: a configuration directory of the launch's own, with its own copy of
+    # the file, makes them two files, and the line is refused. (The lines refused for the calibration below
+    # are the same line with the one file both have.)
+    bundled = next((parent / "configs" for parent in Path(os.path.realpath(cli)).parents
+                    if (parent / "configs" / "baseline.yaml").is_file()), None)
+    expect(bundled is not None and (bundled / "ds_hockey_app_config.yaml").is_file(),
+           f"the configuration's directory is found above the program: {bundled}")
+    if bundled is not None:
+        other = Path(tempfile.mkdtemp(dir=root))
+        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+            (other / name).write_bytes((bundled / name).read_bytes())
+        refused_at_the_start(PLAYBACK, game=complete, HM_CONFIG_ROOT=str(other))
+
+    # The playback, on a game the application would calibrate first: refused for that, by the game's name,
+    # with the game and everything else as it was and no claim taken.
+    def uncalibrated(files, reason, name, **more):
+        run = launch(*PLAYBACK, "--start-time=1", "-t=0.251", game=files, **more)
+        words = refusal("hm::application::StartUp",
+                        f"calibrating: the saved stitching calibration of game is not complete ({reason})")
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == words, f"{name}: refused for the calibration, by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    def settings(old, new):
+        expect(old in COMPLETE_SETTINGS, f"the test's settings have {old!r}")
+        return COMPLETE_SETTINGS.replace(old, new)
+
+    uncalibrated(complete_game(settings("status: complete", "status: pending")), "status pending",
+                 "a calibration that is pending")
+    uncalibrated(complete_game(settings("    status: complete\n", "")), "status none", "no status")
+    uncalibrated(complete_game("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n"), "no saved calibration",
+                 "no calibration saved")
+    uncalibrated(complete_game(settings("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n", "")),
+                 "no owner", "no owner")
+    uncalibrated(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"), "a view edit is pending",
+                 "a view edit that is pending")
+    uncalibrated(complete_game(settings("    right: [GX010106.MP4]\n", "    right: []\n")), "no saved cameras",
+                 "no right camera")
+    uncalibrated(complete_game(settings("{left: 1.062687, right: 0}", "{right: 0}")), "no saved cameras",
+                 "an offset that is not saved")
+    uncalibrated(complete_game("not: [a, map"), "settings that cannot be read", "settings that are no YAML")
+    uncalibrated(complete_game(COMPLETE_SETTINGS + "# " + "x" * (5 << 20) + "\n"), "settings that cannot be read",
+                 "settings of five megabytes")
+    uncalibrated(complete_game(None), "no saved settings", "a game without settings")
+    uncalibrated(False, "no saved settings", "no game")
+    for name in ALIGNMENT:
+        uncalibrated(complete_game(without=(name,)), "a file of the alignment is missing", f"without {name}")
+    # The game's root is the application's: a complete game under the home is not the game of a launch
+    # whose root is elsewhere.
+    uncalibrated(complete, "no saved settings", "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
+
+    # The reading of a log. One the writer finished is held to its records; one that says it dropped records
+    # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
+    # records were read.
+    read = dict(logs)
+    expect(read["finished"] > 0, f"the launches left logs their writer finished: {read}")
+
+    def session(events, crumbs):
+        place = Path(tempfile.mkdtemp(dir=root))
+        for name, text in (("events.log", events), ("breadcrumbs.log", crumbs)):
+            if text is not None:
+                (place / name).write_text(text)
+        return place
+
+    said = "1 tid=2 stderr one line \n"
+    error = "3 tid=2 amd-error the error\n"
+    left = "4 tid=2 process-exit 1\n"
+    for name, events, crumbs, category, expected, holds, held in (
+            ("a finished log with the record", said + error, left, "amd-error", ["the error"], True, ["the error"]),
+            ("a finished log without it", said, left, "amd-error", ["the error"], False, []),
+            ("a finished log with another", said + error, left, "amd-error", ["an error"], False, ["the error"]),
+            ("a finished log with one more", said + error + error, left, "amd-error", ["the error"], False,
+             ["the error"] * 2),
+            ("a line's end is a space", said, left, "stderr", ["one line"], True, ["one line"]),
+            ("a log cut before the record", said, "0 tid=2 process started\n", "amd-error", ["the error"], True, []),
+            ("a log cut with no breadcrumb", said, None, "amd-error", ["the error"], True, []),
+            ("an exit that is part of another word", said, "4 tid=2 process-exited 1\n", "amd-error", ["the error"],
+             True, []),
+            ("a log that says it dropped records", said + "diagnostics dropped-records=1\n", left, "amd-error",
+             ["the error"], True, []),
+            ("a session without a log", None, left, "amd-error", ["the error"], False, []),
+    ):
+        expect(log_holds(session(events, crumbs), category, expected) == (holds, held), f"the reading of {name}")
+    expect(log_holds(None, "amd-error", ["the error"]) == (False, []), "the reading of a launch with no session")
+
+    print(f"{launches} launches, {len(failures)} failed expectations; logs read: {read['finished']} finished, "
+          f"{read['cut']} cut at the exit")
     return 1 if failures else 0
 
 

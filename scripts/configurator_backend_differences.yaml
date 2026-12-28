@@ -154,8 +154,9 @@ same_text:
       The launch's video converter, by name. The standard-profile launches name NVIDIA's converter in their
       settings overlay, and the baseline's `runtime.video_converter` is the same word. The configurator checks
       the word alone, so both documents hold it. The AMD build has no element of that name: its converter is
-      `dsxvideoconvert`. Which converter an AMD graph makes for this word is decided with the first AMD graph
-      (unit 24).
+      `dsxvideoconvert`, and an AMD graph makes that one for either saved name. A launch of the one
+      application that goes on to a graph is given AMD's reading of the name before GStreamer starts
+      (program/VideoConverterAmd.h), and says so in its log at the first use of NVIDIA's word.
     cases: [standard-accepted, standard-stitching]
     document: pipeline.application.video-converter
     value: {is: nvvideoconvert}

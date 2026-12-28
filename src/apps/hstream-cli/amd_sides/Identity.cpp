@@ -1,13 +1,17 @@
 // What the one application says of itself and of its device for AMD (BackendIdentity.h). Its version and
-// the words of its option table are answered; the device is not asked yet.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+// the words of its option table are answered, and whether the launch's device is an integrated one (unit
+// 24); the device's name and its inference runtime are not asked yet.
+// docs/gpu-backend-one-application-plan.md, units 22 and 24.
 #include "src/apps/hstream-cli/BackendIdentity.h"
 
 #include <gst/gst.h>
 
 #include "deepstream_app_version.h"
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "nvds_version.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 
 void hm::application::PrintVersion(bool with_dependencies) {
   // The application's version is the one NVIDIA's build prints; the batch layer under it is the published
@@ -46,6 +50,16 @@ std::string hm::application::EnginePath(std::string path, const std::string& dev
 }
 
 bool hm::application::DeviceIsIntegrated() {
-  amd::SayUnsupported("hm::application::DeviceIsIntegrated", "asking whether its device is an integrated one");
-  return false;
+  // The launch's device is the one `runtime.amd.gpu_id` names; where no launch is configured, the one
+  // this thread's work runs on. What HIP says of it: an APU's graphics or a card. False where HIP has no
+  // such device.
+  int device = -1;
+  if (const auto document = amd::ResolvedDocument(); document.ok()) {
+    if (const auto settings = hm::program::ResolveAmdProgramSettings(*document); settings.ok())
+      device = settings->gpu_id;
+  }
+  if (device < 0 && hipGetDevice(&device) != hipSuccess)
+    return false;
+  hipDeviceProp_t properties{};
+  return hipGetDeviceProperties(&properties, device) == hipSuccess && properties.integrated != 0;
 }

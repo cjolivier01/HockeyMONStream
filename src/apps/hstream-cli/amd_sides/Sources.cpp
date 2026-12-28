@@ -1,81 +1,383 @@
-// The sources for AMD, in the one application (ApplicationSources.h, deepstream_sources.h). No source
-// bin is made yet, so there is none to ask, to seek or to tear down: each function says so by its name.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+// The sources for AMD, in the one application (ApplicationSources.h, deepstream_sources.h): the two
+// recorded cameras of a saved game before the stitcher, read by one element that drives itself
+// (program/VaStereoSourceElement.h, over the AMD launcher's own source chain and reader).
+//
+// What the application's bin holds for it. The bin is the application's, and the application reads no
+// member of it; the side fills the members that have NVIDIA's meaning (the element, its mux, the count,
+// the three flags a made pair of playlists has, whether a start was given, the number of pairs) and
+// answers the questions that are one member from there, as NVIDIA's side does. Everything else is kept
+// here, by the bin's address: the element with a reference of the side's own, so that it can be asked
+// and stopped whatever has become of the pipeline, each camera's own frame rate, and the phases a stage
+// reports.
+//
+// What a launch is refused for, by name, before anything is made: sources that are not two enabled
+// playlists of recorded chapters behind a stitcher; a recording that loops, a live source, smart
+// recording, a dewarper; a stage that has its stitching to calibrate or its rink mask to make (the
+// start-up refuses such a launch before the game is claimed where it can see it; this is for the launch
+// it could not see); a correction the cameras' converters do not have.
+//
+// The replacement of the sources at a seek, the process's pause, a single playlist's start, sources that
+// are added while the graph runs and the two test hooks are refused by name where they are asked for.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24.
 #include "src/apps/apps-common/ApplicationSources.h"
 
-#include "hstream/src/apps/apps-common/deepstream_sources.h"
-#include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/media/CutFrameOffset.h"
+#include "hstream/src/libs/media/Mp4VideoTrack.h"
+#include "hstream/src/libs/program/AmdGraphPlugins.h"
+#include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/VaStereoSourceElement.h"
+#include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
+
+namespace {
 using hm::application::amd::SayUnsupported;
+using hm::application::amd::Unsupported;
+using hm::program::VaStereoSourceElement;
+
+struct Rate {
+  int numerator = 0, denominator = 0;
+};
+
+// What the side keeps of one bin's sources beside the bin's own members.
+struct Kept {
+  // The element, with a reference of the side's own.
+  GstElement* element = nullptr;
+  // Each camera's own frame rate, as the configurator read it from the camera's first chapter: its
+  // offset was cut to nanoseconds at this rate.
+  std::array<Rate, 2> rate{};
+  // The rate the pairs are delivered and counted at: the configuration's, which is the slower camera's.
+  Rate pair{};
+  // The stage's nested calibration phases and operator selections, and when the last phase ended.
+  guint calibration_depth = 0, selection_depth = 0;
+  bool calibrated = false;
+  gint64 calibration_finished_us = 0;
+  bool waits_paused = false;
+};
+
+// Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
+// for a cancellation and the phases, from whichever thread posts a message. Never held across a call
+// into the element or GStreamer.
+std::mutex kept_mutex;
+std::map<const NvDsSrcParentBin*, Kept> kept;
+
+// The bin's element with a reference the caller releases, or nothing for a bin that has none.
+GstElement* ElementOf(const NvDsSrcParentBin* bin) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  return found == kept.end() || !found->second.element ? nullptr : GST_ELEMENT(gst_object_ref(found->second.element));
+}
+
+// One line on the standard error, written in one call.
+void Say(const std::string& line) {
+  std::fputs((line + "\n").c_str(), stderr);
+}
+
+// A chapter's file from its entry in a source's list. The configurator writes an entry as `file://` and
+// the file's path as it is; an entry written by hand can be a URI with its escapes. The path as it is
+// wins where it names a file.
+std::filesystem::path ChapterFile(const std::string& entry) {
+  static constexpr char kScheme[] = "file://";
+  if (entry.rfind(kScheme, 0) != 0)
+    return entry;
+  const std::filesystem::path plain = entry.substr(sizeof(kScheme) - 1);
+  std::error_code ignored;
+  if (std::filesystem::is_regular_file(plain, ignored))
+    return plain;
+  if (gchar* decoded = g_filename_from_uri(entry.c_str(), nullptr, nullptr)) {
+    const std::filesystem::path file = decoded;
+    g_free(decoded);
+    return file;
+  }
+  return plain;
+}
+
+std::vector<std::filesystem::path> Chapters(const NvDsSourceConfig& config) {
+  std::vector<std::filesystem::path> chapters;
+  const std::string list = config.uri_list ? config.uri_list : "";
+  for (size_t at = 0; at <= list.size();) {
+    const size_t end = std::min(list.find(';', at), list.size());
+    if (end > at)
+      chapters.push_back(ChapterFile(list.substr(at, end - at)));
+    at = end + 1;
+  }
+  return chapters;
+}
+
+// Whether the stitcher of this configuration stitches at ten bits: its typed property, which is what the
+// stitcher's bin reads to say which packed format the stitcher takes. A value that is no switch is an
+// error.
+absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
+  bool ten_bit = false;
+  for (const auto& property : stitcher.plugin_properties) {
+    std::string name = property.name;
+    std::replace(name.begin(), name.end(), '_', '-');
+    if (name != "high-bit-depth")
+      continue;
+    std::string value = property.value;
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (value == "1" || value == "true")
+      ten_bit = true;
+    else if (value == "0" || value == "false")
+      ten_bit = false;
+    else
+      return absl::InvalidArgumentError(
+          "hmstitcher.properties.high-bit-depth is neither on nor off: " + property.value);
+  }
+  return ten_bit;
+}
+
+// The sources of a pipeline, made: the bin filled and the side's record kept.
+absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) {
+  static constexpr char kFunction[] = "create_multi_source_bin";
+  if (!configs || !bin)
+    return absl::InvalidArgumentError("The sources were asked for without their configuration or their bin");
+  HmApp* context = hm::application::amd::ContextOf(bin);
+  if (!context)
+    return absl::InternalError("The sources' bin is no part of a pipeline of the stage the application is on");
+  // The second line: a stage that calibrates. The start-up refuses the launch before its game is claimed
+  // where the saved game shows it. What it cannot see still comes here: a game that the configurator's own
+  // check finds stale (a file of the alignment older than what it was made from), an option or an overlay
+  // that asks for a calibration, and a game that became pending after the start-up read it. The refusal
+  // says what the configurator answers and no more: that a calibration of the stitching is required, and
+  // the stage it starts from. For a stale game the configurator has by then marked the game for that
+  // calibration in its claim and removed what the stale alignment had made, and the launch ends here: the
+  // one application makes no calibration on AMD until unit 30.
+  if (context->configurator().uses_calibration_position()) {
+    const auto& configurator = context->configurator();
+    if (configurator.stitching_calibration_required() && !configurator.stitching_calibration_start_stage().empty())
+      return Unsupported(
+          kFunction,
+          ("calibrating a game's stitching: a calibration is required, from the stage " +
+           configurator.stitching_calibration_start_stage())
+              .c_str());
+    return Unsupported(kFunction, "calibrating a game's stitching");
+  }
+  if (context->configurator().rink_mask_required())
+    return Unsupported(kFunction, "making a game's rink mask");
+  if (!context->config.hmsticher_config.enable)
+    return Unsupported(kFunction, "sources without a stitcher behind them");
+  if (count != 2)
+    return Unsupported(kFunction, ("a launch of " + std::to_string(count) + " sources").c_str());
+  for (guint camera = 0; camera < 2; ++camera) {
+    const NvDsSourceConfig& config = configs[camera];
+    if (!config.enable || config.type != NV_DS_SOURCE_URI_MULTIPLE || !config.uri_list || !*config.uri_list)
+      return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
+    if (config.loop || config.uri_list_loop)
+      return Unsupported(kFunction, "a recording that plays in a loop");
+    if (config.live_source)
+      return Unsupported(kFunction, "a live source");
+    if (config.smart_record)
+      return Unsupported(kFunction, "smart recording");
+    if (config.dewarper_config.enable)
+      return Unsupported(kFunction, "a dewarper");
+    if (config.camera_input_flip != 0 && config.camera_input_flip != 2 && config.camera_input_flip != 4 &&
+        config.camera_input_flip != 6)
+      return Unsupported(
+          kFunction, ("the camera correction " + std::to_string(config.camera_input_flip) + " of a source").c_str());
+  }
+
+  // What the reader is configured by: `runtime.amd` of the launch's resolved document.
+  const auto amd = hm::program::ResolveAmdProgramSettings(context->configurator().config());
+  if (!amd.ok())
+    return amd.status();
+  // The process imports VA surfaces one way, said before the first import. The plugins the cameras need
+  // are the selected private runtime's and this build's own.
+  if (const auto mode = hm::gpu::SetVaImportMode(amd->va_import); !mode.ok())
+    return mode;
+  if (const auto va = hm::gpu::RequireAmdGstPlugin("va", hm::application::amd::StartUpKept().va_plugin); !va.ok())
+    return va;
+  for (const char* plugin : {"coreelements", "app", "isomp4", "videoparsersbad"})
+    if (const auto found = hm::gpu::RequireAmdGstPlugin(plugin); !found.ok())
+      return found;
+  if (const auto own = hm::program::LoadAmdGraphPlugins(); !own.ok())
+    return own;
+
+  hm::program::VaStereoSourceSettings settings{};
+  std::array<Rate, 2> rates{};
+  for (guint camera = 0; camera < 2; ++camera) {
+    const NvDsSourceConfig& config = configs[camera];
+    auto& made = settings.cameras[camera];
+    made.chapters = Chapters(config);
+    if (made.chapters.empty())
+      return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
+    // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
+    const auto format = hm::stitching::ReadCameraTrackFormat(made.chapters.front().string());
+    if (!format.ok())
+      return format.status();
+    rates[camera] = {format->fps_n, format->fps_d};
+    made.fps_n = format->fps_n;
+    made.fps_d = format->fps_d;
+    // Its codec and the size it is displayed at, from the same chapter's header, as the launcher takes
+    // them.
+    const auto track = hm::media::ReadMp4VideoTrack(made.chapters.front(), amd->operation_timeout_ns, {});
+    if (!track.ok())
+      return track.status();
+    made.codec =
+        track->codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264;
+    made.display_width = track->displayWidth();
+    made.display_height = track->displayHeight();
+    made.correction = {
+        config.camera_input_flip == 2 || config.camera_input_flip == 4,
+        config.camera_input_flip == 2 || config.camera_input_flip == 6};
+  }
+  // The pairs are delivered at the slower camera's own rate, and the application counts a bounded run's
+  // pairs at the rate the configuration gives its first source: the two have to be one rate.
+  const bool left_slower =
+      int64_t(rates[0].numerator) * rates[1].denominator <= int64_t(rates[1].numerator) * rates[0].denominator;
+  const Rate delivered = left_slower ? rates[0] : rates[1];
+  const Rate pair{configs[0].camera_fps_n, configs[0].camera_fps_d};
+  if (pair.numerator <= 0 || pair.denominator <= 0 ||
+      int64_t(pair.numerator) * delivered.denominator != int64_t(delivered.numerator) * pair.denominator)
+    return absl::InvalidArgumentError(
+        "The sources are configured for " + std::to_string(pair.numerator) + "/" + std::to_string(pair.denominator) +
+        " pairs a second, and the cameras deliver " + std::to_string(delivered.numerator) + "/" +
+        std::to_string(delivered.denominator));
+  const auto ten_bit = TenBitStitch(context->config.hmsticher_config);
+  if (!ten_bit.ok())
+    return ten_bit.status();
+  settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
+  settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
+  settings.queued_pairs = amd->reader_queue_frames;
+  settings.reader_pool_frames = amd->graph_reader_pool_frames;
+  settings.operation_timeout = amd->operation_timeout_ns;
+  settings.cancellation_poll = amd->cancellation_poll_ns;
+  // The cameras stay open until every pair has come out at the sinks (RunRecord.h).
+  settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
+  const auto element = VaStereoSourceElement::Create(settings);
+  if (!element.ok())
+    return element.status();
+
+  // The run begins with its source. The record's function names the element by a plain pointer and holds
+  // no reference of its own. What keeps the element is the side's reference, which stands until
+  // release_uri_playlist_generation_state; the record lets the function go before that, when the
+  // application destroys the sinks (destroy_sink_bin comes before the release in its teardown). That
+  // order is the application's: nothing in the record holds it.
+  GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
+  hm::application::amd::run::Begin([made]() -> std::optional<hm::application::amd::run::FirstPair> {
+    const auto first = VaStereoSourceElement::FirstPair(made);
+    if (!first)
+      return std::nullopt;
+    return hm::application::amd::run::FirstPair{first->time, first->cameras};
+  });
+  GstElement* replaced = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    Kept& record = kept[bin];
+    replaced = record.element;
+    record = {};
+    record.element = made;
+    record.rate = rates;
+    record.pair = pair;
+  }
+  if (replaced)
+    gst_object_unref(replaced);
+
+  bin->bin = made;
+  bin->streammux = VaStereoSourceElement::Mux(made);
+  bin->num_bins = 2;
+  bin->has_uri_playlist = TRUE;
+  bin->uri_playlist_exact_pairing_enabled = TRUE;
+  bin->lossless_nvstreammux = TRUE;
+  // Every camera is converted on its own pad, to its own size and to the stitcher's packed format, whether
+  // the two are of one size or of two. The graph reads that from each source's stitch input size, and
+  // then puts no converter of its own before the stitcher: on AMD that one cannot take the mux's batch.
+  for (guint camera = 0; camera < 2; ++camera) {
+    if (!configs[camera].stitch_input_width || !configs[camera].stitch_input_height) {
+      configs[camera].stitch_input_width = settings.cameras[camera].display_width;
+      configs[camera].stitch_input_height = settings.cameras[camera].display_height;
+    }
+  }
+  return absl::OkStatus();
+}
+} // namespace
 
 namespace hm::sources {
-gboolean AllPlaylists(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::AllPlaylists", "asking whether every source is a playlist");
-  return FALSE;
+gboolean ExactPair(const NvDsSrcParentBin* sources) {
+  return sources->uri_playlist_exact_pairing_enabled;
 }
 
-guint Count(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::Count", "counting the sources");
-  return 0;
+gboolean HasPlaylist(const NvDsSrcParentBin* sources) {
+  return sources->has_uri_playlist;
 }
 
-GstElement* Element(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::Element", "the sources' element");
-  return nullptr;
+gboolean AllPlaylists(const NvDsSrcParentBin* sources) {
+  return sources->num_bins > 0 && sources->has_uri_playlist;
 }
 
-gboolean ExactPair(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::ExactPair", "asking whether the sources are an exact pair");
-  return FALSE;
+gboolean Live(const NvDsSrcParentBin* sources) {
+  return sources->live_source;
 }
 
-void ForgetMux(NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::ForgetMux", "forgetting the sources' mux");
+guint Count(const NvDsSrcParentBin* sources) {
+  return sources->num_bins;
 }
 
-gboolean HasPlaylist(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::HasPlaylist", "asking whether a source is a playlist");
-  return FALSE;
+GstElement* Element(const NvDsSrcParentBin* sources) {
+  return sources->bin;
 }
 
-gboolean InitialOffsetsConfigured(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::InitialOffsetsConfigured", "asking whether the sources' first offsets are set");
-  return FALSE;
+GstElement* Mux(const NvDsSrcParentBin* sources) {
+  return sources->streammux;
+}
+
+gboolean MuxIsLossless(const NvDsSrcParentBin* sources) {
+  return sources->lossless_nvstreammux;
+}
+
+void ForgetMux(NvDsSrcParentBin* sources) {
+  sources->lossless_nvstreammux = FALSE;
+}
+
+std::optional<FrameRate> PairFrameRate(const NvDsSrcParentBin* sources) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(sources);
+  if (found == kept.end() || !found->second.element)
+    return std::nullopt;
+  return FrameRate{found->second.pair.numerator, found->second.pair.denominator};
+}
+
+std::vector<RecordedCamera> RecordedCameras(const NvDsSrcParentBin* sources) {
+  std::vector<RecordedCamera> cameras;
+  for (guint camera = 0; camera < sources->num_bins; ++camera)
+    cameras.push_back({sources->bin, TRUE});
+  return cameras;
+}
+
+gboolean InitialOffsetsConfigured(const NvDsSrcParentBin* sources) {
+  return sources->uri_playlist_initial_offsets_configured;
 }
 
 gboolean InitialSeekPending(NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::InitialSeekPending", "asking whether the sources' first seek is pending");
+  // The reader is positioned before its first pair: no seek is made afterwards.
   return FALSE;
-}
-
-gboolean Live(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::Live", "asking whether a source is live");
-  return FALSE;
-}
-
-GstElement* Mux(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::Mux", "the sources' mux");
-  return nullptr;
-}
-
-gboolean MuxIsLossless(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::MuxIsLossless", "asking which mux the sources have");
-  return FALSE;
-}
-
-std::optional<FrameRate> PairFrameRate(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::PairFrameRate", "the frame rate of the sources' pair");
-  return std::nullopt;
-}
-
-std::vector<RecordedCamera> RecordedCameras(const NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::RecordedCameras", "listing the recorded cameras");
-  return {};
 }
 
 gboolean RecoverFromError(NvDsSrcParentBin*, GstMessage*, const GError*, const gchar*, gboolean) {
-  SayUnsupported("hm::sources::RecoverFromError", "recovering from a source's error");
+  // A camera's error is the run's: the element starts nothing again.
   return FALSE;
+}
+
+void TearDown(NvDsSrcParentBin*) {
+  // Nothing of an element is kept that the next pipeline's sources would take for their own.
 }
 
 gboolean SeekBegin(NvDsSrcParentBin*, SeekSkipsPad, gpointer, SeekRecord*) {
@@ -120,43 +422,16 @@ gboolean SeekStop(NvDsSrcParentBin*) {
 void SeekUnlink(NvDsSrcParentBin*, const SeekRecord&) {
   SayUnsupported("hm::sources::SeekUnlink", "unlinking the sources a seek replaces");
 }
-
-void TearDown(NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::TearDown", "tearing the sources down");
-}
 } // namespace hm::sources
 
-gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin*, gboolean) {
-  SayUnsupported("arm_uri_playlist_initial_seeks", "arming the playlists' first seeks");
-  return FALSE;
-}
-
-void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin*) {
-  SayUnsupported("cancel_uri_playlist_frame_barrier", "cancelling the playlists' frame barrier");
-}
-
-gboolean configure_uri_playlist_initial_offsets(
-    NvDsSrcParentBin*,
-    guint64,
-    guint64,
-    guint,
-    guint64,
-    std::string* error) {
-  if (error)
-    *error =
-        hm::application::amd::UnsupportedText("configure_uri_playlist_initial_offsets", "the playlists' first offsets");
-  else
-    SayUnsupported("configure_uri_playlist_initial_offsets", "the playlists' first offsets");
-  return FALSE;
-}
-
-gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin*, guint64) {
-  SayUnsupported("configure_uri_playlist_initial_position", "the playlists' first position");
-  return FALSE;
-}
-
-gboolean create_multi_source_bin(guint, NvDsSourceConfig*, NvDsSrcParentBin*) {
-  SayUnsupported("create_multi_source_bin", "a bin of its sources");
+gboolean create_multi_source_bin(guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) {
+  const absl::Status made = MakeSources(count, configs, bin);
+  if (made.ok())
+    return TRUE;
+  // A refusal is its own sentence; anything else names the function it stopped.
+  Say(absl::IsUnimplemented(made)
+          ? std::string(made.message())
+          : "The cameras' source could not be made: " + std::string(made.message()) + " (create_multi_source_bin)");
   return FALSE;
 }
 
@@ -165,9 +440,210 @@ gboolean create_nvmultiurisrcbin_bin(guint, NvDsSourceConfig*, NvDsSrcParentBin*
   return FALSE;
 }
 
-gboolean defer_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
-  SayUnsupported("defer_uri_playlist_main_context_callbacks", "deferring the playlists' callbacks");
+void release_uri_playlist_generation_state(NvDsSrcParentBin* bin) {
+  // What the side kept for this bin goes: the element's last reference where the pipeline has let it go.
+  GstElement* element = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found == kept.end())
+      return;
+    element = found->second.element;
+    kept.erase(found);
+  }
+  if (element)
+    gst_object_unref(element);
+}
+
+gboolean configure_uri_playlist_initial_offsets(
+    NvDsSrcParentBin* bin,
+    guint64 left_video_offset_ns,
+    guint64 right_video_offset_ns,
+    guint audio_source_id,
+    guint64 start_time_ns,
+    std::string* error) {
+  const auto refuse = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    else
+      Say(why);
+    return FALSE;
+  };
+  GstElement* element = ElementOf(bin);
+  if (!element)
+    return refuse("The cameras were given a start before they were made");
+  std::array<Rate, 2> rates;
+  {
+    std::lock_guard lock(kept_mutex);
+    rates = kept[bin].rate;
+  }
+  // The reader plans in frames, and the configurator handed the offsets on as nanoseconds, cut at each
+  // camera's own rate: the frames they were cut from (media/CutFrameOffset.h).
+  std::array<double, 2> frames{};
+  const std::array<guint64, 2> offsets{left_video_offset_ns, right_video_offset_ns};
+  bool as_saved = true;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto found =
+        hm::media::FramesOfCutOffset(offsets[camera], rates[camera].numerator, rates[camera].denominator);
+    if (!found) {
+      gst_object_unref(element);
+      return refuse(
+          "A camera's offset of " + std::to_string(offsets[camera]) + " ns is no offset in frames at " +
+          std::to_string(rates[camera].numerator) + "/" + std::to_string(rates[camera].denominator));
+    }
+    frames[camera] = found->frames;
+    as_saved = as_saved && found->millionth;
+  }
+  const absl::Status positioned = VaStereoSourceElement::Position(element, start_time_ns, frames);
+  gst_object_unref(element);
+  if (!positioned.ok())
+    return refuse(std::string(positioned.message()));
+  bin->uri_playlist_initial_offsets_configured = TRUE;
+  // A sink's side reads where the cameras begin from the run's record.
+  hm::application::amd::run::Position({start_time_ns, frames, audio_source_id});
+  if (!as_saved) {
+    // An offset the application saved has six decimals and comes back as it was saved. One with more,
+    // written by another program or by hand, comes back as the least number of frames in its nanosecond:
+    // the one place where this program and the AMD launcher can begin a camera a frame apart.
+    static std::once_flag said;
+    std::call_once(said, [&] {
+      Say("AMD cameras: an offset of this game is no multiple of a millionth of a frame (" +
+          std::to_string(left_video_offset_ns) + " ns and " + std::to_string(right_video_offset_ns) +
+          " ns); the cameras begin at the least number of frames in its nanosecond.");
+    });
+  }
+  return TRUE;
+}
+
+gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin*, guint64) {
+  SayUnsupported("configure_uri_playlist_initial_position", "the playlists' first position");
   return FALSE;
+}
+
+gboolean set_uri_playlist_frame_limit(NvDsSrcParentBin* bin, guint64 frames) {
+  GstElement* element = ElementOf(bin);
+  if (!element)
+    return FALSE;
+  const absl::Status bounded = VaStereoSourceElement::BoundPairs(element, frames);
+  gst_object_unref(element);
+  if (!bounded.ok()) {
+    Say("The cameras' pairs could not be bounded: " + std::string(bounded.message()));
+    return FALSE;
+  }
+  bin->uri_playlist_frame_limit = frames;
+  return TRUE;
+}
+
+UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin, guint64* frames) {
+  if (frames)
+    *frames = 0;
+  GstElement* element = ElementOf(bin);
+  if (!element)
+    return URI_PLAYLIST_FRAMES_UNBOUNDED;
+  uint64_t pairs = 0;
+  const auto state = VaStereoSourceElement::Limit(element, &pairs);
+  gst_object_unref(element);
+  if (frames)
+    *frames = pairs;
+  switch (state) {
+    case hm::program::VaStereoPairLimit::kPending:
+      return URI_PLAYLIST_FRAMES_PENDING;
+    case hm::program::VaStereoPairLimit::kDelivered:
+      return URI_PLAYLIST_FRAMES_DELIVERED;
+    case hm::program::VaStereoPairLimit::kNone:
+      break;
+  }
+  return URI_PLAYLIST_FRAMES_UNBOUNDED;
+}
+
+gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin*, gboolean) {
+  // Nothing to arm: the reader is positioned before it reads.
+  return TRUE;
+}
+
+gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin*) {
+  return TRUE;
+}
+
+guint64 uri_playlist_initial_seek_fallback_ns(NvDsSrcParentBin*) {
+  return 0;
+}
+
+void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin* bin) {
+  // Asked from the thread that posts an error, the source's own among them: it wakes every wait of the
+  // source and waits for nothing.
+  if (GstElement* element = ElementOf(bin)) {
+    VaStereoSourceElement::Interrupt(element);
+    gst_object_unref(element);
+  }
+}
+
+void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin) {
+  // The source takes no further pair and ends its stream once the pairs it took have come out. The
+  // application sends its own end next and waits for the stream's: nothing is waited for here.
+  if (GstElement* element = ElementOf(bin)) {
+    VaStereoSourceElement::Finish(element, 0);
+    gst_object_unref(element);
+  }
+}
+
+void suspend_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
+  // This source asks nothing of the application's main context.
+}
+
+gboolean defer_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
+  return TRUE;
+}
+
+void resume_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {}
+
+void update_uri_playlist_calibration_phase(NvDsSrcParentBin* bin, gboolean active) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  if (found == kept.end())
+    return;
+  Kept& record = found->second;
+  if (active) {
+    ++record.calibration_depth;
+    record.calibrated = true;
+  } else if (record.calibration_depth && --record.calibration_depth == 0) {
+    record.calibration_finished_us = g_get_monotonic_time();
+  }
+}
+
+void update_uri_playlist_operator_selection_phase(NvDsSrcParentBin* bin, gboolean active) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  if (found == kept.end())
+    return;
+  Kept& record = found->second;
+  if (active)
+    ++record.selection_depth;
+  else if (record.selection_depth)
+    --record.selection_depth;
+}
+
+gint64 uri_playlist_calibration_idle_time_us(NvDsSrcParentBin* bin) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  if (found == kept.end() || !found->second.calibrated)
+    return G_MAXINT64;
+  if (found->second.calibration_depth)
+    return 0;
+  return std::max<gint64>(0, g_get_monotonic_time() - found->second.calibration_finished_us);
+}
+
+void set_uri_playlist_waits_paused(NvDsSrcParentBin* bin, gboolean paused) {
+  // Kept: the source has no clock of its own that a paused graph would run out. What a pause suspends on
+  // AMD comes with the pause (unit 27).
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  if (found != kept.end())
+    found->second.waits_paused = paused;
+}
+
+void set_uri_playlist_process_paused(gboolean) {
+  SayUnsupported("set_uri_playlist_process_paused", "telling the playlists that the process is paused");
 }
 
 gboolean exercise_uri_playlist_schedule_suspend_race_for_test(NvDsSrcParentBin*, guint, guint) {
@@ -178,63 +654,4 @@ gboolean exercise_uri_playlist_schedule_suspend_race_for_test(NvDsSrcParentBin*,
 gboolean queue_uri_playlist_switch_callback_for_test(NvDsSrcParentBin*, guint, guint) {
   SayUnsupported("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist");
   return FALSE;
-}
-
-void release_uri_playlist_generation_state(NvDsSrcParentBin*) {
-  SayUnsupported("release_uri_playlist_generation_state", "releasing the playlists' state");
-}
-
-void resume_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
-  SayUnsupported("resume_uri_playlist_main_context_callbacks", "resuming the playlists' callbacks");
-}
-
-gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin*) {
-  SayUnsupported("seek_uri_playlist_initial_positions", "seeking the playlists to their first positions");
-  return FALSE;
-}
-
-gboolean set_uri_playlist_frame_limit(NvDsSrcParentBin*, guint64) {
-  SayUnsupported("set_uri_playlist_frame_limit", "bounding the playlists' frames");
-  return FALSE;
-}
-
-void set_uri_playlist_process_paused(gboolean) {
-  SayUnsupported("set_uri_playlist_process_paused", "telling the playlists that the process is paused");
-}
-
-void set_uri_playlist_waits_paused(NvDsSrcParentBin*, gboolean) {
-  SayUnsupported("set_uri_playlist_waits_paused", "pausing the playlists' waits");
-}
-
-void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin*) {
-  SayUnsupported("stop_uri_playlist_sources_gracefully", "stopping the playlists at a frame's end");
-}
-
-void suspend_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
-  SayUnsupported("suspend_uri_playlist_main_context_callbacks", "suspending the playlists' callbacks");
-}
-
-void update_uri_playlist_calibration_phase(NvDsSrcParentBin*, gboolean) {
-  SayUnsupported("update_uri_playlist_calibration_phase", "telling the playlists of a calibration's phase");
-}
-
-void update_uri_playlist_operator_selection_phase(NvDsSrcParentBin*, gboolean) {
-  SayUnsupported("update_uri_playlist_operator_selection_phase", "telling the playlists of an operator's selection");
-}
-
-gint64 uri_playlist_calibration_idle_time_us(NvDsSrcParentBin*) {
-  SayUnsupported("uri_playlist_calibration_idle_time_us", "the playlists' idle time during a calibration");
-  return 0;
-}
-
-UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin*, guint64* frames) {
-  if (frames)
-    *frames = 0;
-  SayUnsupported("uri_playlist_frame_limit_state", "the state of the playlists' frame bound");
-  return URI_PLAYLIST_FRAMES_UNBOUNDED;
-}
-
-guint64 uri_playlist_initial_seek_fallback_ns(NvDsSrcParentBin*) {
-  SayUnsupported("uri_playlist_initial_seek_fallback_ns", "the playlists' fallback position");
-  return 0;
 }

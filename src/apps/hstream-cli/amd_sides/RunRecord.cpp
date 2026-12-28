@@ -1,0 +1,83 @@
+// The run's record of the AMD sides (RunRecord.h).
+// docs/gpu-backend-one-application-plan.md, unit 24.
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+
+#include <atomic>
+#include <mutex>
+#include <utility>
+
+namespace hm::application::amd::run {
+namespace {
+// The function and what it answered, and the cameras' positions, which the sinks' threads and the thread
+// that begins a run share.
+std::mutex mutex;
+std::function<std::optional<FirstPair>()> first_pair;
+std::optional<FirstPair> first;
+std::optional<Positions> positions;
+std::atomic<uint64_t> pictures{0};
+std::atomic<uint64_t> observations{0};
+std::atomic<bool> ended{false};
+} // namespace
+
+void Begin(std::function<std::optional<FirstPair>()> asked) {
+  std::lock_guard lock(mutex);
+  first_pair = std::move(asked);
+  first.reset();
+  positions.reset();
+  pictures.store(0);
+  observations.store(0);
+  ended.store(false);
+}
+
+std::optional<FirstPair> First() {
+  std::lock_guard lock(mutex);
+  if (!first && first_pair)
+    first = first_pair();
+  return first;
+}
+
+void Position(const Positions& given) {
+  std::lock_guard lock(mutex);
+  positions = given;
+}
+
+std::optional<Positions> Positioned() {
+  std::lock_guard lock(mutex);
+  return positions;
+}
+
+void PictureOut(GstClockTime timestamp) {
+  // A picture's time is the first pair's and its buffer's timestamp; a source that names no first pair
+  // leaves the timestamp alone.
+  const auto pair = First();
+  const GstClockTime from = pair ? pair->time : 0;
+  // The record first: a source that waits for this picture ends the stream once it is counted.
+  const uint64_t sequence = pictures.load();
+  g_print(
+      "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, from + timestamp);
+  pictures.store(sequence + 1);
+}
+
+uint64_t PicturesOut() {
+  return pictures.load();
+}
+
+void TrackObservations(uint64_t more) {
+  observations.fetch_add(more);
+}
+
+void EndOut() {
+  ended.store(true);
+}
+
+void SayComplete(bool ended_well) {
+  if (ended.exchange(false) && ended_well)
+    g_print(
+        "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
+        pictures.load(),
+        observations.load());
+  std::lock_guard lock(mutex);
+  first_pair = nullptr;
+}
+
+} // namespace hm::application::amd::run

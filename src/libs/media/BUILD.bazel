@@ -1,4 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("//bazel:backend.bzl", "AMD_ONLY")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -150,6 +151,25 @@ cc_test(
     name = "stereo_frame_plan_test",
     srcs = ["StereoFramePlanTest.cpp"],
     deps = [":stereo_frame_plan"],
+)
+
+# A camera's saved offset as the one application's AMD sources get it, in nanoseconds, and the frames it
+# was cut from (docs/gpu-backend-one-application-plan.md, unit 24).
+cc_library(
+    name = "cut_frame_offset",
+    hdrs = ["CutFrameOffset.h"],
+    include_prefix = "hstream/src/libs/media",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+cc_test(
+    name = "cut_frame_offset_test",
+    size = "small",
+    srcs = ["CutFrameOffsetTest.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":cut_frame_offset", ":stereo_frame_plan"],
 )
 
 cc_library(

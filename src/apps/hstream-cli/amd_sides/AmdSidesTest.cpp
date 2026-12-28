@@ -36,6 +36,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
@@ -383,11 +384,6 @@ void StartupAndIdentity() {
           std::string(entry.arg_description) == "SECONDS|HH:MM:SS",
       "the time limit's entry is the launcher's");
 
-  Says("hm::application::TakeCommandByte", "commands from the launch's input", [] {
-    char byte = 'x';
-    return !TakeCommandByte(&byte) && byte == 'x';
-  });
-
   // The version: the application's, and what stands under it for AMD.
   std::string version;
   const std::string complaint = Said([] { PrintVersion(false); }, &version);
@@ -410,8 +406,14 @@ void StartupAndIdentity() {
   Returns("hm::application::DeviceName", "naming a device", [] { return DeviceName(0).status(); });
   Expect(EnginePath("a{gpu}b{gpu}", "X{gpu}") == "aX{gpu}bX{gpu}", "every {gpu} of a path, once");
   Expect(EnginePath("plain.engine", "X") == "plain.engine", "a path without one is the same file");
-  Says("hm::application::DeviceIsIntegrated", "asking whether its device is an integrated one", [] {
-    return !DeviceIsIntegrated();
+  // Whether the device is an integrated one is HIP's answer for the device this thread's work runs on
+  // where no launch is configured, and no where HIP has no device: nothing is said either way (unit 24).
+  Silent("hm::application::DeviceIsIntegrated", [] {
+    int device = -1;
+    hipDeviceProp_t properties{};
+    const bool integrated = hipGetDevice(&device) == hipSuccess &&
+        hipGetDeviceProperties(&properties, device) == hipSuccess && properties.integrated != 0;
+    Expect(DeviceIsIntegrated() == integrated, "the device's own answer");
   });
 }
 
@@ -445,10 +447,18 @@ void ModelsPreviewAndGraph() {
   });
   // The side reads nothing of the application it is handed: room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+  // A pipeline without a detector has none to check, and nothing is said of it (unit 24); one with a
+  // detector is refused.
+  Silent("hm::application::CheckDetectorDevice", [&] {
+    std::set<unsigned> seen;
+    Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "no detector, nothing to check");
+  });
+  app->config.primary_gie_config.enable = TRUE;
   Returns("hm::application::CheckDetectorDevice", "checking the detector on its device", [&] {
     std::set<unsigned> seen;
     return CheckDetectorDevice(*app, seen);
   });
+  app->config.primary_gie_config.enable = FALSE;
   // The low-memory profile keeps the detector in force, a bundled one as any other, and says nothing.
   Silent("LowMemoryDetectorFile", [&] {
     Expect(!LowMemoryDetectorFile(path, {}), "no file for a detector that is not bundled");
@@ -465,7 +475,8 @@ void ModelsPreviewAndGraph() {
   });
   std::free(app);
 
-  // The preview: an object in every launch, which does none of what it is asked.
+  // The preview: an object in every launch. A launch that named no window and has no sink that takes one
+  // gets nothing of it and hears nothing (unit 24); whatever else is asked of it is refused.
   std::map<std::string, guint64> windows;
   std::vector<guint64> source_windows;
   gint64 render_window = 0;
@@ -505,8 +516,19 @@ void ModelsPreviewAndGraph() {
       "the stage asked is the one the application is on");
   stage = 0;
   const std::vector<std::shared_ptr<HmApp>> contexts;
+  Silent("hm::application::Preview::Build", [&] {
+    Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+    Expect(channels.empty(), "and no channel");
+  });
+  // A window for a channel, or for a camera's older renderer, asks for a preview.
+  windows["program"] = 7;
   Returns(
       "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
+  windows.clear();
+  source_windows.push_back(9);
+  Returns(
+      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, true, false); });
+  source_windows.clear();
   Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
     bool release = false;
     return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
@@ -517,16 +539,21 @@ void ModelsPreviewAndGraph() {
   Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
     return preview->GiveRenderSinksWindow(contexts, 1) == 0;
   });
-  Returns("hm::application::Preview::OpenWindows", "opening the display for its windows", [&] {
-    return preview->OpenWindows(contexts);
-  });
-  Says("hm::application::Preview::MakeWindows", "making windows for its sinks", [&] {
+  // The windows of contexts that have no render sink: nothing to open, to make or to end. What a context
+  // with a render sink gets is amd_playing_sides_test's, which has contexts.
+  Silent(
+      "hm::application::Preview::OpenWindows", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
+  Silent("hm::application::Preview::MakeWindows", [&] {
     std::map<int, guintptr> made;
     preview->MakeWindows(contexts, 0, made, nullptr);
-    return made.empty();
+    Expect(made.empty(), "no window is made");
+  });
+  Silent("hm::application::Preview::EndWindows", [&] {
+    preview->EndWindows(0, nullptr);
+    preview->EndWindows(0, std::make_shared<std::set<guintptr>>());
   });
   Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
-    preview->EndWindows(0, nullptr);
+    preview->EndWindows(0, std::make_shared<std::set<guintptr>>(std::set<guintptr>{11}));
     return true;
   });
 
@@ -587,26 +614,6 @@ void ModelsPreviewAndGraph() {
 
 void Sources() {
   using namespace hm::sources;
-  Says("hm::sources::AllPlaylists", "asking whether every source is a playlist", [] { return !AllPlaylists(nullptr); });
-  Says("hm::sources::Count", "counting the sources", [] { return Count(nullptr) == 0; });
-  Says("hm::sources::Element", "the sources' element", [] { return Element(nullptr) == nullptr; });
-  Says("hm::sources::ExactPair", "asking whether the sources are an exact pair", [] { return !ExactPair(nullptr); });
-  Says("hm::sources::ForgetMux", "forgetting the sources' mux", [] { return ForgetMux(nullptr), true; });
-  Says("hm::sources::HasPlaylist", "asking whether a source is a playlist", [] { return !HasPlaylist(nullptr); });
-  Says("hm::sources::InitialOffsetsConfigured", "asking whether the sources' first offsets are set", [] {
-    return !InitialOffsetsConfigured(nullptr);
-  });
-  Says("hm::sources::InitialSeekPending", "asking whether the sources' first seek is pending", [] {
-    return !InitialSeekPending(nullptr);
-  });
-  Says("hm::sources::Live", "asking whether a source is live", [] { return !Live(nullptr); });
-  Says("hm::sources::Mux", "the sources' mux", [] { return Mux(nullptr) == nullptr; });
-  Says("hm::sources::MuxIsLossless", "asking which mux the sources have", [] { return !MuxIsLossless(nullptr); });
-  Says("hm::sources::PairFrameRate", "the frame rate of the sources' pair", [] { return !PairFrameRate(nullptr); });
-  Says("hm::sources::RecordedCameras", "listing the recorded cameras", [] { return RecordedCameras(nullptr).empty(); });
-  Says("hm::sources::RecoverFromError", "recovering from a source's error", [] {
-    return !RecoverFromError(nullptr, nullptr, nullptr, nullptr, TRUE);
-  });
   SeekRecord record;
   Says("hm::sources::SeekBegin", "beginning a seek of the sources", [&] {
     return !SeekBegin(nullptr, nullptr, nullptr, &record) && record.links.empty();
@@ -627,33 +634,11 @@ void Sources() {
   Says("hm::sources::SeekUnlink", "unlinking the sources a seek replaces", [&] {
     return SeekUnlink(nullptr, record), true;
   });
-  Says("hm::sources::TearDown", "tearing the sources down", [] { return TearDown(nullptr), true; });
-
-  Says("arm_uri_playlist_initial_seeks", "arming the playlists' first seeks", [] {
-    return !arm_uri_playlist_initial_seeks(nullptr, TRUE);
-  });
-  Says("cancel_uri_playlist_frame_barrier", "cancelling the playlists' frame barrier", [] {
-    return cancel_uri_playlist_frame_barrier(nullptr), true;
-  });
-  Says("configure_uri_playlist_initial_offsets", "the playlists' first offsets", [] {
-    return !configure_uri_playlist_initial_offsets(nullptr, 1, 2, 0, 3);
-  });
-  std::string error;
-  Silent("configure_uri_playlist_initial_offsets", [&] {
-    Expect(!configure_uri_playlist_initial_offsets(nullptr, 1, 2, 0, 3, &error), "no offsets are set");
-  });
-  Expect(
-      error == Words("configure_uri_playlist_initial_offsets", "the playlists' first offsets"),
-      "the offsets' words are their error: " + error);
   Says("configure_uri_playlist_initial_position", "the playlists' first position", [] {
     return !configure_uri_playlist_initial_position(nullptr, 1);
   });
-  Says("create_multi_source_bin", "a bin of its sources", [] { return !create_multi_source_bin(2, nullptr, nullptr); });
   Says("create_nvmultiurisrcbin_bin", "a bin of sources that are added while it runs", [] {
     return !create_nvmultiurisrcbin_bin(2, nullptr, nullptr);
-  });
-  Says("defer_uri_playlist_main_context_callbacks", "deferring the playlists' callbacks", [] {
-    return !defer_uri_playlist_main_context_callbacks(nullptr);
   });
   Says("exercise_uri_playlist_schedule_suspend_race_for_test", "a test's race in the playlists' callbacks", [] {
     return !exercise_uri_playlist_schedule_suspend_race_for_test(nullptr, 0, 1);
@@ -661,48 +646,8 @@ void Sources() {
   Says("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist", [] {
     return !queue_uri_playlist_switch_callback_for_test(nullptr, 0, 1);
   });
-  Says("release_uri_playlist_generation_state", "releasing the playlists' state", [] {
-    return release_uri_playlist_generation_state(nullptr), true;
-  });
-  Says("resume_uri_playlist_main_context_callbacks", "resuming the playlists' callbacks", [] {
-    return resume_uri_playlist_main_context_callbacks(nullptr), true;
-  });
-  Says("seek_uri_playlist_initial_positions", "seeking the playlists to their first positions", [] {
-    return !seek_uri_playlist_initial_positions(nullptr);
-  });
-  Says("set_uri_playlist_frame_limit", "bounding the playlists' frames", [] {
-    return !set_uri_playlist_frame_limit(nullptr, 5);
-  });
   Says("set_uri_playlist_process_paused", "telling the playlists that the process is paused", [] {
     return set_uri_playlist_process_paused(TRUE), true;
-  });
-  Says("set_uri_playlist_waits_paused", "pausing the playlists' waits", [] {
-    return set_uri_playlist_waits_paused(nullptr, TRUE), true;
-  });
-  Says("stop_uri_playlist_sources_gracefully", "stopping the playlists at a frame's end", [] {
-    return stop_uri_playlist_sources_gracefully(nullptr), true;
-  });
-  Says("suspend_uri_playlist_main_context_callbacks", "suspending the playlists' callbacks", [] {
-    return suspend_uri_playlist_main_context_callbacks(nullptr), true;
-  });
-  Says("update_uri_playlist_calibration_phase", "telling the playlists of a calibration's phase", [] {
-    return update_uri_playlist_calibration_phase(nullptr, TRUE), true;
-  });
-  Says("update_uri_playlist_operator_selection_phase", "telling the playlists of an operator's selection", [] {
-    return update_uri_playlist_operator_selection_phase(nullptr, TRUE), true;
-  });
-  Says("uri_playlist_calibration_idle_time_us", "the playlists' idle time during a calibration", [] {
-    return uri_playlist_calibration_idle_time_us(nullptr) == 0;
-  });
-  Says("uri_playlist_frame_limit_state", "the state of the playlists' frame bound", [] {
-    guint64 frames = 7;
-    return uri_playlist_frame_limit_state(nullptr, &frames) == URI_PLAYLIST_FRAMES_UNBOUNDED && frames == 0;
-  });
-  Says("uri_playlist_frame_limit_state", "the state of the playlists' frame bound", [] {
-    return uri_playlist_frame_limit_state(nullptr, nullptr) == URI_PLAYLIST_FRAMES_UNBOUNDED;
-  });
-  Says("uri_playlist_initial_seek_fallback_ns", "the playlists' fallback position", [] {
-    return uri_playlist_initial_seek_fallback_ns(nullptr) == 0;
   });
 }
 
@@ -730,27 +675,6 @@ void SinksAndAudio() {
   Says("create_demux_sink_bin", "a sink bin behind a demux", [] {
     return !create_demux_sink_bin(1, nullptr, nullptr, 0);
   });
-  Says("create_sink_bin", "a bin of its sinks", [] { return !create_sink_bin(1, nullptr, nullptr, 0); });
-  Says("prepare_webrtc_sinks_for_stop", "retiring a browser's transports before a stop", [] {
-    return prepare_webrtc_sinks_for_stop(nullptr), true;
-  });
-  Says("set_rtsp_audio_sink_ids", "sound for its network sinks", [] {
-    return set_rtsp_audio_sink_ids(nullptr, 0), true;
-  });
-  Says("sink_bin_branch_queue", "the queue of a sink's branch", [] {
-    return sink_bin_branch_queue(nullptr, 0) == nullptr;
-  });
-  Says("sink_bin_branch_sink", "the sink of a sink's branch", [] {
-    return sink_bin_branch_sink(nullptr, 0) == nullptr;
-  });
-  Says("sink_bin_element", "the sinks' element", [] { return sink_bin_element(nullptr) == nullptr; });
-  Says("sink_bin_first_input_pad", "the sinks' first input pad", [] {
-    return sink_bin_first_input_pad(nullptr) == nullptr;
-  });
-  Says("sink_bin_takes_stitched_canvas", "asking whether the sinks take the stitched canvas", [] {
-    return !sink_bin_takes_stitched_canvas(nullptr);
-  });
-  Says("sink_bin_tee", "the sinks' tee", [] { return sink_bin_tee(nullptr) == nullptr; });
   Says("sink_type_admits_seek", "asking which sinks a seek may run under", [] {
     return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE);
   });

@@ -1,14 +1,18 @@
 // Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). No model
-// is prepared, sampled or checked yet. A launch whose document runs none is prepared: there is nothing to
-// do for it. One that runs a model is refused by the name of the section that runs it. Nothing is held
-// either way, so releasing what was prepared is nothing. The low-memory profile keeps the detector in
-// force: on AMD a detector's precision is its inference file's own.
-// docs/gpu-backend-one-application-plan.md, units 22 and 23.
+// is prepared, sampled or checked yet. A launch whose document runs none is prepared: its sections are
+// held to one device and the graph's plugins are loaded (ModelSteps.h has the steps and their order). One
+// that runs a model is refused by the name of the section that runs it. Nothing is held either way, so
+// releasing what was prepared is nothing. The low-memory profile keeps the detector in force: on AMD a
+// detector's precision is its inference file's own.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
+#include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
 // Whether a section of the pipeline is enabled, as the application's readers of an inference section take
@@ -42,6 +46,60 @@ bool On(const YAML::Node& flag) {
   }
 }
 
+// The sections the graph has, so far, for the one device's rule (ModelSteps.h): the sources and the sinks
+// that are enabled, the mux, and the stitcher where it is enabled. A unit that adds a stage to the graph
+// adds its section here.
+struct DeviceSection {
+  const char* name;
+  // The section is one of several, numbered behind the name (source0, sink3).
+  bool numbered;
+  // The section is in the graph only where its `enable` is on; else always.
+  bool by_its_flag;
+};
+constexpr DeviceSection kDeviceSections[] = {
+    {"source", true, true},
+    {"streammux", false, false},
+    {"hmstitcher", false, true},
+    {"sink", true, true},
+};
+
+} // namespace
+
+absl::Status hm::application::amd::models::OneDevice(const YAML::Node& pipeline, int device) {
+  if (!pipeline || !pipeline.IsMap())
+    return absl::OkStatus();
+  for (const auto& entry : pipeline) {
+    if (!entry.first.IsScalar() || !entry.second.IsMap())
+      continue;
+    const std::string name = entry.first.as<std::string>();
+    for (const DeviceSection& section : kDeviceSections) {
+      const std::string prefix = section.name;
+      bool named = name == prefix;
+      if (section.numbered) {
+        named = name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+            name.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+      }
+      if (!named || (section.by_its_flag && !On(entry.second["enable"])))
+        continue;
+      // A section that names no device is read as device 0, as the application's parsers read it.
+      int own = 0;
+      if (const YAML::Node id = entry.second["gpu-id"]; id.IsDefined() && !id.IsNull()) {
+        try {
+          own = id.as<int>();
+        } catch (...) {
+          return absl::InvalidArgumentError("pipeline." + name + ".gpu-id names no device");
+        }
+      }
+      if (own != device)
+        return absl::InvalidArgumentError(
+            "pipeline." + name + ".gpu-id is " + std::to_string(own) + " and runtime.amd.gpu_id is " +
+            std::to_string(device) + ": an AMD launch runs on one device (hm::application::PrepareModels)");
+    }
+  }
+  return absl::OkStatus();
+}
+
+namespace {
 // The first section of the pipeline that runs a model: an enabled inference section (primary-gie,
 // secondary-gie*), the player analytics with a feature on, or the tracker with its appearance model on
 // where the launch tracks for itself. They are the sections NVIDIA's preparation prepares a model for.
@@ -67,6 +125,21 @@ std::optional<std::string> SectionThatRunsAModel(const YAML::Node& pipeline, boo
 }
 } // namespace
 
+absl::Status hm::application::amd::models::NoModel(const YAML::Node& pipeline, bool recorded_tracks) {
+  if (const auto section = SectionThatRunsAModel(pipeline, recorded_tracks))
+    return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
+  return absl::OkStatus();
+}
+
+absl::Status hm::application::amd::models::LoadGraphPlugins() {
+  if (const absl::Status loaded = hm::program::LoadAmdGraphPlugins(); !loaded.ok())
+    return absl::Status(
+        loaded.code(),
+        "The graph's plugins could not be loaded: " + std::string(loaded.message()) +
+            " (hm::application::PrepareModels)");
+  return absl::OkStatus();
+}
+
 namespace hm::application {
 absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, const ModelPreparation& preparation) {
   preparation.announce("Preparing MIGraphX models and compiled programs");
@@ -79,11 +152,15 @@ absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, co
   const YAML::Node& resolved = *document;
   if (const YAML::Node own = resolved["pipeline"]; !own.IsDefined() || !own.is(pipeline))
     return absl::InternalError("Model preparation was handed a pipeline that is not its stage's resolved document's");
-  if (const auto settings = hm::program::ResolveAmdProgramSettings(*document); !settings.ok())
+  const auto settings = hm::program::ResolveAmdProgramSettings(*document);
+  if (!settings.ok())
     return settings.status();
-  if (const auto section = SectionThatRunsAModel(pipeline, preparation.recorded_tracks))
-    return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
-  return absl::OkStatus();
+  // The steps, in the order ModelSteps.h gives them.
+  if (const absl::Status one = amd::models::OneDevice(pipeline, settings->gpu_id); !one.ok())
+    return one;
+  if (const absl::Status none = amd::models::NoModel(pipeline, preparation.recorded_tracks); !none.ok())
+    return none;
+  return amd::models::LoadGraphPlugins();
 }
 
 void ReleasePreparedModels() {}
@@ -96,7 +173,10 @@ absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::
   return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
 }
 
-absl::Status CheckDetectorDevice(const _AppCtx&, std::set<unsigned>&) {
+absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
+  // A pipeline without a detector has none to check (unit 24).
+  if (!app.config.primary_gie_config.enable)
+    return absl::OkStatus();
   return amd::Unsupported("hm::application::CheckDetectorDevice", "checking the detector on its device");
 }
 

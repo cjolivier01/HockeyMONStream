@@ -1,0 +1,75 @@
+#pragma once
+
+#include <gst/gst.h>
+#include <gst/video/video.h>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+
+// What the AMD sides of one pipeline know of its run together: the sources' side, which takes the pairs,
+// and the sinks' side, which takes their pictures. An AMD stage has one pipeline, so there is one record.
+//
+// The record is what the AMD launcher's two records are said from, in the launcher's words:
+//   HSTREAM_AMD_FRAME sequence=N time-ns=T       a picture reached the sinks; T is its pair's time in
+//                                                the synchronized recording
+//   HSTREAM_AMD_COMPLETE frames=N track-observations=M    the stream's end reached the sinks of a run
+//                                                that ended well
+// And its count of pictures is what the source keeps its cameras open for (VaStereoSourceElement.h,
+// `pairs_out`): the source ends its stream once every pair it took has come out here.
+//
+// It also holds what a sink's side needs of the sources and has no other way to: the run's first pair, with
+// each camera's video as it is decoded, and where the cameras begin.
+// docs/gpu-backend-one-application-plan.md, unit 24.
+namespace hm::application::amd::run {
+
+// The run's first pair: its time in the synchronized recording, and each camera's video as the decoder
+// gives it: the size and format it decodes to and its colorimetry, which no header's reader gives, at the
+// rate of the pairs, which is the slower camera's.
+struct FirstPair {
+  GstClockTime time;
+  std::array<GstVideoInfo, 2> cameras;
+};
+
+// Where the cameras begin: the start in the synchronized recording, each camera's offset in frames of its
+// own rate (read back from the nanoseconds the application handed on, media/CutFrameOffset.h), and the
+// camera whose sound a launch with sound takes.
+struct Positions {
+  GstClockTime start;
+  std::array<double, 2> frame_offsets;
+  guint audio_source;
+};
+
+// A new run: nothing has come out, nothing has ended, nothing is said, no position is given. `first_pair`
+// answers the first pair once the source has looked at it, which is before any picture leaves the source,
+// and nothing before. The sources' side begins a run for each source it makes, before anything flows.
+void Begin(std::function<std::optional<FirstPair>()> first_pair);
+
+// The run's first pair, or nothing where the source has not looked at one yet. From a pad's first buffer
+// on it always answers: a picture has come, so its pair is known. It does not answer while a sink changes
+// its own state to PAUSED: a pipeline starts its sinks before its sources. Any thread.
+std::optional<FirstPair> First();
+
+// Where the cameras begin, as the sources' side was given it; nothing for a launch that gave no start and
+// no offset, whose cameras begin at their first frames. Said by the sources' side before anything flows.
+void Position(const Positions& positions);
+std::optional<Positions> Positioned();
+
+// A picture reached the sinks, with this timestamp on its buffer: says its record, then counts it.
+// One sink says this; called on that sink's streaming thread.
+void PictureOut(GstClockTime timestamp);
+// How many pictures have come out. Any thread.
+uint64_t PicturesOut();
+// The objects a tracker put on a picture, for the last record's second number. Any thread.
+void TrackObservations(uint64_t more);
+// The stream's end reached the sinks.
+void EndOut();
+
+// Says the last record, once, for a run that ended well and whose end reached the sinks, and lets the
+// source's function go. A run that did not end in order says nothing, and neither does one that failed,
+// whose end can reach the sinks all the same: the application ends the sources of a failed run too.
+// `ended_well` is the caller's word for the run. Called when the pipeline has stopped.
+void SayComplete(bool ended_well);
+
+} // namespace hm::application::amd::run

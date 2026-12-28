@@ -38,3 +38,30 @@ namespace hm::application::amd {
 absl::StatusOr<YAML::Node> ResolvedDocument();
 
 } // namespace hm::application::amd
+
+class HmApp;
+
+namespace hm::application::amd {
+
+// The context a part of a pipeline belongs to. A builder of a seam is handed one of the pipeline's bins
+// and that bin's own settings, and nothing of the application around it: the sources' builder is not told
+// which stitcher its cameras feed, the tracker's is not told the detector whose objects it tracks. Each
+// of those bins is a member of a context's pipeline (`_AppCtx::pipeline`), so its address says which
+// context it is being made for: this answers the context of the stage the application is on whose
+// pipeline holds `member`, the address of anything inside that pipeline (a bin's struct, a field of one,
+// an entry of an instance's bins). Its configuration is then `->config`, and its document
+// `->configurator().config()`.
+//
+// Null for an address no context of the stage holds, and where the application has no preview object.
+// It answers for a stage of several contexts too. Asked on the thread that builds the graph, as
+// ResolvedDocument is. (docs/gpu-backend-one-application-plan.md, unit 24.)
+HmApp* ContextOf(const void* member);
+
+// Whether the stage the application is on has ended well as far as its contexts say: none of them holds a
+// result other than 0 (`_AppCtx::return_value`, which the application sets where a pipeline fails and
+// reads for its exit status). True where the application has no preview object and where the stage has
+// no context: nothing there says that a run failed. Asked when a pipeline is destroyed, which the
+// application does on the stage's own thread while the stage is still the one it is on.
+bool StageEndedWell();
+
+} // namespace hm::application::amd

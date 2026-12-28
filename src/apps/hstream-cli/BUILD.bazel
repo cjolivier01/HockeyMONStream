@@ -591,8 +591,11 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     ["amd_sides/*.cpp"],
     exclude = ["amd_sides/*Test.cpp"],
 ) + [
+    "amd_sides/FakeSinks.h",
+    "amd_sides/ModelSteps.h",
     "amd_sides/Refusal.h",
     "amd_sides/ResolvedDocument.h",
+    "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
 ]
@@ -606,14 +609,32 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:amd_program_settings",
     "//src/libs/program:launch_config",
     "//src/libs/program:output_config",
+    "//src/libs/program:runner",
     "//src/libs/stitching:game_config",
     "//src/libs/stitching:live_stitching_generation",
+] + [
+    # What the sides that play need (unit 24): the stereo source element over the launcher's source
+    # chain and reader, the frames a cut offset came from, a chapter's header, the launcher's check
+    # of this build's two graph plugins, and the VA import mode.
+    "//src/libs/gpu:runtime",
+    "//src/libs/gpu/vaapi:va_hip_frame",
+    "//src/libs/media:cut_frame_offset",
+    "//src/libs/media:mp4_video_track",
+    "//src/libs/program:amd_graph_plugins",
+    "//src/libs/program:calibration",
+    "//src/libs/program:va_stereo_source_element",
+    "//src/libs/program:video_converter_amd",
 ]
+
+# The plugins a graph of the one application is made with, which a program finds beside itself: the
+# stitcher's (the camera converter's comes with the stereo source element).
+HSTREAM_AMD_SIDES_DATA = ["//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so"]
 
 cc_library(
     name = "amd_sides",
     srcs = HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_SIDES_DATA,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
@@ -633,12 +654,15 @@ cc_binary(
 # application and AMD's sides, compiled with the capture's definition as configurator_guard is NVIDIA's
 # application compiled with it. It runs the configurator as a launch does and ends with its document
 # written, before a graph. Of the two AMD programs it alone takes a launch that is given the place
-# for the document: the start-up's side is compiled here with the definition that says so.
+# for the document: the start-up's side is compiled here with the definition that says so. It compiles
+# the sides itself, so it names their data itself: a stitching capture reaches model preparation, which
+# loads the graph's plugins from beside the program.
 cc_binary(
     name = "configurator_guard_one",
     testonly = True,
     srcs = HSTREAM_CLI_ONE_SRCS + HSTREAM_AMD_SIDES_SRCS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    data = HSTREAM_AMD_SIDES_DATA,
     linkopts = HSTREAM_CLI_LINKOPTS,
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
@@ -676,11 +700,13 @@ cc_test(
 )
 
 # How an AMD side reads the launch's resolved document, and what model preparation makes of one: with
-# contexts whose configurator has loaded the baseline and a game of the test's. No launch and no GPU.
+# contexts whose configurator has loaded the baseline and a game of the test's, and with the
+# application's parsers of a source's, a sink's and the stitcher's section. No launch and no GPU.
 cc_test(
     name = "amd_resolved_document_test",
     size = "small",
-    srcs = ["amd_sides/ResolvedDocumentTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = ["amd_sides/ResolvedDocumentTest.cpp", "configurator.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:baseline.yaml"],
     tags = ["amd-only"],
@@ -698,11 +724,65 @@ py_test(
     name = "one_application_launch_test",
     size = "medium",
     srcs = ["amd_sides/OneApplicationLaunchTest.py"],
-    args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)"],
-    data = [":hstream-cli-one", ":configurator_guard_one"],
+    args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)", "$(location :hstream-cli)"],
+    data = [":hstream-cli-one", ":configurator_guard_one", ":hstream-cli"],
     main = "amd_sides/OneApplicationLaunchTest.py",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
+)
+
+# What AMD's sides answer for a stitched playback into a sink that discards: the sources' functions asked
+# of a bin never made and of one made from two synthetic cameras, what the builder refuses, the start, the
+# bound and the phases, the sinks' and the audio's functions, and that the configurator still cuts an
+# offset as media/CutFrameOffset.h reads it back. A source is made and never started: no GPU.
+cc_test(
+    name = "amd_playing_sides_test",
+    size = "medium",
+    srcs = ["amd_sides/PlayingSidesTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location configurator.cpp)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["configurator.cpp", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+    ],
+)
+
+# The sinks' bin AMD's side makes for a sink that discards, and the run's record its pictures are said
+# to: the bin's make and names, its sink's settings, what it refuses, and the launcher's two records
+# word for word from pictures a stand-in source pushes. No GPU.
+cc_test(
+    name = "amd_fake_sinks_test",
+    size = "small",
+    srcs = ["amd_sides/FakeSinksTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The stereo source element before the application's own stitcher bin, the batch demux and a sink that
+# discards, on the device: the graph a stitched playback of the one application is made of, without the
+# application. Synthetic cameras and saved calibrations; the stitcher's section goes through the
+# application's parser. It is in `make test-amd-video`.
+cc_test(
+    name = "amd_stitched_source_graph_test",
+    srcs = ["amd_sides/StitchedSourceGraphTest.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:va_stereo_source_element",
+        "//src/libs/stitching:homography_maps",
+    ],
 )
 
 cc_binary(
@@ -2263,6 +2343,45 @@ py_test(
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
     target_compatible_with = AMD_ONLY,
+)
+
+# Stitched playback of a saved game into the sink that discards (`--stitching-calibration-only
+# --enable-sinks=FAKE`), by the AMD launcher: bounded runs, a clip, the recording's end, `q` at its line's end
+# and an interrupt, with what a playback may leave in the game. Each launch plays a private copy of the game.
+py_test(
+    name = "amd_stitched_playback_lifecycle_test",
+    srcs = ["AmdProgramLifecycleTest.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli)", "--stitched-playback"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application, the launch it plays on AMD: every launch is made by the launcher
+# too, and the pairs, their times, the clip's reason, the status and the last record have to be the same.
+py_test(
+    name = "amd_stitched_playback_one_test",
+    srcs = ["AmdProgramLifecycleTest.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli-one)", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The stitched playback case itself, played against a stand-in program that behaves as a playback does and
+# against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_stitched_playback_case_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdStitchedPlaybackCaseTest.py", "AmdStitchedPlaybackStandIn.py"],
+    main = "AmdStitchedPlaybackCaseTest.py",
 )
 
 # The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):

@@ -354,7 +354,7 @@ def main():
                 # A frame of the changed output has left the stitcher: the run seeks again.
                 ("HSTREAM_AMD_FRAME ", "@seek 0 5"),
                 ("HSTREAM_SEEK status=ok generation=5 ", None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "a committed rotation")
@@ -420,7 +420,7 @@ def main():
                 (line_starting(failure), not_last),
                 (line_starting("runtime command failed: "), forgotten),
                 ("HSTREAM_SEEK status=ok generation=7 ", None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "a refused rotation")
@@ -458,7 +458,7 @@ def main():
                 (lambda line: line == "runtime property " + EPOCH + state["first"] + "\n", second),
                 (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 9, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "a superseded rotation")
@@ -481,7 +481,7 @@ def main():
             def stop(_):
                 desk.ask("commit d1")
                 state["asked"] = time.monotonic()
-                return "@quit"
+                return "q"
 
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
@@ -529,7 +529,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 code, log, taken = dialogue(launch("--stitching-calibration-only"), env, steps)
@@ -560,7 +560,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "the same rotation")
@@ -620,7 +620,7 @@ def main():
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
                 (mask_published, None),
                 (tinted_again, None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 log = played(
@@ -651,7 +651,7 @@ def main():
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
                 (mask_published, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(
@@ -722,7 +722,7 @@ def main():
                 (passed, None),
                 ("HSTREAM_SEEK_TRACKER source=last-position", None),
                 ("HSTREAM_SEEK status=ok generation=2 ", None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 published.write_bytes(recorded_run.read_bytes())
@@ -766,7 +766,7 @@ def main():
                 ("HSTREAM_TIMING scope=calibration step=mask-readback ", superseded_in_the_pass),
                 (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 25, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(
@@ -846,7 +846,7 @@ def main():
                 (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 3, "@seek 0 9"),
                 ("HSTREAM_SEEK status=ok generation=9 ", None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "a seek after dropped pairs")
@@ -900,7 +900,7 @@ def main():
                 (lambda line: line == "runtime property " + EPOCH + state["same"] + "\n", other),
                 (lambda line: line == "runtime property " + EPOCH + state["other"] + "\n", other_committed),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == second, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "the same rotation and then another")
@@ -951,7 +951,7 @@ def main():
                     ("HSTREAM_AMD_PREPARATION state=ready", turn),
                     (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
                     (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == degrees, None),
-                    (after_frames(10), "@quit"),
+                    (after_frames(10), "q"),
                 ]
                 # The stitching library's own test delay: each read of the saved mask holds its locks that long.
                 slowed = dict(env, HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS=str(slow_ms)) if slow_ms else env
@@ -1017,7 +1017,7 @@ def main():
                 steps = [
                     ("HSTREAM_AMD_PREPARATION state=ready", turn),
                     (line_starting("runtime command failed: hmstitcher0 stitched-output-epoch: "), taken_back),
-                ] + ([] if abort_after else [(after_frames(10), "@quit")])
+                ] + ([] if abort_after else [(after_frames(10), "q")])
                 try:
                     code, log, taken = dialogue(
                         launch(mark), dict(env, HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS=str(slow_ms)), steps)
@@ -1079,7 +1079,7 @@ def main():
                     if during_mask:
                         state["still"] = threading.Timer(0.5, stand_still)
                         state["still"].start()
-                    return "@quit"
+                    return "q"
 
                 def mask_made(_):
                     if not during_mask:
@@ -1153,7 +1153,7 @@ def main():
                 (mask_published, second),
                 (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 22, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(
@@ -1215,7 +1215,7 @@ def main():
                 ("HSTREAM_AMD_FRAME sequence=10 ", reselect),
                 (SCOREBOARD_SELECTOR.search, opened),
                 (line_starting("runtime command failed: hmstitcher0 stitched-output-epoch: "), refused),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(overlay), env, steps), steps, "a rotation under an open selector")
@@ -1306,7 +1306,7 @@ def main():
                 (after_frames(3), turn),
                 (epoch_answered, committed),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(overlay), env, steps, limit=240, quiet=60), steps,
@@ -1392,7 +1392,7 @@ def main():
                 (after_frames(3), turn),
                 (epoch_answered, committed),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(overlay), asking, steps, limit=300, quiet=120), steps,
@@ -1616,7 +1616,7 @@ def main():
                 (lambda line: loaded in line, None),
                 (after_frames(20), same),
                 (lambda line: line == "runtime property " + EPOCH + state["same"] + "\n", None),
-                (after_frames(30), "@quit"),
+                (after_frames(30), "q"),
             ]
             try:
                 log = played(dialogue(launch(reading, toned, seconds=20), env, steps, limit=400), steps,
@@ -1776,7 +1776,7 @@ def main():
                 (after_frames(60), "@process-pause 3"),
                 ("HSTREAM_PROCESS_PAUSE status=prepared generation=3", keep("plain", 3)),
                 ("HSTREAM_PROCESS_PAUSE status=resumed generation=3", None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 log = played(dialogue(launch(reading_option(), toned, seconds=30), reading, steps, limit=400), steps,
@@ -1876,7 +1876,7 @@ def main():
                 (SCOREBOARD_SELECTOR.search, opened),
                 (taken, committed),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 log = played(dialogue(launch(reading_option(), toned, seconds=20), env, steps, limit=400,
@@ -1957,7 +1957,7 @@ def main():
                 ("HSTREAM_TIMING scope=calibration step=mask-readback ", capture),
                 (answered, None),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 log = played(
@@ -2021,7 +2021,7 @@ def main():
                 (answered, "@process-resume 7"),
                 ("HSTREAM_PROCESS_PAUSE status=resumed generation=7", None),
                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
-                (after_frames(5), "@quit"),
+                (after_frames(5), "q"),
             ]
             try:
                 log = played(
@@ -2069,7 +2069,7 @@ def main():
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
                 (mask_published, None),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 log = played(dialogue(launch(auto), env, steps), steps, "a rotation of an automatic mask")
@@ -2106,7 +2106,7 @@ def main():
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", turn),
                 ("runtime command failed: ", taken_back),
-                (after_frames(10), "@quit"),
+                (after_frames(10), "q"),
             ]
             try:
                 code, log, taken = dialogue(flat + ["-t=90"], env, steps)

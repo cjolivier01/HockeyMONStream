@@ -17,11 +17,18 @@
 #include <string>
 #include <vector>
 
+#include <gst/gst.h>
+
+#include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
+
+// The application's parser of the stitcher's section, which no header declares.
+gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_node, const std::string& config_dir);
 
 namespace {
 namespace fs = std::filesystem;
@@ -165,6 +172,206 @@ void TheDocument(const fs::path& games) {
   Expect(ResolvedDocument().status().message() == none, "no application again");
 }
 
+// The context a part of a pipeline belongs to (unit 24): asked with members of a context's pipeline as the
+// builders of the seams are handed them, and with what no context holds.
+void TheContextOfAPart(const fs::path& games) {
+  using hm::application::amd::ContextOf;
+  const auto first = Context(games, "part-first"), second = Context(games, "part-second");
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "no application: a part has no context");
+  Application application;
+  const auto preview = application.MakePreview();
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "a stage with no context: a part has none");
+  application.stage_contexts[0].push_back(first);
+  // What a builder is handed: the sources' parent bin, the stitcher's bin, a common element's bin, an
+  // instance's sinks.
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == first.get(), "the sources' bin");
+  Expect(ContextOf(&first->pipeline.hmstitcher_bin) == first.get(), "the stitcher's bin");
+  Expect(ContextOf(&first->pipeline.common_elements.tracker_bin) == first.get(), "the tracker's bin");
+  Expect(ContextOf(&first->pipeline.common_elements.primary_gie_bin) == first.get(), "the detector's bin");
+  Expect(ContextOf(&first->pipeline.dsfieldmask_bin) == first.get(), "the field mask's bin");
+  Expect(ContextOf(&first->pipeline.instance_bins[0].sink_bin) == first.get(), "the first instance's sinks");
+  Expect(
+      ContextOf(&first->pipeline.instance_bins[MAX_SOURCE_BINS - 1].hmaudio_bin) == first.get(),
+      "the last instance's audio");
+  // The pipeline's own first and last bytes, and a field inside a bin.
+  Expect(ContextOf(&first->pipeline) == first.get(), "the pipeline itself");
+  Expect(
+      ContextOf(reinterpret_cast<const char*>(&first->pipeline) + sizeof(first->pipeline) - 1) == first.get(),
+      "the pipeline's last byte");
+  Expect(ContextOf(&first->pipeline.hmstitcher_bin.elem_hmstitcher) == first.get(), "a field of a bin");
+  // What is the context's and not its pipeline's, what follows the pipeline, another context's bin, a bin
+  // of no context, and nothing.
+  Expect(ContextOf(&first->config) == nullptr, "the context's configuration is no part of its pipeline");
+  Expect(ContextOf(first.get()) == nullptr, "the context's own first byte is no part of its pipeline");
+  Expect(
+      ContextOf(reinterpret_cast<const char*>(&first->pipeline) + sizeof(first->pipeline)) == nullptr,
+      "the byte after the pipeline");
+  Expect(ContextOf(reinterpret_cast<const char*>(&first->pipeline) - 1) == nullptr, "the byte before the pipeline");
+  Expect(ContextOf(&second->pipeline.multi_src_bin) == nullptr, "a bin of a context the stage does not have");
+  NvDsSrcParentBin loose{};
+  Expect(ContextOf(&loose) == nullptr, "a bin of no context");
+  Expect(ContextOf(nullptr) == nullptr, "nothing");
+  // The context's settings and document are read through the answer.
+  Written(first)["test"]["which"] = "part-first";
+  first->config.primary_gie_config.unique_id = 7;
+  HmApp* found = ContextOf(&first->pipeline.common_elements.tracker_bin);
+  Expect(
+      found && found->config.primary_gie_config.unique_id == 7 &&
+          found->configurator().config()["test"]["which"].as<std::string>() == "part-first",
+      "the context's configuration and its document are read through it");
+  // A stage of two contexts: each part's own.
+  application.stage_contexts[0].push_back(second);
+  Expect(
+      ContextOf(&first->pipeline.hmstitcher_bin) == first.get() &&
+          ContextOf(&second->pipeline.hmstitcher_bin) == second.get(),
+      "a stage of two contexts answers each part with its own");
+  // The stage the application is on decides.
+  application.stage = 3;
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "a part of another stage's context");
+  application.stage_contexts[3].push_back(second);
+  Expect(
+      ContextOf(&second->pipeline.multi_src_bin) == second.get() &&
+          ContextOf(&first->pipeline.multi_src_bin) == nullptr,
+      "the stage the application is on");
+}
+
+// Whether the registry has a factory, and the file of the plugin that owns it.
+std::optional<std::string> FactoryFile(const char* name) {
+  GstElementFactory* factory = gst_element_factory_find(name);
+  if (!factory)
+    return std::nullopt;
+  GstPlugin* plugin = gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory));
+  const char* file = plugin ? gst_plugin_get_filename(plugin) : nullptr;
+  std::string found = file ? file : "";
+  if (plugin)
+    gst_object_unref(plugin);
+  gst_object_unref(factory);
+  return found;
+}
+
+// The graph's factories: the camera converter's and the three of the stitcher's plugin.
+const char* const kGraphFactories[] = {"dsxvideoconvert", "hmstitcher", "vpplaytracker", "playcropper"};
+
+bool NoGraphFactory() {
+  for (const char* name : kGraphFactories)
+    if (FactoryFile(name))
+      return false;
+  return true;
+}
+
+// The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin.
+void TheSteps() {
+  namespace models = hm::application::amd::models;
+  Expect(NoGraphFactory(), "GStreamer has started and has none of the graph's factories: nothing put them on its path");
+
+  // One device.
+  YAML::Node pipeline = YAML::Load(
+      "source0: {enable: 1, gpu-id: 1}\n"
+      "streammux: {gpu-id: 1}\n"
+      "hmstitcher: {enable: 1, gpu-id: 1}\n"
+      "sink0: {enable: 1, gpu-id: 1}\n"
+      "sink1: {enable: 0, gpu-id: 3}\n");
+  Expect(models::OneDevice(pipeline, 1).ok(), "every section the graph has on the launch's device");
+  absl::Status status = models::OneDevice(pipeline, 0);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("gpu-id is 1 and runtime.amd.gpu_id is 0") != std::string_view::npos,
+      "another device is refused with both numbers: " + status.ToString());
+  Expect(
+      models::OneDevice(YAML::Node(), 0).ok() && models::OneDevice(YAML::Load("[a]"), 0).ok(),
+      "no pipeline, no section");
+  // A section that is no map names no device, and a name that only looks like a numbered section is none:
+  // a section the graph has not may name any device.
+  Expect(
+      models::OneDevice(YAML::Load("sink0: text\nsource0: [1]\nstreammux: 3\n"), 0).ok(),
+      "sections that are no maps name no device");
+  Expect(
+      models::OneDevice(
+          YAML::Load(
+              "tracke9: {enable: 1, gpu-id: 5}\n"
+              "sinks: {enable: 1, gpu-id: 5}\n"
+              "source: {enable: 1, gpu-id: 5}\n"
+              "sourceA: {enable: 1, gpu-id: 5}\n"
+              "sink: {enable: 1, gpu-id: 5}\n"),
+          0)
+          .ok(),
+      "a name that only looks like a numbered section is no section of the graph");
+  status = models::OneDevice(YAML::Load("source12: {enable: 1, gpu-id: 5}\n"), 0);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.source12.gpu-id is 5") != std::string_view::npos,
+      "a numbered section of two digits is one: " + status.ToString());
+  status = models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: x}\n"), 0);
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == "pipeline.sink0.gpu-id names no device",
+      "a device that is no number: " + status.ToString());
+  // A section that names no device, by no key or by a null, is on device 0, as the application's parsers
+  // read it: it fits a launch on device 0 and no other.
+  Expect(
+      models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: ~}\nstreammux: {}\nhmstitcher: {enable: 1}\n"), 0).ok(),
+      "sections that name no device are on device 0");
+  status = models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: ~}\n"), 1);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.sink0.gpu-id is 0 and runtime.amd.gpu_id is 1") != std::string_view::npos,
+      "a null device is device 0: " + status.ToString());
+  status = models::OneDevice(YAML::Load("streammux: {}\n"), 1);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.streammux.gpu-id is 0 and runtime.amd.gpu_id is 1") != std::string_view::npos,
+      "a section without the key is on device 0: " + status.ToString());
+
+  // A source, a sink or the stitcher that has no `enable` key is not in the graph, so it may name any
+  // device: the application's parser of each leaves such a section off, in a configuration of zeros, which
+  // the application's is before its parse. With the key on, the same section is in the graph and refused.
+  for (const bool enabled : {false, true}) {
+    const std::string flag = enabled ? "with its flag on" : "without a flag";
+    const YAML::Node section = YAML::Load(enabled ? "{enable: 1, gpu-id: 5}" : "{gpu-id: 5}");
+    NvDsSourceConfig source{};
+    Expect(
+        parse_source_yaml(&source, section, "/") && bool(source.enable) == enabled && source.gpu_id == 5,
+        "the application's parser reads a source " + flag);
+    YAML::Node file;
+    file["sink0"] = section;
+    NvDsSinkSubBinConfig sink{};
+    Expect(
+        parse_sink_yaml(&sink, "sink0", file, "/") && bool(sink.enable) == enabled,
+        "the application's parser reads a sink " + flag);
+    HmStitcherConfig stitcher{};
+    Expect(
+        parse_hmstitcher_yaml(&stitcher, section, "/") && bool(stitcher.enable) == enabled && stitcher.gpu_id == 5,
+        "the application's parser reads the stitcher " + flag);
+    for (const char* name : {"source0", "sink0", "hmstitcher"}) {
+      YAML::Node graph;
+      graph[name] = section;
+      status = models::OneDevice(graph, 0);
+      Expect(
+          enabled ? absl::IsInvalidArgument(status) &&
+                  status.message().find(std::string("pipeline.") + name + ".gpu-id is 5") != std::string_view::npos
+                  : status.ok(),
+          std::string(name) + " " + flag + " on another device: " + status.ToString());
+    }
+  }
+
+  // No model.
+  pipeline = YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n");
+  status = models::NoModel(pipeline, false);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support preparing the models of tracker.reid-enable"
+              " (hm::application::PrepareModels)",
+      "a section that runs a model is refused by its name: " + status.ToString());
+  Expect(models::NoModel(pipeline, true).ok(), "a launch that replays recorded tracks runs no appearance model");
+  pipeline["primary-gie"]["enable"] = 1;
+  status = models::NoModel(pipeline, true);
+  Expect(
+      absl::IsUnimplemented(status) && status.message().find("the models of primary-gie ") != std::string_view::npos,
+      "the detector's section first: " + status.ToString());
+  Expect(models::NoModel(YAML::Node(), false).ok(), "no pipeline runs no model");
+  Expect(NoGraphFactory(), "neither step loads a plugin");
+}
+
 void ModelPreparation(const fs::path& games) {
   using hm::application::PrepareModels;
   Application application;
@@ -187,8 +394,51 @@ void ModelPreparation(const fs::path& games) {
   preparation.cancelled = [] { return false; };
   const fs::path directory = games;
 
+  // A launch that is refused loads nothing: the graph's factories are not there before a launch is prepared.
+  pipeline["primary-gie"]["enable"] = 1;
   absl::Status status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      absl::IsUnimplemented(status) && NoGraphFactory(), "a refused launch has loaded no plugin: " + status.ToString());
+  pipeline["primary-gie"]["enable"] = 0;
+  announced.clear();
+
+  // The application asks for its converter's factory right after this call, ahead of the sources
+  // (create_pipeline in deepstream_app.cpp, video_converter_element_factory_available): the graph's
+  // factories are there after the call and were not before it, each owned by this build's own file.
+  Expect(NoGraphFactory(), "none of the graph's factories before the launch is prepared");
+  status = PrepareModels(pipeline, directory, preparation);
   Expect(status.ok(), "a launch that runs no model is prepared: " + status.ToString());
+  for (const char* name : kGraphFactories) {
+    const auto file = FactoryFile(name);
+    const std::string expected = std::string(name) == "dsxvideoconvert"
+        ? "/src/gst-plugins/gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so"
+        : "/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so";
+    Expect(
+        file && file->size() > expected.size() &&
+            file->compare(file->size() - expected.size(), expected.size(), expected) == 0,
+        std::string(name) +
+            " is there after the launch is prepared, from this build's file: " + (file ? *file : "no factory"));
+  }
+  Expect(hm::application::amd::models::LoadGraphPlugins().ok(), "asked again, the step loads nothing more");
+  // A registry that has lost the converter's factory: the step fails in its own words, which name the
+  // plugin's file, what is wrong with it and the function that asked. With the factory back it passes.
+  if (GstPluginFeature* converter = gst_registry_lookup_feature(gst_registry_get(), "dsxvideoconvert")) {
+    gst_registry_remove_feature(gst_registry_get(), converter);
+    const absl::Status lost = hm::application::amd::models::LoadGraphPlugins();
+    const std::string words(lost.message());
+    const std::string begins = "The graph's plugins could not be loaded: /";
+    const std::string ends =
+        "/libgstdsxvideoconvert.so does not own the active dsxvideoconvert factory (hm::application::PrepareModels)";
+    Expect(
+        absl::IsFailedPrecondition(lost) && words.rfind(begins, 0) == 0 && words.size() > ends.size() &&
+            words.compare(words.size() - ends.size(), ends.size(), ends) == 0,
+        "without the converter's factory the step fails in its own words: " + lost.ToString());
+    gst_registry_add_feature(gst_registry_get(), converter);
+    gst_object_unref(converter);
+    Expect(hm::application::amd::models::LoadGraphPlugins().ok(), "with the factory back the step passes again");
+  } else {
+    Expect(false, "the converter's factory is in the registry once a launch is prepared");
+  }
   Expect(
       announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
       "its first line begins the stage, once");
@@ -401,6 +651,102 @@ void ModelPreparation(const fs::path& games) {
   // No application, no preparation: the first line is still said.
   announced.clear();
 }
+// One device (unit 24): a section the graph has names the device `runtime.amd.gpu_id` names, or the
+// launch is refused with both numbers before anything is prepared.
+void TheDevice(const fs::path& games) {
+  using hm::application::PrepareModels;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "device");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  // The sections of a stitched playback, as the configurator writes them: every one on device 0.
+  document["pipeline"] = YAML::Load(
+      "source0: {enable: 1, gpu-id: 0}\n"
+      "source1: {enable: 1, gpu-id: 0}\n"
+      "source2: {enable: 0, gpu-id: 0}\n"
+      "streammux: {gpu-id: 0}\n"
+      "hmstitcher: {enable: 1, gpu-id: 0}\n"
+      "sink0: {enable: 1, gpu-id: 0}\n"
+      "sink1: {enable: 0, gpu-id: 0}\n"
+      "primary-gie: {enable: 0, gpu-id: 0}\n"
+      "tiled-display: {enable: 0, gpu-id: 0}\n");
+  YAML::Node pipeline = document["pipeline"];
+  hm::application::ModelPreparation preparation;
+  preparation.announce = [](const char*) {};
+  preparation.cancelled = [] { return false; };
+  const auto prepared = [&] { return PrepareModels(pipeline, games, preparation); };
+  const auto refused = [](const std::string& section, int own, int device) {
+    return "pipeline." + section + ".gpu-id is " + std::to_string(own) + " and runtime.amd.gpu_id is " +
+        std::to_string(device) + ": an AMD launch runs on one device (hm::application::PrepareModels)";
+  };
+  absl::Status status = prepared();
+  Expect(status.ok(), "every section on the launch's device: " + status.ToString());
+
+  // The stitcher's section on another device.
+  pipeline["hmstitcher"]["gpu-id"] = 1;
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == refused("hmstitcher", 1, 0),
+      "the stitcher on another device: " + status.ToString());
+  // A stitcher that is off is in no graph.
+  pipeline["hmstitcher"]["enable"] = 0;
+  status = prepared();
+  Expect(status.ok(), "a stitcher that is off names any device: " + status.ToString());
+  pipeline["hmstitcher"]["enable"] = 1;
+  pipeline["hmstitcher"]["gpu-id"] = 0;
+
+  // Each other section the graph has, and the ones it has not.
+  for (const char* section : {"source0", "source1", "streammux", "sink0"}) {
+    pipeline[section]["gpu-id"] = 2;
+    status = prepared();
+    Expect(
+        status.message() == refused(section, 2, 0), std::string(section) + " on another device: " + status.ToString());
+    pipeline[section]["gpu-id"] = 0;
+  }
+  for (const char* section : {"source2", "sink1", "primary-gie", "tiled-display"}) {
+    pipeline[section]["gpu-id"] = 2;
+    status = prepared();
+    Expect(status.ok(), std::string(section) + " is in no graph of this launch: " + status.ToString());
+    pipeline[section]["gpu-id"] = 0;
+  }
+  // A name that only begins as a section's is no such section.
+  pipeline["sinkhole"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  pipeline["source"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  pipeline["hmstitcher2"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  status = prepared();
+  Expect(status.ok(), "a section of another name: " + status.ToString());
+  pipeline.remove("sinkhole");
+  pipeline.remove("source");
+  pipeline.remove("hmstitcher2");
+
+  // A section that names no device is on device 0, as its parser reads it; a device that is no number is
+  // refused by the section's name.
+  pipeline["hmstitcher"].remove("gpu-id");
+  status = prepared();
+  Expect(status.ok(), "a stitcher that names no device, on device 0: " + status.ToString());
+  pipeline["sink0"]["gpu-id"] = "the first";
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == "pipeline.sink0.gpu-id names no device",
+      "a device that is no number: " + status.ToString());
+  pipeline["sink0"]["gpu-id"] = 0;
+
+  // The launch's device is the other number: every section has to follow it.
+  document["runtime"]["amd"]["gpu_id"] = 1;
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          (status.message() == refused("hmstitcher", 0, 1) || status.message() == refused("source0", 0, 1) ||
+           status.message() == refused("source1", 0, 1) || status.message() == refused("streammux", 0, 1) ||
+           status.message() == refused("sink0", 0, 1)),
+      "the launch on device 1 and its sections on 0: " + status.ToString());
+  for (const char* section : {"source0", "source1", "streammux", "hmstitcher", "sink0"})
+    pipeline[section]["gpu-id"] = 1;
+  status = prepared();
+  Expect(status.ok(), "the launch and its sections on device 1: " + status.ToString());
+  document["runtime"]["amd"]["gpu_id"] = 0;
+}
 } // namespace
 
 int main() {
@@ -419,8 +765,13 @@ int main() {
   setenv("HM_GAME_DIR", games.c_str(), 1);
   // A managed reader makes no first-run preferences in the home.
   setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+  // The preparation loads plugins, so GStreamer starts as it does in a launch: before any side is asked.
+  gst_init(nullptr, nullptr);
   TheDocument(games);
+  TheContextOfAPart(games);
+  TheSteps();
   ModelPreparation(games);
+  TheDevice(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
