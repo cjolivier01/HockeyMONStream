@@ -651,8 +651,10 @@ int main(int argc, char** argv) {
       // the copy, the baseline's 20000), so the launcher's number says which one it took.
       const std::string numbered = "runtime.amd.output.bitrate_kbps=21000";
       const std::string canonical = "video_out.bit_rate=25000000";
-      const auto as_the_launcher = [&](const std::vector<std::string>& options, const std::string& why) {
-        const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      const auto as_the_launcher = [&](const std::vector<std::string>& options,
+                                       const std::string& why,
+                                       const fs::path& overlay = {}) {
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
         Expect(launch.ok(), why + ": the launch resolves: " + launch.status().ToString());
         if (!launch.ok())
           return;
@@ -713,6 +715,18 @@ int main(int argc, char** argv) {
       keyed["video_out"]["bit_rate"] = YAML::Node(YAML::NodeType::Null);
       Write(settings, keyed);
       as_the_launcher({canonical}, "the canonical bitrate above the game's key and its sinks' bitrates");
+      // The canonical bitrate named as none by an overlay, above the game's key and at the layer of each
+      // sink's own bitrate: it outranks the key and not the sink, so it is not the Program archive's.
+      YAML::Node below = YAML::Clone(saved);
+      below["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
+      Write(settings, below);
+      const fs::path above = root / "above.yaml";
+      Write(
+          above,
+          YAML::Load("video_out: {bit_rate: ~}\npipeline: {sink2: {bitrate: 30000000}, sink6: {bitrate: 30000000}}\n"));
+      as_the_launcher({}, "the canonical bitrate as none and both sinks' own, by an overlay above the key", above);
+      Write(above, YAML::Load("video_out: {bit_rate: 25000000}\npipeline: {sink6: {bitrate: ~}}\n"));
+      as_the_launcher({}, "the canonical bitrate and the copy's as none, by an overlay above the key", above);
       Write(settings, saved);
     }
     // A section named like a sink that names no type, and a key named like one that is no map, are no
@@ -785,6 +799,24 @@ int main(int argc, char** argv) {
       Expect(!written_of({}, mobile), "and neither for an archive of another sink");
       Write(settings, saved);
     }
+    // A section that is no sink's and names a type that is an archive's number (a camera's source of type 3,
+    // the Program archive's number): its keys are no archive's.
+    Expect(
+        !written_of({"pipeline.source0.container=2", "pipeline.source0.profile=0"}, program),
+        "a source's section is no sink's: " +
+            Said(written_of({"pipeline.source0.container=2", "pipeline.source0.profile=0"}, program)));
+    // The stitched archive is HEVC whatever codec its sink names: Main 10 is what is written, High is not.
+    Expect(
+        !written_of({"pipeline.sink5.codec=1", "pipeline.sink5.profile=1"}, stitched),
+        "Main 10 for a stitched sink that names H.264");
+    Expect(
+        written_of({"pipeline.sink5.codec=1", "pipeline.sink5.profile=4"}, stitched) == of_a_profile(5),
+        "High for a stitched sink that names H.264");
+    // A setting that does not read as what it is: the reading's own words.
+    const auto unread = written_of({"pipeline.sink6.container=mp4"}, copy);
+    Expect(
+        unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
+        "a container that is no number: " + Said(unread));
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher

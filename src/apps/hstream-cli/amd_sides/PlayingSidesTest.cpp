@@ -446,6 +446,16 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   Expect(
       hm::application::amd::run::PicturesOut() == 0 && !hm::application::amd::run::Positioned(),
       "the run begins with no picture out and no position");
+  // The cameras' recordings are in the run's record too (unit 26): each camera's chapters in their order and
+  // its own rate, for a sink's output that reads a camera's sound itself.
+  const auto recorded = hm::application::amd::run::Recording();
+  Expect(
+      recorded && recorded->chapters[0] == std::vector<fs::path>{chapters.left_first, chapters.left_second} &&
+          recorded->chapters[1] == std::vector<fs::path>{chapters.right},
+      "each camera's chapters are in the run's record, in their order");
+  Expect(
+      recorded && recorded->rates[0] == std::pair<int, int>{25, 1} && recorded->rates[1] == std::pair<int, int>{50, 1},
+      "and each camera's own rate");
 
   // The start: nanoseconds as the configurator cut them, at each camera's own rate (25 and 50 a second).
   std::string error = "untouched";
@@ -961,6 +971,7 @@ void TheSinks() {
   namespace run = hm::application::amd::run;
   const std::string printed = Written(STDOUT_FILENO, [&] {
     run::Begin({});
+    Expect(!run::Recording(), "a new run has no camera's recordings");
     run::PictureOut(0);
     run::EndOut();
     destroy_sink_bin();
