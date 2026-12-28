@@ -1174,40 +1174,112 @@ def workflow_setup_text(root):
     return result
 
 
+_CPP_PIECE = re.compile(
+    r'R"(?P<delimiter>[^()\\\s]{0,16})\(.*?\)(?P=delimiter)"'
+    r'|"(?:[^"\\\n]|\\.)*"'
+    r"|'(?:[^'\\\n]|\\.)*'"
+    r"|(?P<line>//[^\n]*)"
+    r"|(?P<block>/\*.*?\*/)",
+    re.S,
+)
+_CPP_CONDITION = re.compile(r"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)")
+_CPP_TOKEN = re.compile(r'<[a-z_]+>|[A-Za-z_]\w*|\d\w*|"(?:[^"\\]|\\.)*"|\S')
+
+
+def code_of(source):
+    """C++ source as it is compiled: no comment, nothing under `#if 0`.
+
+    A statement left in a comment, or compiled out, is not one Qt runs and
+    is not read as one. A literal keeps its text, also where it holds what
+    looks like a comment.
+    """
+    source = _CPP_PIECE.sub(
+        lambda match: " " if match["line"] or match["block"] else match[0], source
+    )
+    kept, depth, out = [], 0, None
+    for line in source.split("\n"):
+        directive = _CPP_CONDITION.match(line)
+        if directive:
+            name, rest = directive.groups()
+            if name in {"if", "ifdef", "ifndef"}:
+                depth += 1
+                if out is None and name == "if" and rest.strip() == "0":
+                    out = depth
+            elif out == depth:
+                # `#else` compiles the other branch and `#endif` ends this one.
+                out = None
+                depth -= name == "endif"
+                continue
+            elif name == "endif":
+                depth -= 1
+        if out is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def statement(code, form, what, **groups):
+    """What Qt's code says at the one place that holds `form`.
+
+    `form` is the code as Qt writes it. Its line breaks and spaces are the
+    formatter's: two tokens may stand apart or together. `<text>` stands for
+    the sentence, which may be written as adjacent literals, and another
+    name in angle brackets for the pattern given under it. The code has to
+    hold the form exactly once: a condition that changes stops the
+    generator, as a statement that moves does.
+    """
+    groups = {"text": rf"({LITERALS})", **groups}
+    pattern = r"\s*".join(
+        (
+            groups[token[1:-1]]
+            if token[0] == "<" and token[1:-1] in groups
+            else re.escape(token)
+        )
+        for token in _CPP_TOKEN.findall(form)
+    )
+    found = list(re.finditer(pattern, code))
+    if len(found) != 1:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return found[0].groups()
+
+
+def function_of(code, signature, what):
+    """The one function `signature` opens, to its closing brace in the first column."""
+    opening = list(
+        re.finditer(r"\s*".join(map(re.escape, _CPP_TOKEN.findall(signature))), code)
+    )
+    end = code.find("\n}", opening[0].end()) if len(opening) == 1 else -1
+    if end < 0:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return code[opening[0].start() : end + 2]
+
+
 def calibration_editor_text(root):
     """Words a calibration prompt or editor shows when it cannot go on.
 
     Frame the rink with no picture: the heading on its canvas, the status
     line, where `{}` stands for the reason, and the reason while the solve's
-    snapshot cannot be read. Its refusal of an answer when that snapshot has
-    changed since the prompt opened. For each prompt of a solve, the line
-    the window logs when the answer cannot be written and the run is stopped
-    for it. Rink map and goals: the title of the message that refuses to
-    open it, and the refusal for a calibration that was never leveled.
+    snapshot cannot be read. Level the rink in a solve whose snapshot cannot
+    be read: what its status line says. For both, the refusal of an answer
+    when that snapshot has changed since the prompt opened. For each prompt
+    of a solve, the line the window logs when it cannot open the prompt the
+    runner announced, and when the answer cannot be written; the run is
+    stopped for either. Rink map and goals: the title of the message that
+    refuses to open it, and the refusal for a calibration that was never
+    leveled.
 
     The browser says each sentence under the rule Qt says it under. So each
-    is read from the whole statement that holds its rule, which Qt has to
-    hold exactly once: a condition that changes stops the generator, as a
-    statement that moves does. Two limits. What is read is the file's text,
-    so the old statement left in a block comment or under `#if 0` still
-    counts as the statement. And the statement is what is held, not what is
+    is read from the whole statement that holds its rule, which Qt's code
+    has to hold exactly once: a condition that changes stops the generator,
+    as a statement that moves does. The code is read as it is compiled,
+    without its comments and without what `#if 0` leaves out, and token by
+    token, so that a statement the formatter wraps another way is the same
+    statement. One limit stays: the statement is what is held, not what is
     added before or after it.
     """
-
-    def said(source, code, what, **groups):
-        # The code as Qt writes it, however its lines are wrapped: a space
-        # here is any or none there. `<text>` stands for the sentence, another
-        # name in angle brackets for the pattern given under it.
-        pattern = r"\s*".join(re.escape(part) for part in code.split())
-        for name, group in {"text": rf"({LITERAL})", **groups}.items():
-            pattern = pattern.replace(re.escape(f"<{name}>"), group)
-        found = list(re.finditer(pattern, source))
-        if len(found) != 1:
-            raise ValueError(f"Qt {what} changed; review the shared control")
-        return found[0].groups()
-
-    crop = (root / (UI + "ProjectionCropDialog.cpp")).read_text()
-    heading, status = said(
+    crop = code_of((root / (UI + "ProjectionCropDialog.cpp")).read_text())
+    leveling = code_of((root / (UI + "RinkLevelingDialog.cpp")).read_text())
+    window = code_of((root / (UI + "HStreamWindow.cpp")).read_text())
+    heading, status = statement(
         crop,
         """
         void ProjectionCropDialog::previewFailed(const QString& message) {
@@ -1216,12 +1288,78 @@ def calibration_editor_text(root):
         """,
         "crop preview failure",
     )
-    window = (root / (UI + "HStreamWindow.cpp")).read_text()
+    # The files a solve's prompt opens on and binds its answer to. The browser
+    # reads and binds the same four (interactive.SNAPSHOT_FILES).
+    statement(
+        leveling,
+        """
+        const QStringList kInProgressSnapshotFiles = {
+            "autooptimiser_out.pto", ".autooptimiser_out.aligned.pto", "left.png", "right.png"};
+        """,
+        "in-progress snapshot",
+    )
+
+    def stopped(code, condition, what):
+        # The line is logged, and the pipeline stopped, under this test alone.
+        return cpp_string(
+            *statement(
+                code,
+                condition + " { appendLog( <text> ); stopPipeline(); return; }",
+                what,
+            )
+        )
+
+    def not_opened(function, what):
+        # A prompt of the solve's staging directory: the path the runner
+        # announced, the directory it names, the projection the prompt
+        # previews with. Level the rink and Frame the rink hold the same
+        # three tests, each in its own function with its own lines.
+        body = function_of(
+            window, f"void HStreamWindow::{function}(const QString& line) {{", what
+        )
+        return {
+            "path_invalid": stopped(
+                body,
+                """
+                const QByteArray encoded = ready.captured(1).toLatin1();
+                if (encoded.size() % 2 != 0)
+                """,
+                f"{what} path",
+            ),
+            "directory_invalid": stopped(
+                body,
+                r"""
+                const QByteArray decoded = QByteArray::fromHex(encoded);
+                const QString requested_directory = QString::fromUtf8(decoded);
+                const QString canonical_directory = QDir(requested_directory).canonicalPath();
+                const QString canonical_game = QDir(gameDirectory(active_run_game_id_)).canonicalPath();
+                const QFileInfo staging_info(canonical_directory);
+                static const QRegularExpression staging_name_pattern(R"(^hstream-stitch-[A-Za-z0-9]{6}$)");
+                const QString marker_path = QDir(canonical_directory).filePath("journal_version");
+                const QFileInfo marker_info(marker_path);
+                QFile marker(marker_path);
+                const bool marker_valid = !marker_info.isSymLink() && marker_info.isFile() && marker_info.size() == 2 &&
+                    marker.open(QIODevice::ReadOnly) && marker.readAll() == "2\n";
+                if (canonical_directory.isEmpty() || canonical_game.isEmpty() || !staging_info.isDir() ||
+                    staging_info.dir().canonicalPath() != QDir(canonical_game + "/_hockeymon").canonicalPath() ||
+                    !staging_name_pattern.match(staging_info.fileName()).hasMatch() || !marker_valid)
+                """,
+                f"{what} directory",
+            ),
+            "projection_invalid": stopped(
+                body,
+                """
+                const auto parsed_projection = hm::stitching::ParseStitchProjection(active_projection_.toStdString());
+                if (!parsed_projection.ok())
+                """,
+                f"{what} projection",
+            ),
+        }
 
     def not_returned(response, file, directory, what):
         # The line is logged, and the pipeline stopped, under the test of the
         # answer's own write: its file opened, its bytes written whole, committed.
-        written, whole, line = said(
+        written, whole, line = statement(
             window,
             f"""
             QSaveFile {file}(QDir({directory}).filePath("{response}"));
@@ -1236,12 +1374,17 @@ def calibration_editor_text(root):
             raise ValueError(f"Qt {what} changed; review the shared control")
         return cpp_string(line)
 
+    mask = function_of(
+        window,
+        "void HStreamWindow::handleRinkMaskPaintOutput(const QString& line) {",
+        "ice mask prompt",
+    )
     return {
         "crop_preview_unavailable": cpp_string(heading).strip(),
         "crop_preview_unavailable_status": "{}" + cpp_string(status),
         # Only a solve's prompt reads the solve's snapshot.
         "crop_snapshot_unavailable": cpp_string(
-            *said(
+            *statement(
                 crop,
                 """
                 if (in_progress_calibration_) {
@@ -1257,7 +1400,7 @@ def calibration_editor_text(root):
         # A prompt that opened without a snapshot bound nothing and refuses
         # nothing, and this is a solve's only refusal.
         "crop_calibration_changed": cpp_string(
-            *said(
+            *statement(
                 crop,
                 """
                 if (in_progress_calibration_) {
@@ -1269,6 +1412,97 @@ def calibration_editor_text(root):
                 } else if (snapshot_ready_) {
                 """,
                 "crop refusal",
+            )
+        ),
+        # A solve's prompt opens on a copy of the snapshot. Without one it
+        # says this and offers nothing but to skip or to cancel; the test
+        # before it is the window's to pass.
+        "leveling_snapshot_unavailable": cpp_string(
+            statement(
+                leveling,
+                """
+                if (in_progress_calibration_) {
+                  if (!preview_projection_.has_value()) {
+                    load_error_ = <other>;
+                    return;
+                  }
+                  if (!copy_snapshot(kInProgressSnapshotFiles, inProgressSourceRevision(game_directory_))) {
+                    load_error_ = <text>;
+                    return;
+                  }
+                """,
+                "leveling snapshot failure",
+                other=rf"({LITERALS})",
+            )[1]
+        ),
+        # Use angles is refused, and stays disabled, once the snapshot is no
+        # longer the one the prompt opened on.
+        "leveling_calibration_changed": cpp_string(
+            *statement(
+                leveling,
+                """
+                if (in_progress_calibration_) {
+                  if (inProgressSourceRevision(game_directory_) != source_revision_) {
+                    fail( <text> );
+                    accept_button_->setEnabled(false);
+                    return;
+                  }
+                  accept();
+                  return;
+                }
+                """,
+                "leveling refusal",
+            )
+        ),
+        **{
+            f"{prompt}_{key}": line
+            for prompt, function, what in (
+                ("leveling", "handleRinkLevelingOutput", "leveling prompt"),
+                ("crop", "handleProjectionCropOutput", "crop prompt"),
+            )
+            for key, line in not_opened(function, what).items()
+        },
+        # Paint the ice opens on the runner's picture of its own directory.
+        "rink_mask_session_invalid": stopped(
+            mask,
+            r"""
+            const QString path = QString::fromUtf8(QByteArray::fromHex(match.captured(1).toLatin1()));
+            const QFileInfo dir(path);
+            const QFileInfo preview(QDir(path).filePath("paint-preview.png"));
+            static const QRegularExpression name(R"(^hstream-field-mask-input-[a-zA-Z0-9]{6}$)");
+            if (dir.isSymLink() || !dir.isDir() || !name.match(dir.fileName()).hasMatch() ||
+                dir.dir().canonicalPath() != QDir(gameDirectory(active_run_game_id_) + "/_hockeymon").canonicalPath() ||
+                preview.isSymLink() || !preview.isFile())
+            """,
+            "ice mask prompt directory",
+        ),
+        "rink_mask_preview_dimensions_invalid": stopped(
+            mask,
+            """
+            QImageReader reader(preview.filePath(), "png");
+            const QSize size = reader.size();
+            if (!size.isValid() || size.width() > 1600 || size.height() > 900)
+            """,
+            "ice mask prompt picture",
+        ),
+        # The unpainted picture is optional; one that is there has to be a
+        # picture of the same size.
+        "rink_mask_source_invalid": cpp_string(
+            *statement(
+                mask,
+                """
+                const QFileInfo original(QDir(path).filePath("paint-source.png"));
+                if (original.exists() || original.isSymLink()) {
+                  QImageReader sourceReader(original.filePath(), "png");
+                  if (original.isSymLink() || !original.isFile() || sourceReader.size() != size ||
+                      (source = sourceReader.read()).isNull()) {
+                    appendLog( <text> );
+                    stopPipeline();
+                    return;
+                  }
+                }
+                """,
+                "ice mask prompt source picture",
             )
         ),
         "leveling_answer_not_returned": not_returned(
@@ -1291,7 +1525,7 @@ def calibration_editor_text(root):
         ),
         # The message that shows what CheckRinkMapSetup answered, not another of the window's.
         "rink_map_title": cpp_string(
-            *said(
+            *statement(
                 window,
                 """
                 const auto eligible = CheckRinkMapSetup(directory);
@@ -1305,8 +1539,8 @@ def calibration_editor_text(root):
         # in another sentence. Then: no leveling published with the canvas,
         # and no three angles of the game's own.
         "rink_map_needs_leveling": cpp_string(
-            *said(
-                (root / (UI + "RinkMapBackend.cpp")).read_text(),
+            statement(
+                code_of((root / (UI + "RinkMapBackend.cpp")).read_text()),
                 """
                 const auto stitching = config["stitching"];
                 const auto framing = stitching && stitching.IsMap() ? stitching["projection_framing"] : YAML::Node();
@@ -1316,15 +1550,12 @@ def calibration_editor_text(root):
                   return absl::FailedPreconditionError( <other> );
                 const bool published_leveling =
                     (**provenance).projection_framing && (**provenance).projection_framing->has_leveling_rotation();
-                <comments>
                 if (!published_leveling && (!rotation || !rotation.IsSequence() || rotation.size() != 3))
                   return absl::FailedPreconditionError( <text> );
                 """,
                 "rink map leveling refusal",
-                text=rf"({LITERALS})",
-                other=LITERAL,
-                comments=r"(?://[^\n]*\s*)*",
-            )
+                other=rf"({LITERALS})",
+            )[1]
         ),
     }
 
@@ -3317,6 +3548,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/ScoreboardBoxCanvas.cpp",
                 "src/apps/hstream-ui/ScoreboardSelectionDialog.cpp",
                 "src/apps/hstream-ui/ProjectionCropDialog.cpp",
+                "src/apps/hstream-ui/RinkLevelingDialog.cpp",
                 "src/apps/hstream-ui/RinkMapBackend.cpp",
                 "src/apps/hstream-ui/PreviewDialogWindow.h",
                 "src/apps/hstream-ui/StitchingExperimentBackend.h",
