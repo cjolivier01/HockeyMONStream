@@ -25,12 +25,6 @@ namespace fs = std::filesystem;
 // The most a game's settings file may hold, as the desktop's reader of it takes it.
 constexpr size_t kMostSettings = 4 * 1024 * 1024;
 
-// The saved settings' text under a dotted key; empty where it is not there or no text.
-std::string Saved(const YAML::Node& saved, const std::string& key) {
-  const auto value = get_node(saved, key);
-  return value && value->IsScalar() ? value->Scalar() : std::string();
-}
-
 // Whether the saved rink mask is the one the launch asks for: of the frame time the launch's settings name.
 // The launcher's loader decides this before it chooses the launch's stages (ProgramLaunchConfig.cpp,
 // CachedMaskMatchesLaunch), and this is that decision.
@@ -73,6 +67,7 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!root.ok())
       return root.status();
     ProgramLaunch launch;
+    launch.lower = lower;
     launch.game = fs::absolute(*root / options.game);
     // The game's settings: one bounded read of a regular file, with no lock and nothing created.
     const fs::path settings = hm::game_storage::StatePath(launch.game, "config.yaml");
@@ -144,9 +139,12 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
       return calibrating("a file of the alignment is missing");
     if (!inputs->has_mask)
       return calibrating("no saved rink mask");
-    if (Saved(launch.saved, "hstream_ui.stitching_calibration.status") == "pending")
+    // The two states as the loader reads them, with its reader: a state that is no text ends the launcher's
+    // launch, and this one in the launcher's words (the handler below).
+    if (hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
       return calibrating("the calibration is pending");
-    const std::string mask = Saved(launch.saved, "hstream_ui.stitching_calibration.rink_mask_status");
+    const std::string mask =
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
     if (mask == "pending" || mask == "omitted")
       return calibrating("the rink mask is " + mask);
     // Then the maps and the mask against what the launch resolves to.
@@ -158,11 +156,7 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
       return refused(canvas.status());
     if (!*canvas)
       return calibrating("the saved maps are of another canvas width");
-    const YAML::Node lower = launch.configuration.layers.size() > 1
-        ? hm::config::MergeNodes(
-              YAML::Clone(launch.configuration.layers[0]), YAML::Clone(launch.configuration.layers[1]), false)
-        : YAML::Clone(launch.configuration.values);
-    const auto current = SavedMaskIsTheLaunchs(launch, lower);
+    const auto current = SavedMaskIsTheLaunchs(launch, launch.lower);
     if (!current.ok())
       return refused(current.status());
     if (!*current)
@@ -179,11 +173,19 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     if (replay->mode != hm::recording::ReplayMode::kOff)
       return std::string("replaying a recording's detections or tracks");
     // The launcher's admission, as the shared graph's launches are admitted: the one application's stages
-    // are that graph's.
+    // are that graph's. What it refuses, no AMD program plays.
     if (const absl::Status admitted =
             hm::program::ValidateAmdProgramAdmission(launch.configuration, true, true, true, true, true);
         !admitted.ok())
       return "what the AMD launcher's admission refuses: " + std::string(admitted.message());
+    // What the launcher's shared graph plays and the one application has not been shown to play yet: a
+    // camera framed by the rink map, the diagnostic drawings, a detector that passes frames by, a stitched
+    // output that is rotated. The admission of a runner that has none of them names each; a play tracker
+    // that records into the directory the launch names is the one thing of the shared graph asked for.
+    if (const absl::Status played =
+            hm::program::ValidateAmdProgramAdmission(launch.configuration, true, false, false, false, false);
+        !played.ok())
+      return "what the one application does not play yet: " + std::string(played.message());
     const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
     if (!unselected.ok())
       return refused(unselected.status());
@@ -191,7 +193,8 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
       return std::string("selecting the scoreboard's corners: the launch draws or reads a scoreboard and ") + name +
           " has no saved corners";
   } catch (const std::exception& error) {
-    return std::string("a Program launch whose settings do not read: ") + error.what();
+    // What the loader makes of a document it cannot read a key of.
+    return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
   }
   return std::nullopt;
 }

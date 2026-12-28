@@ -360,6 +360,85 @@ int main(int argc, char** argv) {
     Write(settings, saved);
   }
 
+  // The mask against the frame it was made from. A mask whose recorded frame is another than its time, a
+  // mask with no record of its frame (the automatic one made before frames were recorded, and one that is
+  // not automatic), and a record that is no text.
+  {
+    const auto said = edited("a mask made from another frame", "rink.mask_frame.selection", YAML::Node("auto"));
+    Expect(said == calibrating("the saved rink mask is of another frame time"), "its frame is another: " + Said(said));
+  }
+  {
+    const auto said = edited("a record of the frame that is no text", "rink.mask_frame.selection", YAML::Load("[a]"));
+    Expect(said == calibrating("the saved rink mask is of another frame time"), "no text: " + Said(said));
+  }
+  {
+    YAML::Node legacy = YAML::Clone(saved);
+    legacy["rink"].remove("mask_frame");
+    Write(settings, legacy);
+    const auto said = compared("a mask with no record of its frame, at a time that is not automatic");
+    Expect(said == calibrating("the saved rink mask is of another frame time"), "no record: " + Said(said));
+    legacy["stitching"]["rink_mask_frame_time"] = "auto";
+    Write(settings, legacy);
+    Expect(!compared("an automatic mask with no record of its frame"), "the automatic mask of before the record plays");
+    Write(settings, saved);
+  }
+  // A time that does not read: the launch's, and the game's own under a launch that names another.
+  {
+    const auto said = compared("a frame time that is none", {"stitching.rink_mask_frame_time=sometime"});
+    Expect(said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0, "the launch's: " + Said(said));
+    YAML::Node listed = YAML::Clone(saved);
+    listed["stitching"]["rink_mask_frame_time"] = YAML::Load("[1]");
+    Write(settings, listed);
+    const auto own = compared("the game's frame time that is a list", {"stitching.rink_mask_frame_time=auto"});
+    Expect(
+        own ==
+            std::string(
+                "a Program launch the AMD launcher refuses: stitching.rink_mask_frame_time must be a "
+                "time, auto or null"),
+        "the game's own: " + Said(own));
+    Write(settings, saved);
+  }
+  {
+    // A rink a worker wrote into the game from the account's, with its catalog: taken back before the launch's
+    // settings apply, so that the account's present rink, whose mask is made at another time, counts.
+    const char* const generated_rink =
+        "{rink_config: made-up, rink_configs: {made-up: {display_name: Made up, rotation_degrees: [0, 0, 0],"
+        " rink_mask_frame_time: '-00:00:01'}}}";
+    YAML::Node generated = YAML::Clone(saved);
+    generated["stitching"] = YAML::Load(generated_rink);
+    generated["hstream_ui"]["generated_stitching_rink_context"]["generated"] = YAML::Load(generated_rink);
+    generated["hstream_ui"]["generated_stitching_rink_context"]["previous"] = YAML::Node(YAML::NodeType::Map);
+    Write(settings, generated);
+    Expect(!compared("a generated rink under an account that names none"), "the generated rink's own time plays");
+    user["stitching"] = YAML::Load(
+        "{rink_config: other, rink_configs: {other: {display_name: Other, rotation_degrees: [0, 0, 0],"
+        " rink_mask_frame_time: auto}}}");
+    Write(home / ".hstream" / "hstream.yaml", user);
+    const auto said = compared("a generated rink under an account that names another");
+    Expect(
+        said == calibrating("the saved rink mask is of another frame time"),
+        "the account's rink counts where the game's was generated: " + Said(said));
+    user.remove("stitching");
+    Write(home / ".hstream" / "hstream.yaml", user);
+    Write(settings, saved);
+  }
+  // A state of the calibration that is no text: the loader's reader ends the launch, and so does this one.
+  {
+    const auto said =
+        edited("a state that is a list", "hstream_ui.stitching_calibration.rink_mask_status", YAML::Load("[pending]"));
+    Expect(
+        said && said->rfind("a Program launch the AMD launcher refuses: Program startup configuration: ", 0) == 0,
+        "a state that is no text: " + Said(said));
+  }
+  {
+    // A game that says nothing of its mask's state has one that is neither pending nor omitted.
+    YAML::Node silent = YAML::Clone(saved);
+    silent["hstream_ui"]["stitching_calibration"].remove("rink_mask_status");
+    Write(settings, silent);
+    Expect(!compared("no state of the mask"), "a game that names no state of its mask plays");
+    Write(settings, saved);
+  }
+
   // What the launcher decides after its loader, and what the one application does not do yet.
   {
     // A mask saved for the output of another rotation.
@@ -399,6 +478,33 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
+  // What the launcher's shared graph plays and the one application has not been shown to play yet.
+  const std::string yet = "what the one application does not play yet: ";
+  for (const auto& [option, words] : std::vector<std::pair<std::string, std::string>>{
+           {"pipeline.primary-gie.interval=2", "AMD Program currently requires pipeline.primary-gie.interval=0"},
+           {"pipeline.ds-playtracker.private-properties.rink-camera-enable=1",
+            "AMD Program does not yet support rink framing; disable "
+            "pipeline.ds-playtracker.private-properties.rink-camera-enable"},
+           {"plot.plot_moving_boxes=true",
+            "AMD Program does not yet support diagnostic drawing: pipeline.hmplaycropper.plot-play-tracking"}}) {
+    const auto said = said_of({option});
+    Expect(said == yet + words, option + " is named as what the one application does not play yet: " + Said(said));
+  }
+  Expect(!said_of({"pipeline.primary-gie.interval=0"}), "an interval of nought is no interval");
+  {
+    // A stitched output that is rotated, with its mask saved for that rotation: the launcher plays it on its
+    // shared graph.
+    const auto output =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 5., 2048, 1024);
+    YAML::Node turned = YAML::Clone(saved);
+    turned["rink"]["stitched_output_generation"] = output.ok() ? *output : std::string();
+    Write(settings, turned);
+    const auto said = said_of({"stitching.post_stitch_rotate_degrees=5"});
+    Expect(
+        said == yet + "AMD Program currently requires unrotated saved output geometry",
+        "a rotated output whose mask is saved for it: " + Said(said));
+    Write(settings, saved);
+  }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
     // plays it, on the graph that has the selector; the one application has none yet.
@@ -426,6 +532,85 @@ int main(int argc, char** argv) {
             sequence.status().message() == "Saved game configuration must be a map",
         "settings that are no map: " + sequence.status().ToString());
     Write(settings, saved);
+  }
+
+  // What the launcher decides after its loader, by its own resolvers: each of their refusals is this one's,
+  // in the launcher's words.
+  {
+    const auto said =
+        compared("a rotation named twice", {"pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=7"});
+    Expect(
+        said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+        "a rotation the launcher's settings do not resolve: " + Said(said));
+    const auto mode = said_of({"telemetry.reuse.mode=sideways"});
+    Expect(
+        mode && mode->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+        "a replay's mode that is none: " + Said(mode));
+  }
+  // A file of the alignment that is there and holds nothing: the loader ends the launch, and so does this.
+  {
+    std::ofstream(state / "seam_file.png", std::ios::trunc);
+    const auto said = compared("a seam that holds nothing");
+    Expect(
+        said ==
+            "a Program launch the AMD launcher refuses: Invalid calibration artifact: " +
+                (state / "seam_file.png").string(),
+        "an artifact that is no artifact: " + Said(said));
+    std::ofstream(state / "seam_file.png") << "seam";
+  }
+  // A play tracker's file that a save generated and that cannot be read goes back to what it was made from,
+  // as in the loader: the two configurations are the same.
+  {
+    YAML::Node generated = YAML::Clone(saved);
+    generated["pipeline"]["ds-playtracker"]["config-file"] = "_hockeymon/hstream-ui/play_tracker_config_gone.yaml";
+    generated["hstream_ui"]["generated_runtime_keys"].push_back("pipeline.ds-playtracker.config-file");
+    Write(settings, generated);
+    Expect(!compared("a generated play tracker file that is gone"), "it plays with what the file was made from");
+    Write(settings, saved);
+  }
+  // What does not resolve at all, each with the loader's status: a launch option that is no assignment,
+  // settings larger than a game's may be, settings that are no YAML, an account whose settings do not read,
+  // a structural file that is not there, a baseline that is not there.
+  {
+    const auto option = amd::ResolveProgramLaunch(Launch("game", {"no assignment"}));
+    const auto theirs = hm::program::LoadProgramLaunchConfig(
+        "game", application, {"no assignment"}, {}, LaunchStages::kProgramOrCalibration);
+    Expect(
+        !option.ok() && !theirs.ok() && option.status().message() == theirs.status().message(),
+        "an option that is no assignment: " + option.status().ToString() + " | " + theirs.status().ToString());
+
+    std::ofstream(settings) << std::string(5 << 20, '#') << "\n";
+    const auto large = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(
+        !large.ok() && large.status().message().find("game settings") != std::string_view::npos,
+        "settings of five megabytes are not read: " + large.status().ToString());
+    std::ofstream(settings) << "not: [a, map";
+    const auto broken = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(
+        absl::IsInvalidArgument(broken.status()) &&
+            broken.status().message().rfind("Program startup configuration: ", 0) == 0,
+        "settings that are no YAML, in the loader's words: " + broken.status().ToString());
+    Write(settings, saved);
+
+    std::ofstream(home / ".hstream" / "hstream.yaml") << "not: [a, map";
+    const auto account = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(!account.ok(), "an account whose settings do not read: " + account.status().ToString());
+    Write(home / ".hstream" / "hstream.yaml", user);
+
+    fs::rename(application, configs / "kept-aside.yaml");
+    const auto structural = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(
+        absl::IsNotFound(structural.status()) && structural.status().message() == "Cannot read " + application.string(),
+        "a structural file that is not there: " + structural.status().ToString());
+    fs::rename(configs / "kept-aside.yaml", application);
+    Expect(amd::ResolveProgramLaunch(Launch("game")).ok(), "and with it back the launch resolves again");
+
+    const fs::path nowhere = root / "no-configs";
+    fs::create_directories(nowhere);
+    setenv("HM_CONFIG_ROOT", nowhere.c_str(), 1);
+    const auto baseline = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(!baseline.ok(), "a baseline that is not there: " + baseline.status().ToString());
+    setenv("HM_CONFIG_ROOT", configs.c_str(), 1);
   }
 
   fs::remove_all(root, ignored);

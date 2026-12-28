@@ -787,6 +787,9 @@ def main():
     program_refused(["--options=pipeline.player-analytics.pose.enable=1"],
                     "what the AMD launcher's admission refuses: AMD Program does not yet support player analytics; "
                     "disable pipeline.player-analytics.pose.enable", "Program with player analytics", switched_off)
+    program_refused(["--options=pipeline.primary-gie.interval=2"],
+                    "what the one application does not play yet: AMD Program currently requires "
+                    "pipeline.primary-gie.interval=0", "Program with a detector that passes frames by", switched_off)
     run = launch(*PROGRAM, "--settings-overlay=" + os.path.join(root, "no-overlay.yaml"), game=switched_off)
     expect(run.status == 78 and run.out == "" and run.made == [] and
            run.err.startswith("The AMD application does not yet support a Program launch whose settings do not "

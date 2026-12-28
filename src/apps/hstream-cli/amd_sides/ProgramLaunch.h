@@ -28,7 +28,9 @@
 // rink mask, maps of another canvas, a mask of another time or of another rotation) is refused by name:
 // the one application for AMD does not calibrate yet, and the application's configurator would drop a
 // saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
-// admission refuses, and one that needs the scoreboard's selector.
+// admission refuses, one that asks for what the launcher's shared graph plays and the one application has
+// not been shown to play yet (a camera framed by the rink map, the diagnostic drawings, a detector that
+// passes frames by, a rotated stitched output), and one that needs the scoreboard's selector.
 // docs/gpu-backend-one-application-plan.md, unit 25.
 namespace hm::application::amd {
 
@@ -38,6 +40,8 @@ struct ProgramLaunch {
   std::filesystem::path game;
   // The game's saved settings as they were read.
   YAML::Node saved;
+  // The baseline with the account's settings over it: what a game's own preference stands on.
+  YAML::Node lower;
   // What the launcher's loader resolves for the launch.
   hm::config::ProgramConfiguration configuration;
 };
@@ -50,7 +54,9 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // where it plays it. "calibrating: ..." where the launcher would calibrate first, with the reason; "a
 // Program launch the AMD launcher refuses: ..." with the launcher's own words where the launcher would end
 // the launch (a record of the maps that does not read, a rotation its settings do not resolve); the
-// admission's sentence; a replay; the scoreboard's selector.
+// admission's sentence, under "what the AMD launcher's admission refuses: " or, for what only the one
+// application does not play yet, under "what the one application does not play yet: "; a replay; the
+// scoreboard's selector.
 std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
 
 } // namespace hm::application::amd
