@@ -125,20 +125,20 @@ red light. Each display has one digit size and one pitch: four clock digits of
 the decimal point under the colon; two score digits of 33 by 65 per side, 47
 apart; a period digit of 26 by 50; three penalty digits of 21 by 48, the two
 of the seconds 25 apart and the minutes 40 left of the first. Three segments
-of that board light at about half the brightness of the others, which is where
-the reader decides between lit and unlit: the upper right of the clock's
-second digit, the top of the home score's digit and the upper left of the
-away score's. The layout names them dead, so each of those digits is read by
-its other segments, and a reading is missing where two numerals then look
-alike: the home score at 1 and 7, the away score at 3 and 9, the clock in
-tenths while its seconds end in 5, 6, 8 or 9, and the clock in minutes until
-it has counted down from a value that is one numeral, which 15:00 is not. The
-board has a penalty clock on the home side too. It is not in the layout: in
-that recording the board's screen shows as stripes across it, and it did not
-read. A 10-pixel search around the clock's lamps follows the board, which
-swayed 7 pixels either way there. Mark the corners on the cabinet's outer
-edge. [All Seasons Red](#all-seasons-red) has the layout's choices and what
-it reads over the game.
+of that board light weakly: the top of the home score's digit and the upper
+left of the away score's at about half the brightness of the others, which is
+where the reader decides between lit and unlit, and the upper right of the
+clock's second digit at about 0.3 of it, which reads as unlit. The layout
+names them dead, so each of those digits is read by its other segments, and a
+reading is missing where two numerals then look alike: the home score at 1 and
+7, the away score at 3 and 9, the clock in tenths while its seconds end in 5,
+6, 8 or 9, and the clock in minutes until it has counted down from a value
+that is one numeral, which 15:00 is not. The board has a penalty clock on the
+home side too. It is not in the layout: in that recording the board's screen
+shows as stripes across it, and it did not read. A 10-pixel search around the
+clock's lamps follows the board, which swayed 7 pixels either way there. Mark
+the corners on the cabinet's outer edge. [All Seasons Red](#all-seasons-red)
+has the layout's choices and what it reads over the game.
 
 Sharks Ice has two layouts, because its two arenas have boards of one family
 that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
@@ -1289,7 +1289,7 @@ showed, say why one board reads as it does, and check a stretch's readings.
    that should light it. [What one read gives](#what-one-read-gives) says how
    such a digit reads. A segment that lights, but at about half the
    brightness of its digit's others, is named the same way. The reader takes
-   a segment for lit from half of the brightest and for unlit under 0.44 of
+   a segment for lit from half of the brightest and for unlit up to 0.44 of
    it, so such a segment is lit on one frame and unlit on the next, and the
    digit reads now as its numeral, now as the numeral without the segment: a
    9 as a 5, a 7 as a 1. Named, it takes no part, whatever it shows.
@@ -2015,18 +2015,18 @@ Four choices in the layout come from this board.
   an eighth of the lamp once a radius of 11 reaches it, and a lamp without
   that lead is not followed. The layout has the largest radius that lost no
   board.
-- **One penalty clock.** The home penalty clock is not in the layout. In
-  this recording the black screen shows as stripes across the left end of
-  the board, and with the away row's boxes at its own colon the home row
-  read one of the 210 boards it was lit on right and three as another value.
-  The away row's boxes are 21 wide. Boxes of 19 whose left edge is two pixels
-  further in read more, 294 of the 420 frames against 243, and took a
-  standing 0:06 for 0:05 on 11 of 60 frames, which Program then published
-  twice for a tenth of a second. Boxes of 19 with each edge one pixel in read
-  205 of the frames and none as another value. As they are, no frame and no
-  still read another value from 2 pixels left to 2 right of the row's colon,
-  but for two boards caught at a change: 0:38 as 0:40 turned to 0:39, and
-  0:09 as 0:05 turned to 0:04.
+- **One penalty clock.** The home penalty clock is not in the layout. In this
+  recording the black screen shows as stripes across the left end of the
+  board, and with the away row's boxes at its own colon the home row read one
+  of the 210 boards it was lit on right and three as another value. The away
+  row's boxes are 21 wide. Boxes of 19 whose left edge is two pixels further
+  in read more, 294 of the 420 frames against 243, and took a standing 0:06
+  for 0:05 on 11 of 60 frames; Program then published 0:05 on four readings,
+  twice two in a row. Boxes of 19 with each edge one pixel in read 205 of the
+  frames and none as another value. As they are, no frame and no still read
+  another value from 2 pixels left to 2 right of the row's colon, but for two
+  boards caught at a change: 0:38 as 0:40 turned to 0:39, and 0:09 as 0:05
+  turned to 0:04.
 
 Program read the whole recording on an RTX 5090 at ten readings a second:
 48,400 readings in 1,778 s. There is no second reading of the board to

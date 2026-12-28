@@ -291,7 +291,7 @@ Do not read the digit boxes until the lamps are right: a false lock moves every 
 - **A segment that is weak, not dead.** A numeral that reads on some boards and is "without a" on
   the others, or, once the segment is named, `! segment a is named dead and was lit on 344 boards`,
   is a segment at about half the light of the digit's others. The reader takes a segment for lit
-  from half of the brightest and for unlit under 0.44 of it, so such a segment flips from board to
+  from half of the brightest and for unlit up to 0.44 of it, so such a segment flips from board to
   board, and the digit does not only fail to read: it reads as the numeral without the segment, a
   9 as a 5, a 7 as a 1. Name it in `dead_segments`, which reads the digit by its other segments
   whatever that one does, and say what it costs. Two numerals that differ in that segment alone are

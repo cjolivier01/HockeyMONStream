@@ -1780,9 +1780,10 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual({(dot[0], *dot[2:]) for dot in row["dots"]}, {(row["dots"][0][0], *row["dots"][0][2:])})
         for x, _, width, _ in row["dots"]:
             self.assertTrue(row["digits"][0][0] + row["digits"][0][2] <= x and x + width <= row["digits"][1][0])
-        # Three segments light at about half the brightness of the rest, which is where the reader decides
-        # between lit and unlit: the upper right of the clock's second digit, the top of the home score and
-        # the upper left of the away score. They are named dead, and each digit is read by the others.
+        # Three segments light weakly: the top of the home score and the upper left of the away score at about
+        # half the light of the rest, which is where the reader decides between lit and unlit, and the upper
+        # right of the clock's second digit at about 0.3 of it, which reads as unlit. They are named dead, and
+        # each digit is read by the others.
         self.assertEqual(minutes["dead_segments"], ["", "b", "", ""])
         self.assertEqual(tenths["dead_segments"], ["", "b", ""])
         self.assertEqual(fields["home_score"]["number"]["dead_segments"], ["", "a"])
@@ -1821,8 +1822,8 @@ class ScoreboardTest(unittest.TestCase):
 
         size = (spec["size"][1], spec["size"][0], 3)
         board = np.zeros(size, np.uint8)
-        # 12:47, 4 to 2 in the second period, and 1:24 of an away penalty. Each weak segment is drawn as the
-        # board shows it, at 0.7 of the others' pixel values: half their light.
+        # 12:47, 4 to 2 in the second period, and 1:24 of an away penalty. The clock's weak stroke is drawn at
+        # 0.7 of the others' pixel values, half their light: named, it takes no part, whatever it shows.
         for box, number, dim in zip(clock, (1, 2, 4, 7), ("", "b", "", "")):
             paint(board, box, number, dim, 0.7)
         light(board, minutes["dots"])
@@ -1891,7 +1892,7 @@ class ScoreboardTest(unittest.TestCase):
             read_fields(clock_board((3, 0, 6), tenths["dots"], 0.7), layout)["game_clock"]["milliseconds"], 30600
         )
         # Without the stroke named the reader has to decide it: lit from half of the digit's brightest
-        # stroke, unlit under 0.44 of it. A 9 whose stroke shows 0.56 of the others' light (0.75 of their pixel
+        # stroke, unlit up to 0.44 of it. A 9 whose stroke shows 0.56 of the others' light (0.75 of their pixel
         # values) reads 9, at 0.46 nothing, and at a quarter, which is about what this board's stroke shows,
         # or at none, 5: a wrong clock. Named, each of them is left between 5 and 9.
         whole = {**minutes, "dead_segments": ["", "", "", ""]}
