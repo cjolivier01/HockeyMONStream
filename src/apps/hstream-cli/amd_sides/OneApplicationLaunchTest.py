@@ -183,6 +183,36 @@ def listed(root, names):
     return found
 
 
+# How many of the logs that were read the writer finished, and how many it did not.
+logs = {"finished": 0, "cut": 0}
+
+
+def log_holds(session, category, expected):
+    """Whether the diagnostics' log of `session` holds exactly the records `expected` under `category`, and
+    the records it holds there. Each record is a time, a thread, a category and a message, in which the end
+    of a line that was said is a space. The log's writer is a thread no producer waits for. A record that
+    meets it at the queue is dropped and counted, and the log then says how many were: a log that says so is
+    not held to its records. Nor is a log the writer did not finish. The process gives the writer a tenth of
+    a second at its exit, and on a busy host the last records miss it. The last record of all is the exit's
+    own, which the writer puts into the breadcrumbs beside the log, after every record before it: a session
+    whose breadcrumbs lack it was cut."""
+    def records(name):
+        path = session / name if session is not None else None
+        if path is None or not path.is_file():
+            return None, ""
+        text = path.read_text()
+        return [line.split(" ", 3) for line in text.splitlines()], text
+
+    found, text = records("events.log")
+    if found is None:
+        return False, []
+    held = [record[3].rstrip() for record in found if len(record) == 4 and record[2] == category]
+    crumbs, _ = records("breadcrumbs.log")
+    finished = any(len(record) == 4 and record[2] == "process-exit" for record in crumbs or [])
+    logs["finished" if finished else "cut"] += 1
+    return held == expected or "diagnostics dropped-records=" in text or not finished, held
+
+
 class Launch:
     """One launch in a tree of its own, with a game in its home unless it is given none. `made` is every path
     of its home, settings, state, cache, temporary directory and working directory that is new, gone or
@@ -235,18 +265,10 @@ class Launch:
         self.made = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
     def logged(self, category, expected):
-        """Whether the diagnostics' log holds exactly the records `expected` under `category`. Each record
-        is a time, a thread, a category and a message, in which the end of a line that was said is a space.
-        The log's writer is a thread no producer waits for: a record that meets it at the queue is dropped
-        and counted, and the log then says how many were. A log that says so is not held to its records."""
-        log = self.session / "events.log" if self.session is not None else None
-        if log is None or not log.is_file():
-            return False
-        text = log.read_text()
-        records = [line.split(" ", 3) for line in text.splitlines()]
-        held = [record[3].rstrip() for record in records if len(record) == 4 and record[2] == category]
-        self.held = held
-        return held == expected or "diagnostics dropped-records=" in text
+        """Whether the diagnostics' log holds exactly the records `expected` under `category`, as
+        `log_holds` reads a log."""
+        holds, self.held = log_holds(self.session, category, expected)
+        return holds
 
     def noted(self):
         """Whether the log has the one note of a selection that found no private runtime in this home."""
@@ -665,7 +687,42 @@ def main():
     # whose root is elsewhere.
     uncalibrated(complete, "no saved settings", "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
 
-    print(f"{launches} launches, {len(failures)} failed expectations")
+    # The reading of a log. One the writer finished is held to its records; one that says it dropped records
+    # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
+    # records were read.
+    read = dict(logs)
+    expect(read["finished"] > 0, f"the launches left logs their writer finished: {read}")
+
+    def session(events, crumbs):
+        place = Path(tempfile.mkdtemp(dir=root))
+        for name, text in (("events.log", events), ("breadcrumbs.log", crumbs)):
+            if text is not None:
+                (place / name).write_text(text)
+        return place
+
+    said = "1 tid=2 stderr one line \n"
+    error = "3 tid=2 amd-error the error\n"
+    left = "4 tid=2 process-exit 1\n"
+    for name, events, crumbs, category, expected, holds, held in (
+            ("a finished log with the record", said + error, left, "amd-error", ["the error"], True, ["the error"]),
+            ("a finished log without it", said, left, "amd-error", ["the error"], False, []),
+            ("a finished log with another", said + error, left, "amd-error", ["an error"], False, ["the error"]),
+            ("a finished log with one more", said + error + error, left, "amd-error", ["the error"], False,
+             ["the error"] * 2),
+            ("a line's end is a space", said, left, "stderr", ["one line"], True, ["one line"]),
+            ("a log cut before the record", said, "0 tid=2 process started\n", "amd-error", ["the error"], True, []),
+            ("a log cut with no breadcrumb", said, None, "amd-error", ["the error"], True, []),
+            ("an exit that is part of another word", said, "4 tid=2 process-exited 1\n", "amd-error", ["the error"],
+             True, []),
+            ("a log that says it dropped records", said + "diagnostics dropped-records=1\n", left, "amd-error",
+             ["the error"], True, []),
+            ("a session without a log", None, left, "amd-error", ["the error"], False, []),
+    ):
+        expect(log_holds(session(events, crumbs), category, expected) == (holds, held), f"the reading of {name}")
+    expect(log_holds(None, "amd-error", ["the error"]) == (False, []), "the reading of a launch with no session")
+
+    print(f"{launches} launches, {len(failures)} failed expectations; logs read: {read['finished']} finished, "
+          f"{read['cut']} cut at the exit")
     return 1 if failures else 0
 
 
