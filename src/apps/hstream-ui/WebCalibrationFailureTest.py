@@ -430,7 +430,129 @@ def test(binary, root):
         run(binary, root, name, log, alter=altered, success=False)
     run(binary, root, "unscoped", b"Cuda failure: status=2\n", success=False)
     run(binary, root, "duplicate", records() + records(), success=False)
-    run(binary, root, "long-line", records() + b"x" * 65537, success=False)
+
+    # The pipeline answers its operator on the same output. The reply to a graph
+    # read is one line, and for a Program pipeline with a preview peer it is
+    # 76,461 bytes: more than a line the analysis reads. The session passes
+    # such a line over, so a log is diagnosed as it is without the line,
+    # wherever the line falls. While the helper refused such a log, a Program
+    # run that failed after its graph was read had no diagnosis, and the
+    # service, which keeps a solved calibration on the verdict, kept none.
+    def reply(size):
+        head = (
+            b'HSTREAM_PIPELINE_INSPECTOR {"version":1,"kind":"graph",'
+            b'"requestId":4308727222744075,"status":"ok","stage":0,"generation":3,'
+            b'"nodes":['
+        )
+        element = (
+            b'{"id":"0:8:pipeline/16:processing_bin_0/16:hmstitcher_conv0","appIndex":0,'
+            b'"path":"8:pipeline/16:processing_bin_0/16:hmstitcher_conv0",'
+            b'"parentId":"0:8:pipeline/16:processing_bin_0","name":"hmstitcher_conv0",'
+            b'"factory":"nvvideoconvert","type":"Gstnvvideoconvert","state":"PLAYING",'
+            b'"bin":false},'
+        )
+        last, end = b'{"id":"0:8:pipeline","name":"pipeline', b'"}],"edges":[]}'
+        text = head + element * ((size - len(head + last + end)) // len(element)) + last
+        text += b"0" * (size - len(text + end)) + end
+        assert len(text) == size
+        return text
+
+    def unlogged(result):
+        return {key: value for key, value in result.items() if key != "log"}
+
+    def both(*changes):
+        return lambda value: [change(value) for change in changes]
+
+    result = run(binary, root, "long-line", records() + b"x" * 65537)
+    without = run(binary, root, "long-line-without", records())
+    assert unlogged(result) == unlogged(without), "long-line"
+    graph = reply(76461)
+    for kind, line in (("graph", graph), ("megabyte", reply(1 << 20))):
+        for case, original, alter in (
+            # A run that solved and restarted and was ended while it played, as
+            # its supervisor states it: the verdict the service keeps a
+            # calibration on.
+            ("ended", completed, both(launch(True), ended(137))),
+            # A restart that failed: the advice needs the launch's own width.
+            ("restart", failed, None),
+        ):
+            name = "long-" + kind + "-" + case
+            expected = unlogged(
+                run(binary, root, name + "-without", original, alter=alter)
+            )
+            if case == "ended":
+                assert expected["applicability"] == "none"
+                assert (
+                    expected["solve_outcome"]
+                    == expected["restart_outcome"]
+                    == "complete"
+                )
+                assert (
+                    expected["cause_generation"] == 2
+                    and expected["context_record_sha256"]
+                )
+            else:
+                assert expected["category"] == "cuda-oom-blender"
+                assert "try 8192 pixels (half)" in expected["action"]
+            # Before every line of the log, the scope and context records
+            # among them, and after the last one, with and without a line end.
+            lines = original.split(b"\n")
+            for place in range(len(lines)):
+                changed = b"\n".join(lines[:place] + [line] + lines[place:])
+                result = run(
+                    binary, root, name + "-" + str(place), changed, alter=alter
+                )
+                assert unlogged(result) == expected, (name, place)
+            result = run(binary, root, name + "-last", original + line, alter=alter)
+            assert unlogged(result) == expected, name
+    # What the session still refuses leaves no verdict, and no diagnosis of a
+    # launch that had no calibration to make: a NUL, in a line of any length
+    # (in a short line, among the first 65,536 bytes of a graph reply, and as
+    # that reply's last byte), and either record's prefix on a line over the
+    # record's bound, whatever the line's length. A record is never passed
+    # over.
+    long_nul = graph[:40000] + b"\0" + graph[40001:]
+    for name, line in (
+        ("nul", b"ordinary\0output"),
+        ("long-nul", long_nul),
+        ("last-nul", graph[:-1] + b"\0"),
+        ("long-record", b"HSTREAM_FAILURE_CONTEXT " + b"x" * 4096),
+        ("longer-record", b"HSTREAM_FAILURE_SCOPE " + graph),
+        ("longer-context", b"HSTREAM_FAILURE_CONTEXT " + graph),
+    ):
+        run(binary, root, name, records() + line + b"\n", success=False)
+    # For a launch that had a calibration to make, a log of which the session
+    # refused a line is read to its end and answered without a verdict, as it
+    # always was. That now holds whatever the refused line's length: the
+    # helper's own check refused the log whole when that line was also over
+    # the line's bound. So a run that solved and restarted, whose log then
+    # holds a graph reply with a NUL in it or with a record's prefix before
+    # it, is answered: solved, restarted, no calibration failure, no context.
+    for name, line in (
+        ("long-nul-pending", long_nul),
+        ("longer-record-pending", b"HSTREAM_FAILURE_SCOPE " + graph),
+    ):
+        result = run(
+            binary,
+            root,
+            name,
+            completed + line + b"\n",
+            alter=both(launch(True), ended(137)),
+        )
+        assert result["solve_outcome"] == result["restart_outcome"] == "complete", name
+        assert result["applicability"] == "none", name
+        assert result["cause_generation"] == 0, name
+        assert result["context_record_sha256"] == "", name
+        assert result["configuration"] == "Native launch context unavailable", name
+    # The bound is the line's own length, without its line end, as it is in
+    # the session: a line of exactly 65,536 bytes that ends with a carriage
+    # return and a line feed is read. The helper's own check counted the
+    # return and refused the log.
+    exact = b"HSTREAM_CALIBRATION stage=calibration status=failed message="
+    exact += b"x" * (65536 - len(exact))
+    result = run(binary, root, "exact-bound-crlf", records() + exact + b"\r\n")
+    read = (result["solve_outcome"], result["applicability"])
+    assert read == ("failed", "calibration"), ("exact-bound-crlf", read)
     run(
         binary, root, "large-log", records() + b"x\n" * (8 * 1024 * 1024), success=False
     )

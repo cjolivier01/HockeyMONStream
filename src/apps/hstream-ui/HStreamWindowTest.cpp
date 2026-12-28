@@ -3849,6 +3849,26 @@ bool test_scoped_calibration_failure_analysis(HStreamWindow* window) {
         HStreamWindowTestAccess::showCalibrationFailureArtifact(window, terminal), "d1-qt-native-context.png");
     HStreamWindowTestAccess::closeCalibrationFailureArtifact(window);
   }
+  // The window is given every line of its pipeline's output, the reply to its Pipeline tab's graph read among
+  // them: one line of 76,461 bytes for a Program pipeline with a preview peer, more than a line the analysis
+  // reads. Here the window alone gets one, after the context and before the failure. Its report has to be the one
+  // it gives without that line, with the launch's configuration and the advice for the launch's own width.
+  HStreamWindowTestAccess::bindCalibrationDiagnostics(window, binding);
+  QString reply = QStringLiteral(
+      "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"graph\",\"requestId\":7,\"status\":\"ok\",\"stage\":0,"
+      "\"generation\":1,\"nodes\":[{\"id\":\"0:8:pipeline\",\"name\":\"");
+  const QString reply_end = QStringLiteral("\"}],\"edges\":[]}");
+  reply += QString(76461 - reply.size() - reply_end.size(), QLatin1Char('p')) + reply_end;
+  for (std::size_t index = 0; index < lines.size(); ++index) {
+    HStreamWindowTestAccess::recordCalibrationDiagnostic(window, QString::fromStdString(lines[index]));
+    if (index == 1)
+      HStreamWindowTestAccess::recordCalibrationDiagnostic(window, reply);
+  }
+  const QString after_reply = HStreamWindowTestAccess::calibrationFailureAnalysis(window, terminal);
+  const bool passed_over = expect(
+      reply.toStdString().size() == 76461 && after_reply == analysis &&
+          !after_reply.contains("Native launch context unavailable"),
+      "A pipeline reply longer than a line the analysis reads changed the window's failure report");
   HStreamWindowTestAccess::bindCalibrationDiagnostics(window, binding);
   HStreamWindowTestAccess::recordCalibrationDiagnostic(window, "HSTREAM_FAILURE_CONTEXT {}");
   HStreamWindowTestAccess::recordCalibrationDiagnostic(window, "Cuda failure: status=2");
@@ -3859,7 +3879,7 @@ bool test_scoped_calibration_failure_analysis(HStreamWindow* window) {
   HStreamWindowTestAccess::clearCalibrationDiagnostics(window);
   HStreamWindowTestAccess::setActiveStitchMaxOutputWidth(window, 0);
   HStreamWindowTestAccess::resetActiveCalibrationSettings(window);
-  return valid && rejected && captured;
+  return valid && rejected && captured && passed_over;
 }
 
 bool test_calibration_failure_process_order(HStreamWindow* window) {

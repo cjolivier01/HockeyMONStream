@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
@@ -31,7 +33,19 @@ absl::StatusOr<std::string> ContextRecord(
 class Session {
  public:
   explicit Session(std::string binding = {}) : binding_(std::move(binding)) {}
-  absl::Status Record(const std::string& line);
+  // One line of the invocation's output, without its line end. A scope or context record is at most
+  // kMaximumRecordBytes, and any other line is evidence when it is at most kMaximumLineBytes. A longer line that
+  // is no record and holds no NUL is passed over: the session is as it was, and the answer is the one an empty
+  // line gets. The pipeline's replies to its operator are on the same output and can be that long: the reply to
+  // a graph read, which the desktop's Pipeline tab and the web page both ask for, is one line, of 76 kB in a web
+  // run of a Program pipeline with a preview peer (a desktop launch's was not measured), and it grows with the
+  // pipeline. No line the analysis acts on is that long, so nothing is lost with one. A line that is passed
+  // over is compared with the two prefixes and searched for a NUL, and is not copied, parsed or kept. A refusal
+  // here would take the verdict from every record that follows. What stays refused, for good: a NUL in a line of
+  // any length, a record's prefix on a line over the record's bound, and every record that is malformed,
+  // repeated, foreign or ambiguous. The line that is refused is copied before it is judged, also when it is
+  // over kMaximumLineBytes; after a refusal a line over that bound is neither copied nor read.
+  absl::Status Record(std::string_view line);
   Diagnosis Analyze(const std::string& terminal, const Context* fallback = nullptr, const std::string& stage = {})
       const;
   const Evidence& evidence() const {
