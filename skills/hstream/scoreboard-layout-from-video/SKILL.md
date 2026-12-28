@@ -264,8 +264,9 @@ well under the distance from the colon to the nearest stroke (Dublin Iceland: 10
 The lamps can also stop being found as the radius grows: a wider search takes in something that
 scores like the lamp, and a lamp without a clear lead is not followed. At All Seasons Red that is
 a spot on the tenths digit's left stroke, 17 pixels right of the decimal point and 14 above it,
-from a radius of 11 on, with the board up to 8 pixels from its place: its radius is 10. Take the
-smallest radius that covers the largest offset with a pixel or two to spare.
+from a radius of 11 on, with the lamps up to 7 pixels from the layout's place: its radius is 10,
+the largest that lost no board. Take a radius that covers the largest offset with two or three
+pixels to spare, and check that the census finds the lamps on as many boards as at a smaller one.
 Do not read the digit boxes until the lamps are right: a false lock moves every field.
 
 **Then the digit boxes.**

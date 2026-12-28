@@ -136,7 +136,7 @@ it has counted down from a value that is one numeral, which 15:00 is not. The
 board has a penalty clock on the home side too. It is not in the layout: in
 that recording the board's screen shows as stripes across it, and it did not
 read. A 10-pixel search around the clock's lamps follows the board, which
-swayed 8 pixels either way there. Mark the corners on the cabinet's outer
+swayed 7 pixels either way there. Mark the corners on the cabinet's outer
 edge. [All Seasons Red](#all-seasons-red) has the layout's choices and what
 it reads over the game.
 
@@ -1924,12 +1924,12 @@ Two things about the recording shape what was measured. The right camera's
 fourth chapter is not that camera's file: it is the camera's low-resolution
 proxy of the chapter, scaled up. From 1,794 s to 2,371 s the board is a blur
 a few pixels from its place, and nothing was measured there. And the board
-does not stand still inside the corners. By its printed labels it sat 6
+does not stand still inside the corners. By its printed labels it sat 5
 pixels left of and 1 below its place at ten minutes when the recording
-began, moved a few pixels within every stretch, and stood 9 right and 5 up
-for a moment near the end: 8 left to 7 right and 3 up to 4 down of where the
-layout has it. Each display was therefore measured on boards moved onto one
-board first.
+began, moved a few pixels within every stretch, and stood 8 right and 5 up
+for a moment near the end. The reader found the clock's lamps from 7 pixels
+left of where the layout has them to 7 right, and from 3 above to 4 below.
+Each display was therefore measured on boards moved onto one board first.
 
 Program's reader gave 1,152 boards in ten stretches of 150 to 180 s, one
 about every 1.5 s: the warm-up, each period's last minute and the break
@@ -1961,16 +1961,17 @@ clock showed 0 and 1 in its minutes, 0 to 5 in its tens and every numeral in
 its ones. Neither score reached 10, so neither tens digit was seen lit, and
 the black screen shows nothing of an unlit digit. The two scores mirror each
 other about the middle of the cabinet, which the clock's digits, the labels
-and the cabinet's edges put between 323.5 and 326.5: that puts a tens digit
-46 to 52 left of its ones, and each pair then stands under the middle of its
-label, to 2 pixels. The tens box is 47 left of the ones. The ones digit of
-each board was pasted into it: a 1, a 2 and a 4 at home on 120, 18 and 120
-boards, a 1, a 2 and a 3 away on 119, 7 and 111. Each read on every board
-from 6 pixels left of the box to 5 right of it and nowhere as another value,
-so the box holds a tens digit that stands 42 to 53 from the ones. The home 1
-and the away 3 were pasted with the ones digit's weak segment not named, so
-that the digit copied is one value. A home 3, which carries its weak bar
-into a box that names none, read on half of 119 boards and on none wrong.
+and the cabinet's edges put between 325.5 and 328.5 in the layout's
+coordinates: that puts a tens digit 46 to 52 left of its ones, and each pair
+then stands under the middle of its label, to 2 pixels. The tens box is 47
+left of the ones. The ones digit of each board was pasted into it: a 1, a 2
+and a 4 at home on 120, 18 and 120 boards, a 1, a 2 and a 3 away on 119, 7
+and 111. Each read on every board from 6 pixels left of the box to 5 right
+of it and nowhere as another value, so the box holds a tens digit that
+stands 42 to 53 from the ones. The home 1 and the away 3 were pasted with
+the ones digit's weak segment not named, so that the digit copied is one
+value. A home 3, which carries its weak bar into a box that names none, read
+on half of 119 boards and on none wrong.
 
 Four choices in the layout come from this board.
 
@@ -2001,17 +2002,18 @@ Four choices in the layout come from this board.
   more. The frames decide. With its boxes one pixel right, the penalty clock
   read 0:05 on 6 of 60 consecutive frames of a standing 0:06 by the camera's
   light. By red light it read no other value on any of the 420 frames with
-  its boxes from 2 pixels left to 2 right, and 2 up or down.
-- **`clock_registration_radius: 10`.** The board moved up to 8 pixels from
-  its place. With a radius of 8 to 10 the lamps were found on all 1,152
-  boards, on 1,151 of them where the printed labels put the board and on one
-  4 pixels up, a board whose upper lamp is half lit; that board reads right.
-  From 11 on the lamps are not found on 2 boards, at 12 on 4, at 14 on 7 and
-  at 16 on 11, all but one of them in tenths. On one, with the board 5
+  its boxes in place, one or two pixels left or right, or two pixels up or
+  down. One pixel left and two up at once, one frame read 0:24 for 0:29.
+- **`clock_registration_radius: 10`.** The lamps were found up to 7 pixels
+  from the layout's place. With a radius of 8 to 10 they were found on all
+  1,152 boards, on 1,151 of them where the printed labels put the board and
+  on one 4 pixels up, a board whose upper lamp is half lit; that board reads
+  right. From 11 on the lamps are not found on 2 boards, at 12 on 4, at 14 on
+  7 and at 16 on 11, all but one of them in tenths. On one, with the board 5
   pixels left of its place, a spot on the tenths digit's left stroke, 17
   pixels right of the decimal point and 14 above it, scores within an eighth
   of the lamp once a radius of 12 reaches it, and a lamp without that lead is
-  not followed.
+  not followed. The layout has the largest radius that lost no board.
 - **One penalty clock.** The home penalty clock is not in the layout. In
   this recording the black screen shows as stripes across the left end of
   the board, and with the away row's boxes at its own colon the home row

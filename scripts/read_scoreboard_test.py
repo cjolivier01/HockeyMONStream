@@ -1731,8 +1731,8 @@ class ScoreboardTest(unittest.TestCase):
         # board's protective screen shows as stripes across it, and it read 0 of the 210 boards it was lit on.
         self.assertEqual(set(fields), {"home_score", "away_score", "period", "game_clock", "away_penalty_1_clock"})
         self.assertEqual((spec["name"], spec["size"], spec["illumination"]), ("All Seasons Red", [651, 174], "red"))
-        # The board swayed up to 8 pixels from the file's place during the game. From a radius of 11 on, the
-        # lower left corner of the tenths digit competes with the decimal lamp and the lamps are not found.
+        # The lamps were found up to 7 pixels from the file's place during the game. From a radius of 11 on, a
+        # spot on the tenths digit's left stroke competes with the decimal lamp and the lamps are not found.
         self.assertEqual(spec["clock_registration_radius"], 10)
         # The places measured on the board of ccmwi-littleton-hawks-1: each display's first digit box, the
         # steps to its next digits, and its lamps.
