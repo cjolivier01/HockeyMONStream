@@ -38,7 +38,8 @@ void KeepDetector(const DetectorRequest& request, GstElement* detector) {
 GstElement* TakeDetector(const DetectorRequest& request) {
   Slot& slot = Kept();
   const std::lock_guard<std::mutex> lock(slot.mutex);
-  if (!slot.detector || slot.request != request)
+  // An empty slot hands out nothing either way.
+  if (slot.request != request)
     return nullptr;
   return std::exchange(slot.detector, nullptr);
 }

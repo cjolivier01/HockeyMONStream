@@ -1,7 +1,6 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 
 #include <atomic>
-#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -45,11 +44,17 @@ absl::StatusOr<GstElement*> BinAround(GstElement* element, const char* bin_name,
   for (const char* name : {"sink", "src"}) {
     if (!built.ok())
       break;
+    const auto missing = [&] {
+      return absl::InternalError(std::string(element_name) + " has no pad " + name + " for " + bin_name + " to show");
+    };
     GstPad* pad = gst_element_get_static_pad(element, name);
-    if (!pad || !gst_element_add_pad(bin, gst_ghost_pad_new(name, pad)))
-      built = absl::InternalError(std::string(element_name) + " has no pad " + name + " for " + bin_name + " to show");
-    if (pad)
-      gst_object_unref(pad);
+    if (!pad) {
+      built = missing();
+      break;
+    }
+    if (!gst_element_add_pad(bin, gst_ghost_pad_new(name, pad)))
+      built = missing();
+    gst_object_unref(pad);
   }
   gst_object_unref(element);
   if (!built.ok()) {
@@ -59,14 +64,34 @@ absl::StatusOr<GstElement*> BinAround(GstElement* element, const char* bin_name,
   return bin;
 }
 
+// Houses the element a maker made in its bin and writes the builder's struct: whole, and only where both
+// succeed. What the maker refused is handed on, and so is a bin that could not be made around the
+// element. `member` is the struct's own name for the element.
+template <class Bin>
+absl::Status House(
+    const absl::StatusOr<GstElement*>& made,
+    const char* bin_name,
+    const char* element_name,
+    Bin* bin,
+    GstElement* Bin::* member) {
+  if (!made.ok())
+    return made.status();
+  const auto around = BinAround(*made, bin_name, element_name);
+  if (!around.ok())
+    return around.status();
+  *bin = Bin{};
+  bin->bin = *around;
+  bin->*member = *made;
+  return absl::OkStatus();
+}
+
 // One of the mask's two ratios, as the number NVIDIA's element is given for the property: its text read
-// as a double and narrowed.
+// as a double and narrowed. A number too small to hold is the nearest one that can be held, as there.
 absl::StatusOr<float> Ratio(const hm::gst::PluginProperty& property) {
   const char* text = property.value.c_str();
   char* end = nullptr;
-  errno = 0;
   const double value = std::strtod(text, &end);
-  if (property.value.empty() || end != text + property.value.size() || errno == ERANGE || !std::isfinite(value) ||
+  if (property.value.empty() || end != text + property.value.size() || !std::isfinite(value) ||
       std::abs(value) > std::numeric_limits<float>::max())
     return absl::InvalidArgumentError(
         "pipeline.ds-fieldmask.properties." + property.name + " is not a finite number: " + property.value);
@@ -90,16 +115,7 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
   const auto request = DetectorRequestOfConfig(*config);
   if (!request.ok())
     return request.status();
-  const auto detector = DetectorFor(*request, make);
-  if (!detector.ok())
-    return detector.status();
-  const auto around = BinAround(*detector, "primary_gie_bin", "primary_gie");
-  if (!around.ok())
-    return around.status();
-  *bin = NvDsPrimaryGieBin{};
-  bin->bin = *around;
-  bin->primary_gie = *detector;
-  return absl::OkStatus();
+  return House(DetectorFor(*request, make), "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
 }
 
 absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
@@ -130,16 +146,12 @@ absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldM
   if (game.empty() || hm::game_storage::StatePath(game, "rink_mask_0.png") != mask)
     return absl::InvalidArgumentError(
         "pipeline.ds-fieldmask.detection-mask is not a game's saved rink mask: " + mask.string());
-  const auto reader = hm::program::CreateSavedFieldMask(game, *raise, *lower);
-  if (!reader.ok())
-    return reader.status();
-  const auto around = BinAround(*reader, "dsfieldmask_bin", "dsfieldmask0");
-  if (!around.ok())
-    return around.status();
-  *bin = NvDsDsFieldMaskBin{};
-  bin->bin = *around;
-  bin->elem_dsfieldmask = *reader;
-  return absl::OkStatus();
+  return House(
+      hm::program::CreateSavedFieldMask(game, *raise, *lower),
+      "dsfieldmask_bin",
+      "dsfieldmask0",
+      bin,
+      &NvDsDsFieldMaskBin::elem_dsfieldmask);
 }
 
 absl::Status BuildTrackerBin(
@@ -156,22 +168,17 @@ absl::Status BuildTrackerBin(
   if (config->sub_batches && *config->sub_batches)
     return Unsupported(kTrackerBuilder, "tracking in sub-batches (sub-batches)");
   const auto tracker = hm::program::CreatePanoramaTracker(tuning, component);
-  if (!tracker.ok())
-    return tracker.status();
-  auto* observed = new std::atomic<guint64>(0);
-  g_object_set_data_full(G_OBJECT(*tracker), kTrackObservations, observed, [](gpointer data) {
-    delete static_cast<std::atomic<guint64>*>(data);
-  });
-  GstPad* out = gst_element_get_static_pad(*tracker, "src");
-  gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, CountTracks, observed, nullptr);
-  gst_object_unref(out);
-  const auto around = BinAround(*tracker, "tracking_bin", "tracking_tracker");
-  if (!around.ok())
-    return around.status();
-  *bin = NvDsTrackerBin{};
-  bin->bin = *around;
-  bin->tracker = *tracker;
-  return absl::OkStatus();
+  if (tracker.ok()) {
+    // The count of what the tracker passes on, kept on the tracker and freed with it.
+    auto* observed = new std::atomic<guint64>(0);
+    g_object_set_data_full(G_OBJECT(*tracker), kTrackObservations, observed, [](gpointer data) {
+      delete static_cast<std::atomic<guint64>*>(data);
+    });
+    GstPad* out = gst_element_get_static_pad(*tracker, "src");
+    gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, CountTracks, observed, nullptr);
+    gst_object_unref(out);
+  }
+  return House(tracker, "tracking_bin", "tracking_tracker", bin, &NvDsTrackerBin::tracker);
 }
 
 guint64 TrackObservations(const NvDsTrackerBin& bin) {

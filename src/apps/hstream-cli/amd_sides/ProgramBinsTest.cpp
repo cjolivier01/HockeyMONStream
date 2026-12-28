@@ -101,6 +101,17 @@ GstElement* Watched(GstElement* element) {
   return element;
 }
 
+// An element's two pads say when they end, too: a builder that kept a reference to one would leave it.
+std::atomic<int> pads_ended{0};
+void WatchPads(GstElement* element) {
+  pads_ended = 0;
+  for (const char* name : {"sink", "src"}) {
+    GstPad* pad = gst_element_get_static_pad(element, name);
+    g_object_weak_ref(G_OBJECT(pad), [](gpointer, GObject*) { ++pads_ended; }, nullptr);
+    gst_object_unref(pad);
+  }
+}
+
 std::string NameOf(GstElement* element) {
   gchar* name = element ? gst_object_get_name(GST_OBJECT(element)) : nullptr;
   const std::string text = name ? name : "";
@@ -205,8 +216,10 @@ void TestTheDetectorsBin(const fs::path& directory) {
         "the struct is written whole: NVIDIA's other members are null");
     Expect(TakeDetector(detector.request()) == nullptr, "the slot is empty: the bin took what was kept");
     Expect(ended == 0, "the detector lives in its bin");
+    WatchPads(bin.primary_gie);
     gst_object_unref(bin.bin);
     Expect(ended == 1, "and ends with it");
+    Expect(pads_ended == 2, "and so do its two pads: " + std::to_string(pads_ended));
   }
   // Nothing is kept: the builder makes its detector and says so in one line.
   {
@@ -341,8 +354,10 @@ void TestTheMasksBin(const Game& game) {
         "the struct is written whole: NVIDIA's other members are null");
     if (status.ok()) {
       Watched(bin.elem_dsfieldmask);
+      WatchPads(bin.elem_dsfieldmask);
       gst_object_unref(bin.bin);
       Expect(ended == 1, "the mask's element ends with its bin");
+      Expect(pads_ended == 2, "and so do its two pads: " + std::to_string(pads_ended));
     }
   }
   const auto built = [&](const char* told, const hm::gst::PluginProperties& properties, gboolean required) {
@@ -376,6 +391,8 @@ void TestTheMasksBin(const Game& game) {
   built("the ratios in the other order", {{kLower, "0.1"}, {kRaise, "-0.1"}}, FALSE);
   built("a ratio named twice", {{kRaise, "0"}, {kLower, "0"}, {kRaise, "-0.5"}}, FALSE);
   built("ratios with an exponent and a sign", {{kRaise, "-1e-1"}, {kLower, "+0.1"}}, FALSE);
+  // As NVIDIA's element takes the property: a number too small to hold is the nearest that can be held.
+  built("ratios too small to hold", {{kRaise, "1e-400"}, {kLower, "-1e-400"}}, FALSE);
 
   const auto refused =
       [&](const char* told, const hm::gst::PluginProperties& properties, absl::StatusCode code, const std::string& m) {
@@ -496,8 +513,10 @@ void TestTheTrackersBin() {
     if (status.ok()) {
       Expect(TrackObservations(bin) == 0, "a tracker that has passed nothing on has counted nothing");
       Watched(bin.tracker);
+      WatchPads(bin.tracker);
       gst_object_unref(bin.bin);
       Expect(ended == 1, "the tracker ends with its bin");
+      Expect(pads_ended == 2, "and so do its two pads: " + std::to_string(pads_ended));
     }
   }
   {

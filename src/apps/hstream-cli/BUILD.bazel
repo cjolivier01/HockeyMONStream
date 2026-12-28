@@ -845,7 +845,11 @@ cc_test(
 # //src/apps/hstream-cli:amd_program_bins_graph_test`.
 cc_test(
     name = "amd_program_bins_graph_test",
-    srcs = ["amd_sides/ProgramBinsGraphTest.cpp", "amd_sides/ProgramBinsTestGraph.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = [
+        "amd_sides/ProgramBinsGraphTest.cpp",
+        "amd_sides/ProgramBinsTestDevice.h",
+        "amd_sides/ProgramBinsTestGraph.h",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:config_infer_yolov8_hockey_fp16.yaml"],

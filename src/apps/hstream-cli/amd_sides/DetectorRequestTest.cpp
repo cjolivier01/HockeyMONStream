@@ -537,6 +537,8 @@ void TestInference(const fs::path& directory) {
         "the inference file " + text + " is refused: " + inference.status().ToString());
   };
   unread("list.yaml", "[1, 2]\n", " has no property map");
+  unread("text.yaml", "just text\n", " has no property map");
+  unread("empty.yaml", "", " has no property map");
   unread("scalar.yaml", "property: 3\n", " has no property map");
   unread("none.yaml", "class-attrs-all: {topk: 300}\n", " has no property map");
   unread("broken.yaml", "property: [\n", "");
