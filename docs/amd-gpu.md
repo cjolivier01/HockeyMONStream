@@ -1276,7 +1276,7 @@ With unit
 10 the three libraries the application's four
 shared files call build for both backends, as
 [Implemented paths](#implemented-paths) says of `common:utils`. The
-four shared files build for AMD since unit 22, in one manual target:
+four shared files build for AMD since unit 22, for one manual program:
 [The one application's ROCm target](#the-one-applications-rocm-target).
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
@@ -1447,29 +1447,36 @@ has that package beside a toolkit under `/usr/local` names the latter in
 
 From [unit 22](gpu-backend-one-application-plan.md#unit-22-the-application-links-for-amd)
 of the one application's plan a ROCm build compiles the NVIDIA application's
-own sources. `//src/apps/hstream-cli:hstream-cli-one` is those sources, the
-four shared files among them, with no line changed, linked against
-`src/apps/hstream-cli/amd_sides/`: an AMD side of every function the link
-asks of a seam, which answers what the AMD backend says today or refuses by
-name what it does not do yet. The target is AMD-only and `manual`. No
-package ships it and nothing starts it: the ROCm build's `hstream-cli` is
-the launcher this document describes, unchanged.
+own sources. `//src/apps/hstream-cli:hstream-cli-one` is those sources with no
+line changed, linked against `src/apps/hstream-cli/amd_sides/`: an AMD side
+of every function the link asks of a seam, which answers what the AMD
+backend says today or refuses by name what it does not do yet. The program
+compiles three of the four shared files and links the fourth,
+`deepstream_dsfieldmask.cpp`, from
+`//src/apps/apps-common:deepstream_apps_common_amd`, an AMD-only library
+that is not manual. The program is AMD-only and `manual`. No package ships
+it and nothing starts it: the ROCm build's `hstream-cli` is the launcher
+this document describes, unchanged.
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
 "$(bazelisk info --config=opt --config=rocm bazel-bin)/src/apps/hstream-cli/hstream-cli-one" --version
 ```
 
-It answers `--help`, `--version` and `--version-all`, and refuses everything
-else by name. A launch that would start work ends at the AMD start-up,
-before diagnostics, before GStreamer and before a game is claimed, with
-status 78 and one line: `The AMD application does not yet support starting a
-launch: ARGUMENTS (hm::application::StartUp)`.
-`amd_sides_test` holds each side's words. `one_application_launch_test`
-launches the built program, which is its data, so `make build-rocm` and
-`make test-rocm` link it: a function that a seam's header gains and a source
-of the application calls needs its AMD side in the same change, where a
-refusal by name is enough until the unit that owns the seam.
+It answers five words: `--help`, `--version` and `--version-all`, and
+`--benchmark-backend` and `--program-batch-capabilities`, which `main`
+answers before the start-up. A command line is a question only when every
+word of it is one; any other launch ends at the AMD start-up, before
+diagnostics, before GStreamer and before a game is claimed, with status 78
+and one line: `The AMD application does not yet support starting a launch:
+ARGUMENTS (hm::application::StartUp)`. Three one-question forms that `main`
+answers through a seam's function pass the start-up and are refused by that
+function. `amd_sides_test` holds each side's words.
+`one_application_launch_test` launches the built program, which is its data,
+so `make build-rocm` and `make test-rocm` link it: a function that a seam's
+header gains and a source of the application calls needs its AMD side in the
+same change, where a refusal by name is enough until the unit that owns the
+seam.
 
 ## Hardware evidence
 

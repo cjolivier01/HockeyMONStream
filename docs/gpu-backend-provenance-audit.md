@@ -225,7 +225,8 @@ a ROCm build has the three `deepstream-yaml` parsers and
 `deepstream_sources.h` in the parsers and the model of the application's
 library, and since
 [unit 22](gpu-backend-one-application-plan.md#unit-22-the-application-links-for-amd)
-the manual `hstream-cli-one` compiles the other four beside them:
+the manual `hstream-cli-one` compiles three of the other four and links
+the fourth, `deepstream_dsfieldmask.cpp`, from an AMD-only library:
 
 - the application: `deepstream_app.cpp` (53% of it in the sample, which was
   proprietary in 7.1 and 8.0), `deepstream_app_config_parser_yaml.cpp`, the

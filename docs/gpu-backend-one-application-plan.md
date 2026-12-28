@@ -17,7 +17,7 @@ This document is the plan for that. It replaces the half page the design had
 under "Route 1, if chosen". It is ahead of implementation.
 [What is built](#what-is-built) has one entry for each of its units and says
 which are built. Since unit 22 the
-four shared files build for AMD in one manual target, which starts
+four shared files build for AMD, for one manual program that starts
 nothing. Everything merged up to December 24
 was built as two applications, and [what the ROCm build does](amd-gpu.md) is
 unchanged by this document.
@@ -333,12 +333,12 @@ hand.
 - **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is built.
   `//src/apps/hstream-cli:hstream-cli-one` is the application's own sources
   linked for AMD with no line of them changed, the first AMD build of the
-  four shared files. `src/apps/hstream-cli/amd_sides/` holds an AMD side of
-  every function its link asks of a seam, 106 of them: 14 answer and the
-  others refuse by name. A launch that is not a question ends in the AMD
-  `StartUp` with status 78, before a game is claimed. The target is AMD-only
-  and manual and no package ships it; a ROCm build of `//...` links it for
-  `one_application_launch_test`.
+  four shared files. `src/apps/hstream-cli/amd_sides/` holds the AMD side of
+  the 105 functions its link asks of a seam, and of the factory table's
+  sixth name: 14 answer and 92 refuse by name. A launch that is not a
+  question ends in the AMD `StartUp` with status 78, before a game is
+  claimed. The target is AMD-only and manual and no package ships it; a ROCm
+  build of `//...` links it for `one_application_launch_test`.
 
 - **Unit 23** ([configuration](#unit-23-configuration)) is not built.
 
@@ -17895,18 +17895,18 @@ Built. `//src/apps/hstream-cli:hstream-cli-one` is the application NVIDIA's
 `hstream-cli` is, built for AMD: the sources of that program that are no
 side of a seam, with no line of them changed, linked against AMD sides of
 the seams. It is the first AMD build of the four shared files. At this unit
-the program says what it is and starts nothing: it answers `--help` and
-`--version`, and every launch that would start work is refused by name
-before a game is claimed. The ROCm build's `hstream-cli` is still the AMD
-launcher, the same bytes as before the unit, and no package ships the new
-program.
+the program says what it is and starts nothing: it answers five words about
+itself, and every launch that would start work is refused by name before a
+game is claimed. The ROCm build's `hstream-cli` is still the AMD launcher,
+the same bytes as before the unit, and no package ships the new program.
 
 **For NVIDIA nothing changes.** The unit changes no line of a shared file,
 of a seam's header or of an NVIDIA-only source: against master it is
 additions to two build files and eleven new files of a directory that no
-glob of the package takes. Every output of the CUDA build of `//...` on
-x86-64, and of the application with its plugins, libraries and tests on the
-Jetson, is the same bytes at master and at the head (the measure below).
+glob of a rule which was there before takes. Every output of the CUDA build
+of `//...` on x86-64, and of the application with its plugins, libraries and
+tests on the Jetson, is the same bytes at master and at the head (the
+measure below).
 
 **The target.** `HSTREAM_CLI_ONE_SRCS` is NVIDIA's `HSTREAM_CLI_SRCS` less
 the nine sources that are NVIDIA's sides and the four headers that are
@@ -17970,23 +17970,48 @@ models and the destruction of the sink bin, which have nothing to release.
 No AMD class of `BrowserSession.h` and none of the frame sampler exists:
 `PrepareBrowserSession` and `CreateFrameSampler` refuse and hand out no
 object, so nothing has to stand in for the methods the application calls
-through one. That is fewer than [the plan
-counted](#what-becomes-of-the-amd-launcher) for this unit, which was 60
-functions, the session's 22 methods and its factory, and the sampler: the
-link asks for the 105 functions above, and for no method.
+through one. [The plan's list](#what-becomes-of-the-amd-launcher) for this
+unit was 60 functions, the session's 22 methods and its factory, and the
+sampler. The 60 was low: the link asks for the 105 functions above. What is
+fewer is the classes: no method of the session and none of the sampler needs
+a stand-in, and the one class the sides have is the preview's.
 
-**What a launch does.** `main` answers `--benchmark-backend` (`amd`) and
-`--program-batch-capabilities` itself, makes the proof of its descendants'
-cleanup, and asks `StartUp`. The AMD `StartUp` lets a launch go on when its
+**What a launch does.** `main` answers two words itself, before anything
+else: `--benchmark-backend`, with the AMD side's `amd`, and
+`--program-batch-capabilities`, with `program-headless-v1`. The second is
+the shared file's own line. It says that the program has the batch
+capability, and at this unit it runs no Program. Nothing asks it yet: the
+workflow's setup asks an installed CLI, which on AMD is the launcher until
+the cutover, and the launcher does not know the option. [Unit
+32](#unit-32-cutover) inherits the answer and has to find it true.
+
+Then `main` does two things to the process, in every launch and so in a
+refused one too. `EnableIsolatedChildProof` asks the kernel that the process
+has no child, makes it the reaper of its descendants and puts `SIGCHLD` back
+to its default. Where the desktop named itself in `HSTREAM_UI_PARENT_PID`,
+`main` asks for SIGTERM at its parent's death and ends with 78 if its parent
+is another. Neither writes a file.
+
+Then it asks `StartUp`. The AMD `StartUp` lets a launch go on only when its
 command line asks a question that the application answers without starting
-anything: `--help` in its forms, `--version`, `-v`, `--version-all`, and the
-three one-question forms `main` answers through a seam's function
+anything. That is a command line in which every word is a question word
+(`--help`, `-h`, `-?`, `--help-all`, `--help-gst`, `--version`, `-v`,
+`--version-all`), or one of the three one-question forms that `main` answers
+through a seam's function, matched as `main` matches them
 (`--tensorrt-runtime-info`, `--resolve-engine-path PATH`,
-`--int8-sample-verify DIRECTORY`), each of which the function it asks then
+`--int8-sample-verify DIRECTORY`); the function each of the three asks then
 refuses by its own name. Every other launch ends there: one line on stderr,
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`, and status 78, the status the application ends
 a launch it cannot make with.
+
+A question word among other words is no question. The option table hands an
+option that takes a value the next word, whatever that word begins with, so
+`-g GAME --clean --label -v` names a run `-v` and asks for no version: the
+application would claim the game and clean it. As first written the side let
+a launch go on when any word of it was a question word. That was read in
+review, and the rule is every word. The side names no option of the table,
+so an option that other work adds cannot open it again.
 
 The refusal stands there because nothing later could refuse in time. Once
 `--version` is answered the application asks no seam before
@@ -17999,18 +18024,17 @@ path, as on NVIDIA: its diagnostics start and GStreamer starts in the option
 parse.
 
 **The options.** The application's table has 58 options, and `--help` lists
-57 of them, since the application hides `--ui-preview-realtime`. Given
-alone, two are answered (`--version`, `--version-all`) and each of the other
-56 is refused at the start-up by that function's name with status 78, as is
-a launch with no argument and each of the five command lines the desktop and
-the job script send (Play into a window with previews, Play into archives, a
-calibration, a clean, an encode job). Given with `--version`, 49 of the 56
-are taken by the application's table and the version is answered; six ask
-for a mode that needs more than the option, which the application's own
-check of the command line refuses in its own words with status 3 on either
-backend; and `--ui-preview-windows` is refused with status 9 by
-`hm::gpu_preview::renderer_available`, which the application asks before the
-version.
+57 of them, since the application hides `--ui-preview-realtime`. Two of the
+58 are question words (`--version`, `--version-all`). Each of the other 56
+is refused at the start-up by that function's name with status 78: given
+alone; given with `--version` beside it; and, for each of the 37 that take a
+value, given a question word as that value, by itself, in a clean of a game,
+and behind `--benchmark-decode`, which `main` looks for before the option
+table is read. So are a launch with no argument and the five command lines
+the desktop and the job script send (Play into a window with previews, Play
+into archives, a calibration, a clean, an encode job). What the plan's row
+for this unit calls accepted is therefore five words: the three questions in
+their forms, and the two that `main` answers itself.
 
 Beside NVIDIA's `--help`, 2 of the 67 lines differ: the first, where
 NVIDIA's says `Nvidia DeepStream Demo` after the program's name and AMD's
@@ -18027,17 +18051,22 @@ no `--version`.
 
 **The tests.** Two, both AMD-only and neither manual. `amd_sides_test` asks
 every function of the sides once, 106 functions and the seven methods, and
-holds what it answers, or the words it refuses with, where it says them and
-what it hands back: 264 checks. Its source is the list of the sides' words.
-`one_application_launch_test` launches the built program 139 times, each in
-a tree of its own with an environment made from nothing: seven questions; 67
-launches refused at the start-up, for each of which it holds the status, the
-line, that nothing else is printed and that the launch left nothing in its
-home, settings, state, cache and directory; the 56 options with `--version`;
-six forms of the time limit; and the three one-question forms. The program
-is that test's data, so a ROCm build or test of `//...` links
-`hstream-cli-one`, and a function that a seam's header gains and a shared
-file calls, without an AMD side, fails `make build-rocm` at that link.
+holds what it answers, or the words it refuses with, where it says them,
+that it prints nothing else on either stream, and what it hands back: 278
+checks. Its source is the list of the sides' words.
+`one_application_launch_test` launches the built program 271 times, each in
+a tree of its own with an environment made from nothing and a game in its
+home: saved settings, a calibration's project and the lock a claim takes.
+Nine launches are questions and are answered; four are the one-question
+forms; the other 258 are refused at the start-up, and for each the test
+holds the status, the line, that nothing else is printed, and that nothing
+in the launch's home, its game, its settings, state, cache, temporary
+directory and working directory is new, gone or changed. What a launch
+writes elsewhere, under `/var/tmp` or `/dev/shm`, the test cannot see; the
+trace of one refused launch holds that. The program is that test's data, so
+a ROCm build or test of `//...` links `hstream-cli-one`, and a function that
+a seam's header gains and a shared file calls, without an AMD side, fails
+`make build-rocm` at that link.
 
 **What master added to the seams after the unit's base.** The base is master
 `d687b890d`; the branch holds master `e9db47907` by two merges without a
@@ -18066,15 +18095,18 @@ past the signed video clock, the description of the time limit's entry, the
 third line of the version, a frame bound asked without a place for its
 count, paced playback switched off again). The sides lost the four things,
 the capture says its line, and the test gained the cases. The list made
-again at the head has 391 edits: 391 fail `amd_sides_test` and 0 survive.
+again after that has 391 edits: 391 fail `amd_sides_test` and 0 survive.
+After the start-up's rule became every word, the list of that source was
+made again, 82 edits: 82 fail a test and 0 survive.
 
-**Measure.** Master `e9db47907` against the head `59e36c0be`, which differ
-in the unit's thirteen files alone; no run was timed and nothing ran on a
-GPU. Hosts: `ripper` (x86-64 builds), `stubby` (the Jetson, natively),
-`rocky` (ROCm). The comparisons by hash were also made at the unit's first
-head on its base, `3b4b9b879` on `d687b890d`, before the two commits the
-single edits asked for and the merges: there too no output of NVIDIA's
-differed, on x86-64 or on the Jetson.
+**Measure.** Master `e9db47907` against the head `e8d4b1467`, which differ
+in the unit's files alone: two build files, the eleven files of `amd_sides/`
+and this unit's documents. No run was timed and nothing ran on a GPU. Hosts:
+`ripper` (x86-64 builds), `stubby` (the Jetson, natively), `rocky` (ROCm).
+The comparisons by hash had been made twice before, with the same result for
+NVIDIA on x86-64 and on the Jetson: at the unit's first head on its base,
+`3b4b9b879` on `d687b890d`, and at `59e36c0be` against this master, before
+the commit the review asked for.
 
 *For NVIDIA, on x86-64.* `//...` under CUDA at master and then at the head
 in one output root with no cache, every output hashed: 9,612 outputs are the
@@ -18114,7 +18146,24 @@ them.
 libraries the loader maps, 16 are under `/proc` or `/sys` and 8 under
 `/etc`. Nothing is opened under `/dev`, no VA driver, no GStreamer plugin or
 registry, no MIGraphX library; there is no `ioctl`; and the one `write` is
-the refusal's line. It makes 15 threads and no process.
+the refusal's line. It makes 15 threads and no process, opens no file for
+writing, and tries 2 connections, both to the name service cache's socket,
+which is not there, before it reads `/etc/passwd`. `main`'s proof is in the
+trace as the kernel's answer that the process has no child and the request
+to reap its descendants.
+
+*On a game.* On a private copy of a recorded game with its calibration, on
+`rocky`, the launches the review named were made with the built program: 12
+command lines, among them `-g GAME --clean --label -v`, the same without
+`--clean`, and `--benchmark-decode -v`. Each ends with 78 at the start-up.
+After each, the game has no claim's file and every one of the 160 files of
+its `_hockeymon/` has the bytes and the times it had. The same three command
+lines, given afterwards on that copy to the program as first pushed with the
+application's bundled configuration in reach, were none of them refused. `-g
+GAME --label -v` wrote the game's saved settings, its manifest and its
+generation's identity, 6 paths, before it ended with 12. `--benchmark-decode
+-v` ran the decode benchmark, which took `-v` for a game. `-g GAME --clean
+--label -v` cleaned the calibration, 14 files gone, and ended with 0.
 
 *The ROCm test set*, by test id, at master and at the head: 392 of 495 tests
 pass at master and 394 of 497 at the head, and 102 are skipped at each,
@@ -18130,29 +18179,34 @@ program, which holds none of the names it forbids.
 which is not in the repository. By measure: the trial, `link-by-seam.txt`
 and `names.txt`; master's strings,
 `strings-other-work-d687b890d-e9db47907.txt`; x86-64,
-`shacmp-ripper-x86-u22fbase-u22fhead.txt`,
-`cmdcmp-ripper-x86-u22fbase-u22fhead.txt`,
-`manual22-u22fhead-manual.targets`,
-`shacmp-ripper-x86-u22fbase-manual-u22fhead-manual.txt`,
-`kinds-ripper-u22fbase.log` and `kinds-ripper-u22fhead.log`; the Jetson,
-`shacmp-stubby-jetson-u22jfbase-u22jfhead.txt` and
-`cmdcmp-stubby-jetson-u22jfbase-u22jfhead.txt`; ROCm,
-`shacmp-rocky-rocm-u22fbase-u22fhead.txt`, `rocm-new-outputs-u22fhead.txt`,
-`cmdcmp-rocky-rocm-u22fbase-u22fhead.txt`, `kinds-rocky-u22fbase.log` and
-`kinds-rocky-u22fhead.log`; what the build reads,
-`reads-u22fhead.summary.txt`; the texts and the trace, `summary.txt` and
-`refused.summary.txt`; the test set, `test-rocky-u22fbase-all.log`,
-`test-rocky-u22fhead-all.log` and `suite-ids-rocky-u22fbase-u22fhead.txt`;
-the single edits, `mutants.tsv` and `results.tsv` of each round; the sides'
-and the launches' counts, the two tests' own logs of the head's test set;
-the first pair, `shacmp-ripper-x86-u22base-u22head.txt` and
-`shacmp-stubby-jetson-u22jbase-u22jhead.txt`.
+`shacmp-ripper-x86-u22rbase-u22rhead.txt`,
+`cmdcmp-ripper-x86-u22rbase-u22rhead.txt`,
+`manual22-u22rhead-manual.targets`,
+`shacmp-ripper-x86-u22rbase-manual-u22rhead-manual.txt`,
+`kinds-ripper-u22rbase.log` and `kinds-ripper-u22rhead.log`; the Jetson,
+`shacmp-stubby-jetson-u22jrbase-u22jrhead.txt` and
+`cmdcmp-stubby-jetson-u22jrbase-u22jrhead.txt`; ROCm,
+`shacmp-rocky-rocm-u22rbase-u22rhead.txt`, `rocm-new-outputs-u22rhead.txt`,
+`cmdcmp-rocky-rocm-u22rbase-u22rhead.txt`, `kinds-rocky-u22fbase.log` and
+`kinds-rocky-u22rhead.log`; what the build reads,
+`reads-u22rhead.summary.txt`; the texts and the trace, `summary.txt` and
+`refused.summary.txt`; the game, `game-review.txt`; the test set,
+`test-rocky-u22fbase-all.log`, `test-rocky-u22rhead-all.log` and
+`suite-ids-rocky-u22fbase-u22rhead.txt`; the single edits, `mutants.tsv` and
+`results.tsv` of each of the three rounds; the sides' and the launches'
+counts, the two tests' own logs of the head's test set and
+`launches-breakdown.txt`; the two pairs before,
+`shacmp-ripper-x86-u22base-u22head.txt`,
+`shacmp-stubby-jetson-u22jbase-u22jhead.txt`,
+`shacmp-ripper-x86-u22fbase-u22fhead.txt` and
+`shacmp-stubby-jetson-u22jfbase-u22jfhead.txt`.
 
 **What no check holds.**
 
 - *That a refused launch opens no device.* The launch test holds what such a
-  launch prints and leaves behind; that it opens no device file, loads no
-  driver and makes no element is the one trace above, made by hand.
+  launch prints and leaves behind in the directories it was given; that it
+  opens no device file, loads no driver, makes no element and writes nothing
+  under `/var/tmp` or `/dev/shm` is the one trace above, made by hand.
 - *The option table's text.* The launch test holds the first lines of
   `--help`, that each of the 57 options is listed and the time limit's line.
   The comparison with NVIDIA's text was made by hand, against a text
@@ -18163,6 +18217,19 @@ the first pair, `shacmp-ripper-x86-u22base-u22head.txt` and
 - *That a side has its line in the test.* A side written without one is not
   found by a test of the repository; the single edits find it, as they found
   a refusal that could be silent.
+- *A quiet effect in an answer.* The sides' test holds that an answer
+  without text prints nothing on either stream. An answer that changed a
+  file or a variable without saying so would pass both tests, and no launch
+  reaches `destroy_sink_bin` or `ReleasePreparedModels`.
+- *Where a refusal is written once a launch goes on.* A side says its
+  refusal with one `fputs` to stderr. `main`'s handlers copy what GLib
+  prints into the diagnostics log, so behind them such a line is on stderr
+  and not in that log. No launch passes the start-up yet; units 23 and 24
+  settle it.
+- *The frame bound's answer.* `uri_playlist_frame_limit_state` says its line
+  and hands back `URI_PLAYLIST_FRAMES_UNBOUNDED` with a count of zero: the
+  enumeration has no value for a failure, and that one says no bound was
+  set, which is so, since the side that sets one refuses.
 - *What the refused functions would do.* Each side is asked once with null
   handles, which is all a refusal reads. What a side does with a graph is
   the test of the unit that writes it.
