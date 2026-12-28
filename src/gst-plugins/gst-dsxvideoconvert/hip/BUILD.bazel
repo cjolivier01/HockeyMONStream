@@ -48,6 +48,22 @@ cc_test(
     ],
 )
 
+# The converter with nothing to do to the picture: caps that are equal on both sides pass through with
+# no colorimetry named and no pool bound, and everything else is validated as before.
+cc_test(
+    name = "pass_through_test",
+    size = "small",
+    srcs = ["PassThroughTest.cpp"],
+    args = ["$(location :libgstdsxvideoconvert.so)"],
+    data = [":libgstdsxvideoconvert.so"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
+)
+
 cc_test(
     name = "decode_element_test",
     size = "medium",
