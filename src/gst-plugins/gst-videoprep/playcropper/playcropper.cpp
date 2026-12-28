@@ -916,6 +916,10 @@ absl::Status PlayCropperPriv::GenerateOutput(
 #endif
     }
 
+    if (layout_frame_) {
+      if (const auto pause = layout_frame_->TakeEditorPause())
+        scoreboard::Observer::ApplyEditorLayout(pause, scoreboard_reading_settings_, scoreboard_observer_);
+    }
     // Freeze the live placement for both graphics on this output frame.
     scoreboard_frame_position_ = scoreboard_position_.load(std::memory_order_relaxed);
     if (scoreboard_reselect_requested_.exchange(false, std::memory_order_acq_rel) && !scoreboard_camera_config_)
@@ -1249,6 +1253,11 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     return absl::OkStatus(); // Keep draining queued output for EOS finalization.
   HM_RETURN_IF_ERROR(selection);
   HM_RETURN_IF_ERROR(LoadScoreboardPerspectiveFromConfig());
+  if (scoreboard_observer_) {
+    const auto saved = scoreboard_reading_settings_.SaveEditorAlignment();
+    if (!saved.ok())
+      g_printerr("Could not keep the reviewed scoreboard alignment across seeks: %s\n", saved.ToString().c_str());
+  }
   // The corners in force from this frame on, with the stitched output this frame is of: the
   // selection the application asked for, and the first one, which the cropper opens by itself.
   if (m_element) {

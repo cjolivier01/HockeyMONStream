@@ -610,6 +610,85 @@ browser never supplies hidden angles or an invented full-canvas crop. It uses
 marks changed solve inputs for ordinary calibration. Output geometry changes
 retire masks and scoreboard coordinates through the native transaction.
 
+The adapter decides as the desktop's Save Preset does after Reset Controls. A
+Reset whose controls are the settings the calibration already has changes
+nothing: the receipt says `changed: false`, nothing is published and nothing is
+pending. A Reset that changes the view alone, such as the framing or an
+inherited rink's angles, keeps the alignment: the receipt says `pending` with
+`alignment_reused: true`, and the configuration is pending from `canvas` with
+its reframe request. Only a changed input of the solve stages a solve from
+`input`: what the shared planner compares (among them the frame count, the
+reference time, the matcher and its settings, the mapping backend, the cameras'
+optics and sources), the synchronization method, which the adapter compares
+itself, and a request that says its sources changed. The planner is given the
+match selection the calibration was saved with
+(`read_saved_control_point_selection`), as the desktop and Play's staging give
+it. A calibration older than that setting names none and was matched by the
+legacy policy: a Reset to today's default selection is a solve for it, and one
+that keeps the legacy selection can keep the alignment.
+
+A Reset can be refused, with nothing written, where the desktop's Save Preset
+refuses the same. Two refusals follow from what the page asks for. One asks for
+another reference time while a selected-frame plan stays ("Restore the saved
+reference time or change the frame count before resetting selected frames").
+The page's Reset asks for the account's default reference time, so a game that
+keeps frames selected at another time is refused until its frame count changes.
+The other changes the view in a way the planner cannot make from the saved
+alignment, and carries the planner's sentence: the default framing has Auto
+canvas off ("Reframing this saved alignment requires
+projection_framing.auto_canvas=true"), or the calibration has no optimized NONA
+alignment and the request keeps its backend ("Reframing requires an optimized
+NONA alignment; explicitly recalibrate to change the solver"). A view-changing
+Reset also gets the planner's refusals that follow from the state of the saved
+calibration, as on the desktop: no saved control-point budget or frame count,
+missing stills or provenance, a changed lens calibration file, a missing
+retained bundle.
+
+The adapter compares those two settings of its own as values: the method's
+text, and the reference time as a time. `YAML::Dump` is no such comparison:
+yaml-cpp as this build patches it
+(`third_party/patches/yaml_cpp_preserve_quoted_scalars.patch`) dumps a scalar
+that was parsed from a quoted string in quotes. A request's JSON string is such
+a scalar. A game's file holds the method as a plain scalar, and the reference
+time too unless it has a fraction of a second or is ten hours or more, which
+the service's writer quotes. Compared by `YAML::Dump`, every Reset of a game the
+service had made staged a solve, and a Reset that kept the frame count of a game
+with selected frames and a plain reference time was refused whatever time it
+asked for. A setting that is no such value, on one side or on both, counts as
+changed: a method that is no scalar, a time that does not parse.
+
+A Reset that keeps the alignment leaves its request in the staged
+configuration, and the service writes that file again, with PyYAML, before Play
+or Restart Stage reads it: once when it clones the calibration for the run
+(`interactive.stage_calibration` and `calibration_staging.prepare` in the web
+repository), and once more before the launch (`prepare_launch`). The planner
+therefore compares a request's solver snapshot as values wherever that writer
+changes a text (`StitchingReframe.cpp`, `solver_text`). A number comes back in its shortest
+spelling: a source start of 3.2 s is `3.2000000000000002` from yaml-cpp and
+`3.2` afterwards. The request's own copy of the reference time is plain, and
+YAML 1.1 reads a plain time with a fraction of a second as a number in base 60:
+`00:00:05.500` comes back as `5.5`. The planner reads both as the time they
+are, where it compares a saved request with the game it was saved for. Two
+forms that were never saved keep the reference's text there: written another
+way it is a changed solve input, as it always was, and the desktop's Save
+Preset depends on that. A reference that comes back with more than three
+decimals (`61.028999999999996` for `00:01:01.029`) is float noise around the
+millisecond it was. The frame time grammar reads it as that millisecond
+(`common/RewrittenTime.*`, `docs/rink-mask-frame-time-design.md`), and the
+planner reads such a request through the grammar, so it is the same request.
+In a build without that reading no native reader took such a number, and the
+request was refused like every other use of that reference.
+
+Reset keeps the crop review record (`hstream_ui.projection_crop_geometry`)
+whatever it leaves pending, as the desktop does: only Clean Stitching and the
+promotion of an experiment's candidate remove it. The record is the text of the
+geometry that was reviewed. A solve that follows asks for the crop again unless
+its own geometry has that text; the reframe of a kept alignment asks nothing
+and records the geometry it makes
+([projection-crop-selection.md](projection-crop-selection.md)). A Reset that
+keeps the alignment also keeps its inspected matches and manual control points;
+one that stages a solve releases them.
+
 The `saved-calibration-reset-v1` receipt binds the staged config by SHA-256 and
 states whether regeneration is pending. Reset does not render or run matching.
 Save Preset adopts the receipt and matching form controls atomically; changed
@@ -633,7 +712,20 @@ manual crop publication and stale snapshots. Its synthetic uniform stills
 explicitly allow the native hard-seam fallback because Enblend may reject
 featureless overlap; real media still require separate seam qualification.
 It also verifies inherited nonzero Reset defaults, unchanged source bytes,
-no-op behavior, pending reframe and changed-solver invalidation. The Qt window
+no-op behavior, pending reframe and changed-solver invalidation. Its
+`reset_service_requests` asks the same of a game file as the product writes
+one, with plain scalars, through requests as the service states them, with
+every control a JSON value: nothing changed, a reframe that keeps the crop
+review record, a solve for a changed synchronization method or reference time
+that keeps it too, the reference-time rule of a selected-frame plan both ways
+and for a time written another way, a setting that is no value, and a view the
+planner refuses. The fixture of the other cases is a dump of the bundled
+baseline, which keeps the baseline's own quotes, and their requests name
+neither setting. `reset_of_an_older_calibration` resets a calibration that
+names no match selection, and `reset_request_after_the_service_rewrite` reads
+a Reset's request again, for Play and for Restart Stage, with a source start
+and a reference time spelled as the service's writer leaves them;
+`stitching_reframe_test` holds the same of the planner alone. The Qt window
 test clicks Reset and Save Preset and verifies the same staged framing and
 inheritance boundary.
 

@@ -2,6 +2,10 @@
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 #include <glib.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -141,6 +145,104 @@ absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams) {
   return result;
 }
 
+namespace {
+std::filesystem::path EditorLayoutPath() {
+  const char* directory = std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  if (!directory || directory[0] != '/')
+    return {};
+  return std::filesystem::path(directory) / "selected-layout.json";
+}
+
+absl::StatusOr<std::optional<runtime_worker::Json>> EditorSelection(const std::filesystem::path& path) {
+  if (path.empty())
+    return std::nullopt;
+  // The browser can publish from a different NFS client. Revalidate the
+  // directory before looking up a name that was absent when the run started.
+#ifdef __linux__
+  struct statx info{};
+  (void)::statx(AT_FDCWD, path.parent_path().c_str(), AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &info);
+#endif
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    if (errno == ENOENT)
+      return std::nullopt;
+    return absl::UnavailableError("Cannot open edited scoreboard layout");
+  }
+  std::string bytes(128 * 1024 + 1, '\0');
+  input.read(bytes.data(), bytes.size());
+  if (!input.eof())
+    return absl::InvalidArgumentError("Edited scoreboard layout exceeds its size limit");
+  bytes.resize(input.gcount());
+  try {
+    return runtime_worker::Json::Parse(bytes);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+} // namespace
+
+absl::StatusOr<bool> ReadingSettings::LoadEditorLayout(uint64_t generation) {
+  const auto selected = EditorSelection(EditorLayoutPath());
+  if (!selected.ok())
+    return selected.status();
+  if (!*selected)
+    return false;
+  try {
+    const auto& update = **selected;
+    if (generation && update.Text("generation") != std::to_string(generation))
+      return false;
+    auto next = *this;
+    next.profile = update.Get("profile").Dump();
+    next.layout_key = update.Text("key");
+    const auto parsed = ReadingLayout::Parse(next.profile);
+    if (!parsed.ok())
+      return parsed.status();
+    const auto fitNode = update.Get("alignment");
+    next.alignment.reset();
+    const auto fit = fitNode.IsNull() || (fitNode.IsObject() && fitNode.Keys().empty())
+        ? absl::OkStatus()
+        : next.ReadAlignment(YAML::Load(fitNode.Dump()));
+    if (!fit.ok())
+      return fit;
+    profile = std::move(next.profile);
+    layout_key = std::move(next.layout_key);
+    alignment = next.alignment;
+    return true;
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
+absl::Status ReadingSettings::SaveEditorAlignment() const {
+  const auto path = EditorLayoutPath();
+  auto selected = EditorSelection(path);
+  if (!selected.ok())
+    return selected.status();
+  if (!*selected)
+    return absl::OkStatus();
+  try {
+    // Corner review and layout editing are mutually exclusive. Only carry
+    // this fit forward for the exact profile the selector was given.
+    auto& snapshot = **selected;
+    if (snapshot.Text("key") != layout_key || snapshot.Get("profile").Dump() != profile)
+      return absl::FailedPreconditionError("The active scoreboard layout changed during corner review");
+    runtime_worker::Json fit;
+    if (alignment) {
+      auto bounds = runtime_worker::Json::Array();
+      for (const auto value : *alignment)
+        bounds.Append(value);
+      fit.Set("layout", layout_key);
+      fit.Set("bounds", bounds);
+    }
+    snapshot.Set("alignment", fit);
+    if (!g_file_set_contents(path.c_str(), snapshot.Dump().c_str(), -1, nullptr))
+      return absl::UnavailableError("Cannot update the playback layout after corner review");
+    return absl::OkStatus();
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
 absl::Status ReadingSettings::ReadAlignment(const YAML::Node& node) {
   alignment.reset();
   try {
@@ -197,6 +299,9 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
     result.record_max_bytes = *bytes;
     // The interval's former key is not an alias. A run that reads a board would have published by it.
     std::string selected;
+    const auto edited = result.LoadEditorLayout();
+    if (!edited.ok())
+      return edited.status();
     const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
       if (readings["sample_ms"].IsDefined())
         return absl::InvalidArgumentError(
@@ -208,12 +313,16 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
           return teams.status();
         result.teams = *teams;
       }
+      if (*edited)
+        return result;
       result.layout_key = selected;
       const auto alignment = result.ReadAlignment(scoreboard["layout_alignment"]);
       if (!alignment.ok())
         return alignment;
       return result;
     };
+    if (*edited)
+      return reads_board();
     const auto selection = readings["layout"];
     if (!selection.IsDefined())
       return absl::InvalidArgumentError("Missing scoreboard readings.layout");

@@ -6292,7 +6292,8 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   if (!readings.ok())
     return readings.status();
   scoreboard_readings_enabled_ = !readings->profile.empty();
-  if (scoreboard_readings_enabled_ && readings->record_timeline && !game_id_.empty()) {
+  const bool editor = scoreboard::PausedLayoutFrame::Requested();
+  if ((scoreboard_readings_enabled_ || editor) && readings->record_timeline && !game_id_.empty()) {
     // The timeline is written where the run's telemetry goes: the managed run's directory, or the game's
     // working output.
     auto root = user_config::output_root(config_);
@@ -6309,7 +6310,7 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   if (scoreboard::PausedLayoutFrame::Requested())
     pipeline["hmplaycropper"]["private-properties"]["scoreboard-layout-preview-size"] =
         (*camera)["preview_max_dimension"].as<int>();
-  if (scoreboard_readings_enabled_ || readings->display != scoreboard::DisplayMode::kReal)
+  if (editor || scoreboard_readings_enabled_ || readings->display != scoreboard::DisplayMode::kReal)
     pipeline["hmplaycropper"]["private-properties"]["scoreboard-readings"] = program::EncodeReadingProperty(*readings);
   else if (private_properties.IsMap())
     private_properties.remove("scoreboard-readings");
@@ -7190,11 +7191,11 @@ absl::Status Configurator::configure_source_bit_depth(
   // the run, so they are kept for it.
   const char* const ungraded_key = "scoreboard-ungraded-polygon";
   std::string ungraded_corners;
-  if (high_bit_depth && scoreboard_readings_enabled_) {
+  if (high_bit_depth && (scoreboard_readings_enabled_ || scoreboard::PausedLayoutFrame::Requested())) {
     const std::optional<YAML::Node> camera = get_node(config_, "rink.scoreboard.camera");
     stitcher_leaves_scoreboard_untoned_ = !(camera && camera->IsMap() && (*camera)["enabled"].as<bool>(false));
   }
-  if (stitcher_leaves_scoreboard_untoned_)
+  if (stitcher_leaves_scoreboard_untoned())
     ungraded_corners = launch_scoreboard_corners(cropper);
   YAML::Node stitcher_private = stitcher["private-properties"];
   if (!ungraded_corners.empty()) {

@@ -16,9 +16,11 @@ class Command final : public QObject {
   Command(QProcess& process, std::string token, std::string id)
       : QObject(&process), token(std::move(token)), id(std::move(id)) {
     setObjectName(kAdapterName);
-    connect(&process, &QProcess::started, this, [this] {
+    connect(&process, &QProcess::started, this, [this, &process] {
       started = true;
-      const auto status = game_operation::SupervisedCommandStarted(this->token, this->id);
+      // The guard is this process's child from here until QProcess reaps it: requests wake it.
+      const auto status =
+          game_operation::SupervisedCommandStarted(this->token, this->id, static_cast<pid_t>(process.processId()));
       if (!status.ok())
         qWarning("Cannot acknowledge supervised launch: %s", status.ToString().c_str());
     });

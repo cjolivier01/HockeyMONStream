@@ -34,7 +34,6 @@
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StepTiming.h"
-#include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
@@ -53,6 +52,7 @@
 
 #include "ApplicationPreview.h"
 #include "ApplicationStartup.h"
+#include "AssetConfigPath.h"
 #include "BackendIdentity.h"
 #include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
@@ -67,7 +67,6 @@
 #include "StitchFrameTimePlan.h"
 #include "StitchingCalibrationMode.h"
 #include "configurator.h"
-#include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/apps/apps-common/PipelineStartupError.h"
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerRuntimeConfig.h"
@@ -200,25 +199,6 @@ void emit_preview_protocol(const char* message) {
   std::fflush(stdout);
 }
 
-fs::path resolve_asset_config_path(const std::string& raw, const fs::path& base) {
-  fs::path path;
-  const char* home = std::getenv("HOME");
-  if (home != nullptr && *home != '\0' && (raw == "$HOME" || raw == "${HOME}" || raw == "~")) {
-    path = home;
-  } else if (home != nullptr && *home != '\0' && raw.rfind("$HOME/", 0) == 0) {
-    path = fs::path(home) / raw.substr(6);
-  } else if (home != nullptr && *home != '\0' && raw.rfind("${HOME}/", 0) == 0) {
-    path = fs::path(home) / raw.substr(8);
-  } else if (home != nullptr && *home != '\0' && raw.rfind("~/", 0) == 0) {
-    path = fs::path(home) / raw.substr(2);
-  } else {
-    path = raw;
-  }
-  if (!path.is_absolute())
-    path = base / path;
-  return path.lexically_normal();
-}
-
 bool yaml_config_path(const fs::path& path) {
   std::string extension = path.extension().string();
   std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
@@ -258,7 +238,8 @@ absl::Status ensure_effective_inference_assets(const YAML::Node& pipeline, const
     const YAML::Node section = entry.second;
     if (!config_section_enabled(section) || !section["config-file"] || !section["config-file"].IsScalar())
       continue;
-    const fs::path config_path = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
+    const fs::path config_path =
+        hm::pipeline_internal::resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
     if (!yaml_config_path(config_path) || !seen.insert(config_path).second)
       continue;
     inference_configs.push_back(config_path);
@@ -266,41 +247,6 @@ absl::Status ensure_effective_inference_assets(const YAML::Node& pipeline, const
   if (inference_configs.empty())
     return absl::OkStatus();
   return hm::assets::AssetManager::EnsureRequired(inference_configs);
-}
-
-// What the detection benchmark was asked to measure: the selected inference
-// file, the precision it requests and whether two-tile inference is on.
-absl::StatusOr<std::string> selected_benchmark_detector(const YAML::Node& section, const fs::path& config_directory) {
-  if (!section || !section.IsMap() || !section["config-file"] || !section["config-file"].IsScalar())
-    return absl::InvalidArgumentError("The detection benchmark requires pipeline.primary-gie.config-file");
-  const fs::path selected = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
-  const auto tiling = hm::detection::ReadTileInferenceSettings(section["tiled-inference"]);
-  if (!tiling.ok())
-    return tiling.status();
-  try {
-    const std::string precision =
-        hm::pipeline_internal::requested_detector_precision(YAML::LoadFile(selected.string()));
-    if (precision.empty())
-      return absl::InvalidArgumentError("Cannot tell the detector precision of " + selected.string());
-    return "config=" + selected.filename().string() + " precision=" + precision +
-        " tiled=" + (tiling->has_value() ? "1" : "0");
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Cannot read " + selected.string() + ": " + error.what());
-  }
-}
-
-// The engine the prepared launch gives nvinfer for that detector.
-absl::StatusOr<std::string> prepared_benchmark_engine(const YAML::Node& section, const fs::path& config_directory) {
-  try {
-    const fs::path runtime = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
-    const std::string engine =
-        hm::pipeline_internal::prepared_detector_engine(section, YAML::LoadFile(runtime.string()));
-    if (engine.empty())
-      return absl::FailedPreconditionError("The prepared detector names no engine: " + runtime.string());
-    return engine;
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError(std::string("Cannot read the prepared detector configuration: ") + error.what());
-  }
 }
 
 struct StitchFrameRewindRequest {
@@ -1700,12 +1646,11 @@ absl::Status PipelineApplication::configureInstances(
       if (benchmark_detection_) {
         HM_ASSIGN_OR_RETURN(
             benchmark_detector,
-            selected_benchmark_detector(
+            hm::application::SelectedBenchmarkDetector(
                 config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
       }
       {
         PlayerModelPreparationSignals preparation_signals;
-        emit_ui_startup("models", "Preparing TensorRT models and engine caches");
         hm::application::ModelPreparation preparation;
         preparation.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
         preparation.announce = [](const char* message) { emit_ui_startup("models", message); };
@@ -1716,15 +1661,11 @@ absl::Status PipelineApplication::configureInstances(
                 config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), preparation));
       }
       if (benchmark_detection_) {
-        std::string engine;
-        HM_ASSIGN_OR_RETURN(
-            engine,
-            prepared_benchmark_engine(
-                config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
-        g_print(
-            "HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists %s sink=fake engine=%s\n",
-            benchmark_detector.c_str(),
-            engine.c_str());
+        HM_RETURN_IF_ERROR(
+            hm::application::ReportDetectionBenchmark(
+                config["pipeline"]["primary-gie"],
+                fs::path(app_ctx->app_config_file()).parent_path(),
+                benchmark_detector));
       }
       if (!parse_config_yaml(
               config["pipeline"], &app_ctx->config, fs::path(app_ctx->app_config_file()).parent_path())) {
@@ -1766,8 +1707,8 @@ absl::Status PipelineApplication::configureInstances(
     }
     // One recorder for the run: a calibration's restart and a seek build the graph again and keep it.
     if (!app_ctx->configurator().scoreboard_timeline_directory().empty() && !scoreboard_timeline_) {
-      scoreboard_timeline_ =
-          std::make_unique<hm::scoreboard::TimelineRecorder>(app_ctx->configurator().scoreboard_timeline_bytes());
+      scoreboard_timeline_ = std::make_unique<hm::scoreboard::TimelineRecorder>(
+          app_ctx->configurator().scoreboard_timeline_bytes(), hm::scoreboard::PausedLayoutFrame::Requested());
       scoreboard_timeline_directory_ = app_ctx->configurator().scoreboard_timeline_directory();
       scoreboard_timeline_game_id_ = app_ctx->configurator().game_id();
     }
@@ -2537,20 +2478,10 @@ absl::Status PipelineApplication::createMainLoop(
     }
   });
 
-  // Check the effective nvinfer settings after graph cleanup has been armed
+  // Check each detector on its device after graph cleanup has been armed
   // and before any graph can preroll its first source buffer.
-  for (const auto& app : app_contexts) {
-    auto* detector = app->pipeline.common_elements.primary_gie_bin.primary_gie;
-    if (!detector || app->config.primary_gie_config.plugin_type != NV_DS_GIE_PLUGIN_INFER)
-      continue;
-    guint gpu_id{};
-    gboolean tensor_input{};
-    g_object_get(detector, "gpu-id", &gpu_id, "input-tensor-meta", &tensor_input, nullptr);
-    if (!tensor_input && !checked_detector_gpus_.count(gpu_id)) {
-      HM_RETURN_IF_ERROR(hm::pipeline::CheckDetectorPreprocessing(gpu_id));
-      checked_detector_gpus_.insert(gpu_id);
-    }
-  }
+  for (const auto& app : app_contexts)
+    HM_RETURN_IF_ERROR(hm::application::CheckDetectorDevice(*app, checked_detector_gpus_));
 
   HM_RETURN_IF_ERROR(preview_->OpenWindows(app_contexts));
 
@@ -3320,7 +3251,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
        nullptr},
       {nullptr}};
 
-  GOptionContext* ctx = g_option_context_new("Nvidia DeepStream Demo");
+  GOptionContext* ctx = g_option_context_new(hm::application::OptionsSummary());
   auto cleanup_ctx = absl::MakeCleanup([ctx] {
     if (ctx) {
       g_option_context_free(ctx);
@@ -3455,19 +3386,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
     g_unsetenv(kCalibrationInvalidationEnvironment);
   }
 
-#ifndef IS_TEGRA
-  if (render_window_id_ > 0) {
-    const char* configured_sink = std::getenv("HM_RENDER_SINK");
-    if (configured_sink != nullptr && *configured_sink != '\0' &&
-        g_ascii_strcasecmp(configured_sink, "ximagesink") != 0 && g_ascii_strcasecmp(configured_sink, "ximage") != 0) {
-      g_printerr(
-          "Ignoring HM_RENDER_SINK=%s because --render-window-id requires the stable ximagesink X11 embedding "
-          "path\n",
-          configured_sink);
-    }
-    ::setenv("HM_RENDER_SINK", "ximagesink", 1);
-  }
-#endif
+  prefer_render_sink_for_window(render_window_id_);
 
   if (print_version_) {
     hm::application::PrintVersion(/*with_dependencies=*/false);
@@ -6501,6 +6420,14 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
         const auto context = paused.lock();
         if (!context || !context->pipeline.pipeline)
           continue;
+        if (const auto owner = hm::scoreboard::PausedLayoutFrame::From(
+                context->pipeline.common_elements.hmplaycropper_bin.playcropper)) {
+          const auto corners = owner->BeforeResume(generation);
+          if (!corners.empty() && !context->configurator().stitcher_leaves_scoreboard_untoned()) {
+            context->configurator().enable_edited_scoreboard_readings();
+            give_stitcher_scoreboard_corners(context.get(), corners, true);
+          }
+        }
         if (!resume_pipeline(context.get())) {
           g_printerr("runtime process resume failed: paced pipeline did not restart\n");
           return false;
@@ -7946,25 +7873,7 @@ void PipelineApplication::remember_scoreboard_selection(
   // stitcher that tones the panorama is given them, as a launch gives it corners that were saved
   // before the run. The checks above are on the frame the corners were selected on: its stitched
   // output is the saved one, and its authorization is still the stitcher's.
-  if (give_stitcher_scoreboard_corners(app_ctx, polygon)) {
-    // The stitcher leaves the corners its epoch carries untoned before the ones it is given. An
-    // epoch a live rotation gave carries its own, none for a turned output, so corners chosen on
-    // that output would be read from a toned board until a rebuild replayed the epoch rewritten
-    // above. The running stitcher is given that epoch now. It leaves the corners untoned from its
-    // next frame, its frames name them, and the cropper takes them once more at the first such
-    // frame. The rotation and the authorization are the ones the stitcher has, so it makes no mask.
-    if (const auto chosen = hm::stitching::live_output_epoch_with_chosen_scoreboard(*current_epoch, polygon)) {
-      GstElement* const stitcher = app_ctx->pipeline.hmstitcher_bin.elem_hmstitcher;
-      const std::string value = hm::stitching::serialize_live_output_epoch(*chosen);
-      g_object_set(G_OBJECT(stitcher), "stitched-output-epoch", value.c_str(), nullptr);
-      gboolean accepted = FALSE;
-      g_object_get(G_OBJECT(stitcher), "last-property-set-ok", &accepted, nullptr);
-      if (accepted)
-        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", polygon);
-      else
-        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", value.c_str());
-    }
-  }
+  give_stitcher_scoreboard_corners(app_ctx, polygon, true);
   g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
 }
 
@@ -7990,7 +7899,10 @@ void PipelineApplication::record_epoch_scoreboard_corners(AppCtx* app_ctx, const
     record("hmstitcher0", "scoreboard-ungraded-polygon");
 }
 
-bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners) {
+bool PipelineApplication::give_stitcher_scoreboard_corners(
+    AppCtx* app_ctx,
+    const std::string& corners,
+    bool update_epoch) {
   static constexpr char kElement[] = "hmstitcher0";
   static constexpr char kProperty[] = "scoreboard-ungraded-polygon";
   // The configurator decides which stitchers leave the board untoned, for the launch and for this.
@@ -8011,6 +7923,26 @@ bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, cons
     if (!accepted) {
       g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners.c_str());
       return false;
+    }
+    if (update_epoch) {
+      // A live rotation carries its own corners and takes precedence over the
+      // property. Update that epoch when the corners came from its own frame.
+      gchar* text = nullptr;
+      g_object_get(stitcher, "stitched-output-epoch", &text, nullptr);
+      const auto epoch = hm::stitching::parse_live_output_epoch(text ? text : "");
+      g_free(text);
+      if (epoch.ok()) {
+        if (const auto chosen = hm::stitching::live_output_epoch_with_chosen_scoreboard(*epoch, corners)) {
+          const auto value = hm::stitching::serialize_live_output_epoch(*chosen);
+          g_object_set(stitcher, "stitched-output-epoch", value.c_str(), nullptr);
+          g_object_get(stitcher, "last-property-set-ok", &accepted, nullptr);
+          if (accepted)
+            g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners.c_str());
+          else
+            g_printerr(
+                "The stitcher refused its output epoch with the selected scoreboard corners: %s\n", value.c_str());
+        }
+      }
     }
   }
   // Recorded as the cropper's own polygon is, so that the stitcher a seek rebuilds is given them.

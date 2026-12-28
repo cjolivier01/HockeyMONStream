@@ -1098,8 +1098,8 @@ qint64 next_archive_generation(const QString& game_directory) {
       QRegularExpression(
           R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv$)"),
       QRegularExpression(
-          R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)"),
-      QRegularExpression(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-(\d+)\.(?:db|sqlite)$)"),
+          R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite|sqlite3)$)"),
+      QRegularExpression(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-(\d+)\.(?:db|sqlite|sqlite3)$)"),
   }};
   qint64 next = 1;
   for (const auto& entry : entries) {
@@ -1152,7 +1152,7 @@ TelemetryCsvPublicationResult publish_telemetry_csvs(
     const QString& game_directory,
     const QString& destination_suffix,
     const TelemetryCsvPublicationTestHooks* test_hooks) {
-  if (manifest_path.endsWith(".db") || manifest_path.endsWith(".sqlite"))
+  if (hm::recording::IsSqliteRecordingPath(manifest_path.toStdString()))
     return publish_telemetry_database(manifest_path, game_directory, destination_suffix);
   TelemetryCsvPublicationResult result;
   bool valid_suffix = false;

@@ -331,6 +331,25 @@ void matrix(const fs::path& game) {
           "Source-role edits retained incompatible mask or synchronization ownership");
   }
   {
+    // The same two records under other names are another camera selection to
+    // the planner. A canvas's own record is held to a staged game's sources
+    // through the links that game registers; the saved selection is not, so a
+    // game whose recordings were renamed is still planned for a new canvas.
+    st::StitchCameraOptics optics;
+    optics.horizontal_fov = 108;
+    optics.vertical_fov = 90;
+    auto before = baseline(), desired = YAML::Clone(before);
+    before["stitching"]["input_cameras"] = st::WriteStitchInputCameras({{"GX01.MP4", optics}, {"GX02.MP4", optics}});
+    desired["stitching"]["input_cameras"] = st::WriteStitchInputCameras(
+        {{"_hockeymon/hstream-ui/left/set/GX01.MP4", optics}, {"_hockeymon/hstream-ui/right/set/GX02.MP4", optics}});
+    auto unchanged = YAML::Clone(before);
+    require(!prepare(game, before, unchanged).required, "Two records under their own names are no change");
+    const auto plan = prepare(game, before, desired);
+    require(
+        plan.required && plan.changes.camera && plan.start_stage == "canvas",
+        "Sources under other names must remain a changed camera selection to the planner");
+  }
+  {
     auto before = baseline(), desired = YAML::Clone(before);
     desired["stitching"]["projection_framing"]["crop"] = std::vector<double>{0.1, 0.9, 0.1, 0.9};
     const auto original = YAML::Dump(desired);

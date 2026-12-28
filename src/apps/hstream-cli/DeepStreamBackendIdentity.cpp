@@ -26,9 +26,10 @@
 // answers about its version, the inference runtime it loads and the device it runs on, for
 // DeepStream on CUDA.
 //
-// PrintVersion and DeviceIsIntegrated hold statements of the sample application's main, which came
-// here from PipelineApp.cpp; the two comments above are that file's and stand for them. The rest
-// of this file is HockeyMONStream's own.
+// PrintVersion and DeviceIsIntegrated hold statements of the sample application's main, and
+// OptionsSummary the words it introduces its options with, which came here from PipelineApp.cpp;
+// the two comments above are that file's and stand for them. The rest of this file is
+// HockeyMONStream's own.
 
 #include "BackendIdentity.h"
 
@@ -53,6 +54,10 @@
   nvds_version_print();
   if (with_dependencies)
     nvds_dependencies_version_print();
+}
+
+const char* hm::application::OptionsSummary() {
+  return "Nvidia DeepStream Demo";
 }
 
 [[gnu::cold]] int hm::application::PrintInferenceRuntime() {

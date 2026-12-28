@@ -20,8 +20,9 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   const auto readings = scoreboard::ResolveReadingSettings(config.values);
   if (!readings.ok())
     return readings.status();
+  const bool canRead = !readings->profile.empty() || !layout_generation.empty();
   std::string property;
-  if (!readings->profile.empty() || readings->display != scoreboard::DisplayMode::kReal)
+  if (canRead || readings->display != scoreboard::DisplayMode::kReal)
     property = ";scoreboard-readings=" + EncodeReadingProperty(*readings);
   auto scoreboard =
       ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings);

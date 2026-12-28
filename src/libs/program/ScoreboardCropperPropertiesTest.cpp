@@ -230,6 +230,27 @@ int main(int argc, char** argv) {
             round_trip->teams->home.icon->encoded == icon &&
             round_trip->teams->home.icon->rgba == payload->teams->home.icon->rgba,
         "The native scoreboard property did not preserve the encoded logo through a round trip");
+    // A browser seek gives a new cropper the very same launch properties.
+    // Recover the active selection, including a fit changed during corner review.
+    {
+      char temporary[] = "/tmp/scoreboard-rebuild-XXXXXX";
+      Check(mkdtemp(temporary) != nullptr, "Could not create a playback directory");
+      const auto path = std::filesystem::path(temporary) / "selected-layout.json";
+      std::ofstream(path) << R"({"generation":"7","key":"managed:edited","alignment":{},"profile":)" << profile << '}';
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", temporary, 1);
+      auto active = *payload;
+      Check(active.LoadEditorLayout(7).value_or(false), "Could not apply a layout before seek");
+      active.alignment = hm::scoreboard::LayoutBox{10, 20, 580, 275};
+      Check(active.SaveEditorAlignment().ok(), "Could not keep the reviewed alignment");
+      const auto rebuilt = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
+      Check(
+          rebuilt.ok() && rebuilt->layout_key == "managed:edited" && rebuilt->profile == active.profile &&
+              rebuilt->alignment == active.alignment && rebuilt->teams && rebuilt->per_second == payload->per_second,
+          "A seek restored the launch layout or lost the reviewed alignment");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      std::filesystem::remove(path);
+      std::filesystem::remove(temporary);
+    }
     const auto logging = resolve(reading, {"rink.scoreboard.readings.log=true"});
     Check(logging.ok(), logging.status().ToString());
     const auto logging_payload = hm::program::DecodeReadingProperty(Entries(logging->text).at("scoreboard-readings"));

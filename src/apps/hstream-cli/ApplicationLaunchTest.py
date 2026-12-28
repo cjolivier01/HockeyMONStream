@@ -216,6 +216,15 @@ def test_answers_and_refusals(launches, program):
     # The diagnostics start after the start-up: once for a launch, in the process that was executed again.
     sessions = sorted(session.name for session in (launches.work / "version/state/hstream/diagnostics").glob("run-*"))
     expect_equal(len(sessions), 1, "A launch that goes on has one diagnostics session: %r" % sessions)
+    # What --help says the program is: the words the backend's identity gives the option table.
+    _, status, output, messages, _ = launches.launch("help", program, ["--help"])
+    expect_equal(status, 0, "--help: %r" % messages)
+    usage = output.splitlines()[:2]
+    expect(
+        len(usage) == 2 and usage[0] == "Usage:" and usage[1].startswith("  ") and "[OPTION" in usage[1]
+        and usage[1].endswith(" Nvidia DeepStream Demo"),
+        "--help begins with the usage line that ends with the backend's summary: %r" % usage)
+    expect("--time-limit" in output and "--enable-sinks" in output, "--help lists the application's options")
     _, status, _, messages, _ = launches.launch("unknown-option", program, ["--no-such-option"])
     expect_equal((status, messages[-1:]), (13, ["INTERNAL: Unknown option --no-such-option"]), "An unknown option")
     # The name is the answer to that one argument alone.

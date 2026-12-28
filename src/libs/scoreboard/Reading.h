@@ -23,6 +23,11 @@ struct ReadingSettings {
   std::optional<Teams> teams; // Generated and Both displays only.
   std::string layout_key;
   std::optional<LayoutBox> alignment;
+  // Load the profile selected for this playback. A generation restricts a hot
+  // update to that pause. Graph reconstruction can recover the last selection.
+  absl::StatusOr<bool> LoadEditorLayout(uint64_t generation = 0);
+  // A later corner review can change the active fit before a seek rebuilds the cropper.
+  absl::Status SaveEditorAlignment() const;
   absl::Status ReadAlignment(const YAML::Node& alignment_node);
   absl::StatusOr<std::unique_ptr<class Reader>> CreateReader() const;
   // rink.scoreboard.readings.record: the run keeps its readings as a timeline beside its archives, at most

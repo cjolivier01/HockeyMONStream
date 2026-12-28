@@ -63,7 +63,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "DeepStreamLowMemoryDetector.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "DeepStreamLowMemoryDetector.cpp", "DeepStreamDetectionBenchmark.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -207,6 +207,8 @@ HSTREAM_CLI_DEPS = [
     # does: what the library depends on stands behind it there, so yaml-cpp's objects, or its
     # shared library among a test's needed ones, come later on a dependent's link line than before.
     ":deepstream_low_memory_detector",
+    # NVIDIA's side of the detection benchmark's record, behind it for the same reason.
+    ":deepstream_detection_benchmark",
 ]
 
 cc_library(
@@ -284,6 +286,39 @@ cc_test(
     name = "player_model_cache_test",
     srcs = ["PlayerModelCacheTest.cpp"],
     deps = [":player_model_cache"],
+)
+
+# NVIDIA's side of the detection benchmark's two questions of ModelPreparation.h: what a benchmark
+# is asked to measure, and its record with the engine the prepared launch runs. It is a library and
+# not one of the application's own sources because of where a library's object stands on a link
+# line: after the application's objects. The source reads the detector's files with inline
+# functions of yaml-cpp that PipelineApp.cpp instantiates too, and a linker keeps the first copy
+# of such a function that it meets. As one of the application's sources its object stood before
+# PipelineApp.cpp's, and its copies, into which the compiler inlines more than in that large file,
+# became the whole program's. What it needs to compile it takes as implementation_deps, and it has
+# no include directory of its own: no compile line of a dependent changes with it.
+cc_library(
+    name = "deepstream_detection_benchmark",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "AssetConfigPath.h",
+        "DeepStreamDetectionBenchmark.cpp",
+        "DetectionBenchmark.h",
+        "StitchingCalibrationMode.h",
+    ],
+    hdrs = ["ModelPreparation.h"],
+    copts = HSTREAM_CLI_COPTS,
+    implementation_deps = [
+        "//src/libs/common:status_macros",
+        "//src/libs/detection:tile_inference_config",
+        "@gstreamer",
+    ],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
 )
 
 # NVIDIA's answer to the one question of ModelPreparation.h that the configurator asks: which
@@ -1100,6 +1135,21 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
 )
 
+# The file a configuration names for one of its assets, as the application's
+# own file and NVIDIA's side of the model preparation both read it
+# (AssetConfigPath.h): the home directory's three spellings, alone and before a
+# path, a launch without a home, and a name from the configuration's directory.
+# Plain C++: no backend, no GPU.
+cc_test(
+    name = "asset_config_path_test",
+    size = "small",
+    srcs = [
+        "AssetConfigPath.h",
+        "AssetConfigPathTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+)
+
 # How the NVIDIA application asks whether stdin has input, and takes it. Plain
 # POSIX as well: no backend, no GPU.
 cc_test(
@@ -1253,6 +1303,25 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# Three places where the application once said NVIDIA's words itself and asks a seam now, with sides that are
+# the test's own: the test defines the device's check of ModelPreparation.h, the window's sink of
+# deepstream_sinks.h, the summary and the version's answer of BackendIdentity.h, and a preview. It holds that
+# createMainLoop asks the check for every context of the stage, in order and with the application's own set,
+# before a window is opened or a pipeline paused, and that a check's error ends the stage there; that run
+# hands the launch's window to the sinks as the command line gave it, once, before the version is answered and
+# not for a command line it refuses earlier; and that --help's first line ends with the seam's words. It needs
+# no GPU, no display and no plugin.
+cc_test(
+    name = "application_asks_seams_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationAsksSeamsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The limit as a length in the application's own file, with a side of the seam whose limit is not whole
 # seconds: the test defines the seam's five functions itself, and its --time-limit reads a fraction. It holds
 # the one statement of PipelineApp.cpp that no NVIDIA launch can take, the player scan's refusal of a length
@@ -1331,7 +1400,7 @@ cc_test(
 )
 
 # createMainLoop's question to the backend about its device, with a side of the seam whose answer the test
-# chooses: the test defines the seam's five functions itself and gives createMainLoop pipelines with no
+# chooses: the test defines the seam's six functions itself and gives createMainLoop pipelines with no
 # element in them. It holds the one use of the seam that only a launch with a pipeline reaches, both answers,
 # and the build for aarch64, which does not ask. It needs no GPU and opens none. Like the test below, it links
 # as tests do, against the application's library as a shared object, and not with --dynamic_mode=off: that
@@ -1542,6 +1611,7 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     deps = [
         "//src/libs/common:utils_base",
+        "//src/libs/common:yaml11_frame_times",
         "@yaml-cpp",
     ],
 )

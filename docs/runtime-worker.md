@@ -108,6 +108,11 @@ keeps that descriptor available for shebang interpreters. Forked guards close
 other tasks' pipe ends and the outer lock. Guard completion requires root status
 and kernel `ECHILD`, so new sessions and detached descendants do not escape
 ownership. Missing task evidence triggers outer containment and fails the session.
+A request to a task's guard (`signal`, `retire-task`, an expired deadline, and
+the session's retirement at `retire`, `finish`, a cancellation or an error) is
+a byte in the task's receipt and a wake of that guard, the worker's own child:
+the guard acts at once and not at its next reading, up to `poll_ms` later. A
+request that is repeated wakes it once.
 Task deadline expiry remains distinguishable from ordinary process exit.
 Hashing and loopback HTTP continue task supervision between their steps.
 

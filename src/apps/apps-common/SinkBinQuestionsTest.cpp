@@ -2,14 +2,16 @@
 //
 // The six functions read the bin the sink builders fill. Each is asked of a bin that was never
 // made, which is zeros, of bins filled here as a builder fills one, branch by branch, and of the
-// bin create_sink_bin() makes for a browser's shared target, which needs no device. No pipeline
-// is started. Up to the builder's bin the questions are held to saying nothing: neither GLib nor
-// GStreamer has a warning or a failed check of theirs.
+// bin create_sink_bin() makes for a browser's shared target, which needs no device. A seventh
+// takes the launch's window and chooses the render sink for it. No pipeline is started. Up to
+// the builder's bin the questions are held to saying nothing: neither GLib nor GStreamer has a
+// warning or a failed check of theirs.
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <gst/gst.h>
 
+#include <cstdint>
 #include <iostream>
 #include <string>
 
@@ -317,6 +319,68 @@ void Built() {
   gst_object_unref(target);
 }
 
+// What the side says on standard error.
+std::string said;
+void KeepSaid(const gchar* text) {
+  said += text;
+}
+
+std::string RenderSinkChosen() {
+  const gchar* value = g_getenv("HM_RENDER_SINK");
+  return value ? std::string(value) : std::string("(unset)");
+}
+
+// The render sink for a window: a launch that was given a window takes the sink that is shown in
+// one, whatever its environment chose, and says so where it chose another. Off the Jetson only.
+void RenderSinkForAWindow() {
+  g_set_printerr_handler(KeepSaid);
+  said.clear();
+  g_unsetenv("HM_RENDER_SINK");
+  prefer_render_sink_for_window(0);
+  Check(RenderSinkChosen() == "(unset)" && said.empty(), "no window: no sink is chosen and nothing is said");
+  prefer_render_sink_for_window(INT64_C(-3));
+  Check(RenderSinkChosen() == "(unset)" && said.empty(), "a number that is no window chooses nothing");
+  g_setenv("HM_RENDER_SINK", "nveglglessink", TRUE);
+  prefer_render_sink_for_window(0);
+  Check(
+      RenderSinkChosen() == "nveglglessink" && said.empty(),
+      "no window: the environment's choice stays and is not spoken of");
+#ifndef IS_TEGRA
+  g_unsetenv("HM_RENDER_SINK");
+  prefer_render_sink_for_window(INT64_C(0x4a00007));
+  Check(RenderSinkChosen() == "ximagesink", "a window chooses the sink that is shown in one: " + RenderSinkChosen());
+  Check(said.empty(), "and nothing is said where the environment chose none: " + said);
+  for (const char* same : {"ximagesink", "XImageSink", "ximage", "XIMAGE", ""}) {
+    g_setenv("HM_RENDER_SINK", same, TRUE);
+    said.clear();
+    prefer_render_sink_for_window(1);
+    Check(
+        RenderSinkChosen() == "ximagesink" && said.empty(),
+        std::string("the environment's '") + same + "' is that sink already, or no choice: nothing is said: " + said);
+  }
+  for (const char* other : {"nveglglessink", "ximagesinks", "glimagesink"}) {
+    g_setenv("HM_RENDER_SINK", other, TRUE);
+    said.clear();
+    prefer_render_sink_for_window(1);
+    Check(RenderSinkChosen() == "ximagesink", std::string("a window takes the place of '") + other + "'");
+    Check(
+        said ==
+            std::string("Ignoring HM_RENDER_SINK=") + other +
+                " because --render-window-id requires the stable ximagesink X11 embedding path\n",
+        "and the choice that is set aside is named, in one line: " + said);
+  }
+#else
+  for (const char* any : {"nv3dsink", "ximagesink"}) {
+    g_setenv("HM_RENDER_SINK", any, TRUE);
+    said.clear();
+    prefer_render_sink_for_window(1);
+    Check(RenderSinkChosen() == any && said.empty(), "on the Jetson a window changes no choice");
+  }
+#endif
+  g_unsetenv("HM_RENDER_SINK");
+  g_set_printerr_handler(nullptr);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -326,6 +390,7 @@ int main(int argc, char** argv) {
   NeverMade();
   EachItsOwn();
   Search();
+  RenderSinkForAWindow();
   Check(
       complaints == 0,
       "the questions made GLib or GStreamer complain " + std::to_string(complaints) +

@@ -139,6 +139,11 @@ int64_t anchor(const StitchingExperimentSettings& settings) {
   return hm::stitch_frame_time_to_nanoseconds(settings.stitch_frame_time);
 }
 
+// A time written as one, not as the seconds a YAML 1.1 writer leaves of it.
+bool spelled(const std::string& time) {
+  return time.find(':') != std::string::npos;
+}
+
 bool same_camera_snapshot(
     const hm::stitching::StitchCameraSelection& left,
     const hm::stitching::StitchCameraSelection& right) {
@@ -169,6 +174,10 @@ YAML::Node settings_yaml(const StitchingExperimentSettings& settings) {
           settings.frame_count <= static_cast<int>(hm::stitching::kPlayerFrameMaximumPairs),
       "Experiment settings counts are invalid");
   (void)anchor(settings);
+  // The catalog holds a time as it is spelled, [-]HH:MM:SS[.mmm]: its reader takes no longer text and its rows
+  // are compared as text. The parser above also reads the number a YAML 1.1 writer left of a time
+  // (common/RewrittenTime.h); such a number is refused here, so that nothing is written that cannot be read.
+  require(spelled(settings.stitch_frame_time), "Experiment settings reference must be HH:MM:SS or HH:MM:SS.mmm");
   YAML::Node node;
   node["control_points"] = settings.control_points;
   node["frame_count"] = settings.frame_count;
@@ -177,6 +186,8 @@ YAML::Node settings_yaml(const StitchingExperimentSettings& settings) {
     require(
         hm::stitch_frame_time_to_nanoseconds(*settings.player_scan_playback_start) >= 0,
         "Player scan Playback start must be nonnegative");
+    require(
+        spelled(*settings.player_scan_playback_start), "Player scan Playback start must be HH:MM:SS or HH:MM:SS.mmm");
     node["player_scan_playback_start"] = *settings.player_scan_playback_start;
   }
   if (settings.camera) {

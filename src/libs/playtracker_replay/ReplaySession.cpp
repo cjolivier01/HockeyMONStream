@@ -1296,7 +1296,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
 absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
     const PrepareOptions& options,
     const std::atomic<bool>* cancelled) {
-  if (fs::path(options.manifest_path).extension() == ".db" || fs::path(options.manifest_path).extension() == ".sqlite")
+  if (hm::recording::IsSqliteRecordingPath(options.manifest_path))
     return PrepareDatabase(options, cancelled);
   try {
     check_cancel(cancelled);

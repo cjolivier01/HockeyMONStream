@@ -62,9 +62,9 @@ use those copies under the terms they received.
   carried a notice. Each descends from a sample of NVIDIA's and is built on
   the sample file it came from. They are listed in the same table.
 - `src/apps/hstream-cli/DeepStreamBackendIdentity.cpp` holds
-  statements that were in `PipelineApp.cpp`, and two passages of them are
-  the sample's: the version the application prints, and a question to CUDA
-  about the device. So it is built on the sample file `PipelineApp.cpp` is
+  statements that were in `PipelineApp.cpp`, and three passages of them are
+  the sample's: the version the application prints, the words it introduces
+  its options with, and a question to CUDA about the device. So it is built on the sample file `PipelineApp.cpp` is
   built on, opens with the same notice and is listed in the same table.
 - `src/apps/hstream-cli/DeepStreamSampleFeatures.cpp` holds the sample
   application's optional features, which were split out of
@@ -82,10 +82,17 @@ use those copies under the terms they received.
   sample's bin builder, so it is built on the file that source is built
   on, the sample's `deepstream_dsexample.c`, opens with the same notice,
   and is listed in the same table.
+- `src/apps/apps-common/deepstream_dsfieldmask_bin.cpp` holds the builder of
+  the mask bin, which was split out of `deepstream_dsfieldmask.cpp`. It is
+  the sample's bin builder with other names, so it is built on the file
+  that source is built on, the sample's `deepstream_dsexample.c`, opens
+  with the same notice, and is listed in the same table.
 - `src/apps/apps-common/DeepStreamApplicationSinks.cpp` holds what the
   NVIDIA application asks of an instance's sinks: five reads of the sink
   bin's record and the search for the pad of the latency probe, which was
-  taken out of `deepstream_app.cpp`. So it is built on the file that
+  taken out of `deepstream_app.cpp`; and the render sink a launch with a
+  window takes, which was in `PipelineApp.cpp` and is HockeyMONStream's own
+  text. So it is built on the file that
   source is built on, the sample's `deepstream_app.c`, opens with the same
   notice, and is listed in the same table.
 - `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` holds statements
@@ -108,6 +115,15 @@ use those copies under the terms they received.
   idiom. As far as these comparisons can tell the file holds no text of
   NVIDIA's, so it is taken to be HockeyMONStream's own: it carries no notice
   and the default license applies.
+- `src/apps/apps-common/deepstream_type_names.cpp` holds the names of the
+  sink and source types, which left the sink bin and the source bin, the two
+  sources of the application that still carry the tag. The functions were
+  written in this repository after those files' first versions: read beside
+  four releases, no file of the SDK's has them, the names they print or a
+  line of them but their includes and the ends of two `switch` statements.
+  As far as these comparisons can tell the file holds no text of NVIDIA's,
+  so it is taken to be HockeyMONStream's own: it carries no notice and the
+  default license applies.
 - The two structural configuration files the application parses,
   `configs/ds_hockey_app_config.yaml` and
   `configs/ds_hockey_configure_stitching.yaml`, are built on a sample
@@ -200,12 +216,13 @@ files are C, the three built on them are compiled as C++, and the upstream
 files are the same bytes at `2a77198174`, the commit upstream's tag `v9.2.0`
 names now.
 
-Six more sources are built on those three files.
+Seven more sources are built on those three files, beside the two the
+list above ends with.
 `deepstream_dsexample.cpp`, one of the thirteen sources that are built on
-the file of their name, is built on `deepstream_dsexample.c`. The other five
+the file of their name, is built on `deepstream_dsexample.c`. The other six
 were each split out of the source that is built on the same file.
 `DeepStreamBackendIdentity.cpp` holds statements that were in
-`PipelineApp.cpp`, two passages of them the sample's, and its base is
+`PipelineApp.cpp`, three passages of them the sample's, and its base is
 `deepstream_app_main.c`.
 `DeepStreamSampleFeatures.cpp` was split out of `deepstream_app.cpp` and
 holds the sample application's optional features that source had: the
@@ -221,12 +238,17 @@ over the sources. Its base is `deepstream_app.c` as well.
 and holds the builder of an instance's audio bin, the helpers that make a
 branch for each kind of sink, and what the application asks of that bin.
 Its base is `deepstream_dsexample.c`.
-`DeepStreamApplicationSinks.cpp` holds the six functions the application
+`deepstream_dsfieldmask_bin.cpp` was split out of
+`deepstream_dsfieldmask.cpp` too and holds the builder of the mask's bin.
+Its base is `deepstream_dsexample.c` as well.
+`DeepStreamApplicationSinks.cpp` holds the seven functions the application
 asks an instance's sinks through; one of them is the search for the latency
-probe's pad that `deepstream_app.cpp` made, and the other five read the
-sink bin's record. Its base is `deepstream_app.c`. So four lines of the
-manifest name `deepstream_app.c`, two name `deepstream_app_main.c` and
-three name `deepstream_dsexample.c`, with one hash for a file.
+probe's pad that `deepstream_app.cpp` made, five read the sink bin's
+record, and one takes the render sink that a launch with a window needs,
+which `PipelineApp.cpp` did. Its base is `deepstream_app.c`. So, with the
+two sources the list above ends with, four lines of the manifest name
+`deepstream_app.c`, three name `deepstream_app_main.c` and five name
+`deepstream_dsexample.c`, with one hash for a file.
 
 A script holds less of such a file than the file says, and that is so of
 every file listed here, header and source alike.
@@ -294,6 +316,7 @@ comparing the files.
 | `src/apps/apps-common/deepstream_dsexample.h` | `src/apps/common/includes/deepstream_dsexample.h` |
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_dsfieldmask.h` | `src/apps/common/includes/deepstream_dsexample.h` |
+| `src/apps/apps-common/deepstream_dsfieldmask_bin.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_gie.h` | `src/apps/common/includes/deepstream_gie.h` |
 | `src/apps/apps-common/deepstream_hmaudio_bin.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
 | `src/apps/apps-common/deepstream_hmstitcher_preview.cpp` | `src/apps/common/src/deepstream_dsexample.c` |
