@@ -360,7 +360,11 @@ def main():
         refused_at_the_start(words, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
     for words in (["-g", "game", "--enable-sinks=FAKE", "--label", "--clean"],
                   ["-g", "--clean-from-control-points", "--enable-sinks=FAKE"],
-                  ["--benchmark-decode", "game"]):
+                  ["--benchmark-decode", "game"],
+                  # A capture that asks for the game to be configured anew would have the application clean
+                  # the game by its own route: the capture program does not take it.
+                  ["-g", "game", "--enable-sinks=FAKE", "--force-reconfigure"],
+                  ["-g", "game", "--enable-sinks=FAKE", "-f"]):
         refused_at_the_start(words, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
     # The place for the configurator's document makes a launch a capture in the program built to capture,
     # and in no other. The launch here is one the application's own reading refuses, before any game.
@@ -412,7 +416,12 @@ def main():
             continue
         refused_at_the_start([*option, "--version"])
         run = launch(*option, "--version", program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
-        if option[0] == "--ui-preview-windows":
+        if option[0] == "--force-reconfigure":
+            # The one option the capture program does not take: the application would clean the game.
+            expect((run.status, run.out, run.err) ==
+                   (78, "", refusal("hm::application::StartUp", "starting a launch: --force-reconfigure --version")),
+                   f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
+        elif option[0] == "--ui-preview-windows":
             expect(run.status == 9 and run.out == "" and
                    run.err.startswith(refusal("hm::gpu_preview::renderer_available", "the desktop's preview renderer")),
                    f"{option[0]} --version: {run.status} {run.err!r}")

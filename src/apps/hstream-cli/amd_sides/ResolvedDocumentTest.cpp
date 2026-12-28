@@ -136,7 +136,8 @@ void TheDocument(const fs::path& games) {
     application.stage_contexts[0].pop_back();
     Expect(ResolvedDocument().ok(), "and of one again");
 
-    // A second preview object is the one that answers while it lives; the first answers again after it.
+    // A second preview object is the one that answers while it lives. When it goes no application answers:
+    // the object is one a process.
     {
       Application other;
       other.stage_contexts[0].push_back(second);
@@ -147,6 +148,19 @@ void TheDocument(const fs::path& games) {
           "the application made last answers");
     }
     Expect(ResolvedDocument().status().message() == none, "an application that is gone takes its documents with it");
+    // An earlier object that goes while a later one lives takes nothing of the later one's.
+    {
+      Application other, third;
+      auto early = other.MakePreview();
+      third.stage_contexts[0].push_back(second);
+      const auto late = third.MakePreview();
+      early.reset();
+      document = ResolvedDocument();
+      Expect(
+          document.ok() && (*document)["test"]["which"].as<std::string>() == "second",
+          "an earlier application that goes leaves the later one's document: " + document.status().ToString());
+    }
+    Expect(ResolvedDocument().status().message() == none, "and the later one takes its own with it");
   }
   Expect(ResolvedDocument().status().message() == none, "no application again");
 }
@@ -179,6 +193,8 @@ void ModelPreparation(const fs::path& games) {
       announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
       "its first line begins the stage, once");
 
+  // The calls of the cases below that go through a switch's or a flag's forms.
+  size_t switches = 0;
   const auto refused = [&](const std::string& section) {
     return "The AMD application does not yet support preparing the models of " + section +
         " (hm::application::PrepareModels)";
@@ -219,6 +235,86 @@ void ModelPreparation(const fs::path& games) {
         status.code() == absl::StatusCode::kUnimplemented && status.message() == refused(section),
         key + ": " + value + " is refused by its section's name: " + status.ToString());
   }
+  // A feature's switch in each of its forms: 0, a boolean that says no and a null are off; anything else
+  // is on, a switch that is no flag among it.
+  for (const auto& [value, on] : std::vector<std::pair<std::string, bool>>{
+           {"0", false},
+           {"false", false},
+           {"no", false},
+           {"~", false},
+           {"1", true},
+           {"2", true},
+           {"true", true},
+           {"yes", true},
+           {"'0 '", true},
+           {"[0]", true},
+           {"{enable: 0}", true}}) {
+    status = with("player-analytics.pose.enable", YAML::Load(value), "0");
+    Expect(
+        on ? status.message() == refused("player-analytics.pose") : status.ok(),
+        "a feature's switch that is " + value + ": " + status.ToString());
+    ++switches;
+  }
+  // An inference section's flag: a number that is not 0 or a boolean that says yes enables it, and so does
+  // a flag that is neither.
+  for (const auto& [value, enabled] : std::vector<std::pair<std::string, bool>>{
+           {"0", false},
+           {"false", false},
+           {"no", false},
+           {"2", true},
+           {"yes", true},
+           {"~", true},
+           {"[0]", true},
+           {"0.5", true}}) {
+    status = with("primary-gie.enable", YAML::Load(value), "0");
+    Expect(
+        enabled ? status.message() == refused("primary-gie") : status.ok(),
+        "an inference section's flag that is " + value + ": " + status.ToString());
+    ++switches;
+  }
+  // A section that is no map has no flag and no switch, and a key that is no text names no section: none
+  // runs a model, and none stops the preparation.
+  for (const std::string section : {"primary-gie", "secondary-gie0", "player-analytics", "tracker"}) {
+    const YAML::Node kept = YAML::Clone(pipeline[section]);
+    pipeline[section] = "text";
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a section " + section + " that is no map: " + status.ToString());
+    pipeline[section] = kept;
+    ++switches;
+  }
+  // A pipeline without the analytics, without the tracker or without one of the analytics' features has
+  // none of their models.
+  for (const std::string section : {"player-analytics", "tracker"}) {
+    const YAML::Node kept = YAML::Clone(pipeline[section]);
+    Expect(pipeline.remove(section), "the section " + section + " is taken out");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a pipeline without " + section + ": " + status.ToString());
+    pipeline[section] = kept;
+    ++switches;
+  }
+  {
+    const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
+    Expect(pipeline["player-analytics"].remove("pose"), "a feature is taken out");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "the analytics without one of its features: " + status.ToString());
+    pipeline["player-analytics"]["pose"] = kept;
+    ++switches;
+  }
+  {
+    const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
+    pipeline["player-analytics"]["pose"] = "on";
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a feature that is no map has no switch: " + status.ToString());
+    pipeline["player-analytics"]["pose"] = kept;
+    const YAML::Node key = YAML::Load("[primary-gie, more]");
+    pipeline[key] = YAML::Load("{enable: 1}");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a key that is no text names no section: " + status.ToString());
+    Expect(pipeline.remove(key), "the key is taken out again");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline is as it was: " + status.ToString());
+    switches += 3;
+  }
   // An inference section without a flag is enabled, as the application's readers take it.
   pipeline["primary-gie"].remove("enable");
   status = PrepareModels(pipeline, directory, preparation);
@@ -254,6 +350,34 @@ void ModelPreparation(const fs::path& games) {
   status = PrepareModels(YAML::Node(), directory, preparation);
   Expect(status.code() == absl::StatusCode::kInternal, "no pipeline: " + status.ToString());
 
+  // A pipeline that is no map has no section at all.
+  {
+    const YAML::Node kept = YAML::Clone(pipeline);
+    document["pipeline"] = "nothing";
+    status = PrepareModels(document["pipeline"], directory, preparation);
+    Expect(status.ok(), "a pipeline that is no map: " + status.ToString());
+    document["pipeline"] = kept;
+    pipeline.reset(document["pipeline"]);
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline put back: " + status.ToString());
+    switches += 2;
+  }
+  // A document without a pipeline has none that a caller could hand over.
+  {
+    const YAML::Node kept = YAML::Clone(pipeline);
+    Expect(document.remove("pipeline"), "the document's pipeline is taken out");
+    status = PrepareModels(kept, directory, preparation);
+    Expect(
+        status.code() == absl::StatusCode::kInternal &&
+            status.message() == "Model preparation was handed a pipeline that is not its stage's resolved document's",
+        "a document without a pipeline: " + status.ToString());
+    document["pipeline"] = kept;
+    pipeline.reset(document["pipeline"]);
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline put back again: " + status.ToString());
+    switches += 2;
+  }
+
   // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
   // policy and the tracker's tuning, with the errors of their resolver.
   YAML::Node amd = document["runtime"]["amd"];
@@ -270,7 +394,9 @@ void ModelPreparation(const fs::path& games) {
   status = PrepareModels(pipeline, directory, preparation);
   Expect(
       !status.ok() && status.code() != absl::StatusCode::kUnimplemented, "no runtime.amd at all: " + status.ToString());
-  Expect(announced.size() == 20, "every call said its first line: " + std::to_string(announced.size()));
+  Expect(
+      announced.size() == 20 + switches,
+      "every call said its first line: " + std::to_string(announced.size()) + " of " + std::to_string(20 + switches));
 
   // No application, no preparation: the first line is still said.
   announced.clear();

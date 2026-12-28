@@ -29,13 +29,14 @@ BACKEND, FAULT = "@BACKEND@", "@FAULT@"
 REFUSAL = "UNIMPLEMENTED: The stand-in prepares no model"
 if sys.argv[1:] == ["--benchmark-backend"]:
     print("neither" if FAULT == "backend" else BACKEND)
-    sys.exit(0)
+    sys.exit(1 if FAULT == "backend-exit" else 0)
 arguments = sys.argv[1:]
 option = lambda name: next(word.split("=", 1)[1] for word in arguments if word.startswith(name + "="))
 stitching = "--stitching-calibration-only" in arguments
 profile = next(word.rsplit("=", 1)[1] for word in arguments if word.startswith("--options=runtime.gpu_memory_profile="))
 converter = pathlib.Path(option("--settings-overlay")).read_text().split("video_converter: ")[1].strip()
 application = pathlib.Path(arguments[arguments.index("-c") + 1])
+application.read_text()  # the application file the launch is given is one the guard made
 parser = next(line.strip() for line in (application.parent / "config_infer_yolov8_hockey.yaml").read_text().splitlines()
               if "custom-lib-path" in line)
 capture = pathlib.Path(os.environ["HSTREAM_CONFIGURATOR_GUARD_OUTPUT"])
@@ -47,7 +48,7 @@ status, code = "OK", 0
 if converter not in ("nvvideoconvert", "dsxvideoconvert"):
     status, code = "INVALID_ARGUMENT: runtime.video_converter must be nvvideoconvert or dsxvideoconvert", 3
 else:
-    if not stitching or FAULT == "tracker":
+    if (not stitching and FAULT != "no-tracker") or FAULT == "tracker":
         (game / "_hockeymon/hstream-runtime").mkdir(exist_ok=True)
         (game / "_hockeymon/hstream-runtime/play_tracker_config-1.yaml").write_text("tracker: 1\n")
     if (BACKEND == "nvidia" and not stitching) != (FAULT == "inference"):
@@ -58,6 +59,10 @@ else:
         status, code = REFUSAL, 12
     if FAULT == "exit":
         code = 0
+    if FAULT == "words" and code:
+        status = "UNIMPLEMENTED: The stand-in says it otherwise"
+    if FAULT == "profile":
+        profile = "another"
     if FAULT == "stitching" and stitching:
         status, code = REFUSAL, 12
 (capture / "stage-0-0.yaml").write_text(
@@ -126,6 +131,13 @@ class StandInTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 guard.status_exit(text)
         self.assertEqual(guard.status_exit("UNIMPLEMENTED"), 12)
+        # The codes are the canonical ones, each under the name a status is printed with.
+        self.assertEqual(
+            guard.STATUS_CODES,
+            {"OK": 0, "CANCELLED": 1, "UNKNOWN": 2, "INVALID_ARGUMENT": 3, "DEADLINE_EXCEEDED": 4, "NOT_FOUND": 5,
+             "ALREADY_EXISTS": 6, "PERMISSION_DENIED": 7, "RESOURCE_EXHAUSTED": 8, "FAILED_PRECONDITION": 9,
+             "ABORTED": 10, "OUT_OF_RANGE": 11, "UNIMPLEMENTED": 12, "INTERNAL": 13, "UNAVAILABLE": 14,
+             "DATA_LOSS": 15, "UNAUTHENTICATED": 16})
 
     def test_the_launches_of_a_profile(self):
         accepted = guard.launch_arguments("program", "guard", "app.yaml", "low", "accepted")
@@ -217,12 +229,26 @@ class StandInTest(unittest.TestCase):
         # A refusal that exits as a success.
         failure, _, _ = self.run_guard(self.program("amd", "exit"), "--accepted-status", REFUSAL)
         self.assertIn(f"Expected the standard launch to configure with {REFUSAL}: {REFUSAL}", str(failure))
+        # A refusal with the right exit status and other words is another refusal.
+        failure, _, _ = self.run_guard(self.program("amd", "words"), "--accepted-status", REFUSAL)
+        self.assertIn(f"Expected the standard launch to configure with {REFUSAL}: UNIMPLEMENTED: The stand-in says "
+                      "it otherwise", str(failure))
+        # A launch that resolves another profile than the one it was given.
+        failure, _, _ = self.run_guard(self.program("nvidia", "profile"))
+        self.assertIn("Expected the standard launch to configure with OK: OK", str(failure))
+        # A launch that plays Program and generates no tracker configuration.
+        failure, _, _ = self.run_guard(self.program("nvidia", "no-tracker"))
+        self.assertIn("Expected one generated tracker configuration and 1 generated inference configurations",
+                      str(failure))
 
     def test_the_programs_of_one_run_are_of_one_backend(self):
         failure, _, _ = self.run_guard(self.program("nvidia"), candidate=self.program("amd"))
         self.assertIsInstance(failure, SystemExit)
         failure, _, _ = self.run_guard(self.program("amd", "backend"))
         self.assertIn("does not say which backend it is built for: 'neither\\n'", str(failure))
+        # A program that says a backend's word and fails has not said it.
+        failure, _, _ = self.run_guard(self.program("amd", "backend-exit"))
+        self.assertIn("does not say which backend it is built for: 'amd\\n'", str(failure))
         failure, _, _ = self.run_guard(self.program("amd"), "--accepted-status", "refused")
         self.assertIsInstance(failure, SystemExit)
         # Two programs of one backend are compared as a base and its candidate.

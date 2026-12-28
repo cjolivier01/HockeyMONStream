@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -94,6 +95,11 @@ void Test(const fs::path& executable, const fs::path& baseline, bool one_applica
   };
   const auto run = [&](const std::vector<std::string>& flags) { return exit_code(start(flags)) == 0; };
   const auto seam = state / "seam_file.png", left = state / "left.png", path = state / "config.yaml";
+  // A file of the operator's own in the game's root: no cleanup of this test may change it, or add
+  // anything beside it and the game's private state.
+  const fs::path kept_file = game / "notes.txt";
+  std::ofstream(kept_file) << "the operator's own";
+  const auto kept_time = fs::last_write_time(kept_file);
   // What /proc names as the worker's program once it has become the cleaner.
   const fs::path launcher_binary = fs::canonical(executable);
   // The file write() makes of a document ends in a comment, which a cleaner that wrote the same
@@ -227,21 +233,22 @@ void Test(const fs::path& executable, const fs::path& baseline, bool one_applica
     // A word that is another option's value is that option's, whatever it begins with. So a question's
     // word in a line with other words asks no question, and a cleanup's word that the launcher's parser
     // reads as a value makes no cleanup: each such line is placed by the launcher's parser or refused by the
-    // start-up, and none reaches the application's own reading. What the game holds, file by file with its
-    // time, and the directory's own time, which a claim's file would change, are the same before and after.
+    // start-up, and none reaches the application's own reading. What the game holds from its root down,
+    // file by file with its time, and each directory's own time, which a claim's file would change in the
+    // private state's, are the same before and after.
     const auto held = [&] {
       std::map<std::string, std::string> files;
       const auto time = [](const fs::path& path) {
         return std::to_string(fs::last_write_time(path).time_since_epoch().count());
       };
-      files["."] = time(state);
-      for (const auto& entry : fs::recursive_directory_iterator(state)) {
+      files["."] = time(game);
+      for (const auto& entry : fs::recursive_directory_iterator(game)) {
         std::string value = time(entry.path());
         if (entry.is_regular_file()) {
           std::ifstream in(entry.path(), std::ios::binary);
           value += ":" + std::string(std::istreambuf_iterator<char>(in), {});
         }
-        files[entry.path().lexically_relative(state).string()] = value;
+        files[entry.path().lexically_relative(game).string()] = value;
       }
       return files;
     };
@@ -587,6 +594,26 @@ void Test(const fs::path& executable, const fs::path& baseline, bool one_applica
   }
   Check(!run({"--clean", guard}) && fs::exists(seam) && unchanged(saved), "Unrelated game operation admitted cleanup");
   Check(!fs::exists(root / "home/.hstream/models"), "Offline clean prepared a model");
+  // The game's root after every cleanup of this test: the private state, the operator's file, which is as
+  // it was written, and the four files the cases of the selected frames put there themselves
+  // (CleanSelectedFramesTest.h). No cleanup adds a name to the root or takes one away.
+  std::vector<std::string> in_the_root;
+  for (const auto& entry : fs::directory_iterator(game))
+    in_the_root.push_back(entry.path().filename().string());
+  std::sort(in_the_root.begin(), in_the_root.end());
+  std::ifstream kept_in(kept_file);
+  Check(
+      in_the_root ==
+              std::vector<std::string>{
+                  "_hockeymon", "left.mp4", "notes.txt", "reference.yaml", "right.mp4", "selected.png"} &&
+          std::string(std::istreambuf_iterator<char>(kept_in), {}) == "the operator's own" &&
+          fs::last_write_time(kept_file) == kept_time,
+      "A cleanup changed the game's root: " + [&] {
+        std::string listed;
+        for (const auto& name : in_the_root)
+          listed += name + " ";
+        return listed;
+      }());
 }
 } // namespace
 

@@ -284,7 +284,8 @@ void StartupAndIdentity() {
   // and is not let through to a second reading even where a capture would be. The decode benchmark's
   // line is read by nobody here, and is refused in the capture program as well. A cleanup's word is one of
   // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
-  // would stand, names none.
+  // would stand, names none. Neither does the capture program take a launch that asks for the game to be
+  // configured anew, by the option's name or by its letter: the application would clean the game first.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -303,22 +304,31 @@ void StartupAndIdentity() {
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label=x"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--clean-expected-invalidation-id=8829c680"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--cleaner"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean-from-control-points-too"}}) {
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean-from-control-points-too"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure=1"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "-f"},
+           {"p", "-fg", "game", "--enable-sinks=FAKE"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}}) {
     std::string asked;
-    bool cleanup_word = false;
+    bool cleanup_word = false, anew = false;
     for (size_t index = 1; index < launch.size(); ++index) {
       asked += (index > 1 ? " " : "") + launch[index];
       for (const std::string word : {"--clean", "--clean-from-control-points"})
         cleanup_word = cleanup_word || launch[index] == word || launch[index].rfind(word + "=", 0) == 0;
+      // The game configured anew: the option, bare or given a value, or its letter among a word's letters.
+      anew = anew || launch[index] == "--force-reconfigure" || launch[index].rfind("--force-reconfigure=", 0) == 0 ||
+          launch[index] == "-f" || launch[index] == "-fg";
     }
     for (const char* place : {"", "/somewhere"}) {
       setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
-      [[maybe_unused]] const bool stays = cleanup_word || launch[1] == "--benchmark-decode";
+      [[maybe_unused]] const bool stays = cleanup_word || anew || launch[1] == "--benchmark-decode";
       finished.reset();
       said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
 #ifdef HSTREAM_CONFIGURATOR_GUARD
       // The capture program takes a launch that has the place, but not one that holds a cleanup's word,
-      // and not the decode benchmark's.
+      // not one that asks for the game to be configured anew, and not the decode benchmark's.
       if (*place && !stays) {
         Expect(!finished && said.empty(), "a capture with a question's word as a value goes on: " + asked);
         continue;

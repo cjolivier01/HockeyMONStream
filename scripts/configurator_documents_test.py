@@ -101,6 +101,7 @@ class ComparisonTest(Reports):
         status, out, err = self.compare(self.report("nvidia"), self.report("amd"), "differences: []\n")
         self.assertEqual((status, err), (0, ""))
         self.assertIn("standard-accepted: 0 differences\n", out)
+        self.assertIn("by rule: no rule\nby class: no class\n", out)
         self.assertTrue(out.endswith("every difference is named once, and every entry of the table names something\n"))
 
     def test_every_part_of_a_case_is_compared(self):
@@ -259,6 +260,30 @@ class ComparisonTest(Reports):
                     self.assertIn("FAILED (no rule names it): document runtime.detected_gpu_memory_mib", out)
                     self.assertIn("FAILED: the rule memory names no difference of standard-accepted", out)
 
+    def test_a_value_that_is_text_is_not_read_as_a_pattern(self):
+        amd = self.report("amd", document=changed(DOCUMENT, ("detected_gpu_memory_mib: 24564",
+                                                               "detected_gpu_memory_mib: (")))
+        status, out, err = self.compare(self.report("nvidia"), amd, """\
+            differences:
+              - {name: memory, class: the device, reason: The memory., cases: [standard-accepted], document: runtime.detected_gpu_memory_mib, amd: {is: '('}}
+        """)
+        self.assertEqual((status, err), (0, ""), out)
+
+    def test_a_rule_names_a_file_of_the_output(self):
+        amd = self.report("amd", output=dict(OUTPUT, **{"guard/program.mkv": ["sha256", "cc"]}))
+        status, out, err = self.compare(self.report("nvidia"), amd, """\
+            differences:
+              - {name: archive, class: one side's file, reason: One file more., cases: [standard-accepted], output: guard/program.mkv, nvidia: absent}
+        """)
+        self.assertEqual((status, err), (0, ""), out)
+        self.assertIn("  [archive] output guard/program.mkv: nvidia (absent) | amd sha256 cc\n", out)
+
+    def test_a_file_among_a_runs_cases_is_no_case(self):
+        nvidia, amd = self.report("nvidia"), self.report("amd")
+        (amd / "base" / "notes.txt").write_text("not a case\n")
+        status, out, err = self.compare(nvidia, amd, "differences: []\n")
+        self.assertEqual((status, err), (0, ""), out)
+
     def test_a_difference_two_rules_name_fails(self):
         amd = self.report("amd", document=changed(DOCUMENT, ("detected_gpu_memory_mib: 24564",
                                                                "detected_gpu_memory_mib: 15863")))
@@ -365,6 +390,14 @@ class ComparisonTest(Reports):
               - {name: order, class: order, reason: Written in another order., cases: [standard-accepted], order: runtime}
         """)
         self.assertEqual(status, 0, out)
+        # The maps of a list are compared like any other, each by its place in the list.
+        listed = DOCUMENT + "sources:\n  - {uri: a, gpu: 0}\n  - {uri: b, gpu: 0}\n"
+        turned = DOCUMENT + "sources:\n  - {uri: a, gpu: 0}\n  - {gpu: 0, uri: b}\n"
+        status, out, _ = self.compare(self.report("nvidia", document=listed), self.report("amd", document=turned),
+                                      "differences: []\n")
+        self.assertEqual(status, 1)
+        self.assertIn("standard-accepted: 1 differences\n", out)
+        self.assertIn("  FAILED (no rule names it): order sources.1: nvidia uri gpu | amd gpu uri\n", out)
         # A key one side alone has moves nothing.
         more = changed(DOCUMENT, ("runtime:\n", "runtime:\n  first: 1\n"))
         status, out, _ = self.compare(self.report("nvidia"), self.report("amd", document=more), """\
@@ -382,6 +415,10 @@ class ComparisonTest(Reports):
              ("second", "extra"): "0", ("second", "mode", "0"): "a", ("second", "mode", "1"): "b",
              ("third", "extra"): "0"})
         self.assertEqual(shared, {"second.extra": "first.extra", "second.mode": "first.mode", "third.extra": "first.extra"})
+        # A key can be a node written before: it is the map's key by its content, and the place is the key's.
+        tree, shared = documents.document_tree("first: &1 name\nsecond:\n  *1 : value\n")
+        self.assertEqual(tree, {"first": "name", "second": {"name": "value"}})
+        self.assertEqual(shared, {"second.(a key)": "first"})
         # Two documents that share the same nodes agree. One that writes the content out a second time has
         # the same scalars and one node less.
         both = DOCUMENT + "sources:\n  a: {extra: &1 0}\n  b: {extra: *1}\n"
@@ -445,6 +482,46 @@ class ComparisonTest(Reports):
             ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [a]}\n", "same text same: has no document"),
             ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [a], document: a, amd: any}\n",
              "same text same: does not take amd"),
+            # What the single edits of the comparer showed could be let through.
+            ("same_text: []\n", "a table has `differences` and may have `same_text`"),
+            ("5\n", "a table has `differences` and may have `same_text`"),
+            ("", "a table has `differences` and may have `same_text`"),
+            ("differences: []\nsame_text: {}\n", "`same_text` is a list"),
+            ("differences:\n  - {1: a, name: memory, class: c, reason: Why., cases: [a], document: a}\n", "rule 1: not a map"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: a, until: ' '}\n",
+             "rule memory: `until` names the unit that takes the difference out"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: ab, document: a}\n",
+             "rule memory: `cases` is a list of the cases the difference is in, each once"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [1], document: a}\n",
+             "rule memory: `cases` is a list of the cases the difference is in, each once"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: ''}\n",
+             "rule memory: `document` is a path or a name"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: [a]}\n",
+             "rule memory: `document` is a path or a name"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: a, nvidia: {is: a, matches: b}}\n",
+             "rule memory, nvidia: a value is `any`, `absent`, {is: TEXT} or {matches: PATTERN}"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: a, nvidia: {other: a}}\n",
+             "rule memory, nvidia: a value is `any`, `absent`, {is: TEXT} or {matches: PATTERN}"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: a, nvidia: {is: 5}}\n",
+             "rule memory, nvidia: a value is `any`, `absent`, {is: TEXT} or {matches: PATTERN}"),
+            ("differences:\n  - {name: memory, class: c, reason: Why., cases: [a], document: a, nvidia: [is]}\n",
+             "rule memory, nvidia: a value is `any`, `absent`, {is: TEXT} or {matches: PATTERN}"),
+            ("differences: []\nsame_text: [a]\n", "same text 1: not a map"),
+            ("differences: []\nsame_text:\n  - {1: a, name: same, reason: Why., cases: [a], document: a}\n",
+             "same text 1: not a map"),
+            ("differences: []\nsame_text:\n  - {reason: Why., cases: [a], document: a}\n", "same text 1: has no name"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: ' ', cases: [a], document: a}\n",
+             "same text same: has no reason"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [], document: a}\n",
+             "same text same: `cases` is a list of the cases the text is in, each once"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: ab, document: a}\n",
+             "same text same: `cases` is a list of the cases the text is in, each once"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [1], document: a}\n",
+             "same text same: `cases` is a list of the cases the text is in, each once"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [a, a], document: a}\n",
+             "same text same: `cases` is a list of the cases the text is in, each once"),
+            ("differences: []\nsame_text:\n  - {name: same, reason: Why., cases: [a], document: a, value: [x]}\n",
+             "same text same, value: a value is `any`, `absent`, {is: TEXT} or {matches: PATTERN}"),
         ):
             with self.subTest(table=table):
                 self.reports = 0
@@ -470,12 +547,17 @@ class ComparisonTest(Reports):
         self.assertEqual(status, 2)
         self.assertIn("not a report of a capture program that says its backend", err)
         for name, text, words in (
-            ("configuration/stage-0-0.yaml", "a: [", "not a YAML document"),
-            ("configuration/stage-0-0.yaml", "a: 1\nb: *x\n", "the document has an alias of no node: x"),
-            ("configuration/stage-0-0.yaml", "a: 1\n---\nb: 2\n", "not one YAML document"),
-            ("configuration/stage-0-0.yaml", "? [a]\n: 1\n", "a key of the document is not a scalar"),
-            ("game.json", "[1]", "not an inventory"),
-            ("output.json", "{", "output.json: "),
+            ("configuration/stage-0-0.yaml", "a: [", "/configuration/stage-0-0.yaml: not a YAML document: "),
+            ("configuration/stage-0-0.yaml", "a: 1\nb: *x\n", "the document has an alias of no node: x\n"),
+            ("configuration/stage-0-0.yaml", "a: 1\n---\nb: 2\n", "/configuration/stage-0-0.yaml: not one YAML document\n"),
+            ("configuration/stage-0-0.yaml", "", "/configuration/stage-0-0.yaml: not one YAML document\n"),
+            ("configuration/stage-0-0.yaml", "# nothing\n", "/configuration/stage-0-0.yaml: not one YAML document\n"),
+            ("configuration/stage-0-0.yaml", "? [a]\n: 1\n", "a key of the document is not a scalar\n"),
+            ("game.json", "[1]", "/game.json: not an inventory\n"),
+            ("game.json", '{"a": "x"}', "/game.json: not an inventory\n"),
+            ("game.json", '{"a": [1]}', "/game.json: not an inventory\n"),
+            ("output.json", '{"a": {"b": "c"}}', "/output.json: not an inventory\n"),
+            ("output.json", "{", "/output.json: "),
         ):
             with self.subTest(name=name, text=text):
                 broken = self.report("amd")
@@ -491,6 +573,15 @@ class ComparisonTest(Reports):
         self.assertIn("standard-accepted/exit: ", err)
         status, _, err = self.compare(nvidia, self.directory / "nowhere", good)
         self.assertEqual(status, 2)
+        # The directory a report's launches ran in is a path: every path of a document is read against it.
+        for work in ("relative/directory", "/", ""):
+            with self.subTest(work=work):
+                lost = self.report("amd")
+                (lost / "work").write_text(work + "\n")
+                status, out, err = self.compare(nvidia, lost, good)
+                self.assertEqual((status, out), (2, ""))
+                self.assertIn(f"its launches' directory is not a path: {work!r}\n", err)
+                self.assertEqual(err.count("\n"), 1, err)
         # Another run of the same reports is asked for by name, and one a report lacks is refused.
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

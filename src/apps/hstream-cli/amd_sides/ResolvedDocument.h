@@ -20,12 +20,21 @@ namespace hm::application::amd {
 // The resolved document of the stage the application is on. The node is a handle on the application's
 // document, not a copy: read it.
 //
-// An error where the application has no preview object (it makes one before it configures anything, and
-// it is gone with the application), where the stage has no context, and where it has more than one: an
-// AMD stage has one pipeline, as the AMD launcher takes one application file.
+// When the document is the resolved one. The function answers from the moment the stage has its context,
+// which the application gives it before the configurator has run, and what the node holds then is what
+// the configurator has written so far. It is the resolved document from the application's call of model
+// preparation on (hm::application::PrepareModels, the first side asked after a stage's configuration is
+// complete): that call and every side asked after it, the builders of the stage's graph among them, read
+// the document the launch runs with. A side asked earlier reads a document that is still being made.
 //
-// Asked on the thread that configures the stage or builds its graph, as the preview side's own reading
-// of a context is.
+// An error where the application has no preview object, where the stage has no context, and where it has
+// more than one: an AMD stage has one pipeline, as the AMD launcher takes one application file.
+//
+// Which thread. The application's main thread, which configures a stage and builds its graph, as the
+// preview side's own reading of a context is. Nothing is locked: the object the function answers from is
+// named by a plain pointer, set when the application makes its preview object (before it configures
+// anything) and cleared when that object is destroyed (with the application, after its last stage). A
+// second object made while the first lives takes the name, and gives none back when it goes.
 absl::StatusOr<YAML::Node> ResolvedDocument();
 
 } // namespace hm::application::amd

@@ -1,13 +1,16 @@
 // The start of a launch for AMD, in the one application (ApplicationStartup.h).
 //
-// What a launch gets here is what the AMD launcher's main gives it, in that order (AmdPipelineApp.cpp):
+// What a launch gets here is what the AMD launcher's main gives it, in that order (AmdPipelineApp.cpp), and
+// one thing the launcher has no need of and the application has: the choice of the stream mux, which NVIDIA's
+// side of this seam makes for its application too.
 //
 // 1. The command line is read once by the launcher's parser, and nothing is printed. That reading says one
 //    thing: whether the launch is a valid cleanup.
 // 2. Every launch but a valid cleanup selects the private runtimes (gpu/AmdRuntime.h), which may execute the
-//    process again, takes a VA driver that another vendor's session named out of the environment, and selects
-//    the replacement stream mux. A runtime that cannot be selected ends the launch with one line and 78.
-//    What the selection found is kept for the log (StartUpRecord.h).
+//    process again, and takes a VA driver that another vendor's session named out of the environment. A
+//    runtime that cannot be selected ends the launch with one line and 78. What the selection found is kept
+//    for the log (StartUpRecord.h). Then the replacement stream mux is selected, unless the caller chose:
+//    that is the application's step, not the launcher's, which has no such mux.
 // 3. A cleanup ends in this call. A valid one cleans as the launcher does, CleanStitching, with
 //    diagnostics of its own around it and the game's claim released before the call returns: no runtime is
 //    selected for it and the process is not executed again. A command line that holds a cleanup's word and
@@ -17,7 +20,8 @@
 // 4. A question goes on: the application answers it and starts nothing. A launch asks a question only when
 //    every word after the program's name is a question's word.
 // 5. In the program built to capture the configurator's document, a launch that is given the place for the
-//    document goes on (docs/reference-run.md).
+//    document goes on (docs/reference-run.md), unless it asks for the game to be configured anew: the
+//    application then cleans the game by its own route, and a capture changes no game.
 // 6. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: the application has no graph for AMD yet, and a launch that wrote a game's configuration and
 //    then ended at a refusal would leave the game changed for nothing. Unit 24 opens it.
@@ -149,6 +153,21 @@ bool NamesACleanup(int argc, char* argv[]) {
   return false;
 }
 
+// Whether a word of the command line asks the application to configure the game anew, which makes it clean
+// the game by its own route: `--force-reconfigure`, bare or given a value, or its letter `f` in a word of
+// letters. Like a cleanup's word it counts wherever it stands.
+bool ForcesReconfiguration(int argc, char* argv[]) {
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    if (word == "--force-reconfigure" || word.substr(0, 20) == "--force-reconfigure=")
+      return true;
+    if (word.size() > 1 && word[0] == '-' && word[1] != '-' &&
+        word.substr(0, word.find('=')).find('f') != std::string_view::npos)
+      return true;
+  }
+  return false;
+}
+
 // Whether the launch captures the configurator's document. Only the program built to capture does that,
 // configurator_guard_one, which compiles this side with the capture's definition as it compiles the
 // application's own sources with it; and only where the launch is given the place for the document, which
@@ -170,13 +189,16 @@ bool Captures() {
 int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> options) {
   // The application starts its diagnostics after the start-up. A launch that ends in it has them from
   // here, under the launcher's name. Of the launcher's three GLib handlers a cleanup gets the one it
-  // reaches: what this function says through g_printerr, where the diagnostics are and what the runtime's
-  // selection found, goes into the log as well. A cleanup prints nothing through g_print, and nothing it
-  // runs logs through GLib.
+  // reaches, in the launcher's words: what this function says through g_printerr, where the diagnostics
+  // are and what the runtime's selection found, goes into the log as well. A cleanup prints nothing through
+  // g_print, and nothing it runs logs through GLib.
   hm::diagnostics::Initialize("hstream-cli", argv[0]);
   g_set_printerr_handler(+[](const gchar* message) {
-    hm::diagnostics::Log("stderr", message);
-    std::fputs(message, stderr);
+    hm::diagnostics::Log("stderr", message ? message : "");
+    if (message) {
+      std::fputs(message, stderr);
+      std::fflush(stderr);
+    }
   });
   if (!hm::diagnostics::Directory().empty())
     g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
@@ -287,7 +309,8 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       // in the capture program too: the application would read the line again, with its own table.
       if (!options.ok())
         return CleanUp(argv, std::move(options));
-    } else if (Captures()) {
+    } else if (Captures() && !ForcesReconfiguration(argc, argv)) {
+      // A capture goes on, but not one that would have the application clean the game first.
       return std::nullopt;
     }
   }
