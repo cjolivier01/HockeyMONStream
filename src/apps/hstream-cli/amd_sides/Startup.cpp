@@ -67,11 +67,12 @@
 //    prepares none for), a game the configurator's own dependency check takes for stale, and a game that
 //    changes before it is claimed.
 // 8. Program of a saved game into its archives goes on (unit 26): Program's line with the sinks named as
-//    the Program archive, the 4K copy and the mobile copy, any of them and no other, under item 7's rules
-//    for the game and the launch, and without a rink map on the archives, which is refused by name
-//    (ProgramLaunch.h). Such a launch may be a managed run's: the application registers each archive and
-//    its supervisor publishes them. What the start-up cannot see meets the sinks' builder: what the
-//    application's own parse makes of a sink's settings (an encoder AMD has not, a size of its own).
+//    the Program archive, the 4K copy, the mobile copy and the stitched archive, any of them and no
+//    other, under item 7's rules for the game and the launch, and without a rink map on the archives,
+//    which is refused by name (ProgramLaunch.h). Such a launch may be a managed run's: the application
+//    registers each archive and its supervisor publishes them. What the start-up cannot see meets the
+//    sinks' builder: what the application's own parse makes of a sink's settings (an encoder AMD has not,
+//    a size of its own), and a stitched archive whose stitch turns out not to be ten-bit.
 // 9. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
@@ -448,8 +449,10 @@ std::optional<std::string> Playback(
     return std::nullopt;
   const hm::program::AmdPipelineOptions& launch = *read;
   // The launcher's reading: a playback into the sink that discards, alone, or Program into its archives
-  // (the Program archive, the 4K copy, the mobile copy: any of them and no other sink), with no window.
-  static const std::set<std::string> kArchives{"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE"};
+  // (the Program archive, the 4K copy, the mobile copy, the stitched archive: any of them and no other
+  // sink), with no window.
+  static const std::set<std::string> kArchives{
+      "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
   const bool discards = launch.sinks == std::set<std::string>{"FAKE"};
   const bool archives = !launch.sinks.empty() && !launch.calibration_only &&
       std::includes(kArchives.begin(), kArchives.end(), launch.sinks.begin(), launch.sinks.end());

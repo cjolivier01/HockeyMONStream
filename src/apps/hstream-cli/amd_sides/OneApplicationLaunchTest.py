@@ -40,8 +40,8 @@ its game and everything else as it was. LAUNCHER is the AMD launcher, hstream-cl
 line may hold are held to both programs' `--help`, which have to give each the same kind.
 
 From unit 26 the start-up also opens Program into its archives (the Program archive, the 4K copy, the mobile
-copy), in a managed run too. Those launches need a device as well; what is made here is what stays refused
-beside them: another sink among the archives, the stitched archive, the rink map on an archive.
+copy, the stitched archive), in a managed run too. Those launches need a device as well; what is made here is
+what stays refused beside them: another sink among the archives, the rink map on an archive.
 """
 import hashlib
 import os
@@ -146,6 +146,7 @@ PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
 # Unit 26: Program into its archives is the same line with the archives' sinks named.
 PROGRAM_OF = ["-g", "game", "--enable-sources=URI-MULTIPLE"]
 ARCHIVES = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
+STITCHED = "ENCODE_STITCHED_FILE"
 PROGRAM_SETTINGS = (COMPLETE_SETTINGS +
                     "    rink_mask_status: complete\n"
                     "rink:\n"
@@ -807,8 +808,8 @@ def main():
     for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c", "x.yaml"], [*PROGRAM, "--render-realtime"],
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER"], ["-g", "game", "--enable-sinks=ENCODE_FILE,FAKE"],
-                  ["-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE"],
-                  ["-g", "game", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE"],
+                  ["-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
+                  ["-g", "game", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
@@ -863,10 +864,12 @@ def main():
     program_refused([], turning("0"), "Program of a game whose mask was made for a rotation",
                     program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + recorded))
-    # Unit 26: Program into its archives (the Program archive, the 4K copy, the mobile copy: any of them and
-    # no other sink) is Program's line too, read and refused by the same rules before the game is claimed,
-    # and it may be a managed run's. One thing more is refused by name: the rink map on an archive.
-    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES):
+    # Unit 26: Program into its archives (the Program archive, the 4K copy, the mobile copy, the stitched
+    # archive: any of them and no other sink) is Program's line too, read and refused by the same rules
+    # before the game is claimed, and it may be a managed run's. One thing more is refused by name: the
+    # rink map on an archive.
+    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES, STITCHED,
+                  ARCHIVES + "," + STITCHED):
         line = ["--enable-sinks=" + sinks]
         program_refused(line, calibrating("no saved rink mask"), f"Program into {sinks} without a rink mask",
                         complete, line=PROGRAM_OF)
@@ -883,7 +886,10 @@ def main():
                     switched_off, line=PROGRAM_OF)
     for more in ({"HSTREAM_CALIBRATION_PENDING": "1"},):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES], game=switched_off, **more)
+        refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED], game=switched_off, **more)
     refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, "--stitching-calibration-only"],
+                         game=switched_off)
+    refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED, "--stitching-calibration-only"],
                          game=switched_off)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records

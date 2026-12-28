@@ -1441,9 +1441,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program at a rotation is one the one application does not play yet: " + words);
     WriteGame(game, kCompleteSettings);
   }
-  // Program into its archives (unit 26): the Program archive, the 4K copy and the mobile copy, any of them
-  // and no other sink, are Program's line as well. The game here has no rink mask, so each is refused for
-  // the calibration: the line was read as Program's.
+  // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
+  // archive, any of them and no other sink, are Program's line as well. The game here has no rink mask, so
+  // each is refused for the calibration: the line was read as Program's.
   const auto program_of = [&](const std::string& sinks, const std::string& why) {
     std::optional<int> finished;
     const std::string said = Says(why, [&] {
@@ -1461,10 +1461,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   program_of("ENCODE_PROGRAM_4K_FILE", "Program into the 4K copy");
   program_of("ENCODE_PROGRAM_MOBILE_FILE", "Program into the mobile copy");
   program_of("ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "Program into its three archives");
+  program_of("ENCODE_STITCHED_FILE", "Program with the stitched archive alone");
+  program_of("ENCODE_FILE,ENCODE_STITCHED_FILE", "Program into its archive and the stitched one");
+  program_of(
+      "ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
+      "Program into the four archives");
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,FAKE"}, "an archive beside the sink that discards");
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,RENDER"}, "an archive beside a window's sink");
-  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE"}, "the stitched archive");
-  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE"}, "the stitched archive beside");
+  refused(
+      {"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
+      "the stitched archive beside the sink that discards");
+  refused(
+      {"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE", "--stitching-calibration-only"},
+      "the stitched archive of a stitched playback");
   // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
