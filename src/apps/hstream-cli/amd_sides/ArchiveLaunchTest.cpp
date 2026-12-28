@@ -631,6 +631,9 @@ void TestThreeArchives(const fs::path& scratch) {
   ForgetLaunchArchiveSinks();
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "destroyed sinks are forgotten");
   Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), instance.bin.get())), "and take no route");
+  Expect(
+      fs::exists(instance.program_file) && fs::exists(instance.copy_file) && fs::exists(instance.mobile_file),
+      "a run that ended in order: the files its outputs took stay when the sinks are forgotten");
 }
 
 // Without an audio block the archives carry no sound; a launch that gave no positions starts the track at
@@ -758,19 +761,42 @@ void TestARunToldNowhere(const fs::path& scratch) {
       "with no error, and nothing said to the run");
 }
 
-// What the first picture can find wrong: an error on the bus that names it.
+// What the first picture can find wrong: an error on the bus that names it. The Program archive's opening
+// is the one that fails, and its file is one the launch made: it waits on until the sinks are forgotten
+// and goes then, or, where its output was asked for and could not be opened (`at_once`), goes with that.
+// The 4K copy's file stood before the launch, empty, as a managed run's reserved file does: it stays.
 void TestTheFirstPicture(const fs::path& scratch) {
-  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
-    Instance instance(scratch / name, {kProgram, kCopy});
-    Expect(instance.Make().ok() && RouteLaunchAudio(Block(1), instance.bin.get()).ok(), std::string(name) + ": made");
-    change(instance);
-    instance.Start();
-    instance.Push(0);
-    Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
-    const auto errors = instance.Errors();
+  const auto refused = [&](const char* name,
+                           const std::function<void(Instance&)>& change,
+                           const std::string& words,
+                           bool at_once = false) {
+    fs::path made, found;
+    ino_t reserved = 0;
+    {
+      Instance instance(scratch / name, {kProgram, kCopy});
+      made = instance.program_file;
+      found = instance.copy_file;
+      std::ofstream(found).flush();
+      reserved = Stat(found).st_ino;
+      Expect(instance.Make().ok() && RouteLaunchAudio(Block(1), instance.bin.get()).ok(), std::string(name) + ": made");
+      change(instance);
+      instance.Start();
+      instance.Push(0);
+      Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+      const auto errors = instance.Errors();
+      Expect(
+          errors.size() == 1 && errors[0] == "An archive's output could not be opened: " + words,
+          std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+      Expect(
+          fs::exists(made) == !at_once,
+          std::string(name) +
+              (at_once ? ": the file the launch made is gone with the output that could not be opened"
+                       : ": the file the launch made waits on while the sinks stand"));
+    }
+    Expect(!fs::exists(made), std::string(name) + ": the sinks forgotten, no file is left that the launch made");
     Expect(
-        errors.size() == 1 && errors[0] == "An archive's output could not be opened: " + words,
-        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+        fs::exists(found) && fs::file_size(found) == 0 && Stat(found).st_ino == reserved,
+        std::string(name) + ": and the file it found stays as it was");
   };
   refused(
       "no-first-pair",
@@ -801,7 +827,30 @@ void TestTheFirstPicture(const fs::path& scratch) {
   refused(
       "an-output-that-cannot-be-made",
       [](Instance& instance) { instance.run.refused = absl::UnavailableError("the device said no"); },
-      "the device said no");
+      "the device said no",
+      true);
+  // The output that cannot be opened is one whose file the launch found: that file stays.
+  {
+    fs::path found;
+    ino_t reserved = 0;
+    {
+      Instance instance(scratch / "an-output-over-a-found-file", {kCopy});
+      found = instance.copy_file;
+      std::ofstream(found).flush();
+      reserved = Stat(found).st_ino;
+      Expect(instance.Make().ok(), "an output over a found file: made");
+      instance.run.refused = absl::UnavailableError("the device said no");
+      instance.Start();
+      instance.Push(0);
+      Expect(Until([&] { return !instance.Errors().empty(); }), "an output over a found file: an error is said");
+      Expect(
+          fs::exists(found) && Stat(found).st_ino == reserved,
+          "an output over a found file: the file stays where its output could not be opened");
+    }
+    Expect(
+        fs::exists(found) && fs::file_size(found) == 0 && Stat(found).st_ino == reserved,
+        "an output over a found file: and when the sinks are forgotten");
+  }
 }
 
 // What is refused before anything is made: nothing is said, the bin is as it was, and no file is left that
@@ -1144,19 +1193,35 @@ void TestTheStitchedArchivesFile(const fs::path& scratch) {
 
 // What the first panorama can find wrong: an error on the bus that names it.
 void TestTheFirstPanorama(const fs::path& scratch) {
-  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
-    Instance instance(scratch / name, {kStitched});
-    Expect(instance.Make().ok(), std::string(name) + ": made");
-    change(instance);
-    instance.Start();
-    const std::string said = Printed([&] {
-      instance.PushPanorama(0);
-      Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
-    });
-    const auto errors = instance.Errors();
-    Expect(
-        errors.size() == 1 && errors[0] == "The stitched archive's output could not be opened: " + words,
-        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+  // The stitched archive's file is one the launch made: it waits on while the sinks stand and goes when
+  // they are forgotten, or, where its output was asked for and could not be opened (`at_once`), with that.
+  const auto refused = [&](const char* name,
+                           const std::function<void(Instance&)>& change,
+                           const std::string& words,
+                           bool at_once = false) {
+    fs::path made;
+    std::string said;
+    {
+      Instance instance(scratch / name, {kStitched});
+      made = instance.stitched_file;
+      Expect(instance.Make().ok() && fs::exists(made), std::string(name) + ": made");
+      change(instance);
+      instance.Start();
+      said = Printed([&] {
+        instance.PushPanorama(0);
+        Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+      });
+      const auto errors = instance.Errors();
+      Expect(
+          errors.size() == 1 && errors[0] == "The stitched archive's output could not be opened: " + words,
+          std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+      Expect(
+          fs::exists(made) == !at_once,
+          std::string(name) +
+              (at_once ? ": the file the launch made is gone with the output that could not be opened"
+                       : ": the file the launch made waits on while the sinks stand"));
+    }
+    Expect(!fs::exists(made), std::string(name) + ": the sinks forgotten, no file is left that the launch made");
     return said;
   };
   // The archive is ten-bit HEVC: an eight-bit stitch's panorama is refused by name, before anything else
@@ -1202,23 +1267,29 @@ void TestTheFirstPanorama(const fs::path& scratch) {
   said = refused(
       "a-stitched-output-that-cannot-be-made",
       [](Instance& instance) { instance.run.refused = absl::UnavailableError("the device said no"); },
-      "the device said no");
+      "the device said no",
+      true);
   Expect(
       said == "HSTREAM_AMD_ARCHIVE sink=5 width=8192 height=2304 bitrate-kbps=67142\n",
       "an output that cannot be made: the archive was said: " + said);
 }
 
-// Sinks that are destroyed before a picture came: the files are closed as they are, and stay.
+// Sinks that are destroyed before a picture came: the files are closed, the one the launch made goes
+// again, and the one it found, which stood there empty as a managed run's reserved file does, stays.
 void TestForgotten(const fs::path& scratch) {
   Instance instance(scratch / "forgotten", {kProgram, kCopy});
+  std::ofstream(instance.copy_file).flush();
+  const ino_t reserved = Stat(instance.copy_file).st_ino;
   const int before = Descriptors();
   Expect(instance.Make().ok(), "the sinks are made");
-  Expect(Descriptors() == before + 2, "two files are open");
+  Expect(Descriptors() == before + 2 && fs::exists(instance.program_file), "two files are open, one of them new");
   ForgetLaunchArchiveSinks();
   Expect(Descriptors() == before, "forgotten, they are closed");
+  Expect(!fs::exists(instance.program_file), "the file the launch made is gone: no output took it");
   Expect(
-      fs::exists(instance.program_file) && fs::file_size(instance.program_file) == 0 && fs::exists(instance.copy_file),
-      "and stay, empty: nothing was written");
+      fs::exists(instance.copy_file) && fs::file_size(instance.copy_file) == 0 &&
+          Stat(instance.copy_file).st_ino == reserved,
+      "and the file it found stays as it was, empty");
   // Its bin still stands, and a picture that comes finds no archive waiting.
   instance.Start();
   instance.Push(0);
@@ -1238,8 +1309,8 @@ void TestForgotten(const fs::path& scratch) {
   const std::string last_words = Printed([] { destroy_sink_bin(); });
   Expect(last_words.empty(), "the seam says nothing where no run ended: " + last_words);
   Expect(
-      Descriptors() == open_before && fs::exists(stitched.stitched_file) && fs::file_size(stitched.stitched_file) == 0,
-      "forgotten, it is closed, and stays, empty");
+      Descriptors() == open_before && !fs::exists(stitched.stitched_file),
+      "forgotten, it is closed, and gone: the launch made it and no output took it");
   stitched.Start();
   stitched.PushPanorama(0);
   Expect(Until([&] { return !stitched.Errors().empty(); }), "a panorama after that is an error");
@@ -1249,6 +1320,79 @@ void TestForgotten(const fs::path& scratch) {
           late[0] == "The stitched archive's output could not be opened: No archive waits for the sink at place 5",
       "which says what is missing: " + (late.empty() ? std::string("nothing") : late[0]));
 }
+
+// A launch whose sinks are never destroyed, as a process of its own: the application ends so where a
+// builder after the sinks turns the launch down, and never asks destroy_sink_bin. This process makes an
+// instance's sinks over a file it makes and a file that stood there. Then, as `how` says: the audio's
+// builder refuses a block ("refused"), or a first picture comes and the outputs take both files, and the
+// pipeline is stopped ("taken"). It says what stands and ends. The instance is never destroyed: the test's
+// own would forget the sinks.
+int LeaveSinks(const std::string& how, const fs::path& directory) {
+  auto* instance = new Instance(directory, {kProgram, kCopy});
+  std::ofstream(instance->copy_file).flush();
+  bool done = instance->Make().ok();
+  if (how == "refused") {
+    NvDsHmAudioConfig block = Block(1);
+    block.sink_id = 3;
+    done = done && !RouteLaunchAudio(block, instance->bin.get()).ok();
+  } else {
+    instance->Start();
+    instance->Push(0);
+    done = done && Until([&] { return instance->run.Opens() == 2; });
+    gst_element_set_state(instance->pipeline, GST_STATE_NULL);
+  }
+  std::cout << "left: " << how << (done ? "" : ", not as asked")
+            << (fs::exists(instance->program_file) && fs::exists(instance->copy_file) ? ", both files stand"
+                                                                                      : ", a file is missing")
+            << std::endl;
+  return 0;
+}
+
+// What such a process leaves. As it ends, sinks that were never destroyed are forgotten: a file the launch
+// made that no output took goes, the file it found stays, and so does a file an output took.
+void TestTheProcessEnd(const fs::path& scratch, const char* self, const char* baseline) {
+  const auto left = [&](const std::string& how) {
+    const fs::path directory = scratch / ("left-" + how);
+    const std::string where = directory.string(), mode = "--leave-sinks=" + how;
+    const gchar* command[] = {self, baseline, mode.c_str(), where.c_str(), nullptr};
+    gchar* said = nullptr;
+    gint status = -1;
+    const gboolean ran = g_spawn_sync(
+        nullptr,
+        const_cast<gchar**>(command),
+        nullptr,
+        G_SPAWN_DEFAULT,
+        nullptr,
+        nullptr,
+        &said,
+        nullptr,
+        &status,
+        nullptr);
+    const std::string words = said ? said : "";
+    g_free(said);
+    // The process's last line: the archives' lines are said before it.
+    const std::string last = "left: " + how + ", both files stand\n";
+    Expect(
+        ran && status == 0 && words.size() >= last.size() && words.substr(words.size() - last.size()) == last,
+        "a process whose sinks are " + how + " ends with both files standing: " + words + "(status " +
+            std::to_string(status) + ")");
+    return directory;
+  };
+  const fs::path refused = left("refused");
+  Expect(
+      !fs::exists(refused / "program_8k_output-with-audio.mkv"),
+      "turned down by the audio's builder and ended with its sinks never destroyed, a process leaves no file "
+      "the launch made");
+  Expect(
+      fs::exists(refused / "program_4k_output-with-audio.mkv") &&
+          fs::file_size(refused / "program_4k_output-with-audio.mkv") == 0,
+      "and the file it found stays, empty");
+  const fs::path taken = left("taken");
+  Expect(
+      fs::exists(taken / "program_8k_output-with-audio.mkv") && fs::exists(taken / "program_4k_output-with-audio.mkv"),
+      "a file an output took stays where the process ends with its sinks never destroyed, and so does the one "
+      "the launch found");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1256,6 +1400,8 @@ int main(int argc, char** argv) {
   // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
   // test at once, with its words.
   g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
+  if (argc == 4 && std::string(argv[2]).rfind("--leave-sinks=", 0) == 0)
+    return LeaveSinks(std::string(argv[2]).substr(14), argv[3]);
   if (argc != 2) {
     std::cerr << "usage: ArchiveLaunchTest BASELINE" << std::endl;
     return 2;
@@ -1275,6 +1421,7 @@ int main(int argc, char** argv) {
   TestTheFirstPanorama(scratch);
   TestRefused(scratch);
   TestForgotten(scratch);
+  TestTheProcessEnd(scratch, argv[0], argv[1]);
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
