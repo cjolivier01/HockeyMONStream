@@ -3637,6 +3637,276 @@ def preview_case(cli, game, start, directory, case, streaming):
             process.stdin.close()
 
 
+STITCHED_PLAYBACK_CASES = ["stitched_playback_bounded", "stitched_playback_one", "stitched_playback_whole_periods",
+                           "stitched_playback_clip", "stitched_playback_source_end", "stitched_playback_quit",
+                           "stitched_playback_quit_split", "stitched_playback_sigint"]
+# What a stitched playback may leave changed in a game's saved state, whichever program plays: the two
+# journals touched, the inventory and the settings written again, and, on a copy's first launch, the
+# generation's identity bound to the copy's own files. Nothing else, and no artifact of the calibration.
+# The one application writes the settings again as the same document; the launcher changes them on a copy's
+# first launch (a rink mask's invalidation, the reference time, the spelling of empty maps).
+STITCHED_PLAYBACK_WRITES = (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", "manifest.json",
+                            "config.yaml", "stitching_generation_id")
+
+
+def saved_state(root, game):
+    """Every path of a game's saved state: a link's target, a directory's name, a file's size and time, and
+    the bytes of a file of at most 64 MiB (the settings, the projects, the maps, the seam, the mask; the
+    retained stills and the panorama are told by size and time)."""
+    state = root / game / "_hockeymon"
+    found = {}
+    for path in sorted(state.rglob("*")):
+        name = str(path.relative_to(state))
+        if path.is_symlink():
+            found[name] = ("link", os.readlink(path))
+        elif path.is_dir():
+            found[name] = ("directory",)
+        else:
+            status = path.lstat()
+            digest = hashlib.sha256()
+            if status.st_size <= 64 << 20:
+                with open(path, "rb") as stream:
+                    for block in iter(lambda: stream.read(1 << 22), b""):
+                        digest.update(block)
+            found[name] = ("file", status.st_size, status.st_mtime_ns, digest.hexdigest())
+    return found
+
+
+def stitched_playback(args, env, steps=(), patience=300):
+    """One stitched playback, read to its end. `steps` are (frames, act): once that many frame records have come,
+    `act(process)` is called, once, in the order given. Returns the exit code, every line with the time it was
+    read at, and the time each step was taken at. A run that outlives `patience` seconds is killed and fails."""
+    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, bufsize=1)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    began = time.monotonic()
+    log, taken, frames, pending = [], [], 0, list(steps)
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                assert time.monotonic() - began < patience, ("stitched playback", "no end", "".join(
+                    text for _, text in log)[-3000:])
+                continue
+            if line is None:
+                break
+            log.append((time.monotonic() - began, line))
+            frames += line.startswith("HSTREAM_AMD_FRAME ")
+            while pending and frames >= pending[0][0]:
+                taken.append(time.monotonic() - began)
+                pending.pop(0)[1](process)
+        code = process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+    return code, log, taken
+
+
+def stitched_playback_case(cli, game, start, directory, case, launcher=None, rate=None, line_end_after=2.0):
+    """Stitched playback of a saved game into the sink that discards: `--stitching-calibration-only
+    --enable-sinks=FAKE`, the launch the one application plays on AMD.
+
+    `cli` is the program under test: the AMD launcher, or the one application. For the one application
+    `launcher` is the launcher's program, and each launch is made by both on copies of the game: the pairs
+    and their times, the clip's reason, the status and the last record have to be the same. `rate` is the
+    pairs' rate where the game's chapters cannot be read for it (a stand-in's game). `line_end_after` is how
+    long a `q` waits for the end of its line in the case that sends the two apart.
+
+    Every launch is held to: status 0 and no error of the graph; frame records that count from nought with
+    no gap and one last record with their number; a first pair at or after the start and less than one period
+    after it; each pair one period after the one before; no claim left on the game; nothing changed in the
+    game's saved state but what a playback writes (STITCHED_PLAYBACK_WRITES), no artifact of the calibration
+    among it, and for the one application the settings the same document as before. A bounded run holds
+    ceil(length x rate) pairs.
+    """
+    application = launcher is not None
+    rate = recording_rate(game) if rate is None else rate
+    period = Fraction(10**9) / rate
+    limit = Fraction("0.251")
+    extra, steps, ends_itself, bounded = [], [], True, None
+    if case == "stitched_playback_bounded":
+        extra, bounded = ["-t=0.251"], limit
+    elif case == "stitched_playback_one":
+        extra, bounded = ["-t=0.001"], Fraction("0.001")
+    elif case == "stitched_playback_whole_periods":
+        # Three periods exactly, written with every digit the rate needs: a length that is a whole number of
+        # periods holds that many pairs and not one more.
+        bounded = 3 / rate
+        text = "%.9f" % float(bounded)
+        if Fraction(text) != bounded:
+            # The rate has no such decimal: the next nanosecond below three periods still holds three pairs.
+            text = str((Decimal(bounded.numerator * 10**9 // bounded.denominator) / 10**9).normalize())
+            bounded = Fraction(text)
+        extra = ["-t=" + text]
+    elif case == "stitched_playback_clip":
+        extra, bounded = ["--clip-end-time=" + str(Decimal(start) + Decimal("0.251"))], limit
+    elif case == "stitched_playback_source_end":
+        pass
+    elif case in ("stitched_playback_quit", "stitched_playback_quit_split", "stitched_playback_sigint"):
+        ends_itself = False
+    else:
+        raise AssertionError(("stitched playback", "no such case", case))
+
+    def say(process, text):
+        try:
+            process.stdin.write(text)
+            process.stdin.flush()
+        except (OSError, ValueError):
+            # The run has ended and closed its input: the case fails on what it printed.
+            pass
+
+    def quit(process):
+        say(process, "q\n")
+
+    def quit_without_its_line_end(process):
+        say(process, "q")
+        timer = threading.Timer(line_end_after, say, [process, "\n"])
+        timer.daemon = True
+        timer.start()
+
+    if case == "stitched_playback_quit":
+        steps = [(20, quit)]
+    elif case == "stitched_playback_quit_split":
+        steps = [(20, quit_without_its_line_end)]
+    elif case == "stitched_playback_sigint":
+        steps = [(20, lambda process: process.send_signal(signal.SIGINT))]
+
+    def records(log):
+        frames = [dict(word.split("=", 1) for word in line.split()[1:]) for _, line in log
+                  if line.startswith("HSTREAM_AMD_FRAME ")]
+        complete = [line.strip() for _, line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        reasons = [line.strip() for _, line in log if line.startswith("HSTREAM_CLIP_RESULT ")]
+        return ([(int(frame["sequence"]), int(frame["time-ns"])) for frame in frames], complete, reasons)
+
+    def launch(program, name, begin):
+        import yaml  # Only this case reads a saved game's settings as a document.
+        root = private_game(game, directory / (case + "-" + name))
+        settings = root / game / "_hockeymon" / "config.yaml"
+        document = yaml.safe_load(settings.read_text())
+        before = saved_state(root, game)
+        env = clean_environment()
+        env["HM_GAME_DIR"] = str(root)
+        args = [program, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                "--stitching-calibration-only", "--start-time=" + begin] + [
+                    word.replace(start, begin) if word.startswith("--clip-end-time=") else word for word in extra]
+        code, log, taken = stitched_playback(args, env, steps)
+        text = "".join(line for _, line in log)
+        after = saved_state(root, game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        return dict(code=code, log=log, text=text, taken=taken, changed=changed, root=root, begin=begin,
+                    records=records(log), same_settings=yaml.safe_load(settings.read_text()) == document)
+
+    begin = start
+    source_end = None
+    if case == "stitched_playback_source_end":
+        # The recording's synchronized end, from the launcher's first playback record of an unbounded run.
+        probe_root = private_game(game, directory / (case + "-end"))
+        env = clean_environment()
+        env["HM_GAME_DIR"] = str(probe_root)
+        code, log, reached = run_until(
+            [launcher or cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+             "--stitching-calibration-only", "--start-time=" + start],
+            lambda line: line.startswith("HSTREAM_PROGRESS processed_ns="), env=env)
+        assert reached, (case, "the recording's end", code, "".join(log)[-2000:])
+        record = next(line for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
+        total = int(next(word[9:] for word in record.split() if word.startswith("total_ns=")))
+        source_end = Decimal(start) + Decimal(total) / 10**9
+        begin = str(source_end - Decimal("0.4"))
+
+    def held(run, name):
+        frames, complete, reasons = run["records"]
+        tail = run["text"][-3000:]
+        # (1) The status, and no error of the graph.
+        assert run["code"] == 0, (case, name, run["code"], tail)
+        assert "ERROR from" not in run["text"] and "Internal data stream error" not in run["text"], (case, name, tail)
+        # (2) The frame records count from nought with no gap, and one last record has their number.
+        assert [sequence for sequence, _ in frames] == list(range(len(frames))), (case, name, frames[:5], tail)
+        assert complete == ["HSTREAM_AMD_COMPLETE frames=%d track-observations=0" % len(frames)], (
+            case, name, complete, len(frames), tail)
+        assert frames, (case, name, "no pair", tail)
+        times = [moment for _, moment in frames]
+        if ends_itself:
+            # (3) The first pair lies at or after the start and less than one period after it.
+            assert 0 <= times[0] - Fraction(run["begin"]) * 10**9 < period, (case, name, times[0], run["begin"])
+        # (4) Each pair is one period after the one before it.
+        for index, moment in enumerate(times):
+            assert abs(moment - (times[0] + index * period)) <= 1000, (case, name, index, moment, times[0], rate)
+        # (5) The game is not claimed any more.
+        assert not (run["root"] / game / "_hockeymon" / "game-operation.yaml").exists(), (case, name, "claimed")
+        # (6) A bounded run holds the pairs whose time from the first is less than its length.
+        if bounded is not None:
+            assert len(frames) == math.ceil(bounded * rate), (case, name, len(frames), bounded, rate)
+            covered = times[-1] - times[0]
+            assert covered < bounded * 10**9 <= covered + period + 1, (case, name, covered, bounded)
+        if case == "stitched_playback_clip":
+            assert reasons == ["HSTREAM_CLIP_RESULT reason=end-boundary"], (case, name, reasons)
+        else:
+            assert reasons == [], (case, name, reasons)
+        if case == "stitched_playback_source_end":
+            # The pairs from the first one fill the time to the recording's end, to a thousandth of a period.
+            fit = (Fraction(source_end) * 10**9 - times[0]) / period
+            assert abs(fit - len(frames)) <= Fraction(1, 1000), (case, name, len(frames), float(fit))
+        if not ends_itself:
+            assert len(frames) >= 20, (case, name, len(frames))
+        if case == "stitched_playback_quit_split":
+            # Nothing ends at the `q`: pairs keep coming until its line has ended, and the run ends after it.
+            asked = run["taken"][0]
+            between = [moment for moment, line in run["log"]
+                       if line.startswith("HSTREAM_AMD_FRAME ") and asked + 0.2 < moment < asked + line_end_after]
+            last = max(moment for moment, line in run["log"] if line.startswith("HSTREAM_AMD_FRAME "))
+            assert between, (case, name, "no pair between the q and its line's end", asked)
+            assert last >= asked + line_end_after - 0.5, (case, name, "ended before the line's end", last, asked)
+        # (7) The saved state: only what a playback writes, no artifact among it, and for the one
+        # application the settings as the same document.
+        artifacts = [path for path in run["changed"]
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (case, name, "an artifact of the calibration changed", artifacts)
+        strangers = [path for path in run["changed"] if path not in STITCHED_PLAYBACK_WRITES]
+        assert not strangers, (case, name, "changed in the game", strangers)
+        assert name != "one" or run["same_settings"], (case, name, "the settings are another document")
+        return frames, complete, reasons
+
+    run = launch(cli, "one" if application else "launcher", begin)
+    try:
+        mine = held(run, "one" if application else "launcher")
+        if application:
+            # What the application says of itself that the launcher does not.
+            assert "HSTREAM_PIPELINE_MODE mode=stitching-calibration-only" in run["text"], (
+                case, "no HSTREAM_PIPELINE_MODE record of the stage", run["text"][-2000:])
+            assert ("Bounded run: the cameras deliver %d pairs" % len(mine[0]) in run["text"]) == (
+                bounded is not None), (case, "the bounded run's line", bounded, run["text"][-2000:])
+            assert "HSTREAM_CALIBRATION " not in run["text"], (case, "a calibration's record", run["text"][-2000:])
+            reference = launch(launcher, "launcher", begin)
+            theirs = held(reference, "launcher")
+            if ends_itself:
+                # The same pairs at the same times, the same reason and the same last record.
+                assert mine == theirs, (case, "the one application against the launcher", mine[0][:3], theirs[0][:3],
+                                        len(mine[0]), len(theirs[0]), mine[1:], theirs[1:])
+            else:
+                # A run that is stopped holds the pairs that had come: the first is the same pair.
+                assert mine[0][0] == theirs[0][0], (case, mine[0][0], theirs[0][0])
+        print(json.dumps(dict(case=case, exit=run["code"], frames=len(mine[0]), changed=run["changed"])), flush=True)
+    except BaseException:
+        print(run["text"], file=sys.stderr)
+        raise
+
+
 def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
@@ -4006,7 +4276,14 @@ if __name__ == "__main__":
         # The opt-in binary's structural file names the stitched archive's scaling filter, and the standard
         # CLI's does not: a launch of the standard CLI has to.
         stitched_filter = [] if opt_in else ["--options=pipeline.sink5.interpolation-method=default"]
-        requested = [arg for arg in sys.argv[2:] if arg not in modes]
+        # --stitched-playback: the cases are the stitched playback's, into the sink that discards.
+        # --launcher=PATH: the CLI is the one application (hstream-cli-one), PATH the AMD launcher it is held
+        # to; the cases are the stitched playback's too, the launch the one application plays on AMD.
+        launcher = next((os.path.abspath(arg[11:]) for arg in sys.argv[2:] if arg.startswith("--launcher=")), None)
+        requested = [arg for arg in sys.argv[2:]
+                     if arg not in modes and arg != "--stitched-playback" and not arg.startswith("--launcher=")]
+        if (launcher or "--stitched-playback" in sys.argv[2:]) and not requested:
+            requested = list(STITCHED_PLAYBACK_CASES)
         if streaming and not requested:
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
@@ -4030,7 +4307,11 @@ if __name__ == "__main__":
             "archive_codecs", "scoreboard_readings", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
             "runner_variable", "scoreboard_select", "scoreboard_faults",
         ]:
-            if case == "runner_variable":
+            if case in STITCHED_PLAYBACK_CASES:
+                stitched_playback_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, launcher)
+            elif launcher:
+                raise SystemExit(f"{case}: the one application is held to the stitched playback's cases alone")
+            elif case == "runner_variable":
                 runner_variable_case(
                     os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in, by_game)
             elif case == "scoreboard_readings":
