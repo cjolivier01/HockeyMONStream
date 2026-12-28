@@ -932,6 +932,16 @@ void TheSinks() {
             "stage (create_sink_bin)\n",
         "an archive outside a stage: " + said);
     Expect(std::memcmp(&made, &none, sizeof made) == 0, "an archive outside a stage: the bin is as it was");
+    // Without a place for the bin no context is looked for: the sinks' own refusal, whatever the
+    // configuration holds.
+    said = Says("an archive without a place", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), nullptr, 0), "no bin for an archive without a place");
+    });
+    Expect(
+        said ==
+            "The sinks' bin could not be made: The sinks' bin was asked for without its configuration or its "
+            "place (create_sink_bin)\n",
+        "an archive without a place: " + said);
   }
   auto two = sinks;
   two[2] = two[1];
@@ -1440,6 +1450,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                     "what the one application does not play yet: AMD Program currently requires unrotated saved "
                     "output geometry"),
         "Program at a rotation is one the one application does not play yet: " + words);
+    // The rink map, on the same game (unit 26): the sink that discards has no output to draw it on, and its
+    // line goes on with the map as without; an archive's line goes on without the map, and with it is
+    // refused by name.
+    std::vector<std::string> mapped = program;
+    mapped.push_back("--options=output.rink-map.enable=true");
+    opened(mapped, "Program into the sink that discards, with the rink map");
+    const std::vector<std::string> archived{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE"};
+    opened(archived, "Program into two archives of a game that has its mask");
+    std::vector<std::string> mapped_archives = archived;
+    mapped_archives.push_back("--options=output.rink-map.enable=true");
+    std::optional<int> drawn;
+    const std::string map_words = Says("the rink map on an archive", [&] { drawn = Start(mapped_archives); });
+    Expect(
+        drawn && *drawn == 78 &&
+            map_words == Refusal("hm::application::StartUp", "the rink map on an archive (output.rink-map)"),
+        "the rink map on an archive is refused by name: " + map_words);
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
