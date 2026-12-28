@@ -1073,7 +1073,7 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
             log = play("FAKE", "20", [
                 (frames(4), asked),
                 (refusal + "scoreboard-reselect:", "@set-property playcropper0 scoreboard-position=upper-right"),
-                (refusal + "scoreboard-position:", "@quit"),
+                (refusal + "scoreboard-position:", "q"),
             ], quiet=45)
             assert not any(line.startswith("HSTREAM_HIGH_BIT_DEPTH ") for line in log), (
                 case, "the standard CLI played a game with saved corners on the shared graph")
@@ -1188,7 +1188,7 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
                 ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", "@set-preview-overlays 2 1 1 0"),
                 (answered % ("failed", 2, 1, 1, 0, unsupported), "@set-preview-overlays 3 0 0 1"),
                 (answered % ("failed", 3, 0, 0, 1, unsupported), "@set-preview-overlays 4 0 0 0"),
-                (answered % ("applied", 4, 0, 0, 0, ""), "@quit"),
+                (answered % ("applied", 4, 0, 0, 0, ""), "q"),
             ], ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
                 "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"], shown, patience=300, quiet=45)
             assert any(line.startswith("HSTREAM_HIGH_BIT_DEPTH mode=forced-on ") for line in log), (
@@ -1731,7 +1731,7 @@ def pause_and_resume(args, env=None):
                 state = "resumed"
             elif "HSTREAM_PROCESS_PAUSE status=prepared generation=10" in line and state == "asked again":
                 asked_at = frames
-                send("@process-resume 10\n@quit")
+                send("@process-resume 10\nq")
                 state = "ending"
         return process.wait(timeout=30), log, frames, state, asked_at
     finally:
@@ -2371,7 +2371,7 @@ def runtime_controls_case(cli, game, start, directory, case):
          lambda parsed: stale(parsed, "@inspect-pipeline 9 0 2")),
         (record("graph", 9, session=(0, 2)), lambda parsed: (properties % (10, 2)) + token(
             {node["name"]: node["path"] for node in parsed["nodes"]}["hmstitcher0"])),
-        (record("properties", 10, session=(0, 2)), lambda parsed: exposure(parsed, 0.2) and "@quit"),
+        (record("properties", 10, session=(0, 2)), lambda parsed: exposure(parsed, 0.2) and "q"),
     ]
     code, log, taken = dialogue(
         [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start, "-t=20",
@@ -2435,7 +2435,7 @@ def seek_camera_case(cli, game, start, directory, case):
         # A place six seconds past the recording's end, which is one second long from the first run's start: the recording has no sample there.
         (passed, None),
         (kept, None),
-        ("HSTREAM_SEEK status=ok generation=3 position_ns=", "@quit"),
+        ("HSTREAM_SEEK status=ok generation=3 position_ns=", "q"),
     ]
     try:
         shutil.copyfile(recorded, published)
@@ -2907,7 +2907,7 @@ def paced_audio_case(cli, game, start, directory, case):
             assert abs(at - place) < period / 4, (case, "the seek landed on another pair", seek, at, float(place))
             landed.append(at)
             drawn_first.append(drawn)
-        process.stdin.write("@quit\n")
+        process.stdin.write("q\n")
         process.stdin.flush()
         while True:
             try:
@@ -3342,7 +3342,7 @@ def preview_case(cli, game, start, directory, case, streaming):
         # With no channel shown, the one that was shown says that it is switched off, and then the request
         # is answered.
         (answer("program", "deactivated", 14), None),
-        (answer("none", "deactivated", 14), "@quit"),
+        (answer("none", "deactivated", 14), "q"),
     ]
     # The Rink layer's mask is the game's saved one. Each of the two previews says that it has it, once,
     # when it has put it on its device.
@@ -3419,7 +3419,7 @@ def preview_case(cli, game, start, directory, case, streaming):
         # A seek starts the preview's timeline again, and the selection is ready again once it has drawn.
         ("HSTREAM_SEEK status=ok generation=8 position_ns=", None),
         (ready % 3, "@set-preview-active none 9"),
-        (answer("none", "deactivated", 9), "@quit"),
+        (answer("none", "deactivated", 9), "q"),
     ]
     if paced and streaming:
         # The run starts on Stitched with its three layers, as the desktop starts one, and then takes the
@@ -3477,14 +3477,14 @@ def preview_case(cli, game, start, directory, case, streaming):
                  (answer("program", "deactivated", 2), None),
                  (answer("stitched", "activated", 2), None),
                  (drawn % "stitched", None),
-                 (shown % ("stitched", 2), "@quit")]
+                 (shown % ("stitched", 2), "q")]
     if dark:
         # No channel is shown at the start. After ten pairs Stitched is asked for, and the run is stopped
         # once Stitched has drawn.
         steps = [("HSTREAM_PREVIEW_RUNTIME status=ready channel=none generation=1", None),
                  (answer("none", "deactivated", 1), None)]
         steps += [("HSTREAM_AMD_FRAME ", None)] * 9 + [("HSTREAM_AMD_FRAME ", "@set-preview-active stitched 2")]
-        steps += [(answer("stitched", "activated", 2), None), (shown % ("stitched", 2), "@quit")]
+        steps += [(answer("stitched", "activated", 2), None), (shown % ("stitched", 2), "q")]
     # Commands the run finds waiting when it first looks for one, which is before its first pair.
     queued = []
     if plain:
@@ -3493,7 +3493,7 @@ def preview_case(cli, game, start, directory, case, streaming):
         # hid the window would clear those draws instead of drawing them.
         queued = ["@set-preview-active program 2", "@set-preview-active none 3"]
         steps = [(answer("program", "unavailable", 2), None), (answer("none", "unavailable", 3), None)]
-        steps += [("HSTREAM_AMD_FRAME ", None)] * 9 + [("HSTREAM_AMD_FRAME ", "@quit")]
+        steps += [("HSTREAM_AMD_FRAME ", None)] * 9 + [("HSTREAM_AMD_FRAME ", "q")]
     for command in queued:
         process.stdin.write(command + "\n")
     process.stdin.flush()
@@ -3758,7 +3758,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
             # A seek that an archive run refuses moves nothing, and the Stop queued behind it still comes
             # before the first pair.
             send("@seek 0 1")
-            send("@quit")
+            send("q")
         while time.monotonic() - started < 150:
             try:
                 line = lines.get(timeout=0.1)
@@ -3791,7 +3791,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                                         "@set-preview-overlays 4 1 0 0", "@process-pause 5"]:
                             send(command)
                     elif case == "quit_one":
-                        send("@quit")
+                        send("q")
                     elif case in ("desktop_quit", "clip_interrupted"):
                         send("q")
                     elif case == "sigint":
@@ -3812,7 +3812,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
             if "HSTREAM_PROCESS_PAUSE status=prepared generation=9" in line:
                 pause_acknowledged = True
                 if case == "paused_quit":
-                    send("@quit")
+                    send("q")
                 elif case == "paused_desktop_quit":
                     os.kill(process.pid, signal.SIGSTOP)
                     os.waitpid(process.pid, os.WUNTRACED)
@@ -3837,7 +3837,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 resumed_at = frames
             if case == "paused_long" and resumed_at is not None and frames >= resumed_at + 10:
                 # Ten more pairs after the long pause, then an ordinary stop.
-                send("@quit")
+                send("q")
                 resumed_at = None
                 pause_acknowledged = "resumed"
         code = process.wait(timeout=5)

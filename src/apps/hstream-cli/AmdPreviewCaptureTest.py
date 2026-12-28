@@ -128,7 +128,7 @@ class Run:
 
     def finish(self):
         """An ordinary stop, and the run's exit code."""
-        self.say("@quit")
+        self.say("q")
         try:
             while True:
                 line = self.lines.get(timeout=120)

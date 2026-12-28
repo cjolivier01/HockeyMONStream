@@ -119,7 +119,7 @@ def stitcher_rotation(cli, game, start, env):
 
     def rotation(parsed):
         read.update({entry["name"]: entry for entry in parsed["properties"]})
-        return "@quit"
+        return "q"
 
     steps = [(record("session", 0), "@inspect-pipeline 1 0 1"), (record("graph", 1), properties_of_stitcher),
              (record("properties", 2), rotation)]
