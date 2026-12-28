@@ -653,12 +653,15 @@ cc_binary(
 # application and AMD's sides, compiled with the capture's definition as configurator_guard is NVIDIA's
 # application compiled with it. It runs the configurator as a launch does and ends with its document
 # written, before a graph. Of the two AMD programs it alone takes a launch that is given the place
-# for the document: the start-up's side is compiled here with the definition that says so.
+# for the document: the start-up's side is compiled here with the definition that says so. It compiles
+# the sides itself, so it names their data itself: a stitching capture reaches model preparation, which
+# loads the graph's plugins from beside the program.
 cc_binary(
     name = "configurator_guard_one",
     testonly = True,
     srcs = HSTREAM_CLI_ONE_SRCS + HSTREAM_AMD_SIDES_SRCS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    data = HSTREAM_AMD_SIDES_DATA,
     linkopts = HSTREAM_CLI_LINKOPTS,
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
