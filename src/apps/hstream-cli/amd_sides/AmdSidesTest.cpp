@@ -36,6 +36,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
@@ -383,11 +384,6 @@ void StartupAndIdentity() {
           std::string(entry.arg_description) == "SECONDS|HH:MM:SS",
       "the time limit's entry is the launcher's");
 
-  Says("hm::application::TakeCommandByte", "commands from the launch's input", [] {
-    char byte = 'x';
-    return !TakeCommandByte(&byte) && byte == 'x';
-  });
-
   // The version: the application's, and what stands under it for AMD.
   std::string version;
   const std::string complaint = Said([] { PrintVersion(false); }, &version);
@@ -410,8 +406,14 @@ void StartupAndIdentity() {
   Returns("hm::application::DeviceName", "naming a device", [] { return DeviceName(0).status(); });
   Expect(EnginePath("a{gpu}b{gpu}", "X{gpu}") == "aX{gpu}bX{gpu}", "every {gpu} of a path, once");
   Expect(EnginePath("plain.engine", "X") == "plain.engine", "a path without one is the same file");
-  Says("hm::application::DeviceIsIntegrated", "asking whether its device is an integrated one", [] {
-    return !DeviceIsIntegrated();
+  // Whether the device is an integrated one is HIP's answer for the device this thread's work runs on
+  // where no launch is configured, and no where HIP has no device: nothing is said either way (unit 24).
+  Silent("hm::application::DeviceIsIntegrated", [] {
+    int device = -1;
+    hipDeviceProp_t properties{};
+    const bool integrated = hipGetDevice(&device) == hipSuccess &&
+        hipGetDeviceProperties(&properties, device) == hipSuccess && properties.integrated != 0;
+    Expect(DeviceIsIntegrated() == integrated, "the device's own answer");
   });
 }
 
@@ -445,10 +447,18 @@ void ModelsPreviewAndGraph() {
   });
   // The side reads nothing of the application it is handed: room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+  // A pipeline without a detector has none to check, and nothing is said of it (unit 24); one with a
+  // detector is refused.
+  Silent("hm::application::CheckDetectorDevice", [&] {
+    std::set<unsigned> seen;
+    Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "no detector, nothing to check");
+  });
+  app->config.primary_gie_config.enable = TRUE;
   Returns("hm::application::CheckDetectorDevice", "checking the detector on its device", [&] {
     std::set<unsigned> seen;
     return CheckDetectorDevice(*app, seen);
   });
+  app->config.primary_gie_config.enable = FALSE;
   // The low-memory profile keeps the detector in force, a bundled one as any other, and says nothing.
   Silent("LowMemoryDetectorFile", [&] {
     Expect(!LowMemoryDetectorFile(path, {}), "no file for a detector that is not bundled");
@@ -465,7 +475,8 @@ void ModelsPreviewAndGraph() {
   });
   std::free(app);
 
-  // The preview: an object in every launch, which does none of what it is asked.
+  // The preview: an object in every launch. A launch that named no window and has no sink that takes one
+  // gets nothing of it and hears nothing (unit 24); whatever else is asked of it is refused.
   std::map<std::string, guint64> windows;
   std::vector<guint64> source_windows;
   gint64 render_window = 0;
@@ -505,8 +516,19 @@ void ModelsPreviewAndGraph() {
       "the stage asked is the one the application is on");
   stage = 0;
   const std::vector<std::shared_ptr<HmApp>> contexts;
+  Silent("hm::application::Preview::Build", [&] {
+    Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+    Expect(channels.empty(), "and no channel");
+  });
+  // A window for a channel, or for a camera's older renderer, asks for a preview.
+  windows["program"] = 7;
   Returns(
       "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
+  windows.clear();
+  source_windows.push_back(9);
+  Returns(
+      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, true, false); });
+  source_windows.clear();
   Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
     bool release = false;
     return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
@@ -517,16 +539,21 @@ void ModelsPreviewAndGraph() {
   Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
     return preview->GiveRenderSinksWindow(contexts, 1) == 0;
   });
-  Returns("hm::application::Preview::OpenWindows", "opening the display for its windows", [&] {
-    return preview->OpenWindows(contexts);
-  });
-  Says("hm::application::Preview::MakeWindows", "making windows for its sinks", [&] {
+  // The windows of contexts that have no render sink: nothing to open, to make or to end. What a context
+  // with a render sink gets is amd_playing_sides_test's, which has contexts.
+  Silent(
+      "hm::application::Preview::OpenWindows", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
+  Silent("hm::application::Preview::MakeWindows", [&] {
     std::map<int, guintptr> made;
     preview->MakeWindows(contexts, 0, made, nullptr);
-    return made.empty();
+    Expect(made.empty(), "no window is made");
+  });
+  Silent("hm::application::Preview::EndWindows", [&] {
+    preview->EndWindows(0, nullptr);
+    preview->EndWindows(0, std::make_shared<std::set<guintptr>>());
   });
   Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
-    preview->EndWindows(0, nullptr);
+    preview->EndWindows(0, std::make_shared<std::set<guintptr>>(std::set<guintptr>{11}));
     return true;
   });
 

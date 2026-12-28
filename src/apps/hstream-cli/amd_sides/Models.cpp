@@ -9,6 +9,7 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
 // Whether a section of the pipeline is enabled, as the application's readers of an inference section take
@@ -155,7 +156,10 @@ absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::
   return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
 }
 
-absl::Status CheckDetectorDevice(const _AppCtx&, std::set<unsigned>&) {
+absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
+  // A pipeline without a detector has none to check (unit 24).
+  if (!app.config.primary_gie_config.enable)
+    return absl::OkStatus();
   return amd::Unsupported("hm::application::CheckDetectorDevice", "checking the detector on its device");
 }
 

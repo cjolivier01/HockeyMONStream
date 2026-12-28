@@ -65,6 +65,7 @@
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
+#include "src/apps/hstream-cli/InputPoll.h"
 #include "src/apps/hstream-cli/PipelineRuntimeEnvironment.h"
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
@@ -338,7 +339,29 @@ uint64_t hm::application::TimeLimitNanoseconds() {
   return time_limit_ns;
 }
 
-bool hm::application::TakeCommandByte(char*) {
-  amd::SayUnsupported("hm::application::TakeCommandByte", "commands from the launch's input");
-  return false;
+bool hm::application::TakeCommandByte(char* out) {
+  // On AMD a command is acted on when its line has ended, as the AMD launcher acts on one: a `q` is a
+  // stop once the newline after it has come, and not before. The bytes of a line are kept until then
+  // and handed on in order, the newline last. A line that is longer than any command is handed on as it
+  // stands: the application says of it what it says of a command that is too long.
+  // Asked on the application's main thread alone, by its input poll.
+  static constexpr size_t kLongestLine = 4096;
+  static std::string line, ended;
+  static size_t next = 0;
+  if (!out)
+    return false;
+  if (next >= ended.size()) {
+    ended.clear();
+    next = 0;
+    char byte = 0;
+    while (ended.empty() && hm::TakeReadyByte(STDIN_FILENO, &byte)) {
+      line.push_back(byte);
+      if (byte == '\n' || line.size() > kLongestLine)
+        ended.swap(line);
+    }
+    if (ended.empty())
+      return false;
+  }
+  *out = ended[next++];
+  return true;
 }

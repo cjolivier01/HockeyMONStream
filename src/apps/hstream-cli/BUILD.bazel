@@ -614,6 +614,7 @@ HSTREAM_AMD_SIDES_DEPS = [
     # What the sides that play need (unit 24): the stereo source element over the launcher's source
     # chain and reader, the frames a cut offset came from, a chapter's header, the launcher's check
     # of this build's two graph plugins, and the VA import mode.
+    "//src/libs/gpu:runtime",
     "//src/libs/gpu/vaapi:va_hip_frame",
     "//src/libs/media:cut_frame_offset",
     "//src/libs/media:mp4_video_track",

@@ -35,6 +35,7 @@
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
+#include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -623,6 +624,98 @@ void TheSinks() {
       "the run's records through the sinks' side: " + printed);
 }
 
+// The windows of a context that has a render sink are not made yet: opening the display for them is
+// refused, and making one is said.
+void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "windows", chapters);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  config.num_sink_sub_bins = 2;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_FAKE;
+  // A render sink that is off takes no window.
+  config.sink_bin_sub_bin_config[1].enable = FALSE;
+  config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_EGL;
+  Silent("the windows of a context whose sink discards", [&] {
+    Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
+    std::map<int, guintptr> made;
+    preview->MakeWindows(contexts, 0, made, nullptr);
+    preview->MakeWindows(contexts, 5, made, nullptr);
+    Expect(made.empty(), "no window is made");
+  });
+  for (const NvDsSinkType type : {NV_DS_SINK_RENDER_EGL, NV_DS_SINK_RENDER_DRM}) {
+    config.sink_bin_sub_bin_config[1].enable = TRUE;
+    config.sink_bin_sub_bin_config[1].type = type;
+    absl::Status opened;
+    Silent("opening the display for a render sink", [&] { opened = preview->OpenWindows(contexts); });
+    Expect(
+        absl::IsUnimplemented(opened) &&
+            std::string(opened.message()) + "\n" ==
+                Refusal("hm::application::Preview::OpenWindows", "opening the display for its windows"),
+        "a render sink's display is refused: " + opened.ToString());
+    std::map<int, guintptr> made;
+    const std::string said =
+        Says("a window for a render sink", [&] { preview->MakeWindows(contexts, 0, made, nullptr); });
+    Expect(
+        said == Refusal("hm::application::Preview::MakeWindows", "making windows for its sinks") && made.empty(),
+        "a render sink's window is said and not made: " + said);
+  }
+  // A sink past the configuration's count is not the configuration's.
+  config.num_sink_sub_bins = 1;
+  Silent("a render sink past the count", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
+}
+
+// A command is acted on when its line has ended: its bytes are handed on then, in order, the newline last.
+void TheCommandBytes() {
+  using hm::application::TakeCommandByte;
+  int ends[2];
+  if (pipe(ends) != 0) {
+    Expect(false, "a pipe for the launch's input");
+    return;
+  }
+  const int saved = dup(STDIN_FILENO);
+  dup2(ends[0], STDIN_FILENO);
+  const auto send = [&](const std::string& text) { (void)!write(ends[1], text.data(), text.size()); };
+  const auto taken = [] {
+    std::string bytes;
+    for (char byte = 0; TakeCommandByte(&byte);)
+      bytes.push_back(byte);
+    return bytes;
+  };
+  Silent("the launch's input", [&] {
+    Expect(taken().empty(), "no input, no byte");
+    Expect(!TakeCommandByte(nullptr), "no place for a byte takes none");
+    send("q");
+    Expect(taken().empty(), "a stop whose line has not ended is not handed on");
+    Expect(taken().empty(), "however often it is asked");
+    send("\n");
+    Expect(taken() == "q\n", "the line's end hands it on, the newline last");
+    Expect(taken().empty(), "once");
+    send("@seek 1 2\nq\n@partial");
+    char byte = 0;
+    Expect(TakeCommandByte(&byte) && byte == '@', "a byte at a time");
+    Expect(taken() == "seek 1 2\nq\n", "two lines that have ended, and not the third");
+    send(" command\r\n\n");
+    Expect(taken() == "@partial command\r\n\n", "the third when it ends, and an empty line");
+    // A line longer than any command is handed on as it stands.
+    send(std::string(5000, 'x'));
+    const std::string longest = taken();
+    Expect(longest == std::string(4097, 'x'), "a line too long for a command: " + std::to_string(longest.size()));
+    send("\n");
+    Expect(taken() == std::string(903, 'x') + "\n", "and the rest of it at its end");
+    // The end of the input with a line that has not ended: nothing is handed on.
+    send("q");
+    close(ends[1]);
+    Expect(taken().empty() && taken().empty(), "an unfinished line at the input's end is no command");
+  });
+  dup2(saved, STDIN_FILENO);
+  close(saved);
+  close(ends[0]);
+}
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 void TheConfiguratorsCut(const char* source) {
@@ -676,6 +769,8 @@ int main(int argc, char** argv) {
   WhatTheBuilderRefuses(games, chapters);
   TheSourcesMade(games, chapters);
   TheSinks();
+  TheWindowsOfARenderSink(games, chapters);
+  TheCommandBytes();
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
