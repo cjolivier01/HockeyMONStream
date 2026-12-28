@@ -857,6 +857,20 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# Two recordings of one game compared by their camera rectangles, to the bit: how the one application is
+# held to the AMD launcher (the script is run by hand on two telemetry databases). The test makes its
+# recordings with the repository's schema.
+py_test(
+    name = "amd_camera_rectangles_test",
+    size = "small",
+    srcs = ["amd_sides/CameraRectangles.py", "amd_sides/CameraRectanglesTest.py"],
+    data = ["//src/libs/recording:schema.sql"],
+    imports = ["amd_sides"],
+    main = "amd_sides/CameraRectanglesTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_binary(
     name = "hstream-cli-streaming",
     srcs = HSTREAM_AMD_CLI_SRCS,
