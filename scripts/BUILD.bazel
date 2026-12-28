@@ -177,6 +177,29 @@ py_test(
     main = "configurator_guard_test.py",
 )
 
+# docs/reference-run.md: the guard as a whole against a stand-in for either backend's capture program. The
+# guard gives each of its launches the reference run's empty user configuration, which it reads from beside
+# itself, so these cases have that file; the test above, which runs no launch, is as it was.
+py_test(
+    name = "configurator_guard_capture_test",
+    size = "small",
+    srcs = ["configurator_guard.py", "configurator_guard_capture_test.py"],
+    data = ["reference_run_user_config.yaml"],
+    imports = ["."],
+    main = "configurator_guard_capture_test.py",
+)
+
+# docs/reference-run.md: the comparison of the two backends' resolved documents and its table of named
+# differences, on made-up reports.
+py_test(
+    name = "configurator_documents_test",
+    size = "small",
+    srcs = ["configurator_documents.py", "configurator_documents_test.py"],
+    data = ["configurator_backend_differences.yaml"],
+    imports = ["."],
+    main = "configurator_documents_test.py",
+)
+
 # docs/session-comparison.md: a scripted session of the NVIDIA application, recorded and compared in a normal form.
 py_test(
     name = "session_comparison_test",
