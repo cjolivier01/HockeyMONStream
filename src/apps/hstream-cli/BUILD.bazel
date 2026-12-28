@@ -493,6 +493,142 @@ cc_binary(
     deps = HSTREAM_CLI_DEPS,
 )
 
+# The one application for AMD (docs/gpu-backend-one-application-plan.md, unit 22). It is the
+# application NVIDIA's hstream-cli is: the sources of HSTREAM_CLI_SRCS that are no side of a seam,
+# with no line changed, and deepstream_dsfieldmask.cpp through the common package's AMD library. In
+# the place of NVIDIA's sides it links AMD's, amd_sides/, a directory that no glob of a rule
+# which was here before takes: each of their functions answers what AMD says today or refuses by
+# name what the AMD application does not do yet. The program answers `--help` and `--version`
+# and starts nothing.
+# The ROCm build's hstream-cli is the AMD launcher until the cutover.
+
+# NVIDIA's sides among the application's sources, and the headers that are theirs alone.
+HSTREAM_CLI_NVIDIA_SIDES = [
+    "DeepStreamApplicationPreview.cpp",
+    "DeepStreamApplicationStartup.cpp",
+    "DeepStreamBackendIdentity.cpp",
+    "DeepStreamModelPreparation.cpp",
+    "DeepStreamPlayerFrameScan.cpp",
+    "DeepStreamSampleFeatures.cpp",
+    "Int8FrameSampler.cpp",
+    "Int8FrameSampler.h",
+    "TensorRtModelCache.cpp",
+    "TensorRtModelCache.h",
+    "WebPreviewRuntime.h",
+    "WebPreviewSession.cpp",
+    "WebPreviewSession.h",
+]
+
+HSTREAM_CLI_ONE_SRCS = [source for source in HSTREAM_CLI_SRCS if source not in HSTREAM_CLI_NVIDIA_SIDES]
+
+# What a ROCm build has for each dependency of the application that is NVIDIA's alone: the target
+# that publishes its header where the application's own sources include it, the batch layer for
+# the SDK, the common package's AMD library for its NVIDIA one, and nothing for the rest.
+HSTREAM_CLI_ONE_FOR_NVIDIA_ONLY = {
+    "//src/apps/int8-calib-builder:bf16_engine": ["//src/apps/int8-calib-builder:bf16_engine_headers"],
+    "//src/apps/apps-common:detector_preprocessing_check": [
+        "//src/apps/apps-common:detector_preprocessing_check_headers",
+    ],
+    "//src/apps/apps-common:web_preview_target": [],
+    "//src/apps/apps-common:preview_overlay_painter": [],
+    "//src/apps/apps-common:preview_overlay_scene": [],
+    "//src/libs/common:tensorrt_gpu_identity": ["//src/libs/common:tensorrt_gpu_identity_headers"],
+    "//src/apps/apps-common:deepstream_apps_common": [
+        "//src/apps/apps-common:deepstream_apps_common_amd",
+        "//src/apps/apps-common:application_sources",
+        "//src/apps/apps-common:deepstream_apps_bins",
+        "//src/apps/apps-common:deepstream_apps_model",
+        "//src/apps/apps-common:deepstream_apps_parsers",
+        "//src/apps/apps-common:factory_table",
+        "//src/apps/apps-common:gst_plugin_properties",
+        "//src/apps/apps-common:hm_gpu_preview_headers",
+        "//src/apps/apps-common:hstream_lossless_nvstreammux",
+        "//src/apps/apps-common:player_analytics_bin",
+        "//src/apps/apps-common:preview_transport_frames",
+        "//src/apps/apps-common:rink_mask_image",
+        "//src/apps/apps-common:uri_playlist_capture_pool_drain",
+        "//src/apps/apps-common:web_preview_observer",
+        "//src/apps/apps-common:webrtc_endpoint",
+        "//src/gst-plugins/gst-program-watch:program_watch_playout",
+        "//src/libs/camera",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/draw_display:rink_mini_map_options",
+        "//src/libs/media:camera_display_caps",
+        "//src/libs/program:rotation_controls",
+        "//src/libs/recording:telemetry_replay",
+        "//src/libs/stitching:calibration_failure",
+        "//src/libs/stitching:rink_segmentation",
+        "//src/libs/tracker_reid:tracker_reid",
+        "@com_google_absl//absl/status:status",
+        "@glib",
+        "@libsoup",
+    ],
+    "//src/apps/apps-common:encoder_dimensions": ["//src/apps/apps-common:encoder_dimensions_headers"],
+    "@deepstream//:deepstream_lib": ["//src/libs/dsbase:deepstream"],
+    "//toolchains/jetson:cuda_runtime": [],
+    "@local_cuda//:cuda": [],
+    ":deepstream_low_memory_detector": [],
+    ":deepstream_detection_benchmark": [],
+}
+
+# The application's dependencies in the application's order, each of NVIDIA's replaced where it
+# stands; a label is named once.
+HSTREAM_CLI_ONE_DEPS = {
+    label: None
+    for dep in HSTREAM_CLI_DEPS
+    for label in HSTREAM_CLI_ONE_FOR_NVIDIA_ONLY.get(dep, [dep])
+}.keys()
+
+HSTREAM_CLI_ONE_HDRS = [header for header in HSTREAM_CLI_ONE_SRCS if header.endswith(".h")]
+
+cc_library(
+    name = "amd_sides",
+    srcs = glob(
+        ["amd_sides/*.cpp"],
+        exclude = ["amd_sides/*Test.cpp"],
+    ) + ["amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = HSTREAM_CLI_ONE_DEPS,
+)
+
+cc_binary(
+    name = "hstream-cli-one",
+    srcs = HSTREAM_CLI_ONE_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
+# it says them and what it hands back.
+cc_test(
+    name = "amd_sides_test",
+    srcs = ["amd_sides/AmdSidesTest.cpp", "amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The built program, launched in trees of the test's own: the questions it answers, each of the
+# application's 58 options alone and with a question word, a question word as the value of each
+# option that takes one, the command lines the desktop sends, and that a launch refused at the
+# start-up leaves its game and everything else as it was. No GPU is needed.
+py_test(
+    name = "one_application_launch_test",
+    size = "medium",
+    srcs = ["amd_sides/OneApplicationLaunchTest.py"],
+    args = ["$(location :hstream-cli-one)"],
+    data = [":hstream-cli-one"],
+    main = "amd_sides/OneApplicationLaunchTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_binary(
     name = "hstream-cli-streaming",
     srcs = HSTREAM_AMD_CLI_SRCS,

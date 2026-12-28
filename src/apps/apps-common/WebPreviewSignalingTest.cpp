@@ -385,6 +385,86 @@ void offer_before_caps(SoupSession* session) {
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_object_unref(pipeline);
 }
+// A text handed to an endpoint's server goes to the client that is connected, whole and once, without waiting
+// for the frame reports' period; without a client it goes nowhere and is not kept for the next one; an
+// endpoint without a server, and one whose server has stopped, take none.
+void direct_text(SoupSession* session) {
+  auto* pipeline = gst_pipeline_new("direct-text-test");
+  auto* endpoint = hstream::webrtc_endpoint_create("endpoint", nullptr);
+  auto* other = hstream::webrtc_endpoint_create("other", nullptr);
+  check(endpoint && other && gst_bin_add(GST_BIN(pipeline), endpoint), "Could not create the direct-text endpoint");
+  gst_object_ref_sink(other);
+  auto* caps = gst_caps_from_string("application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000");
+  auto* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  check(input != nullptr, "Could not add the direct-text track");
+  gst_object_unref(input);
+  gst_caps_unref(caps);
+  const std::string text =
+      R"({"type":"playback-ack","version":1,"run":"signal-test","stage":0,"topology":"1","kind":"resume",)"
+      R"("requestId":"4503599627370495","generation":"3"})";
+  check(!send_webrtc_signaling_text(endpoint, text), "An endpoint without a server took a text");
+  check(!send_webrtc_signaling_text(nullptr, text), "No endpoint took a text");
+  NvDsSinkEncoderConfig config{};
+  config.webrtc_port = free_port();
+  check(start_webrtc_signaling_for_sink(endpoint, &config), "Direct-text signaling startup failed");
+  check(!send_webrtc_signaling_text(other, text), "Another endpoint's server took a text");
+  // Nobody is connected: the server takes it and sends it to nobody.
+  check(send_webrtc_signaling_text(endpoint, text), "A server without a client refused a text");
+  const auto count = [&](const Client& client) {
+    return std::count(client.messages.begin(), client.messages.end(), text);
+  };
+  {
+    // The client is to make the offer, so this side sends it nothing of its own.
+    Client client;
+    client.Connect(session, config.webrtc_port, "/ws?offer=browser");
+    pump([] { return false; }, 50);
+    check(count(client) == 0, "A text sent before a client connected was kept for it");
+    check(send_webrtc_signaling_text(endpoint, text), "A server with a client refused a text");
+    // Sent from the thread that runs the server's context, it has left when the call returns: one turn
+    // of the context delivers it, and no timer's period passes.
+    check(pump([&] { return count(client) == 1; }, 1000), "The connected client was not sent the text");
+    check(send_webrtc_signaling_text(endpoint, text), "A second text was refused");
+    check(pump([&] { return count(client) == 2; }, 1000), "A second text did not follow the first");
+    // From another thread, while this one owns the server's context, the other thread cannot take that
+    // context: its text is queued there and leaves at the context's next turn. A text this thread hands over
+    // meanwhile leaves at once, so the client has it first. A send made from the other thread itself would
+    // put that thread's text ahead.
+    const std::string queued =
+        R"({"type":"playback-ack","version":1,"run":"signal-test","stage":0,"topology":"1","kind":"resume",)"
+        R"("requestId":"4503599627370495","generation":"4"})";
+    const std::string direct =
+        R"({"type":"playback-ack","version":1,"run":"signal-test","stage":0,"topology":"1","kind":"resume",)"
+        R"("requestId":"4503599627370495","generation":"5"})";
+    check(g_main_context_acquire(g_main_context_default()), "The test's thread could not own the default context");
+    std::thread([&] {
+      check(send_webrtc_signaling_text(endpoint, queued), "Another thread's text was refused");
+    }).join();
+    check(send_webrtc_signaling_text(endpoint, direct), "The owning thread's text was refused");
+    g_main_context_release(g_main_context_default());
+    const auto arrival = [&](const std::string& value) {
+      return std::find(client.messages.begin(), client.messages.end(), value);
+    };
+    const auto both = [&] {
+      return arrival(queued) != client.messages.end() && arrival(direct) != client.messages.end();
+    };
+    check(pump(both, 1000), "A text from another thread was not sent");
+    check(arrival(direct) < arrival(queued), "Another thread's text did not wait for the context's next turn");
+  }
+  // The client left: the next text goes nowhere, and the next client is not sent it.
+  pump([] { return false; }, 50);
+  check(send_webrtc_signaling_text(endpoint, text), "A server whose client left refused a text");
+  Client next;
+  next.Connect(session, config.webrtc_port, "/ws?offer=browser");
+  pump([] { return false; }, 50);
+  check(count(next) == 0, "A text sent between two clients reached the second");
+  prepare_webrtc_sinks_for_stop(pipeline);
+  check(!send_webrtc_signaling_text(endpoint, text), "A stopped server took a text");
+  pump([] { return false; }, 50);
+  check(count(next) == 0, "A stopped server sent a text");
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  gst_object_unref(other);
+}
 std::string envelope(const char* type, std::uint64_t peer) {
   return std::string("{\"type\":\"") + type +
       "\",\"version\":1,\"run\":\"signal-test\",\"stage\":0,\"topology\":\"1\",\"peer\":\"" + std::to_string(peer) +
@@ -530,6 +610,7 @@ int main(int argc, char** argv) {
   g_free(temporary);
   negotiation_direction(session);
   offer_before_caps(session);
+  direct_text(session);
   soup_session_abort(session);
   g_object_unref(session);
   gst_element_set_state(pipeline, GST_STATE_NULL);

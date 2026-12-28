@@ -10,6 +10,7 @@
 #include <locale>
 #include <sstream>
 #include <string_view>
+#include <thread>
 
 #include <fcntl.h>
 #include <openssl/evp.h>
@@ -389,6 +390,23 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
     const std::filesystem::path& directory,
     const std::function<bool()>& cancelled) {
   return loadPlaybackRinkMap(directory, cancelled, nullptr);
+}
+
+absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMapWhenFree(
+    const std::filesystem::path& directory,
+    std::chrono::milliseconds patience,
+    const std::function<bool()>& cancelled) {
+  const auto give_up = std::chrono::steady_clock::now() + patience;
+  while (true) {
+    auto map = loadPlaybackRinkMap(directory, cancelled, nullptr);
+    // Every "unavailable" of the load is a lock that somebody else holds now: the game's admission, the game's
+    // configuration, the rink transactions or the calibration's artifacts. Each is asked for before the map is
+    // read, so asking again costs a few file calls.
+    if (map.ok() || !absl::IsUnavailable(map.status()) || (cancelled && cancelled()) ||
+        std::chrono::steady_clock::now() >= give_up)
+      return map;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
 }
 
 absl::Status InspectPlaybackRinkMap(
