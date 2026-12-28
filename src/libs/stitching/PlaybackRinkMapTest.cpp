@@ -123,17 +123,20 @@ class ComingAndGoing {
   std::thread thread_;
 };
 
-// By hand: HM_TEST_RINK_MAP_ASKING_PROBE=ROUND_TRIP_MS[,ASKINGS[,PATIENCE_MS]]. A playback's check against a
-// stand-in for the pipeline's look at the operation record, on a file system made slow. The look is made every
-// 0.4 s from start to start, or at once after one that took longer: three round trips, the shared admission asked
-// for without waiting and, where it is given, held for the next five, and two more. The check is the real one, with
-// the round trip added to each of its open, openat and flock calls. Printed for each asking: whether it was
+// By hand: HM_TEST_RINK_MAP_ASKING_PROBE=ROUND_TRIP_MS[,ASKINGS[,PATIENCE_MS[,CHECK_MS]]]. A playback's check
+// against a stand-in for the pipeline's look at the operation record, on a file system made slow. The look is made
+// every 0.4 s from start to start, or at once after one that took longer: four round trips, the shared admission
+// asked for without waiting and, where it is given, held for the next five, and two more. The check is the real
+// one, with CHECK_MS, or else the round trip, added to each of its open, openat and flock calls: those are not all
+// of its round trips, and a longer delay at them stands for the rest. Printed for each asking: whether it was
 // refused to the end, how long it took and how many of its calls were delayed.
 int AskingProbe(const std::string& spec) {
   namespace fs = std::filesystem;
   using Clock = std::chrono::steady_clock;
-  int trip_ms = 25, askings = 60, patience_ms = 2000;
-  std::sscanf(spec.c_str(), "%d,%d,%d", &trip_ms, &askings, &patience_ms);
+  int trip_ms = 25, askings = 60, patience_ms = 2000, check_ms = 0;
+  std::sscanf(spec.c_str(), "%d,%d,%d,%d", &trip_ms, &askings, &patience_ms, &check_ms);
+  if (check_ms <= 0)
+    check_ms = trip_ms;
   std::string pattern = (fs::temp_directory_path() / "hstream-rink-asking-probe-XXXXXX").string();
   const char* made = ::mkdtemp(pattern.data());
   if (!made)
@@ -175,7 +178,7 @@ int AskingProbe(const std::string& spec) {
   for (int asking = 0; asking < askings; ++asking) {
     std::this_thread::sleep_for(std::chrono::milliseconds(phase(random)));
     delayed_calls = 0;
-    made_delay_ms = trip_ms;
+    made_delay_ms = check_ms;
     const auto started = Clock::now();
     const auto answer = rink::LoadPlaybackRinkMapWhenFree(game, std::chrono::milliseconds(patience_ms));
     const double took = std::chrono::duration<double>(Clock::now() - started).count();
@@ -191,9 +194,9 @@ int AskingProbe(const std::string& spec) {
   stop = true;
   looker.join();
   const double span = std::chrono::duration<double>(Clock::now() - began).count();
-  std::cout << "HSTREAM_TEST_ASKING_PROBE round_trip_ms=" << trip_ms << " patience_ms=" << patience_ms
-            << " askings=" << askings << " refused_to_the_end=" << refused << " delayed_calls=" << fewest << ".."
-            << most << " looks=" << looks << " looks_refused=" << looks_refused
+  std::cout << "HSTREAM_TEST_ASKING_PROBE round_trip_ms=" << trip_ms << " check_ms=" << check_ms
+            << " patience_ms=" << patience_ms << " askings=" << askings << " refused_to_the_end=" << refused
+            << " delayed_calls=" << fewest << ".." << most << " looks=" << looks << " looks_refused=" << looks_refused
             << " longest_look_s=" << longest_look_us / 1e6
             << " admission_held_percent=" << 100.0 * (held_us / 1e6) / span << std::endl;
   std::error_code ignored;
