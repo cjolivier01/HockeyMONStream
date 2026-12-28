@@ -26,9 +26,9 @@ std::string The(ArchiveRoute route) {
     case ArchiveRoute::kProgramMobile:
       return "The mobile Program copy";
     case ArchiveRoute::kStitched:
-      return "The stitched archive";
+      break;
   }
-  return "The archive";
+  return "The stitched archive";
 }
 
 std::string Size(int64_t width, int64_t height) {
@@ -45,9 +45,9 @@ const char* ArchiveRouteName(ArchiveRoute route) {
     case ArchiveRoute::kProgramMobile:
       return "program-mobile";
     case ArchiveRoute::kStitched:
-      return "stitched";
+      break;
   }
-  return "";
+  return "stitched";
 }
 
 std::optional<ArchiveRoute> ArchiveRouteOf(NvDsSinkType type) {
@@ -178,12 +178,13 @@ absl::StatusOr<ArchiveSettings> ResolveArchiveSettings(
   uint64_t bits = 0;
   const hm::BitratePerPixel ratio{encoder.bitrate_per_pixel_numerator, encoder.bitrate_per_pixel_denominator};
   if (ratio.valid()) {
-    const auto scaled = hm::scale_bitrate(ratio, fitted->first, fitted->second);
-    if (!scaled || !*scaled)
+    // No bits where they pass what a number holds, and none where they round to nothing.
+    const uint64_t scaled = hm::scale_bitrate(ratio, fitted->first, fitted->second).value_or(0);
+    if (!scaled)
       return absl::InvalidArgumentError(
           the + "'s bitrate cannot be made of the cameras' bits a pixel (" + std::to_string(ratio.numerator) + "/" +
           std::to_string(ratio.denominator) + " over " + Size(fitted->first, fitted->second) + ")");
-    bits = std::min<uint64_t>(*scaled, G_MAXINT);
+    bits = std::min<uint64_t>(scaled, G_MAXINT);
   } else if (encoder.bitrate > 0) {
     bits = static_cast<uint64_t>(encoder.bitrate);
   } else {

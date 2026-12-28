@@ -8,14 +8,15 @@
 // sinks are destroyed (RunRecord.h). Such an instance takes no sound, so its audio's branches are made of
 // nothing.
 //
-// An instance with Program archives (the Program archive, the 4K copy, the mobile copy) has the archives'
-// bin (ArchiveLaunch.h, unit 26): each archive is one of the AMD launcher's outputs behind the bin, opened
-// at the run's first picture, and the instance's audio puts nothing into the graph: it says which
-// camera's recorded track the archives carry. The encoder the configurator asks for by name is the VA
-// H.264 encoder of the launch's device, and its sizes are read from the element (EncoderLimits.h).
+// An instance with archives (the Program archive, the 4K copy, the mobile copy, the stitched archive) has
+// the archives' bin (ArchiveLaunch.h, unit 26): each archive is one of the AMD launcher's outputs behind
+// the bin, opened at the run's first picture, or for the stitched archive at its first panorama, and the
+// instance's audio puts nothing into the graph: it says which camera's recorded track the archives carry.
+// The encoder the configurator asks for by name is the VA H.264 encoder of the launch's device, and its
+// sizes are read from the element (EncoderLimits.h).
 //
-// Every other sink, the stitched archive, the rink map on an archive, a sink bin behind a demux and a
-// browser's transports are refused by name. The mask's bin is made (unit 25).
+// Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
+// refused by name. The mask's bin is made (unit 25).
 // docs/gpu-backend-one-application-plan.md, units 22, 24, 25 and 26.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 

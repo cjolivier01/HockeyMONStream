@@ -92,15 +92,13 @@ class Sinks {
   // The first Program picture is here: the Program archives' outputs open before it goes on. Every
   // picture asks; all but the first find the outputs open.
   void AtProgramPicture() {
-    if (program_.load(std::memory_order_acquire) != kUnopened)
+    if (program_open_.load(std::memory_order_acquire))
       return;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       // Going down, or an output could not be opened: the run is over, and nothing more is opened for it.
-      if (stopped_ || failed_) {
-        program_.store(kClosed, std::memory_order_release);
+      if (stopped_ || failed_)
         return;
-      }
     }
     for (size_t at = 0; at < branches_.size(); ++at) {
       Branch& branch = branches_[at];
@@ -111,12 +109,11 @@ class Sinks {
         Fail(
             "An archive's output could not be opened: " +
             (output.ok() ? std::string("its opener made none") : std::string(output.status().message())));
-        program_.store(kClosed, std::memory_order_release);
         return;
       }
       Keep(&branch, std::move(*output));
     }
-    program_.store(kOpen, std::memory_order_release);
+    program_open_.store(true, std::memory_order_release);
   }
 
   // A serialized event came to the pad `stitched_sink` before any panorama. The pad has no target yet, so
@@ -129,9 +126,9 @@ class Sinks {
       std::lock_guard<std::mutex> lock(mutex_);
       if (stopped_ || failed_)
         return;
-      many = early_.size() >= kEarlyEvents;
-      if (!many)
-        early_.push_back(gst_event_ref(event));
+      // One too many is kept as well: the failure drops them all.
+      early_.push_back(gst_event_ref(event));
+      many = early_.size() > kEarlyEvents;
     }
     if (many)
       Fail(
@@ -219,12 +216,11 @@ class Sinks {
   }
 
   // The panorama's stream ended before a panorama came: nothing was opened and nothing ends behind the pad.
+  // Only a pad without its element asks, and an end said again changes nothing: the stream's end is out once.
   void EndedWithoutPanorama(size_t at) {
     bool all = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (branches_[at].output || branches_[at].ended)
-        return;
       branches_[at].ended = true;
       all = AllOut();
     }
@@ -239,11 +235,13 @@ class Sinks {
     std::string broken;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      size_t at = 0;
-      while (at < branches_.size() && (!branches_[at].end || GST_OBJECT_CAST(branches_[at].end) != source))
-        ++at;
-      if (at == branches_.size())
+      // A branch without an element yet has no end to say, whatever a message names.
+      const auto found = std::find_if(branches_.begin(), branches_.end(), [source](const Branch& branch) {
+        return branch.end && GST_OBJECT_CAST(branch.end) == source;
+      });
+      if (found == branches_.end())
         return false;
+      const size_t at = static_cast<size_t>(found - branches_.begin());
       if (branches_[at].ended || branches_[at].finishing) {
         // The branch's end said again. It goes on once: while the output is finished the message kept
         // back stands for it, and handed on now it would be this branch's end to the bin with the file
@@ -293,7 +291,8 @@ class Sinks {
       output->Cancel();
   }
 
-  // Gone down: the children have stopped. The threads end, then the outputs go.
+  // Gone down: the children have stopped. The threads end, then the outputs go: where this returns, outside
+  // the lock, because an output's destructor waits for its own thread.
   void Retire() {
     for (Branch& branch : branches_)
       if (branch.finisher.joinable())
@@ -302,11 +301,8 @@ class Sinks {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       for (Branch& branch : branches_)
-        if (branch.output)
-          outputs.push_back(std::move(branch.output));
+        outputs.push_back(std::move(branch.output));
     }
-    // Outside the lock: an output's destructor waits for its own thread.
-    outputs.clear();
     DropEarly();
   }
 
@@ -316,8 +312,6 @@ class Sinks {
   }
 
  private:
-  enum { kUnopened, kOpen, kClosed };
-
   // Whether every branch's end has gone on, in a run nothing failed in: the stream's end is out, and is
   // said once. With the lock held.
   bool AllOut() {
@@ -374,12 +368,12 @@ class Sinks {
   void Finish(size_t at) {
     Branch& branch = branches_[at];
     const absl::Status whole = branch.output->Finish();
+    // The end kept back for this thread: there since before the thread could take the lock.
     GstMessage* held = nullptr;
     bool forward = false, all = false, say = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      held = branch.held;
-      branch.held = nullptr;
+      held = std::exchange(branch.held, nullptr);
       if (stopped_) {
         // The pipeline is going down without this end: nobody waits for it.
       } else if (whole.ok()) {
@@ -401,8 +395,7 @@ class Sinks {
       const std::string broken = "An archive is not whole: " + std::string(whole.message());
       GST_ELEMENT_ERROR(bin_, RESOURCE, WRITE, ("%s", broken.c_str()), (nullptr));
     }
-    if (held)
-      gst_message_unref(held);
+    gst_message_unref(held);
   }
 
   // Every sink of `element` changes state without waiting for a picture.
@@ -443,7 +436,7 @@ class Sinks {
   static constexpr size_t kEarlyEvents = 64;
   std::vector<GstEvent*> early_;
   // What every Program picture asks first: whether the Program outputs are open.
-  std::atomic<int> program_{kUnopened};
+  std::atomic<bool> program_open_{false};
   std::mutex pairs_mutex_;
   uint64_t pairs_ = 0;
 };
@@ -556,20 +549,17 @@ void FreeAt(gpointer data) {
   delete static_cast<At*>(data);
 }
 
-// An element in `parent`, or nothing where it could not be made or added.
+// An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
+// up, itself, the new element it does not take.
 GstElement* Add(GstElement* parent, GstElement* element) {
-  if (element && !gst_bin_add(GST_BIN(parent), element)) {
-    gst_object_unref(gst_object_ref_sink(element));
-    return nullptr;
-  }
-  return element;
+  return element && gst_bin_add(GST_BIN(parent), element) ? element : nullptr;
 }
 
-bool Ghost(GstElement* bin, GstElement* inner) {
-  GstPad* pad = gst_element_get_static_pad(inner, "sink");
-  const bool added = pad && gst_element_add_pad(bin, gst_ghost_pad_new("sink", pad));
-  if (pad)
-    gst_object_unref(pad);
+// The bin's pad `sink`, which is its queue's.
+bool Ghost(GstElement* bin, GstElement* queue) {
+  GstPad* pad = gst_element_get_static_pad(queue, "sink");
+  const bool added = gst_element_add_pad(bin, gst_ghost_pad_new("sink", pad));
+  gst_object_unref(pad);
   return added;
 }
 
@@ -652,8 +642,7 @@ absl::Status MakeArchiveSinks(
     const guint place = program[at];
     GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
     // The sink's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
-    if (handoff)
-      g_object_set(G_OBJECT(handoff), "sync", configs[place].sync != 0, nullptr);
+    g_object_set(G_OBJECT(handoff), "sync", configs[place].sync != 0, nullptr);
     const Made branch = MakeBranch(parent, tee, place, handoff);
     made = branch.bin != nullptr;
     if (!made)
@@ -665,9 +654,7 @@ absl::Status MakeArchiveSinks(
   // no archive of this source has: every picture is still said, so that a pair is out when it has been
   // dropped here and the stitched archive has taken its panorama.
   if (made && program.empty()) {
-    guint place = 0;
-    while (place < MAX_SINK_BINS && static_cast<int>(place) == stitched)
-      ++place;
+    const guint place = stitched == 0 ? 1 : 0;
     GstElement* discard = gst_element_factory_make(NVDS_ELEM_SINK_FAKESINK, nullptr);
     if (discard)
       g_object_set(
@@ -685,26 +672,24 @@ absl::Status MakeArchiveSinks(
   // The stitched archive's pad, without a target until the first panorama brings its element.
   if (made && stitched >= 0) {
     GstPad* pad = gst_ghost_pad_new_no_target(kStitchedPad, GST_PAD_SINK);
-    made = pad && gst_element_add_pad(parent, pad);
-    if (made) {
-      const size_t at = sinks->Add(Branch{BranchKind::kStitched, static_cast<guint>(stitched), nullptr, nullptr});
-      gst_pad_add_probe(
-          pad,
-          GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
-          AtStitchedPad,
-          new At{sinks, at},
-          FreeAt);
-    }
+    gst_element_add_pad(parent, pad);
+    const size_t at = sinks->Add(Branch{BranchKind::kStitched, static_cast<guint>(stitched), nullptr, nullptr});
+    gst_pad_add_probe(
+        pad,
+        GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+        AtStitchedPad,
+        new At{sinks, at},
+        FreeAt);
   }
   if (!made) {
     gst_object_unref(gst_object_ref_sink(parent));
     return absl::InternalError("Could not make the sinks' bin for the archives");
   }
-  if (!program.empty()) {
-    GstPad* entry = gst_element_get_static_pad(parent, "sink");
-    gst_pad_add_probe(entry, GST_PAD_PROBE_TYPE_BUFFER, AtEntry, sinks, nullptr);
-    gst_object_unref(entry);
-  }
+  // Every Program picture asks at the entry whether the Program archives' outputs are open: without a
+  // Program archive the first finds none to open.
+  GstPad* entry = gst_element_get_static_pad(parent, "sink");
+  gst_pad_add_probe(entry, GST_PAD_PROBE_TYPE_BUFFER, AtEntry, sinks, nullptr);
+  gst_object_unref(entry);
   sinks->Set(std::move(outputs));
 
   bin->bin = parent;

@@ -63,7 +63,7 @@ absl::StatusOr<ArchiveLaunch> ReadArchiveLaunch(const YAML::Node& document);
 // What the instance asks of the run and of the launcher's outputs. The application's are TheArchiveRun();
 // a test hands its own.
 struct ArchiveRun {
-  // RunRecord.h's, each asked at the first picture.
+  // RunRecord.h's, each asked at the first picture. The sinks are not made for a run without one of them.
   std::function<std::optional<run::FirstPair>()> first;
   std::function<std::optional<run::Positions>()> positioned;
   std::function<std::optional<run::Recordings>()> recording;

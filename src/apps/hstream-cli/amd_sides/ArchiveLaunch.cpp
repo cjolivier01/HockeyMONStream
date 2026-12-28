@@ -24,8 +24,9 @@ struct Waiting {
   // own are made of `sink` at the first panorama.
   ArchiveSettings settings;
   ArchiveFile file;
-  // The stitched archive's sink, as the application parsed it. Its file's name is `settings.path`.
-  std::optional<NvDsSinkSubBinConfig> sink;
+  // The archive's sink, as the application parsed it: the stitched archive's settings are made of it. Its
+  // file's name is `settings.path`.
+  NvDsSinkSubBinConfig sink;
 };
 
 // What is kept of one instance's archives. The bin's openers hold it as well, so it lasts as long as
@@ -43,33 +44,33 @@ struct Instance {
 std::mutex instances_mutex;
 std::map<const NvDsSinkBin*, std::shared_ptr<Instance>> instances;
 
-// A launch that is turned down leaves nothing: a file this call made goes again, one it found stays.
-void Undo(std::map<guint, Waiting>* opened) {
-  for (auto& [place, archive] : *opened)
+// A launch that is turned down leaves nothing: a file this call made goes again, one it found stays. The
+// files close where the caller lets go of them.
+void Undo(const std::map<guint, Waiting>& opened) {
+  for (const auto& [place, archive] : opened)
     if (archive.file.created()) {
       std::error_code ignored;
       std::filesystem::remove(archive.file.path(), ignored);
     }
-  opened->clear();
 }
 
 // The recorded track the instance's archives carry: the camera's chapters, and where its track stands at
 // the pair clock's zero.
+// A route is given only where the launch's bounds for the sound stand (RouteLaunchAudio).
 absl::StatusOr<ArchiveSound> Sound(const Instance& instance, const AudioRoute& route) {
-  if (!instance.launch.audio.ok())
-    return instance.launch.audio.status();
-  const auto recording = instance.run.recording ? instance.run.recording() : std::nullopt;
+  const auto recording = instance.run.recording();
   if (!recording || recording->chapters[route.camera].empty())
     return absl::FailedPreconditionError(
         "The run's record has no recording of camera " + std::to_string(route.camera) +
         ", whose sound the archives carry");
-  // The frames the camera was started ahead by, at its own rate; none where the launch gave no offsets.
-  const auto positions = instance.run.positioned ? instance.run.positioned() : std::nullopt;
-  if (positions && positions->audio_source < 2 && positions->audio_source != route.camera)
+  // The frames the camera was started ahead by, at its own rate. A launch that gave no positions started
+  // no camera ahead, and for no camera's sound.
+  const run::Positions positions = instance.run.positioned().value_or(run::Positions{0, {0.0, 0.0}, 2});
+  if (positions.audio_source < 2 && positions.audio_source != route.camera)
     return absl::FailedPreconditionError(
         "The audio block names camera " + std::to_string(route.camera) + " and the sources were started for camera " +
-        std::to_string(positions->audio_source) + "'s sound");
-  const double frames = positions ? positions->frame_offsets[route.camera] : 0.0;
+        std::to_string(positions.audio_source) + "'s sound");
+  const double frames = positions.frame_offsets[route.camera];
   const auto [rate_n, rate_d] = recording->rates[route.camera];
   const auto offset = AudioSourceOffset(frames, rate_n, rate_d);
   if (!offset.ok())
@@ -86,7 +87,7 @@ struct Opening {
 };
 
 absl::StatusOr<Opening> Begin(Instance& instance, guint place) {
-  const auto first = instance.run.first ? instance.run.first() : std::nullopt;
+  const auto first = instance.run.first();
   if (!first)
     return absl::FailedPreconditionError("The run's first pair is not known at its first picture");
   // An archive is encoded in the cameras' colorimetry, which is one: the AMD launcher's rule and words.
@@ -99,11 +100,9 @@ absl::StatusOr<Opening> Begin(Instance& instance, guint place) {
   {
     std::lock_guard<std::mutex> lock(instance.mutex);
     route = instance.route;
-    const auto found = instance.waiting.find(place);
-    if (found != instance.waiting.end()) {
-      archive.emplace(std::move(found->second));
-      instance.waiting.erase(found);
-    }
+    auto waited = instance.waiting.extract(place);
+    if (!waited.empty())
+      archive.emplace(std::move(waited.mapped()));
   }
   if (!archive)
     return absl::InternalError("No archive waits for the sink at place " + std::to_string(place));
@@ -142,9 +141,10 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitched(
     guint place,
     const GstCaps* caps,
     ArchivePictureTaken taken) {
+  // The caps are the ones the panorama's pad has: there, and fixed.
   GstVideoInfo panorama;
   gst_video_info_init(&panorama);
-  if (!caps || !gst_caps_is_fixed(caps) || !gst_video_info_from_caps(&panorama, caps))
+  if (!gst_video_info_from_caps(&panorama, caps))
     return absl::InvalidArgumentError("The stitched archive was given a panorama whose caps are no picture's");
   // The archive is ten-bit HEVC and takes the stitcher's ten-bit panorama, which is blue first: an
   // eight-bit one would be encoded without the precision its stream claims.
@@ -157,10 +157,9 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitched(
   auto opening = Begin(instance, place);
   if (!opening.ok())
     return opening.status();
-  if (!opening->archive.sink)
-    return absl::InternalError("The archive at place " + std::to_string(place) + " is not the stitched one");
-  // The archive's own settings, of the panorama as it is.
-  NvDsSinkSubBinConfig sink = *opening->archive.sink;
+  // The archive's own settings, of the panorama as it is. Its file is the one that was opened for it: the
+  // sink's own name for it is the application's to change meanwhile.
+  NvDsSinkSubBinConfig sink = opening->archive.sink;
   const std::string path = opening->archive.settings.path.string();
   sink.encoder_config.output_file_path = const_cast<gchar*>(path.c_str());
   const ArchiveSource source{
@@ -232,7 +231,7 @@ absl::Status MakeLaunchArchiveSinks(
     ArchiveRun run) {
   if (!configs || !bin)
     return absl::InvalidArgumentError("The archive sinks were asked for without their configuration or their place");
-  if (!run.open_program || !run.first)
+  if (!run.open_program || !run.first || !run.positioned || !run.recording)
     return absl::InvalidArgumentError("The archive sinks were asked for without the run they open their outputs from");
   // Every archive's settings first: nothing is opened for a configuration that is refused. The stitched
   // archive's are tried with Program's picture in the panorama's place: what they refuse of any picture
@@ -266,13 +265,12 @@ absl::Status MakeLaunchArchiveSinks(
   for (auto& [place, settings, stitched] : archives) {
     auto file = ArchiveFile::Open(settings.path);
     if (!file.ok()) {
-      Undo(&opened);
+      Undo(opened);
       return file.status();
     }
     if (!stitched)
       records.push_back(ArchiveRecord(settings));
-    opened.emplace(
-        place, Waiting{std::move(settings), std::move(*file), stitched ? std::optional(configs[place]) : std::nullopt});
+    opened.emplace(place, Waiting{std::move(settings), std::move(*file), configs[place]});
   }
 
   ArchiveSinksOutputs outputs;
@@ -293,7 +291,7 @@ absl::Status MakeLaunchArchiveSinks(
   };
   const absl::Status made = MakeArchiveSinks(count, configs, bin, index, std::move(outputs));
   if (!made.ok()) {
-    Undo(&opened);
+    Undo(opened);
     return made;
   }
   {
@@ -338,13 +336,11 @@ void ForgetLaunchArchiveSinks() {
     forgotten.swap(instances);
   }
   for (auto& [sinks, instance] : forgotten) {
+    // Closed as they are, where this map goes: a run that ended before its first picture wrote nothing
+    // into them.
     std::map<guint, Waiting> waiting;
-    {
-      std::lock_guard<std::mutex> lock(instance->mutex);
-      waiting.swap(instance->waiting);
-    }
-    // Closed as they are: a run that ended before its first picture wrote nothing into them.
-    waiting.clear();
+    std::lock_guard<std::mutex> lock(instance->mutex);
+    waiting.swap(instance->waiting);
   }
 }
 

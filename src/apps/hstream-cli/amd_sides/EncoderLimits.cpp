@@ -14,19 +14,16 @@ using Caps = std::unique_ptr<GstCaps, decltype(&gst_caps_unref)>;
 
 // A size's bounds from a caps field: a range of step 1, or one number.
 bool Bounds(const GstStructure* structure, const char* field, guint* low, guint* high) {
+  // A field that is not there is no value, which holds neither kind.
   const GValue* value = gst_structure_get_value(structure, field);
-  if (!value)
-    return false;
   int minimum = 0, maximum = 0;
   if (GST_VALUE_HOLDS_INT_RANGE(value) && gst_value_get_int_range_step(value) == 1) {
     minimum = gst_value_get_int_range_min(value);
     maximum = gst_value_get_int_range_max(value);
   } else if (G_VALUE_HOLDS_INT(value)) {
     minimum = maximum = g_value_get_int(value);
-  } else {
-    return false;
   }
-  // A range's end is above its start: GStreamer makes no other.
+  // Neither kind leaves no size. A range's end is above its start: GStreamer makes no other.
   if (minimum < 1)
     return false;
   *low = static_cast<guint>(minimum);
@@ -64,15 +61,20 @@ std::optional<hm::EncoderDimensionLimits> EncoderSizes(GstElement* encoder, bool
       gst_caps_unref);
   gst_caps_set_features(filter.get(), 0, gst_caps_features_new("memory:DMABuf", nullptr));
   const Caps taken(gst_pad_query_caps(pad.get(), filter.get()), gst_caps_unref);
+  // Of the structures that state a size, the one whose largest picture has the most pixels; of equals, the first.
   std::optional<hm::EncoderDimensionLimits> largest;
+  guint64 most = 0;
   for (guint at = 0; at < gst_caps_get_size(taken.get()); ++at) {
     hm::EncoderDimensionLimits sizes;
     const GstStructure* structure = gst_caps_get_structure(taken.get(), at);
     if (!Bounds(structure, "width", &sizes.min_width, &sizes.max_width) ||
         !Bounds(structure, "height", &sizes.min_height, &sizes.max_height))
       continue;
-    if (!largest || guint64{sizes.max_width} * sizes.max_height > guint64{largest->max_width} * largest->max_height)
+    const guint64 pixels = guint64{sizes.max_width} * sizes.max_height;
+    if (pixels > most) {
       largest = sizes;
+      most = pixels;
+    }
   }
   return largest;
 }
