@@ -336,6 +336,36 @@ void TestALeaveWaits() {
   Expect(run.Process(false).ok(), "the resume after the party left");
 }
 
+// What a party's functions hold goes when the party leaves, once the pause's own lock is given back:
+// letting it go can ask the pause again, as an element's last reference does on its way.
+void TestWhatAPartyHeld() {
+  struct Held {
+    RunPause* run;
+    bool* gone;
+    bool* paused;
+    ~Held() {
+      *paused = run->Paused();
+      *gone = true;
+    }
+  };
+  RunPause run;
+  bool gone = false, paused = true;
+  std::shared_ptr<Held> held(new Held{&run, &gone, &paused});
+  RunPause::Party party;
+  party.rank = Rank::kOutput;
+  party.pause = [held]() -> absl::StatusOr<bool> { return true; };
+  party.resume = [held] { return absl::OkStatus(); };
+  held.reset();
+  const uint64_t number = run.Join(std::move(party));
+  party = {};
+  Expect(!gone, "what a party holds is kept while it is joined");
+  run.Leave(number + 1);
+  Expect(!gone, "and while another number leaves");
+  run.Leave(number);
+  Expect(gone, "what a party held goes as it leaves");
+  Expect(!paused, "and can ask the pause as it goes: the pause's lock is given back by then");
+}
+
 void TestTheRunsOwn() {
   RunPause& run = RunPause::OfTheRun();
   Expect(&run == &RunPause::OfTheRun(), "the process has one");
@@ -358,6 +388,7 @@ int main() {
   TestAStop();
   TestJoiningAndLeaving();
   TestALeaveWaits();
+  TestWhatAPartyHeld();
   TestTheRunsOwn();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
