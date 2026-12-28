@@ -598,6 +598,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
+    "amd_sides/DetectorRequest.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -783,6 +784,21 @@ cc_test(
         "//src/libs/program:va_stereo_source_element",
         "//src/libs/stitching:homography_maps",
     ],
+)
+
+# The detector, the field mask and the tracker for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 25). Their sources are sides like the others, taken by the glob above; each has a test of its own here.
+
+# What a launch's detector is made from, read from the document's section and from the application's parse
+# of it: what each reading takes, passes over and refuses, and that the two give one request. No GPU.
+cc_test(
+    name = "amd_detector_request_test",
+    size = "small",
+    srcs = ["amd_sides/DetectorRequestTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 cc_binary(
