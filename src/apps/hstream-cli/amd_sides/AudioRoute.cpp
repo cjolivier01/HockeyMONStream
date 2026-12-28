@@ -29,11 +29,11 @@ absl::StatusOr<int64_t> Bound(const YAML::Node& document, const std::string& key
   }
   if (!node.IsScalar())
     return absl::InvalidArgumentError("Missing audio bound: " + path);
+  // A scalar that is no whole number reads as zero, which no bound is.
   int64_t number = 0;
   try {
     number = node.as<int64_t>();
   } catch (const YAML::Exception&) {
-    return absl::InvalidArgumentError("Audio bound is outside its supported range: " + path);
   }
   if (number <= 0 || number > maximum)
     return absl::InvalidArgumentError("Audio bound is outside its supported range: " + path);
