@@ -1,0 +1,195 @@
+#include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
+
+#include <atomic>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <limits>
+#include <optional>
+#include <string>
+
+#include <gstnvdsmeta.h>
+
+#include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
+#include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "src/apps/hstream-cli/amd_sides/Refusal.h"
+
+namespace hm::application::amd {
+namespace {
+namespace fs = std::filesystem;
+
+constexpr char kMaskBuilder[] = "create_dsfieldmask_bin";
+constexpr char kTrackerBuilder[] = "create_tracking_bin";
+// The name a tracker's count of the objects it has passed on is kept under, on the tracker.
+constexpr char kTrackObservations[] = "hstream-amd-track-observations";
+// How a refusal of the AMD application's begins (Refusal.h).
+constexpr char kRefusal[] = "The AMD application does not yet support ";
+
+absl::Status NothingHanded() {
+  return absl::InvalidArgumentError("no configuration or no bin was handed to the builder");
+}
+
+// A new bin named `bin_name` that holds `element` alone, under `element_name`, and shows the element's
+// pads `sink` and `src` as its own. The caller's reference to `element`, floating or not, is used up
+// either way: the bin holds the element, or the reference is let go.
+absl::StatusOr<GstElement*> BinAround(GstElement* element, const char* bin_name, const char* element_name) {
+  if (g_object_is_floating(element))
+    gst_object_ref_sink(element);
+  GstElement* bin = gst_bin_new(bin_name);
+  absl::Status built;
+  if (!gst_object_set_name(GST_OBJECT(element), element_name) || !gst_bin_add(GST_BIN(bin), element))
+    built = absl::InternalError(std::string("Cannot put ") + element_name + " into " + bin_name);
+  for (const char* name : {"sink", "src"}) {
+    if (!built.ok())
+      break;
+    GstPad* pad = gst_element_get_static_pad(element, name);
+    if (!pad || !gst_element_add_pad(bin, gst_ghost_pad_new(name, pad)))
+      built = absl::InternalError(std::string(element_name) + " has no pad " + name + " for " + bin_name + " to show");
+    if (pad)
+      gst_object_unref(pad);
+  }
+  gst_object_unref(element);
+  if (!built.ok()) {
+    gst_object_unref(bin);
+    return built;
+  }
+  return bin;
+}
+
+// One of the mask's two ratios, as the number NVIDIA's element is given for the property: its text read
+// as a double and narrowed.
+absl::StatusOr<float> Ratio(const hm::gst::PluginProperty& property) {
+  const char* text = property.value.c_str();
+  char* end = nullptr;
+  errno = 0;
+  const double value = std::strtod(text, &end);
+  if (property.value.empty() || end != text + property.value.size() || errno == ERANGE || !std::isfinite(value) ||
+      std::abs(value) > std::numeric_limits<float>::max())
+    return absl::InvalidArgumentError(
+        "pipeline.ds-fieldmask.properties." + property.name + " is not a finite number: " + property.value);
+  return static_cast<float>(value);
+}
+
+// Counts the objects on each buffer that leaves a tracker.
+GstPadProbeReturn CountTracks(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  guint64 objects = 0;
+  if (NvDsBatchMeta* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info)))
+    for (GList* frame = batch->frame_meta_list; frame; frame = frame->next)
+      objects += static_cast<NvDsFrameMeta*>(frame->data)->num_obj_meta;
+  static_cast<std::atomic<guint64>*>(data)->fetch_add(objects, std::memory_order_relaxed);
+  return GST_PAD_PROBE_OK;
+}
+} // namespace
+
+absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& make, NvDsPrimaryGieBin* bin) {
+  if (!config || !bin)
+    return NothingHanded();
+  const auto request = DetectorRequestOfConfig(*config);
+  if (!request.ok())
+    return request.status();
+  const auto detector = DetectorFor(*request, make);
+  if (!detector.ok())
+    return detector.status();
+  const auto around = BinAround(*detector, "primary_gie_bin", "primary_gie");
+  if (!around.ok())
+    return around.status();
+  *bin = NvDsPrimaryGieBin{};
+  bin->bin = *around;
+  bin->primary_gie = *detector;
+  return absl::OkStatus();
+}
+
+absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
+  if (!config || !bin)
+    return NothingHanded();
+  std::optional<float> raise, lower;
+  for (const hm::gst::PluginProperty& property : config->plugin_properties) {
+    if (property.name == "require-existing-mask")
+      continue;
+    std::optional<float>* ratio = property.name == "raise-bbox-center-by-height-ratio" ? &raise
+        : property.name == "lower-bbox-bottom-by-height-ratio"                         ? &lower
+                                                                                       : nullptr;
+    if (!ratio)
+      return Unsupported(kMaskBuilder, ("the field mask's property " + property.name).c_str());
+    const auto read = Ratio(property);
+    if (!read.ok())
+      return read.status();
+    *ratio = *read;
+  }
+  if (!raise)
+    return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio is not set");
+  if (!lower)
+    return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.lower-bbox-bottom-by-height-ratio is not set");
+  const fs::path mask(config->detection_mask_file);
+  if (mask.empty())
+    return absl::InvalidArgumentError("pipeline.ds-fieldmask.detection-mask names no rink mask");
+  const fs::path game = mask.parent_path().parent_path();
+  if (game.empty() || hm::game_storage::StatePath(game, "rink_mask_0.png") != mask)
+    return absl::InvalidArgumentError(
+        "pipeline.ds-fieldmask.detection-mask is not a game's saved rink mask: " + mask.string());
+  const auto reader = hm::program::CreateSavedFieldMask(game, *raise, *lower);
+  if (!reader.ok())
+    return reader.status();
+  const auto around = BinAround(*reader, "dsfieldmask_bin", "dsfieldmask0");
+  if (!around.ok())
+    return around.status();
+  *bin = NvDsDsFieldMaskBin{};
+  bin->bin = *around;
+  bin->elem_dsfieldmask = *reader;
+  return absl::OkStatus();
+}
+
+absl::Status BuildTrackerBin(
+    const NvDsTrackerConfig* config,
+    const hm::tracking::TrackerConfig& tuning,
+    int component,
+    NvDsTrackerBin* bin) {
+  if (!config || !bin)
+    return NothingHanded();
+  if (config->reid_enable)
+    return Unsupported(kTrackerBuilder, "appearance reassociation (reid-enable)");
+  if (config->input_tensor_meta)
+    return Unsupported(kTrackerBuilder, "a tracker that is handed its input as a tensor (input-tensor-meta)");
+  if (config->sub_batches && *config->sub_batches)
+    return Unsupported(kTrackerBuilder, "tracking in sub-batches (sub-batches)");
+  const auto tracker = hm::program::CreatePanoramaTracker(tuning, component);
+  if (!tracker.ok())
+    return tracker.status();
+  auto* observed = new std::atomic<guint64>(0);
+  g_object_set_data_full(G_OBJECT(*tracker), kTrackObservations, observed, [](gpointer data) {
+    delete static_cast<std::atomic<guint64>*>(data);
+  });
+  GstPad* out = gst_element_get_static_pad(*tracker, "src");
+  gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, CountTracks, observed, nullptr);
+  gst_object_unref(out);
+  const auto around = BinAround(*tracker, "tracking_bin", "tracking_tracker");
+  if (!around.ok())
+    return around.status();
+  *bin = NvDsTrackerBin{};
+  bin->bin = *around;
+  bin->tracker = *tracker;
+  return absl::OkStatus();
+}
+
+guint64 TrackObservations(const NvDsTrackerBin& bin) {
+  const gpointer observed = bin.tracker ? g_object_get_data(G_OBJECT(bin.tracker), kTrackObservations) : nullptr;
+  return observed ? static_cast<std::atomic<guint64>*>(observed)->load(std::memory_order_relaxed) : 0;
+}
+
+gboolean Built(const char* function, const char* what, const absl::Status& status) {
+  if (status.ok())
+    return TRUE;
+  const std::string words(status.message());
+  const bool refusal = absl::IsUnimplemented(status) && words.rfind(kRefusal, 0) == 0;
+  const std::string line = (refusal ? words
+                                    : std::string("The AMD application could not make ") + what + " (" + function +
+                                    "): " + status.ToString()) +
+      "\n";
+  std::fputs(line.c_str(), stderr);
+  return FALSE;
+}
+
+} // namespace hm::application::amd

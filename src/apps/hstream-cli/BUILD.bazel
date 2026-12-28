@@ -600,6 +600,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "AmdCleanStitching.inc",
     "amd_sides/DetectorRequest.h",
     "amd_sides/PreparedDetector.h",
+    "amd_sides/ProgramBins.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -615,6 +616,8 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/stitching:game_config",
     "//src/libs/stitching:live_stitching_generation",
     "//src/gst-plugins/gst-hminfer:hminfer",
+    "//src/gst-plugins/gst-fieldmask:saved_field_mask",
+    "//src/gst-plugins/gst-hmtracker:hmtracker",
 ] + [
     # What the sides that play need (unit 24): the stereo source element over the launcher's source
     # chain and reader, the frames a cut offset came from, a chapter's header, the launcher's check
@@ -814,6 +817,24 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The three bins without a device: how each is made, what each builder refuses or cannot make, and what
+# the mask's and the tracker's do in a graph behind a stand-in for the detector. The game is the test's
+# own, made as the saved-mask reader's test makes one.
+cc_test(
+    name = "amd_program_bins_test",
+    size = "small",
+    srcs = ["amd_sides/ProgramBinsTest.cpp", "amd_sides/ProgramBinsTestGraph.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = ["-ltiff"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/detection:panorama_detection_meta",
+    ] + HSTREAM_CLI_ONE_DEPS,
 )
 
 cc_binary(
