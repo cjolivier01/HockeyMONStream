@@ -419,6 +419,41 @@ Its frozen finalizer run ID owns the existing manifest, runtime directory and
 publication transaction. Supervisor arguments, including the reserved signaling
 port and private preview run ID, pass through to the CLI unchanged. The bridge
 reads `work/game/runs/<native-id>/pipeline.log` while the finalizer owns stdout.
+The finalizer looks at that log every twentieth of a second while its job runs
+and synchronizes it when it has grown. The bridge can be on another NFS
+client, and what the pipeline writes is on the file server only once something
+has made the compute host write the file out; left to the runtime worker's
+storage pass, that came a second and more later. The size it compares is the
+one the compute host holds (`statx` with `AT_STATX_DONT_SYNC`): the pipeline
+writes through that host, so that is the size written, and no question goes
+to the file server for it. A log that has not grown is left alone because of
+local disks, where every synchronization flushes the device's cache (a median
+4.7 ms a call for an unchanged file on an ext4 disk at that cadence, 0.008 ms
+on NFS). A log that grows is still synchronized at each such look there. The
+pipeline's own writes stay buffered.
+
+Measured on two hosts. In a Program session with twelve Pauses and Resumes an
+acknowledgment was readable on the service host a median 41 ms after the
+pipeline printed it and 64 ms at the longest; with a finalizer that
+synchronizes nothing, in the same arrangement, 0.68 s and 1.05 s, the log
+then coming with the runtime worker's storage passes. A Pause's
+acknowledgment was readable a median 0.76 s after its click and a Resume's
+0.91 s, against 1.15 s and 1.10 s. In a traced session the finalizer made 20
+looks a second and, from the first picture to Stop, 0.9 synchronizations a
+second, none without a write before it, 0.03 s of them in 97 s; a write to
+the log cost the pipeline 0.01 ms. With the built finalizer and a stand-in
+for the pipeline that printed ten lines a second, and no worker beside it, a
+line was readable on the other computer a median 36 ms after it was printed
+and 0.25 s at the longest of six hundred (one look that came late served
+three lines); with the finalizer that synchronizes nothing, only when the job
+ended.
+
+Opened with `O_DSYNC`, as the worker opens a task's log, the log reached the
+other computer within milliseconds, but every write then waited on the thread
+that printed it, and a pipeline prints from its main thread: the 512 writes
+of a Program session with twelve Pauses and Resumes took that thread 2.1 s
+over NFS, up to 95 ms each, and 1 to 60 s when they were made again on a
+local disk that other programs were writing to.
 Stop asks whether to publish partial video/telemetry. The default and Escape
 cancel publication; only an explicit Publish choice drains completed files into
 exact native receipts. Qt sends cancellation for internal Stop/restart too, and
@@ -733,6 +768,52 @@ including inherited null values. Its result returns `source_generation`,
 identity receipts. `desired_generation` describes the source dimensions with
 the requested rotation; startup owns publication of the actual output geometry
 and regenerated downstream artifacts.
+
+This operation goes on refusing every `stitched_output_pending_*` key of the
+game it stages ("Saved rotation cannot adopt a pending live authorization"),
+and with them `stitched_output_pending_scoreboard_polygon_invalidated`, the
+record that a rotation during Play retired saved scoreboard corners, which
+`calibration-controls-stage` admits (below). It decides whether the rotation
+changed by the saved output's rotation, while the launch plays the angle in its
+config. A game that holds the record is a turned one: its saved output is of
+the turned rotation, and its config still has the angle from before the turn. A
+request for the turned angle would be taken as unchanged, nothing would be
+written, and the launch would play the old angle. Only a launch without
+controls staging reaches this operation.
+
+`calibration-controls-stage`, which the web runs for a launch that reuses a
+calibration it names, asks `refuse_pending_stitched_output_key`
+(`LiveStitchingGeneration.*`) about each `rink` key of the game it stages. A
+live rotation's authorization belongs to the process that wrote it, and each of
+its seven keys is refused by name: `stitched_output_pending_generation`,
+`stitched_output_pending_authorization_id`, `stitched_output_pending_owner_process`,
+the three `stitched_output_pending_previous_*` keys of the same names and
+`stitched_output_pending_completed_scoreboard_polygon`. The publication of the
+turned output's rink mask removes exactly those seven and leaves the record of
+the retired corners. No process owns that record and the game is complete with
+it, so the controls staging admits it. What becomes of it depends on the
+rotation the launch asks for, because the staging compares the launch's
+controls with those of the calibration's own run, which never held the live
+turn:
+
+- A launch that asks for the turned rotation, as the page does that the stopped
+  run left, is a changed rotation. The staging retires the output and the
+  record with it before the run, although the saved output is already of that
+  rotation, and the run makes the rink mask again.
+- A launch that asks for the saved rotation, as a page loaded again does,
+  changes nothing for the staging: its receipt says that nothing is pending,
+  and the turned output and the record stay in the staged copy. The launcher
+  then drops the saved rink mask and the record in the run ("Dropping the saved
+  rink mask: it is of another rotation of the stitched output than this
+  launch's", `Configurator::invalidate_rotation_dependent_cache_if_needed`),
+  makes the mask of its own output and restarts playback.
+
+Either way the scoreboard corners are asked for again, as the desktop's next
+Play asks. While the controls staging refused every key with that prefix, every
+later launch of a recording whose scoreboard corners a rotation during Play had
+retired ended with "Calibration staging cannot adopt a pending live
+authorization". Any other `stitched_output_pending_*` key is refused as unknown
+until it is named with the authorization or beside that record.
 
 `calibration-clean` (`calibration-clean-v1`) runs the desktop Clean Stitching
 policy in a private successor. Its payload contains the exact `config_sha256`
@@ -1126,8 +1207,41 @@ outcomes, applicability, category, stage, configuration, reported cause,
 explanation, action, six recent diagnostics, rejection counts and rendered text.
 
 The helper rejects linked/nonregular/replaced inputs, incomplete logs, logs above
-16 MiB, ordinary lines above 64 KiB, protocol records above 4 KiB, and more than
-32 configuration generations. The supervisor additionally bounds runtime and
+16 MiB, protocol records above 4 KiB, and more than 32 configuration
+generations. A line above 64 KiB that is no protocol record and holds no NUL is
+passed over, by the session the desktop window gives the same output to
+(`failure::Session::Record`): it is neither a record nor evidence, and the log
+is diagnosed as it is without that line. Such a line is compared with the two
+records' prefixes and searched for a NUL; it is not copied, parsed or kept. The
+pipeline answers its operator on the output the analysis reads, and those
+answers can be such lines: the reply to a graph read, which the browser page
+and the desktop's Pipeline tab ask for by themselves in every session, is one
+line. In a web run it is 76,461 bytes for a Program pipeline with a preview
+peer (53,796 without the peer, 26,779 for a calibration stage), and it grows
+with the pipeline; the reply of a desktop launch's own pipeline was not
+measured. No line the analysis acts on is that long. Until December 28, 2026
+the helper refused the whole log for such a line, so a Program run that failed
+once its graph had been read had no diagnosis, and the service, which keeps a
+solved calibration on the verdict, kept none; a window whose session was given
+such a line had no verdict for the rest of the launch.
+
+The session still refuses, for good, a NUL in a line of any length and a
+record's prefix on a line above the record's bound, whatever the line's length.
+The line it refuses is copied before it is judged, also when it is above
+64 KiB; after a refusal a line above 64 KiB is neither copied nor read. What
+the helper makes of a refused line is its rule for any log without a verdict,
+whatever the line's length: for a launch that is not stated to have had a
+calibration to make the operation fails, with a receipt that says so and no
+result; for one that had, the log is read to its end and answered without a
+verdict. Two logs are therefore answered that the helper's own length check
+refused whole. One is the log of a launch that had a calibration to make, in
+which a line the session refuses is also above 64 KiB: where its solve
+completed the answer says so, with no context, and the service asks its
+completion validator on that answer, as it does when the refused line is
+short. The other is a log with a line of exactly 65,536 bytes that ends with a
+carriage return and a line feed: the helper's check counted the return, the
+session does not, and the line is read.
+The supervisor additionally bounds runtime and
 output, verifies the exact deployed helper and receipt, and proves helper
 retirement. Helper failure preserves the original failure; uncertain retirement
 retains recovery ownership. The service commits a redacted diagnosis, including

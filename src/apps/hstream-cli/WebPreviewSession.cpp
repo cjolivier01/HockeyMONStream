@@ -732,6 +732,13 @@ void WebPreviewSession::FinishProcessPause() {
   target_->FinishPause(state == GST_STATE_PAUSED);
 }
 
+void WebPreviewSession::AcknowledgeResume(uint64_t request, uint64_t generation) {
+  // Signaling is retired for a source seek and after Stop: nobody is connected then.
+  if (stopped_ || !target_ || !signaling_)
+    return;
+  send_webrtc_signaling_text(target_->endpoint(), WebPreviewPlaybackAck(routes_.session(), request, generation));
+}
+
 std::optional<PacketFrame> WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
   const auto& channel = routes_.selected_channel();
   if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))

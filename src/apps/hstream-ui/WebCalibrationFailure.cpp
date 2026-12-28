@@ -11,6 +11,7 @@
 #include <cmath>
 #include <regex>
 #include <stdexcept>
+#include <string_view>
 
 namespace hm::web {
 namespace {
@@ -150,11 +151,13 @@ QJsonObject DiagnoseCalibrationFailure(const Request& request, const std::functi
     qsizetype end = bytes.indexOf('\n', start);
     if (end < 0)
       end = bytes.size();
-    require(end - start <= qsizetype(failure::kMaximumLineBytes), "Diagnostic line exceeds its bound");
+    // The session says what a line is, here as in the desktop window. It passes over a line longer than
+    // failure::kMaximumLineBytes that is no record, which the reply to a graph read is for a Program pipeline
+    // with a preview peer, so no log is refused here for the length of a line, and no line is copied to ask.
     // A rejected record leaves the invocation without a verdict. A launch that had a calibration to make is
     // read to its end all the same, as the desktop reads it: the session keeps the later lines as evidence
     // no context explains.
-    const auto status = session.Record(std::string(bytes.constData() + start, std::size_t(end - start)));
+    const auto status = session.Record(std::string_view(bytes.constData() + start, std::size_t(end - start)));
     require(status.ok() || calibration_pending, "Native failure context or evidence is invalid");
     start = end + 1;
   }

@@ -1341,6 +1341,80 @@ The version-1 optional metadata protocol is:
   and `observation: "video-frame-callback"`. The browser must first match
   `requestVideoFrameCallback` RTP metadata to a signaled packetized identity.
   `ontrack`, `playing`, or a successful credit acknowledgment are insufficient.
+- Server `playback-ack`: exactly `type`, `version`, `run`, `stage`, `topology`,
+  `kind`, `requestId` and `generation`, the last two as decimal strings. `kind`
+  is `resume`, the one kind there is. It is sent only for a command that asked
+  for it: see the acknowledgment of a Resume below.
+
+**The acknowledgment of a Resume.** `@process-resume N` may name the request
+that asked for it: `@process-resume N R`, R a decimal of at most twenty digits
+that is not zero. `hstream-cli` then tells the browser that is connected to
+the signaling socket, once the paused pipelines play again and before it
+prints `HSTREAM_PROCESS_PAUSE status=resumed generation=N`:
+
+    {"type":"playback-ack","version":1,"run":"…","stage":0,"topology":"…",
+     "kind":"resume","requestId":"R","generation":"N"}
+
+with the session its frame reports name. It is the acknowledgment the printed
+line is, by a shorter way. The line reaches a page through the run's log, its
+supervisor and a status read. In the sessions of HockeyMONWeb's
+`docs/qt-web-parity.md` (December 26), with every part on one host, the page
+started its media element 52 to 203 ms after the line was printed, and the
+new peer's first frame had its callback before that in 23 Resumes of 24. With
+the supervisor on another host than the sender, in that document's fourteen
+Resumes of the same day, the line was readable on the supervisor's host within
+10 ms of being printed; by the medians the state a page reads had it 5.2 s
+later and the page read it 5.6 s later. The 1.4 s between the click and the
+print there is the command's way to native, which this message does not
+shorten. Those fourteen ran before the two changes that shortened the
+supervisor's calls to the worker and the worker's storage pass, both merged
+on December 27 before this message was added. With them, in the two sessions
+of the description of https://github.com/cjolivier01/HockeyMONWeb/pull/290,
+the line was readable 407 and 390 ms after the click and the first picture
+came 1.76 and 1.46 s after it at the medians, against 7.6 s in the fourteen:
+about 1.1 to 1.4 s lay between the readable line and the picture, on a page
+that still waited for a graph after the acknowledgment, where the fourteen
+have 6.2 s. So the message can pass by about a second of a Resume there at
+most, and what today's page waits there has not been measured. No session of
+the message has run on two hosts. A page keeps a frame covered until it has
+the acknowledgment. The message goes out from the thread that took the
+command, on the signaling context, at once and outside the frame reports'
+batches (`hm::webrtc::Send`, through `BrowserSession::AcknowledgeResume`);
+nothing waits for it.
+
+- Whatever prints the resumed line for a command that named R sends the
+  message, the repeated resume of a generation included. A resume that is
+  stale or fails prints no such line and sends nothing.
+- With no client connected, during a source seek and after `Stop` nothing is
+  sent. A text handed over from another thread than the one that runs the
+  signaling context goes to whoever is connected when that context next runs;
+  the application sends from the thread that runs it.
+- A pause names nobody (`@process-pause N R` is refused as it always was), the
+  desktop sends the one-token forms, and the lines are printed as before.
+- A reader that does not know the type may end the socket on it, as the web
+  service's gateway from before this message does. So it is never sent
+  unasked, and a controller names R only where the adapter lists
+  `preview-playback-ack-v1` (`hstream-web-job --capabilities`). Nothing
+  requires that feature: a controller that does not name R, and a sender that
+  does not list it, go on as before, so either side can be deployed first.
+- The adapter is built for the NVIDIA backend alone. The Program runner of the
+  other backend (`ProgramRuntimeControl`) has no browser session; it takes
+  `@process-resume N` as before, refuses a second token, and is sent none.
+- There is no kind for a pause or for a seek. The web service confirms a
+  Pause by a graph it asks for, and reads from `HSTREAM_PREVIEW_SEEK` that a
+  seek's new pipeline plays: a seek is completed only once it does.
+
+Held by `browser_session_application_test` (what a command asks of the
+session and when, the malformed and the stale forms), `web_preview_options_test`
+(the message's text) and `web_preview_signaling_test` (a connected client is
+sent a text whole and once, at once from the context's thread and at the
+context's next turn from another: a text another thread hands over while the
+test's thread owns the context arrives after one that the owning thread
+sends next; a server without a client, another endpoint and a stopped server
+send nothing). `browser_session_test` calls a session
+that has no signaling yet and one that is stopped: both take the call. That
+neither sends is the signaling test's, since a session has no server then,
+and the application does not call a session while its pipelines are rebuilt.
 
 Outstanding batches share the transport monitor's `web_preview.pending_events`
 budget. Each batch reserves its full `events_per_batch` capacity even when it

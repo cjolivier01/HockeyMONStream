@@ -7,9 +7,11 @@
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -17,6 +19,34 @@
 
 namespace fs = std::filesystem;
 namespace pub = hm::publication;
+// This program's own fdatasync, in front of the C library's, so that a test can tell when the finalizer
+// synchronized a job's log. While HSTREAM_TEST_LOG_SYNCED names a file, every synchronization of a file named
+// pipeline.log adds a line to that file with ".calls" after its name, and a successful one then leaves in the
+// file itself the size that log had when the call began: everything up to that size is synchronized.
+extern "C" int fdatasync(int descriptor) {
+  struct stat before {};
+  const bool sized = ::fstat(descriptor, &before) == 0;
+  const int result = static_cast<int>(::syscall(SYS_fdatasync, descriptor));
+  const char* marker = std::getenv("HSTREAM_TEST_LOG_SYNCED");
+  if (marker && *marker && sized) {
+    char link[64];
+    char path[4096];
+    std::snprintf(link, sizeof(link), "/proc/self/fd/%d", descriptor);
+    const ssize_t length = ::readlink(link, path, sizeof(path) - 1);
+    if (length > 0) {
+      path[length] = '\0';
+      if (fs::path(path).filename() == "pipeline.log") {
+        std::ofstream(std::string(marker) + ".calls", std::ios::app) << before.st_size << std::endl;
+        if (result == 0) {
+          const std::string next = std::string(marker) + ".next";
+          std::ofstream(next) << before.st_size << std::endl;
+          ::rename(next.c_str(), marker);
+        }
+      }
+    }
+  }
+  return result;
+}
 void require(bool value, const std::string& message) {
   if (!value)
     throw std::runtime_error(message);
@@ -109,6 +139,39 @@ int main(int argc, char** argv) {
         require(fs::is_symlink(pub::EnvironmentWorkingDirectory() / "pipeline.log"), "compute scratch exposes the log");
         std::cout << "HSTREAM_TEST_PIPELINE stdout" << std::endl;
         std::cerr << "HSTREAM_TEST_PIPELINE stderr" << std::endl;
+      }
+      if (mode == "--synchronized-log") {
+        // One line, and the pipeline goes on running. The finalizer puts that line on the disk or the file server
+        // meanwhile: it does not wait for the pipeline to end, and the pipeline's own writes do not wait for it.
+        std::cout << "HSTREAM_TEST_PIPELINE line" << std::endl;
+        struct stat written {};
+        require(::fstat(STDOUT_FILENO, &written) == 0 && written.st_size > 0, "the pipeline's output is the job log");
+        require((::fcntl(STDOUT_FILENO, F_GETFL) & O_DSYNC) == 0, "the pipeline's own writes are not synchronous");
+        const char* marker = std::getenv("HSTREAM_TEST_LOG_SYNCED");
+        require(marker && *marker, "the test names where a synchronization is noted");
+        bool synchronized = false;
+        // Twenty seconds at most, for a busy computer: the finalizer synchronizes every twentieth of a second.
+        for (int attempt = 0; attempt < 200 && !synchronized; ++attempt) {
+          long long size = -1;
+          std::ifstream noted(marker);
+          synchronized = (noted >> size) && size >= written.st_size;
+          if (!synchronized)
+            ::usleep(100000);
+        }
+        require(synchronized, "the job log is synchronized while its job runs");
+        // A second in which the pipeline prints nothing: twenty of the finalizer's looks. The log is not
+        // synchronized again for a look alone. One more call is allowed for: a line written between a look's
+        // reading of the size and its synchronization is on the disk, and the next look cannot know that.
+        const auto calls = [marker] {
+          std::ifstream noted(std::string(marker) + ".calls");
+          int count = 0;
+          for (std::string line; std::getline(noted, line);)
+            ++count;
+          return count;
+        };
+        const int before = calls();
+        ::usleep(1000000);
+        require(calls() <= before + 1, "a job log nothing was written to is not synchronized again");
       }
       produce(
           argv[2],
@@ -487,6 +550,25 @@ int main(int argc, char** argv) {
           text.find("HSTREAM_TEST_PIPELINE stdout") != text.npos &&
               text.find("HSTREAM_TEST_PIPELINE stderr") != text.npos,
           "retained actual pipeline stdout and stderr");
+    }
+    {
+      // The pipeline's output goes to the job's own log, which a supervisor on another computer may be reading
+      // while the job runs. The finalizer synchronizes that log while it waits for the pipeline: a line is on the
+      // file server soon after it was written, the pipeline's own writes stay as they were, and a log nothing
+      // was written to is left alone.
+      const auto game = base / "synchronized-log/game";
+      fs::create_directories(game);
+      const auto marker = base / "synchronized-log/synced";
+      ::setenv("HSTREAM_TEST_LOG_SYNCED", marker.c_str(), 1);
+      auto runner = command;
+      runner.push_back("--synchronized-log");
+      runner.push_back("--telemetry-only");
+      const int code = pub::RunJob(game, game.parent_path() / "work", "run-synchronized-log", runner, {}, true);
+      ::unsetenv("HSTREAM_TEST_LOG_SYNCED");
+      // A pipeline whose requirement failed says which in the job's log, which a failed job keeps.
+      std::ifstream log(game.parent_path() / "work/game/runs/run-synchronized-log/pipeline.log");
+      const std::string said((std::istreambuf_iterator<char>(log)), {});
+      require(code == 0, "a job whose log is synchronized while it runs; its pipeline said: " + said);
     }
     {
       const auto game = base / "telemetry-only/game";

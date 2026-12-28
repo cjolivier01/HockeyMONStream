@@ -824,6 +824,36 @@ bool Start(GstElement* webrtc, unsigned port, std::shared_ptr<hm::preview::WebPr
   return TRUE;
 }
 
+bool Send(GstElement* endpoint, std::string text) {
+  std::shared_ptr<WebRtcSignalServer> state;
+  g_mutex_lock(&webrtc_signal_servers_lock);
+  for (const auto& server : webrtc_signal_servers) {
+    if (server->endpoint == endpoint) {
+      state = server;
+      break;
+    }
+  }
+  g_mutex_unlock(&webrtc_signal_servers_lock);
+  if (!state)
+    return false;
+  auto* task = new std::function<void()>([state, text = std::move(text)] {
+    std::lock_guard<std::recursive_mutex> lock(state->mutex);
+    if (!state->stopped)
+      send_websocket_text(state.get(), text.c_str());
+  });
+  // Called directly where this thread runs the context; queued on it otherwise.
+  g_main_context_invoke_full(
+      state->context,
+      G_PRIORITY_DEFAULT,
+      [](gpointer data) -> gboolean {
+        (*static_cast<std::function<void()>*>(data))();
+        return G_SOURCE_REMOVE;
+      },
+      task,
+      [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+  return true;
+}
+
 void Stop(GstElement* pipeline) {
   std::vector<std::shared_ptr<WebRtcSignalServer>> servers;
   g_mutex_lock(&webrtc_signal_servers_lock);

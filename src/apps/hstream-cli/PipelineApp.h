@@ -163,6 +163,8 @@ class PipelineApplication {
       const std::vector<std::shared_ptr<HmApp>>& app_contexts) const;
   static gboolean check_for_interrupt_static(gpointer data);
   gboolean check_for_interrupt();
+  // Starts the look for a stop request beside the stage's loop; playPipelines stops it when the loop returns.
+  void start_stop_watch();
   static void changemode(int dir);
   void print_runtime_commands() const;
   bool read_stdin_char(char* out) const;
@@ -306,6 +308,8 @@ class PipelineApplication {
   bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
   // Before (true) and after (false) a process pause changes the pipelines' state.
   void pause_web_preview_transport(bool begin);
+  // After a process resume that named the request which asked for it has made the pipelines play again.
+  void acknowledge_web_preview_resume(uint64_t request, uint64_t generation);
   void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();

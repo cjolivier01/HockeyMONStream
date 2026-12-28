@@ -2,8 +2,10 @@
 
 #include <sys/types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -103,6 +105,65 @@ std::string Authorization(const std::filesystem::path& game);
 // observations do not imply cancellation. Revoked/replaced owners do.
 bool CancellationRequested();
 bool CancellationRequested(const std::filesystem::path& game, const std::string& token);
+// How many times CancellationRequested() was called without arguments through
+// this copy of the library, a watch's looks among them: for a test of when a
+// look is made. The program's copy is the one whose looks a pipeline counts.
+uint64_t CancellationLooks();
+
+// The same look, made off the caller's thread. Each look opens the game's
+// private state, takes the shared admission and reads the owner record:
+// about a dozen file calls, most of which wait on the game's file system,
+// and a thread that must not wait (one that sends every frame's metadata to
+// a page) cannot make them. While a watch runs, one thread of this library
+// calls CancellationRequested() every `period`, counted from the start of
+// one look to the start of the next: a look that takes longer is followed at
+// once by the next and never by two. `observed` is called once, on that
+// thread, when a look first answers that an owner stopped or replaced this
+// process's authorization. It must not call back into this library, except
+// to stop the watch: that call returns at once, and the watch ends with the
+// look that observed.
+//
+// The watch starts a thread only while this copy of the library has an
+// authorization to watch, one registered through it or one that the process
+// inherited. It is stopped, and its thread waited for, by
+// StopCancellationWatch, by ForgetAuthorization, whichever authorization is
+// forgotten, and by ReleaseLocal, also one that then refuses, before they
+// retire anything a look reads. Nothing but StartCancellationWatch starts it
+// again: until then CancellationObserved() is the caller's own look. A process
+// that forks without exec while a watch runs leaves the child without the
+// thread.
+//
+// A look holds the shared admission while it waits on the file system. An
+// exclusive admission taken through this copy of the library (Lock::Acquire,
+// Mutation, Completion) takes that shared admission away instead of waiting
+// for the look, and the look whose admission was taken answers nothing, as a
+// busy admission does. While this copy is taking an exclusive admission the
+// watch asks for no shared one. Under one that it already holds the watch
+// does ask, every period, and the lock refuses it. Each request is one flock
+// call under a mutex that an exclusive admission takes while it is taken and
+// every admission when it is released: a thread that begins or ends a
+// transaction can wait for that one call to return.
+//
+// All of that is the state of one copy of this library, and a process can
+// hold several: each of the pipeline's plugins that uses the library links
+// its own, and the program exports none of its own to them. An exclusive
+// admission taken through another copy takes nothing away and holds no look
+// back. It meets a look as another process's admission would: the waiting
+// form waits until the look ends, at most one look, and the non-waiting form
+// is refused as busy. So run a watch only for as long as its looks are
+// wanted. The pipeline runs one while a stage's loop runs and at no other
+// time.
+void StartCancellationWatch(
+    std::function<void()> observed = {},
+    std::chrono::milliseconds period = std::chrono::milliseconds(400));
+void StopCancellationWatch();
+// Whether a look of the watch has answered that this process's authorization
+// was stopped or replaced, since the watch was last started. It reads what
+// the watch's thread found and makes no file call. While the watch has no
+// thread (none was started, this copy had no authorization when one was, or
+// it has been stopped) this is CancellationRequested(): the caller looks
+// itself, so that a stop is never missed for want of a thread.
+bool CancellationObserved();
 
 // Dedicated CLI processes call this before launching any child. At retirement,
 // the caller must have stopped its own launchers and child-status consumers.

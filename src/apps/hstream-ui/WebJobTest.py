@@ -998,6 +998,9 @@ def main():
     assert "highlight-scoreboard-goals" in capabilities["operations"]
     assert "highlight-scoreboard-goals-v1" in capabilities["features"]
     assert "preview-browser-offer-v1" in capabilities["features"]
+    # Advertised and required by nothing: hstream-cli takes `@process-resume N R`
+    # and tells a browser's signaling socket of R.
+    assert "preview-playback-ack-v1" in capabilities["features"]
     assert len(capabilities["operations"]) == len(set(capabilities["operations"]))
     assert capabilities["maximum_request_bytes"] < capabilities["maximum_result_bytes"]
     with tempfile.TemporaryDirectory(prefix="hstream-web-contract-") as temporary:

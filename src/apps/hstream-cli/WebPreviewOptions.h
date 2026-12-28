@@ -67,6 +67,10 @@ std::string WebPreviewSeekReply(
     uint64_t resulting_topology,
     std::optional<uint64_t> position_ns = std::nullopt,
     std::optional<uint64_t> source_pts_ns = std::nullopt);
+// What a browser's signaling socket is sent when a process resume that named its request has made the
+// pipelines play again: the session the frame reports name, the request, and the pause's generation.
+// `kind` is "resume", the one kind there is.
+std::string WebPreviewPlaybackAck(const RouteOwner::Session& session, uint64_t request_id, uint64_t generation);
 struct WebPreviewOverlayRequest {
   RouteOwner::Session session;
   std::string request_id;

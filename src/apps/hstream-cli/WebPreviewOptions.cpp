@@ -362,6 +362,19 @@ std::string WebPreviewSeekReply(
   });
 }
 
+std::string WebPreviewPlaybackAck(const RouteOwner::Session& session, uint64_t request_id, uint64_t generation) {
+  return Serialize([&](JsonBuilder* builder) {
+    Add(builder, "type", std::string("playback-ack"));
+    Add(builder, "version", gint64{1});
+    Add(builder, "run", session.run);
+    Add(builder, "stage", session.stage);
+    Add(builder, "topology", std::to_string(session.topology));
+    Add(builder, "kind", std::string("resume"));
+    Add(builder, "requestId", std::to_string(request_id));
+    Add(builder, "generation", std::to_string(generation));
+  });
+}
+
 absl::StatusOr<WebCameraControlsRequest> ParseWebCameraControls(
     const std::string& json,
     const hm::tracking::CameraControlValues& defaults,

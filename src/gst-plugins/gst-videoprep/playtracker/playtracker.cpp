@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -270,10 +271,16 @@ absl::Status PlayTrackerPriv::PostCapsInit(DSCustom_CreateParams* params) {
     if (!init_params_.rink_camera.settings.anticipate && !init_params_.rink_camera.settings.frame_goals &&
         !init_params_.rink_camera.settings.adaptive_zoom)
       return absl::FailedPreconditionError("Select a rink-framing adjustment or turn off rink-aware framing");
+    // The map's check asks for the game's admission without waiting. The plugin this runs in (videoprep) links a copy
+    // of the game operation library of its own, so the pipeline's look at the operation record, which holds the shared
+    // admission for a moment every 0.4 s while a stage's loop runs, refuses it like any other holder, where the caps
+    // are set then, as when a seek recreates the pipeline. A refusal here ends the launch, so the check is asked again
+    // for two seconds, as the field mask's authority monitor and the scoreboard selector ask again: a look is over in
+    // milliseconds, and a holder that stays is still reported.
     auto prepared = rink_camera_game_directory_.empty()
         ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(
               absl::FailedPreconditionError("Program game directory is unavailable"))
-        : hm::stitching::LoadPlaybackRinkMap(rink_camera_game_directory_);
+        : hm::stitching::LoadPlaybackRinkMapWhenFree(rink_camera_game_directory_, std::chrono::seconds(2));
     if (prepared.ok()) {
       init_params_.rink_camera.map = std::move(*prepared);
       g_print(

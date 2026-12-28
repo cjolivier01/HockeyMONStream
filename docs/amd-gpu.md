@@ -1266,7 +1266,7 @@ None of the five changes anything an AMD build compiles or runs. With unit
 6 three sources of the NVIDIA application that carried no notice,
 `deepstream_app.cpp`, `PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`,
 open with the notice of the sample file each came from and say that they
-were changed here. An AMD build still compiles none of them. The pin's file
+were changed here. An AMD build compiled none of them until unit 22. The pin's file
 group names them, for the manifest's check, which reads them. With unit 7
 the two structural configuration files the NVIDIA application parses are
 built on that commit's sample configuration, with no key or value of either
@@ -1275,8 +1275,9 @@ changed, and the licence check of a ROCm build lost its last exception, as
 With unit
 10 the three libraries the application's four
 shared files call build for both backends, as
-[Implemented paths](#implemented-paths) says of `common:utils`. None of the
-four shared files builds for AMD yet.
+[Implemented paths](#implemented-paths) says of `common:utils`. The
+four shared files build for AMD since unit 22, for two manual programs:
+[The one application's ROCm target](#the-one-applications-rocm-target).
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
 does. The
@@ -1441,6 +1442,73 @@ directory, that package maps `lib64` to the system library tree, and a
 directory symlink cycle there, which HDF5 installs, fails the glob. A host that
 has that package beside a toolkit under `/usr/local` names the latter in
 `CUDA_PATH`. NVIDIA builds need CUDA 13 under `/usr/local` in any case.
+
+### The one application's ROCm target
+
+From [unit 22](gpu-backend-one-application-plan.md#unit-22-the-application-links-for-amd)
+of the one application's plan a ROCm build compiles the NVIDIA application's
+own sources. `//src/apps/hstream-cli:hstream-cli-one` is those sources with no
+line changed, linked against `src/apps/hstream-cli/amd_sides/`: an AMD side
+of every function the link asks of a seam, which answers what the AMD
+backend says today or refuses by name what it does not do yet. The program
+compiles three of the four shared files and links the fourth,
+`deepstream_dsfieldmask.cpp`, from
+`//src/apps/apps-common:deepstream_apps_common_amd`, an AMD-only library
+that is not manual. The program is AMD-only and `manual`. No package ships
+it and nothing starts it: the ROCm build's `hstream-cli` is the launcher
+this document describes, unchanged.
+
+```sh
+bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
+"$(bazelisk info --config=opt --config=rocm bazel-bin)/src/apps/hstream-cli/hstream-cli-one" --version
+```
+
+It answers five words: `--help`, `--version` and `--version-all`, and
+`--benchmark-backend` and `--program-batch-capabilities`, which `main` answers
+before the start-up. A command line is a question only when every word of it
+is one. From [unit
+23](gpu-backend-one-application-plan.md#unit-23-configuration) the AMD
+start-up follows the launcher's `main` step by step: it reads the command line
+with the launcher's parser, runs a valid `--clean` or
+`--clean-from-control-points` with the launcher's cleaner, the text of
+`AmdCleanStitching.inc` that both programs include, without selecting a
+runtime, and selects the private runtimes for every other launch. A launch
+that is neither a question nor a cleanup still ends there, before diagnostics,
+before GStreamer and before a game is claimed, with status 78 and one line:
+`The AMD application does not yet support starting a launch: ARGUMENTS
+(hm::application::StartUp)`. Three one-question forms that `main` answers
+through a seam's function pass the start-up and are refused by that function.
+
+A command line that both programs take gets the launcher's answer but for two
+kinds. A help word beside other words: `-g GAME --help` is a launch here and
+is refused, and `-g GAME --clean --help` ends with the launcher's parser's
+`Unknown option --help` and status 1, where the launcher prints its usage for
+both. The usage of this program is the application's option table, and a line
+that names a cleanup is never handed to the application, whose table has a
+cleaner of its own behind the word. And a line with an option nobody has: a
+refused launch, status 78, where the launcher's parser ends it with status 1.
+A refused launch has selected its runtime first, as a launch that the
+launcher's parser turns down has: it writes nothing to a game, and where it
+names no GStreamer registry it leaves the directory the selection makes,
+`~/.hstream/gstreamer-1.0`, and nothing else.
+
+`//src/apps/hstream-cli:configurator_guard_one` is the same sources and sides
+compiled to capture the configurator's resolved document, AMD-only and manual.
+Of the two programs it alone lets a launch go on to the configurator, and only
+a launch that is given the place for the document and that does not ask for
+the game to be configured anew. The configurator then runs
+on AMD as it does on NVIDIA; model preparation refuses a launch that runs a
+model, by the name of the section that runs it, until unit 25.
+[reference-run.md](reference-run.md#the-configurators-document-on-amd) has the
+capture and its comparison with NVIDIA's document.
+
+`amd_sides_test` holds each side's words, `amd_resolved_document_test` the
+resolved document and model preparation, and `amd_clean_only_one_test` the
+launcher's clean cases against the new program. `one_application_launch_test`
+launches the two built programs, which are its data, so `make build-rocm` and
+`make test-rocm` link them: a function that a seam's header gains and a source
+of the application calls needs its AMD side in the same change, where a
+refusal by name is enough until the unit that owns the seam.
 
 ## Hardware evidence
 

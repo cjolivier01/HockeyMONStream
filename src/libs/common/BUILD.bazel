@@ -971,6 +971,8 @@ cc_library(
     srcs = ["GameOperationOwner.cpp"],
     hdrs = ["GameOperationOwner.h"],
     include_prefix = INCLUDE_PREFIX,
+    # The stop watch is a thread of this library: a program that links nothing else with threads gets them here.
+    linkopts = ["-pthread"],
     visibility = ["//visibility:public"],
     deps = [":game_storage", ":process_guard", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
 )
@@ -994,6 +996,13 @@ cc_library(
 cc_test(
     name = "game_operation_owner_test",
     srcs = ["GameOperationOwnerTest.cpp"],
+    deps = [":game_operation_owner", ":game_storage"],
+)
+
+cc_test(
+    name = "game_operation_watch_test",
+    srcs = ["GameOperationWatchTest.cpp"],
+    linkopts = ["-pthread"],
     deps = [":game_operation_owner", ":game_storage"],
 )
 
