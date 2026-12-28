@@ -605,6 +605,27 @@ void TheDetectorAndProgramsSize(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined(),
       "nothing is kept for it, and its section is as it was");
+  // A detector that passes frames by is refused before MIOpen's cache is looked at, which this launch's
+  // MIOpen could not keep, and before anything is compiled: by the section's interval, and by the
+  // inference file's own.
+  detector["interval"] = 2;
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support a detector that passes frames by "
+              "(pipeline.primary-gie.interval is 2) (hm::application::PrepareModels)",
+      "the preparation refuses the section's interval first: " + status.ToString());
+  detector.remove("interval");
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 3\n";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support a detector that passes frames by (interval of " +
+                  fs::canonical(inference).string() + " is 3) (hm::application::PrepareModels)",
+      "and the inference file's own: " + status.ToString());
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   // A detector that is off needs no MIOpen: the launch runs no model.
   detector["enable"] = 0;
   status = prepare(pipeline, games, preparation);
@@ -624,6 +645,12 @@ void TheDetectorAndProgramsSize(
           detector["workspace-size"].IsDefined() && !fs::exists(cache),
       "nothing is kept, the section is as it was, and the check made no directory");
   hm::application::ReleasePreparedModels();
+  // A detector that was kept and that no builder took is let go with the prepared models.
+  if (request.ok()) {
+    amd::KeepDetector(*request, gst_element_factory_make("identity", nullptr));
+    hm::application::ReleasePreparedModels();
+    Expect(amd::TakeDetector(*request) == nullptr, "a detector no builder took is let go with the prepared models");
+  }
   unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
   detector["enable"] = 0;
   detector.remove("workspace-size");
@@ -657,6 +684,12 @@ void TheDetectorAndProgramsSize(
   pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
+  // A cropper's section that is written as a text holds no switch and no size: nothing is fitted.
+  pipeline["hmplaycropper"] = "text";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmplaycropper"].IsScalar() && pipeline["hmplaycropper"].Scalar() == "text",
+      "a cropper's section that is a text is left to the parser: " + status.ToString());
   // The size is written before the detector is read: a launch that is refused for its detector has it.
   pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
   detector["enable"] = 1;

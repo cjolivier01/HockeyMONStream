@@ -433,8 +433,11 @@ no longer, and each rule says what the value is, which side writes it and why
 the other does not, in one of six classes: the device, a backend's model
 preparation, the same over the kept difference, kept on purpose, a backend's
 words, a copy of the game. A difference that a later unit of the plan takes
-out is of a seventh, not built yet, with that unit; the table holds none
-since unit 25. Its `same_text` entries name text that is the same in both documents and
+out is of a seventh, not built yet, with that unit. Since unit 25 the table
+holds nine rules and none of that class: one of the device, one of a
+backend's model preparation and one of the same over the kept difference,
+two kept on purpose, two of a backend's words and two of a copy of the game.
+Its `same_text` entries name text that is the same in both documents and
 that only one backend means.
 
 As recorded on December 27, 2026, with unit 23 of [the one application's

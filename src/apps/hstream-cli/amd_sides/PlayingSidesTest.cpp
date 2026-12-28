@@ -1388,6 +1388,147 @@ void TheLastRecordOfAStage(const fs::path& games, const Chapters& chapters) {
   Expect(StageEndedWell(), "and none once the application is gone");
 }
 
+// The detector's and the tracker's builders asked with a context (unit 25, amd_sides/Graph.cpp), as far as no
+// device is needed: what each reads of the context its bin belongs to before an element is made. A builder
+// that stops says one line on the standard error, answers FALSE and leaves its bin as it was.
+void TheBuildersOfProgramsBins(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const fs::path inference = games / "bins-inference.yaml";
+  const std::string tracker_not_made = "The AMD application could not make the tracker's bin (create_tracking_bin): ";
+  // A context whose detector is on and names the test's inference file, changed by the case.
+  const auto context_of = [&](const std::string& saved, const std::function<void(HmApp&)>& change) {
+    const auto context = Context(games, "bins", chapters, saved);
+    NvDsGieConfig& detector = context->config.primary_gie_config;
+    detector.enable = TRUE;
+    detector.config_file_path = g_strdup(inference.c_str());
+    change(*context);
+    return context;
+  };
+  // What the tracker's builder says of a context, with FALSE and its bin as it was.
+  const auto tracker_says = [&](const std::string& what,
+                                const std::function<void(HmApp&)>& change,
+                                const std::string& saved = "") {
+    const auto context = context_of(saved, change);
+    application.stage_contexts[0] = {context};
+    NvDsTrackerBin& bin = context->pipeline.common_elements.tracker_bin;
+    gboolean made = TRUE;
+    const std::string said = Says(what, [&] { made = create_tracking_bin(&context->config.tracker_config, &bin); });
+    Expect(!made, what + ": no tracker is made");
+    const NvDsTrackerBin none{};
+    Expect(std::memcmp(&bin, &none, sizeof bin) == 0, what + ": the bin is as it was");
+    application.stage_contexts[0].clear();
+    fs::remove(games / "bins" / "_hockeymon" / "config.yaml");
+    return said;
+  };
+  // The tracker's own refusal of appearance reassociation is what a builder says that got as far as its
+  // tracker with a component: no element is made for it.
+  const std::string reached = Refusal("create_tracking_bin", "appearance reassociation (reid-enable)");
+  const auto reassociating = [](HmApp& app) { app.config.tracker_config.reid_enable = TRUE; };
+  std::ofstream(inference) << "property:\n  gie-unique-id: 5\n";
+  std::string said = tracker_says("the inference file's component", reassociating);
+  Expect(said == reached, "a component the inference file names takes the builder to its tracker: " + said);
+
+  // A launch that replays a recording, and one without the detector: refused by name, before the component.
+  static int replayed;
+  said = tracker_says("a replay", [&](HmApp& app) {
+    reassociating(app);
+    // A replay that is there; the builder asks whether it is, and nothing of it.
+    app.telemetry_replay = std::shared_ptr<hm::recording::TelemetryReplay>(
+        std::shared_ptr<int>(), reinterpret_cast<hm::recording::TelemetryReplay*>(&replayed));
+  });
+  Expect(
+      said == Refusal("create_tracking_bin", "tracking a recording's replayed detections"),
+      "a launch that replays a recording: " + said);
+  said = tracker_says("no detector", [&](HmApp& app) {
+    reassociating(app);
+    app.config.primary_gie_config.enable = FALSE;
+  });
+  Expect(
+      said == Refusal("create_tracking_bin", "tracking without the detector"),
+      "a tracker without the detector: " + said);
+
+  // The launch's `runtime.amd` has to resolve, for either builder.
+  const std::string unresolved = "runtime:\n  amd:\n    va_import: sometimes\n";
+  const std::string must = "INVALID_ARGUMENT: runtime.amd.va_import must be kept, kept-checked or per-use\n";
+  said = tracker_says("an import mode that is none", reassociating, unresolved);
+  Expect(said == tracker_not_made + must, "a tracker whose launch's settings do not resolve: " + said);
+  {
+    const auto context = context_of(unresolved, [](HmApp&) {});
+    application.stage_contexts[0] = {context};
+    NvDsPrimaryGieBin& bin = context->pipeline.common_elements.primary_gie_bin;
+    gboolean made = TRUE;
+    said = Says("a detector whose launch's settings do not resolve", [&] {
+      made = create_primary_gie_bin(&context->config.primary_gie_config, &bin);
+    });
+    const NvDsPrimaryGieBin none{};
+    Expect(
+        !made && std::memcmp(&bin, &none, sizeof bin) == 0 &&
+            said == "The AMD application could not make the detector's bin (create_primary_gie_bin): " + must,
+        "a detector whose launch's settings do not resolve: " + said);
+    application.stage_contexts[0].clear();
+    fs::remove(games / "bins" / "_hockeymon" / "config.yaml");
+  }
+  {
+    // With settings that resolve the detector's builder goes on to its request, which names what AMD's
+    // detector does not do before a detector is asked for.
+    const auto context = context_of("", [](HmApp& app) { app.config.primary_gie_config.input_tensor_meta = TRUE; });
+    application.stage_contexts[0] = {context};
+    NvDsPrimaryGieBin& bin = context->pipeline.common_elements.primary_gie_bin;
+    gboolean made = TRUE;
+    said = Says("a detector handed a tensor", [&] {
+      made = create_primary_gie_bin(&context->config.primary_gie_config, &bin);
+    });
+    const NvDsPrimaryGieBin none{};
+    Expect(
+        !made && std::memcmp(&bin, &none, sizeof bin) == 0 &&
+            said ==
+                Refusal(
+                    "create_primary_gie_bin", "a detector that is handed its input as a tensor (input-tensor-meta)"),
+        "a detector's request is refused by the builder that reached it: " + said);
+    application.stage_contexts[0].clear();
+  }
+
+  // The component the tracker tracks: the detector's section's where it names one, else its inference
+  // file's own, as the detector takes it.
+  const std::string names_none =
+      tracker_not_made + "INVALID_ARGUMENT: The detector's inference file " + fs::canonical(inference).string() +
+      " names no gie-unique-id\n";
+  std::ofstream(inference) << "property:\n  gie-unique-id: 5\n";
+  said = tracker_says("a detector's request that is refused", [&](HmApp& app) {
+    reassociating(app);
+    app.config.primary_gie_config.input_tensor_meta = TRUE;
+  });
+  Expect(
+      said == Refusal("create_primary_gie_bin", "a detector that is handed its input as a tensor (input-tensor-meta)"),
+      "the detector's request is refused in the detector's words: " + said);
+  for (const char* file : {"property:\n  interval: 0\n", "property:\n  gie-unique-id: [5]\n",
+                           "property:\n  gie-unique-id: five\n", "property:\n  gie-unique-id:\n"}) {
+    std::ofstream(inference) << file;
+    said = tracker_says("an inference file without a component", reassociating);
+    Expect(said == names_none, std::string("an inference file that names no component (") + file + "): " + said);
+    // The section's own component stands in for it.
+    said = tracker_says("the section's component", [&](HmApp& app) {
+      reassociating(app);
+      app.config.primary_gie_config.is_unique_id_set = TRUE;
+      app.config.primary_gie_config.unique_id = 7;
+    });
+    Expect(said == reached, "the section's component takes the builder to its tracker: " + said);
+  }
+  std::ofstream(inference) << "property: text\n";
+  said = tracker_says("an inference file whose property is no map", reassociating);
+  Expect(
+      said ==
+          tracker_not_made + "INVALID_ARGUMENT: The detector's inference file " + fs::canonical(inference).string() +
+              " has no property map\n",
+      "an inference file whose property is no map: " + said);
+  fs::remove(inference);
+  said = tracker_says("an inference file that is not there", reassociating);
+  Expect(
+      said.rfind(tracker_not_made, 0) == 0 && said.find(inference.filename().string()) != std::string::npos,
+      "an inference file that is not there: " + said);
+}
+
 // A command is acted on when its line has ended: its bytes are handed on then, in order, the newline last.
 void TheCommandBytes() {
   using hm::application::TakeCommandByte;
@@ -2429,6 +2570,7 @@ int main(int argc, char** argv) {
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   TheLastRecordOfAStage(games, chapters);
+  TheBuildersOfProgramsBins(games, chapters);
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);
