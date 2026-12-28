@@ -38,8 +38,11 @@
 //      name: the one application for AMD does not calibrate yet.
 //    What the start-up cannot see meets the sources' side: what an option or an overlay makes of the
 //    stage, maps that are there and are not the launch's, a game that changes before it is claimed.
-//    Such a launch goes on from here with what the application's graph needs before GStreamer starts:
-//    the one converter serves both saved names, and this build's two graph plugins are on the path.
+//    Such a launch goes on from here with the one thing the application's graph needs before a
+//    configuration is read: the build's one converter serves both saved names. The plugin path and the
+//    registry's place stay what the runtime's selection left, as in the launcher: this build's graph
+//    plugins are loaded by file once GStreamer has started (ModelSteps.h), and are never on the path the
+//    registry's scanner reads.
 // 7. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
@@ -404,46 +407,6 @@ std::optional<std::string> StitchedPlayback(
   return std::string();
 }
 
-// The directory of this build's GStreamer plugins, as the AMD launcher finds it (program/AmdGraphPlugins):
-// the program's runfiles where it has a tree of its own, else the output tree it stands in. Nothing for a
-// program that stands elsewhere.
-std::optional<std::filesystem::path> BuildPlugins() {
-  std::error_code error;
-  const auto program = std::filesystem::canonical("/proc/self/exe", error);
-  if (error)
-    return std::nullopt;
-  const std::filesystem::path runfiles(program.string() + ".runfiles/_main/src/gst-plugins");
-  if (std::filesystem::is_directory(runfiles, error))
-    return runfiles;
-  const auto package = program.parent_path();
-  const auto sources = package.parent_path().parent_path();
-  if (package.filename() != "hstream-cli" || package.parent_path().filename() != "apps" || sources.filename() != "src")
-    return std::nullopt;
-  return sources / "gst-plugins";
-}
-
-// What a launch that goes on to a graph needs before GStreamer starts. The application asks whether its
-// converter's factory is registered before it makes its sources, so the converter the build has serves
-// both saved names from here, and the two plugins the graph is made with (the camera converter's and the
-// stitcher's) are put first on the plugin path GStreamer reads: the versioned variable where the process
-// has one, which the private runtime's selection sets, else the plain one. The sources' side then checks
-// that the factories it uses are these files' own.
-void PrepareTheGraphsPlugins() {
-  hm::deepstream::UseOneVideoConverter();
-  const auto plugins = BuildPlugins();
-  if (!plugins)
-    return;
-  const char* variable = std::getenv("GST_PLUGIN_PATH_1_0") ? "GST_PLUGIN_PATH_1_0" : "GST_PLUGIN_PATH";
-  const char* current = std::getenv(variable);
-  std::string path = current ? current : "";
-  for (const char* directory : {"gst-videoprep", "gst-dsxvideoconvert/hip"}) {
-    const std::string entry = (*plugins / directory).string();
-    if ((":" + path + ":").find(":" + entry + ":") == std::string::npos)
-      path = entry + (path.empty() ? "" : ":" + path);
-  }
-  ::setenv(variable, path.c_str(), 1);
-}
-
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.
 uint64_t time_limit_ns = 0;
 
@@ -524,7 +487,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       // A stitched playback of a saved game into a sink that discards: it goes on, or is refused for the
       // calibration the application would have to make first.
       if (playback->empty()) {
-        PrepareTheGraphsPlugins();
+        // The application asks for its converter by the saved name: from here the build's one converter
+        // serves both names.
+        hm::deepstream::UseOneVideoConverter();
         return std::nullopt;
       }
       amd::SayUnsupported("hm::application::StartUp", playback->c_str());

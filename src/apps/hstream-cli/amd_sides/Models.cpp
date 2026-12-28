@@ -1,12 +1,15 @@
 // Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). No model
-// is prepared, sampled or checked yet. A launch whose document runs none is prepared: there is nothing to
-// do for it. One that runs a model is refused by the name of the section that runs it. Nothing is held
-// either way, so releasing what was prepared is nothing. The low-memory profile keeps the detector in
-// force: on AMD a detector's precision is its inference file's own.
-// docs/gpu-backend-one-application-plan.md, units 22 and 23.
+// is prepared, sampled or checked yet. A launch whose document runs none is prepared: its sections are
+// held to one device and the graph's plugins are loaded (ModelSteps.h has the steps and their order). One
+// that runs a model is refused by the name of the section that runs it. Nothing is held either way, so
+// releasing what was prepared is nothing. The low-memory profile keeps the detector in force: on AMD a
+// detector's precision is its inference file's own.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
+#include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -43,14 +46,9 @@ bool On(const YAML::Node& flag) {
   }
 }
 
-// One device (unit 24). An AMD launch runs on the device `runtime.amd.gpu_id` names: the cameras decode on
-// its render node, and a stage that is handed a surface of another device refuses it. The application's
-// builders give each element its own section's `gpu-id`, so a section the graph has must name the same
-// device. This is the one place that is checked: model preparation is asked for every pipeline once its
-// configuration is complete and before its graph is made, with both numbers in hand.
-//
-// The sections the graph has, so far: the sources and the sinks that are enabled, the mux, and the
-// stitcher where it is enabled. A unit that adds a stage to the graph adds its section here.
+// The sections the graph has, so far, for the one device's rule (ModelSteps.h): the sources and the sinks
+// that are enabled, the mux, and the stitcher where it is enabled. A unit that adds a stage to the graph
+// adds its section here.
 struct DeviceSection {
   const char* name;
   // The section is one of several, numbered behind the name (source0, sink3).
@@ -65,7 +63,9 @@ constexpr DeviceSection kDeviceSections[] = {
     {"sink", true, true},
 };
 
-absl::Status OneDevice(const YAML::Node& pipeline, int device) {
+} // namespace
+
+absl::Status hm::application::amd::models::OneDevice(const YAML::Node& pipeline, int device) {
   if (!pipeline || !pipeline.IsMap())
     return absl::OkStatus();
   for (const auto& entry : pipeline) {
@@ -99,6 +99,7 @@ absl::Status OneDevice(const YAML::Node& pipeline, int device) {
   return absl::OkStatus();
 }
 
+namespace {
 // The first section of the pipeline that runs a model: an enabled inference section (primary-gie,
 // secondary-gie*), the player analytics with a feature on, or the tracker with its appearance model on
 // where the launch tracks for itself. They are the sections NVIDIA's preparation prepares a model for.
@@ -124,6 +125,21 @@ std::optional<std::string> SectionThatRunsAModel(const YAML::Node& pipeline, boo
 }
 } // namespace
 
+absl::Status hm::application::amd::models::NoModel(const YAML::Node& pipeline, bool recorded_tracks) {
+  if (const auto section = SectionThatRunsAModel(pipeline, recorded_tracks))
+    return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
+  return absl::OkStatus();
+}
+
+absl::Status hm::application::amd::models::LoadGraphPlugins() {
+  if (const absl::Status loaded = hm::program::LoadAmdGraphPlugins(); !loaded.ok())
+    return absl::Status(
+        loaded.code(),
+        "The graph's plugins could not be loaded: " + std::string(loaded.message()) +
+            " (hm::application::PrepareModels)");
+  return absl::OkStatus();
+}
+
 namespace hm::application {
 absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, const ModelPreparation& preparation) {
   preparation.announce("Preparing MIGraphX models and compiled programs");
@@ -139,11 +155,12 @@ absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, co
   const auto settings = hm::program::ResolveAmdProgramSettings(*document);
   if (!settings.ok())
     return settings.status();
-  if (const absl::Status one = OneDevice(pipeline, settings->gpu_id); !one.ok())
+  // The steps, in the order ModelSteps.h gives them.
+  if (const absl::Status one = amd::models::OneDevice(pipeline, settings->gpu_id); !one.ok())
     return one;
-  if (const auto section = SectionThatRunsAModel(pipeline, preparation.recorded_tracks))
-    return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
-  return absl::OkStatus();
+  if (const absl::Status none = amd::models::NoModel(pipeline, preparation.recorded_tracks); !none.ok())
+    return none;
+  return amd::models::LoadGraphPlugins();
 }
 
 void ReleasePreparedModels() {}

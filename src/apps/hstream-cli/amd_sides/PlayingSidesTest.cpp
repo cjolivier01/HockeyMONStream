@@ -30,6 +30,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
@@ -839,8 +840,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   const std::string before = hm::deepstream::normalize_video_converter_element_name("nvvideoconvert");
   Expect(before == "nvvideoconvert", "before a launch goes on each converter name answers itself");
   opened(playback, "the stitched playback into a sink that discards");
-  // What a launch that goes on is given: the one converter serves both names, and this build's two graph
-  // plugins are first on the plugin path GStreamer reads.
+  // What a launch that goes on is given: the one converter serves both names.
   Expect(
       Says(
           "the converter's line",
@@ -851,27 +851,69 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                 "the one converter serves NVIDIA's name");
           }).rfind("AMD session: the saved video converter nvvideoconvert is served by dsxvideoconvert", 0) == 0,
       "and says so once");
-  const std::string path = std::getenv("GST_PLUGIN_PATH") ? std::getenv("GST_PLUGIN_PATH") : "";
-  Expect(
-      path.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") != std::string::npos &&
-          path.find("/src/gst-plugins/gst-videoprep") != std::string::npos && !std::getenv("GST_PLUGIN_PATH_1_0"),
-      "this build's two graph plugins are on the plugin path: " + path);
-  opened(playback, "the same again");
-  Expect(
-      path == (std::getenv("GST_PLUGIN_PATH") ? std::getenv("GST_PLUGIN_PATH") : ""),
-      "a second launch adds nothing to the path");
-  // Where the process has the versioned variable, that is the one GStreamer reads.
-  setenv("GST_PLUGIN_PATH_1_0", "/somewhere/plugins", 1);
-  opened(playback, "with the versioned plugin path");
-  const std::string versioned = std::getenv("GST_PLUGIN_PATH_1_0");
-  Expect(
-      versioned.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") == 0 ||
-          versioned.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") != std::string::npos,
-      "the versioned path takes them: " + versioned);
-  Expect(
-      versioned.size() > 18 && versioned.compare(versioned.size() - 18, 18, "/somewhere/plugins") == 0,
-      "ahead of what it held: " + versioned);
-  unsetenv("GST_PLUGIN_PATH_1_0");
+
+  // And nothing else of GStreamer's environment: after the start-up the plugin path, the registry's place
+  // and every other variable GStreamer reads are what the AMD launcher's main leaves for the same line. The
+  // launcher's main makes two calls before GStreamer starts, the runtime's selection and the VA driver's
+  // (AmdPipelineApp.cpp); they are made here from the same environment the start-up is then given. A
+  // start-up that put this build's graph plugins on the plugin path had the registry's scanner load them
+  // beside NVIDIA's, where a host has those installed, and the scanner did not return: the plugins are
+  // loaded by file instead, by model preparation (amd_resolved_document_test holds that step).
+  const auto gstreamer = [] {
+    std::map<std::string, std::string> found;
+    for (char** entry = environ; entry && *entry; ++entry) {
+      const std::string text = *entry;
+      if (text.rfind("GST_", 0) == 0 || text.rfind("LIBVA_", 0) == 0)
+        found[text.substr(0, text.find('='))] = text.substr(text.find('=') + 1);
+    }
+    return found;
+  };
+  const auto listed = [](const std::map<std::string, std::string>& found) {
+    std::string text;
+    for (const auto& [name, value] : found)
+      text += name + "=" + value + " ";
+    return text;
+  };
+  const auto given = [&](const std::map<std::string, std::string>& environment) {
+    for (const auto& [name, value] : gstreamer())
+      unsetenv(name.c_str());
+    for (const auto& [name, value] : environment)
+      setenv(name.c_str(), value.c_str(), 1);
+  };
+  const std::string registry = (games.parent_path() / "home" / "registry.bin").string();
+  for (const auto& environment : std::vector<std::map<std::string, std::string>>{
+           {{"GST_REGISTRY_1_0", registry}},
+           {{"GST_REGISTRY_1_0", registry}, {"GST_PLUGIN_PATH", "/somewhere/plugins"}},
+           {{"GST_REGISTRY_1_0", registry},
+            {"GST_PLUGIN_PATH", "/somewhere/plugins"},
+            {"GST_PLUGIN_PATH_1_0", "/elsewhere/plugins:/third"},
+            {"GST_PLUGIN_SYSTEM_PATH_1_0", "/system/plugins"}},
+           {{"GST_REGISTRY", registry}, {"GST_PLUGIN_PATH_1_0", ""}, {"LIBVA_DRIVER_NAME", "nvidia"}}}) {
+    const std::string name = "from " + (environment.size() > 1 ? listed(environment) : std::string("a registry alone"));
+    given(environment);
+    std::vector<std::string> words = playback;
+    std::vector<char*> arguments;
+    for (auto& word : words)
+      arguments.push_back(word.data());
+    arguments.push_back(nullptr);
+    std::vector<std::string> notes;
+    std::filesystem::path va_plugin;
+    absl::Status selected = absl::OkStatus();
+    Silent("the launcher's two calls", [&] {
+      selected = hm::gpu::UseAmdRuntime(arguments.data(), &notes, &va_plugin);
+      (void)hm::gpu::UseAmdVaDriver();
+    });
+    Expect(selected.ok(), name + ": the launcher's selection of its runtime: " + selected.ToString());
+    const auto launcher = gstreamer();
+    given(environment);
+    opened(playback, name + ": the stitched playback");
+    const auto application = gstreamer();
+    Expect(
+        application == launcher,
+        name + ": GStreamer's environment after the start-up is the launcher's: " + listed(application) + "| " +
+            listed(launcher));
+  }
+  given({{"GST_REGISTRY_1_0", registry}});
   for (const auto& line : std::vector<std::vector<std::string>>{
            {"p", "--game-id=saved", "--enable-sinks", "FAKE", "--stitching-calibration-only"},
            {"p",

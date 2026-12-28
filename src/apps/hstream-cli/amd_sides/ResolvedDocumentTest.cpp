@@ -17,9 +17,12 @@
 #include <string>
 #include <vector>
 
+#include <gst/gst.h>
+
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -228,6 +231,71 @@ void TheContextOfAPart(const fs::path& games) {
       "the stage the application is on");
 }
 
+// Whether the registry has a factory, and the file of the plugin that owns it.
+std::optional<std::string> FactoryFile(const char* name) {
+  GstElementFactory* factory = gst_element_factory_find(name);
+  if (!factory)
+    return std::nullopt;
+  GstPlugin* plugin = gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory));
+  const char* file = plugin ? gst_plugin_get_filename(plugin) : nullptr;
+  std::string found = file ? file : "";
+  if (plugin)
+    gst_object_unref(plugin);
+  gst_object_unref(factory);
+  return found;
+}
+
+// The graph's factories: the camera converter's and the three of the stitcher's plugin.
+const char* const kGraphFactories[] = {"dsxvideoconvert", "hmstitcher", "vpplaytracker", "playcropper"};
+
+bool NoGraphFactory() {
+  for (const char* name : kGraphFactories)
+    if (FactoryFile(name))
+      return false;
+  return true;
+}
+
+// The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin.
+void TheSteps() {
+  namespace models = hm::application::amd::models;
+  Expect(NoGraphFactory(), "GStreamer has started and has none of the graph's factories: nothing put them on its path");
+
+  // One device.
+  YAML::Node pipeline = YAML::Load(
+      "source0: {enable: 1, gpu-id: 1}\n"
+      "streammux: {gpu-id: 1}\n"
+      "hmstitcher: {enable: 1, gpu-id: 1}\n"
+      "sink0: {enable: 1, gpu-id: 1}\n"
+      "sink1: {enable: 0, gpu-id: 3}\n");
+  Expect(models::OneDevice(pipeline, 1).ok(), "every section the graph has on the launch's device");
+  absl::Status status = models::OneDevice(pipeline, 0);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("gpu-id is 1 and runtime.amd.gpu_id is 0") != std::string_view::npos,
+      "another device is refused with both numbers: " + status.ToString());
+  Expect(
+      models::OneDevice(YAML::Node(), 0).ok() && models::OneDevice(YAML::Load("[a]"), 0).ok(),
+      "no pipeline, no section");
+
+  // No model.
+  pipeline = YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n");
+  status = models::NoModel(pipeline, false);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support preparing the models of tracker.reid-enable"
+              " (hm::application::PrepareModels)",
+      "a section that runs a model is refused by its name: " + status.ToString());
+  Expect(models::NoModel(pipeline, true).ok(), "a launch that replays recorded tracks runs no appearance model");
+  pipeline["primary-gie"]["enable"] = 1;
+  status = models::NoModel(pipeline, true);
+  Expect(
+      absl::IsUnimplemented(status) && status.message().find("the models of primary-gie ") != std::string_view::npos,
+      "the detector's section first: " + status.ToString());
+  Expect(models::NoModel(YAML::Node(), false).ok(), "no pipeline runs no model");
+  Expect(NoGraphFactory(), "neither step loads a plugin");
+}
+
 void ModelPreparation(const fs::path& games) {
   using hm::application::PrepareModels;
   Application application;
@@ -250,8 +318,32 @@ void ModelPreparation(const fs::path& games) {
   preparation.cancelled = [] { return false; };
   const fs::path directory = games;
 
+  // A launch that is refused loads nothing: the graph's factories are not there before a launch is prepared.
+  pipeline["primary-gie"]["enable"] = 1;
   absl::Status status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      absl::IsUnimplemented(status) && NoGraphFactory(), "a refused launch has loaded no plugin: " + status.ToString());
+  pipeline["primary-gie"]["enable"] = 0;
+  announced.clear();
+
+  // The application asks for its converter's factory right after this call, ahead of the sources
+  // (create_pipeline in deepstream_app.cpp, video_converter_element_factory_available): the graph's
+  // factories are there after the call and were not before it, each owned by this build's own file.
+  Expect(NoGraphFactory(), "none of the graph's factories before the launch is prepared");
+  status = PrepareModels(pipeline, directory, preparation);
   Expect(status.ok(), "a launch that runs no model is prepared: " + status.ToString());
+  for (const char* name : kGraphFactories) {
+    const auto file = FactoryFile(name);
+    const std::string expected = std::string(name) == "dsxvideoconvert"
+        ? "/src/gst-plugins/gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so"
+        : "/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so";
+    Expect(
+        file && file->size() > expected.size() &&
+            file->compare(file->size() - expected.size(), expected.size(), expected) == 0,
+        std::string(name) +
+            " is there after the launch is prepared, from this build's file: " + (file ? *file : "no factory"));
+  }
+  Expect(hm::application::amd::models::LoadGraphPlugins().ok(), "asked again, the step loads nothing more");
   Expect(
       announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
       "its first line begins the stage, once");
@@ -578,8 +670,11 @@ int main() {
   setenv("HM_GAME_DIR", games.c_str(), 1);
   // A managed reader makes no first-run preferences in the home.
   setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+  // The preparation loads plugins, so GStreamer starts as it does in a launch: before any side is asked.
+  gst_init(nullptr, nullptr);
   TheDocument(games);
   TheContextOfAPart(games);
+  TheSteps();
   ModelPreparation(games);
   TheDevice(games);
   std::error_code ignored;

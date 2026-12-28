@@ -592,6 +592,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     exclude = ["amd_sides/*Test.cpp"],
 ) + [
     "amd_sides/FakeSinks.h",
+    "amd_sides/ModelSteps.h",
     "amd_sides/Refusal.h",
     "amd_sides/ResolvedDocument.h",
     "amd_sides/RunRecord.h",
