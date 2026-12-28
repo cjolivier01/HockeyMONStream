@@ -353,15 +353,32 @@ int main(int argc, char** argv) {
   const std::string builds = "The AMD application prepares the detector of " + inference.string() +
       " as its bin is built: none was kept for it\n";
 
-  // Model preparation's way: the section names an interval and a component of its own.
+  // A section that names an interval: a detector that passes frames by is refused before anything is
+  // compiled, and nothing is kept or written for it.
   {
     Stage stage("seams", "interval: 1, gie-unique-id: 7, ");
+    const absl::Status refused = stage.Prepare(directory);
+    Expect(
+        absl::IsUnimplemented(refused) &&
+            refused.message() ==
+                "The AMD application does not yet support a detector that passes frames by "
+                "(pipeline.primary-gie.interval is 1) (hm::application::PrepareModels)",
+        "a launch whose detector passes frames by is refused by its key: " + refused.ToString());
+    Expect(
+        amd::TakeDetector(stage.section_request(directory)) == nullptr &&
+            stage.pipeline["primary-gie"]["config-file"].Scalar() == "detector.yaml" &&
+            stage.pipeline["primary-gie"]["workspace-size"].IsDefined(),
+        "nothing is kept for it and its section is as it was");
+  }
+  // Model preparation's way: the section names an interval of nought and a component of its own.
+  {
+    Stage stage("seams", "interval: 0, gie-unique-id: 7, ");
     const absl::Status prepared = stage.Prepare(directory);
     Expect(prepared.ok(), "model preparation compiles the launch's detector on the device: " + prepared.ToString());
     const YAML::Node section = stage.pipeline["primary-gie"];
     Expect(
         section["config-file"].Scalar() == inference.string() && !section["workspace-size"].IsDefined() &&
-            section["interval"].as<int>() == 1 && section["gie-unique-id"].as<int>() == 7 &&
+            section["interval"].as<int>() == 0 && section["gie-unique-id"].as<int>() == 7 &&
             section["batch-size"].as<int>() == 2 && section["enable"].as<int>() == 1,
         "the section names the inference file by its own name, has no workspace-size, and keeps its other keys");
     const YAML::Node cropper = stage.pipeline["hmplaycropper"];

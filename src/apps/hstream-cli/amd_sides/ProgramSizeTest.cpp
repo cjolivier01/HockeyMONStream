@@ -73,22 +73,76 @@ void TestTheBox() {
   const auto both =
       LauncherProgramBox(Document("{width: 3840, height: 2160}", "{output_width: 1920, output_height: 1080}"));
   Expect(both.ok() && both->width == 1920 && both->height == 1080, "video_out's two numbers are the box");
-  for (const char* one :
-       {"{output_width: 1920, output_height: null}",
-        "{output_width: auto, output_height: 1080}",
-        "{output_width: 1920}",
-        "{output_width: 1920, output_height: auto}",
-        "{output_width: 1920.5, output_height: 1080}",
-        "{output_width: -1920, output_height: 1080}",
-        "{output_width: 0, output_height: 1080}",
-        "{}",
-        "null",
-        "[1920, 1080]"}) {
-    const auto box = LauncherProgramBox(Document("{width: 3840, height: 2160}", one));
+  // One of video_out's two alone takes the other from the configured shape, cut to the even number below,
+  // as the launcher's arithmetic gives it (program/ProgramOutputConfig.cpp).
+  struct Alone {
+    const char* output;
+    const char* video;
+    int width, height;
+  };
+  for (const Alone& alone :
+       {Alone{"{width: 3840, height: 2160}", "{output_width: 1920, output_height: null}", 1920, 1080},
+        Alone{"{width: 3840, height: 2160}", "{output_width: 1920, output_height: auto}", 1920, 1080},
+        Alone{"{width: 3840, height: 2160}", "{output_width: auto, output_height: 1080}", 1920, 1080},
+        Alone{"{width: 3840, height: 2160}", "{output_width: null, output_height: 1440}", 2560, 1440},
+        // A shape that does not divide: 1000 * 2160 / 3840 is 562 and a half.
+        Alone{"{width: 3840, height: 2160}", "{output_width: 1000, output_height: auto}", 1000, 562},
+        Alone{"{width: 3840, height: 2160}", "{output_width: 1002, output_height: auto}", 1002, 562},
+        Alone{"{width: 4096, height: 2304}", "{output_width: auto, output_height: 1000}", 1776, 1000},
+        // A width alone larger than the configured one: the launcher takes it.
+        Alone{"{width: 1920, height: 1080}", "{output_width: 7680, output_height: auto}", 7680, 4320},
+        // Nothing named: the configured size, in either way of naming nothing.
+        Alone{"{width: 3840, height: 2160}", "{output_width: null, output_height: null}", 3840, 2160},
+        Alone{"{width: 3840, height: 2160}", "{output_width: auto, output_height: auto}", 3840, 2160}}) {
+    const auto box = LauncherProgramBox(Document(alone.output, alone.video));
     Expect(
-        box.ok() && box->width == 3840 && box->height == 2160,
-        std::string("one number of video_out, or none, leaves runtime.amd.output's box: ") + one);
+        box.ok() && box->width == alone.width && box->height == alone.height,
+        std::string("video_out ") + alone.video + " over " + alone.output + ": " +
+            (box.ok() ? std::to_string(box->width) + " by " + std::to_string(box->height)
+                      : std::string(box.status().message())));
   }
+  // What the launcher ends a launch for, this refuses: a key of the two that is not there, and one that
+  // holds neither nothing, `auto` nor a positive even number.
+  struct Refused {
+    const char* video;
+    const char* words;
+  };
+  for (const Refused& refused :
+       {Refused{"{output_width: 1920}", "video_out.output_height is missing"},
+        Refused{"{output_height: 1080}", "video_out.output_width is missing"},
+        Refused{"{}", "video_out.output_width is missing"},
+        Refused{"null", "video_out.output_width is missing"},
+        Refused{"[1920, 1080]", "video_out.output_width is missing"},
+        Refused{"{output_width: 1920.5, output_height: 1080}", "video_out.output_width is not a positive even number"},
+        Refused{"{output_width: -1920, output_height: 1080}", "video_out.output_width is not a positive even number"},
+        Refused{"{output_width: 0, output_height: 1080}", "video_out.output_width is not a positive even number"},
+        Refused{"{output_width: wide, output_height: auto}", "video_out.output_width is not a positive even number"},
+        Refused{"{output_width: [1920], output_height: auto}", "video_out.output_width is not a positive even number"},
+        Refused{"{output_width: auto, output_height: 1081}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: 1921, output_height: auto}", "video_out.output_width is not a positive even number"},
+        // 2 * 2160 / 3840 is 1, and the even number below it is none.
+        Refused{
+            "{output_width: 2, output_height: auto}",
+            "video_out.output_width alone leaves no size in the shape of runtime.amd.output"}}) {
+    const auto box = LauncherProgramBox(Document("{width: 3840, height: 2160}", refused.video));
+    Expect(
+        !box.ok() && box.status().message() == refused.words,
+        std::string("video_out ") + refused.video + " is refused: " +
+            (box.ok() ? std::to_string(box->width) + " by " + std::to_string(box->height)
+                      : std::string(box.status().message())));
+  }
+  const auto narrow =
+      LauncherProgramBox(Document("{width: 2, height: 2160}", "{output_width: auto, output_height: 2}"));
+  Expect(
+      !narrow.ok() &&
+          narrow.status().message() ==
+              "video_out.output_height alone leaves no size in the shape of runtime.amd.output",
+      "a height alone that leaves no width: " + std::string(narrow.status().message()));
+  // The configured size is asked first: a document without one is refused for it whatever video_out holds.
+  const auto first = LauncherProgramBox(Document("{width: 3841, height: 2160}", "{}"));
+  Expect(
+      !first.ok() && first.status().message() == "runtime.amd.output.width is not a positive even number",
+      "runtime.amd.output is read before video_out: " + std::string(first.status().message()));
   const auto odd =
       LauncherProgramBox(Document("{width: 3840, height: 2160}", "{output_width: 1921, output_height: 1080}"));
   Expect(

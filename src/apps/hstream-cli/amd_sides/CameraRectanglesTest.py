@@ -3,12 +3,15 @@
 
 Each case writes two telemetry databases with the repository's own schema (src/libs/recording/schema.sql)
 and holds the comparison to them: what it calls equal, what it finds and prints of a difference, what
-does not count, and what it refuses to read. No launch and no GPU.
+does not count, and what it refuses: a file it cannot read as one recording, and one recording given
+twice. No launch and no GPU.
 """
 import contextlib
 import io
 import math
+import os
 import pathlib
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -110,11 +113,6 @@ class Equal(Recordings):
                                    "end-of-stream, 6 frames, cameras fast=5 program=5")
         self.assertEqual(lines[1], f"second: {other}: run second-run of game game by test: completed 1, outcome "
                                    "end-of-stream, 6 frames, cameras fast=5 program=5")
-
-    def test_a_recording_equals_itself_and_a_copy_under_the_same_run(self):
-        one = self.recording(run="same")
-        self.assertEqual(self.compare(one, one)[0], 0)
-        self.assertEqual(self.compare(one, self.recording(run="same"))[0], 0)
 
     def test_what_is_not_the_role_does_not_count(self):
         """Another role, the detections and the tracks say where a difference begins and decide nothing."""
@@ -269,6 +267,35 @@ class Unreadable(Recordings):
         for table in ("cameras", "frames", "detections", "tracks"):
             with self.subTest(table=table):
                 self.refused(self.recording(), self.recording(without=table), f"no such table: {table}")
+
+    def test_a_recording_is_not_compared_with_itself(self):
+        """One file, under one name, through a link and under a second name of its own."""
+        one = self.recording()
+        self.refused(one, one, f"{one} and {one} are one file")
+        linked = self.directory / "linked.db"
+        linked.symlink_to(one)
+        self.refused(one, linked, f"{one} and {linked} are one file")
+        self.refused(linked, one, f"{linked} and {one} are one file")
+        named = self.directory / "named.db"
+        os.link(one, named)
+        self.refused(named, one, f"{named} and {one} are one file")
+
+    def test_a_copy_of_a_recording_is_not_a_second_recording(self):
+        """Two files that hold one run. A copy is equal to the bit to what it was copied from, whatever that
+        holds, so it is refused; two runs that hold the same numbers are two recordings."""
+        one = self.recording(run="same")
+        copy = self.directory / "copy.db"
+        shutil.copyfile(one, copy)
+        self.refused(one, copy, f"{one} and {copy} hold one run, same")
+        again = self.recording(run="same")
+        self.refused(again, one, f"{again} and {one} hold one run, same")
+        status, printed, said = self.compare(one, self.recording(run="another"))
+        self.assertEqual((status, said), (0, ""), printed)
+
+    def test_one_recording_is_refused_before_anything_is_said_of_it(self):
+        """Not after the two have been told and compared: nothing is printed."""
+        one = self.recording()
+        self.assertEqual(self.compare(one, one)[1], "")
 
     def test_a_recording_is_not_written(self):
         one, other = self.recording(), self.recording()

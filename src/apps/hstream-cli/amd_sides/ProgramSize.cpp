@@ -60,13 +60,53 @@ absl::StatusOr<std::optional<std::pair<guint, guint>>> Fitted(
 }
 } // namespace
 
+// Whether a setting leaves a dimension to the program: it holds nothing, or `auto` (the launcher's reading).
+bool Automatic(const YAML::Node& node) {
+  return node.IsNull() || (node.IsScalar() && node.Scalar() == "auto");
+}
+
+// One dimension derived from the other in the configured shape, as the launcher's arithmetic gives it: cut
+// to the even number below.
+int InTheShape(int given, int configured, int configured_given) {
+  return static_cast<int>(int64_t(given) * configured / configured_given / 2 * 2);
+}
+
 absl::StatusOr<ProgramBox> LauncherProgramBox(const YAML::Node& document) {
+  const YAML::Node output = Child(Child(Child(document, "runtime"), "amd"), "output");
+  const auto configured = Box(Child(output, "width"), Child(output, "height"), "runtime.amd.output.");
+  if (!configured.ok())
+    return configured.status();
   const YAML::Node video = Child(document, "video_out");
   const YAML::Node width = Child(video, "output_width"), height = Child(video, "output_height");
-  if (Number(width) && Number(height))
-    return Box(width, height, "video_out.output_");
-  const YAML::Node output = Child(Child(Child(document, "runtime"), "amd"), "output");
-  return Box(Child(output, "width"), Child(output, "height"), "runtime.amd.output.");
+  // The launcher asks for both keys, which the baseline has: as `auto`, or holding nothing.
+  if (!width.IsDefined())
+    return absl::InvalidArgumentError("video_out.output_width is missing");
+  if (!height.IsDefined())
+    return absl::InvalidArgumentError("video_out.output_height is missing");
+  ProgramBox box = *configured;
+  const bool own_width = !Automatic(width), own_height = !Automatic(height);
+  if (own_width) {
+    const auto number = Number(width);
+    if (!number || (*number & 1))
+      return absl::InvalidArgumentError("video_out.output_width is not a positive even number");
+    box.width = *number;
+  }
+  if (own_height) {
+    const auto number = Number(height);
+    if (!number || (*number & 1))
+      return absl::InvalidArgumentError("video_out.output_height is not a positive even number");
+    box.height = *number;
+  }
+  // One of the two alone keeps the configured shape.
+  if (own_width && !own_height)
+    box.height = InTheShape(box.width, configured->height, configured->width);
+  if (own_height && !own_width)
+    box.width = InTheShape(box.height, configured->width, configured->height);
+  if (box.width <= 0 || box.height <= 0)
+    return absl::InvalidArgumentError(
+        std::string("video_out.output_") + (own_width ? "width" : "height") +
+        " alone leaves no size in the shape of runtime.amd.output");
+  return box;
 }
 
 absl::Status FitProgramSize(const YAML::Node& document, YAML::Node pipeline) {

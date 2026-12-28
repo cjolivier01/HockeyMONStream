@@ -12,12 +12,18 @@
 // Model preparation writes it into the pipeline's document before the application parses it, which is the
 // one place an AMD side is handed that document between the configurator's write and the parse.
 //
-// Where the launcher's box comes from, and where this differs from the launcher: the launcher ranks
-// `video_out.output_width` and `output_height` by layer against `runtime.amd.output.width` and `height`,
-// takes each of the first that is a number of a higher layer, and keeps the configured shape where only
-// one is given (program/ProgramOutputConfig.cpp). The resolved document has no layers. Here the box is
-// `video_out`'s where both of its numbers are numbers, in whichever layer, and `runtime.amd.output`'s
-// otherwise; one number of `video_out` alone changes nothing.
+// Where the launcher's box comes from (program/ProgramOutputConfig.cpp, ResolveProgramOutputConfig): the
+// configured size is `runtime.amd.output.width` and `height`; `video_out.output_width` and
+// `output_height` are left to the program where they hold nothing or `auto`, and each that holds a number
+// replaces the configured one where a higher layer names it; one of the two alone takes the other from
+// the configured shape, cut to the even number below; and what is not a positive even size ends the
+// launch. The step follows that on the resolved document, which has no layers: a number of `video_out` is
+// taken as named above `runtime.amd.output`, as it is wherever a launch, a game or an account names the
+// one and the baseline the other. Where the layers say otherwise the two sizes differ, and where a
+// number is written in a way the launcher reads and this does not the step refuses what the launcher
+// plays: the start-up, which has the layers, refuses a Program line whose size by the launcher's own
+// function is not the step's (ProgramLaunch.h, ProgramLaunchNotPlayed). The program built to capture the
+// configurator's document is not held so: its launches do not pass that reading.
 //
 // What the write leaves as the configurator made it from the larger size: the fit of an H.264 archive
 // under `video_out.prefer_h264`, and the render sink's box.
@@ -30,8 +36,9 @@ struct ProgramBox {
 };
 
 // The launcher's Program box of a resolved document. An error by the key's name where
-// `runtime.amd.output` is not two positive even numbers, or where `video_out`'s two are numbers and not
-// positive and even.
+// `runtime.amd.output` is not two positive even numbers, where one of `video_out`'s two keys is not there,
+// where one of them holds something that is neither nothing, `auto` nor a positive even number, and where
+// one of them alone leaves no size in the configured shape.
 absl::StatusOr<ProgramBox> LauncherProgramBox(const YAML::Node& document);
 
 // Fits the size the configurator wrote into `pipeline.hmplaycropper` inside the launcher's box of

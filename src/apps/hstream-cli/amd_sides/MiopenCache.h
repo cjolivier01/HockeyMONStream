@@ -20,6 +20,12 @@
 // database stands in that directory or in a directory of it named for the library's version: MIOpen 3.4
 // (ROCm 6.4) keeps a named directory flat and its default by version, MIOpen 3.6 keeps both by version,
 // read from what each left on a Radeon RX 9060 XT and a Radeon 780M. So both places are looked at.
+//
+// A named directory is looked at as it is written, and MIOpen does not take every name so: it reads a `~`
+// as the account's home, wherever in the name it stands (MIOpen 3.6 on a Radeon 780M: named `~/kernels` it
+// kept its database below the home, and named `/a/b~c` in `/a/b<the home>c`). A name that holds a `~` is
+// therefore refused by the variable and the name, and not followed: what stands between a launch and
+// wrong results is this look, and it looks only where it knows MIOpen writes.
 // docs/gpu-backend-one-application-plan.md, unit 25.
 namespace hm::application::amd {
 
@@ -34,7 +40,8 @@ std::filesystem::path MiopenKernelCache();
 std::optional<std::string> MiopenCannotKeepKernels(const std::filesystem::path& directory);
 
 // The refusal of a launch that runs a model where MiopenCannotKeepKernels says why for MiopenKernelCache:
-// it names the directory, the reason and the variable that names another. OK where MIOpen can.
+// it names the directory, the reason and the variable that names another; and the refusal of one whose
+// environment names a directory with a `~` in its name, by the variable and the name. OK where MIOpen can.
 absl::Status RequireMiopenKernelCache();
 
 } // namespace hm::application::amd

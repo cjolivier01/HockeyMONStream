@@ -26,9 +26,9 @@ is there, with bytes that are another compile's each time. What the program then
 bytes of the compiled detector it loaded, as a real one's numbers depend on its compile: two programs that
 loaded one entry record the same detections, tracks and rectangles, and two that compiled their own do not.
 
-The recording is a telemetry database NAME_telemetry-1.db in DIRECTORY: one sample for each pair, at the
-pair's time from the first; a `program` and a `fast` rectangle and a track for each sample but the first; two
-detections for each sample. A `q` is a stop when its line has ended, an interrupt is one at once, and a
+The recording is a telemetry database NAME_telemetry-1.db in DIRECTORY, of one run with an identifier of its
+own: one sample for each pair, at the pair's time from the first; a `program` and a `fast` rectangle and a
+track for each sample but the first; two detections for each sample. A `q` is a stop when its line has ended, an interrupt is one at once, and a
 stopped run ends after the pair it is in, with its recording complete. The game is claimed while it plays and
 left with what a playback writes.
 
@@ -199,7 +199,8 @@ def main():
     for number in numbers:
         database = sqlite3.connect(directory / f"{name}_telemetry-{number}.db")
         database.executescript(Path(told["schema"]).read_text())
-        run = "run-of-the-stand-in"
+        # A run has an identifier of its own, as a real one's is; the fault gives every recording one name.
+        run = "run-of-the-stand-in" if fault == "same_run" else str(uuid.uuid4())
         database.execute(
             "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?)",
             (run, name, "2026-12-28T00:00:00Z", "stand-in", "{}", "{}", 0 if fault == "incomplete" else 1,

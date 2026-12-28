@@ -6,25 +6,40 @@
 // The game is this test's own, of files that hold nothing, as the loader's own test makes one: no media is
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
+//
+// The settings a playback line may not name are held to the lists the calibration's own code keeps: the
+// members of the calibration's claim, which the stitching library writes for this test; and, read from the
+// two sources' text, which the test is given, the solve's inputs and the view's keys of the request to
+// frame a saved alignment again (StitchingReframe.cpp, snapshot) and the configurator's own lists (the
+// keys a view request publishes, the frame count's spellings, the bit depth's two keys, the width's
+// spellings). A key added to one of them that a playback line may name, or that this test cannot place,
+// fails here.
 // docs/gpu-backend-one-application-plan.md, unit 25.
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
+#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -153,6 +168,47 @@ std::optional<std::string> Compared(
   return refused;
 }
 
+// A source's text, and the pieces of it this test reads.
+std::string TextOf(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+}
+
+// The text from `begins` up to the first `ends` after it; nothing where either is not there.
+std::string Between(const std::string& text, const std::string& begins, const std::string& ends) {
+  const size_t from = text.find(begins);
+  const size_t to = from == std::string::npos ? from : text.find(ends, from + begins.size());
+  return to == std::string::npos ? std::string() : text.substr(from, to - from);
+}
+
+// The text from the last `begins` before `ends` up to `ends`; nothing where either is not there.
+std::string Before(const std::string& text, const std::string& begins, const std::string& ends) {
+  const size_t to = text.find(ends);
+  const size_t from = to == std::string::npos ? to : text.rfind(begins, to);
+  return from == std::string::npos ? std::string() : text.substr(from, to - from);
+}
+
+// Every first group a pattern matches in a text, in the text's order.
+std::vector<std::string> Matches(const std::string& text, const std::string& pattern) {
+  const std::regex expression(pattern);
+  std::vector<std::string> found;
+  for (std::sregex_iterator match(text.begin(), text.end(), expression), end; match != end; ++match)
+    found.push_back((*match)[1].str());
+  return found;
+}
+
+// The quoted words of a list written in a source, joined by `joint` where one is given.
+std::vector<std::string> Quoted(const std::string& text) {
+  return Matches(text, "\"([^\"]*)\"");
+}
+
+std::string Joined(const std::vector<std::string>& words, const std::string& joint) {
+  std::string joined;
+  for (const std::string& word : words)
+    joined += (joined.empty() ? "" : joint) + word;
+  return joined;
+}
+
 // A real game, named by the launch's own environment: the two readings of it.
 int OnAGame(const std::string& game, const std::vector<std::string>& options) {
   const auto resolved = amd::ResolveProgramLaunch(Launch(game, options));
@@ -177,10 +233,13 @@ int OnAGame(const std::string& game, const std::vector<std::string>& options) {
 int main(int argc, char** argv) {
   if (argc >= 3 && std::string(argv[1]) == "--game")
     return OnAGame(argv[2], {argv + 3, argv + argc});
-  if (argc != 5) {
-    std::cout << "expected the baseline, the application's file, the camera's and an inference file" << std::endl;
+  if (argc != 7) {
+    std::cout << "expected the baseline, the application's file, the camera's, an inference file, and the "
+                 "sources of the configurator and of the reframe request"
+              << std::endl;
     return 2;
   }
+  const std::string configurator_source = TextOf(argv[5]), reframe_source = TextOf(argv[6]);
   const char* const scratch = std::getenv("TEST_TMPDIR");
   const fs::path root =
       fs::path(scratch && *scratch ? scratch : "/tmp") / ("amd-program-launch-" + std::to_string(getpid()));
@@ -606,6 +665,559 @@ int main(int argc, char** argv) {
     Expect(
         another && another->rfind("a launch the AMD launcher refuses: ", 0) == 0,
         "a stitcher's own key of another angle is refused in the launcher's words: " + Said(another));
+  }
+  // A scoreboard in use on Program's line, by the launcher's own resolvers: refused by its form until a unit
+  // plays it. The game's four corners at nought, with no reading layout, are no scoreboard.
+  {
+    fs::create_directories(configs / "scoreboard-layouts");
+    fs::copy_file(
+        fs::path(argv[1]).parent_path() / "scoreboard-layouts" / "vallco.json",
+        configs / "scoreboard-layouts" / "vallco.json");
+    const std::string drawn = yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
+    const std::string read = yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
+    const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+    const std::string layout = "rink.scoreboard.readings.layout=vallco";
+    Expect(!said_of({}), "four corners at nought and no layout: no scoreboard: " + Said(said_of({})));
+    // A reading layout in use is refused whatever the corners: the application makes its timeline's
+    // recorder for it.
+    Expect(said_of({layout}) == read, "a layout in use, at corners that are switched off: " + Said(said_of({layout})));
+    // Saved corners, with the output they were chosen on.
+    const auto chosen_on =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
+    YAML::Node board = YAML::Clone(saved);
+    board["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
+    board["rink"]["stitched_output_generation"] = chosen_on.ok() ? *chosen_on : std::string();
+    Write(settings, board);
+    Expect(said_of({}) == drawn, "saved corners at which the board is drawn: " + Said(said_of({})));
+    Expect(said_of({layout}) == read, "saved corners read with a layout: " + Said(said_of({layout})));
+    Expect(
+        said_of({"rink.scoreboard.display=none", layout}) == read,
+        "a board that is hidden and read: " + Said(said_of({"rink.scoreboard.display=none", layout})));
+    // A board that is neither drawn nor read is none, whatever its corners.
+    for (const char* hidden : {"rink.scoreboard.display=none", "pipeline.hmplaycropper.show-scoreboard=0"})
+      Expect(!said_of({hidden}), std::string("saved corners with ") + hidden + ": " + Said(said_of({hidden})));
+    // Corners that name no output: the launcher's own refusal, in its words.
+    board["rink"].remove("stitched_output_generation");
+    Write(settings, board);
+    Expect(
+        said_of({}) ==
+            std::string(
+                "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation "
+                "identity"),
+        "saved corners without the output they were chosen on: " + Said(said_of({})));
+    Write(settings, saved);
+    // The scoreboard's own camera, whatever else the settings say of the board.
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {"rink.scoreboard.camera.enabled=true"},
+             {"rink.scoreboard.camera.enabled=true", layout},
+             {"rink.scoreboard.camera.enabled=true", "rink.scoreboard.display=none"}}) {
+      const auto said = said_of(options);
+      Expect(said == filmed, "the scoreboard's own camera, with " + options.back() + ": " + Said(said));
+    }
+    // Reading settings that do not resolve, and a layout that is not there: the launcher's refusals.
+    for (const char* option :
+         {"rink.scoreboard.readings.per_second=0", "rink.scoreboard.readings.layout=no-such-layout"}) {
+      const auto said = said_of({option});
+      Expect(
+          said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+          std::string(option) + " is the launcher's own refusal: " + Said(said));
+    }
+  }
+  // Program's size: the launcher's, by its own resolver and the launch's layers, against the size the one
+  // application's step gives from the resolved document, which has no layers (ProgramSize.h). Where they
+  // are one size the line plays; where they are two, or the launcher ends the launch, it is refused by name.
+  {
+    const auto sizes = [&](const std::vector<std::string>& options) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return launch.status().ToString();
+      const auto theirs = hm::program::ResolveProgramOutputConfig(launch->configuration);
+      const auto mine = amd::LauncherProgramBox(launch->configuration.values);
+      return (theirs.ok() ? std::to_string(theirs->width) + "x" + std::to_string(theirs->height) : "refused") + " | " +
+          (mine.ok() ? std::to_string(mine->width) + "x" + std::to_string(mine->height) : "refused");
+    };
+    const auto configured = amd::ResolveProgramLaunch(Launch("game"));
+    const YAML::Node output =
+        configured.ok() ? configured->configuration.values["runtime"]["amd"]["output"] : YAML::Node();
+    const int width = output["width"].as<int>(0), height = output["height"].as<int>(0);
+    Expect(width > 0 && height > 0 && width * 9 == height * 16, "the baseline's Program size is 16 by 9");
+    const std::string shipped = std::to_string(width) + "x" + std::to_string(height);
+    Expect(sizes({}) == shipped + " | " + shipped, "a launch that names no size: " + sizes({}));
+    struct Sized {
+      std::vector<std::string> options;
+      const char* size;
+    };
+    for (const Sized& sized :
+         {Sized{{"video_out.output_width=1920,video_out.output_height=1080"}, "1920x1080"},
+          Sized{{"video_out.output_width=1280,video_out.output_height=1024"}, "1280x1024"},
+          // One of the two alone: the other in the configured shape.
+          Sized{{"video_out.output_width=1920"}, "1920x1080"},
+          Sized{{"video_out.output_height=1440"}, "2560x1440"},
+          Sized{{"video_out.output_width=1000"}, "1000x562"},
+          Sized{{"runtime.amd.output.width=1920,runtime.amd.output.height=1080"}, "1920x1080"}}) {
+      const std::string both = std::string(sized.size) + " | " + sized.size;
+      Expect(
+          sizes(sized.options) == both,
+          sized.options.front() + ": the launcher's size and the step's: " + sizes(sized.options));
+      Expect(!said_of(sized.options), sized.options.front() + ": the line plays: " + Said(said_of(sized.options)));
+    }
+    // The layers say otherwise: the game's own two numbers under an option that names the configured size.
+    // The launcher takes the option's; the document shows two numbers of `video_out`.
+    YAML::Node sized_game = YAML::Clone(saved);
+    sized_game["video_out"]["output_width"] = 1920;
+    sized_game["video_out"]["output_height"] = 1080;
+    Write(settings, sized_game);
+    Expect(sizes({}) == "1920x1080 | 1920x1080", "a game that names its own size: " + sizes({}));
+    Expect(!said_of({}), "plays at it: " + Said(said_of({})));
+    const std::vector<std::string> over{"runtime.amd.output.width=2560,runtime.amd.output.height=1440"};
+    Expect(sizes(over) == "2560x1440 | 1920x1080", "under an option that names the configured size: " + sizes(over));
+    Expect(
+        said_of(over) ==
+            std::string(
+                "sizing Program as the AMD launcher does: the launcher renders inside 2560 by 1440, by the layers "
+                "that name video_out.output_width, video_out.output_height and runtime.amd.output, and the one "
+                "application's settings give 1920 by 1080"),
+        "two sizes are refused by both: " + Said(said_of(over)));
+    Write(settings, saved);
+    // And the two named in one layer: the launcher takes a number of `video_out` only from a layer above the
+    // configured size's, so it keeps the configured one.
+    const std::vector<std::string> level{
+        "runtime.amd.output.width=2560,runtime.amd.output.height=1440", "video_out.output_width=1280"};
+    Expect(sizes(level) == "2560x1440 | 1280x720", "both named by options: " + sizes(level));
+    Expect(
+        said_of(level) ==
+            std::string(
+                "sizing Program as the AMD launcher does: the launcher renders inside 2560 by 1440, by the layers "
+                "that name video_out.output_width, video_out.output_height and runtime.amd.output, and the one "
+                "application's settings give 1280 by 720"),
+        "and that is refused by both sizes too: " + Said(said_of(level)));
+    // What the launcher ends a launch for ends this one, in the launcher's words.
+    for (const char* option :
+         {"video_out.output_width=1921", "video_out.output_height=-1080", "runtime.amd.output.width=0"}) {
+      const auto said = said_of({option});
+      Expect(
+          said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+          std::string(option) + " is the launcher's own refusal: " + Said(said));
+    }
+  }
+  // The stitched line's canvas: the saved maps against the width the launch's settings ask for, whichever
+  // layer names it, where the maps' record reads.
+  {
+    const auto canvas_of = [&](const std::vector<std::string>& options = {}) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::SavedMapsAreOfAnotherCanvas(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const std::optional<std::string> another(
+        "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama (the saved maps are "
+        "of another canvas width)");
+    Expect(!canvas_of(), "maps of the canvas the launch asks for: " + Said(canvas_of()));
+    YAML::Node narrow = YAML::Clone(user);
+    narrow["stitching"]["max_output_width"] = 1024;
+    Write(home / ".hstream" / "hstream.yaml", narrow);
+    Expect(
+        canvas_of() == another, "an account that names a narrower canvas than the maps are of: " + Said(canvas_of()));
+    write_canvas(true);
+    Expect(!canvas_of(), "maps capped at the width the account names: " + Said(canvas_of()));
+    Write(home / ".hstream" / "hstream.yaml", user);
+    Expect(canvas_of() == another, "maps capped at a width nobody asks for: " + Said(canvas_of()));
+    Expect(
+        !canvas_of({"stitching.max_output_width=1024"}),
+        "the reading takes the width from whichever layer names it: " +
+            Said(canvas_of({"stitching.max_output_width=1024"})));
+    // A record that does not read, and one that is not there: such a game is the configurator's to take for
+    // stale, and is not refused here.
+    std::ofstream(provenance) << "not a record\n";
+    Expect(!canvas_of(), "maps whose record does not read: " + Said(canvas_of()));
+    fs::remove(provenance);
+    Expect(!canvas_of(), "maps without a record: " + Said(canvas_of()));
+    write_canvas(false);
+    Expect(!canvas_of(), "and with the record back");
+  }
+  // A rotation the game's saved settings hold as authorized and unfinished, for either playback line: the
+  // application's configurator settles it when it loads the game, which publishes into it.
+  {
+    const auto authorized_of = [&](const YAML::Node& rink) {
+      YAML::Node held = YAML::Clone(saved);
+      held["rink"] = rink;
+      Write(settings, held);
+      const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+      const auto said = launch.ok() ? amd::SavedRotationLeftAuthorized(*launch)
+                                    : std::optional<std::string>(launch.status().ToString());
+      Write(settings, saved);
+      return said;
+    };
+    const auto finishing = [](const std::string& what) {
+      return std::optional<std::string>(
+          "finishing a rotation of the stitched output: the saved settings of game hold " + what +
+          ", a rotation that was authorized while the game played and neither published nor taken back");
+    };
+    const auto resolved = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(resolved.ok() && !amd::SavedRotationLeftAuthorized(*resolved), "a game whose `rink` holds no authorization");
+    YAML::Node rink = YAML::Clone(saved["rink"]);
+    rink["stitched_output_pending_generation"] = "an-output";
+    Expect(
+        authorized_of(rink) == finishing("rink.stitched_output_pending_generation"),
+        "a pending output's generation is named: " + Said(authorized_of(rink)));
+    rink.remove("stitched_output_pending_generation");
+    rink["stitched_output_pending_authorization_id"] = "an-authorization";
+    Expect(
+        authorized_of(rink) == finishing("rink.stitched_output_pending_authorization_id"),
+        "a pending authorization is named: " + Said(authorized_of(rink)));
+    // Whatever the key holds: the configurator asks whether it is there.
+    rink["stitched_output_pending_authorization_id"] = YAML::Node(YAML::NodeType::Null);
+    Expect(
+        authorized_of(rink) == finishing("rink.stitched_output_pending_authorization_id"),
+        "a key that holds nothing is one that is there: " + Said(authorized_of(rink)));
+    rink.remove("stitched_output_pending_authorization_id");
+    // Another key of the same family is no authorization: the record a published rotation leaves.
+    rink["stitched_output_pending_scoreboard_polygon_invalidated"] = true;
+    Expect(!authorized_of(rink), "the record of corners a published rotation retired is no authorization");
+    Expect(
+        authorized_of(YAML::Load("[a, list]")) == finishing("a `rink` that is no map"),
+        "a `rink` that is no map: " + Said(authorized_of(YAML::Load("[a, list]"))));
+    YAML::Node without = YAML::Clone(saved);
+    without.remove("rink");
+    Write(settings, without);
+    const auto none = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(none.ok() && !amd::SavedRotationLeftAuthorized(*none), "a game that has no `rink` holds none");
+    Write(settings, saved);
+  }
+  // What the options and the overlay name, for either playback line: no setting the stitching's calibration
+  // is made from. The application's configurator replaces a saved frame plan and deletes the calibration's
+  // files for a frame count of the command line's rank, and publishes the game as pending for another view,
+  // another calibration choice or another bit depth of the stitcher.
+  {
+    const auto named_of = [&](const std::vector<std::string>& options, const fs::path& overlay = {}) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
+      return launch.ok() ? amd::LaunchNamesTheCalibration(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const auto naming = [](const std::string& key) {
+      return std::optional<std::string>(
+          "calibrating: the launch's options or overlay name " + key +
+          ", a setting the stitching's calibration of game is made from, and a playback line names none of them");
+    };
+    Expect(!named_of({}), "a line without an option names none: " + Said(named_of({})));
+    for (const char* option :
+         {// The frame count, in each spelling the configurator reads at the command line's rank.
+          "stitching.calibration_frame_count=3",
+          "hstream_ui.stitching_calibration.frame_count=3",
+          "pipeline.hmstitcher.calibration_frame_count=3",
+          "pipeline.hmstitcher.calibration-frame-count=3",
+          // A calibration choice.
+          "stitching.control_point_matcher=superpoint-lightglue",
+          "stitching.control_point_selection=legacy",
+          "stitching.control_point_resolution=1k",
+          "stitching.control_point_filtering.epipolar_ransac=true",
+          "stitching.control_point_execution_provider=cpu",
+          "stitching.mapping_backend=opencv",
+          "stitching.run_autooptimizer=false",
+          "stitching.camera_config=auto",
+          "stitching.camera_fov.horizontal_fov=120",
+          "stitching.input_lens.projection=fisheye",
+          "stitching.manual_control_points=a-set",
+          "stitching.control_point_limit=900",
+          "stitching.stitch_frame_time=00:00:05",
+          // The view.
+          "stitching.projection=cylindrical",
+          "stitching.projection_parameters.cylindrical=1",
+          "stitching.projection_framing.horizontal_fov=150",
+          "stitching.max_output_width=4096",
+          "pipeline.hmstitcher.properties.max-output-width=4096",
+          "pipeline.hmstitcher.private-properties.stitch_max_output_width=4096",
+          "stitching.rink_config=another",
+          // The rink mask's frame time: a stitched playback's configurator writes a time the line names
+          // into the game's settings.
+          "stitching.rink_mask_frame_time=00:01:00",
+          "stitching.rink_mask_frame_time=-1",
+          // The stitcher's bit depth.
+          "pipeline.hmstitcher.properties.high-bit-depth=0",
+          "hstream_ui.camera_controls.Use_10_Bit_Grading=0",
+          // The calibration's state, and what else the solve is made from.
+          "hstream_ui.stitching_calibration.status=pending",
+          "hstream_ui.generated_stitching_backend_choices.projection=cylindrical",
+          "game.videos.left=other.mp4",
+          "game.stitching.frame_offsets.left=2",
+          "video_in.projection=fisheye",
+          "video_in.rotate_degrees=90",
+          // The stitcher's own section: what makes it calibrate, and whether it runs.
+          "pipeline.hmstitcher.enable=0",
+          "pipeline.hmstitcher.one-pass-mode=0",
+          "pipeline.hmstitcher.private-properties.calibrate-field-mask=1"}) {
+      const std::string key = std::string(option).substr(0, std::string(option).find('='));
+      const auto said = named_of({option});
+      Expect(said == naming(key), std::string("a line that names ") + key + " is refused by it: " + Said(said));
+    }
+    // By what is named, not by what changes: the plan's own count, and a setting given the value it has.
+    Expect(
+        named_of({"stitching.calibration_frame_count=4"}) == naming("stitching.calibration_frame_count"),
+        "a frame count is named whatever it is");
+    {
+      const auto resolved = amd::ResolveProgramLaunch(Launch("game"));
+      const std::string projection =
+          resolved.ok() ? resolved->configuration.values["stitching"]["projection"].as<std::string>("") : "";
+      Expect(!projection.empty(), "the baseline has a projection");
+      Expect(
+          named_of({"stitching.projection=" + projection}) == naming("stitching.projection"),
+          "a projection named with the value the game resolves to is named all the same");
+    }
+    // An overlay, and both: the first key in the keys' own order is the one named.
+    const fs::path counting = root / "counting.yaml";
+    Write(counting, YAML::Load("stitching: {calibration_frame_count: 3}\nplayback: {start_seconds: 60}\n"));
+    Expect(
+        named_of({}, counting) == naming("stitching.calibration_frame_count"),
+        "a frame count by an overlay: " + Said(named_of({}, counting)));
+    Expect(
+        named_of(
+            {"stitching.control_point_matcher=akaze-hamming", "rink.camera.zoom_in_aggressiveness=12"}, counting) ==
+            naming("stitching.calibration_frame_count"),
+        "an overlay's key and an option's: the first is named");
+    Expect(
+        named_of({"video_in.projection=fisheye", "stitching.blend_mode=alpha", "game.videos.left=other.mp4"}) ==
+            naming("game.videos.left"),
+        "of two such keys the first in their order is named");
+    // A whole part named at once: an overlay that holds an empty map or nothing for it.
+    const fs::path emptied = root / "emptied.yaml";
+    Write(emptied, YAML::Load("stitching: {}\n"));
+    Expect(named_of({}, emptied) == naming("stitching"), "an overlay that names `stitching` whole");
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {properties: {}}}\n"));
+    Expect(
+        named_of({}, emptied) == naming("pipeline.hmstitcher.properties"),
+        "an overlay that names the stitcher's properties whole");
+    // A key that holds the calibration's settings below it names all of them.
+    for (const char* above : {"pipeline", "game", "video_in"})
+      Expect(!amd::PlaybackMayName(above), std::string("a line may not name `") + above + "` whole");
+    // What stays open among the calibration's settings: the table's lines (kOpenPlaybackSettings), each with
+    // a row here that names it on a line with a value. A line of the table without a row fails, and a row
+    // without a line: a unit that opens a setting adds both, and says which of its launches plays the line.
+    const std::map<std::string, std::string> rows{
+        {"stitching.blend_mode", "alpha"},
+        {"stitching.blend_feather_fraction", "0.1"},
+        {"stitching.use_cuda_pano_n", "true"},
+        {"stitching.canvas_renderer", "hugin"},
+        {"stitching.post_stitch_rotate_degrees", "0"},
+        {"stitching.stitch_rotate_degrees", "0"},
+        {"stitching.stitch-rotate-degrees", "0"},
+        {"game.stitching.post_stitch_rotate_degrees", "0"},
+        {"game.stitching.stitch_rotate_degrees", "0"},
+        {"game.stitching.stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.post-stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.post_stitch_rotate_degrees", "0"},
+        {"pipeline.hmstitcher.properties.post-stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.properties.post_stitch_rotate_degrees", "0"},
+        {"pipeline.hmstitcher.properties.stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.properties.stitch_rotate_degrees", "0"},
+        {"pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.private-properties.post_stitch_rotate_degrees", "0"},
+        {"pipeline.hmstitcher.private-properties.stitch-rotate-degrees", "0"},
+        {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
+        {"pipeline.hmstitcher.gpu-id", "1"},
+        {"pipeline.hmstitcher.num-output-buffers", "2"}};
+    std::set<std::string> opened;
+    for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
+      const std::string key = open.key;
+      Expect(opened.insert(key).second, "the table opens " + key + " once");
+      Expect(open.why && *open.why, "the table says why " + key + " is open");
+      bool inside = false;
+      for (const char* setting : amd::kCalibrationSettings) {
+        const std::string root = setting;
+        inside = inside || key == root || key.rfind(root + ".", 0) == 0;
+      }
+      Expect(inside, key + " is a setting of the calibration's: a line of the table that opens nothing is none");
+      Expect(amd::PlaybackMayName(key) && amd::PlaybackMayName(key + ".below"), key + " and what is below it are open");
+      const auto row = rows.find(key);
+      Expect(row != rows.end(), "the table's line for " + key + " has a row here");
+      if (row == rows.end())
+        continue;
+      const auto said = named_of({key + "=" + row->second});
+      Expect(!said, "a line may name " + key + "=" + row->second + ": " + Said(said));
+    }
+    for (const auto& [key, value] : rows)
+      Expect(opened.count(key) == 1, "the row for " + key + " has a line in the table");
+    // The settings the calibration is made from, as the header lists them, are each refused whole.
+    for (const char* setting : amd::kCalibrationSettings)
+      Expect(!amd::PlaybackMayName(setting), std::string("a line may not name `") + setting + "` whole");
+    // And everything outside them is open.
+    for (const char* option :
+         {"rink.camera.zoom_in_aggressiveness=12",
+          "playback.start_seconds=60",
+          "game.home_is_dark=true",
+          "video_in.something_else=1",
+          "pipeline.primary-gie.config-file=config_infer_yolov8m_hockey_roles.yaml",
+          "pipeline.ds-playtracker.private-properties.telemetry-db-dir=/t",
+          "pipeline.hmstitcher0.enable=0",
+          "runtime.gpu_memory_profile=standard",
+          "stitchingx.calibration_frame_count=3"}) {
+      const auto said = named_of({option});
+      Expect(!said, std::string("a line may name ") + option + ": " + Said(said));
+    }
+    // A spelling of the rotation the launcher's resolver does not read is no rotation to this rule.
+    for (const char* option :
+         {"stitching.post-stitch-rotate-degrees=0",
+          "pipeline.hmstitcher.stitch-rotate-degrees=0",
+          "pipeline.hmstitcher.properties.rotate-degrees=0"}) {
+      const std::string key = std::string(option).substr(0, std::string(option).find('='));
+      Expect(named_of({option}) == naming(key), key + " is no spelling of the rotation: " + Said(named_of({option})));
+    }
+    // What is named is read as the configurator reads it, by the leaves of the command line's rank: a legacy
+    // spelling of a playback's setting is that setting, and is no key of `hstream_ui` to this rule.
+    for (const char* option :
+         {"hstream_ui.playback_start_time=00:01:02",
+          "hstream_ui.playback_realtime=1",
+          "hstream_ui.camera_controls.Exposure_x100=120",
+          "hstream_ui.drivegpt_database.enabled=1"}) {
+      const auto said = named_of({option});
+      Expect(
+          !said, std::string("a legacy spelling of a playback's setting may be named: ") + option + ": " + Said(said));
+    }
+    // What the account's settings and the game's own name is no part of the line: the rule reads the
+    // command line's rank alone.
+    YAML::Node choosing = YAML::Clone(user);
+    choosing["stitching"]["control_point_matcher"] = "superpoint-lightglue";
+    Write(home / ".hstream" / "hstream.yaml", choosing);
+    Expect(!named_of({}), "a matcher the account's settings name is not the line's: " + Said(named_of({})));
+    Write(home / ".hstream" / "hstream.yaml", user);
+    YAML::Node counted = YAML::Clone(saved);
+    counted["stitching"]["calibration_frame_count"] = 3;
+    Write(settings, counted);
+    Expect(!named_of({}), "a frame count the game's own settings name is not the line's: " + Said(named_of({})));
+    Write(settings, saved);
+  }
+  // The rule's reach against the lists the calibration's own code keeps. Everything under `stitching`,
+  // `hstream_ui` and the stitcher's section is refused but for the keys PlaybackMayName leaves open, so a
+  // key of one of these lists is open only where it is one of those: each is named here and has to be
+  // refused. And a key the test cannot place (a new input of the solve, read from a part of the settings
+  // the rule does not cover) fails here too.
+  {
+    const auto refused_keys = [&](const std::vector<std::string>& keys, const std::string& of_what, size_t at_least) {
+      Expect(keys.size() >= at_least, of_what + ": found in the source (" + std::to_string(keys.size()) + " keys)");
+      for (const std::string& key : keys)
+        Expect(!amd::PlaybackMayName(key), of_what + ": a playback line may not name " + key);
+    };
+    // The calibration's claim: one key for each member of the choices the configurator compares a launch
+    // with, as the stitching library writes it into a game's settings. The choices are made up so that every
+    // member is written; the library then holds the claim to the settings beside it, which these settings do
+    // not have, and its answer to that is not asked: the claim it wrote is what is read.
+    YAML::Node claimed = YAML::Load("hstream_ui: {stitching_calibration: {status: pending, invalidation_id: owner}}");
+    hm::stitching::StitchingBackendChoices choices;
+    choices.control_point_matcher = "akaze-hamming";
+    choices.mapping_backend = "nona";
+    choices.projection = "cylindrical";
+    choices.manual_control_point_fingerprint = std::string(64, 'a');
+    choices.calibration_frame_selection_fingerprint = "a-plan";
+    choices.camera.input_lens.projection = "full-frame-fisheye";
+    choices.camera.input_cameras["left.mp4"].horizontal_fov = 120;
+    choices.camera.input_cameras["left.mp4"].vertical_fov = 90;
+    choices.camera.input_start_times["left.mp4"] = 1.5;
+    const absl::Status reserved =
+        hm::stitching::reserve_stitching_backend_generation_in_config(claimed, "owner", choices);
+    std::cout << "the library's answer to the made-up claim: " << reserved << std::endl;
+    // Where each member of the claim is set: the key of the same name under `stitching`, but for the one
+    // the claim holds by a fingerprint.
+    const std::map<std::string, std::string> claims{
+        {"calibration_frame_selection_fingerprint", "stitching.calibration_frame_selection"}};
+    std::vector<std::string> members;
+    for (const auto& entry : claimed["hstream_ui"]["stitching_calibration"]["backend_generation"]) {
+      const std::string member = entry.first.as<std::string>();
+      if (member == "invalidation_id")
+        continue;
+      const auto placed = claims.find(member);
+      members.push_back(placed == claims.end() ? "stitching." + member : placed->second);
+    }
+    refused_keys(members, "the calibration's claim", 17);
+
+    // The request to frame a saved alignment again: what its snapshot of a configuration reads, and the keys
+    // it records as the solve and as the view (StitchingReframe.cpp, snapshot).
+    const std::string snapshot =
+        Between(reframe_source, "absl::StatusOr<Snapshot> snapshot(", "\nabsl::Status supported(");
+    Expect(!snapshot.empty(), "the reframe request's snapshot is found in its source");
+    std::vector<std::string> read;
+    for (const std::string& key : Matches(snapshot, "[^_a-z]stitching\\[\"([a-z_]+)\"\\]"))
+      read.push_back("stitching." + key);
+    for (const std::string& path : Matches(snapshot, "node_at\\(config, \\{([^}]*)\\}\\)"))
+      read.push_back(Joined(Quoted(path), "."));
+    for (const std::string& path : Matches(snapshot, "node_at\\(stitching, \\{([^}]*)\\}\\)"))
+      read.push_back("stitching." + Joined(Quoted(path), "."));
+    for (const std::string& path : Matches(snapshot, "node_at\\(state, \\{([^}]*)\\}\\)"))
+      read.push_back("hstream_ui.stitching_calibration." + Joined(Quoted(path), "."));
+    // `stitching` itself is asked for whole, to read its keys from: no setting named.
+    read.erase(std::remove(read.begin(), read.end(), std::string("stitching")), read.end());
+    refused_keys(read, "what the reframe request's snapshot reads", 14);
+    // Its two records, each key placed: where the snapshot reads it from.
+    const std::map<std::string, std::vector<std::string>> placed{
+        {"control_points", {"hstream_ui.stitching_calibration.control_points"}},
+        {"frame_count", {"hstream_ui.stitching_calibration.frame_count"}},
+        {"calibration_frame_selection_fingerprint", {"stitching.calibration_frame_selection"}},
+        {"videos", {"game.videos"}},
+        {"frame_offsets", {"game.stitching.frame_offsets", "stitching.frame_offsets"}},
+        {"source_projection", {"video_in.projection"}},
+        {"source_rotation", {"video_in.rotate_degrees"}}};
+    const std::set<std::string> under_stitching{
+        "control_point_matcher",
+        "mapping_backend",
+        "run_autooptimizer",
+        "control_point_selection",
+        "control_point_resolution",
+        "control_point_filtering",
+        "control_point_execution_provider",
+        "camera_config",
+        "camera_fov",
+        "input_lens",
+        "input_cameras",
+        "input_start_times",
+        "manual_control_points",
+        "calibration_frame_inputs_fingerprint",
+        "stitch_frame_time",
+        "offsets",
+        "projection",
+        "projection_parameters",
+        "projection_framing",
+        "max_output_width"};
+    std::set<std::string> recorded;
+    for (const char* record : {"solver", "view"})
+      for (const std::string& key : Matches(snapshot, std::string("[^_a-z]") + record + "\\[\"([a-z_]+)\"\\]"))
+        recorded.insert(key);
+    Expect(
+        recorded.size() >= 27, "the snapshot's two records are found (" + std::to_string(recorded.size()) + " keys)");
+    for (const std::string& key : recorded) {
+      const auto place = placed.find(key);
+      const bool known = place != placed.end() || under_stitching.count(key) > 0;
+      Expect(
+          known,
+          "the reframe request records " + key +
+              ": say where the snapshot reads it from, and that a playback line may not name that setting");
+      if (!known)
+        continue;
+      for (const std::string& path :
+           place != placed.end() ? place->second : std::vector<std::string>{"stitching." + key})
+        Expect(!amd::PlaybackMayName(path), "the reframe request's " + key + ": a playback line may not name " + path);
+    }
+
+    // The configurator's own lists (configurator.cpp), read where they are written.
+    std::vector<std::string> published;
+    for (const std::string& key : Quoted(
+             Before(configurator_source, "for (const char* key :", "latest[\"stitching\"][key] = YAML::Clone(desired")))
+      published.push_back("stitching." + key);
+    refused_keys(published, "the keys a view request publishes", 18);
+    const std::string counted =
+        Between(configurator_source, "absl::Status Configurator::reconcile_selected_frame_count_override(", "\n}\n");
+    refused_keys(
+        Quoted(Between(counted, "for (const char* path :", "if (explicit_value_rank(path) < 3)")),
+        "the frame count's spellings",
+        4);
+    refused_keys(Matches(configurator_source, "add_mode_candidate\\(\"([^\"]+)\","), "the bit depth's keys", 2);
+    const std::string widths =
+        Between(configurator_source, "absl::Status Configurator::map_stitch_max_output_width()", "\n}\n");
+    std::vector<std::string> width_keys = Matches(widths, "get_node\\(config_, \"([^\"]+)\"\\)");
+    const std::vector<std::string> maps =
+        Matches(widths, "std::string\\(\"(pipeline\\.hmstitcher\\.[a-z\\-]+\\.)\"\\) \\+ alias");
+    const std::vector<std::string> aliases = Quoted(Between(widths, "for (const char* alias :", ") {"));
+    for (const std::string& map : maps)
+      for (const std::string& alias : aliases)
+        width_keys.push_back(map + alias);
+    Expect(maps.size() == 2 && aliases.size() >= 4, "the width's maps and spellings are found in the source");
+    refused_keys(width_keys, "the width's spellings", 9);
   }
   // Settings that do not read.
   {
