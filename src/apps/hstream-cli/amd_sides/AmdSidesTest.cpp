@@ -182,8 +182,17 @@ void StartupAndIdentity() {
   Expect(TimeLimit("0.1", &limit).empty() && limit == 100'000'000ull, "a tenth of a second, to the nanosecond");
   Expect(TimeLimit("0", &limit) == "Time limit must be positive" && limit == 0, "no limit of nothing");
   Expect(TimeLimit("soon", &limit).rfind("Invalid --time-limit: ", 0) == 0 && limit == 0, "a limit that is no time");
-  (void)TimeLimitOption();
+  Expect(
+      TimeLimit("9300000000", &limit) == "Time exceeds the signed video clock" && limit == 0,
+      "a limit past the signed video clock");
+  Expect(TimeLimit("90", &limit).empty() && limit == 90'000'000'000ull, "a limit after one that was refused");
+  const GOptionEntry entry = TimeLimitOption();
   Expect(TimeLimitNanoseconds() == 0, "a new table has no limit");
+  Expect(
+      std::string(entry.long_name) == "time-limit" && entry.short_name == 't' && entry.flags == 0 &&
+          entry.arg == G_OPTION_ARG_CALLBACK && std::string(entry.description) == "Completed video duration" &&
+          std::string(entry.arg_description) == "SECONDS|HH:MM:SS",
+      "the time limit's entry is the launcher's");
 
   Says("hm::application::TakeCommandByte", "commands from the launch's input", [] {
     char byte = 'x';
@@ -198,9 +207,11 @@ void StartupAndIdentity() {
           "AMD backend: the batch layer of DeepStream 9.2.0, built from its published sources\n",
       "the version: " + version);
   const std::string all = Written(STDOUT_FILENO, [] { PrintVersion(true); });
-  Expect(
-      all.rfind(version + "GStreamer ", 0) == 0 && all.back() == '\n' && std::count(all.begin(), all.end(), '\n') == 3,
-      "the version with what it runs on: " + all);
+  guint major = 0, minor = 0, micro = 0, nano = 0;
+  gst_version(&major, &minor, &micro, &nano);
+  const std::string runs_on =
+      "GStreamer " + std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(micro) + "\n";
+  Expect(major >= 1 && all == version + runs_on, "the version with what it runs on: " + all);
 
   Says("hm::application::PrintInferenceRuntime", "reporting its inference runtime and device", [] {
     return PrintInferenceRuntime() == 78;
@@ -313,6 +324,9 @@ void ModelsPreviewAndGraph() {
   Expect(
       error == Words("hm::gpu_preview::capture_presented_frame", "capturing a presented frame"),
       "the capture's words are its error: " + error);
+  Says("hm::gpu_preview::capture_presented_frame", "capturing a presented frame", [] {
+    return !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr);
+  });
   Says("hm::gpu_preview::hold_presented_frame", "holding a presented frame", [] {
     return hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE;
   });
@@ -457,13 +471,16 @@ void Sources() {
     guint64 frames = 7;
     return uri_playlist_frame_limit_state(nullptr, &frames) == URI_PLAYLIST_FRAMES_UNBOUNDED && frames == 0;
   });
+  Says("uri_playlist_frame_limit_state", "the state of the playlists' frame bound", [] {
+    return uri_playlist_frame_limit_state(nullptr, nullptr) == URI_PLAYLIST_FRAMES_UNBOUNDED;
+  });
   Says("uri_playlist_initial_seek_fallback_ns", "the playlists' fallback position", [] {
     return uri_playlist_initial_seek_fallback_ns(nullptr) == 0;
   });
 }
 
 void SinksAndAudio() {
-  // What a launch sets before anything is made is kept, and nothing is said of it.
+  // What a launch sets before anything is made is taken, and nothing is said of it. Paced playback is kept.
   Silent("set_local_render_video", [] { set_local_render_video(LocalRenderVideo::kEmbedded); });
   Silent("set_render_playback_realtime", [] {
     Expect(!render_playback_realtime(), "playback is not paced until it is asked");
@@ -471,7 +488,9 @@ void SinksAndAudio() {
     Expect(render_playback_realtime(), "paced playback is kept");
     set_render_playback_realtime(TRUE, TRUE);
     Expect(!render_playback_realtime(), "a calibration's preparation is not paced");
+    set_render_playback_realtime(TRUE);
     set_render_playback_realtime(FALSE);
+    Expect(!render_playback_realtime(), "playback that is not asked for is not paced");
   });
   g_unsetenv("HM_RENDER_SINK");
   Silent("prefer_render_sink_for_window", [] {
