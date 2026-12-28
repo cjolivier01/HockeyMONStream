@@ -949,9 +949,10 @@ int main(int argc, char** argv) {
     check(!(*recorded)->RunTrial("unavailable", recorded_tuning).ok(), "recorded-only sessions cannot create trials");
     {
       // A recorded play target may be an empty box. Where a step of the fast box's resize would take one edge past
-      // the other the engine leaves it with no width, or no height, and the recording holds it so: a whole game's
-      // recording had two such frames, and no passage through them could be opened. The replay shows the box as
-      // it was recorded. A play target turned inside out, and a Program frame of no size, are still no recording.
+      // the other the engine leaves it on that edge, with no width where its width has no minimum, and the
+      // recording holds it so: a whole game's recording had two such frames, and no passage through them could
+      // be opened. The replay shows the box as it was recorded, without a width or without a height. A play
+      // target whose width is negative, and a Program frame of no height, are still no recording.
       const auto& frames = (*recorded)->original();
       const size_t middle = frames.size() / 2;
       check(frames.at(middle).fast.has_value(), "the recording has a play target in the middle of the passage");

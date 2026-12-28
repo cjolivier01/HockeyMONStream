@@ -146,7 +146,8 @@ void validate_box(const hm::BBox& b) {
       "Recording contains a non-finite or empty rectangle");
 }
 // A recorded play target, the policy's fast box, may have no width or no height: where a step of its resize would
-// take one edge past the other the engine leaves the box empty (`LivingBox::next_position`), and it is recorded so.
+// take one edge past the other the engine leaves the box on that edge (`LivingBox::next_position`), empty on an
+// axis whose minimum size is zero, and it is recorded so.
 void validate_play_target(const hm::BBox& b) {
   require(
       std::isfinite(b.left) && std::isfinite(b.top) && std::isfinite(b.right) && std::isfinite(b.bottom) &&

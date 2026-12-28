@@ -19,14 +19,16 @@ cancellation; no video pixels enter this library.
 
 A recorded play target, the `fast` camera row, may be an empty box. Where a step
 of the fast box's resize would take one edge past the other, the engine leaves
-it with no width, or no height (`LivingBox::next_position`), and the database
-holds it so. A range reads through such samples and verifies them like any
-other. A range that replays the policy cannot begin on the sample after one:
-the state before that sample holds the empty box, and the native snapshot takes
-none (`validate_snapshot`: `invalid play-tracker snapshot: empty/reversed camera
-box`). Begin a sample earlier or later. A `program` row of no size, and any
-camera row turned inside out, is still refused. The legacy CSV reader keeps the
-old rule for both rows.
+it on that edge (`LivingBox::next_position`) and the database holds what is
+left. That is a box of no width: a Program run gives the fast box no minimum
+width. Its height has a floor there, so a row of no height comes only from
+settings without one, and the reader takes it as well. A range reads through
+such samples and verifies them like any other. A range that replays the policy
+cannot begin on the sample after one: the state before that sample holds the
+empty box, and the native snapshot takes none (`validate_snapshot`: `invalid
+play-tracker snapshot: empty/reversed camera box`). A `program` row of no size,
+and a camera row whose edges are reversed, is still refused. The legacy CSV
+reader keeps the old rule for both rows.
 
 Legacy recordings require the historical arena explicitly and the archived
 effective configuration (or an explicitly supplied original file). They replay

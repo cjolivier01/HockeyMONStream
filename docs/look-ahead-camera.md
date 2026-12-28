@@ -120,11 +120,13 @@ its cluster choice and breakaway detection (`docs/play-tracker-camera.md`). The 
 the stage that turns that target into a frame.
 
 That box can be empty. It shrinks at its own speed, and where a step would take one edge past the other the
-engine leaves it with no width, or no height, until it grows again (`LivingBox::next_position`). Of 31
-recordings one had such frames: two, one after the other, where the box had come down from 641 px wide in 21
-frames, and it was 2 px wide again at the next. The plan takes an empty target as it takes a narrow one. The
-width the target needs comes from its other side, or is the narrowest the plan comes to, and its centre is
-where the box is: the planned frame goes through those two frames at the pace it has before and after them.
+engine leaves it on that edge, with no width, until it grows again (`LivingBox::next_position`). Its height
+has a floor in a Program run's settings; a recording from settings without one could hold a target of no
+height, and the plan takes that the same way. Of 31 recordings one had such frames: two, one after the other,
+where the box had come down from 641 px wide in 21 frames, and it was 2 px wide again at the next. The plan
+takes an empty target as it takes a narrow one. The width the target needs comes from its other side, or is
+the narrowest the plan comes to, and its centre is where the box is: the planned frame goes through those two
+frames at the pace it has before and after them.
 
 `PlanLookAhead` (`src/libs/tracking/LookAheadCamera.cpp`) plans the zoom, then the pan and the tilt for that zoom.
 Each axis goes through the same four steps (`look_ahead::PlanAxis`).
