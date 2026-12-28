@@ -594,6 +594,40 @@ int main(int argc, char** argv) {
                   Show(down) + " down");
         }
       }
+      {
+        // A recording whose play target is an empty box for a few frames. The policy's fast box shrinks at its own
+        // speed, and where a step would take one edge past the other the engine leaves it with no width, or no
+        // height, until it grows again: the recording of a whole game had two such frames, one after the other,
+        // and could not be planned. Here the play target has no width at frames 60 and 61, no height at frame 80
+        // and neither at frame 100, each about the centre it had. Every one of them is planned, in one stretch
+        // with the frames around it, and is inside its planned frame, which the helper holds every plan to.
+        std::filesystem::copy_file(
+            planned_root / "recording.db",
+            planned_root / "empty-target.db",
+            std::filesystem::copy_options::overwrite_existing);
+        {
+          Database db((planned_root / "empty-target.db").string(), true);
+          db.Exec("UPDATE cameras SET left=left+width/2, width=0 WHERE role='fast' AND sample_id IN (61,62,101)");
+          db.Exec("UPDATE cameras SET top=top+height/2, height=0 WHERE role='fast' AND sample_id IN (81,101)");
+        }
+        ReplayRequest empty_request = plan_request;
+        empty_request.selection.database = "empty-target.db";
+        auto reader = Take(TelemetryReplay::Open(empty_request));
+        Plan(*reader, empty_request, CameraSettings());
+        const auto plan = reader->camera_plan();
+        for (size_t frame = 2; frame < 120; ++frame)
+          Check(plan.at(frame).has_value(), "a frame whose play target is an empty box is planned with the others");
+        // An empty target asks for no more than the box it was: its planned frame is no wider.
+        auto whole = Take(TelemetryReplay::Open(plan_request));
+        Plan(*whole, plan_request, CameraSettings());
+        const auto reference = whole->camera_plan();
+        for (const size_t frame : {60, 61, 80, 100})
+          Check(
+              plan.at(frame)->width <= reference.at(frame)->width * 1.01,
+              "a frame around an empty play target is no wider than the one around the box it was: " +
+                  Show(plan.at(frame)->width) + " against " + Show(reference.at(frame)->width) + " at frame " +
+                  Show(static_cast<double>(frame)));
+      }
       // What cannot be planned from, and what the refusal says.
       const auto refuses = [&](const char* change, const char* why, const char* says = nullptr) {
         // A changed copy of the database beside the same camera files.
@@ -618,8 +652,20 @@ int main(int argc, char** argv) {
       refuses(
           "UPDATE cameras SET height=30 WHERE role='program' AND sample_id=60", "a Program frame that changes shape");
       refuses(
-          "UPDATE cameras SET width=0 WHERE role='fast' AND sample_id=60",
-          "a play target that is no box",
+          "UPDATE cameras SET width=-1 WHERE role='fast' AND sample_id=60",
+          "a play target of less than no width",
+          "invalid camera box");
+      refuses(
+          "UPDATE cameras SET height=-1 WHERE role='fast' AND sample_id=60",
+          "a play target of less than no height",
+          "invalid camera box");
+      refuses(
+          "UPDATE cameras SET width=0 WHERE role='program' AND sample_id=60",
+          "a Program frame of no width",
+          "invalid camera box");
+      refuses(
+          "UPDATE cameras SET height=0 WHERE role='program' AND sample_id=60",
+          "a Program frame of no height",
           "invalid camera box");
       refuses(
           "UPDATE cameras SET left=9e999 WHERE role='fast' AND sample_id=60",

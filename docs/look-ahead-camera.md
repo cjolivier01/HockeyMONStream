@@ -50,7 +50,8 @@ A run that asks for the planned camera and cannot have it stops before its graph
 * the play tracker has a typed `plugin-private-config` among its `properties`: that string takes the place of its
   private settings, where the application switches the planned camera on and where rink framing's switch is read;
 * the recording has no camera rows, no camera arena, more than one arena, a Program frame that changes shape, or
-  a camera box that is no box.
+  a camera box that is not one: a value that is no number, a play target of less than no width or height, or a
+  Program frame of none. A play target of no width or no height is a box ([The plan](#the-plan)).
 
 `ResolveLookAheadLaunch` (`src/libs/tracking/LookAheadCamera.cpp`) makes the first three decisions from the
 effective configuration, and reads the play tracker's switch and rink framing's as they are written, a boolean or
@@ -117,6 +118,13 @@ their camera was planned or followed. The play tracker marks the run's manifest 
 The play target is the recording's `fast` camera box: the native policy's own estimate of where the play is, with
 its cluster choice and breakaway detection (`docs/play-tracker-camera.md`). The plan replaces only the follower,
 the stage that turns that target into a frame.
+
+That box can be empty. It shrinks at its own speed, and where a step would take one edge past the other the
+engine leaves it with no width, or no height, until it grows again (`LivingBox::next_position`). Of 31
+recordings one had such frames: two, one after the other, where the box had come down from 641 px wide in 21
+frames, and it was 2 px wide again at the next. The plan takes an empty target as it takes a narrow one. The
+width the target needs comes from its other side, or is the narrowest the plan comes to, and its centre is
+where the box is: the planned frame goes through those two frames at the pace it has before and after them.
 
 `PlanLookAhead` (`src/libs/tracking/LookAheadCamera.cpp`) plans the zoom, then the pan and the tilt for that zoom.
 Each axis goes through the same four steps (`look_ahead::PlanAxis`).
@@ -316,7 +324,8 @@ its own: a frame that narrows along a rush, and a play that draws together.
 to the settings' number of players, to the narrowest recorded frame, a recording of two stretches to one
 scale, a recording whose Program frame is 4:3 to that shape, a run that starts three seconds into its
 recording to the plan of each of its own frames, a play that stands, plays in two corners of the arena, a play
-that drops faster than the tilt may, and each refusal. Every plan it makes goes through one helper, which
+that drops faster than the tilt may, a play target that is empty for a few frames, and each refusal. Every plan
+it makes goes through one helper, which
 reads the recording's rows for itself and checks: a planned frame for each recorded frame that has a play
 target, and for no other; each planned frame finite, inside the recording's arena and of the recorded Program
 frame's shape; the recorded play target's box inside its planned frame; and, from one planned frame to the
