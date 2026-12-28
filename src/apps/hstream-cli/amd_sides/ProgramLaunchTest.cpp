@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
@@ -643,6 +644,86 @@ int main(int argc, char** argv) {
       Expect(written_of({key}, copy) == by_key, "the key in an option above the game's bitrate for the sink");
       Write(settings, saved);
     }
+    {
+      // The launcher's own resolver, asked for the same lines: the start-up refuses a line for the key
+      // exactly where the launcher's archive is written at the key's number. The numbers all differ (the
+      // key's 21000 kbit/s here, a sink's own 30000, the canonical 25000, the structural file's 45000 for
+      // the copy, the baseline's 20000), so the launcher's number says which one it took.
+      const std::string numbered = "runtime.amd.output.bitrate_kbps=21000";
+      const std::string canonical = "video_out.bit_rate=25000000";
+      const auto as_the_launcher = [&](const std::vector<std::string>& options, const std::string& why) {
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+        Expect(launch.ok(), why + ": the launch resolves: " + launch.status().ToString());
+        if (!launch.ok())
+          return;
+        const auto output = hm::program::ResolveProgramOutputConfig(launch->configuration);
+        if (!output.ok()) {
+          // The launcher ends such a launch where it reads Program's output, before it resolves an archive,
+          // and the start-up's reading of Program's line refuses it there too: the archives are not asked.
+          const auto ended = amd::ProgramLaunchNotPlayed(*launch);
+          Expect(
+              ended.has_value(),
+              why + ": the launcher ends the launch at Program's output (" + std::string(output.status().message()) +
+                  "), and the start-up before the archives are asked: " + Said(ended));
+          return;
+        }
+        for (const char* sink : {"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE"}) {
+          const auto archives = hm::program::ResolveProgramArchives(
+              launch->configuration, {sink}, *output, root / "archives", std::nullopt);
+          const bool resolved = archives.ok() && archives->size() == 1;
+          const unsigned number = resolved ? archives->begin()->second.output.bitrate_kbps : 0;
+          const auto refused = amd::ProgramArchivesNotWritten(*launch, {sink});
+          Expect(
+              resolved && (refused == by_key || !refused) && (number == 21000) == (refused == by_key),
+              why + ", " + sink + ": the launcher writes at " +
+                  (resolved ? std::to_string(number) : "nothing (" + archives.status().ToString() + ")") +
+                  " and the start-up says: " + Said(refused));
+        }
+      };
+      as_the_launcher({}, "no option");
+      as_the_launcher({canonical}, "the canonical bitrate alone");
+      as_the_launcher({numbered}, "the key alone");
+      as_the_launcher({numbered, copys_own}, "the copy's own bitrate beside the key");
+      as_the_launcher({numbered, programs_own}, "the Program archive's own beside the key");
+      as_the_launcher({numbered, copys_own, programs_own}, "both sinks' own beside the key");
+      as_the_launcher({numbered, canonical}, "the canonical bitrate beside the key");
+      as_the_launcher({numbered, canonical, copys_own}, "the canonical bitrate and the copy's own beside the key");
+      as_the_launcher({numbered, "pipeline.sink6.bitrate=null"}, "the copy's bitrate named as none beside the key");
+      as_the_launcher({numbered, "pipeline.sink6.bitrate=~"}, "the copy's bitrate named as a tilde beside the key");
+      as_the_launcher({numbered, "video_out.bit_rate=null"}, "the canonical bitrate named as none beside the key");
+      // The key in the game's own settings, below the launch's options, and nothing a file can hold of none.
+      YAML::Node keyed = YAML::Clone(saved);
+      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
+      Write(settings, keyed);
+      as_the_launcher({}, "the key in the game's settings");
+      as_the_launcher({copys_own}, "the copy's own bitrate above the game's key");
+      as_the_launcher({programs_own}, "the Program archive's own above the game's key");
+      as_the_launcher({canonical}, "the canonical bitrate above the game's key");
+      as_the_launcher({"video_out.bit_rate=null"}, "the canonical bitrate named as none above the game's key");
+      keyed["pipeline"]["sink6"]["bitrate"] = YAML::Node(YAML::NodeType::Null);
+      keyed["pipeline"]["sink2"]["bitrate"] = "~";
+      Write(settings, keyed);
+      as_the_launcher({}, "the key and both sinks' bitrates as none, in the game's settings");
+      keyed["pipeline"]["sink6"]["bitrate"] = 30000000;
+      keyed["pipeline"]["sink2"]["bitrate"] = 30000000;
+      keyed["video_out"]["bit_rate"] = 25000000;
+      Write(settings, keyed);
+      as_the_launcher({}, "the key, both sinks' bitrates and the canonical one, in the game's settings");
+      as_the_launcher({numbered}, "and the key again in an option above them");
+      keyed["video_out"]["bit_rate"] = YAML::Node(YAML::NodeType::Null);
+      Write(settings, keyed);
+      as_the_launcher({canonical}, "the canonical bitrate above the game's key and its sinks' bitrates");
+      Write(settings, saved);
+    }
+    // A section named like a sink that names no type, and a key named like one that is no map, are no
+    // archive's sink: the line is read past them, for the bitrate and for the container and the profile.
+    Expect(
+        !written_of({key, copys_own, "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy),
+        "a sink's section without a type and a key that is no map: " +
+            Said(written_of({key, copys_own, "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy)));
+    Expect(
+        !written_of({"pipeline.sink6.container=1", "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy),
+        "and for a container that is named");
 
     // A container or a profile that a layer names for the sink of one of the line's archives and that the AMD
     // outputs do not write. The structural file's own values are no layer's (the launches above name none and

@@ -989,7 +989,8 @@ cc_test(
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+    # The launcher's archive resolver is asked beside the start-up's reading of an archive's bitrate.
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/program:archive_config"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # MIOpen's kernel cache as model preparation looks at it: which directory the environment gives MIOpen, what
