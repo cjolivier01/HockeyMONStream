@@ -9,6 +9,7 @@
 #include <gst/gst.h>
 
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -37,6 +38,12 @@ void Expect(bool ok, const std::string& what) {
   if (!ok) {
     ++failures;
     std::cerr << "FAILED: " << what << std::endl;
+    // A sweep of single edits asks one thing of a run: whether anything fails. With this variable set the
+    // test ends at its first failure, and does not wait out what would fail after it.
+    if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+      std::cout << checks << " checks, " << failures << " failed" << std::endl;
+      std::_Exit(1);
+    }
   }
 }
 
