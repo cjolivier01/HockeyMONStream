@@ -344,6 +344,8 @@ int main(int argc, char** argv) {
       session->RefreshOverlayStatus(identity);
       session->ConfigureRinkMiniMap(nullptr, {}, "rink-map-unavailable");
       session->RetireCallbacks();
+      // No signaling has started, so nobody is connected: a named resume is taken and tells nobody.
+      session->AcknowledgeResume(4503599627370495ULL, 3);
 
       const GPrintFunc previous = g_set_print_handler(capture);
       printed.clear();
@@ -364,6 +366,7 @@ int main(int argc, char** argv) {
           session->Command(route).find("\"reason\":\"preview-stopped\"") != std::string::npos,
           "a stopped session refuses a route request: " + session->Command(route));
       expect(!session->available(), "a stopped session is not available");
+      session->AcknowledgeResume(4503599627370495ULL, 3);
 
       session.reset();
       expect(

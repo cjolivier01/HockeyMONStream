@@ -160,6 +160,7 @@ QJsonObject Capabilities() {
            "rink-map-check-v1",
            "web-preview-rink-map-v1",
            "preview-browser-offer-v1",
+           "preview-playback-ack-v1",
            "highlight-frame-inspection-v1",
            "highlight-pinned-archive-v1",
            "highlight-archive-info-v1",

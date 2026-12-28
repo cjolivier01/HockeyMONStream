@@ -461,6 +461,10 @@ gboolean start_webrtc_signaling_for_preview(
       endpoint, config->webrtc_port ? config->webrtc_port : kDefaultWebRtcPort, std::move(preview));
 }
 
+gboolean send_webrtc_signaling_text(GstElement* endpoint, const std::string& text) {
+  return endpoint && hm::webrtc::Send(endpoint, text);
+}
+
 gboolean link_webrtc_rtp_src_to_sink(
     GstElement* webrtc,
     GstElement* rtp_src_element,

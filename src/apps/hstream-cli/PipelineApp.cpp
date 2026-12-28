@@ -6354,8 +6354,24 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
   const bool resume_process_pause = trimmed_line.rfind("process-resume ", 0) == 0;
   if (prepare_process_pause || resume_process_pause) {
     guint64 generation = 0;
-    if (!parse_uint64_strict(trim_ascii(trimmed_line.substr(trimmed_line.find(' ') + 1)), &generation) ||
-        generation == 0) {
+    std::string generation_text = trim_ascii(trimmed_line.substr(trimmed_line.find(' ') + 1));
+    // `process-resume N R`: R is the request that asked. A browser's session is told of the resume under
+    // that name on its signaling socket. A pause names nobody, and a resume without R tells nobody.
+    std::optional<guint64> asking_request;
+    if (const auto gap = generation_text.find_first_of(" \t"); resume_process_pause && gap != std::string::npos) {
+      const std::string request_text = trim_ascii(generation_text.substr(gap + 1));
+      guint64 request = 0;
+      if (request_text.empty() || request_text.size() > 20 ||
+          !std::all_of(
+              request_text.begin(), request_text.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) ||
+          !parse_uint64_strict(request_text, &request) || request == 0) {
+        g_printerr("runtime command failed: process resume names its request as a positive decimal\n");
+        return false;
+      }
+      asking_request = request;
+      generation_text.erase(gap);
+    }
+    if (!parse_uint64_strict(generation_text, &generation) || generation == 0) {
       g_printerr("runtime command failed: process pause/resume requires a positive generation\n");
       return false;
     }
@@ -6437,6 +6453,10 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = false;
       hm::scoreboard::CameraClock::SetPaused(false);
       set_uri_playlist_process_paused(FALSE);
+      // The pipelines play again. A browser is told first, on its signaling socket: the line below reaches
+      // a page through the run's log and its supervisor, after the first frames the new peer is sent.
+      if (asking_request)
+        acknowledge_web_preview_resume(*asking_request, generation);
       g_print("HSTREAM_PROCESS_PAUSE status=resumed generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);
       return true;
@@ -8990,6 +9010,13 @@ void PipelineApplication::pause_web_preview_transport(bool begin) {
     web_preview_->BeginProcessPause();
   else
     web_preview_->FinishProcessPause();
+}
+
+void PipelineApplication::acknowledge_web_preview_resume(uint64_t request, uint64_t generation) {
+  std::lock_guard lock(pipeline_access_mu_);
+  if (!web_preview_ || pipeline_recreation_active_.load(std::memory_order_acquire))
+    return;
+  web_preview_->AcknowledgeResume(request, generation);
 }
 
 bool PipelineApplication::publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request) {
