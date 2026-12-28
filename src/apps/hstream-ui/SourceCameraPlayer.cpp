@@ -19,6 +19,7 @@
 #include <nvbufsurface.h>
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
+#include "src/apps/hstream-ui/SourceCameraDecoderRestart.h"
 #endif
 
 namespace hm::ui {
@@ -590,8 +591,11 @@ SourceCameraPlayer::Status SourceCameraPlayer::Poll() {
     // then repeat the exact seek with a fresh decoder, as URI-playlist and
     // highlight playback do. Keep the target and requested Play/Pause state.
     if (item.track.codec == media::VideoCodec::kHevc) {
-      if (gst_element_set_state(s.decoder, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE ||
-          !gst_element_sync_state_with_parent(s.decoder)) {
+      // The probe stops the positioning seek's pictures, so a short rest of the
+      // chapter runs out at once and its end of stream can stand in the PAUSED
+      // renderer before this line, holding the decoder's pad. Release the
+      // renderer first; the seek below sends the flush-stop that reopens it.
+      if (!RestartSourceCameraDecoder(s.decoder, s.sink)) {
         s.fail("Could not restart the camera decoder after seeking.");
         return s.status;
       }
