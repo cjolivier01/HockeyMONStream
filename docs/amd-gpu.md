@@ -1457,9 +1457,11 @@ compiles three of the four shared files and links the fourth,
 that is not manual. The program is AMD-only and `manual`. No package ships
 it and nothing starts it: the ROCm build's `hstream-cli` is the launcher
 this document describes, unchanged. From [unit
-24](gpu-backend-one-application-plan.md#unit-24-sources) it plays one
-launch, [a stitched playback into the sink that
-discards](#the-one-applications-stitched-playback).
+24](gpu-backend-one-application-plan.md#unit-24-sources) it plays [a
+stitched playback into the sink that
+discards](#the-one-applications-stitched-playback), and from [unit
+25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker)
+[Program into that sink](#the-one-applications-program).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1476,9 +1478,9 @@ with the launcher's parser, runs a valid `--clean` or
 `--clean-from-control-points` with the launcher's cleaner, the text of
 `AmdCleanStitching.inc` that both programs include, without selecting a
 runtime, and selects the private runtimes for every other launch. A launch
-that is neither a question nor a cleanup, and not the stitched playback below,
-still ends there, before diagnostics, before GStreamer and before a game is
-claimed, with status 78 and one line:
+that is neither a question nor a cleanup, and neither of the two playbacks
+below, still ends there, before diagnostics, before GStreamer and before a game
+is claimed, with status 78 and one line:
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`. Three one-question forms that `main` answers
 through a seam's function pass the start-up and are refused by that function.
@@ -1501,8 +1503,11 @@ compiled to capture the configurator's resolved document, AMD-only and manual.
 Of the two programs it alone lets a launch go on to the configurator, and only
 a launch that is given the place for the document and that does not ask for
 the game to be configured anew. The configurator then runs
-on AMD as it does on NVIDIA; model preparation refuses a launch that runs a
-model, by the name of the section that runs it, until unit 25.
+on AMD as it does on NVIDIA. From [unit
+25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) model
+preparation compiles the detector of a launch that plays Program and keeps it
+for the builder of its bin; a section that runs any other model is still
+refused by its name.
 [reference-run.md](reference-run.md#the-configurators-document-on-amd) has the
 capture and its comparison with NVIDIA's document.
 
@@ -1570,11 +1575,14 @@ application has its calibration on AMD: where the rotation is not the saved
 output's, the application's configurator drops the game's saved rink mask,
 its stitched still and the scoreboard's corners, as on NVIDIA, and the
 launcher's stitched playback of the same line leaves them. A rotation that
-`--options`, a settings overlay or the account's settings give is not caught
-there: the application then drops them and plays. [Unit
-25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) of
-the plan is to refuse such a line at its start-up, which resolves the
-layers.
+`--options`, a settings overlay, the account's settings or the game's own
+give is caught as well, from [unit
+25](gpu-backend-one-application-plan.md#unit-25-a-rotation): the start-up
+resolves the launch's settings as the launcher would, without writing
+anything, and refuses a line whose rotation is not the one the game's saved
+output is of, by the output's name and by the configurator's record
+(`turning the stitched output: ...`), and a line whose settings do not
+resolve.
 
 The saved configuration's converter name is served by the build's one
 converter: a game or a baseline that says `nvvideoconvert` plays through
@@ -1598,14 +1606,105 @@ asset stage fetches into a home that lacks it, the settings file the
 application writes again with the same document at every playback, and a
 termination, which the application does not take: it dies by SIGTERM with
 its claim left on the game, where the launcher releases it. Seeking,
-pausing, a window, sound, every other sink and every stage that runs a model
-are still refused by name.
+pausing, a window, sound and every other sink are still refused by name, and
+a stage that runs a model is part of [Program](#the-one-applications-program)
+alone.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
 game's launch leaves. It and `amd_stitched_playback_lifecycle_test`, the
 same cases for the launcher alone, need a saved game as the lifecycle tests
 do (`HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`).
+
+#### The one application's Program
+
+`hstream-cli-one` plays Program of a saved game into the sink that discards:
+the stitched playback's line without the stage's word.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --start-time=60 -t=60 \
+  --options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=DIRECTORY
+```
+
+It prints the launcher's two records, the last with what the tracker tracked
+(`HSTREAM_AMD_COMPLETE frames=N track-observations=M`). Where the launch names
+a directory for the play tracker's database, as above, it leaves the recording
+the launcher leaves there: one sample for each stitched frame, with its
+detections, its tracks and the camera's rectangles.
+
+The graph is the NVIDIA application's, made by its own code. Between the
+stitcher and the play tracker stand the detector, the field mask and the
+object tracker, each the launcher's own element (`hminfer`, `hmfieldmask`,
+`hmtracker`) in a bin the application asks its backend for, under the names
+NVIDIA's bins have; the play tracker's bin and the cropper's are the
+application's. Model preparation compiles the detector before the graph is
+built, through the launch's model cache, and keeps it for its bin.
+
+The start-up lets such a launch on only where the AMD launcher would play it
+without calibrating first, and decides that before the game is claimed, from a
+reading of the launch that writes nothing. Every other Program launch is
+refused by what it asks for: a game the launcher would calibrate first, a
+replay of a recording's detections or tracks, what the launcher's admission
+refuses, a scoreboard whose corners nobody has chosen, and four things the
+launcher's shared graph plays and the one application has not been shown to
+play yet (a camera framed by the rink map, the diagnostic drawings, a detector
+that passes frames by, a turned stitched output). A game that the
+configurator's own check finds stale ends as in a stitched playback, with no
+detector prepared.
+
+What differs from the launcher's Program into `FAKE`, and is kept:
+
+- `FAKE` is a plain discard sink, as NVIDIA's is. The launcher's discard
+  output converts each picture and reads the sound, so the two programs' rates
+  into `FAKE` are not one measure.
+- Program's size is the configurator's fitted inside the launcher's Program
+  box, 3840 by 2160 as shipped.
+- The stitcher's pool and workspace are the memory profile's, as in the
+  stitched playback above. On a card of at most 8 GiB that is one output
+  buffer where the launcher has two, and Program is slower for it: twenty
+  seconds of the reference game on the RX 9060 XT play at 33.6 frames a
+  second as the application launches, at 37.6 with
+  `--options=pipeline.hmstitcher.num-output-buffers=2`, and at 34.9 to 36.6
+  by the launcher.
+- Every stage's section has to name the launch's device,
+  `runtime.amd.gpu_id`. The launcher reads that key alone.
+- MIOpen has to be able to write the directory it keeps its compiled kernels
+  in: `MIOPEN_CUSTOM_CACHE_DIR` where it is set, else `.cache/miopen` below
+  the home. Where it cannot, a detector runs and its results are wrong, with
+  status 0: on the RX 9060 XT the reference minute gave 92,911 detections
+  where the same compiled detector gives 205,821. The launcher runs such a
+  launch. The one application refuses it before it compiles, with the
+  directory.
+- The one application's detector has an entry of its own in the model cache,
+  so its first launch on a host compiles once (102 s on the RX 9060 XT, 44 s
+  on the 780M) and a later one loads its entry (about six seconds and three).
+  The key takes in which SDK libraries are loaded when the cache is asked, and
+  Mesa's LLVM is loaded by then in the launcher, whose cameras' VA elements
+  exist before its detector, and not in the one application, which compiles
+  before its sources exist.
+- The application's configurator writes the play tracker's generated
+  configuration into the game, as on NVIDIA
+  (`_hockeymon/hstream-runtime/play_tracker_config-<digest>.yaml`). The
+  launcher resolves it in memory and writes no such file.
+
+What a detector detects depends on its compiled entry. The same entry repeats
+to the bit, and another compile of the same model does not: the launcher's
+own two compiles of the reference detector gave 205,840 and 205,824
+detections of the reference minute on the RX 9060 XT, 56,298 of them not equal
+to the bit, and other camera rectangles. So the two programs are compared
+under one compiled entry, the launcher's copied to the application's key, and
+under it the one application's recording of the reference minute is the
+launcher's to the bit on both Radeons: every sample, camera rectangle,
+detection and track.
+
+`amd_program_fake_one_test` plays the launch on a Radeon with both programs,
+bounded, stopped by `q` and by an interrupt, and holds the application's
+recording to the launcher's that way, with what each launch leaves in the
+game; it also holds a launch that model preparation refuses and a stale
+game's. It and `amd_program_fake_lifecycle_test`, the launcher's own cases,
+need a saved game as the lifecycle tests do, a directory MIOpen can write, and
+take a model cache to keep between runs in `HSTREAM_AMD_TEST_MODEL_CACHE`.
 
 ## Hardware evidence
 
