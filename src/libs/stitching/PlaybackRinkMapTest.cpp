@@ -3,9 +3,14 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
+#include <string>
 
 namespace {
 namespace rink = hm::stitching;
@@ -14,6 +19,31 @@ bool expect(bool value, const char* message) {
     std::cerr << "FAIL: " << message << '\n';
   return value;
 }
+// The shared admission of a game, held on an open file description of this test's own until it is let go. A lock
+// of the admission belongs to its description, so this one meets the load's request as another process's would,
+// and as a look at the game's operation record does that another copy of the library makes in the same process.
+class HeldAdmission {
+ public:
+  explicit HeldAdmission(const std::filesystem::path& game)
+      : file_(::open((game / "_hockeymon" / ".game-operation.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600)) {
+    if (file_ >= 0 && ::flock(file_, LOCK_SH | LOCK_NB) != 0)
+      LetGo();
+  }
+  ~HeldAdmission() {
+    LetGo();
+  }
+  bool holding() const {
+    return file_ >= 0;
+  }
+  void LetGo() {
+    if (file_ >= 0)
+      ::close(file_);
+    file_ = -1;
+  }
+
+ private:
+  int file_;
+};
 constexpr double pi = 3.14159265358979323846;
 const cv::Matx33d camera(0, -1, 19, -1, 0, -3, 0, 0, -7);
 cv::Point2d normalized(cv::Point2d point) {
@@ -135,6 +165,75 @@ int main(int argc, char** argv) {
         "Malformed crop must not silently become an uncropped panorama");
   } else {
     std::cout << "SKIP: installed Hugin projection comparison\n";
+  }
+  {
+    // A playback that is about to start asks again while somebody else holds the game's admission. The game
+    // here has its private state and no map, so a check that gets past the admission answers that no map is
+    // saved: that answer says that the check went on.
+    namespace fs = std::filesystem;
+    using Clock = std::chrono::steady_clock;
+    std::string pattern = (fs::temp_directory_path() / "hstream-rink-admission-XXXXXX").string();
+    const char* made = ::mkdtemp(pattern.data());
+    ok &= expect(made != nullptr, "A game directory for the admission checks");
+    const fs::path game = made ? made : "";
+    fs::create_directories(game / "_hockeymon");
+    const std::string no_map = "Save a reviewed rink map before using rink-aware framing or the mini-map";
+    const std::string busy = "Game admission is busy";
+    const auto said = [](const auto& map, const std::string& words) { return map.status().message() == words; };
+    const auto unheld = rink::LoadPlaybackRinkMap(game);
+    ok &= expect(
+        absl::IsFailedPrecondition(unheld.status()) && said(unheld, no_map),
+        "With the admission free, the check of a game without a map says that no map is saved");
+    {
+      // Released within the bound. The admission is let go at the first refusal, which the load reports by
+      // asking whether it was cancelled, so the first ask is refused whatever this computer's speed, and a
+      // later one is admitted.
+      HeldAdmission holder(game);
+      ok &= expect(holder.holding(), "The game's shared admission must be held");
+      const auto refused = rink::LoadPlaybackRinkMap(game);
+      ok &= expect(
+          absl::IsUnavailable(refused.status()) && said(refused, busy),
+          "Asked once, the check is refused while the admission is held");
+      int refusals = 0;
+      const auto admitted = rink::LoadPlaybackRinkMapWhenFree(game, std::chrono::seconds(60), [&] {
+        ++refusals;
+        holder.LetGo();
+        return false;
+      });
+      ok &= expect(
+          refusals >= 1 && absl::IsFailedPrecondition(admitted.status()) && said(admitted, no_map),
+          "A check that is asked again must get past an admission that is let go within its bound");
+    }
+    {
+      // Held beyond the bound: the last answer is the admission's own, after the bound and not before. A load
+      // that never gave up would hang here, so the admission is let go after twenty seconds and the answer is
+      // then the wrong one.
+      HeldAdmission holder(game);
+      ok &= expect(holder.holding(), "The game's shared admission must be held again");
+      const auto bound = std::chrono::milliseconds(300);
+      const auto started = Clock::now();
+      const auto refused = rink::LoadPlaybackRinkMapWhenFree(game, bound, [&] {
+        if (Clock::now() - started > std::chrono::seconds(20))
+          holder.LetGo();
+        return false;
+      });
+      const auto waited = Clock::now() - started;
+      ok &= expect(
+          absl::IsUnavailable(refused.status()) && said(refused, busy),
+          "A check whose admission stays held must end with the admission's own answer");
+      ok &= expect(waited >= bound, "A check must go on asking until its bound has passed");
+      // A caller that is cancelled is answered at once.
+      int asked = 0;
+      const auto cancelled = rink::LoadPlaybackRinkMapWhenFree(game, std::chrono::seconds(60), [&] {
+        ++asked;
+        return true;
+      });
+      ok &= expect(
+          asked == 1 && absl::IsUnavailable(cancelled.status()) && said(cancelled, busy),
+          "A cancelled caller must not go on asking");
+    }
+    std::error_code ignored;
+    fs::remove_all(game, ignored);
   }
   if (ok)
     std::cout << "PlaybackRinkMap tests passed\n";

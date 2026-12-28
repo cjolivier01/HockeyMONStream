@@ -19,7 +19,11 @@
 #endif
 #include <gst/gst.h>
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +31,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -566,6 +571,69 @@ int main() {
     if (missing_map.ok() || missing_map.message().find("Rink-aware framing cannot start") == std::string::npos) {
       std::cerr << "Missing rink map must fail caps initialization, never fall back to native framing\n";
       return 91;
+    }
+  }
+
+  {
+    // The map's check asks for the game's admission without waiting, and a holder that is gone a moment later
+    // must not end the launch: the play tracker asks again for two seconds. The admission is held here on a
+    // file description of the test's own, which meets the check as the pipeline's look at the operation record
+    // does from another copy of the library. The game has its private state and no map, so a check that gets
+    // past the admission ends with the map's own sentence.
+    const fs::path busy_game = tmpdir / "busy-game";
+    fs::create_directories(busy_game / "_hockeymon");
+    const std::string lock = (busy_game / "_hockeymon" / ".game-operation.lock").string();
+    const auto hold = [&lock] {
+      const int file = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+      if (file >= 0 && ::flock(file, LOCK_SH | LOCK_NB) == 0)
+        return file;
+      if (file >= 0)
+        ::close(file);
+      return -1;
+    };
+    const auto framed = [&](TestPlayTrackerPriv& tracker) {
+      return tracker.SetProperty(hm::Property("rink-camera-enable", "1")) &&
+          tracker.SetProperty(hm::Property("rink-camera-game-directory", busy_game.string())) &&
+          tracker.PreCapsInit(&params).ok();
+    };
+    const std::string advice = ". Review and save the rink map, or turn off rink-aware framing.";
+    const std::string busy = "Rink-aware framing cannot start: Game admission is busy" + advice;
+    const std::string no_map =
+        "Rink-aware framing cannot start: Save a reviewed rink map before using rink-aware framing or the mini-map" +
+        advice;
+    {
+      // Held throughout: the launch ends with the admission's sentence, and not before the two seconds are over.
+      const int held = hold();
+      TestPlayTrackerPriv refused(/*gpu_id=*/0, /*batch_size=*/1);
+      if (held < 0 || !framed(refused))
+        return 103;
+      const auto started = std::chrono::steady_clock::now();
+      const auto status = refused.PostCapsInit(&params);
+      const auto waited = std::chrono::steady_clock::now() - started;
+      ::close(held);
+      if (status.ok() || status.message() != busy || waited < std::chrono::seconds(2)) {
+        std::cerr << "A game admission that stays held must end the launch with its sentence after two seconds: "
+                  << status << " after " << std::chrono::duration_cast<std::chrono::milliseconds>(waited).count()
+                  << " ms\n";
+        return 104;
+      }
+    }
+    {
+      // Let go a third of a second into the check: the check goes on to the map.
+      const int held = hold();
+      TestPlayTrackerPriv admitted(/*gpu_id=*/0, /*batch_size=*/1);
+      if (held < 0 || !framed(admitted))
+        return 105;
+      std::thread release([held] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        ::close(held);
+      });
+      const auto status = admitted.PostCapsInit(&params);
+      release.join();
+      if (status.ok() || status.message() != no_map) {
+        std::cerr << "A game admission that is let go within two seconds must not end the launch: " << status << '\n';
+        return 106;
+      }
     }
   }
 
