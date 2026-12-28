@@ -646,9 +646,15 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:output_rotation",
     "//src/libs/program:scoreboard_config",
+] + [
+    # What the sinks' side makes an instance's archives with (unit 26): the VA encoders of a device by
+    # their render node, the element an output reads and the AMD launcher's output behind it, the device's
+    # render node, and the rink map's settings, which an archive refuses.
     "//src/libs/gpu/vaapi:va_element",
     "//src/libs/program:program_handoff_sink",
     "//src/libs/program:va_program_bridge",
+    "//src/libs/gpu/vaapi:va_output_pool",
+    "//src/gst-plugins/gst-rink-map:config",
 ]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the

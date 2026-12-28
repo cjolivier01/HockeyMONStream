@@ -914,9 +914,24 @@ void TheSinks() {
     Expect(words == Refusal("create_sink_bin", what), std::string(what) + ": " + words);
     Expect(std::memcmp(&made, &none, sizeof made) == 0, std::string(what) + ": the bin is as it was");
   };
-  auto file = sinks;
-  file[1].type = NV_DS_SINK_ENCODE_FILE;
-  refused(file, 0, "a sink of type 3");
+  auto window = sinks;
+  window[1].type = NV_DS_SINK_RENDER_EGL;
+  refused(window, 0, "a sink of type 2");
+  // An archive is the archives' bin's to make (unit 26), from the context its bin belongs to: a bin that is
+  // in no stage's pipeline has none, and nothing is made.
+  {
+    auto file = sinks;
+    file[1].type = NV_DS_SINK_ENCODE_FILE;
+    NvDsSinkBin made{};
+    said = Says("an archive outside a stage", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for an archive outside a stage");
+    });
+    Expect(
+        said == "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
+                "stage (create_sink_bin)\n",
+        "an archive outside a stage: " + said);
+    Expect(std::memcmp(&made, &none, sizeof made) == 0, "an archive outside a stage: the bin is as it was");
+  }
   auto two = sinks;
   two[2] = two[1];
   refused(two, 0, "more than one sink for a source");
