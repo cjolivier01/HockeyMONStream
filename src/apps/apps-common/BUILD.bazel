@@ -1411,6 +1411,74 @@ source_partition(
     sources = APPS_COMMON_SOURCES,
 )
 
+# What the one application has of deepstream_apps_common in a ROCm build
+# (docs/gpu-backend-one-application-plan.md, unit 22): deepstream_dsfieldmask.cpp,
+# the library's one source that is the application's own and no side of a seam,
+# compiled against what such a build has of the library's dependencies: the
+# model and the two shared parts, the header beside each library that is
+# NVIDIA's alone, and the seams' headers. NVIDIA's sides have their AMD
+# counterparts in //src/apps/hstream-cli/amd_sides. The source is not one more
+# part of the partition above: that is of NVIDIA's library, and this rule is
+# never in a build that has it.
+cc_library(
+    name = "deepstream_apps_common_amd",
+    srcs = [
+        "deepstream_dsfieldmask.cpp",
+        "deepstream_hm_bin_helpers.h",
+    ],
+    copts = APPS_COMMON_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/apps/hstream-cli:__pkg__"],
+    deps = [
+        ":application_sources",
+        ":decoder_pad_link",
+        ":deepstream_apps_bins",
+        ":deepstream_apps_model",
+        ":deepstream_apps_parsers",
+        ":encoder_dimensions_headers",
+        ":factory_table",
+        ":gst_plugin_properties",
+        ":hm_gpu_preview_headers",
+        ":hstream_batch_demux",
+        ":hstream_lossless_nvstreammux",
+        ":native_preview_resolution",
+        ":player_analytics_bin",
+        ":preview_route_graph",
+        ":preview_transport_frames",
+        ":rink_mask_image",
+        ":uri_playlist_capture_pool_drain",
+        ":web_preview_observer",
+        ":webrtc_endpoint",
+        "//src/gst-plugins/gst-program-watch:program_watch_playout",
+        "//src/libs/camera",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/common:fs",
+        "//src/libs/common:preview_overlay_meta",
+        "//src/libs/common:shutdown_watchdog",
+        "//src/libs/common:utils",
+        "//src/libs/detection:tile_inference_config",
+        "//src/libs/draw_display:rink_mini_map_options",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/media:camera_display_caps",
+        "//src/libs/program:archive_interpolation",
+        "//src/libs/program:rotation_controls",
+        "//src/libs/program:sink_schema",
+        "//src/libs/program:video_converter",
+        "//src/libs/recording:telemetry_replay",
+        "//src/libs/stitching:calibration_failure",
+        "//src/libs/stitching:rink_segmentation",
+        "//src/libs/stitching:stitching",
+        "//src/libs/tracker_reid:tracker_reid",
+        "@com_google_absl//absl/status:status",
+        "@glib",
+        "@gstreamer",
+        "@json_glib",
+        "@libsoup",
+        "@opencv_linux//:opencv",
+    ],
+)
+
 # The application's sources: the header through which the files both backends
 # compile ask the source bin's flags, counts and elements, and NVIDIA's side of
 # it. The header's target has no include_prefix: a source names the file by its
