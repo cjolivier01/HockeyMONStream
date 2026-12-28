@@ -1045,6 +1045,21 @@ def main():
                      "a stitched playback that names the saved job's arguments", complete)
     program_refused(["--options=hstream_ui.job.arguments=x", chosen], naming("hstream_ui.job.arguments"),
                     "Program that names the saved job's arguments beside the telemetry choice", switched_off)
+    # Unit 25's two rules above hold for an archive's line as for Program's other one (unit 26): they are
+    # asked after the archives' own, of the same resolved launch.
+    for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
+                        f"Program into {sinks} that names a frame count", switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks], finishing("rink.stitched_output_pending_authorization_id"),
+                        f"Program into {sinks} of a game with a rotation left authorized",
+                        program_game(PROGRAM_SETTINGS +
+                                     "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+                                     "  stitched_output_pending_authorization_id: one\n"), line=PROGRAM_OF)
+    # The archives' own refusals come first: a line that names the rink map and a frame count is refused for
+    # the map.
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", counted],
+                    "the rink map on an archive (output.rink-map)",
+                    "Program into its archives with the rink map and a frame count", switched_off, line=PROGRAM_OF)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

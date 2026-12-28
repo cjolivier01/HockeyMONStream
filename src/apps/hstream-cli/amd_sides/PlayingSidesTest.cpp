@@ -1693,6 +1693,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program that names the job's telemetry choice");
     managed.push_back("--options=hstream_ui.job.arguments=x");
     refused_for(managed, naming("hstream_ui.job.arguments"), "an archive's line that names the saved job's arguments");
+    // Unit 25's two rules hold for an archive's line as for Program's other one: what its options name, and a
+    // rotation the game's settings hold as authorized. They are asked after the archives' own refusals.
+    std::vector<std::string> counted = archived;
+    counted.push_back("--options=stitching.calibration_frame_count=3");
+    refused_for(counted, naming("stitching.calibration_frame_count"), "an archive's line that names a frame count");
+    counted.push_back("--options=output.rink-map.enable=true");
+    refused_for(
+        counted,
+        "the rink map on an archive (output.rink-map)",
+        "an archive's line with the rink map and a frame count is refused for the map");
+    masked("  stitched_output_pending_authorization_id: one\n");
+    refused_for(
+        archived,
+        finishing("rink.stitched_output_pending_authorization_id"),
+        "an archive's line of a game with a rotation left authorized");
+    masked("");
+    opened(archived, "and the same line of the game without it");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
