@@ -3,6 +3,7 @@
 #include <chrono>
 #include <future>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -91,16 +92,24 @@ void DecoderAloneIsHeld(Standing what) {
   Check(held, "The decoder left PAUSED by itself: the stand-in branch no longer holds it as the camera's does");
 }
 
+// The restart on a thread of its own, so that one that waits fails a check
+// instead of holding the test. Empty when it had not returned after ten
+// seconds; the renderer is flushed then, to let it end.
+std::optional<bool> Restart(Branch& branch, GstElement* renderer) {
+  auto restarted =
+      std::async(std::launch::async, [&] { return hm::ui::RestartSourceCameraDecoder(branch.decoder, renderer); });
+  if (restarted.wait_for(10s) == std::future_status::ready)
+    return restarted.get();
+  branch.ReleaseRenderer();
+  restarted.wait();
+  return std::nullopt;
+}
+
 void RestartLeavesAndTheNextSeekReopensTheRenderer(Standing what) {
   Branch branch(what);
-  auto restarted = std::async(
-      std::launch::async, [&] { return hm::ui::RestartSourceCameraDecoder(branch.decoder, branch.renderer); });
-  if (restarted.wait_for(10s) != std::future_status::ready) {
-    branch.ReleaseRenderer();
-    restarted.wait();
-    throw std::runtime_error("The decoder restart waited for what stood in the paused renderer");
-  }
-  Check(restarted.get(), "The decoder restart failed");
+  const auto restarted = Restart(branch, branch.renderer);
+  Check(restarted.has_value(), "The decoder restart waited for what stood in the paused renderer");
+  Check(*restarted, "The decoder restart failed");
   GstState state = GST_STATE_NULL;
   Check(
       gst_element_get_state(branch.decoder, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
@@ -126,9 +135,9 @@ void RestartLeavesAndTheNextSeekReopensTheRenderer(Standing what) {
 void RendererThatCannotBeFlushedKeepsTheDecoder() {
   Branch branch(Standing::kEndOfStream);
   // A graph has no sink pad of its own to send the flush to.
-  Check(
-      !hm::ui::RestartSourceCameraDecoder(branch.decoder, branch.graph),
-      "A renderer without a sink pad was taken as flushed");
+  const auto restarted = Restart(branch, branch.graph);
+  Check(restarted.has_value(), "The decoder restart waited behind a renderer it could not flush");
+  Check(!*restarted, "A renderer without a sink pad was taken as flushed");
   GstState state = GST_STATE_NULL;
   Check(
       gst_element_get_state(branch.decoder, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
