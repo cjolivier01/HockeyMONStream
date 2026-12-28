@@ -5,15 +5,22 @@ launch it refuses starts nothing.
     OneApplicationLaunchTest.py CLI
 
 amd_sides_test holds each AMD side by itself. This holds them in the program that is built, with the
-application's own main and option table around them: the questions it answers (`--benchmark-backend`,
-`--help`, `--version`, `--version-all`), each of the application's 58 options given alone and given with
-`--version`, the command lines the desktop sends, and the three words main answers through a seam.
+application's own main and option table around them: the five words it answers (`--benchmark-backend` and
+`--program-batch-capabilities`, which main answers itself, `--help`, `--version`, `--version-all`), each of
+the application's 58 options given alone and given with a question word, a question word given as the value
+of each option that takes one, the command lines the desktop sends, and the three words main answers through
+a seam.
 
-No GPU is needed and no game is opened. Each launch gets an environment made from nothing, with a home,
-settings, state and cache of its own and no GStreamer plugin to load. A launch that is refused at the
-start-up has to leave all of them empty: it ends before diagnostics, before GStreamer and before a game is
-claimed.
+A launch asks a question only when every word of it is one. `--label -v` names a run `-v`: the option table
+would take it, answer no version and go on to claim the game, so the start-up refuses it like any launch.
+
+No GPU is needed. Each launch gets an environment made from nothing, with a home, settings, state, cache and
+temporary directory of its own and no GStreamer plugin to load, and a game in that home, saved settings and
+all. A launch that is refused at the start-up has to leave every one of them as it was: it ends before
+diagnostics, before GStreamer and before the game is claimed. What a launch writes elsewhere (/var/tmp,
+/dev/shm) this cannot see.
 """
+import hashlib
 import os
 import subprocess
 import sys
@@ -49,20 +56,12 @@ OPTIONS = [
 ANSWERED = {"--version", "--version-all"}
 # One option of the table is not listed by `--help`: the application hides it.
 HIDDEN = {"--ui-preview-realtime"}
-# Options that ask for a mode which needs more than itself: the application's own test of the command line
-# refuses them before the version is answered, in its own words, on either backend.
-NEEDS_MORE = {
-    "--benchmark-detection": "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, "
-                             "previews, pacing or publication",
-    "--stitching-calibration-with-ice-mask": "--stitching-calibration-with-ice-mask requires "
-                                             "--stitching-calibration-only",
-    "--stitching-materialize-selected-frames": "Frame materialization requires --clean-expected-invalidation-id",
-    "--stitching-player-scan-output": "Invalid player scan arguments: use a completed baseline, 2..16 frames and "
-                                      "-t=1..300",
-    "--stitching-player-scan-reference": "A wrapped player scan requires reference, Playback start and report path",
-    "--stitching-player-scan-playback-start": "A wrapped player scan requires reference, Playback start and report "
-                                              "path",
-}
+# The words that ask the application about itself. A command line of these alone is a question.
+QUESTIONS = ["--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v", "--version-all"]
+# The game each launch finds in its home: its saved settings, and the lock a claim takes.
+GAME = {"_hockeymon/config.yaml": "game:\n  stitching:\n    frame_offsets:\n      left: 0\n      right: 0\n",
+        "_hockeymon/.game-operation.lock": "",
+        "_hockeymon/hm_project.pto": "# a calibration that a clean would delete\n"}
 
 # What the desktop and the job script send: Play into a window with previews, Play into archives, a
 # calibration, a clean and an encode job.
@@ -94,19 +93,38 @@ def refusal(function, what):
     return f"The AMD application does not yet support {what} ({function})\n"
 
 
+def listed(root, names):
+    """Every file and directory below the named places of `root`, with what a file holds and when it changed."""
+    found = {}
+    for name in names:
+        for path in sorted((root / name).rglob("*")):
+            status = path.lstat()
+            content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+            found[str(path.relative_to(root))] = (status.st_size, status.st_mtime_ns, content)
+    return found
+
+
 class Launch:
-    """One launch in a tree of its own. `made` is what it left in its home, settings, state and cache."""
+    """One launch in a tree of its own, with a game in its home. `made` is every path of its home, settings,
+    state, cache, temporary directory and working directory that is new, gone or changed after it."""
 
     def __init__(self, cli, root, arguments):
         global launches
         launches += 1
         self.root = Path(tempfile.mkdtemp(dir=root))
-        places = {name: self.root / name for name in ("home", "config", "state", "cache", "plugins", "work")}
+        kept = ("home", "config", "state", "cache", "tmp", "work")
+        places = {name: self.root / name for name in kept + ("plugins",)}
         for place in places.values():
             place.mkdir()
+        for name, text in GAME.items():
+            path = places["home"] / "Videos" / "game" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        before = listed(self.root, kept)
         environment = {
             "PATH": "/usr/bin:/bin",
             "HOME": str(places["home"]),
+            "TMPDIR": str(places["tmp"]),
             "XDG_CONFIG_HOME": str(places["config"]),
             "XDG_STATE_HOME": str(places["state"]),
             "XDG_CACHE_HOME": str(places["cache"]),
@@ -121,8 +139,8 @@ class Launch:
         # The line that says where the diagnostics of a launch that goes on are kept is the application's.
         self.err = "".join(line for line in done.stderr.splitlines(keepends=True)
                            if not line.startswith("HStream diagnostics: "))
-        self.made = sorted(str(path.relative_to(self.root)) for name in ("home", "config", "state", "cache", "work")
-                           for path in places[name].rglob("*"))
+        after = listed(self.root, kept)
+        self.made = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
 
 def main():
@@ -140,7 +158,7 @@ def main():
         expect(run.status == 78, f"{name}: a refused launch ends with 78, not {run.status}")
         expect(run.err == words, f"{name}: the start-up refuses it by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
-        expect(run.made == [], f"{name}: a refused launch leaves nothing: {run.made}")
+        expect(run.made == [], f"{name}: a refused launch leaves its game and everything else as it was: {run.made}")
 
     # The questions.
     run = launch("--benchmark-backend")
@@ -148,14 +166,22 @@ def main():
            f"--benchmark-backend: {run.status} {run.out!r} {run.err!r}")
     expect(run.made == [], f"--benchmark-backend leaves nothing: {run.made}")
     run = launch("--program-batch-capabilities")
-    expect((run.status, run.out) == (0, "program-headless-v1\n"), f"--program-batch-capabilities: {run.out!r}")
+    expect((run.status, run.out, run.err) == (0, "program-headless-v1\n", ""),
+           f"--program-batch-capabilities: {run.status} {run.out!r} {run.err!r}")
+    expect(run.made == [], f"--program-batch-capabilities leaves nothing: {run.made}")
+    def game_untouched(run, name):
+        changed = [path for path in run.made if path.startswith("home/Videos")]
+        expect(changed == [], f"{name}: a question leaves the game as it was: {changed}")
+
     for word in ("--version", "-v"):
         run = launch(word)
         expect((run.status, run.out, run.err) == (0, VERSION, ""), f"{word}: {run.status} {run.out!r} {run.err!r}")
+        game_untouched(run, word)
     run = launch("--version-all")
     lines = run.out.splitlines(keepends=True)
     expect(run.status == 0 and "".join(lines[:2]) == VERSION and len(lines) == 3 and lines[2].startswith("GStreamer "),
            f"--version-all: {run.status} {run.out!r}")
+    game_untouched(run, "--version-all")
 
     # The option table is the application's, introduced with AMD's words, and has every option.
     for word in ("--help", "-h"):
@@ -171,7 +197,7 @@ def main():
     expect(len(OPTIONS) == 58 and len({option[0] for option in OPTIONS}) == 58, "the table has 58 options")
 
     # Each option alone: the two that ask the version are answered; every other launch is refused at the
-    # start-up, by name, and leaves nothing.
+    # start-up, by name, and leaves its game and everything else as it was.
     refused_at_the_start([])
     for option in OPTIONS:
         if option[0] not in ANSWERED:
@@ -182,41 +208,46 @@ def main():
                       ["--tensorrt-runtime-info", "x"], ["--resolve-engine-path"]):
         refused_at_the_start(arguments)
 
-    # Each option with `--version`: the application's table takes it and the version is answered. One is
-    # refused there by the side it asks: preview windows ask for the desktop's renderer before the version.
-    # Six ask for a mode that needs more than the option, and the application says so itself.
+    # Each option with a question word beside it is a launch, in either order: the option table would take
+    # the option and answer the version, and with another option's value in the word's place it would not.
     for option in OPTIONS:
-        if option[0] in ANSWERED:
-            continue
-        run = launch(*option, "--version")
-        if option[0] == "--ui-preview-windows":
-            expect(run.status == 9 and run.out == "" and
-                   run.err.startswith(refusal("hm::gpu_preview::renderer_available", "the desktop's preview renderer")),
-                   f"{option[0]} --version: {run.status} {run.err!r}")
-        elif option[0] in NEEDS_MORE:
-            expect((run.status, run.out, run.err) == (3, "", f"INVALID_ARGUMENT: {NEEDS_MORE[option[0]]}\n"),
-                   f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")
-        else:
-            expect((run.status, run.out, run.err) == (0, VERSION, ""),
-                   f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")
+        if option[0] not in ANSWERED:
+            refused_at_the_start([*option, "--version"])
+    for arguments in (["--version", "--clean"], ["-v", "-g", "game"], ["--help", "--label", "x"],
+                      ["--time-limit=5", "--version"], ["-t=5", "--version"], ["-t", "0:00:05.5", "--version"],
+                      ["--time-limit", "0", "--version"], ["--ui-preview-windows", "program:1", "--version-all"]):
+        refused_at_the_start(arguments)
 
-    # The time limit is read in AMD's form: seconds, or hours, minutes and seconds.
-    for form in (["--time-limit=5"], ["-t=5"], ["-t", "0:00:05.5"], ["--time-limit", "1:02:03"]):
-        run = launch(*form, "--version")
-        expect((run.status, run.out) == (0, VERSION), f"{' '.join(form)} --version: {run.status} {run.out!r}")
-    for value, words in (("0", "Time limit must be positive"), ("soon", "Invalid --time-limit: ")):
-        run = launch("--time-limit", value, "--version")
-        expect(run.status != 0 and VERSION not in run.out and ("INTERNAL: " + words) in run.err,
-               f"--time-limit {value} --version: {run.status} {run.err!r}")
+    # A question word as the value of each option that takes one: by itself, in a clean of the game, and
+    # behind the decode benchmark's word, which main looks for before the option table is read.
+    for option in OPTIONS:
+        if len(option) == 2:
+            refused_at_the_start([option[0], "-v"])
+            refused_at_the_start(["-g", "game", "--clean", option[0], "-v"])
+            refused_at_the_start(["--benchmark-decode", option[0], "-v"])
+    for word in QUESTIONS:
+        refused_at_the_start(["-g", "game", "--clean", "--label", word])
+        refused_at_the_start(["--benchmark-decode", word])
+    expect(sum(len(option) == 2 for option in OPTIONS) == 37, "37 options take a value")
+
+    # A command line of question words alone is a question.
+    run = launch("-v", "--version")
+    expect((run.status, run.out, run.err) == (0, VERSION, ""), f"-v --version: {run.status} {run.out!r} {run.err!r}")
+    game_untouched(run, "-v --version")
+    run = launch("--version", "--help")
+    expect(run.status == 0 and run.out.startswith("Usage:\n  hstream-cli-one [OPTION…]"),
+           f"--version --help: {run.status} {run.out[:60]!r}")
 
     # The three words main answers through a seam: the function that would answer refuses by its name.
     run = launch("--tensorrt-runtime-info")
     expect((run.status, run.out) == (78, "") and run.err == refusal(
         "hm::application::PrintInferenceRuntime", "reporting its inference runtime and device"),
         f"--tensorrt-runtime-info: {run.status} {run.err!r}")
-    run = launch("--resolve-engine-path", "a{gpu}.engine")
-    expect((run.status, run.out) == (12, "") and run.err == "UNIMPLEMENTED: " + refusal(
-        "hm::application::DeviceName", "naming a device"), f"--resolve-engine-path: {run.status} {run.err!r}")
+    for path in ("a{gpu}.engine", "-v"):
+        run = launch("--resolve-engine-path", path)
+        expect((run.status, run.out) == (12, "") and run.err == "UNIMPLEMENTED: " + refusal(
+            "hm::application::DeviceName", "naming a device"),
+            f"--resolve-engine-path {path}: {run.status} {run.err!r}")
     run = launch("--int8-sample-verify", "samples")
     expect((run.status, run.out) == (12, "") and run.err == "UNIMPLEMENTED: " + refusal(
         "hm::application::VerifyFrameSamples", "verifying sampled frames"),

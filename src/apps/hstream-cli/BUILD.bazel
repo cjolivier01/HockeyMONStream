@@ -496,9 +496,10 @@ cc_binary(
 # The one application for AMD (docs/gpu-backend-one-application-plan.md, unit 22). It is the
 # application NVIDIA's hstream-cli is: the sources of HSTREAM_CLI_SRCS that are no side of a seam,
 # with no line changed, and deepstream_dsfieldmask.cpp through the common package's AMD library. In
-# the place of NVIDIA's sides it links AMD's, amd_sides/, a directory no glob of this package
-# takes: each of their functions answers what AMD says today or refuses by name what the AMD
-# application does not do yet. The program answers `--help` and `--version` and starts nothing.
+# the place of NVIDIA's sides it links AMD's, amd_sides/, a directory that no glob of a rule
+# which was here before takes: each of their functions answers what AMD says today or refuses by
+# name what the AMD application does not do yet. The program answers `--help` and `--version`
+# and starts nothing.
 # The ROCm build's hstream-cli is the AMD launcher until the cutover.
 
 # NVIDIA's sides among the application's sources, and the headers that are theirs alone.
@@ -614,8 +615,9 @@ cc_test(
 )
 
 # The built program, launched in trees of the test's own: the questions it answers, each of the
-# application's 58 options alone and with `--version`, the command lines the desktop sends, and
-# that a launch refused at the start-up leaves nothing. No GPU is needed and no game is opened.
+# application's 58 options alone and with a question word, a question word as the value of each
+# option that takes one, the command lines the desktop sends, and that a launch refused at the
+# start-up leaves its game and everything else as it was. No GPU is needed.
 py_test(
     name = "one_application_launch_test",
     size = "medium",

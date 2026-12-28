@@ -13,22 +13,34 @@
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace {
-// Whether the command line asks a question the application answers without starting anything: its option
-// table, its version, or one of the three words main answers through a seam's function, which says for
-// itself what AMD does not do.
-bool AsksAQuestion(int argc, char* argv[]) {
-  for (int index = 1; index < argc; ++index) {
-    const char* word = argv[index];
-    for (const char* question :
-         {"--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v", "--version-all"}) {
-      if (std::strcmp(word, question) == 0)
-        return true;
-    }
+// A word that asks the application about itself: its option table or its version.
+bool IsAQuestion(const char* word) {
+  for (const char* question : {"--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v", "--version-all"}) {
+    if (std::strcmp(word, question) == 0)
+      return true;
   }
+  return false;
+}
+
+// Whether the command line asks a question the application answers without starting anything. It does when
+// it is one of the three forms main answers through a seam's function, matched as main matches them, which
+// that function then refuses for itself; or when every word of it is a question. One question word among
+// others makes no question: an option takes the next word as its value whatever that word begins with, so
+// `--label -v` names a run `-v`, and once the version is answered nothing asks a seam before the game is
+// claimed. No option is named here, so an option that the application's table gains cannot open that again.
+bool AsksAQuestion(int argc, char* argv[]) {
   if (argc == 2 && std::strcmp(argv[1], "--tensorrt-runtime-info") == 0)
     return true;
-  return argc == 3 &&
-      (std::strcmp(argv[1], "--resolve-engine-path") == 0 || std::strcmp(argv[1], "--int8-sample-verify") == 0);
+  if (argc == 3 &&
+      (std::strcmp(argv[1], "--resolve-engine-path") == 0 || std::strcmp(argv[1], "--int8-sample-verify") == 0))
+    return true;
+  if (argc < 2)
+    return false;
+  for (int index = 1; index < argc; ++index) {
+    if (!IsAQuestion(argv[index]))
+      return false;
+  }
+  return true;
 }
 
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.

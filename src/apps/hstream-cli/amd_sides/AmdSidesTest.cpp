@@ -76,29 +76,41 @@ std::string Words(const char* function, const char* what) {
   return std::string("The AMD application does not yet support ") + what + " (" + function + ")";
 }
 
-// A function with no status: its words on stderr, one line and nothing else, and its failure value, which
-// `call` says it handed back.
+// What `call` writes to stderr while it runs; what it writes to stdout goes to `printed`.
+std::string Said(const std::function<void()>& call, std::string* printed) {
+  std::string said;
+  *printed = Written(STDOUT_FILENO, [&] { said = Written(STDERR_FILENO, call); });
+  return said;
+}
+
+// A function with no status: its words on stderr, one line and nothing else, nothing on stdout, and its
+// failure value, which `call` says it handed back.
 void Says(const char* function, const char* what, const std::function<bool()>& call) {
   bool failed = false;
-  const std::string said = Written(STDERR_FILENO, [&] { failed = call(); });
-  Expect(said == Words(function, what) + "\n", std::string(function) + " says: " + said);
+  std::string printed;
+  const std::string said = Said([&] { failed = call(); }, &printed);
+  Expect(
+      said == Words(function, what) + "\n" && printed.empty(),
+      std::string(function) + " says: " + said + " and prints: " + printed);
   Expect(failed, std::string(function) + " hands back its failure value");
 }
 
-// A function with a status: the words are the status's, and nothing is printed.
+// A function with a status: the words are the status's, and nothing is printed on either stream.
 void Returns(const char* function, const char* what, const std::function<absl::Status()>& call) {
   absl::Status status;
-  const std::string said = Written(STDERR_FILENO, [&] { status = call(); });
-  Expect(said.empty(), std::string(function) + " prints nothing: " + said);
+  std::string printed;
+  const std::string said = Said([&] { status = call(); }, &printed);
+  Expect(said.empty() && printed.empty(), std::string(function) + " prints nothing: " + said + printed);
   Expect(
       status.code() == absl::StatusCode::kUnimplemented && status.message() == Words(function, what),
       std::string(function) + " returns: " + status.ToString());
 }
 
-// An answer: nothing on stderr.
+// An answer without text: nothing on stderr and nothing on stdout.
 void Silent(const char* function, const std::function<void()>& call) {
-  const std::string said = Written(STDERR_FILENO, call);
-  Expect(said.empty(), std::string(function) + " says nothing: " + said);
+  std::string printed;
+  const std::string said = Said(call, &printed);
+  Expect(said.empty() && printed.empty(), std::string(function) + " says nothing: " + said + printed);
 }
 
 // The time limit the AMD side's entry reads from a command line, or the parse's own words.
@@ -137,7 +149,8 @@ void StartupAndIdentity() {
   Expect(std::string(BackendName()) == "amd", "the backend's word is the launcher's");
   Expect(std::string(OptionsSummary()) == "— the one application, built for AMD", "the option table's words");
 
-  // A question goes on, and nothing is said of it.
+  // A question goes on, and nothing is said of it: a command line of question words alone, or one of
+  // main's three forms, whatever the value of the two that take one.
   for (const std::vector<std::string>& question : std::vector<std::vector<std::string>>{
            {"p", "--help"},
            {"p", "-h"},
@@ -147,9 +160,11 @@ void StartupAndIdentity() {
            {"p", "--version"},
            {"p", "-v"},
            {"p", "--version-all"},
-           {"p", "--game-id", "g", "--version"},
+           {"p", "--version", "--help"},
+           {"p", "-v", "--version-all", "-?"},
            {"p", "--tensorrt-runtime-info"},
            {"p", "--resolve-engine-path", "x"},
+           {"p", "--resolve-engine-path", "-v"},
            {"p", "--int8-sample-verify", "x"}}) {
     std::optional<int> finished = 1;
     Silent("StartUp", [&] { finished = Start(question); });
@@ -168,11 +183,33 @@ void StartupAndIdentity() {
   // The three words are questions only in main's own form.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--tensorrt-runtime-info", "x"},
+           {"p", "--tensorrt-runtime-info", "-v"},
            {"p", "--resolve-engine-path"},
            {"p", "--int8-sample-verify", "x", "y"},
            {"p", "--versions"}}) {
     said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
     Expect(finished && *finished == 78 && !said.empty(), "not a question: " + launch[1]);
+  }
+  // A question word among other words asks nothing: an option takes it as its value, and the launch it
+  // would be is refused like any launch, with every word of it in the line.
+  for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
+           {"p", "--game-id", "g", "--version"},
+           {"p", "-g", "game", "--clean", "--label", "-v"},
+           {"p", "--label", "--help"},
+           {"p", "--version", "--label"},
+           {"p", "--benchmark-decode", "-v"},
+           {"p", "--benchmark-decode", "--help"},
+           {"p", "-v", "x"},
+           {"p", "x", "-?"}}) {
+    std::string asked;
+    for (size_t index = 1; index < launch.size(); ++index)
+      asked += (index > 1 ? " " : "") + launch[index];
+    finished.reset();
+    said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+    Expect(
+        finished && *finished == 78 &&
+            said == Words("hm::application::StartUp", ("starting a launch: " + asked).c_str()) + "\n",
+        "a question word among other words is a launch: " + asked + ": " + said);
   }
 
   // The time limit in the launcher's form: seconds, or hours, minutes and seconds, to the nearest nanosecond.
@@ -200,7 +237,9 @@ void StartupAndIdentity() {
   });
 
   // The version: the application's, and what stands under it for AMD.
-  std::string version = Written(STDOUT_FILENO, [] { PrintVersion(false); });
+  std::string version;
+  const std::string complaint = Said([] { PrintVersion(false); }, &version);
+  Expect(complaint.empty(), "the version says nothing on stderr: " + complaint);
   Expect(
       version ==
           "deepstream-app version 9.2.0\n"
