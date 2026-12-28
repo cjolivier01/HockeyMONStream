@@ -1,0 +1,545 @@
+// What each AMD side of the one application says at this unit: the answers AMD has today, and for every
+// other function of the seams its refusal: the words, where they are said, and what is handed back.
+// The words are spelled out here, a function a line, and not taken from the sides: a side that says
+// another function's name, or a thing it was not asked for, fails its line.
+// docs/gpu-backend-one-application-plan.md, unit 22.
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include <gst/gst.h>
+
+#include "hstream/src/apps/apps-common/EncoderDimensions.h"
+#include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "src/apps/apps-common/ApplicationSources.h"
+#include "src/apps/apps-common/FactoryTable.h"
+#include "src/apps/hstream-cli/ApplicationPreview.h"
+#include "src/apps/hstream-cli/ApplicationStartup.h"
+#include "src/apps/hstream-cli/BackendIdentity.h"
+#include "src/apps/hstream-cli/BrowserSession.h"
+#include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
+#include "src/apps/hstream-cli/ModelPreparation.h"
+#include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
+
+namespace {
+int failures = 0;
+int checked = 0;
+
+void Expect(bool condition, const std::string& what) {
+  ++checked;
+  if (!condition) {
+    ++failures;
+    std::cout << "FAILED: " << what << std::endl;
+  }
+}
+
+// What `call` writes to the descriptor while it runs.
+std::string Written(int descriptor, const std::function<void()>& call) {
+  std::fflush(stdout);
+  std::fflush(stderr);
+  FILE* file = std::tmpfile();
+  const int saved = dup(descriptor);
+  dup2(fileno(file), descriptor);
+  call();
+  std::fflush(stdout);
+  std::fflush(stderr);
+  dup2(saved, descriptor);
+  close(saved);
+  std::string text;
+  std::rewind(file);
+  char buffer[4096];
+  for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+    text.append(buffer, count);
+  std::fclose(file);
+  return text;
+}
+
+std::string Words(const char* function, const char* what) {
+  return std::string("The AMD application does not yet support ") + what + " (" + function + ")";
+}
+
+// A function with no status: its words on stderr, one line and nothing else, and its failure value, which
+// `call` says it handed back.
+void Says(const char* function, const char* what, const std::function<bool()>& call) {
+  bool failed = false;
+  const std::string said = Written(STDERR_FILENO, [&] { failed = call(); });
+  Expect(said == Words(function, what) + "\n", std::string(function) + " says: " + said);
+  Expect(failed, std::string(function) + " hands back its failure value");
+}
+
+// A function with a status: the words are the status's, and nothing is printed.
+void Returns(const char* function, const char* what, const std::function<absl::Status()>& call) {
+  absl::Status status;
+  const std::string said = Written(STDERR_FILENO, [&] { status = call(); });
+  Expect(said.empty(), std::string(function) + " prints nothing: " + said);
+  Expect(
+      status.code() == absl::StatusCode::kUnimplemented && status.message() == Words(function, what),
+      std::string(function) + " returns: " + status.ToString());
+}
+
+// An answer: nothing on stderr.
+void Silent(const char* function, const std::function<void()>& call) {
+  const std::string said = Written(STDERR_FILENO, call);
+  Expect(said.empty(), std::string(function) + " says nothing: " + said);
+}
+
+// The time limit the AMD side's entry reads from a command line, or the parse's own words.
+std::string TimeLimit(const char* value, uint64_t* nanoseconds) {
+  GOptionEntry entries[] = {hm::application::TimeLimitOption(), {nullptr}};
+  GOptionContext* context = g_option_context_new(hm::application::OptionsSummary());
+  g_option_context_add_main_entries(context, entries, nullptr);
+  std::vector<std::string> words = {"program", "--time-limit", value};
+  std::vector<char*> pointers;
+  for (auto& word : words)
+    pointers.push_back(word.data());
+  pointers.push_back(nullptr);
+  int argc = static_cast<int>(words.size());
+  char** argv = pointers.data();
+  GError* error = nullptr;
+  std::string problem;
+  if (!g_option_context_parse(context, &argc, &argv, &error)) {
+    problem = error->message;
+    g_clear_error(&error);
+  }
+  g_option_context_free(context);
+  *nanoseconds = hm::application::TimeLimitNanoseconds();
+  return problem;
+}
+
+std::optional<int> Start(std::vector<std::string> words) {
+  std::vector<char*> pointers;
+  for (auto& word : words)
+    pointers.push_back(word.data());
+  pointers.push_back(nullptr);
+  return hm::application::StartUp(static_cast<int>(words.size()), pointers.data());
+}
+
+void StartupAndIdentity() {
+  using namespace hm::application;
+  Expect(std::string(BackendName()) == "amd", "the backend's word is the launcher's");
+  Expect(std::string(OptionsSummary()) == "— the one application, built for AMD", "the option table's words");
+
+  // A question goes on, and nothing is said of it.
+  for (const std::vector<std::string>& question : std::vector<std::vector<std::string>>{
+           {"p", "--help"},
+           {"p", "-h"},
+           {"p", "-?"},
+           {"p", "--help-all"},
+           {"p", "--help-gst"},
+           {"p", "--version"},
+           {"p", "-v"},
+           {"p", "--version-all"},
+           {"p", "--game-id", "g", "--version"},
+           {"p", "--tensorrt-runtime-info"},
+           {"p", "--resolve-engine-path", "x"},
+           {"p", "--int8-sample-verify", "x"}}) {
+    std::optional<int> finished = 1;
+    Silent("StartUp", [&] { finished = Start(question); });
+    Expect(!finished, "a question goes on: " + question.back());
+  }
+  // Anything else ends there, with the status of a launch that cannot be made, and says what was asked.
+  std::optional<int> finished;
+  std::string said = Written(STDERR_FILENO, [&] { finished = Start({"p", "-g", "game", "--enable-sinks=FAKE"}); });
+  Expect(
+      said == Words("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") + "\n",
+      "a launch is refused: " + said);
+  Expect(finished && *finished == 78, "a refused launch ends with 78");
+  said = Written(STDERR_FILENO, [&] { finished = Start({"p"}); });
+  Expect(said == Words("hm::application::StartUp", "starting a launch") + "\n", "a bare launch is refused: " + said);
+  Expect(finished && *finished == amd::kRefusedLaunch, "a bare launch ends with 78");
+  // The three words are questions only in main's own form.
+  for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
+           {"p", "--tensorrt-runtime-info", "x"},
+           {"p", "--resolve-engine-path"},
+           {"p", "--int8-sample-verify", "x", "y"},
+           {"p", "--versions"}}) {
+    said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+    Expect(finished && *finished == 78 && !said.empty(), "not a question: " + launch[1]);
+  }
+
+  // The time limit in the launcher's form: seconds, or hours, minutes and seconds, to the nearest nanosecond.
+  uint64_t limit = 1;
+  Expect(TimeLimit("90", &limit).empty() && limit == 90'000'000'000ull, "ninety seconds");
+  Expect(TimeLimit("0:01:30", &limit).empty() && limit == 90'000'000'000ull, "a minute and a half");
+  Expect(TimeLimit("0.1", &limit).empty() && limit == 100'000'000ull, "a tenth of a second, to the nanosecond");
+  Expect(TimeLimit("0", &limit) == "Time limit must be positive" && limit == 0, "no limit of nothing");
+  Expect(TimeLimit("soon", &limit).rfind("Invalid --time-limit: ", 0) == 0 && limit == 0, "a limit that is no time");
+  (void)TimeLimitOption();
+  Expect(TimeLimitNanoseconds() == 0, "a new table has no limit");
+
+  Says("hm::application::TakeCommandByte", "commands from the launch's input", [] {
+    char byte = 'x';
+    return !TakeCommandByte(&byte) && byte == 'x';
+  });
+
+  // The version: the application's, and what stands under it for AMD.
+  std::string version = Written(STDOUT_FILENO, [] { PrintVersion(false); });
+  Expect(
+      version ==
+          "deepstream-app version 9.2.0\n"
+          "AMD backend: the batch layer of DeepStream 9.2.0, built from its published sources\n",
+      "the version: " + version);
+  const std::string all = Written(STDOUT_FILENO, [] { PrintVersion(true); });
+  Expect(
+      all.rfind(version + "GStreamer ", 0) == 0 && all.back() == '\n' && std::count(all.begin(), all.end(), '\n') == 3,
+      "the version with what it runs on: " + all);
+
+  Says("hm::application::PrintInferenceRuntime", "reporting its inference runtime and device", [] {
+    return PrintInferenceRuntime() == 78;
+  });
+  Returns("hm::application::DeviceName", "naming a device", [] { return DeviceName(0).status(); });
+  Expect(EnginePath("a{gpu}b{gpu}", "X{gpu}") == "aX{gpu}bX{gpu}", "every {gpu} of a path, once");
+  Expect(EnginePath("plain.engine", "X") == "plain.engine", "a path without one is the same file");
+  Says("hm::application::DeviceIsIntegrated", "asking whether its device is an integrated one", [] {
+    return !DeviceIsIntegrated();
+  });
+}
+
+void ModelsPreviewAndGraph() {
+  using namespace hm::application;
+  const std::filesystem::path path = "x";
+  Returns("hm::application::PrepareModels", "preparing the models of a launch", [&] {
+    return PrepareModels(YAML::Node(), path, ModelPreparation{});
+  });
+  Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
+  Returns("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector", [&] {
+    return SelectedBenchmarkDetector(YAML::Node(), path).status();
+  });
+  Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
+    return ReportDetectionBenchmark(YAML::Node(), path, "x");
+  });
+  // The side reads nothing of the application it is handed: room for one is enough.
+  AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+  Returns("hm::application::CheckDetectorDevice", "checking the detector on its device", [&] {
+    std::set<unsigned> seen;
+    return CheckDetectorDevice(*app, seen);
+  });
+  Says("hm::application::LowMemoryDetectorFile", "choosing a detector for a device with little memory", [&] {
+    return !LowMemoryDetectorFile(path, {});
+  });
+  Returns("hm::application::CreateFrameSampler", "sampling frames for a quantized detector", [&] {
+    return CreateFrameSampler(app, path, path, 1, 1, 1, 1).status();
+  });
+  Returns("hm::application::VerifyFrameSamples", "verifying sampled frames", [&] { return VerifyFrameSamples(path); });
+  Returns("hm::preview::PrepareBrowserSession", "a browser's preview session", [&] {
+    return hm::preview::PrepareBrowserSession(*app, YAML::Node(), {}, "", "").status();
+  });
+  std::free(app);
+
+  // The preview: an object in every launch, which does none of what it is asked.
+  std::map<std::string, guint64> windows;
+  std::vector<guint64> source_windows;
+  gint64 render_window = 0;
+  hm::preview::RouteOwner routes;
+  std::map<std::string, PreviewChannel> channels;
+  hm::pipeline_internal::PreviewOverlayRuntimeState overlays;
+  gchar** game = nullptr;
+  bool rink_requested = false, rink_active = false;
+  volatile sig_atomic_t interrupted = 0, scan_interrupted = 0;
+  std::optional<guint> layers;
+  std::map<long, std::map<int, guintptr>> stage_windows;
+  std::map<long, std::vector<std::shared_ptr<HmApp>>> stage_contexts;
+  long stage = 0;
+  gboolean quit = FALSE;
+  GMainLoop* loop = nullptr;
+  std::unique_ptr<hm::pipeline::PlayerFrameScan> scan;
+  std::atomic<bool> recreation{false}, seek_blocks{false};
+  std::mutex access;
+  std::unique_ptr<Preview> preview;
+  Silent("MakePreview", [&] {
+    preview = MakePreview({windows, source_windows,   render_window,  routes,      channels,    overlays,
+                           game,    rink_requested,   rink_active,    interrupted, layers,      {},
+                           {},      stage_windows,    stage_contexts, stage,       quit,        loop,
+                           scan,    scan_interrupted, recreation,     access,      seek_blocks, nullptr,
+                           nullptr, nullptr,          nullptr});
+  });
+  Expect(preview != nullptr, "the application has a preview object");
+  const std::vector<std::shared_ptr<HmApp>> contexts;
+  Returns(
+      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
+  Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
+    bool release = false;
+    return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
+  });
+  Says("hm::application::Preview::CaptureSourceSink", "capturing a camera's preview", [&] {
+    return preview->CaptureSourceSink(contexts, 0) == nullptr;
+  });
+  Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
+    return preview->GiveRenderSinksWindow(contexts, 1) == 0;
+  });
+  Returns("hm::application::Preview::OpenWindows", "opening the display for its windows", [&] {
+    return preview->OpenWindows(contexts);
+  });
+  Says("hm::application::Preview::MakeWindows", "making windows for its sinks", [&] {
+    std::map<int, guintptr> made;
+    preview->MakeWindows(contexts, 0, made, nullptr);
+    return made.empty();
+  });
+  Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
+    preview->EndWindows(0, nullptr);
+    return true;
+  });
+
+  Silent("hm::gpu_preview::initialize_process", [] { hm::gpu_preview::initialize_process(); });
+  Says("hm::gpu_preview::register_elements", "the desktop's preview elements", [] {
+    return !hm::gpu_preview::register_elements();
+  });
+  Says("hm::gpu_preview::renderer_available", "the desktop's preview renderer", [] {
+    return !hm::gpu_preview::renderer_available();
+  });
+  std::string error;
+  Silent("hm::gpu_preview::capture_presented_frame", [&] {
+    Expect(
+        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, &error), "no frame is captured");
+  });
+  Expect(
+      error == Words("hm::gpu_preview::capture_presented_frame", "capturing a presented frame"),
+      "the capture's words are its error: " + error);
+  Says("hm::gpu_preview::hold_presented_frame", "holding a presented frame", [] {
+    return hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE;
+  });
+  Says("create_hmstitcher_preview_sink", "the stitcher's preview sink", [] {
+    return !create_hmstitcher_preview_sink(nullptr, nullptr);
+  });
+
+  // The elements' names: none is given, and what is handed back names no factory.
+  using Name = const char* (*)();
+  for (const auto& [function, what, name] : std::vector<std::tuple<const char*, const char*, Name>>{
+           {"hm::factories::SourceBatchDemux", "naming the demux behind its sources", hm::factories::SourceBatchDemux},
+           {"hm::factories::FieldMask", "naming the field mask's element", hm::factories::FieldMask},
+           {"hm::factories::H264ArchiveEncoder",
+            "naming an archive's H.264 encoder",
+            hm::factories::H264ArchiveEncoder},
+           {"hm::factories::SinkWithItsOwnWindow",
+            "naming a sink that has a window of its own",
+            hm::factories::SinkWithItsOwnWindow},
+           {"hm::factories::DefaultVideoConverter", "naming its video converter", hm::factories::DefaultVideoConverter},
+           {"hm::factories::PlayerAnalytics", "naming the player analytics' element", hm::factories::PlayerAnalytics}})
+    Says(function, what, [name = name] {
+      const char* text = name();
+      return text != nullptr && *text == '\0';
+    });
+  Says("create_primary_gie_bin", "the detector's bin", [] { return !create_primary_gie_bin(nullptr, nullptr); });
+  Says("create_tracking_bin", "the tracker's bin", [] { return !create_tracking_bin(nullptr, nullptr); });
+  Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
+    return hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr;
+  });
+}
+
+void Sources() {
+  using namespace hm::sources;
+  Says("hm::sources::AllPlaylists", "asking whether every source is a playlist", [] { return !AllPlaylists(nullptr); });
+  Says("hm::sources::Count", "counting the sources", [] { return Count(nullptr) == 0; });
+  Says("hm::sources::Element", "the sources' element", [] { return Element(nullptr) == nullptr; });
+  Says("hm::sources::ExactPair", "asking whether the sources are an exact pair", [] { return !ExactPair(nullptr); });
+  Says("hm::sources::ForgetMux", "forgetting the sources' mux", [] { return ForgetMux(nullptr), true; });
+  Says("hm::sources::HasPlaylist", "asking whether a source is a playlist", [] { return !HasPlaylist(nullptr); });
+  Says("hm::sources::InitialOffsetsConfigured", "asking whether the sources' first offsets are set", [] {
+    return !InitialOffsetsConfigured(nullptr);
+  });
+  Says("hm::sources::InitialSeekPending", "asking whether the sources' first seek is pending", [] {
+    return !InitialSeekPending(nullptr);
+  });
+  Says("hm::sources::Live", "asking whether a source is live", [] { return !Live(nullptr); });
+  Says("hm::sources::Mux", "the sources' mux", [] { return Mux(nullptr) == nullptr; });
+  Says("hm::sources::MuxIsLossless", "asking which mux the sources have", [] { return !MuxIsLossless(nullptr); });
+  Says("hm::sources::PairFrameRate", "the frame rate of the sources' pair", [] { return !PairFrameRate(nullptr); });
+  Says("hm::sources::RecordedCameras", "listing the recorded cameras", [] { return RecordedCameras(nullptr).empty(); });
+  Says("hm::sources::RecoverFromError", "recovering from a source's error", [] {
+    return !RecoverFromError(nullptr, nullptr, nullptr, nullptr, TRUE);
+  });
+  SeekRecord record;
+  Says("hm::sources::SeekBegin", "beginning a seek of the sources", [&] {
+    return !SeekBegin(nullptr, nullptr, nullptr, &record) && record.links.empty();
+  });
+  Says("hm::sources::SeekConfigure", "configuring the sources of a seek", [] {
+    return !SeekConfigure(nullptr, nullptr);
+  });
+  Says("hm::sources::SeekCreate", "creating the sources of a seek", [] {
+    return !SeekCreate(nullptr, nullptr, 2, nullptr);
+  });
+  Says("hm::sources::SeekFlush", "flushing behind the sources of a seek", [&] {
+    return SeekFlush(nullptr, record), true;
+  });
+  Says("hm::sources::SeekLink", "linking the sources of a seek", [&] { return !SeekLink(nullptr, record); });
+  Says("hm::sources::SeekRemove", "removing the sources a seek replaces", [] { return !SeekRemove(nullptr, nullptr); });
+  Says("hm::sources::SeekStart", "starting the sources of a seek", [] { return !SeekStart(nullptr); });
+  Says("hm::sources::SeekStop", "stopping the sources for a seek", [] { return !SeekStop(nullptr); });
+  Says("hm::sources::SeekUnlink", "unlinking the sources a seek replaces", [&] {
+    return SeekUnlink(nullptr, record), true;
+  });
+  Says("hm::sources::TearDown", "tearing the sources down", [] { return TearDown(nullptr), true; });
+
+  Says("arm_uri_playlist_initial_seeks", "arming the playlists' first seeks", [] {
+    return !arm_uri_playlist_initial_seeks(nullptr, TRUE);
+  });
+  Says("cancel_uri_playlist_frame_barrier", "cancelling the playlists' frame barrier", [] {
+    return cancel_uri_playlist_frame_barrier(nullptr), true;
+  });
+  Says("configure_uri_playlist_initial_offsets", "the playlists' first offsets", [] {
+    return !configure_uri_playlist_initial_offsets(nullptr, 1, 2, 0, 3);
+  });
+  std::string error;
+  Silent("configure_uri_playlist_initial_offsets", [&] {
+    Expect(!configure_uri_playlist_initial_offsets(nullptr, 1, 2, 0, 3, &error), "no offsets are set");
+  });
+  Expect(
+      error == Words("configure_uri_playlist_initial_offsets", "the playlists' first offsets"),
+      "the offsets' words are their error: " + error);
+  Says("configure_uri_playlist_initial_position", "the playlists' first position", [] {
+    return !configure_uri_playlist_initial_position(nullptr, 1);
+  });
+  Says("create_multi_source_bin", "a bin of its sources", [] { return !create_multi_source_bin(2, nullptr, nullptr); });
+  Says("create_nvmultiurisrcbin_bin", "a bin of sources that are added while it runs", [] {
+    return !create_nvmultiurisrcbin_bin(2, nullptr, nullptr);
+  });
+  Says("defer_uri_playlist_main_context_callbacks", "deferring the playlists' callbacks", [] {
+    return !defer_uri_playlist_main_context_callbacks(nullptr);
+  });
+  Says("exercise_uri_playlist_schedule_suspend_race_for_test", "a test's race in the playlists' callbacks", [] {
+    return !exercise_uri_playlist_schedule_suspend_race_for_test(nullptr, 0, 1);
+  });
+  Says("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist", [] {
+    return !queue_uri_playlist_switch_callback_for_test(nullptr, 0, 1);
+  });
+  Says("release_uri_playlist_generation_state", "releasing the playlists' state", [] {
+    return release_uri_playlist_generation_state(nullptr), true;
+  });
+  Says("resume_uri_playlist_main_context_callbacks", "resuming the playlists' callbacks", [] {
+    return resume_uri_playlist_main_context_callbacks(nullptr), true;
+  });
+  Says("seek_uri_playlist_initial_positions", "seeking the playlists to their first positions", [] {
+    return !seek_uri_playlist_initial_positions(nullptr);
+  });
+  Says("set_uri_playlist_frame_limit", "bounding the playlists' frames", [] {
+    return !set_uri_playlist_frame_limit(nullptr, 5);
+  });
+  Says("set_uri_playlist_process_paused", "telling the playlists that the process is paused", [] {
+    return set_uri_playlist_process_paused(TRUE), true;
+  });
+  Says("set_uri_playlist_waits_paused", "pausing the playlists' waits", [] {
+    return set_uri_playlist_waits_paused(nullptr, TRUE), true;
+  });
+  Says("stop_uri_playlist_sources_gracefully", "stopping the playlists at a frame's end", [] {
+    return stop_uri_playlist_sources_gracefully(nullptr), true;
+  });
+  Says("suspend_uri_playlist_main_context_callbacks", "suspending the playlists' callbacks", [] {
+    return suspend_uri_playlist_main_context_callbacks(nullptr), true;
+  });
+  Says("update_uri_playlist_calibration_phase", "telling the playlists of a calibration's phase", [] {
+    return update_uri_playlist_calibration_phase(nullptr, TRUE), true;
+  });
+  Says("update_uri_playlist_operator_selection_phase", "telling the playlists of an operator's selection", [] {
+    return update_uri_playlist_operator_selection_phase(nullptr, TRUE), true;
+  });
+  Says("uri_playlist_calibration_idle_time_us", "the playlists' idle time during a calibration", [] {
+    return uri_playlist_calibration_idle_time_us(nullptr) == 0;
+  });
+  Says("uri_playlist_frame_limit_state", "the state of the playlists' frame bound", [] {
+    guint64 frames = 7;
+    return uri_playlist_frame_limit_state(nullptr, &frames) == URI_PLAYLIST_FRAMES_UNBOUNDED && frames == 0;
+  });
+  Says("uri_playlist_initial_seek_fallback_ns", "the playlists' fallback position", [] {
+    return uri_playlist_initial_seek_fallback_ns(nullptr) == 0;
+  });
+}
+
+void SinksAndAudio() {
+  // What a launch sets before anything is made is kept, and nothing is said of it.
+  Silent("set_local_render_video", [] { set_local_render_video(LocalRenderVideo::kEmbedded); });
+  Silent("set_render_playback_realtime", [] {
+    Expect(!render_playback_realtime(), "playback is not paced until it is asked");
+    set_render_playback_realtime(TRUE);
+    Expect(render_playback_realtime(), "paced playback is kept");
+    set_render_playback_realtime(TRUE, TRUE);
+    Expect(!render_playback_realtime(), "a calibration's preparation is not paced");
+    set_render_playback_realtime(FALSE);
+  });
+  g_unsetenv("HM_RENDER_SINK");
+  Silent("prefer_render_sink_for_window", [] {
+    prefer_render_sink_for_window(0);
+    prefer_render_sink_for_window(77);
+  });
+  Expect(g_getenv("HM_RENDER_SINK") == nullptr, "a window chooses no sink by NVIDIA's variable");
+  Silent("destroy_sink_bin", [] { destroy_sink_bin(); });
+
+  Says("create_demux_sink_bin", "a sink bin behind a demux", [] {
+    return !create_demux_sink_bin(1, nullptr, nullptr, 0);
+  });
+  Says("create_sink_bin", "a bin of its sinks", [] { return !create_sink_bin(1, nullptr, nullptr, 0); });
+  Says("prepare_webrtc_sinks_for_stop", "retiring a browser's transports before a stop", [] {
+    return prepare_webrtc_sinks_for_stop(nullptr), true;
+  });
+  Says("set_rtsp_audio_sink_ids", "sound for its network sinks", [] {
+    return set_rtsp_audio_sink_ids(nullptr, 0), true;
+  });
+  Says("sink_bin_branch_queue", "the queue of a sink's branch", [] {
+    return sink_bin_branch_queue(nullptr, 0) == nullptr;
+  });
+  Says("sink_bin_branch_sink", "the sink of a sink's branch", [] {
+    return sink_bin_branch_sink(nullptr, 0) == nullptr;
+  });
+  Says("sink_bin_element", "the sinks' element", [] { return sink_bin_element(nullptr) == nullptr; });
+  Says("sink_bin_first_input_pad", "the sinks' first input pad", [] {
+    return sink_bin_first_input_pad(nullptr) == nullptr;
+  });
+  Says("sink_bin_takes_stitched_canvas", "asking whether the sinks take the stitched canvas", [] {
+    return !sink_bin_takes_stitched_canvas(nullptr);
+  });
+  Says("sink_bin_tee", "the sinks' tee", [] { return sink_bin_tee(nullptr) == nullptr; });
+  Says("sink_type_admits_seek", "asking which sinks a seek may run under", [] {
+    return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE);
+  });
+  Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
+    return !start_webrtc_signaling_for_sink(nullptr, nullptr);
+  });
+  Says("hm::query_encoder_dimensions", "asking an encoder for the sizes it takes", [] {
+    return !hm::query_encoder_dimensions(nullptr, true, 0);
+  });
+
+  Says("create_dsfieldmask_bin", "the field mask's bin", [] { return !create_dsfieldmask_bin(nullptr, nullptr); });
+  Says("create_hmaudio_bin", "the audio's branches", [] {
+    return !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+  });
+  Says("hmaudio_bin_paced_outputs", "the audio's paced outputs", [] {
+    std::vector<GstElement*> devices, transports;
+    return !hmaudio_bin_paced_outputs(nullptr, FALSE, &devices, &transports) && devices.empty() && transports.empty();
+  });
+  Says("hmaudio_bin_reset_for_seek", "resetting the audio for a seek", [] {
+    return !hmaudio_bin_reset_for_seek(nullptr);
+  });
+  Says("hmaudio_bin_seek_to_start", "seeking the audio to the launch's start", [] {
+    return !hmaudio_bin_seek_to_start(nullptr, 0);
+  });
+  Says("hmaudio_bin_set_render_muted", "muting the audio it renders", [] {
+    return hmaudio_bin_set_render_muted(nullptr, TRUE) == 0;
+  });
+}
+} // namespace
+
+int main() {
+  StartupAndIdentity();
+  ModelsPreviewAndGraph();
+  Sources();
+  SinksAndAudio();
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures == 0 ? 0 : 1;
+}

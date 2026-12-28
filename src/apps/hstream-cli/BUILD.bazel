@@ -602,6 +602,31 @@ cc_binary(
     deps = [":amd_sides"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
+# it says them and what it hands back.
+cc_test(
+    name = "amd_sides_test",
+    srcs = ["amd_sides/AmdSidesTest.cpp", "amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The built program, launched in trees of the test's own: the questions it answers, each of the
+# application's 58 options alone and with `--version`, the command lines the desktop sends, and
+# that a launch refused at the start-up leaves nothing. No GPU is needed and no game is opened.
+py_test(
+    name = "one_application_launch_test",
+    size = "medium",
+    srcs = ["amd_sides/OneApplicationLaunchTest.py"],
+    args = ["$(location :hstream-cli-one)"],
+    data = [":hstream-cli-one"],
+    main = "amd_sides/OneApplicationLaunchTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_binary(
     name = "hstream-cli-streaming",
     srcs = HSTREAM_AMD_CLI_SRCS,
