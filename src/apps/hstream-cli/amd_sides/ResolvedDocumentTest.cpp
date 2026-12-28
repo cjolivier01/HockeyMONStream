@@ -466,6 +466,8 @@ void TheSteps(const fs::path& games) {
     Expect(models::ReadsEveryFrame(every).ok(), "an inference file that names no interval reads every frame");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 0\n";
     Expect(models::ReadsEveryFrame(every).ok(), "and so does one whose interval is 0");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval:\n";
+    Expect(models::ReadsEveryFrame(every).ok(), "one whose interval holds nothing is read as one that names none");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 2\n";
     status = models::ReadsEveryFrame(every);
     Expect(
