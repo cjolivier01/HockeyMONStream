@@ -591,8 +591,10 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     ["amd_sides/*.cpp"],
     exclude = ["amd_sides/*Test.cpp"],
 ) + [
+    "amd_sides/FakeSinks.h",
     "amd_sides/Refusal.h",
     "amd_sides/ResolvedDocument.h",
+    "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
 ]
@@ -703,6 +705,19 @@ py_test(
     main = "amd_sides/OneApplicationLaunchTest.py",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
+)
+
+# The sinks' bin AMD's side makes for a sink that discards, and the run's record its pictures are said
+# to: the bin's make and names, its sink's settings, what it refuses, and the launcher's two records
+# word for word from pictures a stand-in source pushes. No GPU.
+cc_test(
+    name = "amd_fake_sinks_test",
+    size = "small",
+    srcs = ["amd_sides/FakeSinksTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The stereo source element before the application's own stitcher bin, the batch demux and a sink that

@@ -1,0 +1,310 @@
+// The sinks' bin AMD's side makes for a sink that discards (FakeSinks.h) and the run's record it says its
+// pictures to (RunRecord.h): what the bin is made of and named, what its sink is set to, what it refuses
+// and leaves behind then, and the two records word for word, from pictures a stand-in source pushes. No
+// device is needed.
+// docs/gpu-backend-one-application-plan.md, unit 24.
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+
+namespace {
+namespace run = hm::application::amd::run;
+using hm::application::amd::MakeFakeSinks;
+
+int failures = 0;
+int checks = 0;
+
+void Expect(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    // On the standard error: a case reads what is said on the standard output.
+    std::cerr << "FAILED: " << what << std::endl;
+  }
+}
+
+// What `call` writes to the standard output while it runs.
+std::string Said(const std::function<void()>& call) {
+  std::fflush(stdout);
+  FILE* file = std::tmpfile();
+  const int saved = dup(STDOUT_FILENO);
+  dup2(fileno(file), STDOUT_FILENO);
+  call();
+  std::fflush(stdout);
+  dup2(saved, STDOUT_FILENO);
+  close(saved);
+  std::string text;
+  std::rewind(file);
+  char buffer[4096];
+  for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+    text.append(buffer, count);
+  std::fclose(file);
+  return text;
+}
+
+// A configuration of four sinks: the second is the one enabled for source 0.
+std::vector<NvDsSinkSubBinConfig> Sinks() {
+  std::vector<NvDsSinkSubBinConfig> sinks(4);
+  // Not enabled, and of a type this bin does not make: it is not looked at.
+  sinks[0].type = NV_DS_SINK_ENCODE_FILE;
+  sinks[1].enable = TRUE;
+  sinks[1].type = NV_DS_SINK_FAKE;
+  sinks[1].sink_id = 1;
+  // Another source's.
+  sinks[2].enable = TRUE;
+  sinks[2].type = NV_DS_SINK_ENCODE_FILE;
+  sinks[2].source_id = 1;
+  // Behind the demux.
+  sinks[3].enable = TRUE;
+  sinks[3].type = NV_DS_SINK_ENCODE_FILE;
+  sinks[3].link_to_demux = TRUE;
+  return sinks;
+}
+
+std::string Name(GstElement* element) {
+  return element ? GST_OBJECT_NAME(element) : "";
+}
+
+template <class T>
+T Property(GstElement* element, const char* name) {
+  T value{};
+  g_object_get(G_OBJECT(element), name, &value, nullptr);
+  return value;
+}
+
+void TestTheBin() {
+  auto sinks = Sinks();
+  sinks[1].sync = 0;
+  sinks[1].render_config.qos = FALSE;
+  NvDsSinkBin bin{};
+  const auto made = MakeFakeSinks(sinks.size(), sinks.data(), &bin, 0);
+  Expect(made.ok(), "a bin for the one sink that discards: " + made.ToString());
+  if (!made.ok())
+    return;
+  gst_object_ref_sink(bin.bin);
+  Expect(g_object_is_floating(bin.bin) == FALSE && GST_IS_BIN(bin.bin) && Name(bin.bin) == "sink_bin", "the bin");
+  Expect(Name(bin.queue) == "sink_bin_queue" && Name(bin.tee) == "sink_bin_tee", "its queue and its tee");
+  Expect(Property<gboolean>(bin.tee, "allow-not-linked") == TRUE, "the tee takes a branch that is not linked");
+  Expect(bin.num_bins == 1, "one branch is counted");
+  // A pipeline ends when each of its sinks has ended, and takes a bin for a sink by this flag.
+  Expect(GST_OBJECT_FLAG_IS_SET(bin.bin, GST_ELEMENT_FLAG_SINK), "the bin is a sink to the bin that takes it");
+  Expect(!bin.stitched_queue && !bin.stitched_tee, "no route for the stitched canvas");
+  GstPad* input = gst_element_get_static_pad(bin.bin, "sink");
+  Expect(input && GST_IS_GHOST_PAD(input) && !gst_element_get_static_pad(bin.bin, "stitched_sink"), "one pad, `sink`");
+  if (input)
+    gst_object_unref(input);
+  for (const int other : {0, 2, 3})
+    Expect(!bin.sub_bins[other].bin && !bin.sub_bins[other].sink, "no branch in another sink's place");
+  const auto& branch = bin.sub_bins[1];
+  Expect(
+      Name(branch.bin) == "sink_sub_bin1" && Name(branch.queue) == "render_queue1" &&
+          Name(branch.sink) == "sink_sub_bin_sink1",
+      "the branch in its sink's place, named by it");
+  Expect(
+      !branch.transform && !branch.cap_filter && !branch.encoder && !branch.mux && !branch.batch_demux,
+      "the branch has a queue and a sink and nothing else");
+  if (branch.sink) {
+    GstElementFactory* factory = gst_element_get_factory(branch.sink);
+    Expect(factory && std::string(GST_OBJECT_NAME(factory)) == "fakesink", "the sink discards");
+    Expect(
+        Property<gboolean>(branch.sink, "enable-last-sample") == FALSE &&
+            Property<gboolean>(branch.sink, "sync") == FALSE && Property<gint64>(branch.sink, "max-lateness") == -1 &&
+            Property<gboolean>(branch.sink, "async") == FALSE && Property<gboolean>(branch.sink, "qos") == FALSE,
+        "the sink's settings");
+    Expect(
+        gst_object_has_as_ancestor(GST_OBJECT(branch.sink), GST_OBJECT(branch.bin)) &&
+            gst_object_has_as_ancestor(GST_OBJECT(branch.bin), GST_OBJECT(bin.bin)),
+        "the sink is in its branch, and the branch in the bin");
+  }
+  Expect(
+      sinks[1].render_config.type == NV_DS_SINK_FAKE && sinks[1].render_config.sync == 0,
+      "the sink's render settings take its type and its sync");
+  gst_object_unref(bin.bin);
+
+  // The configuration's `sync` and `qos` reach the sink.
+  sinks = Sinks();
+  sinks[1].sync = 1;
+  sinks[1].render_config.qos = TRUE;
+  NvDsSinkBin timed{};
+  Expect(MakeFakeSinks(sinks.size(), sinks.data(), &timed, 0).ok(), "a bin for a sink that keeps time");
+  if (timed.bin) {
+    gst_object_ref_sink(timed.bin);
+    Expect(
+        Property<gboolean>(timed.sub_bins[1].sink, "sync") == TRUE &&
+            Property<gboolean>(timed.sub_bins[1].sink, "qos") == TRUE && sinks[1].render_config.sync == 1,
+        "the configuration's sync and qos");
+    gst_object_unref(timed.bin);
+  }
+}
+
+void TestRefused() {
+  const auto refused = [](std::vector<NvDsSinkSubBinConfig> sinks, guint index, const char* words) {
+    NvDsSinkBin bin{};
+    std::string said;
+    absl::Status made;
+    // The function says nothing: its caller says its status.
+    said = Said([&] { made = MakeFakeSinks(sinks.size(), sinks.data(), &bin, index); });
+    Expect(
+        absl::IsUnimplemented(made) &&
+            std::string(made.message()) ==
+                std::string("The AMD application does not yet support ") + words + " (create_sink_bin)",
+        std::string(words) + ": " + made.ToString());
+    Expect(said.empty(), std::string(words) + ": nothing is printed");
+    const NvDsSinkBin none{};
+    Expect(std::memcmp(&bin, &none, sizeof bin) == 0, std::string(words) + ": the bin is as it was");
+  };
+  auto sinks = Sinks();
+  sinks[1].type = NV_DS_SINK_ENCODE_FILE;
+  refused(sinks, 0, "a sink of type 3");
+  sinks = Sinks();
+  sinks[1].type = NV_DS_SINK_WEBRTC;
+  refused(sinks, 0, "a sink of type 7");
+  sinks = Sinks();
+  sinks[0].enable = TRUE;
+  sinks[0].type = NV_DS_SINK_FAKE;
+  refused(sinks, 0, "more than one sink for a source");
+  sinks = Sinks();
+  sinks[1].enable = FALSE;
+  refused(sinks, 0, "a source without a sink");
+  // Source 1's sink is a file's.
+  refused(Sinks(), 1, "a sink of type 3");
+  // A source nobody has a sink for.
+  refused(Sinks(), 2, "a source without a sink");
+  NvDsSinkBin bin{};
+  auto all = Sinks();
+  Expect(absl::IsInvalidArgument(MakeFakeSinks(all.size(), nullptr, &bin, 0)), "no configuration");
+  Expect(absl::IsInvalidArgument(MakeFakeSinks(all.size(), all.data(), nullptr, 0)), "no place for the bin");
+}
+
+// A stand-in source before a bin: pictures with timestamps, and the stream's end.
+struct Graph {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* source = gst_element_factory_make("appsrc", nullptr);
+  NvDsSinkBin bin{};
+  std::vector<NvDsSinkSubBinConfig> sinks = Sinks();
+  bool made = false;
+
+  Graph() {
+    made = MakeFakeSinks(sinks.size(), sinks.data(), &bin, 0).ok() && source;
+    Expect(made, "a bin and a stand-in source");
+    if (!made)
+      return;
+    GstCaps* caps = gst_caps_from_string("video/x-raw,format=RGBA,width=16,height=16,framerate=25/1");
+    g_object_set(source, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    gst_bin_add_many(GST_BIN(pipeline), source, bin.bin, nullptr);
+    made = gst_element_link(source, bin.bin) &&
+        gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
+    Expect(made, "the source feeds the bin, and the graph plays");
+  }
+  ~Graph() {
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+  }
+  void Push(GstClockTime timestamp) {
+    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16 * 16 * 4, nullptr);
+    GST_BUFFER_PTS(buffer) = timestamp;
+    Expect(gst_app_src_push_buffer(GST_APP_SRC(source), buffer) == GST_FLOW_OK, "a picture is taken");
+  }
+  bool Until(const std::function<bool()>& holds) {
+    for (int waited = 0; waited < 2000 && !holds(); ++waited)
+      g_usleep(5000);
+    return holds();
+  }
+  // Ends the stream and waits for the end on the bus.
+  bool End() {
+    gst_app_src_end_of_stream(GST_APP_SRC(source));
+    GstBus* bus = gst_element_get_bus(pipeline);
+    GstMessage* message =
+        gst_bus_timed_pop_filtered(bus, 10 * GST_SECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+    const bool ended = message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+    if (message)
+      gst_message_unref(message);
+    gst_object_unref(bus);
+    return ended;
+  }
+};
+
+void TestRecords() {
+  constexpr GstClockTime kFrame = 40 * GST_MSECOND, kFirst = 270 * GST_SECOND + 17;
+  int asked = 0;
+  std::string said = Said([&] {
+    run::Begin([&]() -> std::optional<GstClockTime> {
+      ++asked;
+      return kFirst;
+    });
+    Expect(run::PicturesOut() == 0, "a run begins with no picture out");
+    Graph graph;
+    for (unsigned picture = 0; picture < 3; ++picture)
+      graph.Push(picture * kFrame);
+    Expect(graph.Until([] { return run::PicturesOut() == 3; }), "three pictures come out");
+    // No end has reached the sinks: nothing is said of the run.
+    run::SayComplete();
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=270000000017\n"
+          "HSTREAM_AMD_FRAME sequence=1 time-ns=270040000017\n"
+          "HSTREAM_AMD_FRAME sequence=2 time-ns=270080000017\n",
+      "the pictures' records, and none of a run that did not end: " + said);
+  Expect(asked == 1, "the first pair's time is asked once");
+
+  said = Said([&] {
+    run::Begin([&]() -> std::optional<GstClockTime> { return 0; });
+    Expect(run::PicturesOut() == 0, "a new run begins with no picture out");
+    Graph graph;
+    graph.Push(0);
+    graph.Push(kFrame);
+    Expect(graph.End() && run::PicturesOut() == 2, "two pictures and the end come out");
+    run::TrackObservations(3);
+    run::TrackObservations(4);
+    run::SayComplete();
+    // Once.
+    run::SayComplete();
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_FRAME sequence=1 time-ns=40000000\n"
+          "HSTREAM_AMD_COMPLETE frames=2 track-observations=7\n",
+      "the records of a run that ended, the last one once: " + said);
+
+  // A run that ends with no picture, and one whose source names no first pair.
+  said = Said([&] {
+    run::Begin({});
+    Graph graph;
+    Expect(graph.End(), "the end alone comes out");
+    run::SayComplete();
+    run::Begin([&]() -> std::optional<GstClockTime> { return std::nullopt; });
+    Graph unnamed;
+    unnamed.Push(5 * kFrame);
+    Expect(unnamed.End(), "a picture and the end");
+    run::SayComplete();
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_COMPLETE frames=0 track-observations=0\n"
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=200000000\n"
+          "HSTREAM_AMD_COMPLETE frames=1 track-observations=0\n",
+      "a run of no picture, and a picture whose source names no first pair: " + said);
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  TestTheBin();
+  TestRefused();
+  TestRecords();
+  std::cout << checks << " checks, " << failures << " failed" << std::endl;
+  return failures ? 1 : 0;
+}
