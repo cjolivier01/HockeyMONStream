@@ -15,6 +15,7 @@
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
+#include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -243,11 +244,16 @@ absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::
   return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
 }
 
-absl::Status CheckDetectorDevice(const _AppCtx&, std::set<unsigned>&) {
+absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
   // NVIDIA's side checks that its detector can prepare its own input on the device it runs on. AMD's
   // detector always prepares its own input, on the one device the launch runs on, which model
   // preparation held every section to: there is nothing to check, and no device is marked as checked.
-  return absl::OkStatus();
+  //
+  // The application asks this of a stage's context once the stage's bins stand and before a picture
+  // flows, and of AMD's sides it is the one asked then. Where the stitcher's bin makes Program a copy of
+  // a ten-bit panorama, the copy's converter is given here what the shared builder does not give it
+  // (PanoramaCopy.h, unit 26).
+  return amd::PreparePanoramaCopy(app.pipeline.hmstitcher_bin);
 }
 
 std::optional<std::string> LowMemoryDetectorFile(const std::filesystem::path&, const std::vector<std::string>&) {

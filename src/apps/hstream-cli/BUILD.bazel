@@ -610,6 +610,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ArchiveSinks.h",
     "amd_sides/ArchiveOutputs.h",
     "amd_sides/ArchiveLaunch.h",
+    "amd_sides/PanoramaCopy.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1087,6 +1088,19 @@ cc_test(
     name = "amd_archive_outputs_test",
     size = "small",
     srcs = ["amd_sides/ArchiveOutputsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Program's copy of a ten-bit panorama (amd_sides/PanoramaCopy.h) on a stand-in for the stitcher bin's
+# converter: the pool bound it is given, the pipeline size a frame leaves its caps filter with, what is
+# left alone and what is refused. No GPU.
+cc_test(
+    name = "amd_panorama_copy_test",
+    size = "small",
+    srcs = ["amd_sides/PanoramaCopyTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
