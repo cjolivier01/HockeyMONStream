@@ -495,13 +495,20 @@ struct WorkflowSetupDialog::Impl {
                       : "No installed controller is known to need stopping. Recover or check an existing setup first.");
     enable(check, folder, "Choose the shared settings folder first.");
     enable(use, !accepted_registry.isEmpty(), "Check installed setup successfully before using the cluster.");
-    resume->setEnabled(!process && built && saved_server && !polling && flow == Flow::None);
+    // Resume and Stop test say what they wait for, as every action above does.
+    const bool resumable = built && saved_server;
+    const bool stoppable = resumable && (!tests_known || test_running || flow == Flow::Tests);
+    resume->setEnabled(!process && resumable && !polling && flow == Flow::None);
     resume->setToolTip(
-        polling || flow == Flow::Tests ? "Test progress updates automatically." : "Check saved test progress.");
+        polling || flow == Flow::Tests ? "Test progress updates automatically."
+            : resumable                ? "Check saved test progress."
+                                       : "Save the main server choice and build the registry first.");
     stop->setToolTip(
-        cancel_pending ? "Waiting for the current request, then stopping."
-                       : "Stop the unfinished check; passed checks are kept.");
-    stop->setEnabled(built && saved_server && (!tests_known || test_running || flow == Flow::Tests) && !cancel_pending);
+        cancel_pending     ? "Waiting for the current request, then stopping."
+            : stoppable    ? "Stop the unfinished check; passed checks are kept."
+            : saved_server ? "There is no unfinished test to stop."
+                           : "Save the main server choice first.");
+    stop->setEnabled(stoppable && !cancel_pending);
     resume->setText(polling || flow == Flow::Tests ? "Checking automatically" : "Resume / check tests");
     test->setText("Test next pending check");
     test->setToolTip(next_check.isEmpty() ? test->toolTip() : "Next: " + next_check);

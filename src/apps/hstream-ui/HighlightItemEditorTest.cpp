@@ -20,6 +20,7 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSplitter>
+#include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 #include <algorithm>
 #include <iostream>
@@ -72,6 +73,9 @@ int main(int argc, char** argv) {
       return;
     }
     valid &= usable_controls(dialog);
+    // The authored preview's items are moved with the mouse and it takes no double click: the help names none.
+    const auto* focus = dialog->findChild<QToolButton*>("highlightItemFocusButton");
+    valid &= focus && focus->accessibleName() == "Maximize preview" && focus->toolTip() == "Maximize preview";
     auto* date = dialog->findChild<QLineEdit*>("highlightGameDate");
     auto* buttons = dialog->findChild<QDialogButtonBox*>("highlightItemButtons");
     if (!date->text().isEmpty()) {

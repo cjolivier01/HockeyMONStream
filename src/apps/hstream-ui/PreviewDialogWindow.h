@@ -49,7 +49,11 @@ class PreviewDialogWindowSizeButton : public QToolButton {
 
 class PreviewFocusButton : public QToolButton {
  public:
-  explicit PreviewFocusButton(QWidget* parent) : QToolButton(parent) {
+  // `double_click` says whether the preview beside the button takes a double
+  // click for the same thing. The help names the double click only where one
+  // is taken: a preview that is edited with the mouse takes none.
+  explicit PreviewFocusButton(QWidget* parent, bool double_click = true)
+      : QToolButton(parent), double_click_(double_click) {
     setToolButtonStyle(Qt::ToolButtonIconOnly);
     setIconSize(QSize(20, 20));
     setFixedSize(32, 32);
@@ -59,7 +63,10 @@ class PreviewFocusButton : public QToolButton {
   void setFocused(bool focused) {
     setIcon(action_icon(focused ? ActionIcon::Restore : ActionIcon::Expand));
     const QString label = focused ? "Restore preview" : "Maximize preview";
-    setToolTip(label + " (or double-click the preview)");
+    setToolTip(double_click_ ? label + " (or double-click the preview)" : label);
     setAccessibleName(label);
   }
+
+ private:
+  bool double_click_;
 };

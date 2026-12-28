@@ -453,6 +453,13 @@ else: reply({'message':'Fixture step complete'})
       !test->isEnabled() && !apply->isEnabled() && !start->isEnabled() && !stop_test->isEnabled(),
       "A new setup offered actions before their prerequisites");
   require(!test->toolTip().isEmpty(), "A disabled setup action has no explanation");
+  // Resume and Stop test say what they wait for, as the actions around them do.
+  require(
+      !resume->isEnabled() && resume->toolTip() == "Save the main server choice and build the registry first.",
+      "A new setup's Resume did not say what it waits for");
+  require(
+      stop_test->toolTip() == "Save the main server choice first.",
+      "A new setup's Stop test did not say what it waits for");
   runtime->setText(root + "/old-release");
   require(!use_installed->isEnabled(), "An installation was offered before discovery");
   auto* next = widget<QPushButton>(dialog, "workflowSetupContinue");
@@ -534,10 +541,19 @@ else: reply({'message':'Fixture step complete'})
   test->click();
   require(wait([&] { return stop_test->isEnabled() && !resume->isEnabled(); }), "An active test did not offer Stop");
   require(
+      wait([&] {
+        return resume->toolTip() == "Test progress updates automatically." &&
+            stop_test->toolTip() == "Stop the unfinished check; passed checks are kept.";
+      }),
+      "An active test's Resume and Stop test did not say what they do");
+  require(
       !test->isEnabled() && !apply->isEnabled() && !build->isEnabled(), "An active test offered conflicting actions");
   write(root + "/setup-test-phase", "passed");
   require(wait([&] { return apply->isEnabled(); }), "Passing all tests did not enable Apply");
   require(!test->isEnabled() && !stop_test->isEnabled(), "Finished tests still offered Test or Stop");
+  require(
+      stop_test->toolTip() == "There is no unfinished test to stop.",
+      "Stop test did not say why finished tests leave it nothing to stop");
   const auto label = rows->item(0, 1)->text();
   rows->item(0, 1)->setText("Edited after testing");
   require(!apply->isEnabled(), "Editing a tested profile left Apply enabled");

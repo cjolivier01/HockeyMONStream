@@ -32,6 +32,24 @@ struct Owner {
   uint64_t process_start_ticks{0};
 };
 
+// How a request for a lock that is made without waiting goes on asking while
+// somebody else holds the lock. Refused, the request is made again on the
+// file it already has open, every few milliseconds, until the refusals have
+// lasted `patience` in all or `cancelled`, asked after each refusal, answers
+// yes. `refused` is the time spent so, over every request that was handed
+// this Asking: the time a caller spends between its requests does not count.
+// A request that is handed none is made once.
+struct Asking {
+  std::chrono::steady_clock::duration patience{};
+  std::function<bool()> cancelled;
+  std::chrono::steady_clock::duration refused{};
+};
+// For a request that was just refused because its lock is held: whether to
+// make it again. `since` is when the request was first made, or when this was
+// last asked about it; the time since then is counted as refused. A yes has
+// waited a few milliseconds.
+bool AskAgain(Asking* asking, std::chrono::steady_clock::time_point* since);
+
 // Acquire before reading/writing mutable game state. Keep this lock until that
 // transaction commits. Durable operations release the lock after Claim and keep
 // the owner record until their supervisor proves all work and cleanup stopped.
@@ -40,7 +58,11 @@ class Lock final {
   ~Lock();
   Lock(const Lock&) = delete;
   Lock& operator=(const Lock&) = delete;
-  static absl::StatusOr<std::unique_ptr<Lock>> Acquire(const std::filesystem::path& game, bool wait = true);
+  // Without waiting, the request is made once, or asked again as `asking` says.
+  static absl::StatusOr<std::unique_ptr<Lock>> Acquire(
+      const std::filesystem::path& game,
+      bool wait = true,
+      Asking* asking = nullptr);
   // Advisory snapshots and ownership observers share admission. A writer still
   // excludes them, and only an exclusive holder can change the owner record.
   static absl::StatusOr<std::unique_ptr<const Lock>> TryAcquireRead(const std::filesystem::path& game);
@@ -69,7 +91,10 @@ class Lock final {
   absl::Status Recover(const std::string& token, uint64_t expected_revision, bool force, const std::string& reason);
 
  private:
-  static absl::StatusOr<std::unique_ptr<Lock>> AcquireWithFlags(const std::filesystem::path& game, int flock_flags);
+  static absl::StatusOr<std::unique_ptr<Lock>> AcquireWithFlags(
+      const std::filesystem::path& game,
+      int flock_flags,
+      Asking* asking = nullptr);
   Lock(int directory, int descriptor) : directory_(directory), descriptor_(descriptor) {}
   absl::Status Write(const Owner& owner) const;
   int directory_{-1};
@@ -89,7 +114,10 @@ struct RecoveryInfo {
 };
 // Read-only observations. A missing PID or an old timestamp is never proof.
 absl::StatusOr<RecoveryInfo> InspectRecovery(const std::filesystem::path& game);
-absl::StatusOr<std::unique_ptr<Lock>> Mutation(const std::filesystem::path& game, bool wait = true);
+absl::StatusOr<std::unique_ptr<Lock>> Mutation(
+    const std::filesystem::path& game,
+    bool wait = true,
+    Asking* asking = nullptr);
 // Hold through publication and destructive completion cleanup. Cancellation
 // permits ordinary cleanup mutations, but must never authorize successful output.
 absl::StatusOr<std::unique_ptr<Lock>> Completion(const std::filesystem::path& game, bool wait = true);
