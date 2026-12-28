@@ -1962,7 +1962,7 @@ its ones. Neither score reached 10, so neither tens digit was seen lit, and
 the black screen shows nothing of an unlit digit. The two scores mirror each
 other about the middle of the cabinet, which the clock's digits, the labels
 and the cabinet's edges put between 325.5 and 328.5 in the layout's
-coordinates: that puts a tens digit 46 to 52 left of its ones, and each pair
+coordinates: that puts a tens digit 47 to 53 left of its ones, and each pair
 then stands under the middle of its label, to 2 pixels. The tens box is 47
 left of the ones. The ones digit of each board was pasted into it: a 1, a 2
 and a 4 at home on 120, 18 and 120 boards, a 1, a 2 and a 3 away on 119, 7
@@ -2009,21 +2009,24 @@ Four choices in the layout come from this board.
   1,152 boards, on 1,151 of them where the printed labels put the board and
   on one 4 pixels up, a board whose upper lamp is half lit; that board reads
   right. From 11 on the lamps are not found on 2 boards, at 12 on 4, at 14 on
-  7 and at 16 on 11, all but one of them in tenths. On one, with the board 5
-  pixels left of its place, a spot on the tenths digit's left stroke, 17
-  pixels right of the decimal point and 14 above it, scores within an eighth
-  of the lamp once a radius of 12 reaches it, and a lamp without that lead is
-  not followed. The layout has the largest radius that lost no board.
+  7 and at 16 on 11, all but one of them in tenths. On the first of those,
+  a board 6 pixels left of its place, a spot on the tenths digit's left
+  stroke, 17 pixels right of the decimal point and 14 above it, scores within
+  an eighth of the lamp once a radius of 11 reaches it, and a lamp without
+  that lead is not followed. The layout has the largest radius that lost no
+  board.
 - **One penalty clock.** The home penalty clock is not in the layout. In
   this recording the black screen shows as stripes across the left end of
   the board, and with the away row's boxes at its own colon the home row
   read one of the 210 boards it was lit on right and three as another value.
-  The away row's boxes are 21 wide. Two pixels narrower they read more, 294
-  of the 420 frames against 243, and took a standing 0:06 for 0:05 on 11 of
-  60 frames, which Program then published twice for a tenth of a second. As
-  they are, no frame and no still read another value from 2 pixels left to 2
-  right of the row's colon, but for two boards caught at a change: 0:38 as
-  0:40 turned to 0:39, and 0:09 as 0:05 turned to 0:04.
+  The away row's boxes are 21 wide. Boxes of 19 whose left edge is two pixels
+  further in read more, 294 of the 420 frames against 243, and took a
+  standing 0:06 for 0:05 on 11 of 60 frames, which Program then published
+  twice for a tenth of a second. Boxes of 19 with each edge one pixel in read
+  205 of the frames and none as another value. As they are, no frame and no
+  still read another value from 2 pixels left to 2 right of the row's colon,
+  but for two boards caught at a change: 0:38 as 0:40 turned to 0:39, and
+  0:09 as 0:05 turned to 0:04.
 
 Program read the whole recording on an RTX 5090 at ten readings a second:
 48,400 readings in 1,778 s. There is no second reading of the board to
@@ -2034,9 +2037,9 @@ once, in order; the away penalty clock was the game clock less the
 scoresheet's time out wherever both read, within a second, and fell with
 time where the game clock did not read.
 
-| Field | Read | Wrong | Not read: two numerals alike | Not read: blurred chapter | Not read: other |
+| Field | Right | Wrong | Not read: two numerals alike | Not read: blurred chapter | Not read: other |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Game clock, minutes and seconds | 34,592 | 4 | 4,014 | 5,762 | 10 |
+| Game clock, minutes and seconds | 34,588 | 4 | 4,014 | 5,762 | 10 |
 | Game clock, tenths | 2,835 | 0 | 1,187 | | 0 |
 | Home score | 31,324 | 0 | 11,549 | 5,527 | 0 |
 | Away score | 44,146 | 0 | 1,668 | 2,586 | 0 |
@@ -2081,14 +2084,14 @@ show. The readings rose where a clock in tenths stopped, twice, by one tenth
 (see [What stays unknown](#what-stays-unknown)).
 
 At three readings a second, the shipped rate, Program read the recording
-again: 14,520 readings. The game clock was read on 11,222 and wrong on one,
-the same 7:11. It was not read on 1,205 in minutes and seconds for its weak
-segment, 872 at 15:00 and 333 after the blurred chapter, on 357 in tenths, on
-1,729 in the blurred chapter and on 7 others. The home score was read on
-9,394 and not on 3,465 while it was 1, the away score on 13,244 and not on
-500 while it was 3, the period on 12,802, and the away penalty clock on 958
-of the 1,306 readings it was lit for and on none while dark. No score, period
-or penalty reading was wrong.
+again: 14,520 readings. The game clock was read on 11,222, on one of them
+wrong, the same 7:11. It was not read on 1,205 in minutes and seconds for
+its weak segment, 872 at 15:00 and 333 after the blurred chapter, on 357 in
+tenths, on 1,729 in the blurred chapter and on 7 others. The home score was
+read on 9,394 and not on 3,465 while it was 1, the away score on 13,244 and
+not on 500 while it was 3, the period on 12,802, and the away penalty clock
+on 958 of the 1,306 readings it was lit for and on none while dark. No
+score, period or penalty reading was wrong.
 
 With the digit boxes moved two pixels in each of eight directions against
 the lamps, the 1,152 boards gave 9,216 reads of each field. No score, period

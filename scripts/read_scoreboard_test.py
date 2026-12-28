@@ -1728,7 +1728,8 @@ class ScoreboardTest(unittest.TestCase):
         layout = Layout.parse(spec)
         fields = spec["fields"]
         # The board has a penalty clock a side. The home one is not in the file: in ccmwi-littleton-hawks-1 the
-        # board's protective screen shows as stripes across it, and it read 0 of the 210 boards it was lit on.
+        # board's protective screen shows as stripes across it, and of the 210 boards it was lit on it read one
+        # right and three as another value.
         self.assertEqual(set(fields), {"home_score", "away_score", "period", "game_clock", "away_penalty_1_clock"})
         self.assertEqual((spec["name"], spec["size"], spec["illumination"]), ("All Seasons Red", [651, 174], "red"))
         # The lamps were found up to 7 pixels from the file's place during the game. From a radius of 11 on, a
@@ -1792,7 +1793,8 @@ class ScoreboardTest(unittest.TestCase):
         led = (30, 40, 240)
 
         def paint(board, box, number, dim="", level=0.0):
-            # A numeral in a box. The strokes named in `dim` are drawn at `level` of the others' brightness.
+            # A numeral in a box. The strokes named in `dim` are drawn at `level` of the others' pixel values.
+            # The reader measures light, the square of a pixel value: such a stroke shows level squared of it.
             x, y, width, height = box
             tile = np.zeros((44, 24, 3), np.uint8)
             draw(tile, (0, 0, 24, 44), [stroke for stroke in SYMBOLS[number] if stroke not in dim], led)
@@ -1833,6 +1835,18 @@ class ScoreboardTest(unittest.TestCase):
         drawn = {"home_score": 4, "away_score": 2, "period": 2, "game_clock": "12:47", "away_penalty_1_clock": "1:24"}
         self.assertEqual(shown(read_fields(board, layout)), drawn)
         self.assertEqual(read_fields(board, layout)["game_clock"]["milliseconds"], 767000)
+        # The file reads by the digits' red light. A reflection as bright in the camera's light as the LEDs,
+        # across the two strokes a 2 lacks, makes the period an 8 for a copy of the file that reads by the
+        # camera's light, and leaves it a 2 for the file.
+        glare = board.copy()
+        x, y, width, height = fields["period"]["number"]["digits"][0]
+        tile = np.zeros((44, 24, 3), np.uint8)
+        draw(tile, (0, 0, 24, 44), SYMBOLS[2], led)
+        draw(tile, (0, 0, 24, 44), [stroke for stroke in SYMBOLS[8] if stroke not in SYMBOLS[2]], (142, 142, 142))
+        glare[y : y + height, x : x + width] = cv2.resize(tile, (width, height))
+        by_camera = Layout.parse({key: value for key, value in spec.items() if key != "illumination"})
+        self.assertEqual(read_fields(glare, layout)["period"], 2)
+        self.assertEqual(read_fields(glare, by_camera)["period"], 8)
         # The board swayed from 7 pixels left of the file's place to 7 right of it: the clock's colon follows.
         for dx, dy in ((7, -3), (-7, 4)):
             moved = cv2.warpAffine(board, np.float32([[1, 0, dx], [0, 1, dy]]), tuple(spec["size"]))
@@ -1876,11 +1890,16 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(
             read_fields(clock_board((3, 0, 6), tenths["dots"], 0.7), layout)["game_clock"]["milliseconds"], 30600
         )
-        # Without the stroke named, the same 9 with its stroke at half the light reads 5: a wrong clock.
+        # Without the stroke named the reader has to decide it: lit from half of the digit's brightest
+        # stroke, unlit under 0.44 of it. A 9 whose stroke shows 0.56 of the others' light (0.75 of their pixel
+        # values) reads 9, at 0.46 nothing, and at a quarter, which is about what this board's stroke shows,
+        # or at none, 5: a wrong clock. Named, each of them is left between 5 and 9.
         whole = {**minutes, "dead_segments": ["", "", "", ""]}
         plain = Layout.parse({**spec, "fields": {**fields, "game_clock": {"mm:ss": whole}}})
-        self.assertEqual(texts(clock_board((None, 9, 3, 0), minutes["dots"], 0.5), "game_clock", plain), ["5:30"])
-        self.assertEqual(texts(clock_board((None, 9, 3, 0), minutes["dots"], 0.5), "game_clock"), ["5:30", "9:30"])
+        for level, unnamed in ((0.75, ["9:30"]), (0.68, []), (0.5, ["5:30"]), (0.0, ["5:30"])):
+            nine = clock_board((None, 9, 3, 0), minutes["dots"], level)
+            self.assertEqual(texts(nine, "game_clock", plain), unnamed, level)
+            self.assertEqual(texts(nine, "game_clock"), ["5:30", "9:30"], level)
 
         # A score's ones digit, with its weak segment at half the light and at none. Without its top bar a 7
         # is a 1 on the home side; without its upper left stroke a 9 is a 3 on the away side. Those two pairs
@@ -1899,11 +1918,14 @@ class ScoreboardTest(unittest.TestCase):
                 for level in (0.0, 0.7, 1.0):
                     read = texts(score_board(side, number, level), side + "_score")
                     self.assertEqual(read, pairs[side].get(number, [number]), (side, number, level))
-        # With the top bar not named, a home 7 whose bar is at 0.6 of the others' pixel values reads 1.
+        # With the top bar not named, a home 7 reads 7 with its bar at 0.56 of the others' light, nothing at
+        # 0.46, and 1 at 0.36 or with no bar. The board's bar showed 0.36 to 0.72: its 7 would be all three.
         unnamed = {"digits": scores["home"], "dead_segments": ["", ""]}
         plain = Layout.parse({**spec, "fields": {**fields, "home_score": {"number": unnamed}}})
-        self.assertEqual(texts(score_board("home", 7, 0.6), "home_score", plain), [1])
-        self.assertEqual(texts(score_board("home", 7, 0.6), "home_score"), [1, 7])
+        for level, read in ((0.75, [7]), (0.68, []), (0.6, [1]), (0.0, [1])):
+            seven = score_board("home", 7, level)
+            self.assertEqual(texts(seven, "home_score", plain), read, level)
+            self.assertEqual(texts(seven, "home_score"), [1, 7], level)
         # Neither tens digit was seen lit. A numeral drawn in the box, and from 6 pixels left of it to 5
         # right, reads beside the ones digit: the box holds a tens digit that stands 42 to 53 from the ones.
         for side, (tens, ones) in scores.items():

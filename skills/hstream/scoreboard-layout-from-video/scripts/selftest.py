@@ -112,9 +112,9 @@ if "--enable-sinks=FAKE" not in arguments:
     wrong.append("the run writes an output")
 if os.environ.get("HM_NO_SCOREBOARD") != "1":
     wrong.append("the scoreboard selector may open")
-# The run's working output: a directory of its own in the work directory, beside its games, never the owner's.
+# The run's working output: the work directory's own `output`, beside its games, never the owner's.
 output, games = Path(os.environ.get("HM_OUTPUT_WORK_DIR") or "/"), Path(os.environ["HM_GAME_DIR"])
-if not output.is_dir() or output.parent != games.parent or output == games:
+if not output.is_dir() or output != games.parent / "output":
     wrong.append("the run's working output is not a directory of its own under the work directory")
 if "--options=rink.scoreboard.readings.record=false" not in arguments:
     wrong.append("the run keeps a scoreboard timeline")

@@ -421,8 +421,8 @@ python3 $S/box_census.py /tmp/GAME-second/boards --layout /tmp/GAME-work/draft.j
 One value is the display's. A second value on some of the frames is a wrong reading waiting for
 the filter: move or narrow the boxes until it is gone on every such second, also a pixel either
 way, or leave the display out and say why. All Seasons Red's away penalty clock read 0:05 on 11 of
-60 frames of a standing 0:06 with boxes two pixels narrower than the ones it has, and its home
-penalty clock is not in the layout.
+60 frames of a standing 0:06 with boxes whose left edge was two pixels further in than the ones it
+has, and its home penalty clock is not in the layout.
 
 `0 readings`, or the log line "Scoreboard readings wait for a frame the stitcher left untoned at
 their corners", means the run never read the board: the copy has no corners, or the stitcher was
