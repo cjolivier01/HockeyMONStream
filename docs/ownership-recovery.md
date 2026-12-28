@@ -151,37 +151,40 @@ Slurm capacity, session ownership and late publication remain supervised.
 ## The watch's look and the play tracker's rink map: an analysis by reading
 
 What follows was found by reading the code at the commit that moved the look
-off the pipeline's main loop. It is an analysis and not a specification. The
-occasions it names are those that were found, not a bound on where the thing
-can happen, and a later change can make a sentence of it untrue.
+off the pipeline's main loop, and was brought up to date when the play
+tracker's check came to ask again at the lock. It is an analysis and not a
+specification. The occasions it names are those that were found, not a bound on
+where the thing can happen, and a later change can make a sentence of it
+untrue.
 
 **The check.** With rink-aware framing on, the play tracker checks its saved
 rink map whenever its caps are set. The check takes the game's exclusive
 admission without waiting, twice in one load, through the copy of the library
 that the play tracker's plugin links, so a look that holds the shared admission
-at that moment refuses it. Refused, the play tracker asks again
-(`LoadPlaybackRinkMapWhenFree`): it repeats the whole load every 20 ms until
-two seconds have passed, and then the launch ends with "Rink-aware framing
-cannot start: Game admission is busy". The field mask's authority monitor and
-the scoreboard selector ask again when they are refused, too.
+at that moment refuses it. Refused, the play tracker asks again at the lock
+(`LoadPlaybackRinkMapWhenFree`): it makes the load once and repeats the refused
+request every few milliseconds, until it has been refused for two seconds in
+all, and then the launch ends with "Rink-aware framing cannot start: Game
+admission is busy". The field mask's authority monitor and the scoreboard
+selector ask again when they are refused, too.
 
-**What the asking again does, and what it does not.** On a fast file system it
-is enough. A look takes about a millisecond there, some sixty asks fit into the
-two seconds, and looks that come 0.4 s apart cannot refuse them all. On a slow
-file system it makes the failure rarer and does not close it. Each ask restarts
-the load, which is about a dozen file calls before its first request and two
-dozen more before its second. Where a file call takes 20 to 25 ms, three or
-four asks fit into the two seconds. A look then takes about 0.3 s and holds the
-admission for about 0.1 s of it, and the looks still begin 0.4 s apart. A probe
-ran the library's own watch with a delay added to each round trip of a look,
-and a second process that stood for the check with those counts of calls, on a
-shared file system. Of sixty askings of two seconds each, the stand-in was
-refused to the end in 9 with 25 ms added to a round trip, in 8 with 20 ms, and
-in none with 12 ms. The stand-in is not the check, and the delays were made,
-not met. The loop's timer's look had the same effect where the loop's thread
-was free, so this did not come with the watch, and its cure is not the watch's
-either: it is for the play tracker to ask again at the lock, so that one
-request waits for a look to pass instead of restarting a load.
+**What the asking again does.** A refused request waits at its lock for the
+look to pass, and the load goes on from there. It did not always. The play
+tracker first began the whole load again every 20 ms, for two seconds. That was
+enough where a load is quick: some sixty refused loads fit into the two seconds
+where each file call takes a millisecond, and looks that begin 0.4 s apart
+cannot refuse them all. It was not enough on a slow file system, because a load
+that was refused had to be made again from its start, and a load is some forty
+round trips. A probe ran the real check against a stand-in for the look, with a
+delay added to the check's `open`, `openat` and `flock` calls: a load makes 39
+of them, eight before its first request for the admission. Of sixty askings of
+two seconds each, the form that began the load again was refused to the end in
+1 with 25 ms added to each of those calls, and in 37 with 40 ms. The form that
+asks again at the lock was refused to the end in none, with either. The look in
+those runs is a stand-in with a round trip of 25 ms, and the delays were made,
+not met. The loop's timer's look refused the earlier form in the same way where
+the loop's thread was free, so that failure did not come with the watch. A
+holder that stays for two seconds of refusals still ends the launch.
 
 **When the caps are set.** The pause for the models, in which nothing looks,
 waits for the play tracker's caps only in the first graph of a stage that
@@ -212,20 +215,22 @@ can be while the loop runs. Found by reading, and no bound:
 
 **What the watch adds to the loop's timer here.** Where the loop's thread is
 free when the caps are set, the loop's timer's look met the check before, as
-the watch's does now. Two things are new with the watch. At the two rebuilds
-that the loop's thread makes, the timer could not fire until the callback
-returned, which can wait five seconds for the rebuilt graph to pause, and the
-watch looks in that time. And in a stage that reaches its loop in under 0.4 s,
-the watch's first look comes where the timer's was not yet due. Not
+the watch's does now. New with the watch is every setting of the caps that
+falls while the loop's thread is inside one of its callbacks, where the timer
+could not fire and the watch looks. The two rebuilds that the loop's thread
+makes are such callbacks, and can wait five seconds for the rebuilt graph to
+pause; a first negotiation, or the stitcher's second setting of the caps, can
+fall into any other. New as well is the watch's first look in a stage that
+reaches its loop in under 0.4 s, where the timer's was not yet due. Not
 established: that a launch with rink-aware framing on reaches a calibration's
 restart, or the second setting of the caps, with a rink map that still passes
 the check.
 
-**How often one request meets a look.** A reckoning. One load makes two
-requests and a look comes every 0.4 s, so a request at a random moment meets a
-look about once in two hundred where a look takes 1.1 ms, and about once in
-thirteen where it takes 15 ms: the two medians measured for a look's file
-calls, on two pairs of hosts. That takes the admission as held for the whole
-look, and it is held for less than half of one. A stage's first negotiation is
-not at a random moment, since the stage's first look is close to it, and nobody
-measured how often those two meet.
+**How often a load meets a look.** A reckoning. One load makes two requests and
+a look comes every 0.4 s, so a load at a random moment meets a look about once
+in two hundred where a look takes 1.1 ms, and about once in thirteen where it
+takes 15 ms: the two medians measured for a look's file calls, on two pairs of
+hosts. One request alone meets a look half as often. That takes the admission
+as held for the whole look, and it is held for less than half of one. A stage's
+first negotiation is not at a random moment, since the stage's first look is
+close to it, and nobody measured how often those two meet.
