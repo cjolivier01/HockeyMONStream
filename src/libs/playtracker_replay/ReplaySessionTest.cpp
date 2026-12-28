@@ -57,7 +57,8 @@ std::string fixture(
     bool zooming = false,
     bool roles = false,
     int role_size_policy = 0,
-    bool near_tie = false) {
+    bool near_tie = false,
+    bool gathering = false) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
   // A zooming recording keeps the frame's dead bands and spreads its skaters
@@ -69,6 +70,13 @@ std::string fixture(
       check(at != std::string::npos, "fixture config has the follower's dead-band switches");
       config.replace(at + key.size(), 5, "true");
     }
+  }
+  if (gathering) {
+    // The stop that follows the fast box's change of direction takes eight frames, as a Program run's
+    // settings give it one.
+    auto document = YAML::Load(config);
+    document["play-tracker"]["live-boxes"][0]["resizing-stop-on-dir-change-delay"] = 8;
+    config = YAML::Dump(document);
   }
   if (roles) {
     auto document = YAML::Load(config);
@@ -103,7 +111,8 @@ std::string fixture(
   };
   hm::play_tracker::PlayTrackerResults previous_results;
   for (size_t tick = 0; tick <= ticks; ++tick) {
-    bool checkpoint = tick % 30 == 0;
+    // A gathering recording takes a checkpoint on every tick, so that one falls on each state it is made for.
+    bool checkpoint = tick % 30 == 0 || gathering;
     if (!continuous && tick == 100) {
       const std::string tuning_yaml = R"(play-tracker:
   live-boxes: [{name: current_roi}, {name: current_roi_aspect}]
@@ -143,8 +152,10 @@ std::string fixture(
     std::vector<bool> role_keep;
     if (tick >= 3 && tick != 81 && tick != 82) {
       for (size_t player = 0; player < (near_tie ? 5 : 12); ++player) {
-        const float x = zooming ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
-                                : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
+        // A gathering recording has its skaters in one column, 44 px wide.
+        const float x = gathering ? 1750.0F
+            : zooming             ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
+                                  : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
         const int class_id = near_tie ? (player == 4 ? 2 : 0) : roles ? int(player / 4) : 0;
         const float box_width = role_size_policy ? (class_id == 2 ? 400 : 44 + player * 5) : 44;
@@ -588,6 +599,70 @@ int main(int argc, char** argv) {
       check(resizing + 2 == original.size(), "the frame's size changes on every step compared");
     }
     {
+      // The fast box of this recording is empty for a few samples. Its skaters stand in one column 44 px wide.
+      // The box starts as wide as the arena and comes down at its fastest, passes the column's width, and the
+      // stop that follows its change of direction leaves it on one edge until it grows again. The recording
+      // takes a checkpoint on every tick, the ones whose state holds the empty box included, as a run's own
+      // cadence can. A range through those samples replays to the recorded camera, and so does a range that
+      // begins on the sample after each of them, where the state the replay starts from holds the empty box; a
+      // trial from there repeats it.
+      PrepareOptions options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "gathering-database",
+          false,
+          false,
+          3840,
+          2160,
+          10,
+          false,
+          300,
+          true,
+          false,
+          false,
+          0,
+          false,
+          true);
+      options.duration_seconds = 30;
+      auto whole = ReplaySession::Prepare(options);
+      check(whole.ok(), whole.status().ToString());
+      const auto& frames = (*whole)->original();
+      check(same_frames(frames, (*whole)->baseline()), "a range through an empty play target replays to its camera");
+      std::vector<size_t> empty;
+      for (size_t i = 0; i + 1 < frames.size(); ++i)
+        if (frames[i].fast && frames[i].fast->right == frames[i].fast->left)
+          empty.push_back(i);
+      check(
+          empty.size() >= 2,
+          "the gathering recording leaves its fast box empty for some samples: " + std::to_string(empty.size()));
+      DsPlayTrackerRuntimeTuning unchanged;
+      hm::recording::Database recording(options.manifest_path);
+      for (const size_t i : empty) {
+        // The recording's own checkpoint of the state that holds the empty box, taken as a run takes one.
+        hm::recording::Statement held(recording.get(), "SELECT count(*) FROM checkpoints WHERE sample_id=?");
+        held.Bind(1, uint64_t(frames[i + 1].sample_id));
+        check(held.Next() && held.Int(0) == 1, "the recording took its checkpoint where the box was empty");
+        auto after = options;
+        // Samples are a tenth of a second apart: the first at or after this time is the one after the empty box.
+        after.start_seconds = double(frames[i + 1].pts_ns - frames.front().pts_ns) / 1e9 - 0.05;
+        after.duration_seconds = 2;
+        auto session = ReplaySession::Prepare(after);
+        check(session.ok(), session.status().ToString());
+        check(
+            (*session)->original().front().sample_id == frames[i + 1].sample_id,
+            "the range begins on the sample after an empty play target");
+        const auto start = hm::play_tracker::deserialize_snapshot((*session)->starting_checkpoint());
+        check(
+            start.living_boxes.front().bbox.right == start.living_boxes.front().bbox.left,
+            "the state that range starts from holds the empty box");
+        check(
+            same_frames((*session)->original(), (*session)->baseline()),
+            "a range that begins after an empty play target replays to its camera");
+        auto trial = (*session)->RunTrial("unchanged", unchanged);
+        check(trial.ok(), trial.status().ToString());
+        check(same_frames(trial->frames, (*session)->baseline()), "and an unchanged trial from there repeats it");
+      }
+    }
+    {
       auto options = drawing_options;
       options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
           directory / "role-database", false, false, 3840, 2160, 10, false, 300, true, false, true);
@@ -952,7 +1027,7 @@ int main(int argc, char** argv) {
       // the other the engine leaves it on that edge, with no width where its width has no minimum, and the
       // recording holds it so: a whole game's recording had two such frames, and no passage through them could
       // be opened. The replay shows the box as it was recorded, without a width or without a height. A play
-      // target whose width is negative, and a Program frame of no height, are still no recording.
+      // target of negative width or height, and a Program frame of no height, are still no recording.
       const auto& frames = (*recorded)->original();
       const size_t middle = frames.size() / 2;
       check(frames.at(middle).fast.has_value(), "the recording has a play target in the middle of the passage");
@@ -984,10 +1059,12 @@ int main(int argc, char** argv) {
                 same_frames({(*empty)->original().at(i)}, {frames.at(i)}),
                 "the frames around an empty play target are read as before");
       }
-      const auto reversed = changed("width=-1 WHERE role='fast'");
-      check(
-          !reversed.ok() && reversed.status().message().find("reversed play target") != std::string::npos,
-          "a play target turned inside out is no recording");
+      for (const char* side : {"width", "height"}) {
+        const auto reversed = changed(std::string(side) + "=-1 WHERE role='fast'");
+        check(
+            !reversed.ok() && reversed.status().message().find("reversed play target") != std::string::npos,
+            std::string("a play target of negative ") + side + " is no recording");
+      }
       const auto flat = changed("height=0 WHERE role='program'");
       check(
           !flat.ok() && flat.status().message().find("empty rectangle") != std::string::npos,
