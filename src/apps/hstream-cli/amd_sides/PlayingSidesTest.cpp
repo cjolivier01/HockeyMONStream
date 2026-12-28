@@ -100,6 +100,12 @@ void Silent(const std::string& name, const std::function<void()>& call) {
   Expect(errors.empty(), name + ": nothing is said: " + errors);
 }
 
+// How many sources have a place in the process's pause.
+size_t SourcesInThePause() {
+  using hm::application::amd::RunPause;
+  return RunPause::OfTheRun().Parties(RunPause::Rank::kSource);
+}
+
 // The making of a source: nothing on the standard error, and on the standard output the one line the
 // stream mux prints of itself when it is made, on either backend.
 void SilentButForTheMux(const std::string& name, const std::function<void()>& call) {
@@ -384,18 +390,17 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   // As the pipeline's making asks: the old state released, the mux forgotten, the sources made. The source
   // takes one place in the process's pause, and a source made again for the same bin takes that place, not
   // a second one.
-  const size_t parties = hm::application::amd::RunPause::OfTheRun().Parties();
+  const size_t parties = SourcesInThePause();
   SilentButForTheMux("making the sources", [&] {
     release_uri_playlist_generation_state(&bin);
     ForgetMux(&bin);
     Expect(create_multi_source_bin(2, configs, &bin), "the two cameras' source is made");
-    Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "the source has joined the pause");
+    Expect(SourcesInThePause() == parties + 1, "the source has joined the pause");
   });
   SilentButForTheMux("making the sources again", [&] {
     ForgetMux(&bin);
     Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
-    Expect(
-        hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "a source made again has the one place");
+    Expect(SourcesInThePause() == parties + 1, "a source made again has the one place");
   });
   GstElement* element = Element(&bin);
   Expect(element && VaStereoSourceElement::Is(element), "the sources' element is the stereo source");
@@ -656,7 +661,7 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   });
 
   // The element is the side's own until the state is released, whatever the pipeline does with it.
-  Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "the source is in the pause until then");
+  Expect(SourcesInThePause() == parties + 1, "the source is in the pause until then");
   gpointer alive = element;
   g_object_add_weak_pointer(G_OBJECT(element), &alive);
   GstElement* pipeline = gst_pipeline_new(nullptr);
@@ -678,7 +683,7 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "no phase kept");
     release_uri_playlist_generation_state(&bin);
     // The released source has left the process's pause: a pause asks nobody, and waits for nothing.
-    Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties, "the released source has left the pause");
+    Expect(SourcesInThePause() == parties, "the released source has left the pause");
     // The clock of a bin nothing is kept of is the wall's: it runs, whatever was said of the bin before.
     update_uri_playlist_calibration_phase(&bin, TRUE);
     const GstClockTime then = wait_clock();

@@ -65,11 +65,8 @@ class RunPause {
 
   // Whether the process is paused, as this was told.
   bool Paused() const;
-  // How many parties there are: who has joined and has not left.
-  size_t Parties() const {
-    std::lock_guard lock(mutex_);
-    return joined_.size();
-  }
+  // How many parties of this rank there are: who has joined and has not left.
+  size_t Parties(Rank rank) const;
 
   // The process's own.
   static RunPause& OfTheRun();

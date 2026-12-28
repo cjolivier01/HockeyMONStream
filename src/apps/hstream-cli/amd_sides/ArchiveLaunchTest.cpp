@@ -509,6 +509,52 @@ void TestTheDocument(const char* baseline) {
           (unread.ok() ? unread->audio.status() : unread.status()).ToString());
 }
 
+// How many parties of the outputs' rank the process's pause has.
+size_t OutputsInThePause() {
+  using hm::application::amd::RunPause;
+  return RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+}
+
+// An instance's sinks in the process's pause (RunPause.h): a party of the outputs' rank from their making
+// until they are forgotten, with a reference of its own on the sinks' element; sinks made again for the
+// same record take the place of the ones before; and a pause of the process and its resume reach them.
+void TestTheRunsPause(const fs::path& scratch) {
+  using hm::application::amd::RunPause;
+  RunPause& run = RunPause::OfTheRun();
+  const size_t outputs = OutputsInThePause(), sources = run.Parties(RunPause::Rank::kSource);
+  Instance instance(scratch / "paused", {kProgram});
+  Expect(instance.Make().ok(), "the sinks are made");
+  Expect(
+      OutputsInThePause() == outputs + 1 && run.Parties(RunPause::Rank::kSource) == sources,
+      "they are a party of the outputs' rank");
+  // The first element is the test's from here: the record is given another.
+  GstElement* first = GST_ELEMENT(gst_object_ref_sink(instance.bin->bin));
+  Expect(GST_OBJECT_REFCOUNT_VALUE(first) == 2, "the party keeps the element by a reference of its own");
+  Expect(instance.Make().ok(), "the sinks are made again for the same record");
+  Expect(instance.bin->bin != first, "with an element of their own");
+  Expect(OutputsInThePause() == outputs + 1, "sinks made again take the place of the ones before");
+  Expect(GST_OBJECT_REFCOUNT_VALUE(first) == 1, "and the party that left gave its reference back");
+  gst_object_unref(first);
+
+  // Paused before the first picture: the sinks open no output until the process goes on.
+  instance.Start();
+  Expect(run.Process(true).ok() && run.Paused(), "the process is paused");
+  instance.Push(0);
+  g_usleep(300000);
+  Expect(instance.run.Opens() == 0, "a pause of the process reaches the sinks: no output opens");
+  Expect(run.Process(false).ok() && !run.Paused(), "the process goes on");
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "and so does its resume: the output opens");
+  Expect(instance.Errors().empty(), "and nothing is said");
+
+  gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+  const int kept = GST_OBJECT_REFCOUNT_VALUE(instance.bin->bin);
+  ForgetLaunchArchiveSinks();
+  Expect(OutputsInThePause() == outputs, "forgotten sinks have left the pause");
+  Expect(
+      GST_OBJECT_REFCOUNT_VALUE(instance.bin->bin) == kept - 1,
+      "and their party's reference on the element is given back");
+}
+
 // The three Program archives, with a camera's sound.
 void TestThreeArchives(const fs::path& scratch) {
   Instance instance(scratch / "three", {kProgram, kCopy, kMobile});
@@ -525,15 +571,13 @@ void TestThreeArchives(const fs::path& scratch) {
           !HasArchiveSink(1, instance.sinks.data(), 0) && !HasArchiveSink(8, nullptr, 0),
       "an instance has archives where a sink of its source is one");
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "before it is made, nothing is kept of it");
-  const size_t parties = hm::application::amd::RunPause::OfTheRun().Parties();
+  const size_t parties = OutputsInThePause();
   absl::Status made;
   const std::string said = Printed([&] { made = instance.Make(); });
   Expect(made.ok(), "the sinks are made: " + made.ToString());
   if (!made.ok())
     return;
-  Expect(
-      hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1,
-      "the instance's sinks have joined the process's pause");
+  Expect(OutputsInThePause() == parties + 1, "the instance's sinks have joined the process's pause");
   Expect(
       said ==
           "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
@@ -635,7 +679,7 @@ void TestThreeArchives(const fs::path& scratch) {
   gst_element_set_state(instance.pipeline, GST_STATE_NULL);
   ForgetLaunchArchiveSinks();
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "destroyed sinks are forgotten");
-  Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties, "and have left the process's pause");
+  Expect(OutputsInThePause() == parties, "and have left the process's pause");
   Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), instance.bin.get())), "and take no route");
 }
 
@@ -1271,6 +1315,7 @@ int main(int argc, char** argv) {
   fs::remove_all(scratch);
   TestTheDocument(argv[1]);
   TestThreeArchives(scratch);
+  TestTheRunsPause(scratch);
   TestTheSound(scratch);
   TestTheSeamsSound(scratch);
   TestARunToldNowhere(scratch);

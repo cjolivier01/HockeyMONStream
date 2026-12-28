@@ -90,14 +90,7 @@ class Output : public ArchiveOutput {
   absl::StatusOr<bool> SetPaused(bool paused) override {
     // The launcher's output finishes the picture it has on its own thread and pauses its pipeline there,
     // or starts it again: no wait or deadline of its remains active once this has returned.
-    const absl::Status status = Bridge().SetPaused(paused);
-    if (status.ok())
-      return true;
-    // An output whose stream has ended in order, or that ended while it was asked, has nothing to pause.
-    if (absl::IsFailedPrecondition(status) &&
-        (status.message() == "Program branch has ended" || status.message() == "Program branch ended before control"))
-      return false;
-    return Of(name_, status);
+    return PauseAnswer(name_, Bridge().SetPaused(paused));
   }
   GstElement* Element() override {
     return branch_ ? branch_->element() : nullptr;
@@ -187,6 +180,15 @@ absl::Status HoldsWhatWasTaken(const std::string& name, const ArchiveContents& f
       std::to_string(taken.pictures) + " pictures, " + (file.hevc ? "HEVC " : "H.264 ") +
       Size(file.width, file.height) + " where " + (taken.hevc ? "HEVC " : "H.264 ") + Size(taken.width, taken.height) +
       " was to be written");
+}
+
+absl::StatusOr<bool> PauseAnswer(const std::string& name, const absl::Status& said) {
+  if (said.ok())
+    return true;
+  if (absl::IsFailedPrecondition(said) &&
+      (said.message() == "Program branch has ended" || said.message() == "Program branch ended before control"))
+    return false;
+  return Of(name, said);
 }
 
 absl::StatusOr<ArchiveFile> ArchiveFile::Open(const std::filesystem::path& path) {

@@ -1096,12 +1096,15 @@ cc_test(
 )
 
 # The outputs of the Program archives as far as no device is asked: the file an archive is written into,
-# in place, and what an opener turns down before it reaches an encoder. No GPU.
+# in place, what an opener turns down before it reaches an encoder, and what an output answers a pause
+# with. The launcher's output is read as text, for its two words of a stream that has ended. No GPU.
 cc_test(
     name = "amd_archive_outputs_test",
     size = "small",
     srcs = ["amd_sides/ArchiveOutputsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //src/libs/program:VaProgramBridge.cpp)"],
     copts = HSTREAM_CLI_COPTS,
+    data = ["//src/libs/program:VaProgramBridge.cpp"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
