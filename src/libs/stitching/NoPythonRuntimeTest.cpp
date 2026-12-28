@@ -13,6 +13,18 @@ std::string trimmed(const std::string& line) {
   const auto first = line.find_first_not_of(" \t\r\n");
   return first == std::string::npos ? std::string() : line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
 }
+
+// hmscoreboardobserve is the native scoreboard observer's GStreamer element,
+// so a use of the token that begins that name is the element's. Every other
+// use is forbidden, including on a line that also names the element.
+bool names_scoreboard_launcher(const std::string& line) {
+  const std::string token = "hmscoreboard";
+  const std::string element = "hmscoreboardobserve";
+  size_t position = line.find(token);
+  while (position != std::string::npos && line.compare(position, element.size(), element) == 0)
+    position = line.find(token, position + 1);
+  return position != std::string::npos;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -31,6 +43,16 @@ int main(int argc, char** argv) {
   bool ui_binary_python = false;
   bool audited_backend_module = false;
   bool ui_binary_backend_module = false;
+  // Hold the hmscoreboard exemption to its cases before reading any file:
+  // the launcher alone, the native element once and twice, and both on one
+  // line in either order.
+  if (!names_scoreboard_launcher("hmscoreboard --game-id x") || names_scoreboard_launcher("hmscoreboardobserve") ||
+      !names_scoreboard_launcher("hmscoreboardobserve hmscoreboard --game-id x") ||
+      !names_scoreboard_launcher("hmscoreboard --game-id x hmscoreboardobserve") ||
+      names_scoreboard_launcher("hmscoreboardobserve hmscoreboardobserve")) {
+    std::cerr << "FAIL: the hmscoreboard exemption does not tell the Python launcher from the native element\n";
+    ok = false;
+  }
   for (int i = 1; i < argc; ++i) {
     std::ifstream input(argv[i]);
     if (!input) {
@@ -95,6 +117,8 @@ int main(int argc, char** argv) {
                  trimmed(line) == "Suggests: python3-av"))
               continue;
           }
+          if (token == "hmscoreboard" && !names_scoreboard_launcher(line))
+            continue;
           std::cerr << "FAIL: production runtime source " << argv[i] << ':' << line_number
                     << " contains forbidden Python launcher token " << token << '\n';
           ok = false;

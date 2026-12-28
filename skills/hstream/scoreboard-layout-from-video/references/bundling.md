@@ -12,10 +12,12 @@ the review cycle, full pull request URLs, `Companion PR:` links, no attribution.
 
 1. **The file.** `configs/scoreboard-layouts/<id>.json`. The identifier is the file's name: letters,
    digits, `-` and `_`, not `custom` or `managed`. `name` inside is what both arena lists show.
+   Both are the rink's: the name the scoresheet has on its RINK line, with the sheet's own word for
+   one of several (`all-seasons-red`, "All Seasons Red").
    Two orders are held by tests: the desktop's `scoreboard_controls_test` expects
    `sharks-ice-fremont` right after `sharks-ice`, and the web's browser test expects
-   `blaine-super-rink-1` to be the first packaged entry. An identifier that sorts before `blaine`, or
-   between the two Sharks Ice files, has to change those tests.
+   `all-seasons-red` to be the first packaged entry. An identifier that sorts before `all-seasons`,
+   or between the two Sharks Ice files, has to change those tests.
 2. **`scripts/read_scoreboard_test.py`.**
    - Add the identifier to the tuple in `test_validation_and_shipped_layouts`. It asks every
      shipped layout for `home_score`, `away_score`, `game_clock` and `period`: a board that has no
@@ -37,7 +39,7 @@ the review cycle, full pull request URLs, `Companion PR:` links, no attribution.
    - "Choose a display": the list of bundled layouts and a paragraph for this one (the game it was
      measured on, its fields, digit sizes and pitches, the radius, where to mark the corners, what
      was never seen).
-   - Sentences that count the layouts ("All seven bundled layouts read final-minute tenths").
+   - Sentences that count the layouts ("All eight bundled layouts read final-minute tenths").
    - A section under "Checks on arena footage" like "Vallco", "Sharks Ice" and "Dublin Iceland": the
      recording, how the boards were checked by eye, a table of right, wrong and lit-and-unread
      readings for each field from Program at ten readings a second, a run at the default rate, why
