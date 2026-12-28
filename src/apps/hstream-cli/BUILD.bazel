@@ -1144,6 +1144,27 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The frames a bounded run of the one application publishes on AMD (ClipLengthTest.py, as clip_length_test
+# and clip_length_streaming_test run it for the launcher's two runners): managed runs through the finalizer
+# into the three Program archives, read back with media/Mp4VideoTrack and the audio reader. It publishes into
+# the game it is given: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, a private copy.
+py_test(
+    name = "clip_length_one_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_test(
     name = "int8_sample_plan_test",
     srcs = ["Int8SamplePlanTest.cpp", "Int8SamplePlan.h"],
