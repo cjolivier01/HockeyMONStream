@@ -599,6 +599,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
     "amd_sides/RunSeek.h",
+    "amd_sides/SeekSteps.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -2485,6 +2486,19 @@ cc_test(
     name = "amd_run_seek_test",
     size = "small",
     srcs = ["amd_sides/RunSeekTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The nine steps by which an AMD source is replaced at a seek, asked over stand-ins: bins made by hand, pads
+# that keep the events they are sent, a sources' side of three functions and a run's outputs that write
+# down what they are told, and the mux both backends build. Nothing is decoded: no GPU.
+cc_test(
+    name = "amd_seek_steps_test",
+    size = "small",
+    srcs = ["amd_sides/SeekStepsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
