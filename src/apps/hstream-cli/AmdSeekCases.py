@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """The seek cases of the AMD lifecycle list, for the AMD launcher and for the one application.
 
-    AmdSeekCases.py CLI [--one] [CASE...]
+    AmdSeekCases.py CLI [--one] [--launcher=LAUNCHER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
-(`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
+(`hstream-cli-one`), which plays that graph and is asked nothing. LAUNCHER is the launcher's program beside
+the one application: where a case needs the recording's length, the launcher is asked, whose playback
+record says it. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: the three launches of `seek_discard`, `seek_clip`, `seek_camera`, the queued seek
 to the recording's end, and the seek an archive's run refuses) and four it does not have (twenty seeks in one
 run, a seek under a generation that is not new, a seek while the process is paused, a seek to the last pair
-as a case of its own), as functions of a program and its role.
+as a case of its own), as functions of a program and its role. One case seeks nothing: `start_at_end`
+launches a run where the recording has no pair, which no seek can ask for and a launch can.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two at a seek, and nothing else is.
@@ -56,7 +59,7 @@ def lifecycle():
 
 
 CASES = ["seek_discard", "seek_recording", "seek_clip", "seek_archive", "seek_stale", "seek_paused",
-         "seek_twenty", "seek_camera", "seek_last_pair", "seek_end"]
+         "seek_twenty", "seek_camera", "seek_last_pair", "seek_end", "start_at_end"]
 
 DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
 
@@ -84,6 +87,9 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #   phases        whether a seek that is carried out says its phases, its publication and its time
 #   board         whether the three seeks' launch draws a recorded scoreboard camera, which the cropper has
 #                 to find again at each new place
+#   no_pair       what a launch says of a start at the recording's end or behind its last pair, where no
+#                 pair is, and its status: the launcher's own line; the application's is its source's error
+#   past_end      the same for a start past the recording's end
 REFUSED = "HSTREAM_SEEK status=%s generation=%%d reason=%s\n"
 ANSWERS = {
     "launcher": dict(
@@ -91,13 +97,17 @@ ANSWERS = {
         at_launch=True, recording=REFUSED % ("failed", "recording-telemetry"),
         archive=REFUSED % ("failed", "local-render-required"), paused=REFUSED % ("failed", "playback-paused"),
         stale=REFUSED % ("failed", "stale-generation"), before="it began after the position", phases=False,
-        board=True),
+        board=True,
+        no_pair=("hstream-cli: FAILED_PRECONDITION: The requested start has no complete stereo frame\n", 1),
+        past_end=("hstream-cli: OUT_OF_RANGE: Seek exceeds the synchronized video duration\n", 1)),
     "one": dict(
         past="moved", margin=10**9, in_turn=False, position="asked", limit="position", answer_first=None,
         at_launch=False, recording=REFUSED % ("rejected", "telemetry-capture-active"),
         archive=REFUSED % ("rejected", "nonlocal-output-active"),
         paused=REFUSED % ("rejected", "nonlocal-output-active"), stale=None, before="seek precedes recording",
-        phases=True, board=False),
+        phases=True, board=False,
+        no_pair=("ERROR from multi_src_bin: The requested start has no complete stereo frame\n", 13),
+        past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13)),
 }
 # The cases that are the launcher's alone: a seek to the last pair and one to the recording's end cannot be
 # asked of the application, whose last place lies `margin` before the horizon.
@@ -237,9 +247,10 @@ class Context:
     """What the cases are played with: the program and its role, the game, where to write, and how a run's
     files are read. A stand-in's test gives its own readers, rate and patience."""
 
-    def __init__(self, cli, application, game, start, directory, rate=None, patience=600, reads=None):
+    def __init__(self, cli, application, game, start, directory, rate=None, patience=600, reads=None,
+                 launcher=None):
         harness = lifecycle()
-        self.cli, self.application = cli, application
+        self.cli, self.application, self.launcher = cli, application, launcher
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -373,6 +384,43 @@ class Case:
         assert not (self.root / context.game / "_hockeymon" / "game-operation.yaml").exists(), (name, "claimed")
         assert not run.left, (name, "a process is left", run.left)
         return runs
+
+    def refused(self, run, words, status, what):
+        """A launch that plays nothing and says why: the words, as a line of their own, and the status; no
+        frame record and no last record; a kernel cache MIOpen could keep; no claim on the game and no
+        process left."""
+        context, name = self.context, self.name
+        text = text_of(run)
+        tail = text[-3000:]
+        assert words in ["%s\n" % line.rstrip("\n") for _, line in run.log], (name, what, "the words", words, tail)
+        assert run.code == status, (name, what, "the status", run.code, status, tail)
+        played = [line.strip() for _, line in run.log
+                  if line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_COMPLETE "))]
+        assert not played, (name, what, "a start with no pair played", played[:3], tail)
+        assert "MIOpen Error" not in text, (name, what, "MIOpen could not keep its kernels", tail)
+        assert not (self.root / context.game / "_hockeymon" / "game-operation.yaml").exists(), (name, what, "claimed")
+        assert not run.left, (name, what, "a process is left", run.left)
+
+    def recording_end(self):
+        """The recording's synchronized end, in seconds, and the run that said it: the cases' start and the
+        length an unbounded run says in its first playback record, after which the run is told to end. The
+        launcher is asked where the cases were given one beside the one application."""
+        context = self.context
+        progress = "HSTREAM_PROGRESS processed_ns="
+        line, env = self.line("FAKE"), self.environment()
+        if context.launcher:
+            line[0] = context.launcher
+            env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
+        run = play(line, env, [(progress, lambda process, _: process.terminate())], context.patience)
+        self.keep(text_of(run))
+        tail = text_of(run)[-2000:]
+        record = next((text for _, text in run.log if text.startswith(progress)), None)
+        assert record, (self.name, "no playback record", tail)
+        total = next(word[9:] for word in record.split() if word.startswith("total_ns="))
+        assert total.isdigit(), (self.name, "the playback record does not say the recording's length", record.strip())
+        assert not (self.root / context.game / "_hockeymon" / "game-operation.yaml").exists(), (self.name, "claimed")
+        assert not run.left, (self.name, "a process is left", run.left)
+        return Decimal(context.start) + Decimal(int(total)) / 10**9, run
 
     def phases(self, run, carried):
         """A seek that is carried out says what it did, where the program says such things: that many times
@@ -825,11 +873,49 @@ def seek_end_case(context, name):
                           changed=changed)), flush=True)
 
 
+def start_at_end_case(context, name):
+    """A start where the recording has no pair. No seek asks for such a place; a launch can.
+
+    A first launch, with no bound, says how long the recording is and is then told to end. A launch 0.4 s
+    before the recording's end plays to its last pair and says its last record. Three launches play
+    nothing: one at the recording's length, one 5 ms before it, which is behind the last pair, and one a
+    whole second past the recording's last second. Each is refused by name, with the program's own words
+    and status, and says no frame record and no last record.
+    """
+    case = Case(context, name)
+    runs = []
+    try:
+        end, run = case.recording_end()
+        runs.append(run)
+        tail_start = str(end - Decimal("0.4"))
+        runs.append(case.launch(case.line("FAKE", start=tail_start)))
+        times, = case.held(runs[-1], first=Fraction(tail_start) * 10**9)
+        fit = (Fraction(end) * 10**9 - times[0]) / context.period
+        assert abs(fit - len(times)) <= Fraction(1, 1000), (
+            name, "the pairs to the recording's end", len(times), float(fit))
+        refused = {}
+        for where, start, answer in (("at the recording's length", str(end), "no_pair"),
+                                     ("behind the last pair", str(end - Decimal("0.005")), "no_pair"),
+                                     ("past the recording's end", str(int(end) + 1), "past_end")):
+            runs.append(case.launch(case.line("FAKE", start=start)))
+            words, status = context.answers[answer]
+            case.refused(runs[-1], words, status, where)
+            refused[where] = start
+        changed = case.close()
+    except BaseException:
+        for run in runs:
+            print(text_of(run), file=sys.stderr)
+        raise
+    print(json.dumps(dict(case=name, role=context.role, tail=len(times), end=str(end), refused=refused,
+                          changed=changed)), flush=True)
+
+
 def play_case(context, name):
     played = {"seek_discard": seek_discard_case, "seek_recording": seek_recording_case,
               "seek_clip": seek_clip_case, "seek_archive": seek_archive_case, "seek_stale": seek_stale_case,
               "seek_paused": seek_paused_case, "seek_twenty": seek_twenty_case, "seek_camera": seek_camera_case,
-              "seek_last_pair": seek_last_pair_case, "seek_end": seek_end_case}
+              "seek_last_pair": seek_last_pair_case, "seek_end": seek_end_case,
+              "start_at_end": start_at_end_case}
     if name not in played:
         raise AssertionError(("seeks", "no such case", name))
     if context.application and name in LAUNCHER_ONLY:
@@ -847,11 +933,14 @@ def main(arguments):
         return 2
     cli, rest = os.path.abspath(arguments[0]), arguments[1:]
     application = "--one" in rest
-    cases = [word for word in rest if word != "--one"] or cases_of(application)
+    launcher = next((os.path.abspath(word[len("--launcher="):]) for word in rest if word.startswith("--launcher=")),
+                    None)
+    cases = [word for word in rest if word != "--one" and not word.startswith("--launcher=")] or cases_of(
+        application)
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-seeks-") as directory:
-        context = Context(cli, application, game, start, directory)
+        context = Context(cli, application, game, start, directory, launcher=launcher)
         for name in cases:
             play_case(context, name)
     return 0

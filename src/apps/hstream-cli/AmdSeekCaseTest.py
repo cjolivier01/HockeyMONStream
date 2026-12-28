@@ -92,12 +92,15 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, **more):
+        def play(case, application, fault=None, patience=30, launcher=False, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
+            # A launcher beside the one application: the stand-in in the launcher's role, with no fault.
+            beside = program(programs, "beside-%d" % count[0], False) if launcher else None
             context = module.Context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
-                                     patience=30, reads=module.Reads(telemetry, archive, board))
+                                     patience=patience, reads=module.Reads(telemetry, archive, board),
+                                     launcher=beside)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -108,6 +111,8 @@ def main():
                 expect(False, f"{what}: {case} is accepted: {str(refused)[:800]}\n{printed.getvalue()[-1500:]}")
 
         def refused(fault, case, application, *named, **more):
+            """The case refuses the program that has the fault, for what is named. `more` reaches the
+            launch: a patience, a launcher beside the application, what the stand-in is told."""
             role = "the one application" if application else "the launcher"
             try:
                 # A refused run is printed whole by its case: not here, where it is expected.
@@ -125,7 +130,10 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in module.cases_of(True):
             accepted(case, True, "the one application's role")
-        expect(len(module.cases_of(False)) == 10 and len(module.cases_of(True)) == 8, "ten cases, and eight")
+        expect(len(module.cases_of(False)) == 11 and len(module.cases_of(True)) == 9, "eleven cases, and nine")
+        # Beside the one application the recording's length is the launcher's to say: with one named, the
+        # case asks it, and plays the same.
+        accepted("start_at_end", True, "the one application with a launcher beside it", launcher=True)
         # An application that reads its input before its first pair refuses a seek there, as a pipeline that
         # does not play yet does: no case of its role sends one with the launch.
         accepted("seek_recording", True, "an application that reads its input from the start", plays_first=0)
@@ -196,8 +204,23 @@ def main():
                 ("leaves_a_process", "seek_recording", False, ("a process is left",)),
                 ("status", "seek_archive", False, ("the status", "3")),
                 ("error_line", "seek_paused", True, ("an error",)),
-                ("miopen_error", "seek_twenty", False, ("MIOpen could not keep its kernels",))):
+                ("miopen_error", "seek_twenty", False, ("MIOpen could not keep its kernels",)),
+                # A start where the recording has no pair.
+                ("start_ends_clean", "start_at_end", False, ("the words",)),
+                ("start_ends_clean", "start_at_end", True, ("the words",)),
+                ("start_other_words", "start_at_end", False, ("the words",)),
+                ("start_other_words", "start_at_end", True, ("the words",)),
+                ("start_other_status", "start_at_end", False, ("the status",)),
+                ("start_other_status", "start_at_end", True, ("the status",)),
+                ("start_plays", "start_at_end", False, ("a start with no pair played",)),
+                ("start_plays", "start_at_end", True, ("a start with no pair played",)),
+                ("claim_left", "start_at_end", True, ("claimed",)),
+                ("leaves_a_process", "start_at_end", False, ("a process is left",))):
             refused(fault, case, application, *named)
+        # A start with no pair that neither plays nor ends, as a source did that queued an end which never
+        # left it: the case gives it its patience, here three seconds, and refuses it.
+        refused("start_stands_still", "start_at_end", True, "no end", patience=3)
+        refused("start_stands_still", "start_at_end", False, "no end", patience=3)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("seek_recording", False, "a clip's result, in a run with no clip", "no_clip_result")

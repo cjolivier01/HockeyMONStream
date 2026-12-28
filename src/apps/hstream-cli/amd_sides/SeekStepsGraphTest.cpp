@@ -22,10 +22,11 @@
 //   alive and no chapter is open.
 // And of the seeks themselves: forward, backward into the first chapter and across its end, with a pair
 // held at the sink and the graph full behind it, straight after the start while the first reader is being
-// made, one after another, to the last pair, behind which the stream ends, to the recording's end, where no
-// pair comes, and past it, which is the new element's error; that a sought source plays on to the
-// recording's end and ends the stream there; that the pipeline's bus is told that the start can be asked
-// for; and that every surface is back when the graphs are gone.
+// made, one after another, to the last pair, behind which the stream ends, to the recording's end and
+// behind its last pair, where the new element has nothing to play and says so, and past the end, which is
+// the new element's error too; that a sought source plays on to the recording's end and ends the stream
+// there; that the pipeline's bus is told that the start can be asked for; and that every surface is back
+// when the graphs are gone.
 // docs/gpu-backend-one-application-plan.md, unit 29.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -624,23 +625,27 @@ void TestToTheLastPair(const Files& files) {
       "the last pair alone, then the end: " + Describe(since));
 }
 
-// To the recording's end, where no pair is: the steps go through, the new source takes the place without a
-// word, and no pair comes. No seek of the application asks for this place, whose last one lies before the
-// recording's last pair; whether the stream's end then comes out is the element's own matter and is not
-// held here.
+// To the recording's end, and behind its last pair, where no pair is: the steps go through, and the new
+// source says that it has nothing to play, as an error of its own. No seek of the application asks for
+// such a place, whose last one lies before the recording's last pair.
 void TestToTheEnd(const Files& files) {
-  Graph graph(files);
-  Expect(graph.Start(0), "the graph plays");
-  Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
-  const Sought sought = graph.Seek(kPairs * kFrame);
-  Expect(sought.failed.empty(), "the seek to the recording's end failed at " + sought.failed);
-  const std::string error = graph.Error(1s);
-  Expect(error.empty(), "a source at the recording's end says no error: " + error);
-  const auto since = graph.SinceTheFlush();
-  Expect(
-      graph.Count(Arrival::kPair) == 0 && since.size() >= 2 && since[0].kind == Arrival::kFlushStart &&
-          since[1].kind == Arrival::kFlushStop,
-      "the flush and no pair: " + Describe(since));
+  for (const GstClockTime place : {kPairs * kFrame, (kPairs - 1) * kFrame + kFrame / 2}) {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    const Sought sought = graph.Seek(place);
+    Expect(sought.failed.empty(), "the seek to a place with no pair failed at " + sought.failed);
+    const std::string error = graph.Error();
+    Expect(
+        error.find("The requested start has no complete stereo frame") != std::string::npos &&
+            error.find("not the element's") == std::string::npos,
+        "the new element's error: " + error);
+    const auto since = graph.SinceTheFlush();
+    Expect(
+        graph.Count(Arrival::kPair) == 0 && graph.Count(Arrival::kEnd) == 0 && since.size() >= 2 &&
+            since[0].kind == Arrival::kFlushStart && since[1].kind == Arrival::kFlushStop,
+        "the flush, no pair and no end: " + Describe(since));
+  }
 }
 
 // Past the recording's end: the steps go through, and the new element says why it plays nothing.

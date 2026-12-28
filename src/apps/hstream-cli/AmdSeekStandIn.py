@@ -16,6 +16,9 @@ second one is refused; the pairs under way are dropped; the answer names the pla
 last place a seek can go to, and comes after the first pair of the new place; and after a seek the run ends
 where its position reaches its limit or its clip's end.
 
+Either role: a launch whose start has no pair (the recording's end, the time behind its last pair, a place
+past the end) plays nothing and says why in its program's words, with its program's status.
+
 A fault makes it do one thing wrong: amd_seek_case_test names, beside each, the case that has to refuse it.
 """
 
@@ -107,6 +110,30 @@ def main():
         os._exit(status)
 
     signal.signal(signal.SIGTERM, lambda *_: ended(143))
+
+    # A start where the recording has no pair: past its end, at its end, or behind its last pair. Nothing
+    # plays. The launcher refuses the start by name; the application's source fails with the same words.
+    end_ns = int(phase + length * period)
+    no_pair = ("Seek exceeds the synchronized video duration" if start_ns > end_ns
+               else "The requested start has no complete stereo frame" if first_at(start_ns) >= length else None)
+    if no_pair:
+        if fault == "start_stands_still":
+            # A source that queued an end which never left it: nothing more is said, and nothing ends.
+            time.sleep(600)
+        status = 13 if application else 1
+        words = ("ERROR from multi_src_bin: " + no_pair) if application else "hstream-cli: %s: %s" % (
+            "OUT_OF_RANGE" if start_ns > end_ns else "FAILED_PRECONDITION", no_pair)
+        if fault == "start_ends_clean":
+            say("HSTREAM_AMD_COMPLETE frames=0 track-observations=0")
+            ended(0)
+        if fault == "start_plays":
+            say("HSTREAM_AMD_FRAME sequence=0 time-ns=%d" % pair_at(length - 1))
+        if fault == "start_other_words":
+            words = words.replace("no complete stereo frame", "no pair").replace("exceeds", "is past")
+        say(words)
+        if application:
+            say("INTERNAL: App run failed")
+        ended(0 if fault == "start_other_status" else status)
 
     # The run: the next pair's number, the run's first pair's, the count in this run of pairs and in all, how
     # many seeks were carried out, the last generation, and whether the process's pause stands.

@@ -2,7 +2,7 @@
 // sink that discards: the pairs it delivers from a start and from offsets, a number of pairs and none
 // after them, the end at the recording's end, a finish and an end-of-stream event behind the pairs taken,
 // an end that waits for the pairs its owner counts out, an interruption in each of the thread's waits, a
-// failure as a message of the element, and a stop from each state.
+// failure as a message of the element, a start that has no pair among them, and a stop from each state.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
@@ -599,6 +599,20 @@ void TestFailures(const Files& files) {
   settings.cameras[0].fps_n = 30;
   fails(settings, 0, "plays at 25/1 frames a second, and its source was made for 30/1");
   fails(Settings(files), (kPairs + 1) * kFrame, "exceeds the synchronized video duration");
+  // A start with no pair at or after it: the recording's end itself, the middle of the time behind its
+  // last pair, and a nanosecond behind that pair. The source has nothing to play and says so, in the
+  // launcher's words for such a start; no pair comes, and no end. (An end queued by a source that handed
+  // no pair on never left the chain: the graph then waited for it for good.)
+  for (const GstClockTime start : {kPairs * kFrame, (kPairs - 1) * kFrame + kFrame / 2, (kPairs - 1) * kFrame + 1})
+    fails(Settings(files), start, "The requested start has no complete stereo frame");
+  {
+    // The last pair itself is a start like any other: one pair, then the end.
+    Graph graph(Settings(files));
+    Expect(
+        VaStereoSourceElement::Position(graph.element, (kPairs - 1) * kFrame, {0, 0}).ok() && graph.Play(),
+        "a start at the last pair");
+    Expect(graph.Ends() && graph.Arrived() == 1, "the last pair alone, then the end");
+  }
 }
 
 void TestStops(const Files& files) {

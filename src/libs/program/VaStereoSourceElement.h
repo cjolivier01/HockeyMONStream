@@ -90,7 +90,11 @@ enum class VaStereoPairLimit {
 // it took is out, and queues the end then, whichever of the three ways the stream ends.
 //
 // A failure of the reader or of the chain is posted as an error message of the element, once. An
-// interruption is none.
+// interruption is none. A source that finds no pair at its first look, because it was put at the
+// recording's end or behind its last pair, has nothing to play and fails so: "The requested start has no
+// complete stereo frame", the words the AMD launcher refuses that start with. It queues no end: the
+// chain's mux sends the stream's end from a task that an input's first pair starts, and the end of a
+// source that handed no pair on would not leave the element.
 //
 // A source can be held between two pairs: Hold(). A held source reads no pair and hands the chain none;
 // what it handed on before stays in the graph behind it. It is how its owner makes a run quiet before

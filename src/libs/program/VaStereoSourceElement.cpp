@@ -142,8 +142,16 @@ absl::Status Play(Source& source) {
     const auto following = (*reader)->Peek();
     if (!following.ok())
       return following.status();
-    if (!*following)
+    if (!*following) {
+      // No pair at the first look: the source was put at the recording's end, or behind its last pair,
+      // and has nothing to play. An end queued here would never leave the chain: its mux sends the
+      // stream's end from a task that an input's first pair starts. Such a start is a failure, in the
+      // words the AMD launcher refuses it with.
+      std::lock_guard lock(source.mutex);
+      if (!source.pairs)
+        return absl::FailedPreconditionError("The requested start has no complete stereo frame");
       break;
+    }
     {
       // The first pair is known before it is handed on.
       std::lock_guard lock(source.mutex);
