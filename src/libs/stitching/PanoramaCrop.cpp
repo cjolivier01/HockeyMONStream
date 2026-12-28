@@ -6,14 +6,17 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 
 namespace hm::stitching {
 namespace {
-
-constexpr int kPanoramaCropMargin = 100;
 
 absl::StatusOr<cv::Mat> DetectIce(const cv::Mat& preview, const std::function<bool()>& cancelled, bool preview_only) {
   const auto path = rink_model_path();
@@ -122,24 +125,78 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
   return content;
 }
 
-std::array<int, 4> PanoramaCropBounds(const PanoramaCropContent& content, cv::Size preview, cv::Size canvas) {
-  const cv::Rect2d available(0, 0, preview.width, preview.height);
-  cv::Rect2d bounds;
-  if (!content.ice.empty() && content.ice.type() == CV_8UC1 && content.ice.size() == preview)
-    bounds = cv::boundingRect(content.ice);
-  if (content.scoreboard) {
-    const auto scoreboard = *content.scoreboard & available;
-    bounds = bounds | scoreboard;
+absl::StatusOr<PanoramaCropMargins> LoadPanoramaCropMargins(const std::filesystem::path& state) {
+  const auto baseline = baseline_config::load();
+  if (!baseline.ok())
+    return baseline.status();
+  const auto user = user_config::load_snapshot();
+  if (!user.ok())
+    return user.status();
+  try {
+    YAML::Node game;
+    if (!state.empty()) {
+      const auto path = state / "config.yaml";
+      std::error_code error;
+      if (std::filesystem::exists(std::filesystem::symlink_status(path, error))) {
+        std::string bytes;
+        HM_ASSIGN_OR_RETURN(bytes, read_bounded_regular_file_no_follow(path, 16 * 1024 * 1024, "crop settings"));
+        game = YAML::Load(bytes);
+      } else if (error && error != std::errc::no_such_file_or_directory) {
+        return absl::InternalError("Cannot inspect crop settings: " + error.message());
+      }
+    }
+    const YAML::Node layers[] = {game, user->values, baseline->values};
+    const auto fraction = [&](const char* key) -> absl::StatusOr<double> {
+      for (const auto& layer : layers) {
+        const auto value = get_node(layer, key);
+        if (!value)
+          continue;
+        const double number = value->as<double>(NAN);
+        if (!std::isfinite(number) || number < 0 || number > 1)
+          return absl::InvalidArgumentError(std::string(key) + " must be a fraction between 0 and 1");
+        return number;
+      }
+      return absl::InvalidArgumentError(std::string("Missing required crop setting ") + key);
+    };
+    PanoramaCropMargins result;
+    HM_ASSIGN_OR_RETURN(result.horizontal, fraction("stitching.auto_crop_horizontal_margin_fraction"));
+    HM_ASSIGN_OR_RETURN(result.vertical, fraction("stitching.auto_crop_vertical_margin_fraction"));
+    return result;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Cannot read crop settings: " + std::string(error.what()));
   }
+}
+
+std::array<int, 4> PanoramaCropBounds(
+    const PanoramaCropContent& content,
+    cv::Size preview,
+    cv::Size canvas,
+    PanoramaCropMargins margins) {
+  cv::Rect2d ice;
+  if (!content.ice.empty() && content.ice.type() == CV_8UC1 && content.ice.size() == preview)
+    ice = cv::boundingRect(content.ice);
+  const auto board = content.scoreboard.value_or(cv::Rect2d{}) & cv::Rect2d(0, 0, preview.width, preview.height);
+  const auto bounds = ice | board;
   if (bounds.empty())
     return {0, canvas.width, 0, canvas.height};
-  const double x_scale = double(canvas.width) / preview.width;
-  const double y_scale = double(canvas.height) / preview.height;
+
+  // Pad the outermost left and right edges. Measure headroom from the
+  // scoreboard when present, keeping any ice above that line as well.
+  // The bottom stops at the last row of ice or scoreboard.
+  const double top = board.empty() ? ice.y : board.y;
+  // Scale each edge before dividing. A rounded scale can turn an exact
+  // boundary into an extra row (330 * (1080.0 / 400) is just over 891).
+  const auto canvas_x = [&](double x) { return x * canvas.width / preview.width; };
+  const auto canvas_y = [&](double y) { return y * canvas.height / preview.height; };
+  // Round the margins once, separately from the outward rounding of the
+  // content. A fused 210 - 0.1 * 1600 otherwise floors to 49 on ARM.
+  const int dx = std::lround(margins.horizontal * canvas.width);
+  const int dy = std::lround(margins.vertical * canvas.height);
   return {
-      std::max(0, int(std::floor(bounds.x * x_scale)) - kPanoramaCropMargin),
-      std::min(canvas.width, int(std::ceil((bounds.x + bounds.width) * x_scale)) + kPanoramaCropMargin),
-      std::max(0, int(std::floor(bounds.y * y_scale)) - kPanoramaCropMargin),
-      std::min(canvas.height, int(std::ceil((bounds.y + bounds.height) * y_scale)) + kPanoramaCropMargin)};
+      std::max(0, int(std::floor(canvas_x(bounds.x))) - dx),
+      std::min(canvas.width, int(std::ceil(canvas_x(bounds.br().x))) + dx),
+      std::max(0, std::min(int(std::floor(canvas_y(bounds.y))), int(std::floor(canvas_y(top))) - dy)),
+      std::min(canvas.height, int(std::ceil(canvas_y(bounds.br().y))))};
 }
 
 std::array<double, 4> NormalizedPanoramaCrop(const std::array<int, 4>& bounds, cv::Size canvas) {
