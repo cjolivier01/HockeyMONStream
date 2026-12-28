@@ -394,14 +394,19 @@ launch that plays the stitched panorama alone into a discard sink
 (`--enable-sinks=FAKE --stitching-calibration-only`), which runs no model on
 either backend. `--accepted-status` gives the status an accepted launch ends
 with: `OK`, which is the default, or the refusal of a backend that prepares no
-model yet, whose number the launch has to exit with.
+model yet, whose number the launch has to exit with. From unit 25 of the one
+application's plan the AMD application prepares its detector, so an AMD
+capture's accepted launches end with `OK` and compile a detector on the
+device: the capture needs a Radeon, a home whose model store holds the
+detector's model, and a directory MIOpen can write. The baseline's model
+cache is below the home, so a capture that is given a home of its own keeps
+its compiled program to itself.
 
 ```sh
 scripts/configurator_guard.py \
   --base "$amd_bin/src/apps/hstream-cli/configurator_guard_one" --base-config "$base/configs" \
   --state "$seed/_hockeymon" --chapters "$recording"/GX????0[67].MP4 --report "$amd_report" \
-  --stitching-only --accepted-status \
-  'UNIMPLEMENTED: The AMD application does not yet support preparing the models of primary-gie (hm::application::PrepareModels)'
+  --stitching-only
 ```
 
 NVIDIA's report for the comparison is made the same way with
@@ -425,10 +430,14 @@ comparison exits 1 on a difference no rule names, on one that two rules name and
 on a rule that names nothing, and 2 on a report or a table it cannot read. So
 the table is the list of what differs between the two backends, no shorter and
 no longer, and each rule says what the value is, which side writes it and why
-the other does not, in one of seven classes: the device, NVIDIA's model
-preparation, the same over the kept difference, kept on purpose, not built yet
-(with the unit of the plan that takes it out), a backend's words, a copy of the
-game. Its `same_text` entries name text that is the same in both documents and
+the other does not, in one of six classes: the device, a backend's model
+preparation, the same over the kept difference, kept on purpose, a backend's
+words, a copy of the game. A difference that a later unit of the plan takes
+out is of a seventh, not built yet, with that unit. Since unit 25 the table
+holds nine rules and none of that class: one of the device, one of a
+backend's model preparation and one of the same over the kept difference,
+two kept on purpose, two of a backend's words and two of a copy of the game.
+Its `same_text` entries name text that is the same in both documents and
 that only one backend means.
 
 As recorded on December 27, 2026, with unit 23 of [the one application's
@@ -443,6 +452,21 @@ rejects for their converter do not differ. AMD's report on the Radeon RX 9060 XT
 differs from the 780M's in one line of each of the four documents,
 `runtime.detected_gpu_memory_mib`, and holds to NVIDIA's by the same rules. That
 section of the plan has the classes and the counts.
+
+As recorded on December 28, 2026, with unit 25 of [the
+plan](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker): AMD's
+capture program is that unit's, NVIDIA's report and the `configs` are the ones
+above. The two accepted launches now prepare their detector on the Radeon and
+end with `OK`. AMD's report on the Radeon RX 9060 XT differs from NVIDIA's in
+27 places of four launches, which nine rules name: the two rules of a launch
+whose models were not prepared are gone, and so is the detector's workspace,
+which AMD's preparation now takes out of the document as NVIDIA's does; the
+detector's file is written by each backend's preparation in its own way; and
+one rule is new and kept on purpose, Program's size, which AMD's preparation
+writes as the configurator's size fitted inside AMD's Program box (5792 by
+3258 on NVIDIA, 3840 by 2160 on AMD). The stitching launches' documents are
+the ones of the record above. AMD's report on the Radeon 780M differs from
+NVIDIA's in the same 27 places by the same nine rules.
 
 Neither report is in the repository. `//scripts:configurator_guard_capture_test`
 runs the guard whole against a stand-in for either backend's capture program,
@@ -510,8 +534,11 @@ these checks pass. `scripts/reference_run.py measure` can repeat the command wit
 a fresh per-run directory and the selected card's VRAM counter, as in the stereo
 source measurement above.
 
-On the RX 9060 XT all three qualification runs had 205,814 detections, 87,582
-track observations and 3,596 camera rectangles in 3,597 frames. All four coordinates
+On the RX 9060 XT all three qualification runs, which loaded one compiled
+detector from the model cache, had 205,814 detections, 87,582 track
+observations and 3,596 camera rectangles in 3,597 frames; another compile of
+the same model gives other counts ([unit 25 of the one application's
+plan](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker)). All four coordinates
 of every in-memory Program rectangle agreed with the direct AMD policy on the same
 inputs. Each 218,169,165-byte archive had 3,597 HEVC packets and 2,814 AAC packets.
 The respective video and audio durations were 60.009950 and 60.009958 s. Three

@@ -1,0 +1,217 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
+#include "yaml-cpp/yaml.h"
+
+// What the AMD start-up reads of a Program launch before the application claims its game: the launch as
+// the AMD launcher would resolve it, read without writing anything.
+//
+// The launcher's own loader (program/ProgramLaunchConfig.h) is not read-only: it makes the account's first
+// preferences, takes the game's configuration lock, which leaves a lock's file in a game that had none,
+// and repairs and publishes the game's settings where a frame selection needs it. A launch that is refused
+// must leave its game and its account as they were, so the start-up resolves with the loader's own public
+// pieces instead, in the loader's order: the baseline, the account's settings as they stand, the game's
+// settings read once and bounded with no lock, the structural file, the launch's options and its overlay,
+// through hm::config::ResolveProgramConfiguration. For a game the launcher would play, the configuration
+// is the one the loader resolves; amd_program_launch_test holds that on a copy of a game. One difference:
+// in an account that has no preferences yet the loader's has the first-run file's `paths.output-root`,
+// which nothing asked here reads.
+//
+// The reading says whether the one application plays the launch: Program of a saved, calibrated game,
+// into the launcher's shared graph's stages. What would make the launcher calibrate first (a game with no
+// rink mask, maps of another canvas, a mask of another time or of another rotation) is refused by name:
+// the one application for AMD does not calibrate yet, and the application's configurator would drop a
+// saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
+// admission refuses, one that asks for what the launcher's shared graph plays and the one application has
+// not been shown to play yet (a camera framed by the rink map, the diagnostic drawings, a detector that
+// passes frames by, a rotated stitched output), one that needs the scoreboard's selector, and one whose
+// scoreboard is in use at all: no launch of the one application has played a scoreboard.
+// docs/gpu-backend-one-application-plan.md, unit 25.
+namespace hm::application::amd {
+
+// A Program launch as the start-up resolved it.
+struct ProgramLaunch {
+  // The game's directory, as the application will name it.
+  std::filesystem::path game;
+  // The game's saved settings as they were read.
+  YAML::Node saved;
+  // The baseline with the account's settings over it: what a game's own preference stands on.
+  YAML::Node lower;
+  // What the launcher's loader resolves for the launch.
+  hm::config::ProgramConfiguration configuration;
+};
+
+// Resolves a Program launch of the launcher's reading of the command line, writing nothing. An error
+// where a layer cannot be read or the layers do not resolve, in the loader's words where it has them.
+absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelineOptions& options);
+
+// Why the one application does not play a resolved Program launch, as the words of a refusal; nothing
+// where it plays it. "calibrating: ..." where the launcher would calibrate first, with the reason; "a
+// Program launch the AMD launcher refuses: ..." with the launcher's own words where the launcher would end
+// the launch (a record of the maps that does not read, a rotation its settings do not resolve); the
+// admission's sentence, under "what the AMD launcher's admission refuses: " or, for what only the one
+// application does not play yet, under "what the one application does not play yet: "; a replay; the
+// scoreboard's selector; a scoreboard in use, under "what the one application does not play yet: ", by
+// its form: the scoreboard's own camera, a reading layout in use, saved corners at which the board is
+// drawn (the launcher's resolvers say which: hm::scoreboard::ResolveReadingSettings, which reads the
+// layout's file, and hm::program::ResolveProgramScoreboardConfig; four corners at nought with no layout
+// are no scoreboard); and "sizing Program as the AMD launcher does: ..." where the launcher's size of
+// Program, by its own resolver and the launch's layers, is not the one the application's step gives from
+// the resolved document (ProgramSize.h).
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
+
+// Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its
+// rotation of the stitched output; nothing where it is.
+//
+// The application's configurator, as on NVIDIA, takes a game's rink mask, stitched still and scoreboard
+// corners for stale at a launch whose rotation is not the one they were saved for, by the saved output's
+// name or by its own record of the rotation the last mask was made for, and drops them, with the settings
+// still saying complete (Configurator::invalidate_rotation_dependent_cache_if_needed). The AMD launcher
+// plays a stitched playback at any rotation and leaves the game as a playback leaves it, and for Program
+// it makes the mask again under a calibration it reserves. Until the one application calibrates on AMD
+// (unit 30), a launch the configurator would drop a game's saved output for is refused before the game is
+// claimed, whichever layer names the rotation: an option, an overlay, the account's settings or the game's
+// own (a playback line names none). "turning the stitched output: ..." with the launch's rotation and what the game
+// holds against it; where the launcher itself ends a launch for its rotation (a key of the stitcher's own that names
+// another angle), "a launch the AMD launcher refuses: ..." with the launcher's words.
+//
+// The readers are the launcher's: ResolveCalibrationRotation for the launch's angle, which is the angle the
+// configurator resolves, and MaskRotationRecordIsStale and SavedOutputIsOfAnotherRotation for the two
+// halves of the configurator's rule. The configurator keeps a saved output of another rotation in two
+// cases this does not tell apart: while a rotation of a running game is authorized, and an output of the
+// six digits its stitcher is given for an angle of more. Both are refused here.
+std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch);
+
+// Why a resolved stitched playback is not opened for its canvas; nothing where it is.
+//
+// Program is refused where its saved maps are of another canvas width than the launch's settings ask for
+// (ProgramLaunchNotPlayed). A stitched playback of such a game is the same game: the AMD launcher makes the
+// calibration again for it from the saved matches, and the application's configurator asks for the saved
+// alignment to be framed again, which the one application for AMD does not do yet (unit 30). The reading is
+// the launcher's own of the maps' record (hm::program::SavedProgramCanvasMatchesLaunch), which reads the
+// width whichever layer names it: an account's settings name it where a line cannot. "calibrating: ..."
+// where the record reads and is of another canvas. A record that does not read is not refused here: such
+// a game is one the configurator takes for stale.
+std::optional<std::string> SavedMapsAreOfAnotherCanvas(const ProgramLaunch& launch);
+
+// Why a resolved launch of either playback line is not opened for a rotation of the stitched output that
+// the game's saved settings hold as authorized and unfinished; nothing where they hold none.
+//
+// A rotation during Play is authorized in the game's settings first (`rink.stitched_output_pending_generation`,
+// `rink.stitched_output_pending_authorization_id`), and a run that ends before it is published or taken
+// back leaves the authorization there. The application's configurator, as on NVIDIA, settles it when it
+// loads the game (Configurator::load_private_config, reconcile_inactive_live_stitched_output_authorization):
+// it publishes into the game. No launch of the one application for AMD has played that, so such a game is
+// refused before it is claimed, until unit 30: "finishing a rotation of the stitched output: ..." with the
+// key the saved settings hold. The test is the configurator's own: a `rink` that holds either key, whatever
+// its value, or a `rink` that is no map.
+std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& launch);
+
+// Why a resolved launch of either playback line is not opened for a setting its options or its overlay
+// name; nothing where they name none of them.
+//
+// The application's configurator, as on NVIDIA, decides what a launch does to a game's stitching
+// calibration by the launch's settings: a frame count of the command line's rank that is not the saved
+// frame plan's replaces the plan, and the cleanup that follows deletes the calibration's files
+// (Configurator::reconcile_selected_frame_count_override); another view (the projection, its parameters,
+// the framing, the width) publishes a request to frame the saved alignment again; another calibration
+// choice (the matcher, the selection, the cameras' optics and starts, the mapping, and the others the
+// calibration's claim holds) publishes the game as pending; another bit depth of the stitcher marks the
+// rink mask pending. The one application for AMD does not calibrate yet (unit 30), so each of those ends
+// in a refusal after the game was written.
+//
+// A playback line's options and overlay therefore name no setting the calibration is made from
+// (kCalibrationSettings): every key under `stitching`, under `hstream_ui` and under `pipeline.hmstitcher`,
+// and `game.videos`, `game.stitching`, `video_in.projection` and `video_in.rotate_degrees`, the solve's
+// other inputs. What a playback reads among them stays open, by a table that says why
+// (kOpenPlaybackSettings). The rule is by what is named and not by what
+// changes: the configurator decides by a setting's rank as well as by its value (the frame count's rule
+// reads only values of the command line's rank, and a stitcher's own key of a higher rank outranks the
+// canonical one), so a key named with the value it already has can change the outcome. A line that names
+// none of them gives the configurator the values and the ranks of the line without options, which is the
+// line the gate plays. What is named is read as the configurator reads it: the leaves of the command
+// line's rank (hm::config::RecordLeafRanks), so a legacy spelling that names a playback's setting
+// (`hstream_ui.playback_start_time`) is that setting. "calibrating: the launch's options or overlay name
+// KEY, ..." with the first such key.
+//
+// It does not see a game that is stale with no option named. One whose files are newer than what was made
+// from them: the configurator invalidates it, and the application refuses to calibrate it after the game
+// is claimed. And one for which a lower layer names a setting of the view that the game does not name
+// itself: the configurator asks for the saved alignment to be framed again. Of those the canvas width is
+// refused before the claim, by the saved maps (ProgramLaunchNotPlayed, SavedMapsAreOfAnotherCanvas); the
+// others are not looked for. A choice the game names itself is the game's: another matcher in the
+// account's settings changes nothing for it.
+std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch);
+
+// The settings a stitching calibration is made from, as dotted paths: each names itself and every key
+// below it. What the configurator compares a launch with before it keeps a saved calibration, and what
+// holds the calibration's state.
+inline constexpr const char* kCalibrationSettings[] = {
+    "stitching",
+    "hstream_ui",
+    "game.videos",
+    "game.stitching",
+    "video_in.projection",
+    "video_in.rotate_degrees",
+    "pipeline.hmstitcher",
+};
+
+// One setting among them that a playback line's options and overlay may name: the key, with every key
+// below it, and why it is open.
+struct OpenSetting {
+  const char* key;
+  const char* why;
+};
+
+// The rotation's reason, for each spelling hm::program::ResolveCalibrationRotation reads.
+inline constexpr char kRotationIsDecided[] =
+    "the stitched output's rotation, which LaunchTurnsTheSavedOutput decides by the launch's resolved angle";
+
+// The open settings, one line each. LaunchNamesTheCalibration reads this table and so does
+// amd_program_launch_test, which asks for a row of its own for every line: a unit that plays a line with
+// a setting of the calibration's named opens it with one line here and one row there, and says which of
+// its launches plays it.
+inline constexpr OpenSetting kOpenPlaybackSettings[] = {
+    {"stitching.blend_mode",
+     "the stitcher's blend, a choice of the launch that renders: no calibration's identity holds it"},
+    {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
+    {"stitching.use_cuda_pano_n", "which of the two stitchers a launch builds: no calibration's identity holds it"},
+    {"stitching.canvas_renderer", "the renderer of the next calibration's maps: a playback does not read it"},
+    {"stitching.post_stitch_rotate_degrees", kRotationIsDecided},
+    {"stitching.stitch_rotate_degrees", kRotationIsDecided},
+    {"stitching.stitch-rotate-degrees", kRotationIsDecided},
+    {"game.stitching.post_stitch_rotate_degrees", kRotationIsDecided},
+    {"game.stitching.stitch_rotate_degrees", kRotationIsDecided},
+    {"game.stitching.stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.post-stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.post_stitch_rotate_degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.properties.post-stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.properties.post_stitch_rotate_degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.properties.stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.properties.stitch_rotate_degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.private-properties.post_stitch_rotate_degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.private-properties.stitch-rotate-degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", kRotationIsDecided},
+    {"pipeline.hmstitcher.gpu-id", "the stitcher's device, which model preparation holds to the launch's one device"},
+    {"pipeline.hmstitcher.num-output-buffers", "how many output buffers the stitcher keeps as it plays"},
+};
+
+// Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the
+// ranks hold it: everything outside kCalibrationSettings, and inside them what kOpenPlaybackSettings
+// opens. A key that holds one of the calibration's settings below it (`pipeline`, `game`) names all of
+// them and is not open.
+//
+// The rink mask's frame time is not among the open ones, though a check of its own decides it for Program
+// (ProgramLaunchNotPlayed): on a stitched playback, which has no mask stage, the configurator writes a time
+// the line names into the game's settings, as a generated one, where it is not the time the game resolves
+// to by itself.
+bool PlaybackMayName(const std::string& path);
+
+} // namespace hm::application::amd

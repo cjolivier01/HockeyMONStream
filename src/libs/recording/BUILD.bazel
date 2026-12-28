@@ -1,5 +1,8 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
+# The schema as a file, for a test in another package that makes recordings of its own with it.
+exports_files(["schema.sql"])
+
 genrule(
     name = "schema_header",
     srcs = ["schema.sql"],

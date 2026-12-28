@@ -5,6 +5,10 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/stitching"
 
+# The source as a file, for a test in another package that reads the list it keeps of a calibration's
+# solve inputs and view keys.
+exports_files(["StitchingReframe.cpp"])
+
 cc_library(
     name = "calibration_image_limits",
     hdrs = ["CalibrationImageLimits.h"],
