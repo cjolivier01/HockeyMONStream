@@ -135,6 +135,8 @@ void test_engine_path() {
 }
 
 void test_version() {
+  // What --help says the program is: the sample application's words, as the application's own file had them.
+  expect_equal(std::string(hm::application::OptionsSummary()), "Nvidia DeepStream Demo", "the summary --help prints");
   const Output plain = captured([] { hm::application::PrintVersion(false); });
   const Output all = captured([] { hm::application::PrintVersion(true); });
   unsigned major = 0;
