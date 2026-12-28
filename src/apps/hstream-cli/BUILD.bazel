@@ -1183,6 +1183,7 @@ cc_test(
         "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
     ],
     deps = [
+        "//src/libs/common:game_operation_owner",
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:rink_mask_input_store",
         "@opencv_linux//:opencv",
