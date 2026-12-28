@@ -596,10 +596,11 @@ std::pair<int, int> CaseSize(int width, int height, uint64_t budget, unsigned po
   return size;
 }
 
-// The launch of the harness's preview cases: 32 MiB a preview, eight surfaces, sides of at most 16384.
+// The launch of the harness's preview cases: 32 MiB a preview, eight surfaces, sides of at most 16384. Its
+// device and its filter are not what an output's settings hold before they are resolved.
 PreviewLaunch CaseLaunch() {
   PreviewLaunch launch;
-  launch.device = 0;
+  launch.device = 1;
   launch.pool_frames = 8;
   launch.operation_timeout = 30 * GST_SECOND;
   launch.cancellation_poll = 10 * GST_MSECOND;
@@ -607,7 +608,7 @@ PreviewLaunch CaseLaunch() {
   launch.pending_events = 10;
   launch.resolution = {16384, 16384, 32 * 1024 * 1024, 3};
   launch.overlay_reference = {1600, 900};
-  launch.filter = Filter::kArea;
+  launch.filter = Filter::kCubic;
   launch.realtime = false;
   return launch;
 }
@@ -627,7 +628,7 @@ void TestAnOutput() {
             program->picture_height == 2160,
         "Program's picture is kept");
     Expect(sink.kind == hm::program::VaProgramSinkKind::kPreview, "a preview's sink is a preview");
-    Expect(sink.device == 0 && sink.pool_frames == 8, "the launch's device and pool");
+    Expect(sink.device == 1 && sink.pool_frames == 8, "the launch's device and pool");
     Expect(
         GST_VIDEO_INFO_FORMAT(&sink.video) == GST_VIDEO_FORMAT_P010_10LE && GST_VIDEO_INFO_WIDTH(&sink.video) == 1192 &&
             GST_VIDEO_INFO_HEIGHT(&sink.video) == 670,
@@ -643,7 +644,7 @@ void TestAnOutput() {
     Expect(sink.window == 1001 && sink.gl_context == display, "the window and the display it is given");
     Expect(!sink.audio, "the sound is the first pair's to give");
     Expect(sink.overlay_reference && *sink.overlay_reference == std::make_pair(1600u, 900u), "the layers' reference");
-    Expect(program->filter == Filter::kArea, "the launch's filter");
+    Expect(program->filter == Filter::kCubic, "the launch's filter");
   }
 
   // Stitched's and a camera's: the same but for their waits, and never paced.
@@ -672,7 +673,7 @@ void TestAnOutput() {
     Expect(
         sink.kind == hm::program::VaProgramSinkKind::kPreview && sink.pool_frames == 8 && sink.output_fd == -1 &&
             sink.window == 1002 && sink.gl_context == display && !sink.audio && sink.overlay_reference &&
-            *sink.overlay_reference == std::make_pair(1600u, 900u) && beside->filter == Filter::kArea,
+            *sink.overlay_reference == std::make_pair(1600u, 900u) && beside->filter == Filter::kCubic,
         name + " is otherwise as Program's");
   }
   // A poll longer than the quarter comes down to it; one that is shorter stays.
@@ -796,6 +797,16 @@ void TestAnOutput() {
       absl::StatusCode::kInvalidArgument,
       bounds,
       "a picture one pixel wide");
+  ExpectStatus(
+      ResolvePreviewOutput(launch, kStitched, 640, 1, 30, 1, 0, nullptr),
+      absl::StatusCode::kInvalidArgument,
+      bounds,
+      "a picture one pixel high");
+  // A rate of one picture a second is a rate.
+  const auto slow = ResolvePreviewOutput(launch, Camera(0), 640, 360, 1, 1, 0, nullptr);
+  Expect(
+      slow.ok() && slow->sink.video.fps_n == 1 && slow->sink.video.fps_d == 1,
+      "one picture a second: " + slow.status().ToString());
   PreviewLaunch broken = launch;
   broken.pool_frames = 0;
   ExpectStatus(
@@ -858,6 +869,8 @@ void TestTheWindows() {
   // Without the desktop's channels: the launch's own window for Program, or one of the preview's own.
   const std::map<std::string, guint64> plain;
   Expect(PreviewWindowOf(plain, 77, false, kProgram) == std::optional<uintptr_t>(77), "the launch's own window");
+  Expect(
+      PreviewWindowOf(plain, 1, false, kProgram) == std::optional<uintptr_t>(1), "the launch's own window, the first");
   Expect(PreviewWindowOf(plain, 0, false, kProgram) == std::optional<uintptr_t>(0), "a window of the preview's own");
   Expect(PreviewWindowOf(plain, -1, false, kProgram) == std::optional<uintptr_t>(0), "a window below zero is none");
   Expect(PreviewWindowOf(plain, 77, true, kProgram) == std::optional<uintptr_t>(0), "no window offscreen");

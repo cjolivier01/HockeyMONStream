@@ -22,17 +22,18 @@
 //
 // Program's channel is not attached here: it is the render sink's branch of the sinks' bin.
 //
-// An attachment puts no queue before what stood behind a tap. That element is the stitcher or the cropper,
-// which take a picture and work on it on a thread of their own, so the tee goes on to its next branch while
-// the sinks behind them wait for the graph to play; NVIDIA's graph and the AMD launcher's have no queue
-// there either. A channel has its own queue inside.
+// An attachment puts no queue before what stood behind a tap. What stands there is the stitcher's bin or the
+// cropper's, each of which begins with a queue of its own, so the tee goes on to its next branch while the
+// sinks behind them wait for the graph to play; NVIDIA's builder adds none there either. A channel has its
+// own queue inside.
 //
 // An attachment is whole or nothing. One that fails leaves the graph as it was: no tee, the links that
 // stood, and the channel's element gone. `publish` is asked last, when every link stands, and what it
 // returns decides the same: it registers the channel's route and records the channel.
 //
-// A seek keeps the sources where it replaces them on NVIDIA: the cameras' channels then stand in the graph
-// and are found there again.
+// A seek replaces the sources' element and leaves the graph standing. The cameras' tee stands outside that
+// element, so the cameras' channels stand in the graph through a seek and are found there again
+// (StandingPreviewChannel).
 // docs/gpu-backend-one-application-plan.md, unit 28.
 namespace hm::application::amd {
 

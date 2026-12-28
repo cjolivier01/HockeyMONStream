@@ -37,8 +37,7 @@ class Dropping final : public PreviewOutput {
   }
   ~Dropping() override {
     Cancel();
-    if (thread_.joinable())
-      thread_.join();
+    thread_.join();
     gst_object_unref(handoff_);
   }
 
@@ -57,11 +56,8 @@ class Dropping final : public PreviewOutput {
   absl::Status SetLayers(bool, bool, const PreviewRinkMask*, const std::string&) override {
     return Refusal();
   }
-  absl::StatusOr<hm::program::PreviewFrameCapture> Capture(
-      size_t,
-      std::optional<hm::preview::CaptureMetadata>* metadata) override {
-    if (metadata)
-      metadata->reset();
+  absl::StatusOr<hm::program::PreviewFrameCapture> Capture(size_t, std::optional<hm::preview::CaptureMetadata>*)
+      override {
     return Refusal();
   }
   absl::Status SetMuted(bool) override {
@@ -80,14 +76,13 @@ class Dropping final : public PreviewOutput {
   absl::StatusOr<PreviewDraws> Drawn() override {
     return PreviewDraws{};
   }
+  // It makes nothing that has to be whole: its thread ends with the stream, or when it is given up.
   absl::Status Finish() override {
-    if (thread_.joinable())
-      thread_.join();
     return absl::OkStatus();
   }
+  // Ending what the element hands over is said once by the element itself, however often it is asked.
   void Cancel() override {
-    if (cancelled_.exchange(true))
-      return;
+    cancelled_.store(true);
     hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
   }
 
@@ -103,16 +98,16 @@ class Dropping final : public PreviewOutput {
     for (;;) {
       GstMiniObject* item = nullptr;
       const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
-      const bool end = item && GST_IS_EVENT(item) && GST_EVENT_TYPE(GST_EVENT_CAST(item)) == GST_EVENT_EOS;
-      if (item)
-        gst_mini_object_unref(item);
-      if (end) {
-        // The stream's end, in order: the element takes nothing more.
-        hm::program::EndProgramHandoff(handoff_, GST_FLOW_EOS);
-        return;
+      if (!item) {
+        // A wake is no end: given up, or the element itself has ended what it hands over.
+        if (flow != GST_FLOW_FLUSHING || cancelled_.load())
+          return;
+        continue;
       }
-      // Given up, or the element itself has ended what it hands over.
-      if (!item && (flow != GST_FLOW_FLUSHING || cancelled_.load()))
+      // The stream's end, in order: nothing comes behind it.
+      const bool end = GST_IS_EVENT(item) && GST_EVENT_TYPE(GST_EVENT_CAST(item)) == GST_EVENT_EOS;
+      gst_mini_object_unref(item);
+      if (end)
         return;
     }
   }
@@ -126,11 +121,9 @@ class Dropping final : public PreviewOutput {
 // What a channel keeps besides its element's children.
 class Channel {
  public:
+  // The state goes with its element, which GStreamer lets go of in its NULL state alone: an element that
+  // started has gone down by then (GiveUp, Retire), and one that never started has no output.
   explicit Channel(GstElement* element) : element_(element) {}
-  ~Channel() {
-    GiveUp();
-    Retire();
-  }
 
   // While the element is made, before anything flows.
   void Set(PreviewChannelParts parts) {
@@ -210,9 +203,8 @@ class Channel {
     return !output || output->SetVisible(visible, NextPicture()).ok();
   }
   void Drain(bool open) {
+    // Whether the output took it: asked of a channel that is shown (Active).
     const bool done = Show(open);
-    if (!open)
-      return;
     std::lock_guard<std::mutex> lock(mutex_);
     shown_took_ = done;
   }
@@ -256,9 +248,7 @@ class Channel {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       shown_ = true;
-      shown_took_ = true;
       request_ = request;
-      owed_ = false;
       output = output_;
     }
     if (output && !output->SetVisible(true, NextPicture()).ok()) {
@@ -304,13 +294,12 @@ class Channel {
   }
 
   GstClockTime Hold(std::optional<uint64_t> request) {
-    if (!request)
-      return GST_CLOCK_TIME_NONE;
     std::lock_guard<std::mutex> calls(calls_);
     PreviewOutput* output;
     {
+      // No request is no channel's request: nothing is asked for it.
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!shown_ || request_ != *request)
+      if (!shown_ || request != std::optional<uint64_t>(request_))
         return GST_CLOCK_TIME_NONE;
       output = output_;
     }
@@ -369,10 +358,8 @@ class Channel {
     }
     {
       // No output opens from here until the resume. An opening that is under way is waited for: it has
-      // deadlines of its own.
+      // deadlines of its own. An element that has gone down, or goes down meanwhile, has nothing to pause.
       std::unique_lock<std::mutex> lock(mutex_);
-      if (stopped_)
-        return false;
       process_paused_ = true;
       changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
       if (stopped_)
@@ -382,13 +369,12 @@ class Channel {
     PreviewOutput* output = Output();
     if (!output)
       return true;
+    // An output that cannot be paused has failed the run: its status is the caller's to say. What is
+    // paused here is the opening of an output, and this channel's is open.
     const absl::StatusOr<bool> held = output->SetPaused(true);
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!held.ok()) {
-      process_paused_ = false;
-      changed_.notify_all();
+    if (!held.ok())
       return held.status();
-    }
+    std::lock_guard<std::mutex> lock(mutex_);
     output_paused_ = *held;
     return true;
   }

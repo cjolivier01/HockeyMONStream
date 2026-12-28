@@ -11,6 +11,7 @@
 #include <gst/gst.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -95,7 +96,7 @@ struct Controls {
   // What the output answers.
   bool ready = false;
   absl::Status failure, visible, layers, muted, window;
-  absl::StatusOr<bool> paused = true;
+  absl::StatusOr<bool> paused = true, resumed = true;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -192,7 +193,7 @@ class StandIn final : public PreviewOutput {
   absl::StatusOr<bool> SetPaused(bool paused) override {
     controls_->Called("paused " + std::to_string(paused));
     std::lock_guard<std::mutex> lock(controls_->mutex);
-    return controls_->paused;
+    return paused ? controls_->paused : controls_->resumed;
   }
   GstClockTime PausedPicture() override {
     std::lock_guard<std::mutex> lock(controls_->mutex);
@@ -1158,6 +1159,8 @@ struct Graph {
   // What the opener answers: an output of the test's, or this failure.
   absl::Status cannot_open;
   bool opens_none = false;
+  // Called by the opener before it makes anything: a test holds an opening open with it.
+  std::function<void()> opening;
   std::atomic<int> opened{0};
   std::string opened_caps;
   GstElement* pipeline = nullptr;
@@ -1165,6 +1168,8 @@ struct Graph {
   GstElement* channel = nullptr;
   GstBus* bus = nullptr;
   uint64_t pushed = 0;
+  // How many of the pictures it pushed have been let go of by everything that held them.
+  std::atomic<uint64_t> freed{0};
 
   explicit Graph(const PreviewChannelName& name = kStitched) {
     PreviewChannelParts parts;
@@ -1183,6 +1188,8 @@ struct Graph {
       gchar* text = gst_caps_to_string(caps);
       opened_caps = text;
       g_free(text);
+      if (opening)
+        opening();
       if (!cannot_open.ok())
         return cannot_open;
       if (opens_none)
@@ -1212,6 +1219,11 @@ struct Graph {
       GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
       GST_BUFFER_PTS(buffer) = 1000 + pushed * 100;
       GST_BUFFER_DURATION(buffer) = 100;
+      gst_mini_object_set_qdata(
+          GST_MINI_OBJECT_CAST(buffer),
+          g_quark_from_static_string("preview-channel-test-picture"),
+          &freed,
+          +[](gpointer count) { ++*static_cast<std::atomic<uint64_t>*>(count); });
       ++pushed;
       gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
     }
@@ -1329,6 +1341,66 @@ void TestGoingDownWithoutAnEnd() {
   Expect(graph.records.Take().empty(), "and nothing is said");
 }
 
+// What the routes do where no output stands yet, and what a channel that is shown from the start tells an
+// output that stands already.
+void TestBeforeAnOutputIsOpen() {
+  Records records;
+  Lent program(kProgram, &records), stitched(kStitched, &records), camera(Camera(0), &records);
+  Lent refusing(Camera(1), &records);
+  RouteOwner owner;
+  owner.initialize_selection("program", 1);
+  owner.register_route("program", PreviewChannelRoute(program.element));
+  owner.register_route("stitched", PreviewChannelRoute(stitched.element));
+  owner.register_route("source0", PreviewChannelRoute(camera.element));
+  // A channel that is not shown is not active, whoever asks.
+  Expect(!PreviewChannelRoute(stitched.element).active(), "a channel that is not shown is not active");
+  Expect(!PreviewChannelRoute(program.element).active(), "nor is the launch's before it is shown");
+  // The launch's channel is shown from the start: active, with no output to ask.
+  ShowPreviewChannelFromTheStart(program.element, 1);
+  Expect(PreviewChannelRoute(program.element).active(), "the launch's channel is active from the start");
+  Expect(
+      HoldPreviewChannelPicture(program.element, 1) == GST_CLOCK_TIME_NONE,
+      "a shown channel without an output holds no picture");
+  // Another channel is asked for before its first picture: it is active, and the output that opens is told.
+  Expect(
+      Selected(owner, "stitched", 2) == "activated: GPU preview branch activated",
+      "a channel is selected before it has an output");
+  Expect(
+      records.Take() == std::vector<std::string>{Deactivated("program", 2)},
+      "the launch's channel says that it was switched off");
+  stitched.Open();
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+      "its output opens shown: " + Joined(stitched.controls->Calls()));
+  program.Open();
+  Expect(
+      program.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+      "the launch's opens hidden: " + Joined(program.controls->Calls()));
+  // A channel that is shown from the start when its output stands already: the output is shown at once.
+  camera.Open();
+  camera.controls->Clear();
+  ShowPreviewChannelFromTheStart(camera.element, 5);
+  Expect(
+      camera.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+      "an output that stands is shown at once: " + Joined(camera.controls->Calls()));
+  Expect(PreviewChannelRoute(camera.element).active(), "and its channel is active");
+  Expect(!LookAtPreviewChannel(camera.element), "no answer is owed for a channel shown from the start");
+  camera.controls->ready = true;
+  Expect(!LookAtPreviewChannel(camera.element) && records.Take().empty(), "and none is given");
+  // One whose output refuses to be shown is not active.
+  refusing.Open();
+  refusing.controls->Clear();
+  refusing.controls->visible = absl::FailedPreconditionError("The preview has failed: no display");
+  ShowPreviewChannelFromTheStart(refusing.element, 5);
+  Expect(
+      refusing.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+      "the output is asked: " + Joined(refusing.controls->Calls()));
+  Expect(
+      !PreviewChannelRoute(refusing.element).active(),
+      "an output that refuses to be shown leaves its channel inactive");
+  owner.forget_routes();
+}
+
 // A channel that never had a picture goes down with nothing to end.
 void TestGoingDownBeforeAPicture() {
   Graph graph;
@@ -1381,10 +1453,62 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   Expect(
       !captured.ok() && captured.status().message().find("The preview has failed") == 0,
       "a capture of it says that the preview has failed: " + captured.status().ToString());
+  // What a failed channel answers the rest it can be asked.
+  const absl::Status muted = MutePreviewChannel(graph.channel, true);
+  Expect(
+      absl::IsFailedPrecondition(muted) && muted.message().find("The preview has failed") == 0,
+      "a mute of it: " + muted.ToString());
+  const auto window = SetPreviewChannelWindow(graph.channel, 7);
+  Expect(
+      !window.ok() && window.status().message().find("The preview has failed") == 0,
+      "a window for it: " + window.status().ToString());
+  Expect(
+      HoldPreviewChannelPicture(graph.channel, 1) == GST_CLOCK_TIME_NONE,
+      "it holds no picture for a paused layout frame");
+  const auto paused = PausePreviewChannel(graph.channel, true);
+  Expect(paused.ok() && *paused, "a pause of the process is made, with nothing of its own to pause");
+  const auto resumed = PausePreviewChannel(graph.channel, false);
+  Expect(resumed.ok() && *resumed, "and its resume");
   gst_element_set_state(graph.pipeline, GST_STATE_NULL);
   const auto drawn = PreviewChannelDrawn(graph.channel);
   Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
+  Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture it took was let go of");
   owner.forget_routes();
+}
+
+// A failed channel that goes down without its stream's end: what took its pictures in the output's place
+// is given up, nothing waits for it, and nothing of it is left behind.
+void TestAFailedChannelGoingDownWithoutAnEnd() {
+  gpointer handoff = nullptr;
+  uint64_t pushed = 0;
+  {
+    Graph graph;
+    graph.cannot_open = absl::UnavailableError("no display");
+    graph.Play();
+    graph.Push(4);
+    Expect(
+        graph.Message(GST_MESSAGE_ERROR) == "The preview of stitched could not be opened: no display",
+        "the element says that its output could not be opened");
+    graph.Play();
+    graph.Push(9);
+    // Every picture is taken, with no end behind them: the branch holds nobody up.
+    Expect(Until([&] { return graph.freed == graph.pushed; }), "its pictures are taken and let go of as they come");
+    GstElement* element = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(element != nullptr, "the element the output would have read");
+    if (element) {
+      handoff = element;
+      g_object_add_weak_pointer(G_OBJECT(element), &handoff);
+      gst_object_unref(element);
+    }
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(graph.opened == 1, "the opener was asked once");
+    const auto drawn = PreviewChannelDrawn(graph.channel);
+    Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
+    pushed = graph.pushed;
+    Expect(graph.freed == pushed, "and holds none of its pictures");
+  }
+  Expect(pushed == 13, "thirteen pictures were pushed");
+  Expect(handoff == nullptr, "nothing holds the element the output would have read");
 }
 
 // A paused process: no output opens until the resume; an open one is paused behind its picture.
@@ -1432,6 +1556,13 @@ void TestAPausedProcess() {
     Expect(!broken.ok() && broken.status().message() == "the window", "an output that cannot be paused says why");
     graph.controls->paused = true;
     graph.controls->Clear();
+    // One that cannot go on: its own status too.
+    graph.controls->resumed = absl::InternalError("the device");
+    (void)PausePreviewChannel(graph.channel, true);
+    const auto stuck = PausePreviewChannel(graph.channel, false);
+    Expect(!stuck.ok() && stuck.status().message() == "the device", "an output that cannot go on says why");
+    graph.controls->resumed = true;
+    graph.controls->Clear();
     // Going down while its output is paused: the output cannot finish, and is given up.
     (void)PausePreviewChannel(graph.channel, true);
     graph.End();
@@ -1445,6 +1576,46 @@ void TestAPausedProcess() {
     Expect(gone.ok() && !*gone, "a channel that has gone down has nothing to pause");
     const auto back = PausePreviewChannel(graph.channel, false);
     Expect(back.ok() && !*back, "nor to resume");
+  }
+  {
+    // A pause that comes while an output is being opened waits for the opening, which has deadlines of its
+    // own, and pauses the output once it stands.
+    Graph graph;
+    std::mutex gate;
+    std::condition_variable turned;
+    bool entered = false, released = false;
+    graph.opening = [&] {
+      std::unique_lock<std::mutex> lock(gate);
+      entered = true;
+      turned.notify_all();
+      turned.wait(lock, [&] { return released; });
+    };
+    graph.Play();
+    graph.Push();
+    {
+      std::unique_lock<std::mutex> lock(gate);
+      turned.wait(lock, [&] { return entered; });
+    }
+    std::atomic<bool> answered{false};
+    absl::StatusOr<bool> paused = false;
+    std::thread pauser([&] {
+      paused = PausePreviewChannel(graph.channel, true);
+      answered = true;
+    });
+    g_usleep(200000);
+    Expect(!answered, "a pause waits for an opening that is under way");
+    {
+      std::lock_guard<std::mutex> lock(gate);
+      released = true;
+    }
+    turned.notify_all();
+    pauser.join();
+    Expect(paused.ok() && *paused, "the pause is made once the output stands");
+    Expect(
+        graph.controls->Calls() == (std::vector<std::string>{"visible 0 0", "paused 1"}),
+        "the output that was being opened is paused: " + Joined(graph.controls->Calls()));
+    const auto on = PausePreviewChannel(graph.channel, false);
+    Expect(on.ok() && *on, "and goes on at the resume");
   }
   {
     // Going down while a first picture waits for the resume: the picture waits no longer.
@@ -1468,9 +1639,11 @@ int main(int argc, char** argv) {
   TestTheWatch();
   TestAWholeChannel();
   TestGoingDownWithoutAnEnd();
+  TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);
   TestAnOutputThatCannotBeOpened(true);
+  TestAFailedChannelGoingDownWithoutAnEnd();
   TestAPausedProcess();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

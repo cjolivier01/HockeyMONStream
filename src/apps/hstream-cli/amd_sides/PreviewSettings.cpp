@@ -61,11 +61,12 @@ std::optional<PreviewChannelName> PreviewChannelOf(const std::string& name) {
     return PreviewChannelName{PreviewPicture::kStitched, 0};
   const std::string_view text = name;
   const size_t prefix = sizeof(kCamera) - 1;
-  if (text.size() <= prefix || text.substr(0, prefix) != kCamera)
+  if (text.substr(0, prefix) != kCamera)
     return std::nullopt;
   const std::string_view digits = text.substr(prefix);
-  // The number as it is written when a camera is counted: no sign, no space, no zero before it.
-  if (digits.front() < '0' || digits.front() > '9' || (digits.size() > 1 && digits.front() == '0'))
+  // The number as it is written when a camera is counted: digits alone, which the reading below holds, and
+  // no zero before another digit.
+  if (digits.size() > 1 && digits.front() == '0')
     return std::nullopt;
   unsigned camera = 0;
   if (!WholeNumber(digits, &camera))
@@ -203,9 +204,8 @@ absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
     sink.operation_timeout = launch.operation_timeout / 4;
     sink.cancellation_poll = std::min(sink.cancellation_poll, sink.operation_timeout);
   }
+  // A preview writes no file: no descriptor, and the encoder's two numbers stay nought.
   sink.output_fd = -1;
-  sink.bitrate_kbps = 0;
-  sink.keyframe_interval = 0;
   sink.maximum_encoded_packet_bytes = launch.maximum_encoded_packet_bytes;
   sink.window = window;
   sink.gl_context = gl_context;
