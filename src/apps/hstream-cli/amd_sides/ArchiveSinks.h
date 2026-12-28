@@ -9,18 +9,23 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
-// The sinks of one instance of the one application on AMD where the configuration enables archives. The
-// application adds the element, links Program's pictures to its pad `sink` and, where a stitched archive is
-// enabled, the stitched panorama to its pad `stitched_sink`, and from then on knows it by the pipeline's
-// messages alone: it reads no member but through the seam's questions (deepstream_sinks.h).
+// The sinks of one instance of the one application on AMD where the configuration enables archives or a
+// render sink. The application adds the element, links Program's pictures to its pad `sink` and, where a
+// stitched archive is enabled, the stitched panorama to its pad `stitched_sink`, and from then on knows it
+// by the pipeline's messages alone: it reads no member but through the seam's questions
+// (deepstream_sinks.h).
 //
 // The bin is laid out as NVIDIA's is: `sink_bin` with its queue `sink_bin_queue` behind the pad `sink` and
 // its tee `sink_bin_tee`, and for each Program archive (the Program archive, the 4K copy, the mobile copy)
 // a branch `sink_sub_bin<N>` of a queue of one picture, `sink_sub_bin_queue<N>`, and the element its output
 // reads, `sink_sub_bin_sink<N>` (program/ProgramHandoffSink.h); N is the sink's place in the configuration.
-// An instance whose one archive is the stitched one still takes Program's pictures and drops them, at a
-// sink that discards in the first free place. The encoders are not in the graph: each branch ends where an
-// output of the AMD launcher's takes its pictures on a thread of its own.
+// The render sink's branch is laid out the same and is Program's preview (PreviewBranch.h, unit 28): its
+// output is one more of the bin's, and its bin is the element the application knows the preview's
+// `program` channel by, which whoever makes the sinks hands over. A sink that discards, enabled beside a
+// render sink, is a branch whose sink drops Program's pictures and counts them. An instance whose one
+// archive is the stitched one still takes Program's pictures and drops them, at a sink that discards in the
+// first free place. The encoders and the window are not in the graph: each branch ends where an output of the AMD
+// launcher's takes its pictures on a thread of its own.
 //
 // What is the bin's own, and why it is a class of its own:
 //
@@ -56,7 +61,7 @@
 // is opened: the first Program picture, or the first panorama, waits at the bin until the resume, with no
 // clock, or until the bin goes down. The pictures behind a paused output wait in its branch, and so does
 // its stream's end: nothing there waits against a clock.
-// docs/gpu-backend-one-application-plan.md, units 26 and 27.
+// docs/gpu-backend-one-application-plan.md, units 26, 27 and 28.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -96,9 +101,10 @@ using ArchivePictureTaken = std::function<void(uint64_t sequence, GstClockTime t
 
 // What a bin asks of whoever made it.
 struct ArchiveSinksOutputs {
-  // Opens the output of the Program archive whose sink is at `place` in the configuration. `handoff` is
-  // the element its branch ends in. Asked once, at the first Program picture, on the thread that brings
-  // it; the archives are asked in the order of their places, and the first that cannot be opened ends all.
+  // Opens the output of the Program archive, or of Program's preview, whose sink is at `place` in the
+  // configuration. `handoff` is the element its branch ends in. Asked once, at the first Program picture,
+  // on the thread that brings it; the outputs are asked in the order of their places, and the first that
+  // cannot be opened ends all.
   std::function<
       absl::StatusOr<std::unique_ptr<ArchiveOutput>>(guint place, GstElement* handoff, ArchivePictureTaken taken)>
       open_program;
@@ -116,15 +122,23 @@ struct ArchiveSinksOutputs {
   // How many serialized events a branch's element keeps for its output before it fails the branch. The
   // events of a stream's start wait there until the first picture opens the output.
   guint pending_events = 0;
+  // The bin of the render sink's branch, by the name it has: the element the application knows the
+  // preview's `program` channel by (PreviewChannel.h), a floating reference which the sinks' bin fills as
+  // it fills any branch. Asked once, while the sinks are made, for a configuration that enables a render
+  // sink; such a configuration is refused where this is not given or hands over nothing.
+  std::function<GstElement*(guint place, const char* name)> preview_branch;
 };
 
-// Fills `bin` for the archives the configuration enables for source `index`, as create_sink_bin is asked
-// to, and writes each sink's `sync` into its encoder's settings as NVIDIA's builder does. A sink behind
-// the demux (`link-to-demux`) is not this bin's.
+// Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables
+// for source `index`, as create_sink_bin is asked to, and writes each archive's `sync` into its encoder's
+// settings as NVIDIA's builder does. A sink behind the demux (`link-to-demux`) is not this bin's. The render
+// sink's `sync` is not read: its branch never keeps the pipeline's clock, because Program's preview keeps
+// the run's pace itself where the launch asks for normal speed (PreviewBranch.h).
 //
-// Refused by name, with nothing made and `bin` as it was: a source with no enabled sink, a sink of a type
-// that is no archive, and a second stitched archive. Missing arguments, and outputs that cannot open what
-// the configuration enables, are invalid arguments.
+// Refused by name, with nothing made and `bin` as it was: a source with no archive and no render sink, a
+// sink of any other type than these, a sink that discards where no render sink is enabled, a second
+// stitched archive, and a second render sink. Missing arguments, and outputs that cannot open what the
+// configuration enables, are invalid arguments.
 absl::Status MakeArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,

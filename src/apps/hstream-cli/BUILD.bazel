@@ -1089,7 +1089,8 @@ cc_test(
 # The sinks' bin of an instance with archives, with stand-ins for its outputs: what it is made of and
 # refuses, when the outputs open, the pair said once the last output has its picture, the end kept back
 # until every output is whole and the error in its place, a stitched picture alone, the element a stitched
-# output brings into a playing pipeline, and a stop with no end. No GPU.
+# output brings into a playing pipeline, a stop with no end, and the render sink's branch, which is
+# Program's preview, with a sink that discards beside it. No GPU.
 cc_test(
     name = "amd_archive_sinks_test",
     size = "small",
