@@ -390,6 +390,11 @@ int main() {
       const std::string named_cause = "INVALID_ARGUMENT: unsafe canvas extent";
       const auto named = alone.Analyze(named_cause);
       check(has(named.configuration, "NONA"), "A cause the owner names is not reported with the launch's context");
+      // READER r2-code: where the restart failed for the blender's memory, that failure overrides a named cause:
+      // the report of the named cause is then the ending's own, and does not depend on the pair.
+      check(
+          !restart_failed || same(named, report),
+          "READER: in the failed-restart ending the named cause's report is not the ending's own");
       check(alone.has_verdict() && alone.records().size() == 3, "The run's own output must leave a verdict");
       if (restart_failed)
         // The report that needs its context: the advice is for the width the launch resolved.
@@ -439,6 +444,19 @@ int main() {
         unbound.Record(graph).ok() && unbound.error().empty() && unbound.Record("Cuda failure: status=2").ok() &&
             unbound.Analyze("failed").category == "cuda-oom",
         "A session without a binding did not pass a line over the bound over");
+    // READER r2-code: the pair in its other direction. A line over the bound straight after a scope record whose
+    // context has not come: a cause the owner names stays without a generation.
+    {
+      failure::Session open(binding);
+      scope(open, 1, context());
+      line(open, *failure::ScopeRecord(binding, invocation, 2, 0, 1));
+      const std::string cause = "INVALID_ARGUMENT: unsafe canvas extent";
+      const auto before = open.Analyze(cause);
+      check(before.cause_generation == 0, "READER: a cause named after a scope record without its context has a generation");
+      check(
+          open.Record(graph).ok() && same(open.Analyze(cause), before),
+          "READER: a line over the bound after a scope record gave its generation a context");
+    }
     // What stays refused, for good. A NUL, in a line of any length: in a short line, among the first 65,536
     // bytes of a graph reply, and as that reply's last byte, past the bound.
     std::string nul = "ordinary output";
