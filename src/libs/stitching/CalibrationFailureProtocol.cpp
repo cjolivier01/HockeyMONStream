@@ -216,17 +216,20 @@ absl::StatusOr<std::string> ContextRecord(
     return absl::InvalidArgumentError(error.what());
   }
 }
-absl::Status Session::Record(const std::string& raw) {
+absl::Status Session::Record(std::string_view raw) {
   if (!error_.empty()) {
-    if (raw.size() <= kMaximumLineBytes && raw.find('\0') == std::string::npos)
-      evidence_.Record(raw, generation_, false);
+    if (raw.size() <= kMaximumLineBytes && raw.find('\0') == std::string_view::npos)
+      evidence_.Record(std::string(raw), generation_, false);
     return absl::InvalidArgumentError(error_);
   }
-  std::string line = raw;
-  if (!line.empty() && line.back() == '\r')
-    line.pop_back();
-  const bool scope = line.compare(0, sizeof(kScopePrefix) - 1, kScopePrefix) == 0;
-  const bool context_record = line.compare(0, sizeof(kContextPrefix) - 1, kContextPrefix) == 0;
+  if (!raw.empty() && raw.back() == '\r')
+    raw.remove_suffix(1);
+  const bool scope = raw.compare(0, sizeof(kScopePrefix) - 1, kScopePrefix) == 0;
+  const bool context_record = raw.compare(0, sizeof(kContextPrefix) - 1, kContextPrefix) == 0;
+  // Passed over, before anything is copied: see the header. A record's prefix and a NUL go on to their refusals.
+  if (!scope && !context_record && raw.size() > kMaximumLineBytes && raw.find('\0') == std::string_view::npos)
+    return absl::OkStatus();
+  const std::string line(raw);
   try {
     require(
         line.size() <= kMaximumLineBytes && line.find('\0') == std::string::npos,

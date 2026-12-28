@@ -49,8 +49,8 @@ is to build for AMD as well, and the AMD launcher is retired when it does
 what that launcher does. The work on its files has begun
 ([which of the plan's units are built](gpu-backend-one-application-plan.md#what-is-built))
 and since unit 22 the
-application's four shared files build for AMD, for one manual program that
-starts nothing. The manifest of the
+application's four shared files build for AMD, for two manual programs that
+start no pipeline. The manifest of the
 pinned DeepStream sources can hold a file of the application to the pinned
 commit, and fourteen files of the NVIDIA application are now that commit's
 own files, byte for byte, under Apache-2.0. With them `hstream-cli --version`

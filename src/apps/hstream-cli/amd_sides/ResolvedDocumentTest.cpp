@@ -1,0 +1,428 @@
+// How an AMD side reads the launch's resolved document (ResolvedDocument.h), and what model preparation
+// makes of one: with contexts as the application holds them, each an HmApp whose configurator has loaded
+// the baseline and a game of this test's, handed to the preview side as the application hands them.
+// No launch is made and no GPU is asked: a context is loaded and its document written into here.
+// docs/gpu-backend-one-application-plan.md, unit 23.
+#include <unistd.h>
+
+#include <atomic>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "src/apps/hstream-cli/ApplicationPreview.h"
+#include "src/apps/hstream-cli/ModelPreparation.h"
+#include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
+
+namespace {
+namespace fs = std::filesystem;
+int failures = 0;
+int checked = 0;
+
+void Expect(bool condition, const std::string& what) {
+  ++checked;
+  if (!condition) {
+    ++failures;
+    std::cout << "FAILED: " << what << std::endl;
+  }
+}
+
+// What an application gives its preview object, with stages of this test's.
+struct Application {
+  std::map<std::string, guint64> windows;
+  std::vector<guint64> source_windows;
+  gint64 render_window = 0;
+  hm::preview::RouteOwner routes;
+  std::map<std::string, hm::application::PreviewChannel> channels;
+  hm::pipeline_internal::PreviewOverlayRuntimeState overlays;
+  gchar** game = nullptr;
+  bool rink_requested = false, rink_active = false;
+  volatile sig_atomic_t interrupted = 0, scan_interrupted = 0;
+  std::optional<guint> layers;
+  std::map<long, std::map<int, guintptr>> stage_windows;
+  std::map<long, std::vector<std::shared_ptr<HmApp>>> stage_contexts;
+  long stage = 0;
+  gboolean quit = FALSE;
+  GMainLoop* loop = nullptr;
+  std::unique_ptr<hm::pipeline::PlayerFrameScan> scan;
+  std::atomic<bool> recreation{false}, seek_blocks{false};
+  std::mutex access;
+
+  std::unique_ptr<hm::application::Preview> MakePreview() {
+    return hm::application::MakePreview({windows, source_windows,   render_window,  routes,      channels,    overlays,
+                                         game,    rink_requested,   rink_active,    interrupted, layers,      {},
+                                         {},      stage_windows,    stage_contexts, stage,       quit,        loop,
+                                         scan,    scan_interrupted, recreation,     access,      seek_blocks, nullptr,
+                                         nullptr, nullptr,          nullptr});
+  }
+};
+
+// A context whose configurator has loaded the baseline and the game `name`, as the application loads one
+// before it puts it into a stage.
+std::shared_ptr<HmApp> Context(const fs::path& games, const std::string& name) {
+  fs::create_directories(games / name / "_hockeymon");
+  auto context = std::make_shared<HmApp>(name, "", 0);
+  if (const absl::Status loaded = context->load_config(); !loaded.ok()) {
+    std::cout << "FAILED: the test's game does not load: " << loaded << std::endl;
+    std::exit(2);
+  }
+  return context;
+}
+
+// The document a context's configurator holds, as a handle this test writes through.
+YAML::Node Written(const std::shared_ptr<HmApp>& context) {
+  return context->configurator().config();
+}
+
+void TheDocument(const fs::path& games) {
+  using hm::application::amd::ResolvedDocument;
+  const std::string none = "The resolved document was asked for where no application holds one";
+  Expect(ResolvedDocument().status().message() == none, "no application: " + ResolvedDocument().status().ToString());
+  {
+    Application application;
+    const auto preview = application.MakePreview();
+    Expect(
+        ResolvedDocument().status().message() == "Stage 0 has no configured pipeline",
+        "an application that has configured nothing");
+    const auto first = Context(games, "first"), second = Context(games, "second");
+    Written(first)["test"]["which"] = "first";
+    Written(second)["test"]["which"] = "second";
+    application.stage_contexts[0].push_back(first);
+    auto document = ResolvedDocument();
+    Expect(document.ok(), "a stage of one context has a document: " + document.status().ToString());
+    Expect(
+        document.ok() && document->is(first->configurator().config()),
+        "the document is the context's own, not a copy of it");
+    Expect(
+        document.ok() && (*document)["test"]["which"].as<std::string>() == "first" &&
+            (*document)["runtime"]["amd"]["gpu_id"].IsDefined(),
+        "what the configurator resolved is read through it, the baseline's runtime.amd among it");
+    // What the application writes into its document afterwards is read too: a handle, not a snapshot.
+    Written(first)["test"]["later"] = "written after";
+    Expect((*document)["test"]["later"].as<std::string>() == "written after", "a handle on the document");
+
+    // The stage the application is on decides, and a stage it has no context for has no document.
+    application.stage_contexts[-1].push_back(second);
+    application.stage = -1;
+    document = ResolvedDocument();
+    Expect(
+        document.ok() && (*document)["test"]["which"].as<std::string>() == "second",
+        "the document of the stage the application is on");
+    application.stage = 5;
+    Expect(
+        ResolvedDocument().status().code() == absl::StatusCode::kFailedPrecondition &&
+            ResolvedDocument().status().message() == "Stage 5 has no configured pipeline",
+        "a stage without a context: " + ResolvedDocument().status().ToString());
+    application.stage_contexts[5];
+    Expect(ResolvedDocument().status().message() == "Stage 5 has no configured pipeline", "a stage with an empty list");
+
+    // An AMD stage has one pipeline: a second context in the stage is refused by name.
+    application.stage = 0;
+    application.stage_contexts[0].push_back(second);
+    Expect(
+        ResolvedDocument().status().code() == absl::StatusCode::kUnimplemented &&
+            ResolvedDocument().status().message() ==
+                "The AMD application does not yet support a stage of 2 pipelines (hm::application::amd::ResolvedDocument)",
+        "a stage of two contexts: " + ResolvedDocument().status().ToString());
+    application.stage_contexts[0].pop_back();
+    Expect(ResolvedDocument().ok(), "and of one again");
+
+    // A second preview object is the one that answers while it lives. When it goes no application answers:
+    // the object is one a process.
+    {
+      Application other;
+      other.stage_contexts[0].push_back(second);
+      const auto later = other.MakePreview();
+      document = ResolvedDocument();
+      Expect(
+          document.ok() && (*document)["test"]["which"].as<std::string>() == "second",
+          "the application made last answers");
+    }
+    Expect(ResolvedDocument().status().message() == none, "an application that is gone takes its documents with it");
+    // An earlier object that goes while a later one lives takes nothing of the later one's.
+    {
+      Application other, third;
+      auto early = other.MakePreview();
+      third.stage_contexts[0].push_back(second);
+      const auto late = third.MakePreview();
+      early.reset();
+      document = ResolvedDocument();
+      Expect(
+          document.ok() && (*document)["test"]["which"].as<std::string>() == "second",
+          "an earlier application that goes leaves the later one's document: " + document.status().ToString());
+    }
+    Expect(ResolvedDocument().status().message() == none, "and the later one takes its own with it");
+  }
+  Expect(ResolvedDocument().status().message() == none, "no application again");
+}
+
+void ModelPreparation(const fs::path& games) {
+  using hm::application::PrepareModels;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "models");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  // The pipeline of a launch that plays the stitched panorama alone: every section that runs a model off.
+  document["pipeline"] = YAML::Load(
+      "primary-gie: {enable: 0, config-file: detector.yaml}\n"
+      "secondary-gie0: {enable: 0}\n"
+      "secondary-preprocess0: {enable: 1}\n"
+      "tracker: {enable: 0, reid-enable: 1}\n"
+      "player-analytics: {pose: {enable: 0}, jersey: {enable: false}, action: {}, team: {enable: 0}}\n"
+      "hmstitcher: {enable: 1}\n");
+  YAML::Node pipeline = document["pipeline"];
+  std::vector<std::string> announced;
+  hm::application::ModelPreparation preparation;
+  preparation.announce = [&](const char* message) { announced.push_back(message); };
+  preparation.cancelled = [] { return false; };
+  const fs::path directory = games;
+
+  absl::Status status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.ok(), "a launch that runs no model is prepared: " + status.ToString());
+  Expect(
+      announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
+      "its first line begins the stage, once");
+
+  // The calls of the cases below that go through a switch's or a flag's forms.
+  size_t switches = 0;
+  const auto refused = [&](const std::string& section) {
+    return "The AMD application does not yet support preparing the models of " + section +
+        " (hm::application::PrepareModels)";
+  };
+  // Each section that runs a model, on by itself: the refusal names it.
+  const auto with = [&](const std::string& key, const YAML::Node& value, const std::string& restored) {
+    YAML::Node section = pipeline;
+    std::vector<std::string> keys;
+    for (size_t at = 0, dot; at <= key.size(); at = dot + 1) {
+      dot = key.find('.', at);
+      dot = dot == std::string::npos ? key.size() : dot;
+      keys.push_back(key.substr(at, dot - at));
+    }
+    for (size_t index = 0; index + 1 < keys.size(); ++index)
+      section.reset(section[keys[index]]);
+    section[keys.back()] = value;
+    const absl::Status result = PrepareModels(pipeline, directory, preparation);
+    if (restored == "(remove)")
+      section.remove(keys.back());
+    else
+      section[keys.back()] = YAML::Load(restored);
+    return result;
+  };
+  for (const auto& [key, value, restored, section] :
+       std::vector<std::tuple<std::string, std::string, std::string, std::string>>{
+           {"primary-gie.enable", "1", "0", "primary-gie"},
+           {"primary-gie.enable", "true", "0", "primary-gie"},
+           // A flag that is no flag does not make a launch one that runs no model.
+           {"primary-gie.enable", "maybe", "0", "primary-gie"},
+           {"secondary-gie0.enable", "1", "0", "secondary-gie0"},
+           {"player-analytics.pose.enable", "1", "0", "player-analytics.pose"},
+           {"player-analytics.jersey.enable", "true", "false", "player-analytics.jersey"},
+           {"player-analytics.action.enable", "1", "(remove)", "player-analytics.action"},
+           {"player-analytics.team.enable", "perhaps", "0", "player-analytics.team"},
+           {"tracker.enable", "1", "0", "tracker.reid-enable"}}) {
+    status = with(key, YAML::Load(value), restored);
+    Expect(
+        status.code() == absl::StatusCode::kUnimplemented && status.message() == refused(section),
+        key + ": " + value + " is refused by its section's name: " + status.ToString());
+  }
+  // A feature's switch in each of its forms: 0, a boolean that says no and a null are off; anything else
+  // is on, a switch that is no flag among it.
+  for (const auto& [value, on] : std::vector<std::pair<std::string, bool>>{
+           {"0", false},
+           {"false", false},
+           {"no", false},
+           {"~", false},
+           {"1", true},
+           {"2", true},
+           {"true", true},
+           {"yes", true},
+           {"'0 '", true},
+           {"[0]", true},
+           {"{enable: 0}", true}}) {
+    status = with("player-analytics.pose.enable", YAML::Load(value), "0");
+    Expect(
+        on ? status.message() == refused("player-analytics.pose") : status.ok(),
+        "a feature's switch that is " + value + ": " + status.ToString());
+    ++switches;
+  }
+  // An inference section's flag: a number that is not 0 or a boolean that says yes enables it, and so does
+  // a flag that is neither.
+  for (const auto& [value, enabled] : std::vector<std::pair<std::string, bool>>{
+           {"0", false},
+           {"false", false},
+           {"no", false},
+           {"2", true},
+           {"yes", true},
+           {"~", true},
+           {"[0]", true},
+           {"0.5", true}}) {
+    status = with("primary-gie.enable", YAML::Load(value), "0");
+    Expect(
+        enabled ? status.message() == refused("primary-gie") : status.ok(),
+        "an inference section's flag that is " + value + ": " + status.ToString());
+    ++switches;
+  }
+  // A section that is no map has no flag and no switch, and a key that is no text names no section: none
+  // runs a model, and none stops the preparation.
+  for (const std::string section : {"primary-gie", "secondary-gie0", "player-analytics", "tracker"}) {
+    const YAML::Node kept = YAML::Clone(pipeline[section]);
+    pipeline[section] = "text";
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a section " + section + " that is no map: " + status.ToString());
+    pipeline[section] = kept;
+    ++switches;
+  }
+  // A pipeline without the analytics, without the tracker or without one of the analytics' features has
+  // none of their models.
+  for (const std::string section : {"player-analytics", "tracker"}) {
+    const YAML::Node kept = YAML::Clone(pipeline[section]);
+    Expect(pipeline.remove(section), "the section " + section + " is taken out");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a pipeline without " + section + ": " + status.ToString());
+    pipeline[section] = kept;
+    ++switches;
+  }
+  {
+    const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
+    Expect(pipeline["player-analytics"].remove("pose"), "a feature is taken out");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "the analytics without one of its features: " + status.ToString());
+    pipeline["player-analytics"]["pose"] = kept;
+    ++switches;
+  }
+  {
+    const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
+    pipeline["player-analytics"]["pose"] = "on";
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a feature that is no map has no switch: " + status.ToString());
+    pipeline["player-analytics"]["pose"] = kept;
+    const YAML::Node key = YAML::Load("[primary-gie, more]");
+    pipeline[key] = YAML::Load("{enable: 1}");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "a key that is no text names no section: " + status.ToString());
+    Expect(pipeline.remove(key), "the key is taken out again");
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline is as it was: " + status.ToString());
+    switches += 3;
+  }
+  // An inference section without a flag is enabled, as the application's readers take it.
+  pipeline["primary-gie"].remove("enable");
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.message() == refused("primary-gie"), "a detector's section without a flag: " + status.ToString());
+  pipeline["primary-gie"]["enable"] = 0;
+  // The first section that runs a model is the one named.
+  pipeline["primary-gie"]["enable"] = 1;
+  pipeline["player-analytics"]["team"]["enable"] = 1;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.message() == refused("primary-gie"), "the detector before the analytics: " + status.ToString());
+  pipeline["primary-gie"]["enable"] = 0;
+  pipeline["player-analytics"]["team"]["enable"] = 0;
+  // The tracker's appearance model is a model only where the tracker runs and the launch tracks for itself.
+  pipeline["tracker"]["enable"] = 1;
+  pipeline["tracker"]["reid-enable"] = 0;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.ok(), "a tracker without its appearance model runs none: " + status.ToString());
+  pipeline["tracker"]["reid-enable"] = 1;
+  preparation.recorded_tracks = true;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.ok(), "a launch that replays recorded tracks prepares no appearance model: " + status.ToString());
+  preparation.recorded_tracks = false;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.message() == refused("tracker.reid-enable"), "and one that tracks does: " + status.ToString());
+  pipeline["tracker"]["enable"] = 0;
+
+  // A pipeline that is not the stage's document's is another launch's: nothing is decided from it.
+  status = PrepareModels(YAML::Clone(pipeline), directory, preparation);
+  Expect(
+      status.code() == absl::StatusCode::kInternal &&
+          status.message() == "Model preparation was handed a pipeline that is not its stage's resolved document's",
+      "a copy of the pipeline: " + status.ToString());
+  status = PrepareModels(YAML::Node(), directory, preparation);
+  Expect(status.code() == absl::StatusCode::kInternal, "no pipeline: " + status.ToString());
+
+  // A pipeline that is no map has no section at all.
+  {
+    const YAML::Node kept = YAML::Clone(pipeline);
+    document["pipeline"] = "nothing";
+    status = PrepareModels(document["pipeline"], directory, preparation);
+    Expect(status.ok(), "a pipeline that is no map: " + status.ToString());
+    document["pipeline"] = kept;
+    pipeline.reset(document["pipeline"]);
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline put back: " + status.ToString());
+    switches += 2;
+  }
+  // A document without a pipeline has none that a caller could hand over.
+  {
+    const YAML::Node kept = YAML::Clone(pipeline);
+    Expect(document.remove("pipeline"), "the document's pipeline is taken out");
+    status = PrepareModels(kept, directory, preparation);
+    Expect(
+        status.code() == absl::StatusCode::kInternal &&
+            status.message() == "Model preparation was handed a pipeline that is not its stage's resolved document's",
+        "a document without a pipeline: " + status.ToString());
+    document["pipeline"] = kept;
+    pipeline.reset(document["pipeline"]);
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok(), "and the pipeline put back again: " + status.ToString());
+    switches += 2;
+  }
+
+  // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
+  // policy and the tracker's tuning, with the errors of their resolver.
+  YAML::Node amd = document["runtime"]["amd"];
+  const YAML::Node device = YAML::Clone(amd["gpu_id"]);
+  amd["gpu_id"] = "the first";
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      !status.ok() && status.code() != absl::StatusCode::kUnimplemented && status.code() != absl::StatusCode::kInternal,
+      "a device that is no number stops model preparation: " + status.ToString());
+  amd["gpu_id"] = device;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.ok(), "and the baseline's own resolves: " + status.ToString());
+  document["runtime"].remove("amd");
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      !status.ok() && status.code() != absl::StatusCode::kUnimplemented, "no runtime.amd at all: " + status.ToString());
+  Expect(
+      announced.size() == 20 + switches,
+      "every call said its first line: " + std::to_string(announced.size()) + " of " + std::to_string(20 + switches));
+
+  // No application, no preparation: the first line is still said.
+  announced.clear();
+}
+} // namespace
+
+int main() {
+  const char* const scratch = std::getenv("TEST_TMPDIR");
+  const fs::path root =
+      fs::path(scratch && *scratch ? scratch : "/tmp") / ("amd-resolved-document-" + std::to_string(getpid()));
+  const fs::path games = root / "games", home = root / "home";
+  fs::create_directories(games);
+  fs::create_directories(home);
+  fs::create_directories(root / "tmp");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", (home / "config").c_str(), 1);
+  setenv("XDG_STATE_HOME", (home / "state").c_str(), 1);
+  setenv("XDG_CACHE_HOME", (home / "cache").c_str(), 1);
+  setenv("TMPDIR", (root / "tmp").c_str(), 1);
+  setenv("HM_GAME_DIR", games.c_str(), 1);
+  // A managed reader makes no first-run preferences in the home.
+  setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+  TheDocument(games);
+  ModelPreparation(games);
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures == 0 ? 0 : 1;
+}

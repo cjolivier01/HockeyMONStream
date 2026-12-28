@@ -1,10 +1,12 @@
 // The names of the backend's elements, the detector's and the tracker's bins and the player scan's graph
 // for AMD, in the one application (FactoryTable.h, deepstream_primary_gie.h, deepstream_tracker.h,
-// DeepStreamPlayerFrameScan.h). No graph is built yet, so no element is named: a name that is asked for
-// is refused, and what is handed back is a name no factory has.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+// DeepStreamPlayerFrameScan.h). No graph is built yet, so no element of one is named: such a name is
+// refused where it is asked for, and what is handed back is a name no factory has. One name is asked
+// while a launch is configured and is answered: the converter of a launch whose configuration names none.
+// docs/gpu-backend-one-application-plan.md, units 22 and 23.
 #include "src/apps/apps-common/FactoryTable.h"
 
+#include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -33,8 +35,8 @@ const char* SinkWithItsOwnWindow() {
 }
 
 const char* DefaultVideoConverter() {
-  SayUnsupported("hm::factories::DefaultVideoConverter", "naming its video converter");
-  return "";
+  // The converter the AMD graphs are made with.
+  return hm::deepstream::kDsxVideoConvertElement;
 }
 
 const char* PlayerAnalytics() {
