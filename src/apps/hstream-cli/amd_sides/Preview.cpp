@@ -83,6 +83,8 @@ bool capture_presented_frame(
   if (error)
     *error = hm::application::amd::UnsupportedText(
         "hm::gpu_preview::capture_presented_frame", "capturing a presented frame");
+  else
+    SayUnsupported("hm::gpu_preview::capture_presented_frame", "capturing a presented frame");
   return false;
 }
 

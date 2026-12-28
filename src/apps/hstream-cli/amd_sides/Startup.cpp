@@ -5,7 +5,6 @@
 // docs/gpu-backend-one-application-plan.md, unit 22.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
-#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -33,13 +32,11 @@ bool AsksAQuestion(int argc, char* argv[]) {
 }
 
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.
-std::string time_limit_text;
 uint64_t time_limit_ns = 0;
 
 gboolean TakeTimeLimit(const gchar*, const gchar* value, gpointer, GError** error) {
   try {
-    const std::string text = value ? value : "";
-    const uint64_t time = hm::hhmmss_to_nanoseconds(text);
+    const uint64_t time = hm::hhmmss_to_nanoseconds(value);
     if (time == 0 || time > static_cast<uint64_t>(INT64_MAX)) {
       g_set_error_literal(
           error,
@@ -48,8 +45,7 @@ gboolean TakeTimeLimit(const gchar*, const gchar* value, gpointer, GError** erro
           time == 0 ? "Time limit must be positive" : "Time exceeds the signed video clock");
       return FALSE;
     }
-    time_limit_text = text;
-    time_limit_ns = hm::hhmmss_to_nearest_nanoseconds(text);
+    time_limit_ns = hm::hhmmss_to_nearest_nanoseconds(value);
     return TRUE;
   } catch (const std::exception& problem) {
     g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE, "Invalid --time-limit: %s", problem.what());
@@ -74,7 +70,6 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
 }
 
 GOptionEntry hm::application::TimeLimitOption() {
-  time_limit_text.clear();
   time_limit_ns = 0;
   return {
       "time-limit",

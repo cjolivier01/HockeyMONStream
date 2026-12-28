@@ -14,6 +14,5 @@ absl::Status Unsupported(const char* function, const char* what) {
 void SayUnsupported(const char* function, const char* what) {
   const std::string line = UnsupportedText(function, what) + "\n";
   std::fputs(line.c_str(), stderr);
-  std::fflush(stderr);
 }
 } // namespace hm::application::amd

@@ -1,8 +1,8 @@
 // The sinks and the audio for AMD, in the one application (deepstream_sinks.h, deepstream_dsfieldmask.h,
-// EncoderDimensions.h). Three settings of a launch are kept for the sinks' side that will read them, as
-// NVIDIA's side keeps them; every launch gives two of them before it answers `--version`. A window given
-// for the render sink changes nothing here: AMD has one sink for a window. Everything else is refused by
-// name: no sink bin, no audio branch and no mask bin is made yet.
+// EncoderDimensions.h). Every launch gives the render sink its video and its window before it answers
+// `--version`, so neither is refused, and neither changes anything here: no sink is made yet, and AMD has
+// one sink for a window. Paced playback is kept, because the seam reads it back. Everything else is
+// refused by name: no sink bin, no audio branch and no mask bin is made yet.
 // docs/gpu-backend-one-application-plan.md, unit 22.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
@@ -15,13 +15,10 @@
 using hm::application::amd::SayUnsupported;
 
 namespace {
-std::atomic<LocalRenderVideo> local_render_video{LocalRenderVideo::kConfigured};
 std::atomic<bool> realtime_render_playback{false};
 } // namespace
 
-void set_local_render_video(LocalRenderVideo mode) {
-  local_render_video = mode;
-}
+void set_local_render_video(LocalRenderVideo) {}
 
 void set_render_playback_realtime(gboolean enabled, gboolean preparing_calibration) {
   realtime_render_playback = enabled && !preparing_calibration;
