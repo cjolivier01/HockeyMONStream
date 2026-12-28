@@ -3971,6 +3971,8 @@ namespace {
 
 absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginProject::Options& options) {
   const auto& cancelled = options.is_cancelled;
+  PanoramaCropMargins margins;
+  HM_ASSIGN_OR_RETURN(margins, LoadPanoramaCropMargins(staging.parent_path()));
   const auto project = HuginProject::ReadProject(staging / "autooptimiser_out.pto");
   if (!project.ok())
     return project.status();
@@ -4033,7 +4035,7 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
       return absl::InternalError("Cannot retain the reviewed panorama ice mask");
     HM_RETURN_IF_ERROR(fsync_stitch_path(path));
   }
-  const auto bounds = PanoramaCropBounds(content, preview.size(), canvas);
+  const auto bounds = PanoramaCropBounds(content, preview.size(), canvas, margins);
   if (bounds == std::array<int, 4>{0, canvas.width, 0, canvas.height})
     return absl::OkStatus();
   const std::string crop = std::to_string(bounds[0]) + "," + std::to_string(bounds[1]) + "," +

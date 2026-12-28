@@ -19,9 +19,12 @@ button and its Tools menu entry are disabled, and the tooltip says what to do fi
 calibration before adjusting its geometry.", for a game that was never calibrated or was cleaned and while a saved
 change waits for its calibration alike. The browser's button follows the same rule.
 
-- **Auto — keep ice and scoreboard** encloses the complete ice mask and a confident scoreboard detection, with
-  about 100 panorama pixels of padding on each side. It also uses compatible painted masks and saved scoreboard
-  selections. If one region is missing, Auto uses the other. If both are missing, Auto keeps the full canvas.
+- **Auto — keep ice and scoreboard** includes both the ice mask and scoreboard. On each side it adds 10% of
+  the full panorama width beyond whichever extends farther. The top sits 10% of the full panorama height
+  above the scoreboard, or above the ice if there is no scoreboard. Auto keeps any ice above that line.
+  The bottom ends at the lower edge of the ice or scoreboard with no padding. All edges stay within the canvas.
+  Auto uses compatible painted masks and saved scoreboard selections. If neither region is available, Auto
+  keeps the full canvas.
 - **Full canvas — no cropping** removes all cropping, including any saved manual trim.
 - **Manual** lets you drag the rectangle's edges or corners, move it by dragging inside, or enter the percentage
   trimmed from each side. When selected, Manual starts with the rectangle currently shown by Auto or Full canvas.
@@ -32,6 +35,20 @@ In **Frame the rink**, scroll over the preview to zoom at the pointer. Shift-dra
 including inside a manual crop. **Fit Image** returns to the full canvas. **Show rink mask** highlights
 the ice used by Auto in green when a mask is available. These inspection controls work in all three modes
 and leave the crop percentages unchanged.
+
+To change the margins, override either fraction in the user defaults or the game's `_hockeymon/config.yaml`.
+The game takes precedence for each value. The shipped settings in `configs/baseline.yaml` are
+
+```yaml
+stitching:
+  auto_crop_horizontal_margin_fraction: 0.10
+  auto_crop_vertical_margin_fraction: 0.10
+```
+
+Each fraction must be between 0 and 1 inclusive. Zero removes padding on that axis. On a 4000 × 2000
+panorama, the defaults add 400 pixels on each side and 200 above, where space permits. Auto rounds
+each margin to the nearest pixel. Changes apply to the next Auto estimate, calibration or reframe. Existing
+maps stay in place until you regenerate the view. Full canvas and Manual ignore these settings.
 
 If Auto cuts off too much horizontally, switch to Manual and select Keep full width. Adjust the top and bottom
 to taste. Manual starts from the estimated Auto rectangle currently on screen, including when Auto was selected only

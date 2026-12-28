@@ -164,16 +164,19 @@ and the name: a link elsewhere in private state, one in a `camN` folder that no 
 place that another producer registered as its input, and a recording reached through a linked role or `camN`
 folder that a configuration names. A calibration sidecar linked out of the game is refused the same way, as a
 `calibration asset`. Two cases answer otherwise: an import that ends at something other than a video `resolves
-to an unsupported file`, and one whose recording is gone `is missing`. A `camN` folder that is itself a link is
-no camera folder to Auto discovery, as before: nothing in it is searched, and the game is refused, for want of
-`at least two camera videos`, only when fewer than two remain in its other folders. An inventory that cannot be
-read refuses the game in the reader's own words, `Invalid game manifest` for a malformed one and `Unsupported
-game manifest` for an empty file or another schema; it is never taken for one that lists nothing. A candidate's
+to an unsupported file`, and an import under an explicit role whose recording is gone `is missing`. Under Auto a
+link whose recording is gone is no camera video to discovery and is passed over. A `camN` folder that is itself
+a link is no camera folder to Auto discovery, as before: nothing in it is searched. In both cases the game is
+refused, for want of `at least two camera videos`, only when fewer than two remain. An inventory that cannot be
+read refuses the game in the reader's own words, `Invalid game manifest` for a malformed one and for a document
+without `schema_version` or `layout`, and `Unsupported game manifest` for an empty file or another schema; it is
+never taken for one that lists nothing. A candidate's
 own links to its source's recordings are registered by the experiment and are not imports either, so a candidate
 is still no source for `CreateStitchingExperimentWorkspace`; copies of a candidate go through the workspace
 clone, as before.
 `stitching_experiment_backend_test` holds each of those cases with the words of its refusal (of the inventories
-that cannot be read, the malformed one; of the linked `camN` folders, the game left with one camera video), and
+that cannot be read, the malformed one; of the linked `camN` folders and of the Auto link whose recording is
+gone, the game left with one camera video), and
 `stitching_experiment_dialog_test`
 (`HSTREAM_TEST_IMPORTED_RECORDINGS_ONLY=1` for that part alone) adds a candidate of imported recordings through
 the dialog. With `HSTREAM_TEST_SCREENSHOT_DIR` naming an existing private directory it keeps the dialog as Add

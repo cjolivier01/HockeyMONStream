@@ -947,6 +947,52 @@ int main(int argc, char** argv) {
         "recorded-only drawings retain players without recomputing policy diagnostics");
     DsPlayTrackerRuntimeTuning recorded_tuning;
     check(!(*recorded)->RunTrial("unavailable", recorded_tuning).ok(), "recorded-only sessions cannot create trials");
+    {
+      // A recorded play target may be an empty box. Where a step of the fast box's resize would take one edge past
+      // the other the engine leaves it on that edge, with no width where its width has no minimum, and the
+      // recording holds it so: a whole game's recording had two such frames, and no passage through them could
+      // be opened. The replay shows the box as it was recorded, without a width or without a height. A play
+      // target whose width is negative, and a Program frame of no height, are still no recording.
+      const auto& frames = (*recorded)->original();
+      const size_t middle = frames.size() / 2;
+      check(frames.at(middle).fast.has_value(), "the recording has a play target in the middle of the passage");
+      const auto changed = [&](const std::string& change) {
+        const fs::path copy = fs::path(recorded_options.manifest_path).replace_extension(".empty-target.db");
+        fs::copy_file(recorded_options.manifest_path, copy, fs::copy_options::overwrite_existing);
+        {
+          hm::recording::Database db(copy.string(), true);
+          db.Exec("UPDATE cameras SET " + change + " AND sample_id=" + std::to_string(frames.at(middle).sample_id));
+        }
+        auto options = recorded_options;
+        options.manifest_path = copy.string();
+        return ReplaySession::Prepare(options);
+      };
+      for (const bool across : {true, false}) {
+        const auto empty = changed(std::string("") + (across ? "width" : "height") + "=0 WHERE role='fast'");
+        check(empty.ok(), empty.status().ToString());
+        const auto& original = *frames.at(middle).fast;
+        const auto& read = *(*empty)->original().at(middle).fast;
+        check(
+            read.left == original.left && read.top == original.top &&
+                (across ? read.right == read.left && read.bottom == original.bottom
+                        : read.bottom == read.top && read.right == original.right),
+            across ? "a play target of no width is read as it was recorded"
+                   : "a play target of no height is read as it was recorded");
+        for (size_t i = 0; i < frames.size(); ++i)
+          if (i != middle)
+            check(
+                same_frames({(*empty)->original().at(i)}, {frames.at(i)}),
+                "the frames around an empty play target are read as before");
+      }
+      const auto reversed = changed("width=-1 WHERE role='fast'");
+      check(
+          !reversed.ok() && reversed.status().message().find("reversed play target") != std::string::npos,
+          "a play target turned inside out is no recording");
+      const auto flat = changed("height=0 WHERE role='program'");
+      check(
+          !flat.ok() && flat.status().message().find("empty rectangle") != std::string::npos,
+          "a Program frame of no height is no recording");
+    }
     database_options.start_seconds = 24;
     database_options.duration_seconds = 2;
     check(!ReplaySession::Prepare(database_options).ok(), "database rejects reset-crossing ranges");

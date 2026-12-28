@@ -112,6 +112,12 @@ if "--enable-sinks=FAKE" not in arguments:
     wrong.append("the run writes an output")
 if os.environ.get("HM_NO_SCOREBOARD") != "1":
     wrong.append("the scoreboard selector may open")
+# The run's working output: the work directory's own `output`, beside its games, never the owner's.
+output, games = Path(os.environ.get("HM_OUTPUT_WORK_DIR") or "/"), Path(os.environ["HM_GAME_DIR"])
+if not output.is_dir() or output != games.parent / "output":
+    wrong.append("the run's working output is not a directory of its own under the work directory")
+if "--options=rink.scoreboard.readings.record=false" not in arguments:
+    wrong.append("the run keeps a scoreboard timeline")
 if int(start[1]) > 59 or int(start[2]) > 59:
     wrong.append("the start is no time of day")
 if wrong:
@@ -1051,8 +1057,8 @@ def comparing(scratch, boards):
 
 
 def private_copy(scratch):
-    """The private copy of a game: recordings linked, in camera directories too, the game's outputs
-    and its owner's claim left out, its saved state copied with its times."""
+    """The private copy of a game: recordings linked, in camera directories too, the game's outputs,
+    their pins beside the state and its owner's claim left out, its saved state copied with its times."""
     import program_window
 
     game = scratch / "games/g1"
@@ -1065,6 +1071,7 @@ def private_copy(scratch):
         "_hockeymon/mapping_0000.tif",
         "_hockeymon/game-operation.yaml",
         "_hockeymon/hstream-job-1.yaml",
+        "_hockeymon/g1-program_output-with-audio-1.mp4.hstream-pin",
         "_hockeymon/hstream-runtime/state",
         "_hockeymon/workflows/run/state",
         "_hockeymon/stitching-experiments/store",
@@ -1136,12 +1143,20 @@ def program_runs(scratch, game):
             option=[],
             wall_limit=wall,
         )
-        failure = None
+        failure, reported = None, []
+        hook, sys.unraisablehook = sys.unraisablehook, reported.append
         with contextlib.redirect_stdout(said):
             try:
                 status = program_window.run(arguments)
             except OSError as exc:
                 status, failure = None, exc
+            finally:
+                sys.unraisablehook = hook
+        check(
+            not reported,
+            f"the run {tag} left the interpreter an error to report when it freed the run's pipes: "
+            f"{[repr(entry.exc_value) for entry in reported]}",
+        )
         log = scratch / f"stand-in-{tag}.log"
         log = log.read_text() if log.is_file() else "(the stand-in wrote no log: it did not get as far)"
         saved = sorted(path.name for path in (work / "runs" / tag / "boards").glob("*.png")) if boards else []

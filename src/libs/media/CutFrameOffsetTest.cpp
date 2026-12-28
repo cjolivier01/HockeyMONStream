@@ -3,6 +3,7 @@
 // lower, and the places where a plan made from that is another plan.
 #include "hstream/src/libs/media/CutFrameOffset.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -100,6 +101,10 @@ void TestTheStatement() {
   Expect(third && SameBits(third->frames, 0.3) && third->millionth, "5,004,999 ns are the double 0.3 again");
   // What is refused.
   Expect(!CutFrameOffset(1, 0, 1) && !CutFrameOffset(1, 30, 0) && !CutFrameOffset(1, -30, 1), "a cut at no rate");
+  // A rate below nought is refused for itself. No frames would else cut to no nanoseconds, and frames below
+  // nought to a time.
+  Expect(!CutFrameOffset(0, -30, 1) && !CutFrameOffset(-1, -30, 1), "a cut at a rate below nought");
+  Expect(!CutFrameOffset(0, 30, -1) && !CutFrameOffset(-1, 30, -1), "a cut at a rate whose seconds are below nought");
   Expect(!CutFrameOffset(-0.5, 30, 1), "a cut of an offset below zero");
   Expect(!CutFrameOffset(std::nan(""), 30, 1) && !CutFrameOffset(INFINITY, 30, 1), "a cut of no number");
   Expect(!CutFrameOffset(1e30, 30, 1), "a cut past the clock");
@@ -306,6 +311,63 @@ void TestPastADouble() {
   }
   Expect(
       none >= 990, "only " + std::to_string(none) + " of a thousand nanoseconds past a double's step have no frames");
+  // Past 2^53 millionths a double does not hold each multiple of a millionth, and frames that come back are
+  // named a least value whatever they are. 9.1 billion frames at 25 a second are 364,000,000,000,000,000 ns
+  // exactly: they come back as themselves, and as no multiple of a millionth.
+  constexpr uint64_t kLarge = UINT64_C(364000000000000000);
+  Expect(hm::media::CutFrameOffset(9.1e9, 25, 1) == kLarge, "9.1 billion frames at 25 a second cut exactly");
+  const auto large = hm::media::FramesOfCutOffset(kLarge, 25, 1);
+  Expect(
+      large && SameBits(large->frames, 9.1e9) && !large->millionth,
+      "frames past 2^53 millionths come back as a least value");
+}
+
+// Where a nanosecond holds only a few doubles the search has little room to move in. Every nanosecond of a
+// stretch there comes back as the least double that cuts to it, or as the multiple of a millionth it holds,
+// and as nothing where no double cuts to it. The doubles are walked one by one beside the search.
+void TestAFewDoublesInANanosecond() {
+  // From 2^25 frames on a double's step is 7 billionths of a frame, from 2^26 on 15 and from 2^27 on 30; a
+  // nanosecond is 25 to 120.
+  int widths[6] = {};
+  for (const double from : {33554432.0, 67108864.0, 134217728.0}) {
+    for (const Rate rate : kRates) {
+      double walked = from;
+      const uint64_t first = Cut(walked, rate);
+      while (Cut(walked, rate) == first)
+        walked = std::nextafter(walked, INFINITY);
+      constexpr int kNanoseconds = 20000;
+      int other = 0, missing = 0, invented = 0;
+      for (uint64_t ns = first + 1; ns <= first + kNanoseconds; ++ns) {
+        // The walk stands at the first double past the nanosecond before: this one's least, where it has one.
+        const double least = walked;
+        int doubles = 0;
+        for (; Cut(walked, rate) == ns; walked = std::nextafter(walked, INFINITY))
+          ++doubles;
+        ++widths[std::min(doubles, 5)];
+        const auto back = hm::media::FramesOfCutOffset(ns, rate.n, rate.d);
+        if (doubles == 0) {
+          invented += back.has_value();
+        } else if (!back) {
+          ++missing;
+        } else if (back->millionth) {
+          const double multiple = std::round(back->frames * 1e6) / 1e6;
+          other += Cut(back->frames, rate) != ns || !SameBits(multiple, back->frames);
+        } else {
+          other += !SameBits(back->frames, least);
+        }
+      }
+      const std::string where = Name(rate) + " from " + std::to_string(static_cast<long long>(from)) + " frames: ";
+      Expect(missing == 0, where + std::to_string(missing) + " nanoseconds that hold a double came back as nothing");
+      Expect(invented == 0, where + std::to_string(invented) + " nanoseconds that hold no double came back as frames");
+      Expect(other == 0, where + std::to_string(other) + " nanoseconds came back as another value than their least");
+    }
+  }
+  // The stretches hold what they are walked for.
+  Expect(
+      widths[0] > 0 && widths[1] > 0 && widths[2] > 0 && widths[3] > 0 && widths[4] > 0,
+      "the stretches hold nanoseconds of no double and of one, two, three and four: " + std::to_string(widths[0]) +
+          ", " + std::to_string(widths[1]) + ", " + std::to_string(widths[2]) + ", " + std::to_string(widths[3]) +
+          ", " + std::to_string(widths[4]));
 }
 } // namespace
 
@@ -317,6 +379,7 @@ int main() {
   TestOtherOffsets();
   TestWhereAPlanDiffers();
   TestPastADouble();
+  TestAFewDoublesInANanosecond();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

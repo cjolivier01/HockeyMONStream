@@ -443,12 +443,22 @@ ProjectionCropDialog::ProjectionCropDialog(
   layout->addWidget(instructions);
   mode_ = new QComboBox();
   mode_->setObjectName("projectionCropMode");
+  // No label stands beside the selector: its name is for assistive technology,
+  // which it reaches through the label of no size below.
+  mode_->setAccessibleName("Crop mode");
   mode_->addItem("Auto — keep ice and scoreboard", "auto");
   mode_->addItem("Full canvas — no cropping", "full");
   mode_->addItem("Manual", "manual");
   mode_->setCurrentIndex(initial_.auto_crop ? 0 : initial_.crop == kFullCrop ? 1 : 2);
   displayed_mode_ = mode_->currentData().toString();
   layout->addWidget(mode_);
+  // Qt on Linux gives assistive technology a combo box's current text as its
+  // name and takes its label from a sibling QLabel whose buddy it is. This
+  // one has no size and is in no layout: the selector still stands alone.
+  auto* mode_name = new QLabel(mode_->accessibleName(), this);
+  mode_name->setObjectName("projectionCropModeName");
+  mode_name->setBuddy(mode_);
+  mode_name->setFixedSize(0, 0);
   blend_preview_ = new QCheckBox("Blend preview seams (slower)");
   blend_preview_->setObjectName("projectionCropBlendPreview");
   blend_preview_->setChecked(false);
@@ -979,8 +989,13 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
 void ProjectionCropDialog::startEstimate() {
   setStatus("Finding ice and scoreboard for Auto Crop…");
   const auto directory = std::filesystem::path(temporary_.path().toStdString()) / "_hockeymon";
-  const auto game =
-      in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
+  auto game = std::filesystem::path(game_directory_.toStdString());
+  if (in_progress_calibration_) {
+    // The window validated the staging directory under the game's _hockeymon.
+    // The solve owns the artifacts, but its YAML margins apply to this preview too.
+    const auto state = game.parent_path();
+    game = state.filename() == "_hockeymon" ? state.parent_path() : std::filesystem::path{};
+  }
   const Estimate estimate = estimateOverride() ? estimateOverride() : Estimate(readProjectionCropPreview);
   // The thread shares only its flags with the dialog. It reads the two preview
   // files in the dialog's temporary directory before it first asks whether it

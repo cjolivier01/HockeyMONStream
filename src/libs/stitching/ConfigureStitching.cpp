@@ -7168,6 +7168,9 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const auto image = cv::imread(preview.string(), cv::IMREAD_COLOR);
     if (image.empty() || std::max(image.cols, image.rows) > 1600)
       return absl::InvalidArgumentError("Panorama crop preview is unavailable");
+    PanoramaCropMargins margins;
+    HM_ASSIGN_OR_RETURN(
+        margins, LoadPanoramaCropMargins(game.empty() ? fs::path{} : hm::game_storage::StateDirectory(game)));
     const auto evidence =
         game.empty() ? PanoramaCropEvidence{} : read_saved_panorama_crop_evidence(game, pto, image.size());
     // Nothing above this line consults `cancelled`, and nothing below it reads the
@@ -7177,7 +7180,7 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     if (ice_mask)
       *ice_mask = content.ice;
     const cv::Size canvas(size.first, size.second);
-    return NormalizedPanoramaCrop(PanoramaCropBounds(content, image.size(), canvas), canvas);
+    return NormalizedPanoramaCrop(PanoramaCropBounds(content, image.size(), canvas, margins), canvas);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Could not estimate panorama crop: ") + error.what());
   }

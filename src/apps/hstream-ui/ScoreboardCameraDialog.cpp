@@ -53,6 +53,7 @@ ScoreboardCameraDialog::ScoreboardCameraDialog(const YAML::Node& camera, const Q
   form->addRow("Recordings:", file_row);
   uri_ = new QLineEdit(camera_["uri"].IsNull() ? QString() : QString::fromStdString(camera_["uri"].as<std::string>()));
   uri_->setObjectName("scoreboardCameraUri");
+  uri_->setPlaceholderText("rtsp://camera/stream");
   form->addRow("Live address:", uri_);
   codec_ = new QComboBox;
   codec_->setObjectName("scoreboardCameraCodec");
