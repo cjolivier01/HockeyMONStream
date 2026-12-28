@@ -184,6 +184,19 @@ int main(int argc, char** argv) {
     ok &= expect(
         absl::IsFailedPrecondition(unheld.status()) && said(unheld, no_map),
         "With the admission free, the check of a game without a map says that no map is saved");
+    // Only a lock that somebody else holds is asked for again. With the admission free this game's answer is
+    // that no map is saved, and it is returned at once: the caller is never asked whether it was cancelled,
+    // which the load asks after an answer it would ask again for (and while it prepares a map, which this game
+    // has not). The callback answers yes, so a load that asked again for this answer still ends at once, and no
+    // clock is waited on.
+    int asked_again = 0;
+    const auto at_once = rink::LoadPlaybackRinkMapWhenFree(game, std::chrono::seconds(60), [&] {
+      ++asked_again;
+      return true;
+    });
+    ok &= expect(
+        asked_again == 0 && absl::IsFailedPrecondition(at_once.status()) && said(at_once, no_map),
+        "An answer that is no held lock must be returned at once and never asked for again");
     {
       // Released within the bound. The admission is let go at the first refusal, which the load reports by
       // asking whether it was cancelled, so the first ask is refused whatever this computer's speed, and a
