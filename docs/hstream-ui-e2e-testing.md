@@ -1072,6 +1072,27 @@ even while its PTS and left side advance. This is decoder state, not stitching
 or selection of another camera. AMD retains its VA seek path; the browser uses
 its own media decoder. No CPU video transfer is added to playback.
 
+The restart releases the renderer first (`SourceCameraDecoderRestart.h`). The
+probe stops the first seek's pictures, so where little of a chapter is left the
+demuxer reaches its end at once, and the end of stream goes through the idle
+decoder into the renderer. In a PAUSED graph it stands there until PLAYING or a
+flush, and the thread that brought it holds the stream lock of the decoder's
+sink pad meanwhile. A decoder set to NULL at that moment waited for that lock
+for good, in the window's own thread: the window stopped answering. A
+flush-start to the renderer's sink pad sends away what stands in it, and nothing
+waits there again until the second seek's flush-stop. The Jetson step ahead of
+the first seek releases the renderer in the same way.
+
+`source_camera_decoder_restart_test` holds this without a GPU. It builds the
+video branch from core elements, sends an end of stream, and then a frame, into
+the paused renderer, shows that the decoder alone does not leave PAUSED while
+either stands there, and that the restart returns, leaves the renderer flushing
+and lets the next seek's frame preroll:
+
+```sh
+bazelisk test --config=opt --cpu=k8 //src/apps/hstream-ui:source_camera_decoder_restart_test
+```
+
 `source_camera_seek_pixels_test` compares eight vertical strips of the actual
 640×360 X11 preview against a software-decoded reference after repeated paused
 seeks, chapter replacement and retained-frame redraw. Smooth reference regions
