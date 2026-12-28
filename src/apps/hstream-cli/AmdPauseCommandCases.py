@@ -58,8 +58,8 @@ def lifecycle():
 
 CASES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_four", "pause_twice",
          "pause_before_first",
-         "pause_at_end", "key_pause", "controls", "tone_typed", "tone_command", "progress_records",
-         "progress_screen"]
+         "pause_at_end", "key_pause", "controls", "tone_typed", "tone_command", "drawing_command",
+         "progress_records", "progress_screen"]
 
 # How long a case waits where it waits: `quiet` is how long a paused run is watched for a pair it must not
 # report; `long_stop` how long the process stands still in `pause_long`, which is longer than the baseline's
@@ -79,10 +79,18 @@ PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, acknowledge=5.
 #   at_launch     whether a command that is in the input when the run is launched is taken before the first
 #                 pair: the launcher serves its commands before it reads a pair; the application reads its
 #                 input once its graph plays, by when pairs can have come
+#   settles       whether a pause is acknowledged once every pair the cameras gave has come out, as the
+#                 launcher's is, or at once, with the pairs under way left in the graph, as the
+#                 application's: they wait behind a paused output, and where Program's picture has no output
+#                 they come out after the acknowledgment, and then none
 #   key           what the key `p` gets: the launcher has no keys but `q`
 #   typed_tone    the typed tone transaction, which the launcher does not have
 #   notice        what `--progress-ui` says where stderr is no terminal
-#   panel         the names the progress screen's graph panel draws
+#   screen        how long the run on a terminal is, in seconds of the recording: the launcher's screen is
+#                 fed a pair at a time; the application's has its rows from its first playback interval on,
+#                 five seconds into the run, so its run is longer than one at the pace cameras are read at
+#   panel         names only the progress screen's graph panel draws: the launcher's live elements, the
+#                 application's configured stages
 #   records       a playback record a pair, with the launcher's fields; the application prints one an interval,
 #                 as a desktop's child, with the topology's generation after them
 PRECISION = re.compile(
@@ -94,17 +102,17 @@ ANSWERS = {
         no_property="runtime command failed: hmstitcher0 nothing",
         out_of_range="runtime command failed: hmstitcher0 exposure",
         corners="runtime command failed: playcropper0 scoreboard-perspective-polygon",
-        cropper_tone=0.4, at_launch=True, key=REFUSED_COMMAND, typed_tone=False,
-        notice="--progress-ui could not take the terminal",
+        cropper_tone=0.4, at_launch=True, settles=True, key=REFUSED_COMMAND, typed_tone=False,
+        notice="--progress-ui could not take the terminal", screen="0.5",
         panel=("hmstitcher0", "dsplaytracker0", "playcropper0"), records="pair"),
     "one": dict(
         precision=lambda line: PRECISION.match(line.rstrip("\n")),
         no_property="runtime command failed: property is not live-mutable here: hmstitcher0.nothing\n",
         out_of_range="runtime command failed: value out of range for hmstitcher0.exposure=9\n",
         corners="runtime property playcropper0 scoreboard-perspective-polygon=1,1,9,1,9,5,1,5\n",
-        cropper_tone=0.2, at_launch=False, key=None, typed_tone=True,
-        notice="--progress-ui requested, but stderr is not an interactive terminal",
-        panel=(), records="interval"),
+        cropper_tone=0.2, at_launch=False, settles=False, key=None, typed_tone=True,
+        notice="--progress-ui requested, but stderr is not an interactive terminal", screen="12",
+        panel=("streammux", "sink0:FAKE"), records="interval"),
 }
 
 
@@ -244,6 +252,15 @@ def resumed(generation):
     return "HSTREAM_PROCESS_PAUSE status=resumed generation=%d\n" % generation
 
 
+def drawn_squares(first, second, index):
+    """How many squares of one picture, counted from nought, two archives of the same pairs differ in: the
+    lifecycle harness's measure of a drawing, a square of eight pixels counted where enough of its pixels are
+    changed by more than a compression leaves them."""
+    harness = lifecycle()
+    _, _, squares = harness.tile_levels(first, second, harness.PLAYER_DRAWING_TILE, harness.PLAYER_DRAWING_OVER)
+    return sum(value >= harness.PLAYER_DRAWING_LEVEL for value in squares[index])
+
+
 def late_level(archive, index):
     """The mean luma of one picture of an archive, counted from nought, in 8-bit levels."""
     width, height = 256, 64
@@ -259,7 +276,8 @@ class Context:
     """What the cases are played with: the program and its role, the game, where to write, and how the
     archives are read. A stand-in's test gives its own readers, rate and pace."""
 
-    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, archive=None, level=None):
+    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, archive=None, level=None,
+                 drawn=None):
         harness = lifecycle()
         self.cli, self.application = cli, application
         self.role = "one" if application else "launcher"
@@ -271,6 +289,7 @@ class Context:
         # An archive holds this many pictures, and is whole: the harness's own reading of a clip.
         self.archive = archive or (lambda path, frames, audio=True: harness.verify_clip(path, frames, audio=audio))
         self.level = level or late_level
+        self.drawn = drawn or drawn_squares
         self.cache = harness.program_fake_cache(self.directory)
 
 
@@ -348,11 +367,12 @@ class Case:
         assert not run.left, (name, "a process is left", run.left)
         return frames
 
-    def quiet(self, run, since, until):
+    def quiet(self, run, since, until, tail=None):
         """No pair is reported between two steps: from the line that took the first to the moment the
-        second was taken."""
-        between = [line for _, line in run.log[run.taken[since][1]:run.taken[until][1]]
-                   if line.startswith("HSTREAM_AMD_FRAME ")]
+        second was taken; with `tail`, in the last `tail` seconds before that moment."""
+        began = None if tail is None else run.taken[until][0] - tail
+        between = [line for moment, line in run.log[run.taken[since][1]:run.taken[until][1]]
+                   if line.startswith("HSTREAM_AMD_FRAME ") and (began is None or moment >= began)]
         assert not between, (self.name, "a pair was reported while the run was paused", len(between), between[:2])
 
     def close(self):
@@ -384,7 +404,7 @@ def pause_case(context, name):
     case, pace = Case(context, name), context.pace
     path = context.directory / (name + "-" + context.role + ".mp4")
     words = ["--options=video_out.output_video_path=" + str(path)]
-    sinks, first, bounded, noted, others = "ENCODE_FILE", None, None, {}, []
+    sinks, first, bounded, noted, others, tail = "ENCODE_FILE", None, None, {}, [], None
     interrupt = lambda process, _: process.send_signal(signal.SIGINT)
     if name == "pause_quit":
         steps = [(20, "@process-pause 9"), (prepared(9), None), (After(pace.quiet), "q")]
@@ -421,7 +441,12 @@ def pause_case(context, name):
                   "--options=pipeline.sink5.interpolation-method=default",
                   "--clip-end-time=" + str(Decimal(context.start) + 20)]
         path = stitched
-        steps = [(12, "@process-pause 9"), (prepared(9), stand_still(1)), (After(pace.quiet), "@process-resume 9"),
+        # Program's picture has no output here. A program that does not settle reports the pairs that were
+        # under way when its cameras were held, after its acknowledgment, and then none: it is watched for
+        # three times as long, and held quiet for the last third.
+        watched = pace.quiet if context.answers["settles"] else 3 * pace.quiet
+        tail = None if context.answers["settles"] else pace.quiet
+        steps = [(12, "@process-pause 9"), (prepared(9), stand_still(1)), (After(watched), "@process-resume 9"),
                  (resumed(9), None), (More(10), "@process-pause 10"), (prepared(10), "@process-resume 10\nq")]
         quiet, said = (1, 2), [prepared(9), resumed(9), prepared(10)]
     elif name == "pause_before_first":
@@ -456,7 +481,7 @@ def pause_case(context, name):
             last = [resumed(10)] if name == "pause_twice" else []
             assert told in (said, said + last), (name, "the acknowledgments", told, said)
         if quiet:
-            case.quiet(run, *quiet)
+            case.quiet(run, *quiet, tail=tail)
         if name in ("pause_long", "pause_four"):
             assert len(frames) >= run.taken[3][2] + 10, (name, "the run did not go on", len(frames), run.taken[3][2])
         if name == "pause_twice":
@@ -739,6 +764,49 @@ def tone_command_case(context, name):
           flush=True)
 
 
+DRAWINGS_OFF = ["--options=plot.debug_play_tracker=false", "--options=plot.plot_moving_boxes=false",
+                "--options=plot.plot_individual_player_tracking=false"]
+
+
+def drawing_command_case(context, name):
+    """The players' drawing sent to the running graph shows in the pictures made after it.
+
+    Three archives of the same pairs, launched with every drawing off: two plain ones, and one whose run is
+    told to draw the players' boxes once it has reported its first pair. The last picture of each is compared
+    square by square. The two plain runs are the control: the drawing has to change more of the picture than
+    a second run of the same launch does, or the pair proves nothing.
+
+    That the boxes are drawn is held, not their colour: the launcher has the play tracker give each track
+    its own with the cropper's layers, and the application's cropper draws a player in the colour the
+    detector's bin gave the player's object.
+    """
+    case, bounded = Case(context, name), Fraction(1)
+    pairs = math.ceil(bounded * context.rate)
+
+    def archive(kind, steps=()):
+        path = context.directory / ("%s-%s-%s.mp4" % (name, context.role, kind))
+        run = case.launch(case.line("ENCODE_FILE", "-t=1", "--options=video_out.output_video_path=" + str(path),
+                                    *DRAWINGS_OFF), steps)
+        try:
+            case.held(run, bounded, len(steps))
+            context.archive(path, pairs)
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return run, path
+
+    _, plain = archive("plain")
+    _, again = archive("again")
+    run, told = archive("told", [(1, "@set-player-drawing 1 1"),
+                                 ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", None)])
+    squares = dict(again=context.drawn(plain, again, pairs - 1), told=context.drawn(plain, told, pairs - 1))
+    assert squares["told"] > 4 * squares["again"] + 16, (
+        name, "the players' drawing does not show in the picture", squares)
+    changed = case.close()
+    print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=pairs, squares=squares,
+                          changed=changed)), flush=True)
+
+
 def progress_records_case(context, name):
     """The playback records, and the reset of their rates.
 
@@ -818,12 +886,13 @@ def terminal(args, env, act=None, patience=300):
 def progress_screen_case(context, name):
     """`--progress-ui` draws the terminal screen where stderr is a terminal, and says so where it is not.
 
-    A run that writes nothing, half a second long, launched on pipes and on a terminal; then an unbounded one
-    that is interrupted once the screen has the terminal and a pair is drawn: the terminal is put back and no
-    claim is left.
+    A run that writes nothing, launched on pipes, half a second long, and on a terminal, as long as the
+    program's screen needs for its rows; then an unbounded one that is interrupted once the screen has the
+    terminal and its rows are drawn: the terminal is put back and no claim is left.
     """
     case, answers = Case(context, name), context.answers
-    args = case.line("FAKE", "-t=0.5", "--progress-ui", "--progress-ui-refresh-ms=100")
+    screen = ["--progress-ui", "--progress-ui-refresh-ms=100"]
+    args = case.line("FAKE", "-t=0.5", *screen)
     run = case.launch(args)
     try:
         frames = case.held(run, Fraction("0.5"))
@@ -832,6 +901,7 @@ def progress_screen_case(context, name):
         print(text_of(run), file=sys.stderr)
         raise
     environment = case.environment({"TERM": "xterm"})
+    args = case.line("FAKE", "-t=" + answers["screen"], *screen)
     code, drawn, _ = terminal(args, environment, patience=context.pace.patience)
     text = drawn.decode(errors="replace")
     case.keep(text)
@@ -849,7 +919,7 @@ def progress_screen_case(context, name):
             process.send_signal(signal.SIGINT)
             return True
         return False
-    unbounded = [word for word in args if word != "-t=0.5"]
+    unbounded = [word for word in args if not word.startswith("-t=")]
     code, interrupted, sent = terminal(unbounded, environment, interrupt, context.pace.patience)
     case.keep(interrupted.decode(errors="replace"))
     assert sent, (name, "the screen never took the terminal", interrupted[-800:])
@@ -873,6 +943,8 @@ def play_case(context, name):
         tone_typed_case(context, name)
     elif name == "tone_command":
         tone_command_case(context, name)
+    elif name == "drawing_command":
+        drawing_command_case(context, name)
     elif name == "progress_records":
         progress_records_case(context, name)
     elif name == "progress_screen":

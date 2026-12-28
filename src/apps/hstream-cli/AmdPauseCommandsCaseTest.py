@@ -54,6 +54,13 @@ def level(path, index):
     return json.loads(Path(path).read_text())["levels"][index]
 
 
+def drawn(first, second, index):
+    """How far one picture of two of the stand-in's archives differs: by the players' drawing where one has it
+    and the other has not, and by what an archive says of itself."""
+    one, other = (json.loads(Path(path).read_text()) for path in (first, second))
+    return 400 * (bool(one["drawn"][index]) != bool(other["drawn"][index])) + abs(one["unsteady"] - other["unsteady"])
+
+
 def main():
     module = cases()
     failures = []
@@ -91,7 +98,7 @@ def main():
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             context = module.Context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
-                                     pace=pace, archive=archive, level=level)
+                                     pace=pace, archive=archive, level=level, drawn=drawn)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -117,7 +124,7 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 14, "fourteen cases")
+        expect(len(module.CASES) == 15, "fifteen cases")
         # An application that reads its input before its first pair, as one does where the graph does not
         # wait for its first picture: the pause in the input at the launch holds the first picture.
         accepted("pause_before_first", True, "an application that reads its input before its first pair",
@@ -125,6 +132,7 @@ def main():
 
         stopped = "the run stopped answering at step"
         paused = "a pair was reported while the run was paused"
+        shows_not = "the players' drawing does not show in the picture"
         for fault, case, application, named in (
                 # The pause.
                 ("no_acknowledgment", "pause_quit", False, (stopped,)),
@@ -143,6 +151,10 @@ def main():
                 ("at_end_refuses", "pause_at_end", True, ("the acknowledgments",)),
                 ("one_more", "tone_command", False, ("tone_command",)),
                 ("clip_reason", "pause_twice", False, ("the clip's reason",)),
+                # The stitched archive alone: the launcher settles; the application's pairs under way come
+                # out, and then its cameras must be held.
+                ("frame_after_pause", "pause_twice", False, (paused,)),
+                ("not_held", "pause_twice", True, (paused,)),
                 ("second_pause_late", "pause_twice", True, ("the run did not end at its stop",)),
                 ("key_plays_on", "key_pause", True, (paused,)),
                 ("key_refused", "key_pause", True, ("the key was refused",)),
@@ -173,6 +185,12 @@ def main():
                 ("tone_flat", "tone_command", False, ("the exposure does not show in this footage",)),
                 ("tone_ignored", "tone_command", True,
                  ("the exposure sent to the running graph is not the one the launch sets",)),
+                # The drawing: a command that is acknowledged and draws nothing, one that is not answered, and
+                # a control that is another picture.
+                ("drawing_ignored", "drawing_command", False, (shows_not,)),
+                ("drawing_ignored", "drawing_command", True, (shows_not,)),
+                ("drawing_unanswered", "drawing_command", True, (stopped,)),
+                ("unsteady_picture", "drawing_command", False, (shows_not,)),
                 # The progress.
                 ("record_field", "progress_records", False, ("a record's fields",)),
                 ("position_falls", "progress_records", False, ("the position fell",)),

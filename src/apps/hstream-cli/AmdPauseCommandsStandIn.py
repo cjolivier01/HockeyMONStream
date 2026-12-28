@@ -15,7 +15,8 @@ PAUSE_COMMANDS_STAND_IN is a JSON document:
     application  true: it answers as the one application does; false: as the AMD launcher does
     pace         seconds between two pairs
     timeout      seconds an output waits for its next picture before it fails: the clock a pause has to stop
-    interval     seconds between two playback records in the application's role
+    interval     seconds between two playback records in the application's role; its progress screen has its
+                 rows from the first of them on, four intervals into the run
     plays_first  in the application's role, the pairs it reports before it reads its input: the application
                  reads its commands once its graph plays (2 where this is not given; the launcher reads
                  them before its first pair)
@@ -23,10 +24,11 @@ PAUSE_COMMANDS_STAND_IN is a JSON document:
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
 a bounded run ceil(length x rate) of them. A command is taken between two pairs, once its line has ended. A
-paused run reports no pair until it is resumed or stopped; the time it is paused for does not count against
-its outputs' clock. An archive is a text here: how many pictures it holds, and each picture's level, which
-follows the exposure its pair was stitched under. The game is claimed while the run plays and is left with what
-a playback writes.
+paused run reports no pair until it is resumed or stopped, but for the application's two pairs under way
+where Program's picture has no output to wait behind; the time it is paused for does not count against its
+outputs' clock. An archive is a text here: how many pictures it holds, each picture's level, which follows
+the exposure its pair was stitched under, and the players' layers each was drawn with. The game is claimed
+while the run plays and is left with what a playback writes.
 """
 import base64
 from decimal import Decimal
@@ -120,6 +122,7 @@ def main():
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
     archives = [] if sinks == "FAKE" else [options[named[sink]] for sink in sinks.split(",")]
+    program_outputs = sinks != "FAKE" and set(sinks.split(",")) != {"ENCODE_STITCHED_FILE"}
     archive = archives[0] if archives else None
     if application:
         # The application writes into the files it made when its sinks were made; the launcher's files are
@@ -135,9 +138,9 @@ def main():
         "dsplaytracker0": {"dynamic-acceleration-scaling": "1"},
     }
     paths = {name: "pipeline/%s_bin/%s" % (name.rstrip("0"), name) for name in elements}
-    run = dict(pairs=0, levels=[], generation=0, paused=False, keyed=False, stopping=False, interrupted=False,
-               drawing=0, tone_request=0, progress=1, excluded=0.0, since=time.monotonic(), record=time.monotonic(),
-               position=0)
+    run = dict(pairs=0, levels=[], drawn=[], layers=0, generation=0, paused=False, keyed=False, stopping=False,
+               interrupted=False, drawing=0, tone_request=0, progress=1, excluded=0.0, since=time.monotonic(),
+               record=time.monotonic(), position=0)
     terminal = screen and os.isatty(2)
     if screen and not terminal and fault != "no_notice":
         print("--progress-ui requested, but stderr is not an interactive terminal; using regular output"
@@ -254,6 +257,10 @@ def main():
             run["generation"], run["paused"] = generation, pause
             if pause:
                 run["began"] = time.monotonic()
+                # The application answers with pairs under way. They wait behind a paused output; where
+                # Program's picture has none (the stitched archive alone, the sink that discards) they come
+                # out after the acknowledgment.
+                run["under_way"] = 2 if application and not program_outputs else 0
                 if fault == "slow_acknowledgment":
                     time.sleep(told["timeout"])
                 if fault == "opens_while_paused" and archive and run["pairs"] == 0:
@@ -287,8 +294,10 @@ def main():
             if generation <= run["drawing"] and fault != "drawing_not_stale":
                 say("HSTREAM_PLAYER_DRAWING status=failed generation=%d layers=%d reason=stale-generation"
                     % (generation, layers))
-            else:
+            elif fault != "drawing_unanswered":
                 run["drawing"] = generation
+                if fault != "drawing_ignored":
+                    run["layers"] = layers
                 say("HSTREAM_PLAYER_DRAWING status=applied generation=%d layers=%d" % (generation, layers))
         elif name == "@inspect-pipeline" and len(words) == 4:
             request, session = int(words[1]), (int(words[2]), int(words[3]))
@@ -340,6 +349,10 @@ def main():
             if run["stopping"]:
                 return
             if run["paused"] or run["keyed"]:
+                if run["paused"] and (run.get("under_way") or fault == "not_held") and run["pairs"] < count:
+                    time.sleep(told["pace"])
+                    run["under_way"] = max(0, run.get("under_way", 0) - 1)
+                    pair()
                 wait = 0.02
                 continue
             if not line:
@@ -348,19 +361,23 @@ def main():
 
     def pair():
         now, sequence = time.monotonic(), run["pairs"]
-        waited = now - run["since"] - (0 if fault == "clock_runs" else run["excluded"])
+        run.setdefault("played", now)
+        # The time a pause has lasted so far is no part of an output's wait, as the time of an earlier one.
+        standing = now - run["began"] if run["paused"] or run["keyed"] else 0.0
+        waited = now - run["since"] - (0 if fault == "clock_runs" else run["excluded"] + standing)
         if sequence and waited > told["timeout"]:
             # An output's own clock ran through a pause.
             print("ERROR from element sink_sub_bin_sink0: Program output pool stalled", file=sys.stderr, flush=True)
             claim.unlink()
             os._exit(1)
-        run["since"], run["excluded"] = now, 0.0
+        run["since"], run["excluded"] = now, -standing
         if fault == "gap" and sequence == 5:
             sequence = 6
         moment = round(Fraction(told["phase_ns"]) + (first + run["pairs"]) * period)
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))
         gain = (1 + float(elements["hmstitcher0"]["exposure"])) * (1 + float(elements["playcropper0"]["exposure"]))
         run["levels"].append(100.0 if fault == "tone_flat" else 100.0 * gain)
+        run["drawn"].append(run["layers"])
         run["pairs"] += 1
         processed = round(run["pairs"] * period)
         if fault == "position_falls" and run["pairs"] == 3:
@@ -382,7 +399,10 @@ def main():
             rows = "Output FPS 60.0  Dataset length 00:00:10  Processed 00:00:01  Remaining 00:00:09  Speed 1.0x"
             if fault != "screen_row_missing":
                 rows += "  Stitching ENABLED"
-            panel = "" if application else "  hmstitcher0 dsplaytracker0 playcropper0"
+            if application and now - run["played"] < 4 * told["interval"]:
+                # The application's screen has no row before its first playback interval.
+                rows = "Status starting"
+            panel = "  streammux sink0:FAKE" if application else "  hmstitcher0 dsplaytracker0 playcropper0"
             sys.stderr.write("\x1b[H%s  %s%s\n" % (game, rows, panel))
             sys.stderr.flush()
 
@@ -430,7 +450,10 @@ def main():
         # The copy that holds a picture less is the first, or with `copy_short` the last.
         short = (fault == "fewer_pictures" and place == 0) or (fault == "copy_short" and place == len(archives) - 1)
         pictures = run["pairs"] - short
-        Path(path).write_text(json.dumps(dict(frames=pictures, levels=run["levels"][:pictures])))
+        # A second run of one launch makes the same pictures; with `unsteady_picture` the control's does not.
+        unsteady = 1000 if fault == "unsteady_picture" and "-again" in Path(path).name else 0
+        Path(path).write_text(json.dumps(dict(frames=pictures, levels=run["levels"][:pictures],
+                                              drawn=run["drawn"][:pictures], unsteady=unsteady)))
     if fault == "error_line":
         print("ERROR from element hmstitcher0: Internal data stream error.", file=sys.stderr, flush=True)
     if fault == "miopen_error":
