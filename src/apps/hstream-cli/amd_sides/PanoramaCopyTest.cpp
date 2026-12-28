@@ -1,16 +1,21 @@
 // The Program path's copy of a ten-bit panorama on AMD (PanoramaCopy.h), without a device: what is done
-// to a stitcher bin that has the copy's converter, what is left alone, and what is refused. The converter
-// here is a stand-in that has the one property the side sets; the real one, with a picture, is the
+// to a stitcher bin that has the copy's converter, what is left alone, what is refused, and that the
+// AMD side the application asks once a stage's bins stand prepares the stage's copy. The converter here
+// is a stand-in that has the one property the side sets; the real one, with a picture, is the
 // converter's own test and the application's launch.
 // docs/gpu-backend-one-application-plan.md, unit 26.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 
+#include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
 int checked = 0;
@@ -216,6 +221,36 @@ int main(int argc, char** argv) {
     gst_object_unref(padless);
     gst_object_unref(converter);
     gst_object_unref(plain);
+  }
+
+  // The application asks the AMD side of CheckDetectorDevice of a stage's context once the stage's bins
+  // stand and before a picture flows: that side prepares the copy of the stage's stitcher bin, and what
+  // it cannot prepare ends the stage. The side reads the stitcher bin of the context it is handed and
+  // nothing else: room for a context is enough.
+  {
+    AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+    std::set<unsigned> seen;
+    Expect(
+        hm::application::CheckDetectorDevice(*app, seen).ok() && seen.empty(),
+        "a stage without the copy: nothing to prepare, and no device marked");
+    Passage passage;
+    GstElement* converter = Sunk(GST_ELEMENT(g_object_new(bounded_get_type(), nullptr)));
+    app->pipeline.hmstitcher_bin.program_converter = converter;
+    app->pipeline.hmstitcher_bin.program_caps_filter = passage.filter;
+    const absl::Status prepared = hm::application::CheckDetectorDevice(*app, seen);
+    Expect(prepared.ok() && seen.empty(), "a stage with the copy is prepared: " + std::string(prepared.message()));
+    Expect(BoundOf(converter) == 1, "its converter has its pool bound");
+    Expect(passage.Pushed(Frame(0, 0)) == "640x360", "and its frames leave with their own size");
+    GstElement* plain = Sunk(gst_element_factory_make("identity", nullptr));
+    app->pipeline.hmstitcher_bin.program_converter = plain;
+    const absl::Status refused = hm::application::CheckDetectorDevice(*app, seen);
+    Expect(
+        absl::IsFailedPrecondition(refused) &&
+            refused.message().find("hmstitcher_program_converter") != std::string::npos,
+        "a copy that cannot be prepared is the stage's failure, by name: " + std::string(refused.message()));
+    gst_object_unref(plain);
+    gst_object_unref(converter);
+    std::free(app);
   }
 
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

@@ -458,10 +458,13 @@ void ModelsPreviewAndGraph() {
   Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
     return ReportDetectionBenchmark(YAML::Node(), path, "x");
   });
-  // The side reads nothing of the application it is handed: room for one is enough.
+  // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
+  // room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
   // AMD's detector prepares its own input on the launch's one device: with a detector or without, there
-  // is nothing to check, nothing is said, and no device is marked as checked (unit 25).
+  // is nothing to check, nothing is said, and no device is marked as checked (unit 25). A stage whose
+  // stitcher bin makes Program no copy of a ten-bit panorama has nothing to prepare either (unit 26;
+  // amd_panorama_copy_test holds a stage that has one).
   for (const gboolean detector : {gboolean(FALSE), gboolean(TRUE)}) {
     app->config.primary_gie_config.enable = detector;
     Silent("hm::application::CheckDetectorDevice", [&] {
