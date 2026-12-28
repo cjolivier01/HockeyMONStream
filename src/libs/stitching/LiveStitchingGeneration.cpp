@@ -270,6 +270,25 @@ int invalidate_rotation_dependent_artifacts(YAML::Node& config) {
   return invalidated + 1;
 }
 
+absl::Status refuse_pending_stitched_output_key(std::string_view key, std::string_view staging) {
+  // The authorization, as the publication of the turned output's rink mask removes it.
+  for (const std::string_view owned :
+       {"stitched_output_pending_generation",
+        "stitched_output_pending_authorization_id",
+        "stitched_output_pending_owner_process",
+        "stitched_output_pending_previous_generation",
+        "stitched_output_pending_previous_authorization_id",
+        "stitched_output_pending_previous_owner_process",
+        "stitched_output_pending_completed_scoreboard_polygon"}) {
+    if (key == owned)
+      return absl::FailedPreconditionError(std::string(staging) + " cannot adopt a pending live authorization");
+  }
+  if (key.rfind("stitched_output_pending_", 0) == 0 && key != "stitched_output_pending_scoreboard_polygon_invalidated")
+    return absl::FailedPreconditionError(
+        std::string(staging) + " cannot adopt an unknown pending stitched-output key: " + std::string(key));
+  return absl::OkStatus();
+}
+
 absl::StatusOr<SavedRotationStage> stage_saved_stitched_output_rotation(
     const std::string& game_dir,
     const std::string& source_generation,
@@ -311,6 +330,11 @@ absl::StatusOr<SavedRotationStage> stage_saved_stitched_output_rotation(
         calibration["status"].as<std::string>() != "complete") {
       return absl::FailedPreconditionError("Saved rotation requires completed calibration");
     }
+    // Every key of the family, and with them the record that a rotation retired saved scoreboard corners, which
+    // the controls staging admits. A game that holds the record is a turned one: its saved output is of the
+    // turned rotation, and its config still has the angle from before the turn. `changed` below is decided by
+    // the saved output's rotation, so a request for the turned angle would be taken as unchanged, nothing would
+    // be written, and the launch would play the old angle.
     for (const auto& entry : config["rink"]) {
       if (entry.first.IsScalar() && entry.first.as<std::string>().rfind("stitched_output_pending_", 0) == 0)
         return absl::FailedPreconditionError("Saved rotation cannot adopt a pending live authorization");
