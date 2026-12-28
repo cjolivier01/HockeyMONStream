@@ -87,6 +87,25 @@ struct Held {
   }
 };
 
+// An end-of-stream message of the test's own, said for `source`. The test keeps one reference: how many the
+// message has says who else keeps it.
+struct HeldEnd {
+  GstMessage* const message;
+  explicit HeldEnd(GstElement* source) : message(gst_message_new_eos(GST_OBJECT(source))) {}
+  ~HeldEnd() {
+    gst_message_unref(message);
+  }
+  HeldEnd(const HeldEnd&) = delete;
+  HeldEnd& operator=(const HeldEnd&) = delete;
+  // A reference for a call that takes one.
+  GstMessage* Give() const {
+    return gst_message_ref(message);
+  }
+  int References() const {
+    return GST_MINI_OBJECT_REFCOUNT_VALUE(message);
+  }
+};
+
 // An event of a stream's start that GStreamer holds for no pad, as the batch layer's own are: serialized,
 // and not sticky.
 GstEvent* OfTheStart() {
@@ -124,6 +143,9 @@ struct Controls {
   // finishing answers.
   bool hold_pictures = false, hold_finish = false;
   absl::Status whole;
+  // Set by the test: run once, when the output is given up, on the thread that gives it up and before the
+  // stand-in stops. A bin that goes down gives its outputs up before its pads go down: this is that moment.
+  std::function<void()> at_cancel;
   // Read by the test.
   uint64_t taken = 0;
   int finishes = 0, cancels = 0;
@@ -178,7 +200,13 @@ class StandIn : public ArchiveOutput {
     return cancelled_ ? absl::CancelledError("the stand-in was given up") : controls_->whole;
   }
   void Cancel() override {
-    controls_->Set([this] { ++controls_->cancels; });
+    std::function<void()> first;
+    controls_->Set([&] {
+      ++controls_->cancels;
+      first.swap(controls_->at_cancel);
+    });
+    if (first)
+      first();
     Stop();
   }
   GstElement* Element() override {
@@ -554,16 +582,45 @@ struct Graph {
     gst_object_unref(pad);
     return taken;
   }
+  // A picture sent down from a stand-in source on the test's own thread, while the source waits for the
+  // test's next picture, behind a segment of the test's where the source has sent none yet: it has been
+  // through the bin's pad when the call returns. The source's stream has started.
+  GstFlowReturn PushPictureNow(GstElement* source, GstClockTime timestamp) {
+    GstPad* pad = gst_element_get_static_pad(source, "src");
+    if (!Sticky(pad, GST_EVENT_SEGMENT)) {
+      GstSegment segment;
+      gst_segment_init(&segment, GST_FORMAT_TIME);
+      gst_pad_push_event(pad, gst_event_new_segment(&segment));
+    }
+    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
+    GST_BUFFER_PTS(buffer) = timestamp;
+    const GstFlowReturn flow = gst_pad_push(pad, buffer);
+    gst_object_unref(pad);
+    return flow;
+  }
   // The bin's pad for the panorama. The caller's reference.
   GstPad* Canvas() {
     return gst_element_get_static_pad(bin->bin, "stitched_sink");
   }
-  // Whether the panorama's stream has started: its caps are at the bin's pad, behind its start.
-  bool PanoramaStarted() {
-    GstPad* canvas = Canvas();
-    const bool started = Until([&] { return Sticky(canvas, GST_EVENT_CAPS); });
-    gst_object_unref(canvas);
+  // Whether a stream has started: its caps are at the bin's pad `name`, behind its start.
+  bool Started(const char* name) {
+    GstPad* pad = gst_element_get_static_pad(bin->bin, name);
+    const bool started = pad && Until([&] { return Sticky(pad, GST_EVENT_CAPS); });
+    if (pad)
+      gst_object_unref(pad);
     return started;
+  }
+  bool PanoramaStarted() {
+    return Started("stitched_sink");
+  }
+  // How many outputs of each kind were asked for.
+  size_t ProgramAsked() {
+    std::lock_guard<std::mutex> lock(asked->mutex);
+    return asked->program.size();
+  }
+  size_t StitchedAsked() {
+    std::lock_guard<std::mutex> lock(asked->mutex);
+    return asked->stitched.size();
   }
   // Whether the pad for the panorama has an element behind it.
   bool CanvasHasTarget() {
@@ -842,6 +899,16 @@ void TestRefused() {
       invalid(MakeArchiveSinks(all.size(), all.data(), bin.get(), 0, without), no_outputs),
       "a Program archive's element with no room for an event");
   Expect(std::memcmp(bin.get(), none.get(), sizeof(NvDsSinkBin)) == 0, "the bin is as it was after each");
+  // A configuration without a stitched archive needs nothing that opens one.
+  auto program_alone = Sinks({kProgram});
+  without = outputs;
+  without.open_stitched = nullptr;
+  auto alone = std::make_unique<NvDsSinkBin>();
+  Expect(
+      MakeArchiveSinks(program_alone.size(), program_alone.data(), alone.get(), 0, without).ok(),
+      "a bin without a stitched archive is made without what opens one");
+  if (alone->bin)
+    gst_object_unref(gst_object_ref_sink(alone->bin));
   // Source 1 has an archive of its own: its bin is made from the same configuration.
   auto other = std::make_unique<NvDsSinkBin>();
   Expect(
@@ -907,6 +974,8 @@ void TestElementsThatCannotBeMade() {
   // stitched archive is the only one.
   without("queue", Sinks({kProgram, kStitched}));
   without("tee", Sinks({kProgram, kStitched}));
+  without("queue", Sinks({kStitched}));
+  without("tee", Sinks({kStitched}));
   without("fakesink", Sinks({kStitched}));
 }
 
@@ -987,6 +1056,25 @@ void TestTwoProgramArchives() {
 // An end that is no branch's, and a branch's end said again: the bin finishes an output once, for the end
 // of its own branch, and no end said again goes on to the pipeline.
 void TestEndsSaidAgain() {
+  // An end that names no element, while the stitched archive's branch has none yet: it is no branch's, and
+  // the end is said out only when the panorama's stream has ended too.
+  {
+    Graph apart({kProgram, kStitched});
+    if (!apart.made.ok() || !apart.Play() || !apart.PanoramaStarted())
+      return;
+    apart.Push(apart.program, 0);
+    Expect(Until([&] { return apart.At(kProgram).Taken() == 1; }), "Program's picture is taken");
+    Expect(
+        gst_element_post_message(apart.bin->queue, gst_message_new_eos(nullptr)),
+        "the test says an end that names no element");
+    apart.End(apart.program);
+    Expect(apart.Ended(10000), "the pipeline's end comes when Program's stream has ended");
+    Expect(
+        apart.asked->Ends() == 0,
+        "an end that names no element is not the end of a branch that has no element: the end is not said out");
+    Expect(apart.PushNow(apart.panorama, gst_event_new_eos()), "the panorama's stream ends at the pad");
+    Expect(apart.asked->Ends() == 1 && apart.Errors().empty(), "and then the end is said out, once");
+  }
   Graph graph({kProgram, kCopy});
   if (!graph.made.ok() || !graph.Play())
     return;
@@ -1016,17 +1104,21 @@ void TestEndsSaidAgain() {
       Until([&] { return graph.At(kCopy).Get<bool>([&] { return graph.At(kCopy).reading_ended; }); }),
       "and the copy has read its end");
   g_usleep(50000);
+  const HeldEnd again(branch);
+  Expect(gst_element_post_message(branch, again.Give()), "the test says the Program archive's end again");
   Expect(
-      gst_element_post_message(branch, gst_message_new_eos(GST_OBJECT(branch))),
-      "the test says the Program archive's end again");
+      again.References() == 1,
+      "an end said again is dropped, and nobody keeps it: " + std::to_string(again.References()));
   Expect(!graph.Ended(200), "an end said again while its output is finished is no end to the pipeline");
   Expect(finishes() == 2 && graph.asked->Ends() == 0, "and finishes nothing a second time");
   graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = false; });
   Expect(graph.Ended(10000), "the pipeline's end comes once the output is whole");
   // And once more after the branch has ended.
+  const HeldEnd third(branch);
+  Expect(gst_element_post_message(branch, third.Give()), "the test says the Program archive's end a third time");
   Expect(
-      gst_element_post_message(branch, gst_message_new_eos(GST_OBJECT(branch))),
-      "the test says the Program archive's end a third time");
+      third.References() == 1,
+      "an end said after its branch has ended is dropped as well: " + std::to_string(third.References()));
   Expect(!graph.Ended(200), "an end said after its branch has ended is no second end of the pipeline");
   Expect(
       finishes() == 2 && graph.asked->Ends() == 1 && graph.Errors().empty(),
@@ -1064,22 +1156,39 @@ void TestWithoutSomewhereToSay() {
 
 // An output that is not whole: an error on the bus where the end would have been.
 void TestAnOutputThatIsNotWhole() {
-  Graph graph({kProgram, kCopy});
-  if (!graph.made.ok() || !graph.Play())
+  Graph graph({kProgram, kCopy, kStitched});
+  if (!graph.made.ok() || !graph.Play() || !graph.PanoramaStarted())
     return;
   graph.At(kCopy).Set([&] { graph.At(kCopy).whole = absl::DataLossError("2 of 3 pictures are in the file"); });
   graph.Push(graph.program, 0);
+  Expect(Until([&] { return graph.At(kCopy).Taken() == 1; }), "the copy takes Program's picture");
+  // The copy's end, said by the test for its branch ahead of the stream's: the bin keeps it back while the
+  // copy's output is finished, and the output waits for the stream's end to finish.
+  GstElement* branch = graph.bin->sub_bins[kCopy].bin;
+  const HeldEnd end(branch);
+  gst_element_post_message(branch, end.Give());
+  Expect(
+      end.References() == 2,
+      "the bin keeps a branch's end back while its output is finished: " + std::to_string(end.References()));
   graph.End(graph.program);
   Expect(Until([&] { return !graph.Errors().empty(); }), "an output that is not whole is an error on the bus");
   const auto errors = graph.Errors();
   Expect(
       errors.size() == 1 && errors[0] == "sink_bin: An archive is not whole: 2 of 3 pictures are in the file",
       "from the bin, with the output's words: " + (errors.empty() ? std::string("none") : errors[0]));
+  Expect(
+      Until([&] { return end.References() == 1; }, 3000),
+      "the end that was kept back is dropped, and nobody keeps it: " + std::to_string(end.References()));
   Expect(!graph.Ended(300), "and no end follows it");
   Expect(graph.asked->Ends() == 0, "nor is the end said out");
   Expect(
       graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }),
       "the other output was finished all the same");
+  // The run has failed: the first panorama, which comes after it, opens nothing.
+  Expect(graph.PushPictureNow(graph.panorama, 0) == GST_FLOW_OK, "a panorama comes after the failure");
+  Expect(
+      graph.StitchedAsked() == 0 && graph.Errors().size() == 1,
+      "after an output that is not whole nothing more is opened, and nothing more is said");
 }
 
 // An output that cannot be opened: an error on the bus, and nothing else: the pictures go on.
@@ -1684,11 +1793,11 @@ void TestEventsBeforeThePanorama() {
 // error on the bus in the end's place. The test takes the process's own allowance of threads away for
 // that moment. Where the kernel does not hold this process to its allowance the case is not run, and says so.
 void TestAnEndThatCannotBeFinished() {
-  Graph graph({kProgram});
-  if (!graph.made.ok() || !graph.Play())
+  Graph graph({kProgram, kStitched});
+  if (!graph.made.ok() || !graph.Play() || !graph.PanoramaStarted())
     return;
   graph.Push(graph.program, 0);
-  Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+  Expect(Until([&] { return graph.At(kProgram).Taken() == 1; }), "Program's picture is taken");
   struct rlimit allowed{};
   if (getrlimit(RLIMIT_NPROC, &allowed) != 0) {
     std::cout << "an end that cannot be finished: not run, the allowance of threads cannot be read" << std::endl;
@@ -1711,10 +1820,14 @@ void TestAnEndThatCannotBeFinished() {
               << std::endl;
     return;
   }
-  graph.End(graph.program);
-  const bool said = Until([&] { return !graph.Errors().empty(); });
+  // The Program archive's end, said by the test for its branch: the bin has it before the call returns.
+  GstElement* branch = graph.bin->sub_bins[kProgram].bin;
+  const HeldEnd end(branch);
+  gst_element_post_message(branch, end.Give());
+  const bool said = !graph.Errors().empty();
   setrlimit(RLIMIT_NPROC, &allowed);
   Expect(said, "an end that cannot be finished is an error on the bus");
+  Expect(end.References() == 1, "the end is dropped, and nobody keeps it: " + std::to_string(end.References()));
   const auto errors = graph.Errors();
   const std::string words = "sink_bin: An archive could not be finished: ";
   Expect(
@@ -1724,10 +1837,114 @@ void TestAnEndThatCannotBeFinished() {
   Expect(
       graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 0; }) && graph.asked->Ends() == 0,
       "the output was not asked to finish, and the end is not said out");
+  // The run has failed: the first panorama, which comes after it, opens nothing.
+  Expect(graph.PushPictureNow(graph.panorama, 0) == GST_FLOW_OK, "a panorama comes after the failure");
+  Expect(
+      graph.StitchedAsked() == 0 && graph.Errors().size() == 1,
+      "after an end that could not be finished nothing more is opened, and nothing more is said");
   Expect(gst_element_set_state(graph.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS, "the graph stops");
   Expect(
       graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).cancels == 1 && graph.At(kProgram).destroyed; }),
       "and the output is given up and gone");
+}
+
+// What comes while a bin gives its outputs up on its way down, when its pads still take what comes:
+// nothing is finished for it, nothing opened and nothing kept. The test's stand-in says the moment.
+void TestWhileTheOutputsAreGivenUp() {
+  // An end: the Program archive's branch says its end while its output is given up.
+  {
+    Graph graph({kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    GstElement* branch = graph.bin->sub_bins[kProgram].bin;
+    bool said = false;
+    graph.At(kProgram).at_cancel = [&] {
+      said = gst_element_post_message(branch, gst_message_new_eos(GST_OBJECT(branch)));
+    };
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS, "the graph goes down");
+    Expect(said, "the test says the branch's end while its output is given up");
+    const int finishes = graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).finishes; });
+    const int cancels = graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).cancels; });
+    Expect(
+        finishes == 0 && cancels == 1,
+        "an end that comes while the outputs are given up finishes nothing: " + std::to_string(finishes));
+    Expect(!graph.Ended(100) && graph.asked->Ends() == 0 && graph.Errors().empty(), "and is no end of the stream");
+  }
+  // Program's first picture: the stitched archive's output is open and given up, and the picture comes.
+  {
+    Graph graph({kProgram, kStitched});
+    if (!graph.made.ok() || !graph.Play() || !graph.Started("sink"))
+      return;
+    graph.Push(graph.panorama, 0);
+    Expect(Until([&] { return graph.StitchedAsked() == 1; }), "the panorama opened the stitched archive's output");
+    GstFlowReturn flow = GST_FLOW_ERROR;
+    graph.At(kStitched).at_cancel = [&] { flow = graph.PushPictureNow(graph.program, 0); };
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS, "the graph goes down");
+    Expect(flow == GST_FLOW_OK, "the test sends Program's first picture while the outputs are given up");
+    Expect(
+        graph.ProgramAsked() == 0 && graph.Errors().empty(),
+        "a first Program picture that comes while the outputs are given up opens nothing");
+  }
+  // An event and the first panorama: the Program archive's output is open and given up, and they come.
+  {
+    Graph graph({kProgram, kStitched});
+    if (!graph.made.ok() || !graph.Play() || !graph.PanoramaStarted())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.At(kProgram).Taken() == 1; }), "Program's picture is taken");
+    const Held late(OfTheStart());
+    int kept = 0;
+    GstFlowReturn flow = GST_FLOW_ERROR;
+    graph.At(kProgram).at_cancel = [&] {
+      graph.PushNow(graph.panorama, late.Give());
+      kept = late.References();
+      flow = graph.PushPictureNow(graph.panorama, 0);
+    };
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS, "the graph goes down");
+    Expect(kept == 1, "an event that comes while the outputs are given up is not kept: " + std::to_string(kept));
+    Expect(flow == GST_FLOW_OK, "the test sends the first panorama while the outputs are given up");
+    Expect(
+        graph.StitchedAsked() == 0 && !graph.CanvasHasTarget() && graph.Errors().empty(),
+        "a first panorama that comes while the outputs are given up opens nothing");
+  }
+}
+
+// What a graph leaves when it is gone: nothing of the bin's keeps the panorama's caps, the element the
+// stitched archive's output brought, or the element that output reads.
+void TestWhatAGraphLeaves() {
+  GstCaps* caps = nullptr;
+  gpointer element = nullptr, handoff = nullptr;
+  {
+    Graph graph({kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    graph.Push(graph.panorama, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    GstPad* canvas = graph.Canvas();
+    caps = gst_pad_get_current_caps(canvas);
+    gst_object_unref(canvas);
+    element = graph.stitched_element;
+    handoff = graph.stitched_handoff;
+    g_object_add_weak_pointer(G_OBJECT(element), &element);
+    g_object_add_weak_pointer(G_OBJECT(handoff), &handoff);
+    graph.End(graph.panorama);
+    graph.End(graph.program);
+    Expect(graph.Ended(10000), "the pipeline's end comes");
+  }
+  Expect(
+      !element && !handoff,
+      "with the graph gone, so are the element the stitched archive's output brought and the one it reads");
+  Expect(caps != nullptr, "the panorama's pad had the stream's caps");
+  if (!caps)
+    return;
+  Expect(
+      GST_MINI_OBJECT_REFCOUNT_VALUE(caps) == 1,
+      "and the test's reference to the panorama's caps is the only one: " +
+          std::to_string(GST_MINI_OBJECT_REFCOUNT_VALUE(caps)));
+  gst_caps_unref(caps);
 }
 
 // The outputs open in a pipeline that waits for its sinks' first picture, and take pictures once it plays.
@@ -1783,6 +2000,8 @@ int main(int argc, char** argv) {
   TestAPanoramaWithoutCaps();
   TestEventsBeforeThePanorama();
   TestAnEndThatCannotBeFinished();
+  TestWhileTheOutputsAreGivenUp();
+  TestWhatAGraphLeaves();
   TestAPipelineThatPrerolls();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

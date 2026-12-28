@@ -77,12 +77,10 @@ class Output : public ArchiveOutput {
         });
     if (!track.ok())
       return Of(name_, track.status());
-    const bool hevc = track->codec == media::VideoCodec::kHevc;
-    if (track->frames != pictures || hevc != hevc_ || track->width != width_ || track->height != height_)
-      return absl::DataLossError(
-          name_ + " does not hold what its output took: " + std::to_string(track->frames) + " of " +
-          std::to_string(pictures) + " pictures, " + (hevc ? "HEVC " : "H.264 ") + Size(track->width, track->height) +
-          " where " + (hevc_ ? "HEVC " : "H.264 ") + Size(width_, height_) + " was to be written");
+    const ArchiveContents file{track->frames, track->codec == media::VideoCodec::kHevc, track->width, track->height};
+    const absl::Status held = HoldsWhatWasTaken(name_, file, {pictures, hevc_, width_, height_});
+    if (!held.ok())
+      return held;
     return Of(name_, file_.Close());
   }
   void Cancel() override {
@@ -167,6 +165,17 @@ absl::StatusOr<Described> Describe(
   return described;
 }
 } // namespace
+
+absl::Status HoldsWhatWasTaken(const std::string& name, const ArchiveContents& file, const ArchiveContents& taken) {
+  if (file.pictures == taken.pictures && file.hevc == taken.hevc && file.width == taken.width &&
+      file.height == taken.height)
+    return absl::OkStatus();
+  return absl::DataLossError(
+      name + " does not hold what its output took: " + std::to_string(file.pictures) + " of " +
+      std::to_string(taken.pictures) + " pictures, " + (file.hevc ? "HEVC " : "H.264 ") +
+      Size(file.width, file.height) + " where " + (taken.hevc ? "HEVC " : "H.264 ") + Size(taken.width, taken.height) +
+      " was to be written");
+}
 
 absl::StatusOr<ArchiveFile> ArchiveFile::Open(const std::filesystem::path& path) {
   // Made new where nothing stands at the path; else the file that stands there, and no link's target.

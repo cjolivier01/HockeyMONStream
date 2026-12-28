@@ -175,9 +175,20 @@ int main(int argc, char** argv) {
     HmStitcherBin bin{};
     bin.program_converter = converter;
     bin.program_caps_filter = passage.filter;
+    // How many references the pad the frames leave by has, besides the one this question takes.
+    const auto references = [&] {
+      GstPad* leaves = gst_element_get_static_pad(passage.filter, "src");
+      const int count = GST_OBJECT_REFCOUNT_VALUE(leaves) - 1;
+      gst_object_unref(leaves);
+      return count;
+    };
+    const int before = references();
     const absl::Status prepared = PreparePanoramaCopy(bin);
     Expect(prepared.ok(), "the copy is prepared: " + std::string(prepared.message()));
     Expect(BoundOf(converter) == 1, "the converter's pool bound is one picture");
+    Expect(
+        references() == before,
+        "the preparation keeps no reference to the caps filter's pad: " + std::to_string(references() - before));
     Expect(passage.Pushed(Frame(0, 0)) == "640x360", "a frame without a pipeline size leaves with its own size");
     Expect(passage.Pushed(Frame(320, 180)) == "320x180", "a frame that has a pipeline size keeps it");
     Expect(passage.Pushed(Frame(320, 0)) == "320x0", "and so does one with half of one: it is not the converter's");

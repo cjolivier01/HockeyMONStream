@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,11 +19,13 @@
 namespace {
 namespace fs = std::filesystem;
 using hm::application::amd::ArchiveClock;
+using hm::application::amd::ArchiveContents;
 using hm::application::amd::ArchiveDevice;
 using hm::application::amd::ArchiveFile;
 using hm::application::amd::ArchiveRoute;
 using hm::application::amd::ArchiveSettings;
 using hm::application::amd::ArchiveSound;
+using hm::application::amd::HoldsWhatWasTaken;
 using hm::application::amd::OpenProgramArchive;
 
 int failures = 0;
@@ -58,7 +61,29 @@ struct stat Stat(const fs::path& path) {
   return status;
 }
 
+// How many descriptors the process has open.
+int Descriptors() {
+  int open = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++open;
+  }
+  return open;
+}
+
 void TestTheFile(const fs::path& scratch) {
+  // A file is made new whatever the last error of the thread was: it is opened once, and one descriptor
+  // more is open for it.
+  {
+    const fs::path fresh = scratch / "program_mobile_output.mkv";
+    const int before = Descriptors();
+    errno = EEXIST;
+    auto file = ArchiveFile::Open(fresh);
+    Expect(file.ok() && file->created(), "a file is made new while the last error says that one exists");
+    Expect(
+        Descriptors() == before + 1,
+        "and is opened once: " + std::to_string(Descriptors() - before) + " descriptors more");
+  }
   // A path that names nothing: the file is made, for its owner alone.
   const fs::path made = scratch / "program_8k_output-with-audio.mkv";
   {
@@ -277,6 +302,28 @@ void TestTurnedDown(const fs::path& scratch) {
 }
 } // namespace
 
+// What an output asks of its file at the end: the pictures it took, in its codec, at its size.
+void TestWhatTheFileHolds() {
+  const std::string name = "The program-4k archive of sink 6 (/games/a/program_4k.mkv)";
+  const ArchiveContents taken{240, true, 3840, 2160};
+  Expect(HoldsWhatWasTaken(name, taken, taken).ok(), "a file that holds what its output took is whole");
+  const ArchiveContents eight_bit{16, false, 1280, 720};
+  Expect(HoldsWhatWasTaken(name, eight_bit, eight_bit).ok(), "and so is one of H.264");
+  const auto lost = [&](const ArchiveContents& file, const ArchiveContents& was_taken, const std::string& words) {
+    const absl::Status held = HoldsWhatWasTaken(name, file, was_taken);
+    Expect(
+        absl::IsDataLoss(held) && held.message() == name + " does not hold what its output took: " + words,
+        words + ": " + held.ToString());
+  };
+  lost({239, true, 3840, 2160}, taken, "239 of 240 pictures, HEVC 3840x2160 where HEVC 3840x2160 was to be written");
+  lost({241, true, 3840, 2160}, taken, "241 of 240 pictures, HEVC 3840x2160 where HEVC 3840x2160 was to be written");
+  lost({240, false, 3840, 2160}, taken, "240 of 240 pictures, H.264 3840x2160 where HEVC 3840x2160 was to be written");
+  lost({16, true, 1280, 720}, eight_bit, "16 of 16 pictures, HEVC 1280x720 where H.264 1280x720 was to be written");
+  lost({240, true, 3838, 2160}, taken, "240 of 240 pictures, HEVC 3838x2160 where HEVC 3840x2160 was to be written");
+  lost({240, true, 3840, 2162}, taken, "240 of 240 pictures, HEVC 3840x2162 where HEVC 3840x2160 was to be written");
+  lost({0, false, 0, 0}, taken, "0 of 240 pictures, H.264 0x0 where HEVC 3840x2160 was to be written");
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
@@ -289,6 +336,7 @@ int main(int argc, char** argv) {
   }
   TestTheFile(scratch.path);
   TestTurnedDown(scratch.path);
+  TestWhatTheFileHolds();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -97,6 +98,17 @@ struct ArchiveSound {
   // Where the track stands at the pair clock's zero, less the first pair's time (AudioSourceOffset).
   GstClockTime source_offset = 0;
 };
+
+// What an archive's file holds, or what its output took: so many pictures, in a codec, at a size.
+struct ArchiveContents {
+  uint64_t pictures = 0;
+  bool hevc = false;
+  int width = 0, height = 0;
+};
+
+// What an output asks of its file when its encoder has drained: that the file of the archive `name` holds
+// what the output took. Data loss, in the archive's name, where it holds anything else.
+absl::Status HoldsWhatWasTaken(const std::string& name, const ArchiveContents& file, const ArchiveContents& taken);
 
 // Opens the output of a Program archive: the Program archive, the 4K copy or the mobile copy, by its
 // settings. `handoff` is the element its branch ends in. The output takes the file: it closes it when it

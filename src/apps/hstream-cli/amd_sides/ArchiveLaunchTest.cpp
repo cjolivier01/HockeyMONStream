@@ -472,6 +472,13 @@ void TestTheDocument(const char* baseline) {
   YAML::Node interval = YAML::Clone(document);
   interval["runtime"]["amd"]["output"].remove("keyframe_interval");
   Expect(!ReadArchiveLaunch(interval).ok(), "no default keyframe interval, no launch");
+  // One of runtime.amd's own bounds gone, with the interval there: the bounds' own refusal.
+  YAML::Node unpooled = YAML::Clone(document);
+  unpooled["runtime"]["amd"].remove("output_pool_frames");
+  const auto unbounded = ReadArchiveLaunch(unpooled);
+  Expect(
+      !unbounded.ok() && unbounded.status().message().find("keyframe_interval") == std::string_view::npos,
+      "no bound for an encoder's surfaces, no launch: " + unbounded.status().ToString());
   YAML::Node silent = YAML::Clone(document);
   silent["runtime"]["amd"]["audio"].remove("bitrate");
   const auto unread = ReadArchiveLaunch(silent);
@@ -649,6 +656,27 @@ void TestTheSound(const fs::path& scratch) {
   }
 }
 
+// A run that is told nowhere to say a pair or the end: the sinks play and end all the same.
+void TestARunToldNowhere(const fs::path& scratch) {
+  Instance instance(scratch / "told-nowhere", {kCopy});
+  ArchiveRun functions = instance.run.Functions();
+  functions.picture_out = nullptr;
+  functions.end_out = nullptr;
+  const absl::Status made =
+      MakeLaunchArchiveSinks(instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), functions);
+  Expect(made.ok(), "sinks are made for a run that is told nowhere to say a pair or the end: " + made.ToString());
+  if (!made.ok())
+    return;
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "the first picture opens the output");
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+  Expect(Until([&] { return instance.Ended(); }), "the stream ends");
+  Expect(
+      instance.Errors().empty() && instance.run.Pictures() == 0 && instance.run.Ends() == 0,
+      "with no error, and nothing said to the run");
+}
+
 // What the first picture can find wrong: an error on the bus that names it.
 void TestTheFirstPicture(const fs::path& scratch) {
   const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
@@ -779,6 +807,20 @@ void TestRefused(const fs::path& scratch) {
     std::ofstream(instance.program_file).close();
     Expect(!instance.Make().ok() && fs::exists(instance.program_file), "a file the launch found stays where it is");
   }
+  // And so does one that the launch had opened already when a later archive's file was refused.
+  {
+    Instance instance(scratch / "a-reserved-file-opened", {kProgram, kCopy, kMobile});
+    std::ofstream(instance.program_file).close();
+    std::ofstream(instance.mobile_file) << "an archive";
+    const int before = Descriptors();
+    const absl::Status made = instance.Make();
+    Expect(absl::IsFailedPrecondition(made), "a later file that holds something is refused: " + made.ToString());
+    Expect(
+        fs::exists(instance.program_file) && fs::file_size(instance.program_file) == 0,
+        "the reserved file the launch had opened stays, empty");
+    Expect(!fs::exists(instance.copy_file), "the file the launch had made is gone");
+    Expect(Descriptors() == before, "and neither is left open");
+  }
   // The stitched archive's file is opened with the others: one that holds something is refused, and the
   // Program archive's file, which the launch made before it, goes again.
   {
@@ -797,6 +839,33 @@ void TestRefused(const fs::path& scratch) {
     const absl::Status made = MakeLaunchArchiveSinks(
         instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), ArchiveRun{});
     Expect(absl::IsInvalidArgument(made) && !fs::exists(instance.program_file), "no run: " + made.ToString());
+    // Nor is one that lacks what opens a Program archive, or one of the three questions of the run's record.
+    const std::string no_run = "The archive sinks were asked for without the run they open their outputs from";
+    const auto without = [&](const char* what, const std::function<void(ArchiveRun&)>& take_out) {
+      ArchiveRun run = instance.run.Functions();
+      take_out(run);
+      const absl::Status refused =
+          MakeLaunchArchiveSinks(instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), run);
+      Expect(
+          absl::IsInvalidArgument(refused) && refused.message() == no_run && !fs::exists(instance.program_file) &&
+              !instance.bin->bin,
+          std::string("a run without ") + what + ": " + refused.ToString());
+    };
+    without("what opens a Program archive", [](ArchiveRun& run) { run.open_program = nullptr; });
+    without("its first pair", [](ArchiveRun& run) { run.first = nullptr; });
+    without("its positions", [](ArchiveRun& run) { run.positioned = nullptr; });
+    without("its recordings", [](ArchiveRun& run) { run.recording = nullptr; });
+    // A run that opens no stitched archive makes the sinks of a configuration without one.
+    {
+      Instance alone(scratch / "no-stitched-run-needed", {kProgram});
+      ArchiveRun program_only = alone.run.Functions();
+      program_only.open_stitched = nullptr;
+      const absl::Status needed =
+          MakeLaunchArchiveSinks(alone.sinks.size(), alone.sinks.data(), alone.bin.get(), 0, Launch(), program_only);
+      Expect(
+          needed.ok() && alone.bin->bin,
+          "a Program archive alone needs no run for a stitched one: " + needed.ToString());
+    }
     // A run that opens Program archives and no stitched one makes no sinks for a stitched archive.
     Instance stitched(scratch / "no-stitched-run", {kProgram, kStitched});
     ArchiveRun program_only = stitched.run.Functions();
@@ -808,12 +877,64 @@ void TestRefused(const fs::path& scratch) {
             half.message() == "The stitched archive was asked for without the run it opens its output from" &&
             !fs::exists(stitched.program_file) && !fs::exists(stitched.stitched_file) && !stitched.bin->bin,
         "no run for the stitched archive: " + half.ToString());
+    const std::string no_place = "The archive sinks were asked for without their configuration or their place";
+    const absl::Status unconfigured =
+        MakeLaunchArchiveSinks(8, nullptr, instance.bin.get(), 0, Launch(), instance.run.Functions());
+    const absl::Status unplaced =
+        MakeLaunchArchiveSinks(8, instance.sinks.data(), nullptr, 0, Launch(), instance.run.Functions());
     Expect(
-        absl::IsInvalidArgument(
-            MakeLaunchArchiveSinks(8, nullptr, instance.bin.get(), 0, Launch(), instance.run.Functions())) &&
-            absl::IsInvalidArgument(
-                MakeLaunchArchiveSinks(8, instance.sinks.data(), nullptr, 0, Launch(), instance.run.Functions())),
-        "no configuration, no place");
+        absl::IsInvalidArgument(unconfigured) && unconfigured.message() == no_place,
+        "no configuration: " + unconfigured.ToString());
+    Expect(absl::IsInvalidArgument(unplaced) && unplaced.message() == no_place, "no place: " + unplaced.ToString());
+    Expect(!fs::exists(instance.program_file), "and no file was made for either");
+  }
+  // Another source's archive, one behind the demux and one past the application's last place are not this
+  // instance's: none is resolved, and no file is opened for any.
+  {
+    Instance instance(scratch / "others", {kProgram});
+    const std::string other = (scratch / "others" / "another-source.mkv").string();
+    const std::string behind = (scratch / "others" / "behind-the-demux.mkv").string();
+    const std::string past = (scratch / "others" / "past-the-last-place.mkv").string();
+    instance.sinks.resize(MAX_SINK_BINS + 1);
+    instance.sinks[8] = Sink(NV_DS_SINK_ENCODE_FILE, 8, other);
+    instance.sinks[8].enable = TRUE;
+    instance.sinks[8].source_id = 1;
+    // A sink this instance would refuse, were it its own: a software encoder.
+    instance.sinks[9] = Sink(NV_DS_SINK_ENCODE_FILE, 9, behind);
+    instance.sinks[9].enable = TRUE;
+    instance.sinks[9].link_to_demux = TRUE;
+    instance.sinks[9].encoder_config.enc_type = NV_DS_ENCODER_TYPE_SW;
+    instance.sinks[MAX_SINK_BINS] = Sink(NV_DS_SINK_ENCODE_FILE, MAX_SINK_BINS, past);
+    instance.sinks[MAX_SINK_BINS].enable = TRUE;
+    absl::Status made;
+    const std::string said = Printed([&] { made = instance.Make(); });
+    Expect(made.ok(), "an instance beside sinks that are not its own is made: " + made.ToString());
+    Expect(
+        said == "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n",
+        "its own archive alone is said: " + said);
+    Expect(
+        fs::exists(instance.program_file) && !fs::exists(other) && !fs::exists(behind) && !fs::exists(past),
+        "and its own file alone is made");
+    // Whether an instance has an archive at all is asked the same way.
+    const auto has = [&](guint index) { return HasArchiveSink(instance.sinks.size(), instance.sinks.data(), index); };
+    Expect(has(0) && has(1), "sources 0 and 1 have an archive each");
+    instance.sinks[kProgram].enable = FALSE;
+    Expect(
+        !has(0),
+        "a source whose archive is not enabled has none, with one past the last place and one behind the demux");
+    instance.sinks[0].enable = TRUE;
+    Expect(!has(0), "a sink that is no archive is none");
+    instance.sinks[8].link_to_demux = TRUE;
+    Expect(!has(1), "an archive behind the demux is none");
+    Expect(!HasArchiveSink(instance.sinks.size(), nullptr, 0), "no configuration has none");
+  }
+  // The audio of sinks that hold no archive.
+  {
+    const auto stranger = std::make_unique<NvDsSinkBin>();
+    const absl::Status routed = RouteLaunchAudio(Block(0), stranger.get());
+    Expect(
+        absl::IsInvalidArgument(routed) && routed.message() == "The audio was asked for sinks that hold no archive",
+        "the audio of sinks that hold no archive is refused: " + routed.ToString());
   }
 }
 
@@ -921,6 +1042,25 @@ void TestTheStitchedArchiveAlone(const fs::path& scratch) {
   Expect(Until([&] { return instance.Ended(); }) && instance.Errors().empty(), "the stream ends");
 }
 
+// The stitched archive's settings are made at the first panorama, of its sink as it was when the sinks were
+// made, and they name the file that was opened then, whatever the sink's own text for it says by now.
+void TestTheStitchedArchivesFile(const fs::path& scratch) {
+  Instance instance(scratch / "stitched-file", {kStitched});
+  Expect(instance.Make().ok(), "the sinks are made");
+  const std::string named = instance.stitched_file;
+  // The application's text for the file's name is written over, in place.
+  std::fill(instance.stitched_file.begin(), instance.stitched_file.end(), 'x');
+  instance.Start();
+  instance.PushPanorama(0);
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "the first panorama opens the stitched archive");
+  std::lock_guard<std::mutex> lock(instance.run.mutex);
+  Expect(
+      instance.run.opened.size() == 1 && instance.run.opened[0].settings.path == named &&
+          instance.run.opened[0].path == named,
+      "with settings that name the file that was opened for it: " +
+          (instance.run.opened.empty() ? std::string("nothing") : instance.run.opened[0].settings.path.string()));
+}
+
 // What the first panorama can find wrong: an error on the bus that names it.
 void TestTheFirstPanorama(const fs::path& scratch) {
   const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
@@ -959,6 +1099,12 @@ void TestTheFirstPanorama(const fs::path& scratch) {
       UnsupportedText(
           "create_sink_bin",
           "a stitched archive from a panorama that is not the stitcher's ten-bit one (RGB10A2_LE, not BGR10A2_LE)"));
+  // Caps that are no picture's.
+  said = refused(
+      "caps-that-are-no-pictures",
+      [](Instance& instance) { instance.panorama_caps = "application/x-panorama"; },
+      "The stitched archive was given a panorama whose caps are no picture's");
+  Expect(said.empty(), "caps that are no picture's: no archive is said: " + said);
   // A panorama the encoder cannot take at any size: the settings' own words, and no line.
   said = refused(
       "a-panorama-too-small",
@@ -1036,9 +1182,11 @@ int main(int argc, char** argv) {
   TestTheDocument(argv[1]);
   TestThreeArchives(scratch);
   TestTheSound(scratch);
+  TestARunToldNowhere(scratch);
   TestTheFirstPicture(scratch);
   TestTheStitchedArchive(scratch);
   TestTheStitchedArchiveAlone(scratch);
+  TestTheStitchedArchivesFile(scratch);
   TestTheFirstPanorama(scratch);
   TestRefused(scratch);
   TestForgotten(scratch);
