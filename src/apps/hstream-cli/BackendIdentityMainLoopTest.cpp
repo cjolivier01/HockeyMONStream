@@ -3,7 +3,7 @@
 // Built for anything but aarch64, createMainLoop asks BackendIdentity.h once for each pipeline whether the
 // device is integrated, and pauses the pipeline for the models to initialise unless the device is integrated
 // or HM_TEST_CONCURRENT_STITCHING_CALIBRATION is set. Built for aarch64 it does not ask and pauses every
-// pipeline. No launch chooses what its device answers, so this test is the backend here: its five functions
+// pipeline. No launch chooses what its device answers, so this test is the backend here: its six functions
 // below are the side of the seam the application is linked with, and DeviceIsIntegrated answers what each
 // case sets. The pipelines are stand-ins with no element in them. The state createMainLoop leaves one in says
 // whether it was paused.
@@ -123,6 +123,10 @@ void check(const fs::path& games, const Case& test) {
 // fails the test.
 void hm::application::PrintVersion(bool) {
   ++other_questions;
+}
+
+const char* hm::application::OptionsSummary() {
+  return "a test's own identity";
 }
 
 int hm::application::PrintInferenceRuntime() {

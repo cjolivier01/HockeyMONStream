@@ -199,6 +199,22 @@ absl::StatusOr<ObserverPtr> Observer::Create(const ReadingSettings& settings) {
   return self;
 }
 
+bool Observer::ApplyEditorLayout(uint64_t pause, ReadingSettings& settings, ObserverPtr& observer) {
+  auto next = settings;
+  const auto loaded = next.LoadEditorLayout(pause);
+  if (loaded.ok() && !*loaded)
+    return false;
+  auto replacement = loaded.ok() ? Create(next) : absl::StatusOr<ObserverPtr>(loaded.status());
+  if (!replacement.ok()) {
+    g_printerr("Could not apply the saved scoreboard layout: %s\n", replacement.status().ToString().c_str());
+    return false;
+  }
+  settings.profile = std::move(next.profile);
+  settings.layout_key = std::move(next.layout_key);
+  settings.alignment = next.alignment;
+  observer = std::move(*replacement);
+  return true;
+}
 void Observer::Reset() {
   // A corner change resets the reading while the same run of toned frames continues.
   if (reader)

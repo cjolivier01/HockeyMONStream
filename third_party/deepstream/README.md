@@ -205,8 +205,8 @@ Such a file is not copied here. It stays where the application keeps it,
 under the name it has, so that no build file, include or object path moves.
 A line names it from the repository's root and then by its path in NVIDIA's
 repository, with two spaces between the hash and each path, as in a `patch`
-line. Seventy-five files are listed. Fourteen are `replaces` files, all of
-them under `src/apps/apps-common`. Sixty-one are `rebuilt`. Seventeen of
+line. Seventy-six files are listed. Fourteen are `replaces` files, all of
+them under `src/apps/apps-common`. Sixty-two are `rebuilt`. Seventeen of
 those are headers: sixteen there and
 `src/apps/hstream-cli/deepstream_app.h`. Two of the headers are built on
 one base, `src/apps/common/includes/deepstream_dsexample.h`: the header of
@@ -241,9 +241,12 @@ with the plan's unit 17, each built on its source's base:
 `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp`, a third line for
 `deepstream_app_main.c`, and
 `src/apps/apps-common/deepstream_hmstitcher_preview.cpp`, a fourth for
-`deepstream_dsexample.c`. So three lines name `deepstream_app_main.c`, four
-`deepstream_dsexample.c` and four `deepstream_app.c`, each base with one
-hash. `LICENSING.md` names each with its upstream path.
+`deepstream_dsexample.c`. One more left `deepstream_dsfieldmask.cpp` with
+the plan's unit 21b, built on that source's base:
+`src/apps/apps-common/deepstream_dsfieldmask_bin.cpp`, the mask bin's
+builder, a fifth line for `deepstream_dsexample.c`. So three lines name
+`deepstream_app_main.c`, five `deepstream_dsexample.c` and four
+`deepstream_app.c`, each base with one hash. `LICENSING.md` names each with its upstream path.
 
 The other two `rebuilt` lines are for configuration files:
 `configs/ds_hockey_app_config.yaml` and
@@ -595,18 +598,20 @@ residue and these lines.
 another file's, so its counts depend on the files measured with it: with
 `--upstream` the three sources of the plan's unit 6 had 294 first-commit
 lines, and 278 when they were measured by themselves, before the plan's
-units 17 and 21 moved statements out of two of them; they have 145 since,
-and 141 by themselves. The script therefore
+units 17 and 21 moved statements out of two of them; they had 145 after
+those, and 141 by themselves, and have 136 and 132 since the plan's unit
+21b moved the mask bin's builder out of one. The script therefore
 always measures the files that `scripts/application_files.txt` lists, the
-70 sources the plan measured, the seven sources that units of the plan have
+70 sources the plan measured, the eight sources that units of the plan have
 added since, `DeepStreamBackendIdentity.cpp` of unit 12,
 `DeepStreamSampleFeatures.cpp`, which unit 13 split out of one of the 70,
 `DeepStreamSourceErrors.cpp`, which unit 20 split out of the same one,
 unit 17's `DeepStreamApplicationPreview.cpp` and
 `deepstream_hmstitcher_preview.cpp`, each with statements that left one of
-the 70, and `deepstream_hmaudio_bin.cpp` and
+the 70, `deepstream_hmaudio_bin.cpp` and
 `DeepStreamApplicationSinks.cpp`, which unit 21 split out of two others,
-and the two structural configuration files, and prints the ones it is
+and `deepstream_dsfieldmask_bin.cpp`, which unit 21b split out of one of
+the 70, and the two structural configuration files, and prints the ones it is
 asked for, or all of them. A file named that the
 list lacks is measured beside them. The first lines of the output say how
 many files were measured together. A unit that renames or removes a listed
@@ -684,11 +689,12 @@ in it.
 #### What the numbers are not
 
 The lists are where a unit starts, and each is off in a known way. The
-figures are of the 79 listed files, measured with `--upstream`, but for
+figures are of the 80 listed files, measured with `--upstream`, but for
 two that are named where they stand: they are of the 76 files without the
 two sources of the plan's unit 17, which hold what that unit took out of
-`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`, and without unit 20's
-`DeepStreamSourceErrors.cpp`.
+`PipelineApp.cpp` and `deepstream_dsfieldmask.cpp`, without unit 20's
+`DeepStreamSourceErrors.cpp` and without unit 21b's
+`deepstream_dsfieldmask_bin.cpp`.
 
 - **The first-commit list holds lines the first commit did not write
   whole.** A line is counted when a run of its tokens was a first
@@ -703,19 +709,23 @@ two sources of the plan's unit 17, which hold what that unit took out of
   `deepstream_primary_gie_bin.cpp` to later commits. The counts of
   `deepstream_dsfieldmask.cpp` and `deepstream_dsfieldmask.h` in this item
   are of the two files before the plan's units 17 and 21. The source has
-  141 first-commit lines since the stitcher's preview sink and the audio
-  builders left it, where `deepstream_hmstitcher_preview.cpp` counts 7
-  lines, `deepstream_hmaudio_bin.cpp` 118 and `deepstream_hm_bin_helpers.h`
-  10 as that source's first version's, and the header has 122.
+  132 first-commit lines since the stitcher's preview sink, the audio
+  builders and the mask bin's builder left it, where
+  `deepstream_hmstitcher_preview.cpp` counts 7 lines,
+  `deepstream_hmaudio_bin.cpp` 118, `deepstream_hm_bin_helpers.h` 10 and
+  `deepstream_dsfieldmask_bin.cpp` 8 as that source's first version's,
+  and the header has 122.
 - **It also lacks lines the first commit did write, and the second list
   has them.** The measure empties string literals and leaves comments out.
   So a first-version line whose only text that no release has is inside a
   string, or that is a comment, is not in the first-commit list: the script
   counts the one as a release's and the other not at all. The second list
-  is the script's answer, and its totals over the 79 files, measured with
-  `--upstream`, are these. 56 code lines in 14 files differ from a
-  release's line only inside a string: 23 in `deepstream_dsfieldmask.cpp`,
-  such as `bin->bin = gst_bin_new("hmstitcher_bin");`, 7 in
+  is the script's answer, and its totals over the 80 files, measured with
+  `--upstream`, are these. 56 code lines in 15 files differ from a
+  release's line only inside a string: 14 in `deepstream_dsfieldmask.cpp`,
+  such as `bin->bin = gst_bin_new("hmstitcher_bin");`, 9 in
+  `deepstream_dsfieldmask_bin.cpp`, which `deepstream_dsfieldmask.cpp` had
+  before the plan's unit 21b, 7 in
   `deepstream_hmaudio_bin.cpp`, six of which `deepstream_dsfieldmask.cpp`
   had before the plan's unit 21 and one of which is an `#include`, 6 in
   `DeepStreamApplicationPreview.cpp`, 4 in
@@ -738,16 +748,17 @@ two sources of the plan's unit 17, which hold what that unit took out of
   their statement alone, each by itself text a release has: 17 in
   `gstdsfieldmask.cpp`, 9 in `deepstream_primary_gie_bin.cpp`, where the
   caps filter's call has them, and 6 in `DeepStreamApplicationPreview.cpp`.
-  Of those 112 code lines the other lists count 93 as a release's. 266
-  comment lines in 19 files stand in a first version and in no release, 48
+  Of those 112 code lines the other lists count 93 as a release's. 268
+  comment lines in 20 files stand in a first version and in no release, 48
   of them in `deepstream_dsfieldmask.h`, 76 in the two configuration files,
   25 in `DeepStreamSampleFeatures.cpp`, 22 in
   `DeepStreamApplicationPreview.cpp`, 13 in `DeepStreamSourceErrors.cpp`, 11
-  in `deepstream_hmaudio_bin.cpp`, 9 in `DeepStreamBackendIdentity.cpp`, 7
-  in `deepstream_hmstitcher_preview.cpp` and 4 in
+  in `deepstream_hmaudio_bin.cpp`, 11 in `deepstream_dsfieldmask_bin.cpp`,
+  8 in `DeepStreamBackendIdentity.cpp`, 7
+  in `deepstream_hmstitcher_preview.cpp` and 3 in
   `DeepStreamApplicationSinks.cpp`, and 5 comment lines in 3 files hold
   code of a first version, as lines 86 and 88 of `deepstream_config.h` do.
-  No line of the 79 files is marked for a
+  No line of the 80 files is marked for a
   comment that holds such code beside code that is listed.
 
   What the second list is not. It holds text to the file's own first
@@ -767,20 +778,20 @@ two sources of the plan's unit 17, which hold what that unit took out of
   stands in the file token for token, and is found only by the lines of it
   that stand in the first version and in no release by themselves. A line
   of it that is, by itself, text a release has is not listed. On the 76
-  files without the two sources of the plan's unit 17 and the one of its
-  unit 20, 25 such lines are known; unit 17's two sources were not read
-  for more. 22 are lines of
+  files without the two sources of the plan's unit 17, the one of its
+  unit 20 and the one of its unit 21b, 25 such lines are known; unit 17's
+  two sources and unit 21b's one were not read for more. 22 are lines of
   unit 6's list
   (https://github.com/cjolivier01/HockeyMONStream/pull/728), which pairs
   statements by their likeness, 21 of them in `deepstream_dsfieldmask.cpp`:
-  13 of a caps call whose last argument a later commit renamed (672 to
-  684) and 8 of a `gst_bin_add_many` call in which it renamed two (688 to
-  694 and 697). The other is line 85 of `deepstream_hmaudio_bin.cpp`, of a
+  13 of a caps call whose last argument a later commit renamed (597 to
+  609) and 8 of a `gst_bin_add_many` call in which it renamed two (613 to
+  619 and 622). The other is line 84 of `deepstream_hmaudio_bin.cpp`, of a
   call that a later commit changed and moved; the plan's unit 21 moved it
   there with the audio builders.
   Three are the first lines of the property enum of `gstdsfieldmask.cpp`
   (47 to 49), in which later commits took names out and put others in.
-  Unit 6's list has a 23rd line that the script lacks, line 612 of
+  Unit 6's list has a 23rd line that the script lacks, line 631 of
   `deepstream_hmaudio_bin.cpp` since that move, and the
   script is right to lack it: it opens a call that master wrote on June 7,
   2026, which that list pairs by likeness with a call of the first version.
@@ -836,7 +847,7 @@ two sources of the plan's unit 17, which hold what that unit took out of
 - **A line of a first version that has moved is not looked at whole.** One
   that the runs give to a later commit is therefore not in the residue.
   Where no release has it whole it is in the upper bound's list, as
-  `deepstream_hmaudio_bin.cpp:652` is, and in the second list, which
+  `deepstream_hmaudio_bin.cpp:671` is, and in the second list, which
   says that the other lists count it as a later commit's.
 - **The whole line is off in three ways.** The alignment can pair an equal
   line that a later commit wrote and leave the first version's own to the
@@ -846,7 +857,7 @@ two sources of the plan's unit 17, which hold what that unit took out of
   runs: 8 of the 194 lines counted whole as a release's are no release's
   line as text, six of them one argument of a call, such as `"height",`,
   one this repository's own include and one a message whose words are
-  this repository's, `deepstream_dsfieldmask.cpp:69`. And only a line
+  this repository's, `deepstream_dsfieldmask.cpp:68`. And only a line
   that the runs give a later commit is looked at whole: in
   `deepstream_dsfieldmask.h` the line
   `};` is counted as text elsewhere in 9.2 twice and as the first commit's

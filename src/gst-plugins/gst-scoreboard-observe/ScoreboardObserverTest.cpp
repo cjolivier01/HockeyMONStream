@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <iostream>
 
@@ -148,6 +150,30 @@ void ObserveStream(bool record) {
   Check(cudaStreamSynchronize(stream) == cudaSuccess, "Cannot finish preparing the board");
   const auto producer_bytes = DevicePoolBytes();
   send(GST_SECOND, false, true);
+  if (record) {
+    auto* temporary = g_dir_make_tmp("scoreboard-observer-XXXXXX", nullptr);
+    Check(temporary != nullptr, "Cannot create private layout directory");
+    const std::filesystem::path dir(temporary);
+    g_free(temporary);
+    const auto path = dir / "selected-layout.json";
+    const auto renamed = std::string(layout).replace(layout.find("period"), 6, "home_score");
+    std::ofstream(path) << R"({"generation":"7","key":"managed:new","alignment":{},"profile":)" << renamed << '}';
+    g_setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", dir.c_str(), TRUE);
+    hm::scoreboard::ObserverPtr live;
+    Check(!Observer::ApplyEditorLayout(6, settings, live) && !live, "A different pause adopted the layout");
+    Check(Observer::ApplyEditorLayout(7, settings, live), "Could not enable the reader during playback");
+    Check(
+        live->ObserveOnDevice(frame, GST_SECOND, nullptr).ok() && live->latest()->fields.count("home_score") &&
+            settings.layout_key == "managed:new",
+        "The resumed GPU reader did not use the saved boxes");
+    std::ofstream(path) << "invalid";
+    Check(
+        !Observer::ApplyEditorLayout(7, settings, live) && live->latest()->fields.count("home_score"),
+        "A rejected save discarded the running reader");
+    std::filesystem::remove(path);
+    std::filesystem::remove(dir);
+    g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  }
   Check(DevicePoolBytes() > producer_bytes, "Reader did not use the measured device pool");
   send(GST_SECOND + GST_MSECOND, false, false);
   Check(observer->reads() == 1 && observer->latest()->time_ns == GST_SECOND, "Repeated a read between due frames");

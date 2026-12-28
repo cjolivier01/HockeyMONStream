@@ -1,6 +1,8 @@
 // NVIDIA's side of ModelPreparation.h but for the low-memory profile's detector, which is
-// DeepStreamLowMemoryDetector.cpp: TensorRT engines through the per-user model cache, the player
-// models through the native builder, and the INT8 frame sampler.
+// DeepStreamLowMemoryDetector.cpp, and the detection benchmark's record, which is
+// DeepStreamDetectionBenchmark.cpp: TensorRT engines through the per-user model cache, the player
+// models through the native builder, the INT8 frame sampler, and the check of nvinfer's own
+// preprocessing on a detector's device.
 //
 // What a launch's preparation does, in order. The inference sections of the pipeline document
 // (primary-gie, secondary-gie*) are prepared first: each enabled one gets its model staged in the
@@ -15,6 +17,8 @@
 #include "Int8FrameSampler.h"
 #include "PlayerModelCache.h"
 #include "TensorRtModelCache.h"
+#include "deepstream_app.h"
+#include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 
@@ -24,6 +28,7 @@ absl::Status PrepareModels(
     YAML::Node pipeline,
     const std::filesystem::path& config_directory,
     const ModelPreparation& preparation) {
+  preparation.announce("Preparing TensorRT models and engine caches");
   hm::pipeline::TensorRtModelCacheOptions detector_options;
   detector_options.cancelled = preparation.cancelled;
   detector_options.progress = [](const std::string& message) { g_print("%s\n", message.c_str()); };
@@ -45,6 +50,20 @@ absl::Status PrepareModels(
 
 void ReleasePreparedModels() {
   hm::pipeline::ReleaseTensorRtModelCacheLocks();
+}
+
+absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>& checked) {
+  auto* detector = app.pipeline.common_elements.primary_gie_bin.primary_gie;
+  if (!detector || app.config.primary_gie_config.plugin_type != NV_DS_GIE_PLUGIN_INFER)
+    return absl::OkStatus();
+  guint gpu_id{};
+  gboolean tensor_input{};
+  g_object_get(detector, "gpu-id", &gpu_id, "input-tensor-meta", &tensor_input, nullptr);
+  if (!tensor_input && !checked.count(gpu_id)) {
+    HM_RETURN_IF_ERROR(hm::pipeline::CheckDetectorPreprocessing(gpu_id));
+    checked.insert(gpu_id);
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::unique_ptr<FrameSampler>> CreateFrameSampler(

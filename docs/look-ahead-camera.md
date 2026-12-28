@@ -15,8 +15,11 @@ It takes two passes over a game. The first is an ordinary Program run with telem
 (`docs/telemetry-database.md`); it need not write a video. The second replays that recording:
 
 * Desktop: Program → Detection, set **Observation source (next run)** to **Historical detections and tracks**,
-  choose the recording, and check **Plan the camera over this recording** in the **Look-ahead camera (next run)**
-  row below it. The checkbox is enabled for that source alone. Save Preset keeps it with the game while that
+  keep **Latest unplanned** or choose an explicit **Recording version**, and check **Plan the camera over this
+  recording** in the **Look-ahead camera (next run)** row below it. Latest skips any recording with a
+  `lookahead` or `lookahead_…` label, a duplicate generation or a merged database. All remain explicitly selectable, with
+  planned runs marked **Lookahead**. The checkbox
+  is enabled for that source alone. Save Preset keeps it with the game while that
   source is selected. With another source the choice is sent and saved as off, so a game's saved settings do not
   ask a run that replays nothing for a planned camera. The box keeps its state on the screen until the game is
   saved: a save that completes shows what it wrote, an unchecked box. After a save whose durability goes

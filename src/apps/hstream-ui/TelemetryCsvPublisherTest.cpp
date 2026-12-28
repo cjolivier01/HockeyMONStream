@@ -109,6 +109,8 @@ bool archive_generation_test(const QString& root) {
   ok &= expect(next_archive_generation(game) == 1002, "generation count must not stop at 999");
   write_file(QDir(game).filePath("game-program_8k_output-with-audio--camera_trial-1100.mp4"), "archive");
   ok &= expect(next_archive_generation(game) == 1101, "labels must share the archive generation sequence");
+  write_file(QDir(game).filePath("game_telemetry-2000.sqlite3"), "database");
+  ok &= expect(next_archive_generation(game) == 2001, "a sqlite3 database must reserve its generation");
   return ok;
 }
 

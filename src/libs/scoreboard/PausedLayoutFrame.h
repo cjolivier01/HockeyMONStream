@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,6 +22,13 @@ class PausedLayoutFrame {
  public:
   using Polygon = std::array<std::array<float, 2>, 4>;
   static bool Requested();
+  // A private video worker can drain queued frames during a pause. Arm the
+  // one-shot check only once the editor has finished, just before resuming.
+  // Returns the panorama corners for a run enabling its first reader.
+  std::string BeforeResume(uint64_t generation);
+  uint64_t TakeEditorPause() {
+    return editor_pause_.load(std::memory_order_acquire) ? editor_pause_.exchange(0) : 0;
+  }
   static std::shared_ptr<PausedLayoutFrame> Create();
   ~PausedLayoutFrame();
 
@@ -83,6 +91,7 @@ class PausedLayoutFrame {
       Artifact artifact = Artifact::kInitial);
 
  private:
+  std::atomic<uint64_t> published_pause_{0}, editor_pause_{0};
   struct Impl;
   PausedLayoutFrame();
   void EnableReceiverHistory();

@@ -182,8 +182,9 @@ int main() {
                                       const QString& game,
                                       bool completed,
                                       const QString& started = "2026-12-08T00:00:00Z",
-                                      const QString& prefix = "game") {
-    const QString path = published.filePath(QString("%1_telemetry-%2.db").arg(prefix).arg(generation));
+                                      const QString& prefix = "game",
+                                      const QString& label = {}) {
+    const QString path = published.filePath(QString("%1_telemetry%2-%3.db").arg(prefix, label).arg(generation));
     if (!write_file(path, ""))
       throw std::runtime_error("Cannot create recording database fixture");
     hm::recording::Database db(path.toStdString(), true);
@@ -254,8 +255,75 @@ int main() {
     }
   }
   ok &= expect(merged == 2 && foreign == 1, "merged and foreign fixtures remain visible for explicit media selection");
+  QVector<hm::ui::CameraRecordingEntry> merged_only;
+  for (const auto& entry : ambiguous_identities)
+    if (entry.generation == 20)
+      merged_only.push_back(entry);
+  ok &= expect(!hm::ui::LatestCameraRecording(merged_only), "a merged database has no automatic Latest candidate");
   ok &= expect(
       hm::ui::DiscoverCameraRecordings(published.path(), "missing").isEmpty(),
       "recording discovery does not borrow another game's telemetry");
+  // A run's label stands on its database and on its archive, behind two dashes: its own, or a planned run's
+  // `lookahead` and `lookahead_label`. The recording is the game's, with its database's own identity, and binds
+  // its stitched archive.
+  recording_database(30, "run-planned", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead");
+  recording_database(31, "run-planned-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "--lookahead_trial_2");
+  recording_database(32, "run-labelled", "game", true, "2026-12-09T00:00:00Z", "game", "--trial_2");
+  ok &= expect(
+      write_file(published.filePath("game-stitched_output-with-audio--lookahead-30.mp4"), "planned") &&
+          write_file(published.filePath("game-stitched_output-with-audio--lookahead_trial_2-31.mp4"), "planned") &&
+          write_file(published.filePath("game-stitched_output-with-audio--trial_2-32.mp4"), "labelled"),
+      "a labelled run's archive fixtures must be writable");
+  int labelled = 0;
+  for (const auto& entry : hm::ui::DiscoverCameraRecordings(published.path(), "game")) {
+    if (entry.generation < 30 || entry.generation > 32)
+      continue;
+    ++labelled;
+    const QString label = entry.generation == 30 ? "--lookahead-30"
+        : entry.generation == 31                 ? "--lookahead_trial_2-31"
+                                                 : "--trial_2-32";
+    ok &= expect(
+        entry.database_path.endsWith("game_telemetry" + label + ".db") &&
+            entry.panorama_path.endsWith("game-stitched_output-with-audio" + label + ".mp4"),
+        "a labelled run's recording binds its database and its stitched archive");
+  }
+  ok &= expect(labelled == 3, "a labelled run's recordings are discovered");
+  recording_database(34, "run-duplicate-a", "game", true, "2026-12-09T00:00:00Z", "game");
+  recording_database(34, "run-duplicate-b", "game", true, "2026-12-09T00:00:00Z", "foreign");
+  recording_database(35, "run-local", "game", true);
+  {
+    hm::recording::Database db(published.filePath("game_telemetry-35.db").toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-away','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  ok &= expect(write_file(published.filePath("game-stitched_output-35.mp4"), "mixed"), "mixed-game panorama");
+  const auto with_labels = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  ok &= expect(
+      !with_labels.isEmpty() && with_labels.front().run_id == "run-local" && with_labels.front().merged &&
+          with_labels.front().panorama_path.isEmpty(),
+      "a mixed-game database keeps the matching run explicit and its panorama unbound");
+  QVector<hm::ui::CameraRecordingEntry> planned_only, duplicate_generations;
+  int ordinary = 0;
+  for (const auto& entry : with_labels) {
+    if (entry.generation == 34)
+      duplicate_generations.push_back(entry);
+    if (entry.generation == 30 || entry.generation == 31) {
+      ok &= expect(entry.planned_camera, "a lookahead recording is marked planned");
+      planned_only.push_back(entry);
+    }
+    if (entry.generation == 32) {
+      ++ordinary;
+      ok &= expect(!entry.planned_camera, "an ordinary label remains eligible");
+    }
+  }
+  ok &= expect(
+      duplicate_generations.size() == 2 && !hm::ui::LatestCameraRecording(duplicate_generations),
+      "duplicate generations in separate single-run databases have no automatic Latest candidate");
+  const auto latest = hm::ui::LatestCameraRecording(with_labels);
+  ok &= expect(latest && latest->generation == 32, "Latest chooses the newest unplanned recording");
+  ok &= expect(
+      ordinary == 1 && !hm::ui::LatestCameraRecording(planned_only),
+      "Latest has no implicit choice when every recording planned its camera");
   return ok ? 0 : 1;
 }

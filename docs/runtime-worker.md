@@ -108,6 +108,11 @@ keeps that descriptor available for shebang interpreters. Forked guards close
 other tasks' pipe ends and the outer lock. Guard completion requires root status
 and kernel `ECHILD`, so new sessions and detached descendants do not escape
 ownership. Missing task evidence triggers outer containment and fails the session.
+A request to a task's guard (`signal`, `retire-task`, an expired deadline, and
+the session's retirement at `retire`, `finish`, a cancellation or an error) is
+a byte in the task's receipt and a wake of that guard, the worker's own child:
+the guard acts at once and not at its next reading, up to `poll_ms` later. A
+request that is repeated wakes it once.
 Task deadline expiry remains distinguishable from ordinary process exit.
 Hashing and loopback HTTP continue task supervision between their steps.
 
@@ -151,20 +156,30 @@ its type and size alone. On NFS the client first writes out what a task has
 written to a file before it answers for the file's times, so that one answer
 is as late as that takes: a median 136 ms and up to 322 ms for a file a task
 wrote at 10 MB a second, once a pass, with no command looked for meanwhile.
-The same wait is what puts a task's bytes on the file server once a pass, and
-a reader on another computer depends on it for a file whose writer never
-synchronizes it: a managed run's pipeline log, which the finalizer opens
-without `O_DSYNC` and from which the web's supervisor reads the session record
-and every acknowledgment. With such a file appended to every quarter second,
-what the other computer read was a median 0.4 s old and 1.2 s at the longest
-in one run, and 0.6 s and 4.9 s in another beside other work on the writer's
-computer; with a pass that asked for the size alone, which this change briefly
-had, a median 15 s and 32 to 33 s at the longest in both. The question stays
-as it is until that log is written synchronously. Asking the file system to
-start the write-out without waiting for it (`sync_file_range`) is no way
-round: it needs the file opened, the close of that descriptor waits for the
-write-out as the stat does, and a file that is open cannot be removed cleanly
-on NFS, which a task's cleanup would then meet.
+The same wait is what puts on the file server, once a pass, what a task has
+appended to a file without synchronizing it, and a reader on another computer
+that follows such a file sees it only then. With one appended to every quarter
+second, what the other computer read was a median 0.4 s old and 1.2 s at the
+longest in one run, and 0.6 s and 4.9 s in another beside other work on the
+writer's computer; with a pass that asked for the size alone, a median 15 s
+and 32 to 33 s at the longest in both.
+
+A managed run's pipeline log was such a file: nothing synchronized it, and the
+web's supervisor reads the session record and every acknowledgment from it
+against deadlines of 3 and 8 seconds, so that a pass of seconds could cost a
+run a command its pipeline had acknowledged. The finalizer now synchronizes
+the job log it opens while its job runs, at a look every twentieth of a second
+when the log has grown (`docs/web-workflows.md`), and its reader no longer
+waits for a pass. The pass asks for everything a stat holds all the same. It
+is the one thing that writes out any other file a task appends to without
+synchronizing it. The narrower question could at most make passes shorter, and
+the sessions do not show that it would: the longest pass of a session was 3.7
+and 4.0 s in the two sessions whose pass asked for the size alone, and 3.3 to
+17.3 s in thirteen with the full question. Asking the file system to start the
+write-out without waiting for it (`sync_file_range`) is no way round either:
+it needs the file opened, the close of that descriptor waits for the write-out
+as the stat does, and a file that is open cannot be removed cleanly on NFS,
+which a task's cleanup would then meet.
 
 Until this change a pass ran to its end in one call and made the deadline
 check, with its read of the lease, at every directory entry. A local disk
@@ -187,11 +202,27 @@ most of its samples. A pass in slices lasts as long as its own calls and the
 commands answered between them: the controller made 25 calls during the pass
 of 15.1 s, and at most one during each of the long passes without the change.
 So a pass that no longer keeps a command waiting is not thereby short, and
-what depends on its question, the write-out of a managed run's log, comes no
-sooner in such seconds.
-`WorkerStorageTest.py` checks each bound above with a directory that a
-preloaded shim makes slow to read, that the passes go on asking for a file's
-times, and that a file a task is writing counts for what was written.
+what depends on its question, the write-out of a file a task appends to
+without synchronizing it, comes no sooner in such seconds. A managed run's log
+no longer depends on it.
+`WorkerStorageTest.py` runs sessions over a directory that a preloaded shim
+makes slow to read: commands go on being answered while one pass reads it, a
+lease that runs out during a pass ends the session, and the storage bound
+holds across the slices of a pass. The answers are counted between the first
+name and the last that the pass reads, and none is timed: on a busy computer a
+single answer is a second late now and then. The shim notes every name read
+beneath the workspace, which is how one pass is told from the next; it notes
+no other, since every process that inherits the preload reads directories and
+the process guard reads `/proc`. The test also checks that each pass asks for
+a file's times, that a file a task is writing counts for what was written,
+and what the check of a stale directory above does: a name that is gone lets
+the walk go on, and a stale name that is still there, a stale workspace or
+another read error ends the session. Its own tests ask for a retirement
+limit of five seconds, which gives a retirement ten seconds in all where the
+harness's 150 ms gives 0.4 s, for two minutes of session where the harness
+gives twenty seconds, and for a minute for a session to end where it gives
+five: each of those ran out now and then on the ARM64 build host, and none of
+these tests is about them.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and

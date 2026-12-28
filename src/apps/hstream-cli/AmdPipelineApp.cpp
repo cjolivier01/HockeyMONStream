@@ -1583,8 +1583,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // has no such half on either runner: it is the one application's, with its publication
   // (docs/gpu-backend-one-application-plan.md). The streaming runner's cropper posts each reading, and nothing
   // here takes them.
-  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
-      readings.ok() && !readings->profile.empty() && readings->record_timeline)
+  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values); readings.ok() &&
+      readings->record_timeline &&
+      (!readings->profile.empty() || (!archives.empty() && hm::scoreboard::PausedLayoutFrame::Requested())))
     g_printerr(
         "rink.scoreboard.readings.record is set, and the AMD launcher keeps no scoreboard timeline: the run "
         "publishes none.\n");
@@ -1965,7 +1966,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
-  const auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
+  auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
   if (!reading_settings.profile.empty())
     Status(processor->ConfigureScoreboard(reading_settings));
   std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
@@ -2383,7 +2384,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           {},
           capture_preview,
       }));
-  if (layout_frame)
+  if (layout_frame) {
+    control->SetBeforeResume([&](uint64_t generation) { layout_frame->BeforeResume(generation); });
     control->SetPauseCapture([&](uint64_t generation) {
       std::optional<GstClockTime> presented;
       if (preview_output && (args.preview_windows.empty() || preview_channel == "program")) {
@@ -2393,6 +2395,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       }
       hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation, presented);
     });
+  }
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (layout_frame)
     hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
@@ -2426,11 +2429,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
-  const bool render_camera = reading_geometry ||
-        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-          return output.second.scoreboard.has_value();
-        });
+  bool render_camera =
+      reading_geometry || std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+        return output.second.scoreboard.has_value();
+      });
   while (pair) {
+    if (layout_frame && layout_geometry) {
+      if (const auto pause = layout_frame->TakeEditorPause();
+          pause && processor->ApplyScoreboardLayout(pause, reading_settings)) {
+        reading_geometry = layout_geometry;
+        render_camera = true;
+      }
+    }
     if (replay_end && pair->time >= *replay_end) {
       clip_reason = "end-boundary";
       break;

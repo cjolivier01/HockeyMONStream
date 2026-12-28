@@ -3780,7 +3780,9 @@ was unreachable.
 streaming runner's graph the shared cropper posts each reading as it does on
 NVIDIA, and no AMD application collects them; the default runner's own reader
 posts nothing. A Program launch on either runner that reads a board prints
-one line while the key is on, as the baseline has it, and the run goes on. Collecting the readings and publishing the file
+one line while the key is on, as the baseline has it, and the run goes on.
+An archive run with the layout editor available warns at launch too, since
+the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
 at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
@@ -4946,7 +4948,10 @@ solved when the batch was started again. The NVIDIA runner on an RTX 4090
 was still alive after the dialog's three seconds in four of six runs, was
 killed, and its candidate was kept as `Process group still active; workspace
 retained`; in the other two it ended in time. Those are counts and no rate:
-the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+the last runs were repeated until the runner was killed, and all were made
+while the process guard acted on the kill within its poll of about a second,
+mostly after the dialog's one look for the stop; a request now wakes the
+guard, and the runs have not been repeated since. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too

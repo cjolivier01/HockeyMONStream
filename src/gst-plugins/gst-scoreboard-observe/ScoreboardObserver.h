@@ -40,6 +40,7 @@ struct Observer {
   static bool Register();
   absl::Status Configure(const ReadingSettings& settings);
   static absl::StatusOr<ObserverPtr> Create(const ReadingSettings& settings);
+  static bool ApplyEditorLayout(uint64_t pause, ReadingSettings& settings, ObserverPtr& observer);
   void Reset();
   bool AcceptPanorama(bool selected, bool toned) {
     if (!toned && !toned_frames)

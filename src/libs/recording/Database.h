@@ -62,6 +62,7 @@ class Database {
 };
 std::string NewGuid();
 const char* Schema();
+bool IsSqliteRecordingPath(const std::string& path);
 // New recordings always have a game ID and a positive numeric version in their filename.
 std::string TelemetryDatabaseStem(const std::string& game_id);
 std::string TelemetryDatabaseFilename(const std::string& game_id, uint64_t generation);
