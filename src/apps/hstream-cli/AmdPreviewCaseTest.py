@@ -170,6 +170,14 @@ def main():
                 ("window_hidden", "preview_window", False, ("the window drew nothing or was cleared",)),
                 ("window_hidden", "preview_window", True, ("the window drew nothing or was cleared",)),
                 ("window_answers_late", "preview_window", False, ("a request was answered after the first pair",)),
+                # What a run says of its draws at its end: a line that is missing, and a shown channel that
+                # drew nothing.
+                ("no_drawn_record", "preview_rink_map", True, ("the draws",)),
+                ("no_drawn_record", "preview_protocol", False, ("the draws",)),
+                ("drawn_zero", "preview_protocol", True, ("a channel that was shown drew nothing",)),
+                ("drawn_zero", "preview_start", False, ("Stitched, selected, drew nothing",)),
+                # An application that answers a window without channels with the launcher's records.
+                ("window_records", "preview_window", True, (answers,)),
                 # A paced run that plays ahead of its source, and one whose sound's device refuses a resume.
                 ("plays_ahead", "preview_realtime", False, ("the run played ahead of the source by",)),
                 ("plays_ahead", "preview_realtime", True, ("the run played ahead of the source by",)),
@@ -182,11 +190,16 @@ def main():
                 ("archive_covering", "paced_audio", False, ("does not end before its pictures",)),
                 ("archive_packets", "paced_audio", True, ("does not hold the audio of one made alone",)),
                 ("fewer_pictures", "paced_audio", True, ("the archive's pictures",)),
+                ("one_more", "paced_audio", False, ("not six pairs from the short place",)),
+                ("last_picture_unmapped", "paced_audio", True, ("the run that starts on the short place",)),
+                ("one_more", "preview_rink_map", True, ("the one-pair run",)),
                 # What every launch is held to.
                 ("status", "preview_start", False, ("the status", "3")),
                 ("error_line", "preview_window", True, ("an error",)),
                 ("miopen_error", "preview_start", True, ("MIOpen could not keep its kernels",)),
                 ("gap", "preview_window", False, ("the pairs do not count from nought",)),
+                ("restarts", "preview_start", False, ("the run's timelines",)),
+                ("pair_skipped", "preview_window", True, ("a pair is not one period after the one before it",)),
                 ("no_complete", "preview_start", False, ("the last record",)),
                 ("first_late", "preview_window", True, ("the first pair",)),
                 ("claim_left", "preview_start", True, ("claimed",)),

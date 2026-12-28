@@ -118,7 +118,7 @@ def main():
         first += 1
     count = max(0, told["pairs"] - first)
     if limit is not None:
-        count = min(count, math.ceil(limit * rate))
+        count = min(count, math.ceil(limit * rate)) + (fault == "one_more")
     sample_rate = told["sample_rate"]
 
     def nearest(at):
@@ -205,7 +205,7 @@ def main():
                 channels["program"]["shown"] = False
             if application:
                 complain("runtime preview activation failed: GPU-native UI previews are not configured")
-            else:
+            if not application or fault == "window_records":
                 answer(name, "unavailable", request, "Desktop preview windows were not configured")
             return
         if request <= run["operation"] and fault != "stale_served":
@@ -360,6 +360,10 @@ def main():
             say(late)
 
     def pair():
+        if fault == "restarts" and run["pairs"] == 6:
+            run["sequence"] = 0
+        if fault == "pair_skipped" and run["sequence"] == 7:
+            run["at"] += 1
         sequence = run["sequence"]
         if fault == "gap" and sequence >= 5:
             sequence += 1
@@ -402,9 +406,11 @@ def main():
             else:
                 samples = -(-ends * sample_rate // 10**9)
             head = "0:00:00.000000000 %d 0x1 LOG paced-playback mapping.cpp:1:pace:<mapping>" % os.getpid()
-            mapping.write("%s record epoch=%d start=%d end=%d\n" % (head, run["epoch"], begins, ends))
-            mapping.write("%s admit epoch=%d audio-end=%d\n" % (head, run["epoch"], samples * 10**9 // sample_rate))
-            mapping.flush()
+            if not (fault == "last_picture_unmapped" and limit is not None and run["at"] == run["end"]):
+                mapping.write("%s record epoch=%d start=%d end=%d\n" % (head, run["epoch"], begins, ends))
+                mapping.write("%s admit epoch=%d audio-end=%d\n" % (
+                    head, run["epoch"], samples * 10**9 // sample_rate))
+                mapping.flush()
 
     # The start: the map, the announcement and the launch's own selection.
     if rink_map and desktop:
@@ -465,8 +471,11 @@ def main():
             packets=packets)))
     if preview:
         for name in sorted(channels):
+            if fault == "no_drawn_record" and name == "stitched":
+                continue
+            drawn = 0 if fault == "drawn_zero" and name != "program" else channels[name]["pictures"]
             say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (
-                name, channels[name]["pictures"], channels[name]["cleared"]))
+                name, drawn, channels[name]["cleared"]))
     if fault == "error_line":
         complain("ERROR from element hmstitcher0: Internal data stream error.")
     if fault == "miopen_error":
