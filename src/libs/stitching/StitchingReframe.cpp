@@ -175,15 +175,27 @@ void normalize_numbers(YAML::Node node, size_t depth = 0) {
   }
 }
 
-std::string solver_text(const YAML::Node& solver) {
+// `saved_request` says that this snapshot, or the one it is compared with, was
+// read back from a saved request. The web service writes a game's file again
+// between a request and its Play, with a YAML 1.1 writer, which reads a plain
+// HH:MM:SS.mmm, or a plain HH:MM:SS of ten hours and more, as a number in base
+// 60 and writes its seconds: 00:00:05.500 comes back as 5.5. A saved request's
+// reference is therefore compared as the time it is, where its text is one.
+// Two forms that were never saved keep the text: there a reference written
+// another way is a changed solve input, as it always was.
+std::string solver_text(const YAML::Node& solver, bool saved_request = false) {
   // Rebuild each leaf independently so YAML aliases cannot couple a numeric
   // setting to a filename or fingerprint outside this allowlist.
   auto normalized = canonical(solver);
   // Version-1 intents saved before the switch used the Legacy matcher policy.
   if (!normalized["control_point_selection"])
     normalized["control_point_selection"] = "legacy";
-  for (const char* key : {"camera_fov", "frame_offsets", "offsets", "source_rotation"})
+  for (const char* key : {"camera_fov", "frame_offsets", "offsets", "source_rotation", "input_start_times"})
     normalize_numbers(node_at(normalized, {key}));
+  if (saved_request)
+    if (const auto reference = node_at(normalized, {"stitch_frame_time"}); reference.IsScalar())
+      if (const auto time = ParseRinkMaskFrameTime(reference.as<std::string>()); time.ok())
+        normalized["stitch_frame_time"] = FormatRinkMaskFrameTime(*time);
   for (const char* key : {"distortion", "center_offset"})
     normalize_numbers(node_at(normalized, {"input_lens", key}));
   const auto cameras = node_at(normalized, {"input_cameras"});
@@ -623,7 +635,7 @@ absl::StatusOr<StitchingReframeIntent> validate_intent(const fs::path& directory
     comparable["videos"] = YAML::Clone(record["source_solver"]["videos"]);
   }
   for (const auto& [kind, actual, saved] :
-       {std::tuple{"solver", solver_text(comparable), solver_text(record["source_solver"])},
+       {std::tuple{"solver", solver_text(comparable, true), solver_text(record["source_solver"], true)},
         std::tuple{"view", view_text(current.view), view_text(record["desired_view"])}}) {
     if (actual == saved)
       continue;

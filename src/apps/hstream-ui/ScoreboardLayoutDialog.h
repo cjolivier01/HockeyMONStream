@@ -41,6 +41,7 @@ class ScoreboardLayoutDialog final : public QDialog {
       std::optional<QJsonObject> gameCatalog = {});
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
+  QJsonObject playbackLayout() const;
   bool libraryChanged() const;
   // The selector reviews a new board image before it submits corners.
   QJsonObject gameAlignment() const;

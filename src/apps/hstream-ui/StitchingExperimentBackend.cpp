@@ -5,6 +5,7 @@
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
+#include "hstream/src/libs/common/RewrittenTime.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
@@ -1150,6 +1151,11 @@ absl::StatusOr<std::optional<StitchingExperimentWorkspace>> MainStitchingExperim
         ? calibration["frame_count"].as<int>(settings.frame_count)
         : static_cast<int>(config["stitching"]["calibration_frame_selection"]["selected"].size());
     settings.stitch_frame_time = config["stitching"]["stitch_frame_time"].as<std::string>(settings.stitch_frame_time);
+    // A game's file can hold the number a YAML 1.1 writer left of this time (common/RewrittenTime.h).
+    // Experiment settings hold a time as it is spelled: the catalog stores at most -HH:MM:SS.mmm and
+    // compares its rows as text, and a candidate's own check refuses a number.
+    settings.stitch_frame_time =
+        hm::RewrittenTimeSpelling(settings.stitch_frame_time).value_or(settings.stitch_frame_time);
     // The saved calibration owns its rink rotation like every other restored setting. An explicit
     // persisted override binds this row to those angles; an inherited selection shows "Saved setting".
     // Leaving the dialog controls' choice here misstates the solve and breaks duplicate detection,
@@ -1231,6 +1237,11 @@ static absl::StatusOr<StitchingExperimentWorkspace> create_workspace(
   } catch (const std::exception& exception) {
     return absl::InvalidArgumentError(std::string("Invalid stitching experiment start frame: ") + exception.what());
   }
+  // The parser also reads the number a YAML 1.1 writer left of a time. Settings are given the spelling where
+  // they are taken from a game's file; a number that reaches a candidate any other way is refused, as it was.
+  if (hm::RewrittenTimeSpelling(settings.stitch_frame_time))
+    return absl::InvalidArgumentError(
+        "Invalid stitching experiment start frame: Expected HH:MM:SS or HH:MM:SS.mmm: " + settings.stitch_frame_time);
   std::error_code error;
   if (!fs::is_directory(source_game_directory, error) || error)
     return absl::NotFoundError("Select an existing game directory for stitching experiments");

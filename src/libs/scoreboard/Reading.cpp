@@ -2,9 +2,15 @@
 #include "hstream/src/libs/scoreboard/GameTimeline.h"
 
 #include <glib.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <regex>
 
 #include <opencv2/imgproc.hpp>
@@ -23,6 +29,37 @@ using Quad = std::array<std::array<float, 2>, 4>;
 absl::Status Gpu(cudaError_t error) {
   return error == cudaSuccess ? absl::OkStatus() : absl::InternalError(cudaGetErrorString(error));
 }
+// HIP can wait for other streams' host callbacks when destroying even an idle stream.
+// Reuse one nonblocking stream per device for retirement. It only receives frees for
+// observations whose producer work has finished; a reader never borrows it to do a read.
+class RetirementStreams {
+ public:
+  cudaError_t Get(int device, cudaStream_t& result) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto found = streams_.find(device);
+    if (found != streams_.end()) {
+      result = found->second;
+      return cudaSuccess;
+    }
+    const auto error = cudaStreamCreateWithFlags(&result, cudaStreamNonBlocking);
+    if (error == cudaSuccess)
+      streams_.emplace(device, result);
+    return error;
+  }
+  ~RetirementStreams() {
+    int former;
+    if (cudaGetDevice(&former) != cudaSuccess)
+      return;
+    for (auto [device, stream] : streams_)
+      if (cudaSetDevice(device) == cudaSuccess)
+        (void)cudaStreamDestroy(stream);
+    (void)cudaSetDevice(former);
+  }
+
+ private:
+  std::mutex mutex_;
+  std::map<int, cudaStream_t> streams_;
+};
 absl::Status CheckRate(uint64_t per_second) {
   if (per_second < 1 || per_second > uint64_t{kMaximumReadingsPerSecond})
     return absl::InvalidArgumentError(
@@ -108,6 +145,104 @@ absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams) {
   return result;
 }
 
+namespace {
+std::filesystem::path EditorLayoutPath() {
+  const char* directory = std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  if (!directory || directory[0] != '/')
+    return {};
+  return std::filesystem::path(directory) / "selected-layout.json";
+}
+
+absl::StatusOr<std::optional<runtime_worker::Json>> EditorSelection(const std::filesystem::path& path) {
+  if (path.empty())
+    return std::nullopt;
+  // The browser can publish from a different NFS client. Revalidate the
+  // directory before looking up a name that was absent when the run started.
+#ifdef __linux__
+  struct statx info{};
+  (void)::statx(AT_FDCWD, path.parent_path().c_str(), AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &info);
+#endif
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    if (errno == ENOENT)
+      return std::nullopt;
+    return absl::UnavailableError("Cannot open edited scoreboard layout");
+  }
+  std::string bytes(128 * 1024 + 1, '\0');
+  input.read(bytes.data(), bytes.size());
+  if (!input.eof())
+    return absl::InvalidArgumentError("Edited scoreboard layout exceeds its size limit");
+  bytes.resize(input.gcount());
+  try {
+    return runtime_worker::Json::Parse(bytes);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+} // namespace
+
+absl::StatusOr<bool> ReadingSettings::LoadEditorLayout(uint64_t generation) {
+  const auto selected = EditorSelection(EditorLayoutPath());
+  if (!selected.ok())
+    return selected.status();
+  if (!*selected)
+    return false;
+  try {
+    const auto& update = **selected;
+    if (generation && update.Text("generation") != std::to_string(generation))
+      return false;
+    auto next = *this;
+    next.profile = update.Get("profile").Dump();
+    next.layout_key = update.Text("key");
+    const auto parsed = ReadingLayout::Parse(next.profile);
+    if (!parsed.ok())
+      return parsed.status();
+    const auto fitNode = update.Get("alignment");
+    next.alignment.reset();
+    const auto fit = fitNode.IsNull() || (fitNode.IsObject() && fitNode.Keys().empty())
+        ? absl::OkStatus()
+        : next.ReadAlignment(YAML::Load(fitNode.Dump()));
+    if (!fit.ok())
+      return fit;
+    profile = std::move(next.profile);
+    layout_key = std::move(next.layout_key);
+    alignment = next.alignment;
+    return true;
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
+absl::Status ReadingSettings::SaveEditorAlignment() const {
+  const auto path = EditorLayoutPath();
+  auto selected = EditorSelection(path);
+  if (!selected.ok())
+    return selected.status();
+  if (!*selected)
+    return absl::OkStatus();
+  try {
+    // Corner review and layout editing are mutually exclusive. Only carry
+    // this fit forward for the exact profile the selector was given.
+    auto& snapshot = **selected;
+    if (snapshot.Text("key") != layout_key || snapshot.Get("profile").Dump() != profile)
+      return absl::FailedPreconditionError("The active scoreboard layout changed during corner review");
+    runtime_worker::Json fit;
+    if (alignment) {
+      auto bounds = runtime_worker::Json::Array();
+      for (const auto value : *alignment)
+        bounds.Append(value);
+      fit.Set("layout", layout_key);
+      fit.Set("bounds", bounds);
+    }
+    snapshot.Set("alignment", fit);
+    if (!g_file_set_contents(path.c_str(), snapshot.Dump().c_str(), -1, nullptr))
+      return absl::UnavailableError("Cannot update the playback layout after corner review");
+    return absl::OkStatus();
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
+  }
+}
+
 absl::Status ReadingSettings::ReadAlignment(const YAML::Node& node) {
   alignment.reset();
   try {
@@ -164,6 +299,9 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
     result.record_max_bytes = *bytes;
     // The interval's former key is not an alias. A run that reads a board would have published by it.
     std::string selected;
+    const auto edited = result.LoadEditorLayout();
+    if (!edited.ok())
+      return edited.status();
     const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
       if (readings["sample_ms"].IsDefined())
         return absl::InvalidArgumentError(
@@ -175,12 +313,16 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
           return teams.status();
         result.teams = *teams;
       }
+      if (*edited)
+        return result;
       result.layout_key = selected;
       const auto alignment = result.ReadAlignment(scoreboard["layout_alignment"]);
       if (!alignment.ok())
         return alignment;
       return result;
     };
+    if (*edited)
+      return reads_board();
     const auto selection = readings["layout"];
     if (!selection.IsDefined())
       return absl::InvalidArgumentError("Missing scoreboard readings.layout");
@@ -305,13 +447,36 @@ struct Reader::Impl {
         host_registration(RegistrationScratch(layout.registration) - RegistrationScores(layout.registration)) {}
   // Every Observe drains all submitted work, on error as well as success.
   ~Impl() {
+    (void)ReleaseDevice();
+  }
+  cudaError_t ReleaseDevice() {
     if (!board)
-      return;
-    int former = -1;
-    if (cudaGetDevice(&former) != cudaSuccess || cudaSetDevice(device) != cudaSuccess)
-      return;
-    (void)gpu::FreeDeviceReady(board);
-    (void)cudaSetDevice(former);
+      return cudaSuccess;
+    int former;
+    auto status = cudaGetDevice(&former);
+    if (status != cudaSuccess)
+      return status;
+    const bool change_device = former != device;
+    if (change_device && (status = cudaSetDevice(device)) != cudaSuccess)
+      return status;
+    // Read drains every use, even on error. The producer's stream may already be gone.
+    static RetirementStreams streams;
+    cudaStream_t retirement;
+    status = streams.Get(device, retirement);
+    if (status == cudaSuccess)
+      status = cudaFreeAsync(board, retirement);
+    if (status == cudaSuccess) {
+      board = nullptr;
+      uploaded = false;
+      device = -1;
+      status = cudaStreamSynchronize(retirement);
+    }
+    if (change_device) {
+      const auto restored = cudaSetDevice(former);
+      if (status == cudaSuccess)
+        status = restored;
+    }
+    return status;
   }
   absl::Status Prepare(cudaStream_t stream) {
     int current;
@@ -364,6 +529,10 @@ void Reader::Reset() {
   impl_->observation.reset();
   impl_->filter.Reset();
 }
+absl::Status Reader::Stop() {
+  Reset();
+  return Gpu(impl_->ReleaseDevice());
+}
 const Observation* Reader::latest() const {
   return impl_->observation ? &*impl_->observation : nullptr;
 }
@@ -379,6 +548,18 @@ absl::Status Reader::Observe(
     Orientation flip,
     uint64_t time,
     cudaStream_t stream) {
+  return Observe(image, polygon, flip, time, stream, nullptr);
+}
+
+absl::Status Reader::Observe(
+    const gpu::Image& image,
+    const Quad& polygon,
+    Orientation flip,
+    uint64_t time,
+    cudaStream_t stream,
+    const Observation** published) {
+  if (published)
+    *published = nullptr;
   auto& p = *impl_;
   if (time > INT64_MAX) {
     Reset();
@@ -414,6 +595,8 @@ absl::Status Reader::Observe(
   p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
   p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
   ++p.published;
+  if (published)
+    *published = &*p.observation;
   if (p.log_readings)
     WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();

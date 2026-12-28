@@ -29,6 +29,12 @@ class ScoreboardBoxCanvas final : public QWidget {
   std::function<void()> remove;
   void setBoxes(const QJsonObject& fields, ScoreboardBoxId id, QString label);
   void cancelGesture();
+  bool drawBox = false, pan = false, showAllFields = false;
+  void zoomBy(qreal factor, QPointF anchor);
+  void fit();
+  std::function<void(const std::vector<ScoreboardBoxId>&, QPoint)> moveGroup;
+  std::function<void(bool)> groupChanged;
+  std::function<void()> drawn;
   void setRegistrationOffset(QPoint offset);
   const ScoreboardBoxId& selection() const {
     return selected_;
@@ -39,6 +45,7 @@ class ScoreboardBoxCanvas final : public QWidget {
   void mousePressEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;
   void mouseReleaseEvent(QMouseEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
   void keyPressEvent(QKeyEvent*) override;
   void focusOutEvent(QFocusEvent*) override;
   bool event(QEvent*) override;
@@ -52,7 +59,7 @@ class ScoreboardBoxCanvas final : public QWidget {
     Qt::Edges edges;
     QPointF center;
   };
-  enum class Action { Draw, Move, Resize };
+  enum class Action { Draw, Move, Resize, Select };
   struct Gesture {
     Action action;
     QPointF press;
@@ -70,6 +77,12 @@ class ScoreboardBoxCanvas final : public QWidget {
   std::optional<Gesture> gesture_;
   std::vector<ScoreboardBoxId> last_hits_;
   QPointF last_click_;
+  std::vector<ScoreboardBoxId> group_;
+  QRect groupBounds() const;
+  qreal zoom_ = 1;
+  QPointF offset_;
+  std::optional<QPointF> panFrom_;
+  void constrainPan();
   QRectF area() const;
   QPoint boardPixel(QPointF pos) const;
   QRectF screenRect(QRect rect) const;

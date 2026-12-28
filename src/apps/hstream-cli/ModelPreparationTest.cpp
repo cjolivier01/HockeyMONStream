@@ -1,7 +1,8 @@
 // NVIDIA's side of ModelPreparation.h (DeepStreamModelPreparation.cpp, with the model cache and the
 // sampler it hands on to), linked without the application: what the one call makes of a launch's
-// pipeline document, what it keeps and lets go, what it is given and where each part goes, and what
-// the sampler's factory and the verification answer where there is no recording to sample.
+// pipeline document, what it keeps and lets go, what it is given and where each part goes, what
+// the sampler's factory and the verification answer where there is no recording to sample, the
+// detection benchmark's record, and the check of a detector's device before a first preroll.
 //
 // No engine is built, no model is fetched and no pipeline starts. A detector's model is a few bytes
 // that only say they are an ONNX model: the preparation stages it in the cache and names the engine
@@ -23,6 +24,7 @@
 
 #include "Int8FrameSampler.h"
 #include "deepstream_app.h"
+#include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 #include "hstream/src/libs/player_analytics/ModelCatalog.h"
 
@@ -47,6 +49,7 @@
 #include <map>
 #include <optional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -138,7 +141,8 @@ std::string lock_state(const fs::path& lock) {
 struct Given {
   int asked = 0;
   bool stop = false;
-  // The preparation is told to stop once it has said anything of the player models.
+  // The preparation is told to stop once it has said anything of the player models: anything after
+  // its first line, which names the start-up stage and comes before any model.
   bool stop_at_first_word = false;
   std::vector<std::string> announced;
   hm::application::ModelPreparation preparation;
@@ -150,7 +154,7 @@ struct Given {
     preparation.announce = [this](const char* message) {
       announced.emplace_back(message ? message : "(null)");
       note("announce", announced.back());
-      if (stop_at_first_word)
+      if (stop_at_first_word && announced.size() > 1)
         stop = true;
     };
   }
@@ -196,6 +200,45 @@ const char* const kBf16Detector =
 YAML::Node detector_pipeline() {
   return YAML::Load("primary-gie: {enable: 1, config-file: detector.yaml}\n");
 }
+
+// A detector that has the two properties the device check reads, and is no element.
+struct StandInDetector {
+  GObject object;
+  guint gpu_id;
+  gboolean tensor_input;
+};
+struct StandInDetectorClass {
+  GObjectClass parent_class;
+};
+G_DEFINE_TYPE(StandInDetector, stand_in_detector, G_TYPE_OBJECT)
+void stand_in_detector_get(GObject* object, guint id, GValue* value, GParamSpec*) {
+  const auto* self = reinterpret_cast<StandInDetector*>(object);
+  if (id == 1)
+    g_value_set_uint(value, self->gpu_id);
+  else
+    g_value_set_boolean(value, self->tensor_input);
+}
+void stand_in_detector_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
+  auto* self = reinterpret_cast<StandInDetector*>(object);
+  if (id == 1)
+    self->gpu_id = g_value_get_uint(value);
+  else
+    self->tensor_input = g_value_get_boolean(value);
+}
+void stand_in_detector_class_init(StandInDetectorClass* klass) {
+  auto* object_class = G_OBJECT_CLASS(klass);
+  object_class->get_property = stand_in_detector_get;
+  object_class->set_property = stand_in_detector_set;
+  const auto flags = static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+  g_object_class_install_property(object_class, 1, g_param_spec_uint("gpu-id", "device", "device", 0, 64, 0, flags));
+  g_object_class_install_property(
+      object_class, 2, g_param_spec_boolean("input-tensor-meta", "tensors", "tensors", FALSE, flags));
+}
+void stand_in_detector_init(StandInDetector*) {}
+
+// The devices this program's check was asked for, in order, and the one it refuses.
+std::vector<unsigned> devices_checked;
+constexpr unsigned kRefusedDevice = 5;
 
 // A context that says it has two recorded cameras and a stitcher, and holds no pipeline.
 struct StandIn {
@@ -326,6 +369,99 @@ int run_case(const std::string& name, const fs::path& work) {
     note_sampler(
         hm::application::CreateFrameSampler(stand_in.app.get(), "", work / "samples", kDuration, kCount, 4096, 1024));
     note("output", fs::is_directory(work / "samples") ? "made" : "none");
+  } else if (name == "benchmark") {
+    // What a detection benchmark is asked to measure, and the record of what it runs.
+    write_text(configs / "detector.yaml", kDetector);
+    write_text(configs / "bf16.yaml", kBf16Detector);
+    write_text(configs / "unknown.yaml", "property:\n  network-mode: 7\n");
+    write_text(configs / "broken.yaml", "property: [\n");
+    write_text(configs / "no-engine.yaml", "property:\n  network-mode: 0\n");
+    const auto section = [](const std::string& file, bool tiled) {
+      YAML::Node node;
+      if (!file.empty())
+        node["config-file"] = file;
+      node["tiled-inference"]["enable"] = tiled ? 1 : 0;
+      node["tiled-inference"]["overlap"] = 0.2;
+      node["tiled-inference"]["merge-iou"] = 0.5;
+      return node;
+    };
+    const auto selected = [&](const std::string& key, const YAML::Node& detector) {
+      const auto answer = hm::application::SelectedBenchmarkDetector(detector, configs);
+      if (answer.ok())
+        note(key, "OK " + *answer);
+      else
+        note(key, answer.status());
+    };
+    selected("selected fp32", section("detector.yaml", false));
+    selected("selected bf16 tiled", section("bf16.yaml", true));
+    selected("selected no file", section("", false));
+    selected("selected not a map", YAML::Load("[detector.yaml]"));
+    // A word where the section should be: the reader throws when such a node is asked for a key, so this
+    // is refused only because the section is asked first whether it is a map.
+    selected("selected a word", YAML::Load("detector.yaml"));
+    // A section read from a document that has none: the reader's answer for a key that is not there, which
+    // refuses every question but whether it is there.
+    const YAML::Node without_section = YAML::Load("tracker: {enable: 1}");
+    selected("selected of a document without the section", without_section["primary-gie"]);
+    YAML::Node listed = section("", false);
+    listed["config-file"].push_back("detector.yaml");
+    selected("selected a list of files", listed);
+    selected("selected unknown precision", section("unknown.yaml", false));
+    selected("selected unreadable", section("broken.yaml", false));
+    selected("selected absent", section("absent.yaml", false));
+    YAML::Node untiled;
+    untiled["config-file"] = "detector.yaml";
+    selected("selected without tiling", untiled);
+    untiled["tiled-inference"] = 5;
+    selected("selected with tiling that is no map", untiled);
+    const std::string asked = "config=detector.yaml precision=fp32 tiled=0";
+    note("record", hm::application::ReportDetectionBenchmark(section("detector.yaml", false), configs, asked));
+    YAML::Node own = section("detector.yaml", false);
+    own["model-engine-file"] = "/engines/own.engine";
+    note("record of the section's engine", hm::application::ReportDetectionBenchmark(own, configs, "what was asked"));
+    note(
+        "record without an engine",
+        hm::application::ReportDetectionBenchmark(section("no-engine.yaml", false), configs, asked));
+    note("record unreadable", hm::application::ReportDetectionBenchmark(section("broken.yaml", false), configs, asked));
+  } else if (name == "detector-device") {
+    // The check of a detector's device before a first preroll, with this program's own check behind it.
+    StandIn stand_in;
+    _AppCtx& app = *stand_in.app;
+    std::set<unsigned> checked;
+    const auto ask = [&](const std::string& key) {
+      const size_t before = devices_checked.size();
+      const absl::Status status = hm::application::CheckDetectorDevice(app, checked);
+      std::string devices;
+      for (size_t index = before; index < devices_checked.size(); ++index)
+        devices += (devices.empty() ? "" : ",") + std::to_string(devices_checked[index]);
+      std::string passed;
+      for (const unsigned device : checked)
+        passed += (passed.empty() ? "" : ",") + std::to_string(device);
+      note(
+          key,
+          absl::StatusCodeToString(status.code()) + " " + std::string(status.message()) + "| asked [" + devices +
+              "] passed [" + passed + "]");
+    };
+    app.config.primary_gie_config.plugin_type = NV_DS_GIE_PLUGIN_INFER;
+    ask("no detector");
+    auto* detector = reinterpret_cast<StandInDetector*>(g_object_new(stand_in_detector_get_type(), nullptr));
+    app.pipeline.common_elements.primary_gie_bin.primary_gie = reinterpret_cast<GstElement*>(detector);
+    detector->gpu_id = 2;
+    app.config.primary_gie_config.plugin_type = NV_DS_GIE_PLUGIN_INFER_SERVER;
+    ask("another plugin");
+    app.config.primary_gie_config.plugin_type = NV_DS_GIE_PLUGIN_INFER;
+    detector->tensor_input = TRUE;
+    ask("tensor input");
+    detector->tensor_input = FALSE;
+    ask("device 2");
+    ask("device 2 again");
+    detector->gpu_id = kRefusedDevice;
+    ask("a device that fails");
+    ask("a device that fails, again");
+    detector->gpu_id = 0;
+    ask("device 0");
+    app.pipeline.common_elements.primary_gie_bin.primary_gie = nullptr;
+    g_object_unref(detector);
   } else if (name == "verify-nothing") {
     note("status", hm::application::VerifyFrameSamples(work / "no-such-samples"));
   } else if (name == "verify-no-game") {
@@ -512,10 +648,14 @@ Child run(
 
 const char* const kNoDevices = "";
 
+// The preparation's first line, which begins the start-up stage a desktop shows.
+const char* const kStage = "Preparing TensorRT models and engine caches";
+
 void test_nothing() {
   Child child = run("nothing");
   child.expect_value("status", "OK ", "a pipeline that names no model is prepared");
-  child.expect_value("announced", "0", "nothing is said of it");
+  child.expect_value("announce", kStage, "the stage's line is announced whatever the pipeline names");
+  child.expect_value("announced", "1", "and nothing else is said of it");
   child.expect_value("cache", "none", "and no cache is made for it");
   child.expect(
       child.out.find("TensorRT") == std::string::npos && child.out.find("Player models") == std::string::npos &&
@@ -562,7 +702,8 @@ void test_staged(const absl::StatusOr<std::string>& device) {
   child.expect_value("lock after the preparation", "held", "the cache's lock is kept after the preparation");
   child.expect_value("lock after the release", "free", "and let go by the release");
   child.expect_value("lock after a second release", "free", "and a second release changes nothing");
-  child.expect_value("announced", "0", "nothing is announced for a detector");
+  child.expect_value("announce", kStage, "the stage's line is announced before the detector is prepared");
+  child.expect_value("announced", "1", "and nothing else is announced for a detector");
   child.expect(child.values("printed").empty(), "and nothing is printed through GLib");
 
   Child refused = run("staged-then-refused");
@@ -635,7 +776,8 @@ void test_detector_progress() {
           printed[0].compare(printed[0].size() - 3, 3, ")\\n") == 0,
       "what the detector's preparation says is printed once, as it was said and with a line end\n  wanted " + prefix +
           "...)\\n\n  got    " + (printed.empty() ? std::string("nothing") : printed[0]));
-  child.expect_value("announced", "0", "and is not announced as a start-up stage");
+  child.expect_value("announce", kStage, "and only the stage's own line is announced as a start-up stage");
+  child.expect_value("announced", "1", "once");
   child.expect(child.value("lock after the preparation") != "held", "no lock is kept after the refusal");
 }
 
@@ -651,7 +793,8 @@ void test_player_progress() {
   // On the console: a line of the player models, and nothing announced.
   Child console = run("player-progress");
   console.expect_value("status", "CANCELLED Asset preparation cancelled", "the fetch is cancelled before it starts");
-  console.expect_value("announced", "0", "without a desktop nothing is announced");
+  console.expect_value("announce", kStage, "without a desktop only the stage's line is announced");
+  console.expect_value("announced", "1", "once");
   const std::vector<std::string> printed = console.values("printed");
   console.expect(
       printed.size() == 1 && printed[0] == "Player models: " + word + "\\n",
@@ -663,8 +806,10 @@ void test_player_progress() {
   // Under a desktop: announced as the start-up stage, and no line.
   Child desktop = run("player-progress", {{"HSTREAM_UI_PARENT_PID", std::string("1")}}, "player-progress-desktop");
   desktop.expect_value("status", "CANCELLED Asset preparation cancelled", "the fetch is cancelled before it starts");
-  desktop.expect_value("announce", word, "under a desktop the player models' word is announced");
-  desktop.expect_value("announced", "1", "once");
+  desktop.expect(
+      desktop.values("announce") == std::vector<std::string>{kStage, word},
+      "under a desktop the stage's line and then the player models' word are announced");
+  desktop.expect_value("announced", "2", "each once");
   desktop.expect(desktop.values("printed").empty(), "and no line is printed");
 }
 
@@ -724,6 +869,75 @@ void test_verify() {
       "status", "FAILED_PRECONDITION INT8 sampling: .+", "a manifest without its keys is refused as a sampling");
 }
 
+void test_benchmark() {
+  Child child = run("benchmark");
+  child.expect_value(
+      "selected fp32",
+      "OK config=detector.yaml precision=fp32 tiled=0",
+      "what is asked is the inference file's name, its precision and whether two tiles are on");
+  child.expect_value(
+      "selected bf16 tiled", "OK config=bf16.yaml precision=bf16 tiled=1", "a declared precision and tiling are said");
+  const std::string no_file = "INVALID_ARGUMENT The detection benchmark requires pipeline.primary-gie.config-file";
+  child.expect_value("selected no file", no_file, "a section that names no inference file is refused");
+  child.expect_value("selected not a map", no_file, "and one that is no map");
+  child.expect_value("selected a word", no_file, "and one that is a word, which is never asked for a key");
+  child.expect_value(
+      "selected of a document without the section", no_file, "and the section of a document that has none");
+  child.expect_value("selected a list of files", no_file, "and one whose file is a list");
+  child.expect_like(
+      "selected unknown precision",
+      "INVALID_ARGUMENT Cannot tell the detector precision of .*/configs/unknown\\.yaml",
+      "a network mode nobody knows is refused by the file's name");
+  child.expect_like(
+      "selected unreadable",
+      "INVALID_ARGUMENT Cannot read .*/configs/broken\\.yaml: .+",
+      "a file that is no YAML is refused by its name and the reader's words");
+  child.expect_like(
+      "selected absent",
+      "INVALID_ARGUMENT Cannot read .*/configs/absent\\.yaml: .+",
+      "and so is a file that is not there");
+  child.expect_like(
+      "selected without tiling",
+      "INVALID_ARGUMENT Invalid tiled-inference configuration: .*tiled-inference.*",
+      "a section without its tiling settings is refused in the settings' reader's words");
+  child.expect_value(
+      "selected with tiling that is no map",
+      "INVALID_ARGUMENT Missing tiled-inference configuration from baseline",
+      "and so is one whose tiling settings are no map");
+  child.expect_value("record", "OK ", "the record of a prepared detector is printed");
+  child.expect_value("record of the section's engine", "OK ", "and of one whose section names the engine");
+  child.expect_like(
+      "record without an engine",
+      "FAILED_PRECONDITION The prepared detector names no engine: .*/configs/no-engine\\.yaml",
+      "a prepared detector that names no engine is refused by its file");
+  child.expect_like(
+      "record unreadable",
+      "INVALID_ARGUMENT Cannot read the prepared detector configuration: .+",
+      "and one that cannot be read by the reader's words");
+  const std::vector<std::string> printed = child.values("printed");
+  const std::string record = "HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists ";
+  const std::string asked = "config=detector.yaml precision=fp32 tiled=0";
+  child.expect(
+      printed.size() == 2 && printed[0] == record + asked + " sink=fake engine=../models/detector.engine\\n" &&
+          printed[1] == record + "what was asked sink=fake engine=/engines/own.engine\\n",
+      "two records, each one line: the backend, the source, what was asked as it was given, the sink, and the engine "
+      "the section names or else the file\n  got " +
+          std::to_string(printed.size()) + (printed.empty() ? std::string() : ": " + printed[0]));
+}
+
+void test_detector_device() {
+  Child child = run("detector-device");
+  child.expect_value("no detector", "OK | asked [] passed []", "a pipeline without a detector is not checked");
+  child.expect_value("another plugin", "OK | asked [] passed []", "nor one whose detector is another plugin's");
+  child.expect_value("tensor input", "OK | asked [] passed []", "nor a detector that is handed tensors");
+  child.expect_value("device 2", "OK | asked [2] passed [2]", "a detector's device is checked and remembered");
+  child.expect_value("device 2 again", "OK | asked [] passed [2]", "and not checked a second time");
+  const std::string refused = "FAILED_PRECONDITION this program's check refuses device 5| asked [5] passed [2]";
+  child.expect_value("a device that fails", refused, "a check that fails is the call's error and adds no device");
+  child.expect_value("a device that fails, again", refused, "so the device is checked again the next time");
+  child.expect_value("device 0", "OK | asked [0] passed [0,2]", "and another device is checked beside the first");
+}
+
 // A tree like a build's, with this program and, under the builder's name, this program again.
 bool make_tree() {
   std::error_code error;
@@ -758,6 +972,16 @@ bool make_tree() {
 
 } // namespace
 
+// This program's own check of a detector's preprocessing, in place of NVIDIA's, which asks the device:
+// it writes down the device it was asked for and refuses one of them. The side under test is this
+// program's own object, so its call comes here.
+absl::Status hm::pipeline::CheckDetectorPreprocessing(unsigned gpu_id) {
+  devices_checked.push_back(gpu_id);
+  if (gpu_id == kRefusedDevice)
+    return absl::FailedPreconditionError("this program's check refuses device 5");
+  return absl::OkStatus();
+}
+
 int main(int argc, char* argv[]) {
   const std::string invoked = fs::path(argc ? argv[0] : "").filename().string();
   if (invoked == "player-model-builder")
@@ -788,6 +1012,8 @@ int main(int argc, char* argv[]) {
   test_player_progress();
   test_sampler();
   test_verify();
+  test_benchmark();
+  test_detector_device();
 
   std::error_code ignored;
   fs::remove_all(root, ignored);

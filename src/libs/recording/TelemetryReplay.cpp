@@ -5,11 +5,13 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 
 #include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/recording/PublishedRecordings.h"
 
 namespace hm::recording {
 namespace {
@@ -114,7 +116,11 @@ absl::StatusOr<ReplaySelection> ReadReplaySelection(const YAML::Node& config) {
                                    : ReplayMode::kTracks,
         node["database"].as<std::string>(),
         node["run_id"].as<std::string>()};
-    Require(result.mode == ReplayMode::kOff || !result.database.empty(), "select a historical database");
+    // A saved Latest preset defers both fields until Program opens replay.
+    // Calibration also reads the preset, but never needs to select a recording.
+    Require(
+        result.mode == ReplayMode::kOff || !result.database.empty() || result.run_id.empty(),
+        "select a historical database");
     return result;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(error.what());
@@ -157,16 +163,20 @@ struct TelemetryReplay::Impl {
     return plan->left_frame;
   }
 
-  void Open() {
+  void Open(bool latest) {
     db.Validate();
     db.Exec("BEGIN");
     Statement runs(
         db.get(),
-        "SELECT run_id,sample_count,strftime('%s',started_utc),producer FROM runs WHERE completed=1 AND (?='' OR run_id=?)");
-    runs.Bind(1, request.selection.run_id);
+        "SELECT run_id,sample_count,strftime('%s',started_utc),producer,game_id FROM runs "
+        "WHERE completed=1 AND (?='' OR run_id=?)");
+    // Latest still has to be a singleton in the transaction that reads the frames.
+    runs.Bind(1, latest ? std::string() : request.selection.run_id);
     runs.Bind(2, request.selection.run_id);
     Require(runs.Next(), "database has no completed matching run");
     run = runs.Text(0);
+    if (latest)
+      Require(run == request.selection.run_id && runs.Text(4) == request.game_id, "the latest recording changed");
     count = runs.Int(1);
     const auto seconds = runs.Int(2);
     const auto started_ns = seconds > 0 && seconds <= INT64_MAX / 1000000000 ? seconds * 1000000000 : 0;
@@ -386,8 +396,23 @@ absl::Status TelemetryReplay::LimitEnd(uint64_t end) {
 absl::StatusOr<std::shared_ptr<TelemetryReplay>> TelemetryReplay::Open(const ReplayRequest& request) {
   try {
     Require(request.selection.mode != ReplayMode::kOff, "no replay mode selected");
-    auto impl = std::make_unique<Impl>(request);
-    impl->Open();
+    ReplayRequest resolved = request;
+    const bool latest = request.selection.database.empty();
+    if (latest) {
+      Require(request.selection.run_id.empty(), "select a historical database");
+      const auto row = LatestUnplanned(DiscoverPublishedRecordings(request.game, request.game_id));
+      Require(row.has_value(), "no unplanned single-run recording is available");
+      static const std::regex uuid(
+          R"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
+      Require(
+          row->run_id.size() == 36 && std::regex_match(row->run_id, uuid) &&
+              row->run_id != "00000000-0000-0000-0000-000000000000",
+          "the latest recording has an invalid run UUID");
+      resolved.selection.database = row->database_path;
+      resolved.selection.run_id = row->run_id;
+    }
+    auto impl = std::make_unique<Impl>(resolved);
+    impl->Open(latest);
     return std::shared_ptr<TelemetryReplay>(new TelemetryReplay(std::move(impl)));
   } catch (const std::exception& error) {
     return absl::FailedPreconditionError(error.what());

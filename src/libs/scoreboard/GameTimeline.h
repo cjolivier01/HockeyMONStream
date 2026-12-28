@@ -38,6 +38,7 @@ struct TimelineReading {
 struct Timeline {
   // Absent for the output of `hstream-read-scoreboard`.
   std::optional<TimelineHeader> header;
+  // Common layout of the readings, empty when the run switched layouts.
   std::string layout;
   // Ordered by time. Of two readings of one time the later line stands: a seek back reads the same frames again.
   std::vector<TimelineReading> readings;
@@ -70,10 +71,10 @@ absl::StatusOr<Timeline> ReadTimeline(const std::string& path, size_t maximum_by
 // safe from any thread. Lines past `maximum_bytes` are counted and dropped.
 class TimelineRecorder {
  public:
-  explicit TimelineRecorder(size_t maximum_bytes);
+  explicit TimelineRecorder(size_t maximum_bytes, bool editable_layout = false);
   // One reading line, without its newline. A line a reader would refuse is refused here: one that is not a
   // reading record, is longer than a timeline's line may be, names more fields or larger numbers than a reader
-  // takes, or is of another layout than the readings kept.
+  // takes, or changes layout in a run with a fixed layout.
   absl::Status Append(std::string_view line);
   size_t readings() const;
   size_t dropped() const;
@@ -88,7 +89,9 @@ class TimelineRecorder {
   std::vector<std::string> lines_;
   size_t bytes_ = 0;
   size_t dropped_ = 0;
-  // The layout of the readings kept: a timeline has the readings of one.
+  const bool editable_layout_;
+  bool multiple_layouts_ = false;
+  // The layout of the last reading kept.
   std::string layout_;
 };
 

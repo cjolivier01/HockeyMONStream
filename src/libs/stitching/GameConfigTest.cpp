@@ -19,6 +19,8 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
+#include "src/libs/common/testdata/Yaml11FrameTimes.h"
+
 namespace {
 std::filesystem::path saved_state(const std::filesystem::path& game) {
   const auto state = game / "_hockeymon";
@@ -235,6 +237,64 @@ bool test_player_frame_selection_state(const fs::path& root) {
       inherited_context.ok() && explicit_context.ok() && *inherited_context == *context &&
           *explicit_context != *context,
       "Binding an inherited solve reference changed a previously scanned frame selection");
+  // A plan is recorded at the reference's spelling. The web service's YAML writer leaves a number in a plain
+  // time's place, and the number says which spelling it replaced: the plan of a file written again so still
+  // describes its frames. Each row is the library's own result.
+  const auto recorded_at = [&](const std::string& written) {
+    YAML::Node stated = YAML::Clone(config);
+    stated["stitching"]["stitch_frame_time"] = written;
+    PlayerFrameSelectionPlan recorded = plan;
+    recorded.context["source_context"] = player_frame_source_context(stated, anchor.pair.timeline_pts_ns).value();
+    recorded.fingerprint = PlayerFrameSelectionFingerprint(recorded).value();
+    stated["stitching"]["calibration_frame_selection"] = PlayerFrameSelectionPlanYaml(recorded);
+    return std::pair(stated, recorded);
+  };
+  size_t rewritten_rows = 0, lost = 0;
+  for (size_t index = 0; index < std::size(hm::testdata::kYaml11FrameTimes); index += 8) {
+    const auto& row = hm::testdata::kYaml11FrameTimes[index];
+    if (std::string(row.left) == row.written)
+      continue;
+    ++rewritten_rows;
+    auto [rewritten, recorded] = recorded_at(row.written);
+    rewritten["stitching"]["stitch_frame_time"] = YAML::Load(row.left);
+    const auto rebuilt = player_frame_source_context(rewritten, anchor.pair.timeline_pts_ns);
+    if (validate_player_frame_selection_sources(rewritten).ok() && rebuilt.ok() &&
+        ValidatePlayerFrameSourceContext(recorded, *rebuilt).ok())
+      continue;
+    if (!lost++)
+      std::cerr << "A plan recorded at " << row.written << " was lost when the file held " << row.left << '\n';
+  }
+  ok &= expect(
+      lost == 0 && rewritten_rows >= 100,
+      "A selected-frame plan must survive the web service's writer turning its reference into a number");
+  {
+    auto [rewritten, recorded] = recorded_at("00:01:01.029");
+    ok &= expect(validate_player_frame_selection_sources(rewritten).ok(), "The recorded plan must validate");
+    // Another time, as a number: today's refusal.
+    for (const char* another : {"61.028", "61.03", "61.028999999999996x", "61.0285", "5.5", "36000"}) {
+      rewritten["stitching"]["stitch_frame_time"] = YAML::Load(another);
+      const auto validated = validate_player_frame_selection_sources(rewritten);
+      ok &= expect(
+          !validated.ok() && validated.message().find("saved player frames were preserved") != std::string::npos,
+          "Another reference left as a number must fail without discarding the plan");
+    }
+    // The comparison stays one of spellings. A plan recorded at 00:00:08 does not match 8.0, which a writer
+    // leaves of 00:00:08.000, as it does not match that text itself; a launch refuses such a change of the
+    // setting before it scans.
+    auto [whole, whole_plan] = recorded_at("00:00:08");
+    for (const char* other_spelling : {"00:00:08.000", "8.0"}) {
+      whole["stitching"]["stitch_frame_time"] = YAML::Load(other_spelling);
+      const auto validated = validate_player_frame_selection_sources(whole);
+      ok &= expect(
+          !validated.ok() && validated.message().find("saved player frames were preserved") != std::string::npos,
+          "The same reference spelled another way stays a changed context, as text and as the number left of it");
+    }
+    auto [zeros, zeros_plan] = recorded_at("00:00:08.000");
+    zeros["stitching"]["stitch_frame_time"] = YAML::Load("8.0");
+    ok &= expect(
+        validate_player_frame_selection_sources(zeros).ok(),
+        "A reference written with its three zeros and left as 8.0 must still match its plan");
+  }
   const auto moved_anchor = player_frame_source_context(config, anchor.pair.timeline_pts_ns + 1);
   ok &= expect(moved_anchor.ok() && *moved_anchor != *context, "one nanosecond of decode anchor must change context");
   PlayerFrameSelectionPlan changed_anchor = plan;

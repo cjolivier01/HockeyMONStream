@@ -74,6 +74,9 @@ class ProgramRuntimeControl {
   void SetPauseCapture(std::function<void(uint64_t)> capture) {
     capture_ = std::move(capture);
   }
+  void SetBeforeResume(std::function<void(uint64_t)> callback) {
+    before_resume_ = std::move(callback);
+  }
   void SetIdle(std::function<absl::Status()> idle) {
     idle_ = std::move(idle);
   }
@@ -85,7 +88,7 @@ class ProgramRuntimeControl {
   size_t maximum_;
   Callbacks callbacks_;
   std::function<absl::Status()> idle_;
-  std::function<void(uint64_t)> capture_;
+  std::function<void(uint64_t)> capture_, before_resume_;
   std::string line_;
   uint64_t generation_{0};
   uint64_t seek_generation_{0};

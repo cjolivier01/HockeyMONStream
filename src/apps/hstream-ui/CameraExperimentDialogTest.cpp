@@ -129,8 +129,7 @@ void set_control_value(QWidget& root, const QString& id, double value) {
     // the following read-back. Keep that: widening here would make an
     // out-of-range write look like it succeeded.
     if (stored < slider->minimum() || stored > slider->maximum())
-      throw std::runtime_error(
-          ("Camera control " + id + " cannot hold " + QString::number(value)).toStdString());
+      throw std::runtime_error(("Camera control " + id + " cannot hold " + QString::number(value)).toStdString());
     slider->setValue(stored);
   } else if (auto* count = root.findChild<QSpinBox*>(name)) {
     count->setValue(static_cast<int>(std::llround(value)));
@@ -172,8 +171,8 @@ bool control_rows_fit() {
         continue;
       const int edge = label->mapToGlobal(QPoint(label->width(), 0)).x();
       if (edge > right) {
-        std::cerr << "Camera experiment " << name.toStdString() << " sits " << (edge - right)
-                  << " px past the " << tab << " panel\n";
+        std::cerr << "Camera experiment " << name.toStdString() << " sits " << (edge - right) << " px past the " << tab
+                  << " panel\n";
         fits = false;
       }
     }
@@ -743,8 +742,12 @@ bool recording_version_controls() {
   const QString game = temporary.filePath("game");
   if (!QDir().mkpath(game))
     return false;
-  const auto publish = [&](int generation, const QString& run) {
-    const QString database = QDir(game).filePath(QString("game_telemetry-%1.db").arg(generation));
+  const auto publish = [&](int generation,
+                           const QString& run,
+                           const QString& label = QString(),
+                           const QString& extension = ".db") {
+    const QString database =
+        QDir(game).filePath(QString("game_telemetry%1-%2%3").arg(label).arg(generation).arg(extension));
     QFile empty(database);
     if (!empty.open(QIODevice::WriteOnly))
       throw std::runtime_error("Cannot create dialog recording fixture");
@@ -762,12 +765,14 @@ bool recording_version_controls() {
     insert.Bind(5, "{}");
     insert.Bind(6, "{}");
     insert.Execute();
-    QFile video(QDir(game).filePath(QString("game-stitched_output-with-audio-%1.mp4").arg(generation)));
+    QFile video(QDir(game).filePath(QString("game-stitched_output-with-audio%1-%2.mp4").arg(label).arg(generation)));
     if (!video.open(QIODevice::WriteOnly) || video.write("video") != 5)
       throw std::runtime_error("Cannot create dialog archive fixture");
   };
   publish(2, "run-two");
   publish(10, "run-ten");
+  publish(12, "run-planned", "--lookahead");
+  publish(14, "run-sqlite3", "", ".sqlite3");
   publish(11, "run-incomplete");
   {
     const QString path = QDir(game).filePath("game_telemetry-11.db");
@@ -781,14 +786,69 @@ bool recording_version_controls() {
   auto* panorama = widget<QLineEdit>(dialog, "experimentMedia");
   auto* run = widget<QComboBox>(dialog, "experimentRunId");
   auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
-  if (!version->isEnabled() || version->currentText() != "Latest (10)" || version->count() != 4 ||
-      !manifest->text().endsWith("game_telemetry-10.db") || !panorama->text().endsWith("-10.mp4") ||
-      run->currentData().toString() != "run-ten" || mode->currentText() != "Current code + current config") {
-    std::cerr << "Camera recording Latest did not bind the exact newest completed generation\n";
+  if (!version->isEnabled() || version->currentText() != "Latest unplanned (14)" || version->count() != 6 ||
+      !manifest->text().endsWith("game_telemetry-14.sqlite3") || !panorama->text().endsWith("-14.mp4") ||
+      run->currentData().toString() != "run-sqlite3" || !mode->isEnabled() ||
+      mode->currentText() != "Current code + current config") {
+    std::cerr << "Camera recording Latest did not bind the exact newest unplanned completed generation\n";
     return false;
   }
+  int planned_index = -1, old_index = -1;
+  for (int index = 0; index < version->count(); ++index) {
+    if (version->itemText(index).startsWith("Version 12 · Lookahead"))
+      planned_index = index;
+    if (version->itemText(index).startsWith("Version 2 ·"))
+      old_index = index;
+  }
+  if (planned_index < 0 || old_index < 0)
+    return false;
+  version->setCurrentIndex(planned_index);
+  if (!manifest->text().endsWith("game_telemetry--lookahead-12.db") || !panorama->text().endsWith("--lookahead-12.mp4") ||
+      run->currentData().toString() != "run-planned") {
+    std::cerr << "A planned generation was not explicitly selectable with its complete media binding\n";
+    return false;
+  }
+  version->setCurrentIndex(0);
+  if (!manifest->text().endsWith("game_telemetry-14.sqlite3"))
+    return false;
+  const QString sqlite3_path = manifest->text();
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* status = widget<QLabel>(dialog, "experimentStatus");
+  const auto refuses_changed_recording = [&] {
+    status->clear();
+    prepare->click();
+    return status->text().contains("recording changed");
+  };
+  {
+    hm::recording::Database db(sqlite3_path.toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-away','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  if (!refuses_changed_recording()) {
+    std::cerr << "Latest accepted a single-game recording after another game was merged into it\n";
+    return false;
+  }
+  {
+    hm::recording::Database db(sqlite3_path.toStdString(), true);
+    db.Exec("DELETE FROM runs WHERE run_id='run-away'");
+  }
+  const QString duplicate = QDir(game).filePath("game_telemetry--second-14.db");
+  if (!QFile::copy(sqlite3_path, duplicate) || !refuses_changed_recording() || !QFile::remove(duplicate)) {
+    std::cerr << "Latest allowed a generation that became ambiguous before preparation\n";
+    return false;
+  }
+  QFile::remove(sqlite3_path);
+  publish(14, "replacement-run", "", ".sqlite3");
+  if (!refuses_changed_recording()) {
+    std::cerr << "A replaced recording did not stop before preparation\n";
+    return false;
+  }
+  QFile::remove(sqlite3_path);
+  publish(14, "run-sqlite3", "", ".sqlite3");
+  version->setCurrentIndex(0);
   confirmed->setChecked(true);
-  version->setCurrentIndex(2);
+  version->setCurrentIndex(old_index);
   if (version->currentText().startsWith("Latest") || !manifest->text().endsWith("game_telemetry-2.db") ||
       !panorama->text().endsWith("-2.mp4") || run->currentData().toString() != "run-two" || confirmed->isChecked()) {
     std::cerr << "Selecting an old recording did not replace its complete media binding\n";
@@ -803,6 +863,116 @@ bool recording_version_controls() {
     return false;
   }
   return true;
+}
+
+bool recording_run_selection() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString game = temporary.filePath("game");
+  if (!QDir().mkpath(game))
+    return false;
+  const QString path = QDir(game).filePath("game_telemetry-2.db");
+  QFile empty(path);
+  if (!empty.open(QIODevice::WriteOnly))
+    return false;
+  empty.close();
+  {
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    for (const auto* row : {"run-a,2026-12-08T00:00:00Z", "run-b,2026-12-08T00:01:00Z"}) {
+      const QStringList fields = QString::fromLatin1(row).split(',');
+      hm::recording::Statement insert(
+          db.get(),
+          "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+          "VALUES(?,?,?,?,?,?,1)");
+      insert.Bind(1, fields[0].toStdString());
+      insert.Bind(2, "game");
+      insert.Bind(3, fields[1].toStdString());
+      insert.Bind(4, "hstream");
+      insert.Bind(5, "{}");
+      insert.Bind(6, "{}");
+      insert.Execute();
+    }
+  }
+  CameraExperimentDialog dialog(game);
+  auto* version = widget<QComboBox>(dialog, "experimentRecordingVersion");
+  auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
+  auto* run = widget<QComboBox>(dialog, "experimentRunId");
+  int run_a_version = -1, run_b_version = -1;
+  for (int index = 0; index < version->count(); ++index) {
+    if (!version->itemData(index).isValid())
+      continue;
+    version->setCurrentIndex(index);
+    if (manifest->text() != path)
+      continue;
+    if (run->currentData().toString() == "run-a")
+      run_a_version = index;
+    if (run->currentData().toString() == "run-b")
+      run_b_version = index;
+  }
+  if (run_a_version < 0 || run_b_version < 0)
+    return false;
+  version->setCurrentIndex(run_a_version);
+  run->setCurrentIndex(run->findData("run-b"));
+  if (version->currentIndex() != run_b_version) {
+    std::cerr << "Choosing another completed run left its recording version bound to the old run\n";
+    return false;
+  }
+  widget<QComboBox>(dialog, "experimentTrajectoryMode")->setCurrentIndex(1);
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  if (!prepare->isEnabled())
+    return false;
+  prepare->click();
+  if (!widget<QLabel>(dialog, "experimentStatus")->text().contains("Preparing historical state")) {
+    std::cerr << "A deliberate run change did not pass recording identity validation\n";
+    return false;
+  }
+  return true;
+}
+
+bool recording_suffix_fallback() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString game = temporary.filePath("game");
+  if (!QDir().mkpath(game))
+    return false;
+  const QString path = QDir(game).filePath("hstream_telemetry.sqlite3");
+  QFile empty(path);
+  if (!empty.open(QIODevice::WriteOnly))
+    return false;
+  empty.close();
+  hm::recording::Database db(path.toStdString(), true);
+  db.Exec(hm::recording::Schema());
+  hm::recording::Statement insert(
+      db.get(),
+      "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+      "VALUES(?,?,?,?,?,?,1)");
+  insert.Bind(1, "legacy-sqlite3");
+  insert.Bind(2, "game");
+  insert.Bind(3, "2026-12-08T00:00:00Z");
+  insert.Bind(4, "hstream");
+  insert.Bind(5, "{}");
+  insert.Bind(6, "{}");
+  insert.Execute();
+  CameraExperimentDialog dialog(game);
+  auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
+  auto* run = widget<QComboBox>(dialog, "experimentRunId");
+  auto* mode = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  if (manifest->text() != path || run->currentData().toString() != "legacy-sqlite3" || !mode->isEnabled())
+    return false;
+  db.Exec(
+      "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+      "SELECT 'another-run','other',started_utc,producer,source_config,effective_config,completed FROM runs");
+  CameraExperimentDialog merged(game);
+  if (!widget<QLineEdit>(merged, "experimentManifest")->text().isEmpty())
+    return false;
+  db.Exec("DELETE FROM runs WHERE game_id='game'");
+  if (!QFile::copy(path, QDir(game).filePath("game_telemetry--lookahead-8.sqlite3")))
+    return false;
+  CameraExperimentDialog foreign(game);
+  return widget<QLineEdit>(foreign, "experimentManifest")->text().isEmpty();
 }
 
 bool legacy_source_controls() {
@@ -826,7 +996,7 @@ bool legacy_source_controls() {
     return false;
   arena->setText("unfinished arena draft");
   config->setText(directory.filePath("historical.yaml"));
-  for (const QString& extension : {QString("db"), QString("sqlite")}) {
+  for (const QString& extension : {QString("db"), QString("sqlite"), QString("sqlite3")}) {
     manifest->setText(directory.filePath("recording." + extension));
     if (arena->isEnabled() || config->isEnabled() || !trajectory->isEnabled()) {
       std::cerr << "SQLite recording exposes unused Legacy controls or disables trajectory selection\n";
@@ -1103,8 +1273,7 @@ bool smoke() {
        {"Apply_To_Follower_Box", 0}});
   if (control_value(seeded, "Ignore_Largest_Count") != 1 ||
       !widget<QCheckBox>(seeded, "experimentOverride_Ignore_Largest_Count")->isChecked() ||
-      control_value(seeded, "Max_Speed_X_x10") != 3.5 ||
-      control_value(seeded, "Stop_Delay_Cooldown_Frames") != 90 ||
+      control_value(seeded, "Max_Speed_X_x10") != 3.5 || control_value(seeded, "Stop_Delay_Cooldown_Frames") != 90 ||
       control_value(seeded, "Oversized_Player_Percent") != 1234.567890123 ||
       !widget<QCheckBox>(seeded, "experimentFastBox")->isChecked() ||
       widget<QCheckBox>(seeded, "experimentFollowerBox")->isChecked())
@@ -1117,8 +1286,7 @@ bool smoke() {
   for (int tab : {1, 0}) {
     preview_tabs->setCurrentIndex(tab);
     for (const auto& [id, expected] : std::map<QString, double>{{"Ignore_Referees", 1}, {"Ignore_Goalies", 0}}) {
-      if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() ||
-          control_value(roles, id) != expected)
+      if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() || control_value(roles, id) != expected)
         return false;
     }
   }
@@ -1534,9 +1702,9 @@ bool rink_comparison(const QStringList& args) {
         return false;
       QString error;
       const QString sample = frame <= 8 ? QString("sample-%1").arg(frame)
-          : frame == last / 4         ? "1"
-          : frame == last / 2         ? "2"
-                                      : "3";
+          : frame == last / 4           ? "1"
+          : frame == last / 2           ? "2"
+                                        : "3";
       const QString name = QString("%1-%2").arg(view == native_view ? "baseline" : "rink", sample);
       const QString path = QDir(args[4]).filePath(name + ".png");
       if (!dialog.captureScreenshot(path, &error)) {
@@ -2662,9 +2830,10 @@ int main(int argc, char** argv) {
       return e2e(app.arguments()) ? 0 : 1;
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
-    return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
-            legacy_source_controls() && control_rows_fit() && wider_dialog_shares_its_width() &&
-            controls_explain_themselves() && smoke() && screenshot_export_inventory() && responsive_worker()
+    return camera_capture_test::tests() && recording_version_controls() && recording_run_selection() &&
+            recording_suffix_fallback() && recorded_only_preparation() && legacy_source_controls() &&
+            control_rows_fit() && wider_dialog_shares_its_width() && controls_explain_themselves() && smoke() &&
+            screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

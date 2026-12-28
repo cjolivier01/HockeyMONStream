@@ -673,6 +673,41 @@ bool playback_start_settings(const fs::path& root) {
   return ok;
 }
 
+// The strict time parser reads the number a YAML 1.1 writer leaves of a time. The catalog holds a time as it
+// is spelled and reads back at most -HH:MM:SS.mmm: a row at such a number is refused, the catalog's file is
+// left as it was, and the catalog stays readable and writable.
+bool rewritten_reference_settings(const fs::path& root) {
+  auto store = open_store(root);
+  auto kept = make_record(store, "numbers", 1, 2, "00:01:01.029");
+  bool ok = expect(SaveStitchingExperiment(store, kept).ok(), "a reference spelled as a time persists");
+  const auto before = read_file(store.directory / "index.yaml");
+  int sequence = 1;
+  for (const std::string number : {"61.028999999999996", "-61.028999999999996", "5.5", "8.0", "36000"}) {
+    auto record = make_record(store, "numbers", ++sequence, 2, number);
+    const auto saved = SaveStitchingExperiment(store, record);
+    ok &= expect(
+        !saved.ok() && std::string(saved.message()).find("must be HH:MM:SS or HH:MM:SS.mmm") != std::string::npos,
+        "a row whose reference is the number " + number + " must be refused: " + saved.ToString());
+    ok &= expect(
+        read_file(store.directory / "index.yaml") == before, "a refused row must leave the catalog's file as it was");
+  }
+  auto playback = make_record(store, "numbers", ++sequence);
+  playback.workspace.settings.player_scan_playback_start = "5.5";
+  ok &= expect(
+      !SaveStitchingExperiment(store, playback).ok() && read_file(store.directory / "index.yaml") == before,
+      "a row whose Playback start is a number must be refused and nothing written");
+  auto restored = LoadStitchingExperimentStore(store);
+  ok &= expect(
+      restored.ok() && restored->experiments.size() == 1 &&
+          restored->experiments[0].workspace.settings.stitch_frame_time == "00:01:01.029",
+      "the catalog must still load after the refused rows");
+  auto later = make_record(store, "numbers", ++sequence, 2, "00:00:05.500");
+  ok &= expect(SaveStitchingExperiment(store, later).ok(), "a later row must still be saved");
+  restored = LoadStitchingExperimentStore(store);
+  ok &= expect(restored.ok() && restored->experiments.size() == 2, "and the catalog must load with it");
+  return ok;
+}
+
 bool resolution_settings(const fs::path& root) {
   auto store = open_store(root);
   auto legacy = make_record(store, "resolution", 1);
@@ -1815,6 +1850,7 @@ bool run(const fs::path& root) {
   ok &= lens_settings(root / "lens-settings");
   ok &= resolution_settings(root / "resolution-settings");
   ok &= playback_start_settings(root / "playback-settings");
+  ok &= rewritten_reference_settings(root / "rewritten-reference-settings");
   ok &= matcher_settings(root / "matcher-settings");
   ok &= stopped_process_with_corrupt_config(root / "stopped-corrupt-config");
   ok &= retained_main_counts(root / "retained-main-counts");

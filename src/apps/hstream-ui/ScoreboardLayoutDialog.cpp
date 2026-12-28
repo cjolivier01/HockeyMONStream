@@ -193,6 +193,8 @@ struct ScoreboardLayoutDialog::Editor {
   QCheckBox *useForRink, *implicitDecimal;
   QPushButton *save, *clone, *load, *removeCell, *removeFormat, *removeField, *clearRink;
   ScoreboardBoxCanvas* canvas;
+  QPushButton* drawBox;
+  QCheckBox* showAllFields;
   QLabel *status, *instructions, *rinkAssignment;
   QPlainTextEdit* readings;
   QString validationWarning;
@@ -417,7 +419,57 @@ void ScoreboardLayoutDialog::Editor::build() {
   modeRow->addWidget(maximize);
   pictureLayout->addLayout(modeRow);
   canvas = new ScoreboardBoxCanvas;
+  maximize->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  auto* navigation = new QHBoxLayout;
+  auto* zoomOut = button("Zoom out", ActionIcon::ZoomOut, "layoutZoomOut");
+  auto* zoomIn = button("Zoom in", ActionIcon::ZoomIn, "layoutZoomIn");
+  auto* fit = button("Fit", ActionIcon::Fit, "layoutFit");
+  auto* pan = button("Pan", ActionIcon::Inspect, "layoutPan");
+  drawBox = button("Add box", ActionIcon::Add, "layoutDrawBox");
+  for (auto* action : {zoomOut, zoomIn, fit, pan, drawBox})
+    navigation->addWidget(action);
+  navigation->addStretch();
+  pictureLayout->addLayout(navigation);
   pictureLayout->addWidget(canvas, 1);
+  QObject::connect(zoomOut, &QPushButton::clicked, dialog, [this] { canvas->zoomBy(0.8, canvas->rect().center()); });
+  QObject::connect(zoomIn, &QPushButton::clicked, dialog, [this] { canvas->zoomBy(1.25, canvas->rect().center()); });
+  QObject::connect(fit, &QPushButton::clicked, dialog, [this] { canvas->fit(); });
+  pan->setCheckable(true);
+  drawBox->setCheckable(true);
+  QObject::connect(pan, &QPushButton::toggled, dialog, [this](bool checked) {
+    canvas->pan = checked;
+    if (checked)
+      drawBox->setChecked(false);
+  });
+  QObject::connect(drawBox, &QPushButton::toggled, dialog, [this, pan](bool checked) {
+    canvas->drawBox = checked;
+    if (checked)
+      pan->setChecked(false);
+  });
+  canvas->drawn = [this] { drawBox->setChecked(false); };
+  auto* cancelDraw = new QShortcut(QKeySequence(Qt::Key_Escape), dialog);
+  cancelDraw->setEnabled(false);
+  cancelDraw->setAutoRepeat(false);
+  QObject::connect(drawBox, &QPushButton::toggled, cancelDraw, &QShortcut::setEnabled);
+  QObject::connect(cancelDraw, &QShortcut::activated, dialog, [this] {
+    canvas->cancelGesture();
+    drawBox->setChecked(false);
+  });
+  canvas->moveGroup = [this](const auto& ids, QPoint delta) {
+    for (const auto& id : ids) {
+      auto variants = fields[id.field].toObject();
+      auto pattern = variants[id.format].toObject();
+      auto values = pattern[id.role].toArray();
+      const auto r = rectangle(values.at(id.index)).translated(delta);
+      values[id.index] = QJsonArray{r.x(), r.y(), r.width(), r.height()};
+      pattern[id.role] = values;
+      variants[id.format] = pattern;
+      fields[id.field] = variants;
+    }
+    dirty = true;
+    cellList(cell->currentData().toInt());
+    schedulePreview();
+  };
   auto* pane = new QWidget;
   auto* panel = new QVBoxLayout(pane);
   individualControls = new QWidget;
@@ -447,6 +499,13 @@ void ScoreboardLayoutDialog::Editor::build() {
   field->setInsertPolicy(QComboBox::NoInsert);
   field->setToolTip("Select a field or type home_penalty_3_clock, for example.");
   form->addRow("Field", field);
+  showAllFields = new QCheckBox("Show boxes from all fields and formats");
+  showAllFields->setObjectName("layoutShowAllFields");
+  form->addRow(showAllFields);
+  QObject::connect(showAllFields, &QCheckBox::toggled, dialog, [this](bool checked) {
+    canvas->showAllFields = checked;
+    selectCell();
+  });
   format = new QComboBox;
   format->setObjectName("layoutFormat");
   form->addRow("Display format", format);
@@ -545,6 +604,9 @@ void ScoreboardLayoutDialog::Editor::build() {
   canvas->select = [this](const ScoreboardBoxId& id) { selectBox(id); };
   canvas->commit = [this](QRect box, bool append) { storeRect(box, append); };
   canvas->remove = [this] { removeCell->click(); };
+  canvas->groupChanged = [this](bool grouped) {
+    removeCell->setEnabled(!grouped && !frozen && cell->currentIndex() >= 0 && cell->currentData().toInt() >= 0);
+  };
   debounce.setSingleShot(true);
   debounce.setInterval(180);
   QObject::connect(&debounce, &QTimer::timeout, dialog, [this] { recognize(); });
@@ -695,6 +757,8 @@ void ScoreboardLayoutDialog::Editor::reloadProfiles(const QString& selected) {
 }
 void ScoreboardLayoutDialog::Editor::setAlignmentMode(bool enabled) {
   canvas->cancelGesture();
+  drawBox->setChecked(false);
+  drawBox->setVisible(!enabled && !frozen);
   canvas->alignGame = enabled;
   canvas->editable = enabled || !frozen;
   canvas->setRegistrationOffset({});
@@ -775,6 +839,7 @@ void ScoreboardLayoutDialog::Editor::create(bool copy) {
     return;
   const auto copied = canvas->selection();
   key.clear();
+  canvas->gameBounds = {};
   frozen = false;
   profiles->setCurrentIndex(-1);
   if (!copy) {
@@ -825,8 +890,11 @@ void ScoreboardLayoutDialog::Editor::display() {
   name->setReadOnly(frozen);
   illumination->setEnabled(!frozen);
   registrationRadius->setEnabled(!frozen);
+  drawBox->setChecked(false);
+  showAllFields->setVisible(!frozen);
+  drawBox->setVisible(!frozen);
   canvas->editable = !frozen;
-  canvas->setCursor(frozen ? Qt::ArrowCursor : Qt::CrossCursor);
+  canvas->setCursor(Qt::ArrowCursor);
   useForRink->setChecked(false);
   useForRink->setEnabled(!rink.isEmpty() && !QDir::isAbsolutePath(key));
   save->setEnabled(catalogueReady);
@@ -834,7 +902,7 @@ void ScoreboardLayoutDialog::Editor::display() {
   instructions->setText(
       frozen
           ? "Click a box to inspect it. Clone this layout to edit its boxes."
-          : "Drag a box to move it or a handle to resize it. Drag empty space to add a box, or Shift-drag to overlap. "
+          : "Drag a box to move it or a handle to resize it. Drag around boxes to select them together. Shift-drag to add a box. "
             "Only this field and display format are shown. Delete removes the selected box.");
   status->clear();
   loading = false;
@@ -927,10 +995,11 @@ void ScoreboardLayoutDialog::Editor::selectCell() {
     const auto pattern = format->currentText();
     const QMap<QString, QString> examples{{"m:ss", "3:24"}, {"mm:ss", "12:34"}, {"s.t", "8.7"}, {"ss.t", "48.7"}};
     const auto scope = examples.contains(pattern) ? pattern + " (" + examples[pattern] + ")" : pattern;
-    instructions->setText(QString(
-                              "Editing %1 · %2. Drag a box or its handles. Drag empty space to add a %3 here. "
-                              "Shift-drag to overlap. Delete removes the selected box.")
-                              .arg(QString(fieldName()).replace('_', ' '), scope, role->currentText().toLower()));
+    instructions->setText(
+        QString(
+            "Editing %1 · %2. Drag around boxes to select a group, then drag a selected box to move it. "
+            "Choose Add box or Shift-drag to draw a %3.")
+            .arg(QString(fieldName()).replace('_', ' '), scope, role->currentText().toLower()));
   }
   QString title;
   if (exists) {
@@ -1028,6 +1097,7 @@ void ScoreboardLayoutDialog::Editor::showFrame() {
   ++frameSelection;
   stopPreview();
   frameBytes.clear();
+  canvas->fit();
   canvas->board = {};
   canvas->setRegistrationOffset({});
   canvas->update();
@@ -1387,6 +1457,7 @@ void ScoreboardLayoutDialog::Editor::publish() {
       return;
     }
   }
+  key = selected;
   result = useForRink->isChecked() ? "@rink" : selected;
   dirty = false;
   dialog->accept();
@@ -1420,6 +1491,28 @@ ScoreboardLayoutDialog::ScoreboardLayoutDialog(
 ScoreboardLayoutDialog::~ScoreboardLayoutDialog() = default;
 QString ScoreboardLayoutDialog::selection() const {
   return editor_->result;
+}
+QJsonObject ScoreboardLayoutDialog::playbackLayout() const {
+  QJsonObject fit;
+  const auto profile = editor_->frozen ? editor_->selectedProfile : editor_->profile();
+  if (editor_->canvas->alignGame)
+    fit = editor_->alignment();
+  else if (editor_->scoreboard.IsMap()) {
+    const auto saved = editor_->scoreboard["layout_alignment"];
+    if (saved.IsMap() && saved["layout"].as<std::string>("") == editor_->key.toStdString()) {
+      const auto bounds = saved["bounds"].as<hm::scoreboard::LayoutBox>();
+      // Edits can expand the profile's extent and shrink a digit below the
+      // reader's minimum size when the previous game alignment is applied.
+      const auto aligned = hm::scoreboard::AlignedReadingProfile(
+          QJsonDocument(profile).toJson(QJsonDocument::Compact).toStdString(), bounds);
+      if (!aligned.ok())
+        throw std::runtime_error(
+            "Layout saved. Review the game alignment before applying it to playback. " +
+            std::string(aligned.status().message()));
+      fit = {{"layout", editor_->key}, {"bounds", QJsonArray{bounds[0], bounds[1], bounds[2], bounds[3]}}};
+    }
+  }
+  return {{"key", editor_->key}, {"profile", profile}, {"alignment", fit}};
 }
 QJsonObject ScoreboardLayoutDialog::gameAlignment() const {
   return editor_->alignment();

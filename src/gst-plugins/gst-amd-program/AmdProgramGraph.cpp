@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-amd-program/ProgramElement.h"
+#include "hstream/src/gst-plugins/gst-scoreboard-observe/ScoreboardObserver.h"
 #include "hstream/src/libs/program/AmdVideoStages.h"
 
 #include <gst/app/gstappsink.h>
@@ -423,6 +424,7 @@ class Graph {
 struct AmdProgramGraph::Impl {
   std::unique_ptr<Graph> processing, rendering;
   std::shared_ptr<Frame> completed;
+  scoreboard::ObserverPtr scoreboard;
   int width, height;
   std::string generation;
   bool failed{false};
@@ -564,23 +566,37 @@ absl::StatusOr<GstBuffer*> AmdProgramGraph::Render(
     return absl::InternalError(error.what());
   }
 }
-absl::Status AmdProgramGraph::ReadScoreboard(
-    scoreboard::Reader& reader,
+bool AmdProgramGraph::ApplyScoreboardLayout(uint64_t pause, scoreboard::ReadingSettings& settings) {
+  return scoreboard::Observer::ApplyEditorLayout(pause, settings, impl_->scoreboard);
+}
+absl::Status AmdProgramGraph::ConfigureScoreboard(const scoreboard::ReadingSettings& settings) {
+  auto element = scoreboard::Observer::Create(settings);
+  if (!element.ok())
+    return element.status();
+  impl_->scoreboard = std::move(*element);
+  return absl::OkStatus();
+}
+absl::StatusOr<const scoreboard::Observation*> AmdProgramGraph::ReadScoreboard(
     const gpu::Image* independent,
     const std::array<std::array<float, 2>, 4>& polygon,
     scoreboard::Orientation flip,
-    uint64_t game_time) {
+    uint64_t game_time,
+    bool camera_delayed) {
+  auto& observer = impl_->scoreboard;
+  if (!observer)
+    return absl::FailedPreconditionError("Scoreboard observation is not configured");
+  if (camera_delayed) {
+    observer->Reset();
+    return nullptr;
+  }
   if (impl_->failed || !impl_->completed || !impl_->completed->panorama)
     return absl::FailedPreconditionError("Program has no completed panorama to read");
   const auto& panorama = *impl_->completed->panorama;
-  int previous;
-  hipError_t status = hipGetDevice(&previous);
-  if (status != hipSuccess || (status = hipSetDevice(panorama.device())) != hipSuccess)
-    return absl::InternalError(hipGetErrorString(status));
-  const auto observed =
-      reader.Observe(independent ? *independent : panorama.image(), polygon, flip, game_time, nullptr);
-  status = hipSetDevice(previous);
-  return status == hipSuccess ? observed : absl::InternalError(hipGetErrorString(status));
+  const auto observed = observer->ObserveOnDevice(
+      {independent ? *independent : panorama.image(), polygon, flip, nullptr, panorama.device()}, game_time, nullptr);
+  if (!observed.ok())
+    return observed;
+  return observer->latest();
 }
 void AmdProgramGraph::RetainLayoutFrame(
     scoreboard::PausedLayoutFrame& owner,
@@ -612,6 +628,8 @@ absl::Status AmdProgramGraph::Reset() {
   impl.failed = true;
   try {
     impl.completed.reset();
+    if (impl.scoreboard)
+      impl.scoreboard->Reset();
     impl.processing->Reset();
     impl.rendering->Reset();
     impl.failed = false;

@@ -8,12 +8,11 @@ genrule(
 )
 cc_library(
     name = "recording",
-    srcs = ["Database.cpp"],
-    hdrs = ["Database.h", ":schema_header"],
+    srcs = ["Database.cpp", "PublishedRecordings.cpp"],
+    hdrs = ["Database.h", "PublishedRecordings.h", ":schema_header"],
     include_prefix = "hstream/src/libs/recording",
     linkopts = ["-lsqlite3"],
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/common:output_label"],
 )
 
 cc_library(

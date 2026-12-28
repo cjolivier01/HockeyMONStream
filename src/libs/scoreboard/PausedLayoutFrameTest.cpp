@@ -173,6 +173,28 @@ void QueuedDisplay(const fs::path& root) {
   // The same producer/receiver queue also serves another tab that has no
   // visible preview. Its generic snapshot uses current processed pixels.
   Check(Frame::Publish(f.owner, 126), "could not capture the current headless board");
+  Check(!f.owner->TakeEditorPause(), "A queued frame consumed the layout check before the editor opened");
+  f.owner->BeforeResume(125);
+  Check(!f.owner->TakeEditorPause(), "A stale resume armed a layout check");
+  const auto save = [&](int generation) {
+    std::ofstream(root / "selected-layout.json")
+        << R"({"key":"managed:edited","generation":")" << generation
+        << R"(","alignment":{},"profile":{"schema":"hstream-scoreboard-layout-v1","name":"edited","size":[24,48],"fields":{"period":{"number":{"digits":[[0,0,24,48]]}}}}})";
+  };
+  save(126);
+  Check(f.owner->BeforeResume(126) == "0,0,31,0,31,15,0,15", "The current edit did not enable an untoned board");
+  Check(Frame::Publish(f.owner, 127) && f.owner->BeforeResume(127).empty(), "An unedited pause changed the board");
+  Check(f.owner->TakeEditorPause() == 126 && !f.owner->TakeEditorPause(), "An unedited pause lost the pending edit");
+  f.owner->BeforeResume(126);
+  Check(!f.owner->TakeEditorPause(), "A duplicate resume armed a second layout check");
+  for (const auto generation : {128, 129}) {
+    Check(Frame::Publish(f.owner, generation), "Could not publish a consecutive pause");
+    save(generation);
+    f.owner->BeforeResume(generation);
+  }
+  Check(
+      f.owner->TakeEditorPause() == 129 && !f.owner->TakeEditorPause(), "The newest edit did not supersede the first");
+  fs::remove(root / "selected-layout.json");
   const auto generic = Receipt(root);
   const auto current = cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED);
   Check(

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <sys/types.h>
+
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -173,7 +175,10 @@ absl::StatusOr<SupervisedCommand> PrepareSupervisedCommand(
     int64_t poll_ms,
     const std::vector<std::string>& command,
     const std::filesystem::path& command_game = {});
-absl::Status SupervisedCommandStarted(const std::string& token, const std::string& id);
+// `guard` is the process the launcher started the guard as, when it is the launcher's own child: a request
+// then wakes the guard instead of waiting for its next reading of the receipt (process_guard::Wake). The
+// number is forgotten when the exit is recorded.
+absl::Status SupervisedCommandStarted(const std::string& token, const std::string& id, pid_t guard = 0);
 absl::Status SupervisedCommandFinished(const std::string& token, const std::string& id);
 absl::StatusOr<bool> SupervisedCommandStopped(const std::string& token, const std::string& id);
 absl::StatusOr<bool> SupervisedCommandPaused(const std::string& token, const std::string& id);

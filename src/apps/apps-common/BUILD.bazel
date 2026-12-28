@@ -151,8 +151,9 @@ cc_test(
 
 # What the application asks of an instance's sinks (deepstream_sinks.h), on
 # NVIDIA's side: of a bin never made, of bins filled branch by branch, and of
-# the one the builder makes for a browser's shared target. It starts nothing
-# and needs no GPU.
+# the one the builder makes for a browser's shared target; and the render sink
+# NVIDIA's side chooses for a launch with a window. It starts nothing and needs
+# no GPU.
 cc_test(
     name = "sink_bin_questions_test",
     size = "small",
@@ -572,6 +573,7 @@ exports_files(
         "deepstream_dsexample.h",
         "deepstream_dsfieldmask.cpp",
         "deepstream_dsfieldmask.h",
+        "deepstream_dsfieldmask_bin.cpp",
         "deepstream_gie.h",
         "deepstream_hmaudio_bin.cpp",
         "deepstream_hmstitcher_preview.cpp",
@@ -1060,7 +1062,9 @@ cc_test(
 
 # The sources that ask the table spell none of NVIDIA's answers out themselves.
 # On NVIDIA a place that named its factory again would launch as it did, since
-# the name is the same, so this reads the sources.
+# the name is the same, so this reads the sources. deepstream_dsfieldmask.cpp
+# asks the table nothing since the mask bin's builder left it, and is read all
+# the same: both backends compile it, and it is to name no factory of NVIDIA's.
 py_test(
     name = "factory_table_names_test",
     size = "small",
@@ -1072,6 +1076,7 @@ py_test(
         "$(location //src/libs/program:VideoConverter.h)",
         "--",
         "$(location deepstream_dsfieldmask.cpp)",
+        "$(location deepstream_dsfieldmask_bin.cpp)",
         "$(location deepstream_video_converter.cpp)",
         "$(location PlayerAnalyticsBin.cpp)",
         "$(locations //src/apps/hstream-cli:factory_table_askers)",
@@ -1081,9 +1086,32 @@ py_test(
         "PlayerAnalyticsBin.cpp",
         "deepstream_config.h",
         "deepstream_dsfieldmask.cpp",
+        "deepstream_dsfieldmask_bin.cpp",
         "deepstream_video_converter.cpp",
         "//src/apps/hstream-cli:factory_table_askers",
         "//src/libs/program:VideoConverter.h",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The four files both backends compile say nothing in a string that only
+# NVIDIA's build means: a record with the backend's name, properties of
+# NVIDIA's elements, a variable its sink bin reads, words a user reads. On
+# NVIDIA a file that said them again itself would launch as it did, so this
+# reads the sources, and where PipelineApp.cpp asks the seams instead.
+py_test(
+    name = "application_words_test",
+    size = "small",
+    srcs = ["ApplicationWordsTest.py"],
+    main = "ApplicationWordsTest.py",
+    args = [
+        "$(locations //src/apps/hstream-cli:factory_table_askers)",
+        "$(location deepstream_dsfieldmask.cpp)",
+    ],
+    data = [
+        "deepstream_dsfieldmask.cpp",
+        "//src/apps/hstream-cli:factory_table_askers",
     ],
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
@@ -1105,6 +1133,9 @@ py_test(
 # options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
 # later is compiled by the library's command line, and one that left
 # deepstream_dsfieldmask.cpp by that file's command line.
+# deepstream_type_names.cpp is a source of the shared bins' part that the
+# library never had: its lines left two of NVIDIA's sources, and it is
+# compiled as the part's other sources are.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
@@ -1155,6 +1186,7 @@ APPS_COMMON_BINS = [
     "deepstream_segvisual_bin.cpp",
     "deepstream_streammux.cpp",
     "deepstream_tiled_display_bin.cpp",
+    "deepstream_type_names.cpp",
     "deepstream_video_converter.cpp",
 ]
 
@@ -1169,6 +1201,7 @@ APPS_COMMON_BINS = [
 APPS_COMMON_NVIDIA = [
     "deepstream_c2d_msg.cpp",
     "deepstream_dsfieldmask.cpp",
+    "deepstream_dsfieldmask_bin.cpp",
     "deepstream_hm_bin_helpers.h",
     "deepstream_hmaudio_bin.cpp",
     "deepstream_hmstitcher_preview.cpp",
@@ -1492,6 +1525,21 @@ cc_test(
     ],
 )
 
+# The names of the model's sink and source types, which the shared bins' part
+# defines for both backends: each enumerator to its name and back. -Werror=switch
+# stops the test's build when a header gains an enumerator the test lacks.
+cc_test(
+    name = "type_names_test",
+    size = "small",
+    srcs = ["TypeNamesTest.cpp"],
+    copts = ["-Wswitch", "-Werror=switch"],
+    deps = [
+        ":deepstream_apps_bins",
+        ":deepstream_apps_model",
+        ":factory_table",
+    ],
+)
+
 # The model, the parsers and the shared bins in one program on either backend,
 # with the four headers of NVIDIA's libraries that have a target a ROCm build
 # can name. A shared file takes three of them: none takes the BF16 builder's
@@ -1643,6 +1691,21 @@ cc_test(
         ":gst_plugin_properties",
         "@gstreamer",
         "@yaml-cpp",
+    ], testonly = True),
+)
+
+# NVIDIA's mask bin, which the application's graph asks its backend for: the element the factory table
+# names, what it is given by name, how the bin hangs together, and the builder's words where it fails.
+# Stand-in elements; no plugin is loaded and nothing is started.
+cc_test(
+    name = "dsfieldmask_bin_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DsFieldMaskBinTest.cpp"],
+    deps = cuda_dependencies("dsfieldmask_bin_test", [
+        ":deepstream_apps_common",
+        "@gstreamer",
     ], testonly = True),
 )
 

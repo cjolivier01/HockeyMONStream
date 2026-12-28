@@ -92,6 +92,18 @@ int main() {
       inherited_inputs.ok() && inputs.ok() &&
           inherited_inputs->at(0).left_source.seconds == inputs->at(0).left_source.seconds,
       "Compact worker state must honor the generation's inherited end-relative reference");
+  // The web service's YAML writer leaves a claim's plain -00:00:01.500 as the number -1.5.
+  state["backend_generation"]["stitch_frame_time"] = YAML::Load("-1.5");
+  auto fractional = YAML::Clone(config);
+  fractional["stitching"]["stitch_frame_time"] = "-00:00:01.500";
+  const auto rewritten_inputs = EndRelativeCalibrationInputs(game, inherited, 3, {});
+  const auto fractional_inputs = EndRelativeCalibrationInputs(game, fractional, 3, {});
+  expect(
+      rewritten_inputs.ok() && fractional_inputs.ok() && inputs.ok() &&
+          rewritten_inputs->at(0).left_source.seconds == fractional_inputs->at(0).left_source.seconds &&
+          rewritten_inputs->at(0).left_source.seconds != inputs->at(0).left_source.seconds,
+      "A claim's reference that the web service's writer left as a number must select that reference's frames");
+  state["backend_generation"]["stitch_frame_time"] = "-00:00:01";
   state["backend_generation"]["invalidation_id"] = "old";
   expect(
       !EndRelativeCalibrationInputs(game, inherited, 3, {}).ok(),
