@@ -1219,6 +1219,38 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The pause, property, tone and progress cases of the lifecycle list (AmdPauseCommandCases.py), by the AMD
+# launcher asked for the shared graph: a run paused as its desktop pauses it, before its first pair, for
+# longer than an operation's timeout, twice, and at its end; the desktop's property commands, its player
+# drawing and its Pipeline tab; an exposure sent to a running graph; the playback records and the terminal
+# screen. Every case plays a private copy of the game.
+py_test(
+    name = "amd_pause_commands_lifecycle_test",
+    srcs = ["AmdPauseCommandCases.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdPauseCommandCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays and answers as each of the two
+# programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_pause_commands_case_test",
+    srcs = [
+        "AmdPauseCommandCases.py",
+        "AmdPauseCommandsCaseTest.py",
+        "AmdPauseCommandsStandIn.py",
+        "AmdProgramLifecycleTest.py",
+    ],
+    main = "AmdPauseCommandsCaseTest.py",
+)
+
 cc_test(
     name = "int8_sample_plan_test",
     srcs = ["Int8SamplePlanTest.cpp", "Int8SamplePlan.h"],
