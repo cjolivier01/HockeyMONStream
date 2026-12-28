@@ -354,6 +354,9 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 # What the AMD application itself compiles from this directory, for its two executables.
 HSTREAM_AMD_CLI_SRCS = [
+    # The game's claim and the cleanup that starts no runtime: text AmdPipelineApp.cpp includes where it
+    # stood, and the start-up's AMD side of the one application includes too (amd_sides/Startup.cpp).
+    "AmdCleanStitching.inc",
     "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h",
     "PlaybackProgress.cpp", "PlaybackProgress.h",
     "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
@@ -498,8 +501,9 @@ cc_binary(
 # with no line changed, and deepstream_dsfieldmask.cpp through the common package's AMD library. In
 # the place of NVIDIA's sides it links AMD's, amd_sides/, a directory that no glob of a rule
 # which was here before takes: each of their functions answers what AMD says today or refuses by
-# name what the AMD application does not do yet. The program answers `--help` and `--version`
-# and starts nothing.
+# name what the AMD application does not do yet. The program answers `--help` and `--version`,
+# cleans a game's stitching as the AMD launcher does (unit 23) and plays nothing: every other
+# launch is refused.
 # The ROCm build's hstream-cli is the AMD launcher until the cutover.
 
 # NVIDIA's sides among the application's sources, and the headers that are theirs alone.
@@ -581,16 +585,38 @@ HSTREAM_CLI_ONE_DEPS = {
 
 HSTREAM_CLI_ONE_HDRS = [header for header in HSTREAM_CLI_ONE_SRCS if header.endswith(".h")]
 
+# AMD's sides of the seams: the sources of amd_sides/, the headers they share, and the AMD launcher's
+# cleaner, a text the start-up's side includes as the launcher does.
+HSTREAM_AMD_SIDES_SRCS = glob(
+    ["amd_sides/*.cpp"],
+    exclude = ["amd_sides/*Test.cpp"],
+) + [
+    "amd_sides/Refusal.h",
+    "amd_sides/ResolvedDocument.h",
+    "amd_sides/StartUpRecord.h",
+    "AmdCleanStitching.inc",
+]
+
+# What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
+# command line, its selection of the private runtimes and the libraries of its cleaner, which the
+# start-up's side runs, and the resolver of `runtime.amd`.
+HSTREAM_AMD_SIDES_DEPS = [
+    ":amd_pipeline_options",
+    "//src/libs/gpu:amd_runtime",
+    "//src/libs/program:amd_program_settings",
+    "//src/libs/program:launch_config",
+    "//src/libs/program:output_config",
+    "//src/libs/stitching:game_config",
+    "//src/libs/stitching:live_stitching_generation",
+]
+
 cc_library(
     name = "amd_sides",
-    srcs = glob(
-        ["amd_sides/*.cpp"],
-        exclude = ["amd_sides/*Test.cpp"],
-    ) + ["amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    srcs = HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = HSTREAM_CLI_ONE_DEPS,
+    deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
 )
 
 cc_binary(
@@ -603,12 +629,60 @@ cc_binary(
     deps = [":amd_sides"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The capture program of the configurator comparison for AMD (docs/reference-run.md): the one
+# application and AMD's sides, compiled with the capture's definition as configurator_guard is NVIDIA's
+# application compiled with it. It runs the configurator as a launch does and ends with its document
+# written, before a graph. Of the two AMD programs it alone takes a launch that is given the place
+# for the document: the start-up's side is compiled here with the definition that says so.
+cc_binary(
+    name = "configurator_guard_one",
+    testonly = True,
+    srcs = HSTREAM_CLI_ONE_SRCS + HSTREAM_AMD_SIDES_SRCS,
+    copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
+)
+
+# What a test of AMD's sides compiles beside them: their headers, and the two sources of the application
+# that the start-up's side calls into, which a program has among its own.
+HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if source.endswith(".h")] + [
+    "PipelineRuntimeEnvironment.cpp",
+    "PipelineRuntimePaths.cpp",
+] + HSTREAM_CLI_ONE_HDRS
+
 # Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
-# it says them and what it hands back.
+# it says them and what it hands back; and what the start-up decides of a launch that is no cleanup.
 cc_test(
     name = "amd_sides_test",
-    srcs = ["amd_sides/AmdSidesTest.cpp", "amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    srcs = ["amd_sides/AmdSidesTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The same test with the sides compiled as the capture program compiles them: there a launch that is
+# given the place for the configurator's document goes on, and here alone.
+cc_test(
+    name = "amd_sides_capture_test",
+    srcs = ["amd_sides/AmdSidesTest.cpp", "PipelineRuntimeEnvironment.cpp", "PipelineRuntimePaths.cpp"] +
+           HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
+    copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
+)
+
+# How an AMD side reads the launch's resolved document, and what model preparation makes of one: with
+# contexts whose configurator has loaded the baseline and a game of the test's. No launch and no GPU.
+cc_test(
+    name = "amd_resolved_document_test",
+    size = "small",
+    srcs = ["amd_sides/ResolvedDocumentTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
@@ -616,14 +690,16 @@ cc_test(
 
 # The built program, launched in trees of the test's own: the questions it answers, each of the
 # application's 58 options alone and with a question word, a question word as the value of each
-# option that takes one, the command lines the desktop sends, and that a launch refused at the
-# start-up leaves its game and everything else as it was. No GPU is needed.
+# option that takes one, the command lines the desktop sends, that a launch refused at the
+# start-up leaves its game and everything else as it was, what a command line that names a cleanup
+# gets, and that the capture program alone takes a launch that is given the place for the
+# configurator's document. No GPU is needed.
 py_test(
     name = "one_application_launch_test",
     size = "medium",
     srcs = ["amd_sides/OneApplicationLaunchTest.py"],
-    args = ["$(location :hstream-cli-one)"],
-    data = [":hstream-cli-one"],
+    args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)"],
+    data = [":hstream-cli-one", ":configurator_guard_one"],
     main = "amd_sides/OneApplicationLaunchTest.py",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
@@ -967,6 +1043,23 @@ cc_test(
     srcs = ["AmdCleanOnlyTest.cpp", "CleanSelectedFramesTest.h"],
     args = ["$(location :hstream-cli)", "$(location //configs:baseline.yaml)"],
     data = [":hstream-cli", "//configs:baseline.yaml"],
+    deps = [
+        "//src/libs/common:game_operation_owner", "//src/libs/stitching:game_config",
+        "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+        "@opencv_linux//:opencv", "@com_google_absl//absl/cleanup",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The AMD launcher's clean cases against the one application, whose start-up runs the launcher's
+# cleaner: the same test, told which program it has. What differs is what a command line that is no
+# cleanup gets: the application's own usage, and its refusal of a launch.
+cc_test(
+    name = "amd_clean_only_one_test",
+    srcs = ["AmdCleanOnlyTest.cpp", "CleanSelectedFramesTest.h"],
+    args = ["$(location :hstream-cli-one)", "$(location //configs:baseline.yaml)", "one"],
+    data = [":hstream-cli-one", "//configs:baseline.yaml"],
     deps = [
         "//src/libs/common:game_operation_owner", "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",

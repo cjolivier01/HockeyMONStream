@@ -1,21 +1,44 @@
 // Windows, previews and the browser session for AMD, in the one application (ApplicationPreview.h,
 // BrowserSession.h, HmGpuPreview.h, the stitcher's preview sink of deepstream_dsfieldmask.h). The
 // application makes its preview object in every launch, so there is one; whatever is asked of it is
-// refused by name. Nothing has to be prepared in the process for AMD's display.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+// refused by name. The object keeps the application's stages as it is given them, and the launch's
+// resolved document is read from them (ResolvedDocument.h). Nothing has to be prepared in the process
+// for AMD's display; what the start-up kept for the log is said where the application prepares it.
+// docs/gpu-backend-one-application-plan.md, units 22 and 23.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "src/apps/hstream-cli/BrowserSession.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
 namespace {
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
 
+class AmdPreview;
+// The application's preview object: one a process. The application makes it on its main thread before it
+// configures anything and destroys it after its last stage, so the sides that ask through it never meet a
+// change of this pointer.
+const AmdPreview* application_preview = nullptr;
+
 class AmdPreview final : public hm::application::Preview {
  public:
+  explicit AmdPreview(const hm::application::PreviewApplication& application)
+      : stage_app_contexts(application.stage_app_contexts), current_stage(application.current_stage) {
+    application_preview = this;
+  }
+  ~AmdPreview() override {
+    if (application_preview == this)
+      application_preview = nullptr;
+  }
+  // The application's own members, which outlive this object: the contexts of every stage, and the stage
+  // the application is on.
+  const std::map<long, std::vector<std::shared_ptr<HmApp>>>& stage_app_contexts;
+  const long& current_stage;
+
   absl::Status Build(const std::vector<std::shared_ptr<HmApp>>&, bool, bool) override {
     return Unsupported("hm::application::Preview::Build", "the preview's sinks");
   }
@@ -47,8 +70,22 @@ class AmdPreview final : public hm::application::Preview {
 };
 } // namespace
 
-std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const PreviewApplication&) {
-  return std::make_unique<AmdPreview>();
+std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const PreviewApplication& application) {
+  return std::make_unique<AmdPreview>(application);
+}
+
+absl::StatusOr<YAML::Node> hm::application::amd::ResolvedDocument() {
+  if (!application_preview)
+    return absl::FailedPreconditionError("The resolved document was asked for where no application holds one");
+  const long stage = application_preview->current_stage;
+  const auto contexts = application_preview->stage_app_contexts.find(stage);
+  if (contexts == application_preview->stage_app_contexts.end() || contexts->second.empty())
+    return absl::FailedPreconditionError("Stage " + std::to_string(stage) + " has no configured pipeline");
+  if (contexts->second.size() != 1)
+    return Unsupported(
+        "hm::application::amd::ResolvedDocument",
+        ("a stage of " + std::to_string(contexts->second.size()) + " pipelines").c_str());
+  return contexts->second.front()->configurator().config();
 }
 
 absl::StatusOr<std::unique_ptr<hm::preview::BrowserSession>> hm::preview::PrepareBrowserSession(
@@ -61,7 +98,11 @@ absl::StatusOr<std::unique_ptr<hm::preview::BrowserSession>> hm::preview::Prepar
 }
 
 namespace hm::gpu_preview {
-void initialize_process() {}
+void initialize_process() {
+  // The first thing the application asks of a backend once its diagnostics have started: what the
+  // start-up found is said here, for the launch's log, where the AMD launcher says it.
+  hm::application::amd::SayStartUpRecord();
+}
 
 bool register_elements() {
   SayUnsupported("hm::gpu_preview::register_elements", "the desktop's preview elements");

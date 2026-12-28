@@ -1,18 +1,114 @@
-// The start of a launch for AMD, in the one application (ApplicationStartup.h). At this unit the
-// application answers what it is asked about itself and starts nothing: a launch that would start work
-// ends here, before diagnostics, before GStreamer and before a game is claimed, with one line that says
-// so. No runtime is selected and no driver is loaded for it.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+// The start of a launch for AMD, in the one application (ApplicationStartup.h).
+//
+// What a launch gets here is what the AMD launcher's main gives it, in that order (AmdPipelineApp.cpp), and
+// one thing the launcher has no need of and the application has: the choice of the stream mux, which NVIDIA's
+// side of this seam makes for its application too.
+//
+// 1. The command line is read once by the launcher's parser, and nothing is printed. That reading says one
+//    thing: whether the launch is a valid cleanup.
+// 2. Every launch but a valid cleanup selects the private runtimes (gpu/AmdRuntime.h), which may execute the
+//    process again, and takes a VA driver that another vendor's session named out of the environment. A
+//    runtime that cannot be selected ends the launch with one line and 78. What the selection found is kept
+//    for the log (StartUpRecord.h). Then the replacement stream mux is selected, unless the caller chose:
+//    that is the application's step, not the launcher's, which has no such mux.
+// 3. A cleanup ends in this call. A valid one cleans as the launcher does, CleanStitching, with
+//    diagnostics of its own around it and the game's claim released before the call returns: no runtime is
+//    selected for it and the process is not executed again. A command line that holds a cleanup's word and
+//    is no valid cleanup ends here too, so that no such line reaches the application's own cleaner: with the
+//    parser's words and the launcher's status where the launcher's parser turns the line down, and with the
+//    refusal of a launch where the parser takes the word for another option's value.
+// 4. A question goes on: the application answers it and starts nothing. A launch asks a question only when
+//    every word after the program's name is a question's word.
+// 5. In the program built to capture the configurator's document, a launch that is given the place for the
+//    document goes on (docs/reference-run.md), unless it asks for the game to be configured anew: the
+//    application then cleans the game by its own route. A capture still makes the configuration's own writes.
+// 6. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+//    claimed: the application has no graph for AMD yet, and a launch that wrote a game's configuration and
+//    then ended at a refusal would leave the game changed for nothing. Unit 24 opens it.
+// docs/gpu-backend-one-application-plan.md, units 22 and 23.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
+#include <glib.h>
+
+#include <atomic>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/ProcessDiagnostics.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
+#include "src/apps/hstream-cli/PipelineRuntimeEnvironment.h"
+#include "src/apps/hstream-cli/PipelineRuntimePaths.h"
+#include "src/apps/hstream-cli/StitcherOnePassConfig.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
 namespace {
+// What the launcher's cleaner asks of the file that includes it: the signal a stop came by, the handler
+// that keeps it, and a status thrown as an exception. They are the launcher's, word for word.
+static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
+std::atomic<int> interrupted{0};
+void Stop(int signal) {
+  // SIGINT is the desktop's graceful Stop. SIGTERM (including parent death)
+  // always cancels, and a later SIGINT must never downgrade that cancellation.
+  if (signal == SIGTERM)
+    interrupted.store(signal, std::memory_order_relaxed);
+  else {
+    int running = 0;
+    interrupted.compare_exchange_strong(running, signal, std::memory_order_relaxed);
+  }
+}
+struct Failure : std::runtime_error {
+  absl::Status status;
+  explicit Failure(absl::Status value) : std::runtime_error(value.ToString()), status(std::move(value)) {}
+};
+void Status(const absl::Status& status) {
+  if (!status.ok())
+    throw Failure(status);
+}
+template <class T>
+T Take(absl::StatusOr<T> result) {
+  Status(result.status());
+  return std::move(*result);
+}
+void Require(bool ok, const std::string& message) {
+  if (!ok)
+    throw Failure(absl::InvalidArgumentError(message));
+}
+
+// The game's claim and CleanStitching: the launcher's text, which it includes where this stood in it.
+#include "src/apps/hstream-cli/AmdCleanStitching.inc"
+
+hm::application::amd::StartUpRecord record;
+
 // A word that asks the application about itself: its option table or its version.
 bool IsAQuestion(const char* word) {
   for (const char* question : {"--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v", "--version-all"}) {
@@ -43,6 +139,103 @@ bool AsksAQuestion(int argc, char* argv[]) {
   return true;
 }
 
+// Whether a word of the command line is one of the two cleanups, bare or spelled with a value: GLib takes
+// a flag that is given one. The word counts wherever it stands, also where a parser would take it for
+// another option's value: such a line is not let through to a second reading.
+bool NamesACleanup(int argc, char* argv[]) {
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    for (const std::string cleanup : {"--clean", "--clean-from-control-points"}) {
+      if (word == cleanup || word.substr(0, cleanup.size() + 1) == cleanup + "=")
+        return true;
+    }
+  }
+  return false;
+}
+
+// Whether a word of the command line asks the application to configure the game anew, which makes it clean
+// the game by its own route: `--force-reconfigure`, bare or given a value, or its letter `f` in a word of
+// letters. Like a cleanup's word it counts wherever it stands.
+bool ForcesReconfiguration(int argc, char* argv[]) {
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    if (word == "--force-reconfigure" || word.substr(0, 20) == "--force-reconfigure=")
+      return true;
+    if (word.size() > 1 && word[0] == '-' && word[1] != '-' &&
+        word.substr(0, word.find('=')).find('f') != std::string_view::npos)
+      return true;
+  }
+  return false;
+}
+
+// Whether the launch captures the configurator's document. Only the program built to capture does that,
+// configurator_guard_one, which compiles this side with the capture's definition as it compiles the
+// application's own sources with it; and only where the launch is given the place for the document, which
+// the application asks for once it has run the configurator.
+bool Captures() {
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+  const char* output = std::getenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
+  return output && *output;
+#else
+  return false;
+#endif
+}
+
+// A cleanup, from the diagnostics it starts to the claim it lets go: the launcher's main around its
+// cleaner, for a launch that ends in the start-up. `options` is the launcher's reading of the command line:
+// a valid cleanup, or the error of a line that holds a cleanup's word and that the parser turned down,
+// which is said here as the launcher says it. The line is not read a second time: the launcher's parser
+// would print its own usage for a help word, and the usage of this program is the application's.
+int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> options) {
+  // The application starts its diagnostics after the start-up. A launch that ends in it has them from
+  // here, under the launcher's name. Of the launcher's three GLib handlers a cleanup gets the one it
+  // reaches, in the launcher's words: what this function says through g_printerr, where the diagnostics
+  // are and what the runtime's selection found, goes into the log as well. A cleanup prints nothing through
+  // g_print, and nothing it runs logs through GLib.
+  hm::diagnostics::Initialize("hstream-cli", argv[0]);
+  g_set_printerr_handler(+[](const gchar* message) {
+    hm::diagnostics::Log("stderr", message ? message : "");
+    if (message) {
+      std::fputs(message, stderr);
+      std::fflush(stderr);
+    }
+  });
+  if (!hm::diagnostics::Directory().empty())
+    g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
+  hm::application::amd::SayStartUpRecord();
+  int result = 0;
+  std::filesystem::path owned_game;
+  std::string owned_token;
+  int64_t cleanup_grace = 0, cleanup_poll = 0;
+  try {
+    const auto baseline = Take(hm::baseline_config::load());
+    cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
+    cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
+    const auto args = Take(std::move(options));
+    CleanStitching(args, owned_game, owned_token);
+  } catch (const std::exception& error) {
+    hm::diagnostics::Log("amd-error", error.what());
+    std::cerr << "hstream-cli: " << error.what() << '\n';
+    result = interrupted ? 128 + interrupted : 1;
+    try {
+      hm::publication::CompletePipeline(false, 0);
+    } catch (const std::exception& publication_error) {
+      std::cerr << "hstream-cli could not record failed publication: " << publication_error.what() << '\n';
+    }
+  }
+  hm::diagnostics::Finish(result);
+  if (!owned_token.empty()) {
+    const auto retired = hm::game_operation::RetireIsolatedChildren(cleanup_grace, cleanup_poll);
+    const auto released = retired.ok() ? hm::game_operation::ReleaseLocal(owned_game, owned_token, true) : retired;
+    if (!released.ok()) {
+      std::cerr << released << '\n';
+      result = result ? result : 1;
+    }
+    hm::game_operation::ForgetAuthorization(owned_game, owned_token);
+  }
+  return result;
+}
+
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.
 uint64_t time_limit_ns = 0;
 
@@ -66,13 +259,61 @@ gboolean TakeTimeLimit(const gchar*, const gchar* value, gpointer, GError** erro
 }
 } // namespace
 
+const hm::application::amd::StartUpRecord& hm::application::amd::StartUpKept() {
+  return record;
+}
+
+void hm::application::amd::SayStartUpRecord() {
+  // The installed libraries can lack what a pipeline needs. Say when they are in use, so that a later
+  // failure has its cause beside it, in the launcher's words.
+  for (const auto& note : record.runtime_notes)
+    g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
+  if (record.va_driver)
+    g_printerr("AMD session: %s.\n", record.va_driver->c_str());
+}
+
 const char* hm::application::BackendName() {
   return "amd";
 }
 
 std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
+  record = {};
+  // The decode benchmark reads its own command line, as in the launcher.
+  const bool decode_benchmark = argc >= 2 && std::strcmp(argv[1], "--benchmark-decode") == 0;
+  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
+                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false);
+  const bool cleanup = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
+  if (!cleanup) {
+    // Before diagnostics, so that the process this may execute again owns the only report.
+    if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &record.runtime_notes, &record.va_plugin); !runtime.ok()) {
+      std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
+      return amd::kRefusedLaunch;
+    }
+    // A session set up for another vendor's GPU can name its VA driver for every process.
+    record.va_driver = hm::gpu::UseAmdVaDriver();
+    // The configurator and the stream mux's bin read which mux a launch has: the replacement, unless the
+    // caller chose.
+    if (!hm::pipeline_internal::configure_streammux_runtime_environment()) {
+      std::cerr << "hstream-cli runtime setup failed: could not select the replacement stream mux\n";
+      return amd::kRefusedLaunch;
+    }
+  }
+  if (cleanup)
+    return CleanUp(argv, std::move(options));
   if (AsksAQuestion(argc, argv))
     return std::nullopt;
+  if (!decode_benchmark) {
+    if (NamesACleanup(argc, argv)) {
+      // A cleanup's word in a line that is no valid cleanup: the parser's error where it has one. Where the
+      // parser read the word as another option's value the line is a launch, and is refused as one below,
+      // in the capture program too: the application would read the line again, with its own table.
+      if (!options.ok())
+        return CleanUp(argv, std::move(options));
+    } else if (Captures() && !ForcesReconfiguration(argc, argv)) {
+      // A capture goes on, but not one that would have the application clean the game first.
+      return std::nullopt;
+    }
+  }
   std::string asked;
   for (int index = 1; index < argc; ++index)
     asked += std::string(asked.empty() ? "" : " ") + argv[index];
